@@ -2,7 +2,7 @@
  * One Durablehooks stack for one run, as a scoped resource.
  *
  * `LocalStack.start` runs `bun alchemy dev --stage e2e_<random>` from the
- * checkout on two free ports, the way a person runs a second stack beside
+ * checkout on three free ports, the way a person runs a second stack beside
  * their own (CONTRIBUTING.md). It is ready only when all of these hold:
  *
  * 1. `alchemy dev` printed `Done`, with the ports it was given. A port taken
@@ -15,7 +15,7 @@
  *    canary webhook is routed to Acme and sent until one arrives within
  *    seconds of being sent, which only the queue can do.
  *
- * Closing the scope stops the whole process tree, checks that both ports
+ * Closing the scope stops the whole process tree, checks that its ports
  * are closed, and removes every file the stage left in `.alchemy/`
  * (`StageFiles`). The run's ledger keeps the stage listed until all of that
  * is done, so a run killed part-way is cleaned up by the next.
@@ -109,7 +109,11 @@ export interface Options {
 const password = "correct horse battery staple";
 
 const StackOutput = Schema.fromJsonString(
-  Schema.Struct({ ingestUrl: Schema.String, apiUrl: Schema.String }),
+  Schema.Struct({
+    ingestUrl: Schema.String,
+    apiUrl: Schema.String,
+    webUrl: Schema.String,
+  }),
 );
 const Token = Schema.Struct({ token: Schema.String });
 const Created = Schema.Struct({ id: Schema.String });
@@ -168,13 +172,16 @@ const cleanUp =
       ),
     );
 
-/** One attempt: a stage and two ports. Fails with `PortClash` to try again. */
+/** One attempt: a stage and three ports. Fails with `PortClash` to try again. */
 const startOnce = (options: Options) =>
   Effect.gen(function* () {
     const acme = yield* Acme;
     const stage = `${Repository.stagePrefix}${yield* Names.word(8)}`;
     const ingestPort = yield* Ports.free;
     const apiPort = yield* Ports.free;
+    // Nothing here asks the site anything yet. It has a port of its own so two
+    // stacks never meet on the default one, 4402.
+    const webPort = yield* Ports.free;
     const canaryEmail = `canary+${stage.replaceAll("_", "-")}@example.com`;
     const allowlist = [
       ...(options.allowlist ?? []),
@@ -190,15 +197,16 @@ const startOnce = (options: Options) =>
         DURABLEHOOKS_AUTH: options.signIn ? "true" : "false",
         DURABLEHOOKS_DEV_INGEST_PORT: String(ingestPort),
         DURABLEHOOKS_DEV_API_PORT: String(apiPort),
+        DURABLEHOOKS_DEV_WEB_PORT: String(webPort),
         DURABLEHOOKS_SIGNUP_ALLOWLIST: allowlist.join(","),
         ...options.env,
       }),
       marker: `--stage ${stage}`,
       stage,
-      ports: [ingestPort, apiPort],
+      ports: [ingestPort, apiPort, webPort],
       polite: "SIGINT",
       grace: "15 seconds",
-      afterStop: cleanUp(stage, [ingestPort, apiPort], Date.now()),
+      afterStop: cleanUp(stage, [ingestPort, apiPort, webPort], Date.now()),
     });
 
     const notReady = (message: string) => new StackNotReady({ stage, message });
@@ -246,9 +254,14 @@ const startOnce = (options: Options) =>
     );
     const apiUrl = `http://localhost:${apiPort}`;
     const ingestUrl = `http://localhost:${ingestPort}`;
-    if (served.apiUrl !== apiUrl || served.ingestUrl !== ingestUrl) {
+    const webUrl = `http://localhost:${webPort}`;
+    if (
+      served.apiUrl !== apiUrl ||
+      served.ingestUrl !== ingestUrl ||
+      served.webUrl !== webUrl
+    ) {
       return yield* new PortClash({
-        message: `Stage ${stage} was given ${ingestUrl} and ${apiUrl}, and serves on ${served.ingestUrl} and ${served.apiUrl}.`,
+        message: `Stage ${stage} was given ${ingestUrl}, ${apiUrl} and ${webUrl}, and serves on ${served.ingestUrl}, ${served.apiUrl} and ${served.webUrl}.`,
       });
     }
 
