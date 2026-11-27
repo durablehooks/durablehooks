@@ -44,6 +44,9 @@
       "path": "apps/cli"
     },
     {
+      "path": "apps/web"
+    },
+    {
       "path": "e2e"
     },
     {

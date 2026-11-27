@@ -12,6 +12,7 @@ import EnvironmentHostLive, {
   EnvironmentHost,
 } from "@durablehooks/environment/EnvironmentHost";
 import IngestWorker from "@durablehooks/ingest/IngestWorker";
+import WebWorker from "@durablehooks/web/WebWorker";
 import * as Alchemy from "alchemy";
 import { Effect } from "effect";
 
@@ -26,10 +27,12 @@ export default Alchemy.Stack(
     const ingest = yield* IngestWorker;
     const api = yield* ApiWorker;
     yield* DispatcherWorker;
+    const web = yield* WebWorker;
 
     return {
       ingestUrl: ingest.url.as<string>(),
       apiUrl: api.url.as<string>(),
+      webUrl: web.url.as<string>(),
     };
   }).pipe(Effect.provide(EnvironmentHostLive)),
 );

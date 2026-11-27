@@ -28,6 +28,7 @@ import Stack from "../../alchemy.run.ts";
 // Ports of their own, so the suite can run while `bun run dev` is up.
 process.env["DURABLEHOOKS_DEV_INGEST_PORT"] ??= "4500";
 process.env["DURABLEHOOKS_DEV_API_PORT"] ??= "4501";
+process.env["DURABLEHOOKS_DEV_WEB_PORT"] ??= "4502";
 process.env["DURABLEHOOKS_AUTH"] = "true";
 // The newcomer signs in with `dh login` to an account that is in no
 // workspace yet, whatever the other tests have given the owner.

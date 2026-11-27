@@ -16,6 +16,7 @@
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/routing": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
+        "@durablehooks/web": "workspace:*",
         "@effect/platform-bun": "catalog:",
         "@effect/platform-node": "catalog:",
         "@types/bun": "catalog:",
@@ -162,6 +163,19 @@
         "@durablehooks/environment": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
+        "alchemy": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@cloudflare/workers-types": "catalog:",
+        "@types/bun": "catalog:",
+      },
+    },
+    "apps/web": {
+      "name": "@durablehooks/web",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alchemy.run/cloudflare": "catalog:",
         "alchemy": "catalog:",
         "effect": "catalog:",
       },
@@ -363,6 +377,8 @@
     "@durablehooks/tenancy": ["@durablehooks/tenancy@workspace:contexts/tenancy"],
 
     "@durablehooks/testing": ["@durablehooks/testing@workspace:packages/testing"],
+
+    "@durablehooks/web": ["@durablehooks/web@workspace:apps/web"],
 
     "@effect/platform-bun": ["@effect/platform-bun@4.1.5", "", { "dependencies": { "@effect/platform-node-shared": "4.1.5" }, "peerDependencies": { "effect": "^4.1.5" } }, "sha512-VzUugWhIKQSWp/xtFrYIrCISDcUXWrCFfxSkqg8ul0DZgo23WRqfz+38Y3mJ2NenUv5kUj14FnjLohm2t8ZGCw=="],
 
