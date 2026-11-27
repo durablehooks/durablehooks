@@ -26,6 +26,7 @@ apps/          thin deployables: wiring only, no business rules
                  and the dispatch queue
   dispatcher/    Worker: takes deliveries off the queue and sends them
   cli/           dh, a client of the API contract, and the config file's types
+  web/           Worker: the public site (`/`, `/pricing`), later the dashboard
 contexts/      bounded contexts: pure domain and use cases
   delivery/      requests, deliveries and attempts
   routing/       which destinations a source's webhooks go to
@@ -279,7 +280,7 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   and the environments' SQLite files. If a dev stack is already running in
   this checkout (check who holds port 4400 before starting one), give yours
   its own: `DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601
-bun alchemy dev --stage dev_<name>`.
+DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_<name>`.
 - **Stop a dev stack by its own process tree.** Other projects on the same
   machine may be running `alchemy dev` too, and so may a person in this one:
   never `pkill` by a pattern, and never stop a process you did not start.

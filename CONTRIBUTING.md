@@ -36,6 +36,7 @@ Cloudflare account is needed.
 | ------ | --------------------- |
 | Ingest | http://localhost:4400 |
 | API    | http://localhost:4401 |
+| Site   | http://localhost:4402 |
 
 Wait for it to print `Done`, then, in a second terminal, start something to
 deliver to:
@@ -92,16 +93,16 @@ A webhook posted to a source with no connection is stored and sent nowhere.
 A path ending in `/fail` makes the receiver answer 500, to see a failed
 delivery.
 
-`DURABLEHOOKS_DEV_INGEST_PORT` and `DURABLEHOOKS_DEV_API_PORT` change the
-ports. The end-to-end tests use 4500 and 4501, so they can run while
-`bun run dev` is up.
+`DURABLEHOOKS_DEV_INGEST_PORT`, `DURABLEHOOKS_DEV_API_PORT` and
+`DURABLEHOOKS_DEV_WEB_PORT` change the ports. The end-to-end tests use 4500,
+4501 and 4502, so they can run while `bun run dev` is up.
 
 To run a second stack beside one that is already up, give it its own stage
 as well as its own ports, or the two will share state:
 
 ```bash
 DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601 \
-  bun alchemy dev --stage dev_second
+  DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_second
 ```
 
 ## Layout

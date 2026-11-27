@@ -1,0 +1,3460 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Durablehooks marketing site mockups</title>
+    <!--
+      A clickable mockup of the public pages of the one Durablehooks site: the
+      same site, tokens and top bar as docs/mockups/dashboard.html. Nothing
+      here is wired to anything. Identifiers, addresses, prices and the domain
+      are invented, and the copy describes the product with retries, replay,
+      the dashboard, local forwarding, outbound sending and the customer
+      portal built. Open the file in a browser.
+
+      The top row of links is not part of the product: it jumps between the
+      mocked pages, switches between a signed-out and a signed-in visitor, and
+      switches the theme. "Site map" is a planning sheet, not a page.
+    -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      /* The dashboard's tokens, unchanged: one site, one look. */
+      :root {
+        --dh-bg: #ffffff;
+        --dh-subtle: #fafafa;
+        --dh-hover: #f5f5f5;
+        --dh-border: #eaeaea;
+        --dh-border-strong: #d4d4d4;
+        --dh-text: #171717;
+        --dh-text-2: #666666;
+        --dh-text-3: #8f8f8f;
+        --dh-primary: #171717;
+        --dh-primary-fg: #ffffff;
+        --dh-link: #0068d6;
+        --dh-good: #0aac23;
+        --dh-warn: #fbb315;
+        --dh-bad: #dc3c3d;
+        --dh-in-a: #3291ff;
+        --dh-in-b: #7928ca;
+        --dh-out-a: #ff7a18;
+        --dh-out-b: #f0308f;
+        --dh-in-s: #4f5bf5;
+        --dh-out-s: #e5560b;
+        --dh-json-key: #171717;
+        --dh-json-str: #0a6e2c;
+        --dh-json-num: #0068d6;
+        --dh-shadow:
+          0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.06);
+        --dh-sans:
+          "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+          sans-serif;
+        --dh-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+      }
+      :root[data-theme="dark"] {
+        --dh-bg: #0a0a0a;
+        --dh-subtle: #111111;
+        --dh-hover: #1a1a1a;
+        --dh-border: #242424;
+        --dh-border-strong: #383838;
+        --dh-text: #ededed;
+        --dh-text-2: #a1a1a1;
+        --dh-text-3: #707070;
+        --dh-primary: #ededed;
+        --dh-primary-fg: #0a0a0a;
+        --dh-link: #52a8ff;
+        --dh-in-s: #8ea6ff;
+        --dh-out-s: #ff8f4d;
+        --dh-json-key: #ededed;
+        --dh-json-str: #62c073;
+        --dh-json-num: #52a8ff;
+        --dh-shadow:
+          0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.5);
+      }
+
+      /* Only when opened on its own: inside a host page the host owns the page. */
+      html.standalone body {
+        margin: 0;
+        padding: 32px 24px 64px;
+        background: var(--dh-subtle);
+      }
+
+      .stage {
+        max-width: 1180px;
+        margin: 0 auto;
+        font-family: var(--dh-sans);
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--dh-text);
+        -webkit-font-smoothing: antialiased;
+        font-feature-settings: "tnum";
+      }
+      .stage *,
+      .stage *::before,
+      .stage *::after {
+        box-sizing: border-box;
+      }
+      .stage button {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+      .stage a {
+        color: inherit;
+        text-decoration: none;
+      }
+      .stage :focus-visible {
+        outline: 2px solid var(--dh-link);
+        outline-offset: 2px;
+      }
+      .stage [hidden] {
+        display: none !important;
+      }
+      .mono {
+        font-family: var(--dh-mono);
+        font-size: 12px;
+      }
+      .muted {
+        color: var(--dh-text-2);
+      }
+      .faint {
+        color: var(--dh-text-3);
+      }
+      .spacer {
+        flex: 1;
+      }
+
+      /* ---- The row above the window: not part of the product ---- */
+      .index {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+        margin-bottom: 12px;
+      }
+      .index button {
+        border: 0;
+        background: none;
+        padding: 4px 8px;
+        border-radius: 6px;
+        color: var(--dh-text-2);
+        font-size: 12px;
+      }
+      .index button:hover {
+        color: var(--dh-text);
+      }
+      .index button[aria-pressed="true"] {
+        background: var(--dh-hover);
+        color: var(--dh-text);
+        font-weight: 500;
+      }
+      .index .gap {
+        flex: 1;
+      }
+      .index .bar {
+        width: 1px;
+        height: 14px;
+        background: var(--dh-border-strong);
+        margin: 0 6px;
+      }
+
+      /* ---- The window ---- */
+      .window {
+        container-type: inline-size;
+        background: var(--dh-bg);
+        border: 1px solid var(--dh-border);
+        border-radius: 12px;
+        overflow: hidden;
+        position: relative;
+      }
+      .screen {
+        display: none;
+      }
+      .screen.on {
+        display: block;
+      }
+      .window[data-auth="out"] .in-only,
+      .window[data-auth="in"] .out-only,
+      .window[data-screen="map"] .site,
+      .window[data-screen="map"] .sitefoot {
+        display: none;
+      }
+
+      /* ---- Shared with the dashboard ---- */
+      .mark {
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        background: var(--dh-primary);
+        color: var(--dh-primary-fg);
+        display: grid;
+        place-items: center;
+        flex: none;
+      }
+      .avatar {
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #3291ff, #7928ca);
+        flex: none;
+      }
+      .tag {
+        font-size: 11px;
+        font-weight: 500;
+        padding: 1px 6px;
+        border-radius: 999px;
+        border: 1px solid var(--dh-border);
+        color: var(--dh-text-2);
+        background: var(--dh-subtle);
+        white-space: nowrap;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 30px;
+        padding: 0 11px;
+        border-radius: 6px;
+        border: 1px solid var(--dh-border);
+        background: var(--dh-bg);
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .btn:hover {
+        background: var(--dh-hover);
+      }
+      .btn.primary {
+        background: var(--dh-primary);
+        border-color: var(--dh-primary);
+        color: var(--dh-primary-fg);
+      }
+      .btn.primary:hover {
+        opacity: 0.88;
+      }
+      .btn.lg {
+        height: 40px;
+        padding: 0 16px;
+        font-size: 14px;
+        border-radius: 8px;
+      }
+      .card {
+        border: 1px solid var(--dh-border);
+        border-radius: 10px;
+        background: var(--dh-bg);
+        min-width: 0;
+        overflow: hidden;
+      }
+      .card > header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--dh-border);
+      }
+      .card > header h3 {
+        font-size: 13px;
+        font-weight: 600;
+        margin: 0;
+      }
+      .live {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--dh-text-2);
+        font-size: 12px;
+      }
+      .pulse {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--dh-good);
+        animation: pulse 2s infinite;
+      }
+      @keyframes pulse {
+        0% {
+          box-shadow: 0 0 0 0
+            color-mix(in srgb, var(--dh-good) 50%, transparent);
+        }
+        100% {
+          box-shadow: 0 0 0 7px transparent;
+        }
+      }
+      .st {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        white-space: nowrap;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex: none;
+        background: var(--dh-text-3);
+      }
+      .dot.delivered {
+        background: var(--dh-good);
+      }
+      .dot.pending {
+        background: transparent;
+        border: 2px solid var(--dh-warn);
+      }
+      .dot.none {
+        background: transparent;
+        border: 1.5px solid var(--dh-border-strong);
+      }
+      .minidots {
+        display: inline-flex;
+        gap: 3px;
+        vertical-align: middle;
+        margin-right: 8px;
+      }
+      .minidots .dot {
+        width: 6px;
+        height: 6px;
+      }
+      .method {
+        font-family: var(--dh-mono);
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--dh-text-2);
+        margin-right: 8px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th {
+        text-align: left;
+        font-weight: 400;
+        font-size: 12px;
+        color: var(--dh-text-2);
+        background: var(--dh-subtle);
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--dh-border);
+        white-space: nowrap;
+      }
+      td {
+        padding: 0 12px;
+        height: 42px;
+        border-bottom: 1px solid var(--dh-border);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      tr:last-child td {
+        border-bottom: 0;
+      }
+      th:first-child,
+      td:first-child {
+        padding-left: 14px;
+      }
+      td.r,
+      th.r {
+        text-align: right;
+      }
+      pre {
+        margin: 0;
+        padding: 14px 16px;
+        font-family: var(--dh-mono);
+        font-size: 12px;
+        line-height: 1.7;
+        overflow-x: auto;
+      }
+      pre .s {
+        color: var(--dh-json-str);
+      }
+      pre .n {
+        color: var(--dh-json-num);
+      }
+      pre .p,
+      pre .c {
+        color: var(--dh-text-3);
+      }
+      pre .o {
+        color: var(--dh-text-2);
+      }
+
+      /* ---- Site header: the dashboard's top bar, signed out ---- */
+      .site {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 52px;
+        padding: 0 20px;
+        border-bottom: 1px solid var(--dh-border);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 600;
+        font-size: 14px;
+        letter-spacing: -0.01em;
+        border: 0;
+        background: none;
+        padding: 0;
+      }
+      .site nav {
+        display: flex;
+        gap: 2px;
+        margin-left: 14px;
+      }
+      .site nav button,
+      .site .signin-link {
+        border: 0;
+        background: none;
+        padding: 5px 9px;
+        border-radius: 6px;
+        color: var(--dh-text-2);
+      }
+      .site nav button:hover,
+      .site .signin-link:hover,
+      .site nav button[aria-current="page"] {
+        color: var(--dh-text);
+      }
+
+      /* ---- Marketing page scale ---- */
+      .wrap {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 0 28px;
+      }
+      .band {
+        padding: 72px 0;
+        border-top: 1px solid var(--dh-border);
+      }
+      .band > .wrap > h2,
+      .split h2 {
+        font-size: 28px;
+        font-weight: 600;
+        letter-spacing: -0.035em;
+        line-height: 1.15;
+        margin: 0 0 10px;
+        text-wrap: balance;
+      }
+      .lede {
+        font-size: 15px;
+        line-height: 1.6;
+        color: var(--dh-text-2);
+        max-width: 60ch;
+        margin: 0 0 32px;
+      }
+      .lede code,
+      .cell code,
+      .plan code {
+        font-family: var(--dh-mono);
+        font-size: 0.88em;
+        color: var(--dh-text);
+      }
+
+      /* ---- Hero ---- */
+      .hero {
+        position: relative;
+        padding: 80px 0 48px;
+        text-align: center;
+        background:
+          radial-gradient(
+            560px 320px at 20% 0,
+            color-mix(in srgb, var(--dh-in-a) 15%, transparent),
+            transparent 70%
+          ),
+          radial-gradient(
+            560px 320px at 80% 0,
+            color-mix(in srgb, var(--dh-out-b) 13%, transparent),
+            transparent 70%
+          ),
+          var(--dh-bg);
+      }
+      .hero::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background-image: radial-gradient(
+          var(--dh-border-strong) 1px,
+          transparent 1px
+        );
+        background-size: 22px 22px;
+        mask-image: radial-gradient(
+          ellipse 70% 62% at 50% 34%,
+          #000 25%,
+          transparent 78%
+        );
+        opacity: 0.7;
+      }
+      .hero .wrap {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      .hero h1 {
+        font-size: clamp(36px, 6cqi, 64px);
+        font-weight: 600;
+        letter-spacing: -0.045em;
+        line-height: 1.04;
+        margin: 0 0 18px;
+        max-width: 16ch;
+        text-wrap: balance;
+      }
+      .gin,
+      .gout {
+        background-clip: text;
+        -webkit-background-clip: text;
+        color: transparent;
+        padding-bottom: 0.08em;
+      }
+      .gin {
+        background-image: linear-gradient(
+          100deg,
+          var(--dh-in-a),
+          var(--dh-in-b)
+        );
+      }
+      .gout {
+        background-image: linear-gradient(
+          100deg,
+          var(--dh-out-a),
+          var(--dh-out-b)
+        );
+      }
+      .hero p {
+        font-size: 17px;
+        line-height: 1.55;
+        color: var(--dh-text-2);
+        max-width: 50ch;
+        margin: 0 0 26px;
+        text-wrap: balance;
+      }
+      .cta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+      }
+      .hero .btn.primary {
+        box-shadow:
+          0 6px 20px -6px color-mix(in srgb, var(--dh-in-b) 55%, transparent),
+          0 6px 20px -8px color-mix(in srgb, var(--dh-out-b) 55%, transparent);
+      }
+      .fine {
+        margin-top: 14px;
+        font-size: 12px;
+        color: var(--dh-text-3);
+      }
+
+      /* Sources, the gateway, destinations. Blue is inbound, orange outbound. */
+      .dia {
+        display: block;
+        width: 100%;
+        max-width: 860px;
+        height: auto;
+        margin-top: 44px;
+        font-family: var(--dh-sans);
+      }
+      .dia .chip {
+        fill: var(--dh-bg);
+        stroke: var(--dh-border-strong);
+      }
+      .dia .hub {
+        fill: var(--dh-primary);
+      }
+      .dia .hubicon {
+        color: var(--dh-primary-fg);
+      }
+      .dia text {
+        fill: var(--dh-text);
+        font-size: 13px;
+        font-weight: 500;
+      }
+      .dia text.cap {
+        font-family: var(--dh-mono);
+        font-size: 10.5px;
+        font-weight: 400;
+        fill: var(--dh-text-3);
+      }
+      .dia .in {
+        color: var(--dh-in-s);
+      }
+      .dia .out {
+        color: var(--dh-out-s);
+      }
+      .dia .wire {
+        fill: none;
+        stroke: color-mix(in srgb, currentColor 34%, var(--dh-border));
+        stroke-width: 1.3;
+      }
+      .dia .flow {
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2.4;
+        stroke-linecap: round;
+        stroke-dasharray: 18 460;
+        stroke-dashoffset: 478;
+        animation: flow 3.6s linear infinite;
+      }
+      @keyframes flow {
+        to {
+          stroke-dashoffset: 0;
+        }
+      }
+
+      /* ---- Providers ---- */
+      .logos {
+        border-top: 1px solid var(--dh-border);
+        padding: 22px 0 24px;
+        text-align: center;
+      }
+      .logos small {
+        display: block;
+        font-family: var(--dh-mono);
+        font-size: 11px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--dh-text-3);
+        margin-bottom: 14px;
+      }
+      .logorow {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 12px 26px;
+      }
+      .lg {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 14px;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+        color: var(--dh-text-2);
+        white-space: nowrap;
+      }
+      .lg svg {
+        flex: none;
+      }
+
+      /* ---- Colour for the two directions ---- */
+      .ic {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        display: grid;
+        place-items: center;
+        margin-bottom: 12px;
+        color: #ffffff;
+        flex: none;
+      }
+      .ic.in {
+        background: linear-gradient(135deg, var(--dh-in-a), var(--dh-in-b));
+        box-shadow: 0 4px 12px -4px
+          color-mix(in srgb, var(--dh-in-b) 60%, transparent);
+      }
+      .ic.out {
+        background: linear-gradient(135deg, var(--dh-out-a), var(--dh-out-b));
+        box-shadow: 0 4px 12px -4px
+          color-mix(in srgb, var(--dh-out-b) 60%, transparent);
+      }
+      .ic.both {
+        background: linear-gradient(
+          135deg,
+          var(--dh-in-a),
+          var(--dh-in-b) 45%,
+          var(--dh-out-b) 75%,
+          var(--dh-out-a)
+        );
+        box-shadow: 0 4px 12px -4px
+          color-mix(in srgb, var(--dh-out-b) 50%, transparent);
+      }
+      .ic.tool {
+        background: var(--dh-primary);
+        color: var(--dh-primary-fg);
+      }
+      .kicker {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .kicker.in {
+        color: var(--dh-in-s);
+      }
+      .kicker.out {
+        color: var(--dh-out-s);
+      }
+      .kicker.both {
+        background-image: linear-gradient(
+          90deg,
+          var(--dh-in-s),
+          var(--dh-out-s)
+        );
+        background-clip: text;
+        -webkit-background-clip: text;
+        color: transparent;
+        width: fit-content;
+      }
+      .kicker.both svg {
+        color: var(--dh-in-s);
+      }
+
+      /* ---- Where sent webhooks can go ---- */
+      .chan {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 14px;
+        margin-top: 16px;
+        padding: 14px 16px;
+        border: 1px solid var(--dh-border);
+        border-radius: 10px;
+      }
+      .chan > b {
+        font-weight: 600;
+        margin-right: 4px;
+        white-space: nowrap;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        height: 30px;
+        padding: 0 11px 0 9px;
+        border: 1px solid var(--dh-border);
+        border-radius: 999px;
+        background: var(--dh-bg);
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .mini {
+        display: inline-flex;
+        gap: 9px;
+        align-items: center;
+      }
+      .line .mini svg,
+      .pill svg,
+      .lg svg,
+      .duo h3 svg {
+        color: inherit;
+      }
+      .duo h3 {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+
+      /* ---- Closing banner ---- */
+      .band.close {
+        background: var(--dh-bg);
+      }
+      .banner {
+        flex: 1;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 20px 32px;
+        padding: 36px 40px;
+        border-radius: 16px;
+        background:
+          radial-gradient(120% 170% at 0 0, #3291ff, transparent 55%),
+          radial-gradient(120% 170% at 100% 100%, #ff7a18, transparent 55%),
+          linear-gradient(120deg, #7928ca, #f0308f);
+      }
+      .close .banner h2 {
+        color: #ffffff;
+      }
+      .close .banner p {
+        color: rgba(255, 255, 255, 0.88);
+      }
+      .banner .btn.primary {
+        background: #ffffff;
+        border-color: #ffffff;
+        color: #171717;
+      }
+      .banner .btn:not(.primary) {
+        background: rgba(255, 255, 255, 0.14);
+        border-color: rgba(255, 255, 255, 0.45);
+        color: #ffffff;
+      }
+
+      /* ---- Features: a title, one line, and a piece of the product ---- */
+      .band > .wrap > .lede.tight {
+        margin-bottom: 28px;
+      }
+      .kicker {
+        font-family: var(--dh-mono);
+        font-size: 11px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--dh-text-3);
+        margin-bottom: 10px;
+      }
+      .grid6 {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 1px;
+        background: var(--dh-border);
+        border: 1px solid var(--dh-border);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      .ft {
+        background: var(--dh-bg);
+        padding: 20px 20px 0;
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .ft h3 {
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        margin: 0 0 3px;
+      }
+      .ft p {
+        margin: 0 0 18px;
+        color: var(--dh-text-2);
+        font-size: 13.5px;
+        line-height: 1.5;
+      }
+      .ui {
+        margin-top: auto;
+        height: 124px;
+        border: 1px solid var(--dh-border);
+        border-bottom: 0;
+        border-radius: 8px 8px 0 0;
+        background: var(--dh-subtle);
+        overflow: hidden;
+        font-size: 12px;
+      }
+      .line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 34px;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--dh-border);
+        white-space: nowrap;
+        min-width: 0;
+      }
+      .line b {
+        font-weight: 500;
+      }
+      .line .clip {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--dh-text-2);
+      }
+      .line svg {
+        color: var(--dh-border-strong);
+        flex: none;
+      }
+      .line.off {
+        color: var(--dh-text-3);
+      }
+      .line.off .clip {
+        color: var(--dh-text-3);
+        text-decoration: line-through;
+      }
+      .line.new {
+        animation: arrive 0.5s ease-out;
+      }
+      @keyframes arrive {
+        from {
+          background: var(--dh-hover);
+        }
+        to {
+          background: transparent;
+        }
+      }
+      .btn.sm {
+        height: 24px;
+        padding: 0 8px;
+        font-size: 12px;
+      }
+      .dot.failed {
+        background: var(--dh-bad);
+      }
+      .minidots {
+        margin-right: 0;
+      }
+
+      /* ---- Customer portal ---- */
+      .portal {
+        display: grid;
+        grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+        border: 1px solid var(--dh-border);
+        border-radius: 10px;
+        overflow: hidden;
+        margin-top: 16px;
+      }
+      .psay {
+        padding: 24px;
+        align-self: center;
+      }
+      .psay h3 {
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: -0.025em;
+        margin: 0 0 4px;
+      }
+      .psay p {
+        margin: 0 0 16px;
+        color: var(--dh-text-2);
+        font-size: 14px;
+        line-height: 1.55;
+      }
+      .pshot {
+        background: var(--dh-subtle);
+        border-left: 1px solid var(--dh-border);
+        padding: 24px 24px 0;
+        min-width: 0;
+      }
+      .pframe {
+        background: var(--dh-bg);
+        border: 1px solid var(--dh-border);
+        border-bottom: 0;
+        border-radius: 8px 8px 0 0;
+        box-shadow: var(--dh-shadow);
+        font-size: 12px;
+        overflow: hidden;
+      }
+      .host {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        height: 34px;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--dh-border);
+        background: var(--dh-subtle);
+        color: var(--dh-text-3);
+        white-space: nowrap;
+      }
+      .host b {
+        font-weight: 500;
+        color: var(--dh-text);
+      }
+      .phead {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 12px 8px;
+        border-bottom: 1px solid var(--dh-border);
+      }
+      .phead b {
+        font-weight: 600;
+      }
+      .pframe .line:last-child {
+        border-bottom: 0;
+      }
+      .lab {
+        width: 58px;
+        flex: none;
+        color: var(--dh-text-2);
+      }
+      .bar {
+        display: block;
+        height: 6px;
+        border-radius: 3px;
+        background: var(--dh-text-3);
+        flex: none;
+      }
+
+      /* ---- Tools ---- */
+      .tools {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+      }
+      .tool {
+        display: flex;
+        flex-direction: column;
+      }
+      .tool .say {
+        padding: 18px 18px 16px;
+      }
+      .tool h3 {
+        font-size: 15px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        margin: 0 0 3px;
+      }
+      .tool p {
+        margin: 0 0 10px;
+        color: var(--dh-text-2);
+        font-size: 13.5px;
+        line-height: 1.5;
+      }
+      .more {
+        font-weight: 500;
+        font-size: 13px;
+      }
+      .more::after {
+        content: " \2192";
+        color: var(--dh-text-3);
+      }
+      .tool pre {
+        flex: 1;
+        border-top: 1px solid var(--dh-border);
+        background: var(--dh-subtle);
+        font-size: 11.5px;
+      }
+
+      /* ---- Ready for production ---- */
+      .duo {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+      }
+      .duo .card {
+        padding: 22px;
+      }
+      .duo h3 {
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: -0.025em;
+        margin: 0 0 4px;
+      }
+      .duo p {
+        margin: 0 0 16px;
+        color: var(--dh-text-2);
+        font-size: 14px;
+        line-height: 1.55;
+        max-width: 46ch;
+      }
+      .ticks {
+        list-style: none;
+        margin: 0;
+        padding: 14px 0 0;
+        border-top: 1px solid var(--dh-border);
+        display: grid;
+        gap: 8px;
+        font-size: 13.5px;
+      }
+      .ticks li {
+        display: flex;
+        align-items: baseline;
+        gap: 9px;
+      }
+      .ticks .dot {
+        position: relative;
+        top: -1px;
+      }
+
+      /* ---- Closing band and footer ---- */
+      .close {
+        background: var(--dh-subtle);
+      }
+      .close .wrap {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 20px 32px;
+      }
+      .close h2 {
+        font-size: 28px;
+        font-weight: 600;
+        letter-spacing: -0.035em;
+        line-height: 1.15;
+        margin: 0 0 6px;
+      }
+      .close p {
+        margin: 0;
+        color: var(--dh-text-2);
+        font-size: 15px;
+      }
+      .sitefoot {
+        border-top: 1px solid var(--dh-border);
+        padding: 22px 0;
+        color: var(--dh-text-2);
+        font-size: 12px;
+      }
+      .sitefoot .wrap {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px 18px;
+      }
+      .sitefoot a:hover,
+      .sitefoot button:hover {
+        color: var(--dh-text);
+      }
+      .sitefoot button {
+        border: 0;
+        background: none;
+        padding: 0;
+        color: inherit;
+      }
+
+      /* ---- Pricing ---- */
+      .pagehead {
+        padding: 64px 0 36px;
+      }
+      .pagehead h1 {
+        font-size: clamp(30px, 4.2cqi, 44px);
+        font-weight: 600;
+        letter-spacing: -0.04em;
+        line-height: 1.05;
+        margin: 0 0 12px;
+      }
+      .pagehead .lede {
+        margin: 0;
+      }
+      .plans {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 16px;
+        padding-bottom: 72px;
+      }
+      .plan {
+        padding: 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .plan.featured {
+        border-color: var(--dh-text);
+      }
+      .plan h2 {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 15px;
+        font-weight: 600;
+        margin: 0;
+      }
+      .plan .price {
+        font-size: 30px;
+        font-weight: 600;
+        letter-spacing: -0.04em;
+        line-height: 1.1;
+      }
+      .plan .price span {
+        font-size: 14px;
+        font-weight: 400;
+        letter-spacing: 0;
+        color: var(--dh-text-2);
+      }
+      .plan .price small {
+        display: block;
+        font-size: 13px;
+        font-weight: 400;
+        letter-spacing: 0;
+        color: var(--dh-text-2);
+        margin-top: 6px;
+        line-height: 1.5;
+      }
+      .plan ul {
+        list-style: none;
+        margin: 0;
+        padding: 14px 0 0;
+        border-top: 1px solid var(--dh-border);
+        display: grid;
+        gap: 9px;
+        font-size: 13.5px;
+        flex: 1;
+      }
+      .plan li {
+        display: flex;
+        align-items: baseline;
+        gap: 9px;
+      }
+      .plan li .dot {
+        position: relative;
+        top: -1px;
+      }
+      .plan .btn {
+        justify-content: center;
+      }
+
+      /* ---- Request access: the dashboard's sign-in box ---- */
+      .gate {
+        min-height: 620px;
+        display: grid;
+        place-items: center;
+        padding: 40px 20px;
+        background: radial-gradient(
+          circle at 50% 0,
+          var(--dh-subtle),
+          var(--dh-bg) 60%
+        );
+      }
+      .gate .box {
+        width: 100%;
+        max-width: 340px;
+        text-align: center;
+      }
+      .gate .mark {
+        width: 40px;
+        height: 40px;
+        border-radius: 11px;
+        margin: 0 auto 20px;
+      }
+      .gate h1 {
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: -0.03em;
+        margin: 0 0 6px;
+      }
+      .gate p {
+        color: var(--dh-text-2);
+        margin: 0 0 24px;
+      }
+      .gate label {
+        display: block;
+        text-align: left;
+        font-size: 12px;
+        color: var(--dh-text-2);
+        margin-bottom: 5px;
+      }
+      .gate input,
+      .gate textarea {
+        width: 100%;
+        border: 1px solid var(--dh-border);
+        border-radius: 8px;
+        padding: 10px 12px;
+        font: inherit;
+        font-size: 14px;
+        background: var(--dh-bg);
+        color: var(--dh-text);
+        margin-bottom: 12px;
+        resize: none;
+      }
+      .gate input::placeholder,
+      .gate textarea::placeholder {
+        color: var(--dh-text-3);
+      }
+      .gate .btn {
+        width: 100%;
+        justify-content: center;
+        margin-bottom: 10px;
+      }
+      .or {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        color: var(--dh-text-3);
+        font-size: 12px;
+        margin: 4px 0 14px;
+      }
+      .or::before,
+      .or::after {
+        content: "";
+        flex: 1;
+        border-top: 1px solid var(--dh-border);
+      }
+      .gate small {
+        display: block;
+        margin-top: 22px;
+        color: var(--dh-text-3);
+        font-size: 12px;
+        line-height: 1.6;
+      }
+      .gate small button {
+        border: 0;
+        background: none;
+        padding: 0;
+        color: var(--dh-text-2);
+        text-decoration: underline;
+      }
+      .sent {
+        border: 1px solid var(--dh-border);
+        border-radius: 10px;
+        background: var(--dh-bg);
+        padding: 14px 16px;
+        text-align: left;
+        display: flex;
+        gap: 10px;
+        align-items: baseline;
+      }
+
+      /* ---- Site map: a planning sheet, not a page ---- */
+      .sheet {
+        padding: 28px 28px 36px;
+      }
+      .sheet h1 {
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        margin: 0 0 4px;
+      }
+      .sheet > p {
+        color: var(--dh-text-2);
+        margin: 0 0 18px;
+        max-width: 78ch;
+      }
+      .scroll {
+        border: 1px solid var(--dh-border);
+        border-radius: 10px;
+        overflow-x: auto;
+      }
+      .sheet table {
+        min-width: 640px;
+      }
+      .sheet td {
+        white-space: normal;
+        height: auto;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        vertical-align: top;
+        color: var(--dh-text-2);
+      }
+      .sheet td:first-child {
+        white-space: nowrap;
+        color: var(--dh-text);
+      }
+      .sheet tr.group td {
+        background: var(--dh-subtle);
+        color: var(--dh-text);
+        font-weight: 500;
+        font-size: 12px;
+      }
+
+      /* ---- Narrow windows ---- */
+      @container (max-width: 900px) {
+        .hero {
+          padding: 56px 0 44px;
+        }
+        .band {
+          padding: 52px 0;
+        }
+        .grid6 {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .tools,
+        .duo,
+        .plans,
+        .portal {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .pshot {
+          border-left: 0;
+          border-top: 1px solid var(--dh-border);
+        }
+        .site nav .opt {
+          display: none;
+        }
+      }
+      @container (max-width: 560px) {
+        .wrap {
+          padding: 0 16px;
+        }
+        .site {
+          padding: 0 14px;
+        }
+        .site nav,
+        .site .signin-link,
+        .dia {
+          display: none;
+        }
+        .grid6 {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .sheet {
+          padding: 20px 16px 28px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .pulse,
+        .line.new {
+          animation: none;
+        }
+        .dia .flow {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol
+        id="i-hook"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+      >
+        <path d="M6 3.2v6.3a3 3 0 0 0 6 0V8.2" />
+        <circle cx="6" cy="3.2" r="0.6" fill="currentColor" />
+      </symbol>
+      <symbol
+        id="i-copy"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linejoin="round"
+      >
+        <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+        <path
+          d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"
+        />
+      </symbol>
+      <symbol
+        id="i-arrow"
+        viewBox="0 0 22 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M2 8h17m-5-4.5L19 8l-5 4.5" />
+      </symbol>
+      <symbol
+        id="i-replay"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M2.8 8a5.2 5.2 0 1 0 1.6-3.8" />
+        <path d="M2.6 2.4v2.9h2.9" />
+      </symbol>
+      <symbol id="l-stripe" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M13.976 9.15c-2.172-.806-3.356-1.426-3.356-2.409 0-.831.683-1.305 1.901-1.305 2.227 0 4.515.858 6.09 1.631l.89-5.494C18.252.975 15.697 0 12.165 0 9.667 0 7.589.654 6.104 1.872 4.56 3.147 3.757 4.992 3.757 7.218c0 4.039 2.467 5.76 6.476 7.219 2.585.92 3.445 1.574 3.445 2.583 0 .98-.84 1.545-2.354 1.545-1.875 0-4.965-.921-6.99-2.109l-.9 5.555C5.175 22.99 8.385 24 11.714 24c2.641 0 4.843-.624 6.328-1.813 1.664-1.305 2.525-3.236 2.525-5.732 0-4.128-2.524-5.851-6.594-7.305h.003z"
+        />
+      </symbol>
+      <symbol id="l-github" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
+        />
+      </symbol>
+      <symbol id="l-shopify" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M15.337 23.979l7.216-1.561s-2.604-17.613-2.625-17.73c-.018-.116-.114-.192-.211-.192s-1.929-.136-1.929-.136-1.275-1.274-1.439-1.411c-.045-.037-.075-.057-.121-.074l-.914 21.104h.023zM11.71 11.305s-.81-.424-1.774-.424c-1.447 0-1.504.906-1.504 1.141 0 1.232 3.24 1.715 3.24 4.629 0 2.295-1.44 3.76-3.406 3.76-2.354 0-3.54-1.465-3.54-1.465l.646-2.086s1.245 1.066 2.28 1.066c.675 0 .975-.545.975-.932 0-1.619-2.654-1.694-2.654-4.359-.034-2.237 1.571-4.416 4.827-4.416 1.257 0 1.875.361 1.875.361l-.945 2.715-.02.01zM11.17.83c.136 0 .271.038.405.135-.984.465-2.064 1.639-2.508 3.992-.656.213-1.293.405-1.889.578C7.697 3.75 8.951.84 11.17.84V.83zm1.235 2.949v.135c-.754.232-1.583.484-2.394.736.466-1.777 1.333-2.645 2.085-2.971.193.501.309 1.176.309 2.1zm.539-2.234c.694.074 1.141.867 1.429 1.755-.349.114-.735.231-1.158.366v-.252c0-.752-.096-1.371-.271-1.871v.002zm2.992 1.289c-.02 0-.06.021-.078.021s-.289.075-.714.21c-.423-1.233-1.176-2.37-2.508-2.37h-.115C12.135.209 11.669 0 11.265 0 8.159 0 6.675 3.877 6.21 5.846c-1.194.365-2.063.636-2.16.674-.675.213-.694.232-.772.87-.075.462-1.83 14.063-1.83 14.063L15.009 24l.927-21.166z"
+        />
+      </symbol>
+      <symbol id="l-clerk" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="m21.47 20.829-2.881-2.881a.572.572 0 0 0-.7-.084 6.854 6.854 0 0 1-7.081 0 .576.576 0 0 0-.7.084l-2.881 2.881a.576.576 0 0 0-.103.69.57.57 0 0 0 .166.186 12 12 0 0 0 14.113 0 .58.58 0 0 0 .239-.423.576.576 0 0 0-.172-.453Zm.002-17.668-2.88 2.88a.569.569 0 0 1-.701.084A6.857 6.857 0 0 0 8.724 8.08a6.862 6.862 0 0 0-1.222 3.692 6.86 6.86 0 0 0 .978 3.764.573.573 0 0 1-.083.699l-2.881 2.88a.567.567 0 0 1-.864-.063A11.993 11.993 0 0 1 6.771 2.7a11.99 11.99 0 0 1 14.637-.405.566.566 0 0 1 .232.418.57.57 0 0 1-.168.448Zm-7.118 12.261a3.427 3.427 0 1 0 0-6.854 3.427 3.427 0 0 0 0 6.854Z"
+        />
+      </symbol>
+      <symbol id="l-twilio" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M12 0C5.381-.008.008 5.352 0 11.971V12c0 6.64 5.359 12 12 12 6.64 0 12-5.36 12-12 0-6.641-5.36-12-12-12zm0 20.801c-4.846.015-8.786-3.904-8.801-8.75V12c-.014-4.846 3.904-8.786 8.75-8.801H12c4.847-.014 8.786 3.904 8.801 8.75V12c.015 4.847-3.904 8.786-8.75 8.801H12zm5.44-11.76c0 1.359-1.12 2.479-2.481 2.479-1.366-.007-2.472-1.113-2.479-2.479 0-1.361 1.12-2.481 2.479-2.481 1.361 0 2.481 1.12 2.481 2.481zm0 5.919c0 1.36-1.12 2.48-2.481 2.48-1.367-.008-2.473-1.114-2.479-2.48 0-1.359 1.12-2.479 2.479-2.479 1.361-.001 2.481 1.12 2.481 2.479zm-5.919 0c0 1.36-1.12 2.48-2.479 2.48-1.368-.007-2.475-1.113-2.481-2.48 0-1.359 1.12-2.479 2.481-2.479 1.358-.001 2.479 1.12 2.479 2.479zm0-5.919c0 1.359-1.12 2.479-2.479 2.479-1.367-.007-2.475-1.112-2.481-2.479 0-1.361 1.12-2.481 2.481-2.481 1.358 0 2.479 1.12 2.479 2.481z"
+        />
+      </symbol>
+      <symbol id="l-linear" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M2.886 4.18A11.982 11.982 0 0 1 11.99 0C18.624 0 24 5.376 24 12.009c0 3.64-1.62 6.903-4.18 9.105L2.887 4.18ZM1.817 5.626l16.556 16.556c-.524.33-1.075.62-1.65.866L.951 7.277c.247-.575.537-1.126.866-1.65ZM.322 9.163l14.515 14.515c-.71.172-1.443.282-2.195.322L0 11.358a12 12 0 0 1 .322-2.195Zm-.17 4.862 9.823 9.824a12.02 12.02 0 0 1-9.824-9.824Z"
+        />
+      </symbol>
+      <symbol id="l-resend" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M2.023 0v24h5.553v-8.434h2.998L15.326 24h6.65l-5.372-9.258a7.652 7.652 0 0 0 3.316-3.016c.709-1.21 1.062-2.57 1.062-4.08 0-1.462-.353-2.767-1.062-3.91-.709-1.165-1.692-2.079-2.95-2.742C15.737.331 14.355 0 12.823 0Zm5.553 4.87h4.219c.731 0 1.349.125 1.851.376.526.252.925.618 1.2 1.098.274.457.412.994.412 1.611S15.132 9.12 14.88 9.6c-.229.48-.572.856-1.03 1.13-.434.252-.948.38-1.542.38H7.576Z"
+        />
+      </symbol>
+      <symbol id="l-slack" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313zM8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312zM18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312zM15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z"
+        />
+      </symbol>
+      <symbol id="l-discord" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"
+        />
+      </symbol>
+      <symbol id="l-vercel" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M24 22.525H0l12-21.05 12 21.05z" />
+      </symbol>
+      <symbol id="l-supabase" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M11.9 1.036c-.015-.986-1.26-1.41-1.874-.637L.764 12.05C-.33 13.427.65 15.455 2.409 15.455h9.579l.113 7.51c.014.985 1.259 1.408 1.873.636l9.262-11.653c1.093-1.375.113-3.403-1.645-3.403h-9.642z"
+        />
+      </symbol>
+      <symbol id="l-hubspot" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M18.164 7.93V5.084a2.198 2.198 0 001.267-1.978v-.067A2.2 2.2 0 0017.238.845h-.067a2.2 2.2 0 00-2.193 2.193v.067a2.196 2.196 0 001.252 1.973l.013.006v2.852a6.22 6.22 0 00-2.969 1.31l.012-.01-7.828-6.095A2.497 2.497 0 104.3 4.656l-.012.006 7.697 5.991a6.176 6.176 0 00-1.038 3.446c0 1.343.425 2.588 1.147 3.607l-.013-.02-2.342 2.343a1.968 1.968 0 00-.58-.095h-.002a2.033 2.033 0 102.033 2.033 1.978 1.978 0 00-.1-.595l.005.014 2.317-2.317a6.247 6.247 0 104.782-11.134l-.036-.005zm-.964 9.378a3.206 3.206 0 113.215-3.207v.002a3.206 3.206 0 01-3.207 3.207z"
+        />
+      </symbol>
+      <symbol id="l-gitlab" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="m23.6004 9.5927-.0337-.0862L20.3.9814a.851.851 0 0 0-.3362-.405.8748.8748 0 0 0-.9997.0539.8748.8748 0 0 0-.29.4399l-2.2055 6.748H7.5375l-2.2057-6.748a.8573.8573 0 0 0-.29-.4412.8748.8748 0 0 0-.9997-.0537.8585.8585 0 0 0-.3362.4049L.4332 9.5015l-.0325.0862a6.0657 6.0657 0 0 0 2.0119 7.0105l.0113.0087.03.0213 4.976 3.7264 2.462 1.8633 1.4995 1.1321a1.0085 1.0085 0 0 0 1.2197 0l1.4995-1.1321 2.4619-1.8633 5.006-3.7489.0125-.01a6.0682 6.0682 0 0 0 2.0094-7.003z"
+        />
+      </symbol>
+      <symbol id="l-zoom" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M5.033 14.649H.743a.74.74 0 0 1-.686-.458.74.74 0 0 1 .16-.808L3.19 10.41H1.06A1.06 1.06 0 0 1 0 9.35h3.957c.301 0 .57.18.686.458a.74.74 0 0 1-.161.808L1.51 13.59h2.464c.585 0 1.06.475 1.06 1.06zM24 11.338c0-1.14-.927-2.066-2.066-2.066-.61 0-1.158.265-1.537.686a2.061 2.061 0 0 0-1.536-.686c-1.14 0-2.066.926-2.066 2.066v3.311a1.06 1.06 0 0 0 1.06-1.06v-2.251a1.004 1.004 0 0 1 2.013 0v2.251c0 .586.474 1.06 1.06 1.06v-3.311a1.004 1.004 0 0 1 2.012 0v2.251c0 .586.475 1.06 1.06 1.06zM16.265 12a2.728 2.728 0 1 1-5.457 0 2.728 2.728 0 0 1 5.457 0zm-1.06 0a1.669 1.669 0 1 0-3.338 0 1.669 1.669 0 0 0 3.338 0zm-4.82 0a2.728 2.728 0 1 1-5.458 0 2.728 2.728 0 0 1 5.457 0zm-1.06 0a1.669 1.669 0 1 0-3.338 0 1.669 1.669 0 0 0 3.338 0z"
+        />
+      </symbol>
+      <symbol id="l-paypal" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M7.016 19.198h-4.2a.562.562 0 0 1-.555-.65L5.093.584A.692.692 0 0 1 5.776 0h7.222c3.417 0 5.904 2.488 5.846 5.5-.006.25-.027.5-.066.747A6.794 6.794 0 0 1 12.071 12H8.743a.69.69 0 0 0-.682.583l-.325 2.056-.013.083-.692 4.39-.015.087zM19.79 6.142c-.01.087-.01.175-.023.261a7.76 7.76 0 0 1-7.695 6.598H9.007l-.283 1.795-.013.083-.692 4.39-.134.843-.014.088H6.86l-.497 3.15a.562.562 0 0 0 .555.65h3.612c.34 0 .63-.249.683-.585l.952-6.031a.692.692 0 0 1 .683-.584h2.126a6.793 6.793 0 0 0 6.707-5.752c.306-1.95-.466-3.744-1.89-4.906z"
+        />
+      </symbol>
+      <symbol id="l-sentry" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M13.91 2.505c-.873-1.448-2.972-1.448-3.844 0L6.904 7.92a15.478 15.478 0 0 1 8.53 12.811h-2.221A13.301 13.301 0 0 0 5.784 9.814l-2.926 5.06a7.65 7.65 0 0 1 4.435 5.848H2.194a.365.365 0 0 1-.298-.534l1.413-2.402a5.16 5.16 0 0 0-1.614-.913L.296 19.275a2.182 2.182 0 0 0 .812 2.999 2.24 2.24 0 0 0 1.086.288h6.983a9.322 9.322 0 0 0-3.845-8.318l1.11-1.922a11.47 11.47 0 0 1 4.95 10.24h5.915a17.242 17.242 0 0 0-7.885-15.28l2.244-3.845a.37.37 0 0 1 .504-.13c.255.14 9.75 16.708 9.928 16.9a.365.365 0 0 1-.327.543h-2.287c.029.612.029 1.223 0 1.831h2.297a2.206 2.206 0 0 0 1.922-3.31z"
+        />
+      </symbol>
+      <symbol id="l-cloudflare" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M16.5088 16.8447c.1475-.5068.0908-.9707-.1553-1.3154-.2246-.3164-.6045-.499-1.0615-.5205l-8.6592-.1123a.1559.1559 0 0 1-.1333-.0713c-.0283-.042-.0351-.0986-.021-.1553.0278-.084.1123-.1484.2036-.1562l8.7359-.1123c1.0351-.0489 2.1601-.8868 2.5537-1.9136l.499-1.3013c.0215-.0561.0293-.1128.0147-.168-.5625-2.5463-2.835-4.4453-5.5499-4.4453-2.5039 0-4.6284 1.6177-5.3876 3.8614-.4927-.3658-1.1187-.5625-1.794-.499-1.2026.119-2.1665 1.083-2.2861 2.2856-.0283.31-.0069.6128.0635.894C1.5683 13.171 0 14.7754 0 16.752c0 .1748.0142.3515.0352.5273.0141.083.0844.1475.1689.1475h15.9814c.0909 0 .1758-.0645.2032-.1553l.12-.4268zm2.7568-5.5634c-.0771 0-.1611 0-.2383.0112-.0566 0-.1054.0415-.127.0976l-.3378 1.1744c-.1475.5068-.0918.9707.1543 1.3164.2256.3164.6055.498 1.0625.5195l1.8437.1133c.0557 0 .1055.0263.1329.0703.0283.043.0351.1074.0214.1562-.0283.084-.1132.1485-.204.1553l-1.921.1123c-1.041.0488-2.1582.8867-2.5527 1.914l-.1406.3585c-.0283.0713.0215.1416.0986.1416h6.5977c.0771 0 .1474-.0489.169-.126.1122-.4082.1757-.837.1757-1.2803 0-2.6025-2.125-4.727-4.7344-4.727"
+        />
+      </symbol>
+      <symbol id="l-cloudflareworkers" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="m8.213.063 8.879 12.136-8.67 11.739h2.476l8.665-11.735-8.89-12.14Zm4.728 0 9.02 11.992-9.018 11.883h2.496L24 12.656v-1.199L15.434.063ZM7.178 2.02.01 11.398l-.01 1.2 7.203 9.644 1.238-1.676-6.396-8.556 6.361-8.313Z"
+        />
+      </symbol>
+      <symbol id="l-amazonsqs" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="m7.164 13.58 1.287-1.27a.425.425 0 0 0 .002-.603L7.166 10.42l-.608.601.552.552H5.147v.852h1.97l-.557.55Zm9.82.04 1.715-1.28a.427.427 0 0 0 0-.682l-1.716-1.277-.515.682.686.51H15.44v.853h1.715l-.686.511ZM9.945 12c0 .905-.156 1.758-.449 2.5a7.07 7.07 0 0 1 2.511-.445c.87 0 1.74.148 2.51.445a6.855 6.855 0 0 1-.448-2.5c0-.905.157-1.757.449-2.5-1.543.593-3.479.593-5.022 0 .293.743.45 1.595.45 2.5Zm-2.1 4.136a.424.424 0 0 1 0-.602c.778-.774 1.243-2.095 1.243-3.534 0-1.439-.465-2.76-1.244-3.534a.424.424 0 0 1 0-.602.43.43 0 0 1 .607 0c1.662 1.65 5.45 1.65 7.113 0a.43.43 0 0 1 .732.301.42.42 0 0 1-.126.301c-.778.774-1.243 2.095-1.243 3.534 0 1.439.465 2.76 1.243 3.534a.424.424 0 0 1 0 .602.43.43 0 0 1-.606 0c-1.662-1.65-5.451-1.65-7.113 0a.43.43 0 0 1-.607 0Zm15.299-4.134c0-.397-.155-.77-.438-1.051a1.495 1.495 0 0 0-1.058-.435c-.383 0-.766.145-1.058.435a1.481 1.481 0 0 0 0 2.102c.583.58 1.532.58 2.116 0 .283-.28.438-.654.438-1.05Zm.168 1.654a2.354 2.354 0 0 1-1.664.684 2.354 2.354 0 0 1-1.664-.684 2.33 2.33 0 0 1 0-3.308 2.366 2.366 0 0 1 3.328 0 2.33 2.33 0 0 1 0 3.308ZM3.85 12.012a1.491 1.491 0 0 0-1.496-1.487 1.493 1.493 0 0 0-1.496 1.487c0 .397.155.77.437 1.051.566.561 1.551.561 2.116 0 .283-.281.439-.654.439-1.051Zm.168 1.654a2.354 2.354 0 0 1-1.665.684 2.355 2.355 0 0 1-1.664-.684 2.332 2.332 0 0 1 0-3.308 2.367 2.367 0 0 1 3.329 0 2.33 2.33 0 0 1 0 3.308Zm14.367 4.7a9.034 9.034 0 0 1-6.41 2.639 9.033 9.033 0 0 1-6.41-2.638c-1.175-1.166-1.82-2.56-2.156-3.524l-.81.28c.364 1.047 1.07 2.566 2.36 3.846a9.888 9.888 0 0 0 7.016 2.888 9.888 9.888 0 0 0 7.016-2.888 10.234 10.234 0 0 0 2.43-3.848l-.812-.276a9.37 9.37 0 0 1-2.224 3.522ZM3.407 9.158l-.81-.28c.52-1.484 1.358-2.851 2.363-3.849a9.887 9.887 0 0 1 7.014-2.885 9.885 9.885 0 0 1 7.014 2.885 10.497 10.497 0 0 1 2.43 3.85l-.809.279a9.628 9.628 0 0 0-2.228-3.526 9.03 9.03 0 0 0-6.407-2.636 9.03 9.03 0 0 0-6.408 2.636c-.914.909-1.681 2.161-2.159 3.526Z"
+        />
+      </symbol>
+      <symbol id="l-amazons3" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M20.913 13.147l.12-.895c.947.576 1.258.922 1.354 1.071-.16.031-.562.046-1.474-.176zm-2.174 7.988a.547.547 0 0 0-.005.073c0 .084-.207.405-1.124.768a10.28 10.28 0 0 1-1.438.432c-1.405.325-3.128.504-4.853.504-4.612 0-7.412-1.184-7.412-1.704a.547.547 0 0 0-.005-.073L1.81 5.602c.135.078.28.154.432.227.042.02.086.038.128.057.134.062.272.122.417.18l.179.069c.154.058.314.114.478.168.043.013.084.029.13.043.207.065.423.127.646.187l.176.044c.175.044.353.087.534.127a23.414 23.414 0 0 0 .843.17l.121.023c.252.045.508.085.768.122.071.011.144.02.216.03.2.027.4.053.604.077l.24.027c.245.026.49.05.74.07l.081.009c.275.022.552.04.83.056l.233.012c.21.01.422.018.633.025a33.088 33.088 0 0 0 2.795-.026l.232-.011c.278-.016.555-.034.83-.056l.08-.008c.25-.02.497-.045.742-.072l.238-.026c.205-.024.408-.05.609-.077.07-.01.141-.019.211-.03.261-.037.519-.078.772-.122l.111-.02c.215-.04.427-.082.634-.125l.212-.047c.186-.041.368-.085.546-.13l.166-.042c.225-.06.444-.122.654-.189.04-.012.077-.026.115-.038a10.6 10.6 0 0 0 .493-.173c.058-.021.114-.044.17-.066.15-.06.293-.12.43-.185.038-.017.079-.034.116-.052.153-.073.3-.15.436-.228l-.976 7.245c-2.488-.78-5.805-2.292-7.311-3a1.09 1.09 0 0 0-1.088-1.085c-.6 0-1.088.489-1.088 1.088 0 .6.488 1.089 1.088 1.089.196 0 .378-.056.537-.148 1.72.812 5.144 2.367 7.715 3.15zm-7.42-20.047c5.677 0 9.676 1.759 9.75 2.736l-.014.113c-.01.033-.031.067-.048.101-.015.028-.026.057-.047.087-.024.033-.058.068-.09.102-.028.03-.051.06-.084.09-.038.035-.087.07-.133.105-.04.03-.074.06-.119.091-.053.036-.116.071-.177.107-.05.03-.095.06-.15.09-.068.036-.147.073-.222.11-.059.028-.114.057-.177.085-.084.038-.177.074-.268.111-.068.027-.13.054-.203.082-.097.036-.205.072-.31.107-.075.026-.148.053-.228.079-.111.035-.233.069-.35.103-.085.024-.165.05-.253.073-.124.034-.258.065-.389.098-.093.022-.181.046-.278.068-.139.032-.287.061-.433.091-.098.02-.191.041-.293.06-.155.03-.32.057-.482.084-.1.018-.198.036-.302.052-.166.026-.342.048-.515.072-.11.014-.213.03-.325.044-.181.023-.372.041-.56.06-.11.012-.218.025-.332.036-.188.016-.386.029-.58.043-.122.009-.24.02-.364.028-.207.012-.422.02-.635.028-.12.005-.234.012-.354.016a35.605 35.605 0 0 1-2.069 0c-.12-.004-.234-.011-.352-.016-.214-.008-.43-.016-.637-.028-.122-.008-.238-.02-.36-.027-.195-.015-.394-.028-.584-.044-.11-.01-.215-.024-.324-.035-.19-.02-.384-.038-.568-.06l-.315-.044c-.176-.024-.355-.046-.525-.073-.1-.015-.192-.033-.29-.05-.167-.028-.335-.055-.494-.086-.096-.018-.183-.038-.276-.056-.151-.032-.305-.062-.45-.095-.09-.02-.173-.043-.26-.064-.138-.034-.277-.067-.407-.102-.082-.022-.157-.046-.235-.069a11.75 11.75 0 0 1-.368-.108c-.075-.024-.141-.049-.213-.073-.11-.037-.223-.075-.325-.113-.067-.025-.125-.051-.188-.077-.096-.038-.195-.076-.282-.115-.06-.027-.11-.054-.166-.08-.08-.039-.162-.077-.233-.116-.052-.028-.094-.055-.142-.084-.063-.038-.13-.075-.185-.113-.043-.029-.075-.058-.113-.086-.048-.037-.098-.073-.139-.11-.032-.029-.054-.057-.08-.087-.033-.035-.069-.07-.093-.104-.02-.03-.031-.058-.046-.086-.018-.035-.039-.068-.049-.102l-.015-.113c.076-.977 4.074-2.736 9.748-2.736zm12.182 12.124c-.118-.628-.84-1.291-2.31-2.128l.963-7.16a.531.531 0 0 0 .005-.073C22.16 1.581 16.447 0 11.32 0 6.194 0 .482 1.581.482 3.851a.58.58 0 0 0 .005.072L2.819 21.25c.071 2.002 5.236 2.75 8.5 2.75 1.805 0 3.615-.188 5.098-.531.598-.138 1.133-.3 1.592-.48 1.18-.467 1.789-1.053 1.813-1.739l.945-7.018c.557.131 1.016.197 1.389.197.54 0 .902-.137 1.134-.413a.956.956 0 0 0 .21-.804Z"
+        />
+      </symbol>
+      <symbol id="l-googlepubsub" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M18.3 7.452a2.064 2.064 0 1 1 4.128 0 2.064 2.064 0 0 1-4.128 0zM3.636 9.516a2.064 2.064 0 1 0 0-4.128 2.064 2.064 0 0 0 0 4.128zM12 19.872A2.064 2.064 0 1 0 12 24a2.064 2.064 0 0 0 0-4.128zm-5.774-3.151a2.591 2.591 0 0 0-.118-.48c0-.002 0-.004-.002-.006a2.595 2.595 0 0 0-.2-.436l-.004-.008a2.618 2.618 0 0 0-.276-.39l-.001-.001a2.622 2.622 0 0 0-.346-.336 2.603 2.603 0 0 0-1.643-.592A2.628 2.628 0 1 0 6.264 17.1c0-.13-.02-.254-.038-.38zm8.499-2.53c.033-.047.063-.097.094-.147a3.32 3.32 0 0 0 .201-.37c.026-.055.052-.108.074-.164a3.301 3.301 0 0 0 .242-1.234c0-1.51-1.01-2.772-2.388-3.183a3.277 3.277 0 0 0-.42-.1A2.882 2.882 0 0 0 12 8.94c-.183 0-.359.021-.532.054a3.272 3.272 0 0 0-.428.103 3.325 3.325 0 0 0-2.376 3.179c0 .567.155 1.093.405 1.561.028.054.055.108.086.16.062.102.13.198.201.292.039.051.08.099.12.147a3.314 3.314 0 0 0 4.885.196c.135-.135.254-.284.364-.44zm-8.987.608c.473.433.818 1.002.956 1.651l2.575-1.486a3.83 3.83 0 0 1-.946-1.657L5.738 14.8zm5.302-9.21v2.988A3.79 3.79 0 0 1 12 8.44c.329 0 .643.055.948.133v-2.98c-.3.097-.615.163-.948.163-.337 0-.656-.067-.96-.166zm7.317 9.132L15.711 13.2a3.818 3.818 0 0 1-.914 1.683l2.542 1.46a3.115 3.115 0 0 1 1.018-1.622zm2.007-.249c-.58 0-1.112.194-1.547.513a2.633 2.633 0 0 0-.662.701l-.013.024c-.082.13-.155.265-.212.409-.008.02-.012.041-.02.061a2.588 2.588 0 0 0-.124.421 2.628 2.628 0 1 0 2.578-2.129zm-8.862-9.266a2.52 2.52 0 0 0 .99 0A2.626 2.626 0 0 0 12 0a2.627 2.627 0 0 0-.498 5.206z"
+        />
+      </symbol>
+      <symbol id="l-apachekafka" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M9.71 2.136a1.43 1.43 0 0 0-2.047 0h-.007a1.48 1.48 0 0 0-.421 1.042c0 .41.161.777.422 1.039l.007.007c.257.264.616.426 1.019.426.404 0 .766-.162 1.027-.426l.003-.007c.261-.262.421-.629.421-1.039 0-.408-.159-.777-.421-1.042H9.71zM8.683 22.295c.404 0 .766-.167 1.027-.429l.003-.008c.261-.261.421-.631.421-1.036 0-.41-.159-.778-.421-1.044H9.71a1.42 1.42 0 0 0-1.027-.432 1.4 1.4 0 0 0-1.02.432h-.007c-.26.266-.422.634-.422 1.044 0 .406.161.775.422 1.036l.007.008c.258.262.617.429 1.02.429zm7.89-4.462c.359-.096.683-.33.882-.684l.027-.052a1.47 1.47 0 0 0 .114-1.067 1.454 1.454 0 0 0-.675-.896l-.021-.014a1.425 1.425 0 0 0-1.078-.132c-.36.091-.684.335-.881.686-.2.349-.241.75-.146 1.119.099.363.33.691.675.896h.002c.346.203.737.239 1.101.144zm-6.405-7.342a2.083 2.083 0 0 0-1.485-.627c-.58 0-1.103.242-1.482.627-.378.385-.612.916-.612 1.507s.233 1.124.612 1.514a2.08 2.08 0 0 0 2.967 0c.379-.39.612-.923.612-1.514s-.233-1.122-.612-1.507zm-.835-2.51c.843.141 1.6.552 2.178 1.144h.004c.092.093.182.196.265.299l1.446-.851a3.176 3.176 0 0 1-.047-1.808 3.149 3.149 0 0 1 1.456-1.926l.025-.016a3.062 3.062 0 0 1 2.345-.306c.77.21 1.465.721 1.898 1.482v.002c.431.757.518 1.626.313 2.408a3.145 3.145 0 0 1-1.456 1.928l-.198.118h-.02a3.095 3.095 0 0 1-2.154.201 3.127 3.127 0 0 1-1.514-.944l-1.444.848a4.162 4.162 0 0 1 0 2.879l1.444.846c.413-.47.939-.789 1.514-.944a3.041 3.041 0 0 1 2.371.319l.048.023v.002a3.17 3.17 0 0 1 1.408 1.906 3.215 3.215 0 0 1-.313 2.405l-.026.053-.003-.005a3.147 3.147 0 0 1-1.867 1.436 3.096 3.096 0 0 1-2.371-.318v-.006a3.156 3.156 0 0 1-1.456-1.927 3.175 3.175 0 0 1 .047-1.805l-1.446-.848a3.905 3.905 0 0 1-.265.294l-.004.005a3.938 3.938 0 0 1-2.178 1.138v1.699a3.09 3.09 0 0 1 1.56.862l.002.004c.565.572.914 1.368.914 2.243 0 .873-.35 1.664-.914 2.239l-.002.009a3.1 3.1 0 0 1-2.21.931 3.1 3.1 0 0 1-2.206-.93h-.002v-.009a3.186 3.186 0 0 1-.916-2.239c0-.875.35-1.672.916-2.243v-.004h.002a3.1 3.1 0 0 1 1.558-.862v-1.699a3.926 3.926 0 0 1-2.176-1.138l-.006-.005a4.098 4.098 0 0 1-1.173-2.874c0-1.122.452-2.136 1.173-2.872h.006a3.947 3.947 0 0 1 2.176-1.144V6.289a3.137 3.137 0 0 1-1.558-.864h-.002v-.004a3.192 3.192 0 0 1-.916-2.243c0-.871.35-1.669.916-2.243l.002-.002A3.084 3.084 0 0 1 8.683 0c.861 0 1.641.355 2.21.932v.002h.002c.565.574.914 1.372.914 2.243 0 .876-.35 1.667-.914 2.243l-.002.005a3.142 3.142 0 0 1-1.56.864v1.692zm8.121-1.129l-.012-.019a1.452 1.452 0 0 0-.87-.668 1.43 1.43 0 0 0-1.103.146h.002c-.347.2-.58.529-.677.896-.095.365-.054.768.146 1.119l.007.009c.2.347.519.579.874.673.357.103.755.059 1.098-.144l.019-.009a1.47 1.47 0 0 0 .657-.885 1.493 1.493 0 0 0-.141-1.118"
+        />
+      </symbol>
+      <symbol id="l-rabbitmq" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M23.035 9.601h-7.677a.956.956 0 01-.962-.962V.962a.956.956 0 00-.962-.956H10.56a.956.956 0 00-.962.956V8.64a.956.956 0 01-.962.962H5.762a.956.956 0 01-.961-.962V.962A.956.956 0 003.839 0H.959a.956.956 0 00-.956.962v22.076A.956.956 0 00.965 24h22.07a.956.956 0 00.962-.962V10.58a.956.956 0 00-.962-.98zm-3.86 8.152a1.437 1.437 0 01-1.437 1.443h-1.924a1.437 1.437 0 01-1.436-1.443v-1.917a1.437 1.437 0 011.436-1.443h1.924a1.437 1.437 0 011.437 1.443z"
+        />
+      </symbol>
+      <symbol id="l-snowflake" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M24 3.459c0 .646-.418 1.18-1.141 1.18-.723 0-1.142-.534-1.142-1.18 0-.647.419-1.18 1.142-1.18.723 0 1.141.533 1.141 1.18zm-.228 0c0-.533-.38-.951-.913-.951s-.913.38-.913.95c0 .533.38.952.913.952.57 0 .913-.419.913-.951zm-1.37-.533h.495c.266 0 .456.152.456.38 0 .153-.076.229-.19.305l.19.266v.038h-.266l-.19-.266h-.229v.266h-.266zm.495.228h-.229v.267h.229c.114 0 .152-.038.152-.114.038-.077-.038-.153-.152-.153zM7.602 12.4c.038-.151.076-.304.076-.456 0-.114-.038-.228-.038-.342-.114-.343-.304-.647-.646-.838l-4.87-2.777c-.685-.38-1.56-.152-1.94.533-.381.685-.153 1.56.532 1.94l2.701 1.56-2.701 1.56c-.685.38-.913 1.256-.533 1.94.38.685 1.256.914 1.94.533l4.832-2.777c.343-.267.571-.533.647-.876zm1.332 2.626c-.266-.038-.57.038-.837.19l-4.832 2.777c-.685.38-.913 1.256-.532 1.94.38.686 1.255.914 1.94.533l2.701-1.56v3.12c0 .8.647 1.408 1.446 1.408.799 0 1.407-.647 1.407-1.408v-5.592c0-.761-.57-1.37-1.293-1.408zm4.946-6.088c.266.038.57-.038.837-.19l4.832-2.777c.685-.38.913-1.256.532-1.94-.38-.686-1.255-.914-1.94-.533l-2.701 1.56V1.975c0-.799-.647-1.408-1.446-1.408-.799 0-1.446.609-1.446 1.408V7.53c0 .76.609 1.37 1.332 1.407zM3.265 5.97l4.832 2.777c.266.152.533.19.837.19.723-.038 1.331-.684 1.331-1.407V1.975c0-.799-.646-1.408-1.407-1.408-.799 0-1.446.647-1.446 1.408v3.12l-2.701-1.56c-.685-.38-1.56-.152-1.94.533-.419.646-.19 1.521.494 1.902zm9.093 6.011a.412.412 0 00-.114-.266l-.57-.571a.346.346 0 00-.267-.114.412.412 0 00-.266.114l-.571.57a.411.411 0 00-.114.267c0 .076.038.19.114.267l.57.57a.345.345 0 00.267.114c.076 0 .19-.038.266-.114l.571-.57a.412.412 0 00.114-.267zm1.598.533L11.94 14.53c-.039.038-.153.114-.229.114h-.608a.411.411 0 01-.267-.114L8.82 12.514a.408.408 0 01-.076-.229v-.608c0-.076.038-.19.114-.267l2.016-2.016a.41.41 0 01.267-.114h.608a.41.41 0 01.267.114l2.016 2.016a.347.347 0 01.114.267v.608c-.076.077-.114.19-.19.229zm5.593 5.44l-4.832-2.777c-.266-.152-.57-.19-.837-.152-.723.038-1.332.684-1.332 1.408v5.554c0 .8.647 1.408 1.408 1.408.799 0 1.446-.647 1.446-1.408v-3.12l2.7 1.56c.686.38 1.561.152 1.941-.533.419-.646.19-1.521-.494-1.94zm2.549-7.533l-2.701 1.56 2.7 1.56c.686.38.914 1.256.533 1.94-.38.685-1.255.913-1.94.533l-4.832-2.778a1.644 1.644 0 01-.647-.798c-.037-.153-.076-.305-.076-.457 0-.114.039-.228.039-.342.114-.343.342-.647.646-.837l4.832-2.778c.685-.38 1.56-.152 1.94.533.457.609.19 1.484-.494 1.864"
+        />
+      </symbol>
+      <symbol id="l-datadog" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M19.57 17.04l-1.997-1.316-1.665 2.782-1.937-.567-1.706 2.604.087.82 9.274-1.71-.538-5.794zm-8.649-2.498l1.488-.204c.241.108.409.15.697.223.45.117.97.23 1.741-.16.18-.088.553-.43.704-.625l6.096-1.106.622 7.527-10.444 1.882zm11.325-2.712l-.602.115L20.488 0 .789 2.285l2.427 19.693 2.306-.334c-.184-.263-.471-.581-.96-.989-.68-.564-.44-1.522-.039-2.127.53-1.022 3.26-2.322 3.106-3.956-.056-.594-.15-1.368-.702-1.898-.02.22.017.432.017.432s-.227-.289-.34-.683c-.112-.15-.2-.199-.319-.4-.085.233-.073.503-.073.503s-.186-.437-.216-.807c-.11.166-.137.48-.137.48s-.241-.69-.186-1.062c-.11-.323-.436-.965-.343-2.424.6.421 1.924.321 2.44-.439.171-.251.288-.939-.086-2.293-.24-.868-.835-2.16-1.066-2.651l-.028.02c.122.395.374 1.223.47 1.625.293 1.218.372 1.642.234 2.204-.116.488-.397.808-1.107 1.165-.71.358-1.653-.514-1.713-.562-.69-.55-1.224-1.447-1.284-1.883-.062-.477.275-.763.445-1.153-.243.07-.514.192-.514.192s.323-.334.722-.624c.165-.109.262-.178.436-.323a9.762 9.762 0 0 0-.456.003s.42-.227.855-.392c-.318-.014-.623-.003-.623-.003s.937-.419 1.678-.727c.509-.208 1.006-.147 1.286.257.367.53.752.817 1.569.996.501-.223.653-.337 1.284-.509.554-.61.99-.688.99-.688s-.216.198-.274.51c.314-.249.66-.455.66-.455s-.134.164-.259.426l.03.043c.366-.22.797-.394.797-.394s-.123.156-.268.358c.277-.002.838.012 1.056.037 1.285.028 1.552-1.374 2.045-1.55.618-.22.894-.353 1.947.68.903.888 1.609 2.477 1.259 2.833-.294.295-.874-.115-1.516-.916a3.466 3.466 0 0 1-.716-1.562 1.533 1.533 0 0 0-.497-.85s.23.51.23.96c0 .246.03 1.165.424 1.68-.039.076-.057.374-.1.43-.458-.554-1.443-.95-1.604-1.067.544.445 1.793 1.468 2.273 2.449.453.927.186 1.777.416 1.997.065.063.976 1.197 1.15 1.767.306.994.019 2.038-.381 2.685l-1.117.174c-.163-.045-.273-.068-.42-.153.08-.143.241-.5.243-.572l-.063-.111c-.348.492-.93.97-1.414 1.245-.633.359-1.363.304-1.838.156-1.348-.415-2.623-1.327-2.93-1.566 0 0-.01.191.048.234.34.383 1.119 1.077 1.872 1.56l-1.605.177.759 5.908c-.337.048-.39.071-.757.124-.325-1.147-.946-1.895-1.624-2.332-.599-.384-1.424-.47-2.214-.314l-.05.059a2.851 2.851 0 0 1 1.863.444c.654.413 1.181 1.481 1.375 2.124.248.822.42 1.7-.248 2.632-.476.662-1.864 1.028-2.986.237.3.481.705.876 1.25.95.809.11 1.577-.03 2.106-.574.452-.464.69-1.434.628-2.456l.714-.104.258 1.834 11.827-1.424zM15.05 6.848c-.034.075-.085.125-.007.37l.004.014.013.032.032.073c.14.287.295.558.552.696.067-.011.136-.019.207-.023.242-.01.395.028.492.08.009-.048.01-.119.005-.222-.018-.364.072-.982-.626-1.308-.264-.122-.634-.084-.757.068a.302.302 0 0 1 .058.013c.186.066.06.13.027.207m1.958 3.392c-.092-.05-.52-.03-.821.005-.574.068-1.193.267-1.328.372-.247.191-.135.523.047.66.511.382.96.638 1.432.575.29-.038.546-.497.728-.914.124-.288.124-.598-.058-.698m-5.077-2.942c.162-.154-.805-.355-1.556.156-.554.378-.571 1.187-.041 1.646.053.046.096.078.137.104a4.77 4.77 0 0 1 1.396-.412c.113-.125.243-.345.21-.745-.044-.542-.455-.456-.146-.749"
+        />
+      </symbol>
+      <symbol id="l-pagerduty" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M16.965 1.18C15.085.164 13.769 0 10.683 0H3.73v14.55h6.926c2.743 0 4.8-.164 6.61-1.37 1.975-1.303 3.004-3.484 3.004-6.007 0-2.716-1.262-4.896-3.305-5.994zm-5.5 10.326h-4.21V3.113l3.977-.027c3.62-.028 5.43 1.234 5.43 4.128 0 3.113-2.248 4.292-5.197 4.292zM3.73 17.61h3.525V24H3.73Z"
+        />
+      </symbol>
+      <symbol id="l-microsoftteams" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M20.625 8.127q-.55 0-1.025-.205-.475-.205-.832-.563-.358-.357-.563-.832Q18 6.053 18 5.502q0-.54.205-1.02t.563-.837q.357-.358.832-.563.474-.205 1.025-.205.54 0 1.02.205t.837.563q.358.357.563.837.205.48.205 1.02 0 .55-.205 1.025-.205.475-.563.832-.357.358-.837.563-.48.205-1.02.205zm0-3.75q-.469 0-.797.328-.328.328-.328.797 0 .469.328.797.328.328.797.328.469 0 .797-.328.328-.328.328-.797 0-.469-.328-.797-.328-.328-.797-.328zM24 10.002v5.578q0 .774-.293 1.46-.293.685-.803 1.194-.51.51-1.195.803-.686.293-1.459.293-.445 0-.908-.105-.463-.106-.85-.329-.293.95-.855 1.729-.563.78-1.319 1.336-.756.557-1.67.861-.914.305-1.898.305-1.148 0-2.162-.398-1.014-.399-1.805-1.102-.79-.703-1.312-1.664t-.674-2.086h-5.8q-.411 0-.704-.293T0 16.881V6.873q0-.41.293-.703t.703-.293h8.59q-.34-.715-.34-1.5 0-.727.275-1.365.276-.639.75-1.114.475-.474 1.114-.75.638-.275 1.365-.275t1.365.275q.639.276 1.114.75.474.475.75 1.114.275.638.275 1.365t-.275 1.365q-.276.639-.75 1.113-.475.475-1.114.75-.638.276-1.365.276-.188 0-.375-.024-.188-.023-.375-.058v1.078h10.875q.469 0 .797.328.328.328.328.797zM12.75 2.373q-.41 0-.78.158-.368.158-.638.434-.27.275-.428.639-.158.363-.158.773 0 .41.158.78.159.368.428.638.27.27.639.428.369.158.779.158.41 0 .773-.158.364-.159.64-.428.274-.27.433-.639.158-.369.158-.779 0-.41-.158-.773-.159-.364-.434-.64-.275-.275-.639-.433-.363-.158-.773-.158zM6.937 9.814h2.25V7.94H2.814v1.875h2.25v6h1.875zm10.313 7.313v-6.75H12v6.504q0 .41-.293.703t-.703.293H8.309q.152.809.556 1.5.405.691.985 1.19.58.497 1.318.779.738.281 1.582.281.926 0 1.746-.352.82-.351 1.436-.966.615-.616.966-1.43.352-.815.352-1.752zm5.25-1.547v-5.203h-3.75v6.855q.305.305.691.452.387.146.809.146.469 0 .879-.176.41-.175.715-.48.304-.305.48-.715t.176-.879Z"
+        />
+      </symbol>
+      <symbol id="l-opsgenie" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M12.002 0a5.988 5.988 0 1 1 0 11.975 5.988 5.988 0 0 1 0-11.975zm9.723 13.026h-.03l-4.527-2.242a.671.671 0 0 0-.876.268 22.408 22.408 0 0 1-4.306 5.217 22.407 22.407 0 0 1-4.286-5.2.671.671 0 0 0-.876-.269l-4.535 2.226h-.03a.671.671 0 0 0-.248.902 28.85 28.85 0 0 0 4.55 5.933l-.002.001c.024.025.05.048.075.072.335.335.676.664 1.027.981.081.074.165.144.247.217.315.278.632.555.96.82.144.117.295.227.441.341.277.216.552.434.837.639.44.318.888.625 1.346.917a.963.963 0 0 0 1.007.017c.487-.312.962-.64 1.428-.98.068-.05.132-.103.2-.153.358-.266.713-.537 1.06-.82.234-.19.46-.39.688-.588.17-.147.34-.291.506-.442.295-.268.58-.545.864-.825.061-.06.127-.118.188-.179l-.004-.002a28.852 28.852 0 0 0 4.565-5.949.671.671 0 0 0-.269-.902z"
+        />
+      </symbol>
+      <symbol id="l-paddle" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M2.363 7.904v.849a3.95 3.95 0 0 1 3.65 2.425c.198.476.3.987.299 1.502h.791c0-1.04.416-2.037 1.157-2.772a3.962 3.962 0 0 1 2.792-1.149V7.91a3.959 3.959 0 0 1-3.65-2.425 3.893 3.893 0 0 1-.299-1.502h-.791c0 1.04-.416 2.037-1.157 2.772a3.96 3.96 0 0 1-2.792 1.149M13.105 2.51H6.312V0h6.793c4.772 0 8.532 3.735 8.532 8.314 0 4.58-3.76 8.314-8.532 8.314H9.156V24H6.312v-9.882h6.793c3.319 0 5.688-2.352 5.688-5.804 0-3.451-2.37-5.804-5.688-5.804"
+        />
+      </symbol>
+      <symbol id="l-intercom" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M21 0H3C1.343 0 0 1.343 0 3v18c0 1.658 1.343 3 3 3h18c1.658 0 3-1.342 3-3V3c0-1.657-1.342-3-3-3zm-5.801 4.399c0-.44.36-.8.802-.8.44 0 .8.36.8.8v10.688c0 .442-.36.801-.8.801-.443 0-.802-.359-.802-.801V4.399zM11.2 3.994c0-.44.357-.799.8-.799s.8.359.8.799v11.602c0 .44-.357.8-.8.8s-.8-.36-.8-.8V3.994zm-4 .405c0-.44.359-.8.799-.8.443 0 .802.36.802.8v10.688c0 .442-.36.801-.802.801-.44 0-.799-.359-.799-.801V4.399zM3.199 6c0-.442.36-.8.802-.8.44 0 .799.358.799.8v7.195c0 .441-.359.8-.799.8-.443 0-.802-.36-.802-.8V6zM20.52 18.202c-.123.105-3.086 2.593-8.52 2.593-5.433 0-8.397-2.486-8.521-2.593-.335-.288-.375-.792-.086-1.128.285-.334.79-.375 1.125-.09.047.041 2.693 2.211 7.481 2.211 4.848 0 7.456-2.186 7.479-2.207.334-.289.839-.25 1.128.086.289.336.25.84-.086 1.128zm.281-5.007c0 .441-.36.8-.801.8-.441 0-.801-.36-.801-.8V6c0-.442.361-.8.801-.8.441 0 .801.357.801.8v7.195z"
+        />
+      </symbol>
+      <symbol id="l-square" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M4.01 0A4.01 4.01 0 000 4.01v15.98c0 2.21 1.8 4 4.01 4.01h15.98C22.2 24 24 22.2 24 19.99V4A4.01 4.01 0 0019.99 0H4zm1.62 4.36h12.74c.7 0 1.26.57 1.26 1.27v12.74c0 .7-.56 1.27-1.26 1.27H5.63c-.7 0-1.26-.57-1.26-1.27V5.63a1.27 1.27 0 011.26-1.27zm3.83 4.35a.73.73 0 00-.73.73v5.09c0 .4.32.72.72.72h5.1a.73.73 0 00.73-.72V9.44a.73.73 0 00-.73-.73h-5.1Z"
+        />
+      </symbol>
+      <symbol id="l-twitch" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"
+        />
+      </symbol>
+      <symbol id="l-jira" viewBox="0 0 24 24" fill="currentColor">
+        <path
+          d="M11.571 11.513H0a5.218 5.218 0 0 0 5.232 5.215h2.13v2.057A5.215 5.215 0 0 0 12.575 24V12.518a1.005 1.005 0 0 0-1.005-1.005zm5.723-5.756H5.736a5.215 5.215 0 0 0 5.215 5.214h2.129v2.058a5.218 5.218 0 0 0 5.215 5.214V6.758a1.001 1.001 0 0 0-1.001-1.001zM23.013 0H11.455a5.215 5.215 0 0 0 5.215 5.215h2.129v2.057A5.215 5.215 0 0 0 24 12.483V1.005A1.001 1.001 0 0 0 23.013 0Z"
+        />
+      </symbol>
+      <symbol
+        id="u-split"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M16 3h5v5" />
+        <path d="M8 3H3v5" />
+        <path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3" />
+        <path d="m15 9 6-6" />
+      </symbol>
+      <symbol
+        id="u-filter"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+      </symbol>
+      <symbol
+        id="u-shield-check"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path
+          d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"
+        />
+        <path d="m9 12 2 2 4-4" />
+      </symbol>
+      <symbol
+        id="u-signature"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path
+          d="m21 17-2.156-1.868A.5.5 0 0 0 18 15.5v.5a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1c0-2.545-3.991-3.97-8.5-4a1 1 0 0 0 0 5c4.153 0 4.745-11.295 5.708-13.5a2.5 2.5 0 1 1 3.31 3.284"
+        />
+        <path d="M3 21h18" />
+      </symbol>
+      <symbol
+        id="u-key-round"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path
+          d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"
+        />
+        <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+      </symbol>
+      <symbol
+        id="u-building-2"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z" />
+        <path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2" />
+        <path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2" />
+        <path d="M10 6h4" />
+        <path d="M10 10h4" />
+        <path d="M10 14h4" />
+        <path d="M10 18h4" />
+      </symbol>
+      <symbol
+        id="u-users"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <circle cx="9" cy="7" r="4" />
+        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+        <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+      </symbol>
+      <symbol
+        id="u-tags"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="m15 5 6.3 6.3a2.4 2.4 0 0 1 0 3.4L17 19" />
+        <path
+          d="M9.586 5.586A2 2 0 0 0 8.172 5H3a1 1 0 0 0-1 1v5.172a2 2 0 0 0 .586 1.414L8.29 18.29a2.426 2.426 0 0 0 3.42 0l3.58-3.58a2.426 2.426 0 0 0 0-3.42z"
+        />
+        <circle cx="6.5" cy="9.5" r=".5" fill="currentColor" />
+      </symbol>
+      <symbol
+        id="u-list-checks"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="m3 17 2 2 4-4" />
+        <path d="m3 7 2 2 4-4" />
+        <path d="M13 6h8" />
+        <path d="M13 12h8" />
+        <path d="M13 18h8" />
+      </symbol>
+      <symbol
+        id="u-refresh-cw"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+        <path d="M21 3v5h-5" />
+        <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+        <path d="M8 16H3v5" />
+      </symbol>
+      <symbol
+        id="u-history"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+        <path d="M3 3v5h5" />
+        <path d="M12 7v5l4 2" />
+      </symbol>
+      <symbol
+        id="u-rotate-ccw"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+        <path d="M3 3v5h5" />
+      </symbol>
+      <symbol
+        id="u-scan-search"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+        <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+        <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+        <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+        <circle cx="12" cy="12" r="3" />
+        <path d="m16 16-1.9-1.9" />
+      </symbol>
+      <symbol
+        id="u-gauge"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="m12 14 4-4" />
+        <path d="M3.34 19a10 10 0 1 1 17.32 0" />
+      </symbol>
+      <symbol
+        id="u-bell-ring"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+        <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+        <path d="M4 2C2.8 3.7 2 5.7 2 8" />
+        <path d="M22 8c0-2.3-.8-4.3-2-6" />
+      </symbol>
+      <symbol
+        id="u-activity"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path
+          d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"
+        />
+      </symbol>
+      <symbol
+        id="u-chart-gantt"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M10 6h8" />
+        <path d="M12 16h6" />
+        <path d="M3 3v16a2 2 0 0 0 2 2h16" />
+        <path d="M8 11h7" />
+      </symbol>
+      <symbol
+        id="u-terminal"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <polyline points="4 17 10 11 4 5" />
+        <line x1="12" x2="20" y1="19" y2="19" />
+      </symbol>
+      <symbol
+        id="u-file-code-2"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M4 22h14a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v4" />
+        <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+        <path d="m5 12-3 3 3 3" />
+        <path d="m9 18 3-3-3-3" />
+      </symbol>
+      <symbol
+        id="u-braces"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path
+          d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"
+        />
+        <path
+          d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"
+        />
+      </symbol>
+      <symbol
+        id="u-app-window"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <rect x="2" y="4" width="20" height="16" rx="2" />
+        <path d="M10 4v4" />
+        <path d="M2 8h20" />
+        <path d="M6 4v4" />
+      </symbol>
+      <symbol
+        id="u-arrow-down-left"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M17 7 7 17" />
+        <path d="M17 17H7V7" />
+      </symbol>
+      <symbol
+        id="u-arrow-up-right"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M7 7h10v10" />
+        <path d="M7 17 17 7" />
+      </symbol>
+      <symbol
+        id="u-arrow-left-right"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M8 3 4 7l4 4" />
+        <path d="M4 7h16" />
+        <path d="m16 21 4-4-4-4" />
+        <path d="M20 17H4" />
+      </symbol>
+      <symbol
+        id="u-globe"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <circle cx="12" cy="12" r="10" />
+        <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+        <path d="M2 12h20" />
+      </symbol>
+      <symbol
+        id="u-mail"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <rect width="20" height="16" x="2" y="4" rx="2" />
+        <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+      </symbol>
+      <symbol
+        id="u-webhook"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path
+          d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2"
+        />
+        <path d="m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.06" />
+        <path d="m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8" />
+      </symbol>
+      <symbol
+        id="u-box"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path
+          d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"
+        />
+        <path d="m3.3 7 8.7 5 8.7-5" />
+        <path d="M12 22V12" />
+      </symbol>
+      <symbol
+        id="u-zap"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path
+          d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"
+        />
+      </symbol>
+      <symbol
+        id="u-layers"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path
+          d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"
+        />
+        <path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65" />
+        <path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65" />
+      </symbol>
+    </svg>
+
+    <div class="stage">
+      <nav class="index" aria-label="Mocked pages">
+        <button data-go="home">Home</button>
+        <button data-go="pricing">Pricing</button>
+        <button data-go="access">Sign up</button>
+        <button data-go="map">Site map</button>
+        <span class="gap"></span>
+        <button data-auth-set="out">Signed out</button>
+        <button data-auth-set="in">Signed in</button>
+        <span class="bar"></span>
+        <button data-theme-set="light">Light</button>
+        <button data-theme-set="dark">Dark</button>
+      </nav>
+
+      <div class="window" data-auth="out" data-screen="home">
+        <!-- ================= Site header ================= -->
+        <header class="site">
+          <button class="brand" data-go="home">
+            <span class="mark">
+              <svg width="15" height="15"><use href="#i-hook" /></svg>
+            </span>
+            Durablehooks
+          </button>
+          <nav aria-label="Site">
+            <button data-go="home">Receive</button>
+            <button data-go="home">Send</button>
+            <button data-go="pricing" data-nav="pricing">Pricing</button>
+            <button class="opt">Docs</button>
+            <button class="opt">GitHub</button>
+          </nav>
+          <span class="spacer"></span>
+          <button class="signin-link out-only">Sign in</button>
+          <button class="btn primary out-only" data-go="access">
+            Get started
+          </button>
+          <button class="btn primary in-only">Dashboard</button>
+          <span class="avatar in-only"></span>
+        </header>
+
+        <!-- ================= Home ================= -->
+        <section class="screen on" data-screen="home">
+          <div class="hero">
+            <div class="wrap">
+              <h1>
+                <span class="gin">Receive</span> and
+                <span class="gout">send</span> webhooks, reliably
+              </h1>
+              <p>
+                Open-source webhook infrastructure on Cloudflare, for the
+                webhooks you receive and the ones you send your customers.
+              </p>
+              <div class="cta">
+                <button class="btn primary lg out-only" data-go="access">
+                  Start for free
+                </button>
+                <button class="btn primary lg in-only">Open dashboard</button>
+                <button class="btn lg">Read docs</button>
+              </div>
+              <div class="fine">Free to start. No credit card required.</div>
+
+              <svg
+                class="dia"
+                viewBox="0 0 860 290"
+                role="img"
+                aria-label="Webhooks from Stripe, GitHub, Shopify and your app pass through Durablehooks to your API, localhost, your customers and Cloudflare Queues"
+              >
+                <defs>
+                  <linearGradient id="g-hub" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stop-color="#3291ff" />
+                    <stop offset="0.5" stop-color="#b02fc2" />
+                    <stop offset="1" stop-color="#ff7a18" />
+                  </linearGradient>
+                  <filter
+                    id="f-glow"
+                    x="-80%"
+                    y="-80%"
+                    width="260%"
+                    height="260%"
+                  >
+                    <feGaussianBlur stdDeviation="16" />
+                  </filter>
+                </defs>
+                <path class="wire in" d="M160 34C290 34 270 145 392 145" />
+                <path class="wire in" d="M160 108C290 108 270 145 392 145" />
+                <path class="wire in" d="M160 182C290 182 270 145 392 145" />
+                <path class="wire out" d="M160 256C290 256 270 145 392 145" />
+                <path class="wire in" d="M468 145C590 145 570 34 680 34" />
+                <path class="wire in" d="M468 145C590 145 570 108 680 108" />
+                <path class="wire out" d="M468 145C590 145 570 182 680 182" />
+                <path class="wire out" d="M468 145C590 145 570 256 680 256" />
+                <path
+                  class="flow in"
+                  style="animation-delay: 0s"
+                  d="M160 34C290 34 270 145 392 145"
+                />
+                <path
+                  class="flow in"
+                  style="animation-delay: 0.9s"
+                  d="M160 108C290 108 270 145 392 145"
+                />
+                <path
+                  class="flow in"
+                  style="animation-delay: 1.8s"
+                  d="M160 182C290 182 270 145 392 145"
+                />
+                <path
+                  class="flow out"
+                  style="animation-delay: 2.7s"
+                  d="M160 256C290 256 270 145 392 145"
+                />
+                <path
+                  class="flow in"
+                  style="animation-delay: 1.3s"
+                  d="M468 145C590 145 570 34 680 34"
+                />
+                <path
+                  class="flow in"
+                  style="animation-delay: 2.2s"
+                  d="M468 145C590 145 570 108 680 108"
+                />
+                <path
+                  class="flow out"
+                  style="animation-delay: 3.1s"
+                  d="M468 145C590 145 570 182 680 182"
+                />
+                <path
+                  class="flow out"
+                  style="animation-delay: 4s"
+                  d="M468 145C590 145 570 256 680 256"
+                />
+                <rect
+                  class="chip"
+                  x="10"
+                  y="14"
+                  width="150"
+                  height="40"
+                  rx="20"
+                />
+                <use
+                  href="#l-stripe"
+                  x="26"
+                  y="26"
+                  width="16"
+                  height="16"
+                  style="color: #635bff"
+                />
+                <text x="52" y="38.5">Stripe</text>
+                <rect
+                  class="chip"
+                  x="10"
+                  y="88"
+                  width="150"
+                  height="40"
+                  rx="20"
+                />
+                <use href="#l-github" x="26" y="100" width="16" height="16" />
+                <text x="52" y="112.5">GitHub</text>
+                <rect
+                  class="chip"
+                  x="10"
+                  y="162"
+                  width="150"
+                  height="40"
+                  rx="20"
+                />
+                <use
+                  href="#l-shopify"
+                  x="26"
+                  y="174"
+                  width="16"
+                  height="16"
+                  style="color: #7ab55c"
+                />
+                <text x="52" y="186.5">Shopify</text>
+                <rect
+                  class="chip"
+                  x="10"
+                  y="236"
+                  width="150"
+                  height="40"
+                  rx="20"
+                />
+                <use
+                  href="#u-app-window"
+                  x="26"
+                  y="248"
+                  width="16"
+                  height="16"
+                  class="out"
+                />
+                <text x="52" y="260.5">Your app</text>
+                <rect
+                  class="chip"
+                  x="680"
+                  y="14"
+                  width="170"
+                  height="40"
+                  rx="20"
+                />
+                <use
+                  href="#u-globe"
+                  x="696"
+                  y="26"
+                  width="16"
+                  height="16"
+                  class="in"
+                />
+                <text x="722" y="38.5">Your API</text>
+                <rect
+                  class="chip"
+                  x="680"
+                  y="88"
+                  width="170"
+                  height="40"
+                  rx="20"
+                />
+                <use
+                  href="#u-terminal"
+                  x="696"
+                  y="100"
+                  width="16"
+                  height="16"
+                  class="in"
+                />
+                <text x="722" y="112.5">localhost</text>
+                <rect
+                  class="chip"
+                  x="680"
+                  y="162"
+                  width="170"
+                  height="40"
+                  rx="20"
+                />
+                <use
+                  href="#u-users"
+                  x="696"
+                  y="174"
+                  width="16"
+                  height="16"
+                  class="out"
+                />
+                <text x="722" y="186.5">Your customers</text>
+                <rect
+                  class="chip"
+                  x="680"
+                  y="236"
+                  width="170"
+                  height="40"
+                  rx="20"
+                />
+                <use
+                  href="#l-cloudflare"
+                  x="696"
+                  y="248"
+                  width="16"
+                  height="16"
+                  style="color: #f38020"
+                />
+                <text x="722" y="260.5">Cloudflare Queues</text>
+                <rect
+                  x="388"
+                  y="103"
+                  width="84"
+                  height="84"
+                  rx="24"
+                  fill="url(#g-hub)"
+                  filter="url(#f-glow)"
+                  opacity="0.6"
+                />
+                <rect
+                  x="390"
+                  y="105"
+                  width="80"
+                  height="80"
+                  rx="22"
+                  fill="url(#g-hub)"
+                />
+                <rect
+                  class="hub"
+                  x="392"
+                  y="107"
+                  width="76"
+                  height="76"
+                  rx="20"
+                />
+                <use
+                  class="hubicon"
+                  href="#i-hook"
+                  x="412"
+                  y="127"
+                  width="36"
+                  height="36"
+                />
+                <text class="cap" x="430" y="210" text-anchor="middle">
+                  stored · queued · retried
+                </text>
+              </svg>
+            </div>
+          </div>
+
+          <div class="logos">
+            <div class="wrap">
+              <small>Works with every provider</small>
+              <div class="logorow">
+                <span class="lg"
+                  ><svg width="17" height="17" style="color: #635bff">
+                    <use href="#l-stripe" /></svg
+                  >Stripe</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17"><use href="#l-github" /></svg
+                  >GitHub</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17" style="color: #7ab55c">
+                    <use href="#l-shopify" /></svg
+                  >Shopify</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17" style="color: #6c47ff">
+                    <use href="#l-clerk" /></svg
+                  >Clerk</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17" style="color: #f22f46">
+                    <use href="#l-twilio" /></svg
+                  >Twilio</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17" style="color: #5e6ad2">
+                    <use href="#l-linear" /></svg
+                  >Linear</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17"><use href="#l-resend" /></svg
+                  >Resend</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17" style="color: #e01e5a">
+                    <use href="#l-slack" /></svg
+                  >Slack</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17" style="color: #5865f2">
+                    <use href="#l-discord" /></svg
+                  >Discord</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17"><use href="#l-vercel" /></svg
+                  >Vercel</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17" style="color: #3fcf8e">
+                    <use href="#l-supabase" /></svg
+                  >Supabase</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17" style="color: #ff7a59">
+                    <use href="#l-hubspot" /></svg
+                  >HubSpot</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17" style="color: #fc6d26">
+                    <use href="#l-gitlab" /></svg
+                  >GitLab</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17" style="color: #0b5cff">
+                    <use href="#l-zoom" /></svg
+                  >Zoom</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17" style="color: #0070e0">
+                    <use href="#l-paypal" /></svg
+                  >PayPal</span
+                >
+                <span class="lg"
+                  ><svg width="17" height="17" style="color: #9146ff">
+                    <use href="#l-twitch" /></svg
+                  >Twitch</span
+                >
+              </div>
+            </div>
+          </div>
+
+          <!-- Receive -->
+          <div class="band">
+            <div class="wrap">
+              <div class="kicker in">
+                <svg width="13" height="13">
+                  <use href="#u-arrow-down-left" /></svg
+                >Receive
+              </div>
+              <h2>Receive webhooks from any provider</h2>
+              <p class="lede tight">
+                Give each provider a Durablehooks URL. Every webhook is stored,
+                then delivered to your endpoints.
+              </p>
+
+              <div class="grid6">
+                <div class="ft">
+                  <span class="ic in"
+                    ><svg width="17" height="17"><use href="#u-split" /></svg
+                  ></span>
+                  <h3>Route and fan out</h3>
+                  <p>Send each source to one destination or to many.</p>
+                  <div class="ui">
+                    <div class="line">
+                      <b>stripe</b>
+                      <svg width="22" height="16"><use href="#i-arrow" /></svg>
+                      <span class="clip mono">api.acme.dev</span>
+                    </div>
+                    <div class="line">
+                      <b>stripe</b>
+                      <svg width="22" height="16"><use href="#i-arrow" /></svg>
+                      <span class="clip mono">audit.acme.dev</span>
+                    </div>
+                    <div class="line">
+                      <b>github</b>
+                      <svg width="22" height="16"><use href="#i-arrow" /></svg>
+                      <span class="clip mono">deploy.acme.dev</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ft">
+                  <span class="ic in"
+                    ><svg width="17" height="17"><use href="#u-filter" /></svg
+                  ></span>
+                  <h3>Filter what gets delivered</h3>
+                  <p>Drop the events a destination doesn't need.</p>
+                  <div class="ui">
+                    <div class="line">
+                      <span class="tag mono">type</span>
+                      <span class="faint">matches</span>
+                      <span class="tag mono">invoice.*</span>
+                    </div>
+                    <div class="line">
+                      <span class="dot delivered"></span>
+                      <span class="clip mono">invoice.paid</span>
+                    </div>
+                    <div class="line off">
+                      <span class="dot none"></span>
+                      <span class="clip mono">customer.updated</span>
+                      <span class="spacer"></span>skipped
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ft">
+                  <span class="ic in"
+                    ><svg width="17" height="17">
+                      <use href="#u-shield-check" /></svg
+                  ></span>
+                  <h3>Verify signatures</h3>
+                  <p>Built in for Stripe, GitHub, Shopify and more.</p>
+                  <div class="ui">
+                    <div class="line">
+                      <span class="clip mono">stripe-signature</span>
+                    </div>
+                    <div class="line">
+                      <span class="clip mono"
+                        >t=1795813200,v1=5257a869e7ec…</span
+                      >
+                    </div>
+                    <div class="line">
+                      <span class="dot delivered"></span><b>Verified</b>
+                      <span class="spacer"></span>
+                      <span class="faint">forwarded byte for byte</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Send -->
+          <div class="band">
+            <div class="wrap">
+              <div class="kicker out">
+                <svg width="13" height="13">
+                  <use href="#u-arrow-up-right" /></svg
+                >Send
+              </div>
+              <h2>Send webhooks to your customers</h2>
+              <p class="lede tight">
+                Post an event once. Durablehooks signs it and delivers it to
+                every endpoint that subscribed.
+              </p>
+
+              <div class="grid6">
+                <div class="ft">
+                  <span class="ic out"
+                    ><svg width="17" height="17">
+                      <use href="#u-signature" /></svg
+                  ></span>
+                  <h3>Sign every payload</h3>
+                  <p>
+                    A secret per endpoint, so customers can verify it's you.
+                  </p>
+                  <div class="ui">
+                    <div class="line">
+                      <span class="clip mono">x-durablehooks-signature</span>
+                    </div>
+                    <div class="line">
+                      <span class="clip mono"
+                        >t=1795813200,v1=9f2c41d07ab3…</span
+                      >
+                    </div>
+                    <div class="line">
+                      <span class="dot delivered"></span><b>Signed</b>
+                      <span class="spacer"></span>
+                      <span class="faint">secret rotates without downtime</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ft">
+                  <span class="ic out"
+                    ><svg width="17" height="17">
+                      <use href="#u-building-2" /></svg
+                  ></span>
+                  <h3>Endpoints for every customer</h3>
+                  <p>
+                    Each customer adds their own URLs, kept apart from the rest.
+                  </p>
+                  <div class="ui">
+                    <div class="line">
+                      <b>acme</b>
+                      <span class="clip mono">hooks.acme.dev</span>
+                      <span class="spacer"></span>
+                      <span class="dot delivered"></span>
+                    </div>
+                    <div class="line">
+                      <b>globex</b>
+                      <span class="clip mono">api.globex.com/events</span>
+                      <span class="spacer"></span>
+                      <span class="dot delivered"></span>
+                    </div>
+                    <div class="line">
+                      <b>initech</b>
+                      <span class="clip mono">initech.io/webhooks</span>
+                      <span class="spacer"></span>
+                      <span class="dot failed"></span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ft">
+                  <span class="ic out"
+                    ><svg width="17" height="17"><use href="#u-tags" /></svg
+                  ></span>
+                  <h3>Subscribe by event type</h3>
+                  <p>Each endpoint gets only the events it asked for.</p>
+                  <div class="ui">
+                    <div class="line">
+                      <span class="clip mono">hooks.acme.dev</span>
+                      <span class="spacer"></span>
+                      <span class="tag mono">invoice.*</span>
+                    </div>
+                    <div class="line">
+                      <span class="clip mono">api.globex.com/events</span>
+                      <span class="spacer"></span>
+                      <span class="tag mono">user.created</span>
+                    </div>
+                    <div class="line">
+                      <span class="clip mono">initech.io/webhooks</span>
+                      <span class="spacer"></span>
+                      <span class="tag">all events</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="chan">
+                <b>Deliver to</b>
+                <span class="pill"
+                  ><svg width="15" height="15" style="color: var(--dh-out-s)">
+                    <use href="#u-webhook" /></svg
+                  >Webhooks</span
+                >
+                <span class="pill"
+                  ><svg width="15" height="15" style="color: #f38020">
+                    <use href="#l-cloudflare" /></svg
+                  >Cloudflare Queues</span
+                >
+                <span class="pill"
+                  ><svg width="15" height="15" style="color: #ff4f8b">
+                    <use href="#l-amazonsqs" /></svg
+                  >AWS SQS</span
+                >
+                <span class="pill"
+                  ><svg width="15" height="15" style="color: #569a31">
+                    <use href="#l-amazons3" /></svg
+                  >Amazon S3</span
+                >
+                <span class="pill"
+                  ><svg width="15" height="15" style="color: #4285f4">
+                    <use href="#l-googlepubsub" /></svg
+                  >Google Pub/Sub</span
+                >
+                <span class="pill"
+                  ><svg width="15" height="15">
+                    <use href="#l-apachekafka" /></svg
+                  >Kafka</span
+                >
+                <span class="pill"
+                  ><svg width="15" height="15" style="color: #ff6600">
+                    <use href="#l-rabbitmq" /></svg
+                  >RabbitMQ</span
+                >
+                <span class="pill"
+                  ><svg width="15" height="15" style="color: #29b5e8">
+                    <use href="#l-snowflake" /></svg
+                  >Snowflake</span
+                >
+                <span class="pill"
+                  ><svg width="15" height="15" style="color: #8a5fd0">
+                    <use href="#l-datadog" /></svg
+                  >Datadog</span
+                >
+              </div>
+
+              <div class="portal">
+                <div class="psay">
+                  <span class="ic out"
+                    ><svg width="17" height="17">
+                      <use href="#u-app-window" /></svg
+                  ></span>
+                  <h3>A portal for your customers</h3>
+                  <p>
+                    Embed it in your app. Customers add endpoints, choose
+                    events, read logs and replay failures themselves.
+                  </p>
+                  <ul class="ticks">
+                    <li>
+                      <span class="dot delivered"></span>Embed it, or send a
+                      link
+                    </li>
+                    <li>
+                      <span class="dot delivered"></span>Your logo, colours and
+                      domain
+                    </li>
+                    <li>
+                      <span class="dot delivered"></span>Fewer tickets about
+                      missing webhooks
+                    </li>
+                  </ul>
+                </div>
+                <div class="pshot">
+                  <div class="pframe">
+                    <div class="host">
+                      yourapp.com <span>/</span> Settings <span>/</span>
+                      <b>Webhooks</b>
+                    </div>
+                    <div class="phead">
+                      <b>Endpoints</b><span class="spacer"></span>
+                      <button class="btn primary sm">Add endpoint</button>
+                    </div>
+                    <div class="line">
+                      <span class="dot delivered"></span>
+                      <span class="clip mono"
+                        >https://hooks.globex.com/yourapp</span
+                      >
+                      <span class="spacer"></span>
+                      <span class="tag mono">invoice.*</span>
+                    </div>
+                    <div class="line">
+                      <span class="dot failed"></span>
+                      <span class="clip mono"
+                        >https://ops.globex.com/events</span
+                      >
+                      <span class="spacer"></span>
+                      <span class="tag">all events</span>
+                    </div>
+                    <div class="phead"><b>Recent deliveries</b></div>
+                    <div class="line">
+                      <span class="dot delivered"></span>
+                      <span class="clip mono">invoice.paid</span>
+                      <span class="spacer"></span>
+                      <span class="mono faint">200 · 2s ago</span>
+                    </div>
+                    <div class="line">
+                      <span class="dot failed"></span>
+                      <span class="clip mono">user.created</span>
+                      <span class="spacer"></span>
+                      <span class="mono faint">503</span>
+                      <button class="btn sm">Replay</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Both directions -->
+          <div class="band">
+            <div class="wrap">
+              <div class="kicker both">
+                <svg width="13" height="13">
+                  <use href="#u-arrow-left-right" /></svg
+                >Both directions
+              </div>
+              <h2>Reliability you don't have to build</h2>
+              <p class="lede tight">
+                Inbound or outbound, every delivery gets the same treatment.
+              </p>
+
+              <div class="grid6">
+                <div class="ft">
+                  <span class="ic both"
+                    ><svg width="17" height="17">
+                      <use href="#u-refresh-cw" /></svg
+                  ></span>
+                  <h3>Retry failures automatically</h3>
+                  <p>Exponential backoff until your endpoint is back.</p>
+                  <div class="ui">
+                    <div class="line">
+                      <span class="dot failed"></span>Attempt 1
+                      <span class="clip mono">503</span>
+                      <span class="spacer"></span>
+                      <span class="mono faint">09:14:02</span>
+                    </div>
+                    <div class="line">
+                      <span class="dot failed"></span>Attempt 2
+                      <span class="clip mono">timeout</span>
+                      <span class="spacer"></span>
+                      <span class="mono faint">+30 s</span>
+                    </div>
+                    <div class="line">
+                      <span class="dot delivered"></span>Attempt 3
+                      <span class="clip mono">200 OK</span>
+                      <span class="spacer"></span>
+                      <span class="mono faint">+2 min</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ft">
+                  <span class="ic both"
+                    ><svg width="17" height="17"><use href="#u-history" /></svg
+                  ></span>
+                  <h3>Replay any webhook</h3>
+                  <p>
+                    One at a time or in bulk, from the dashboard or the API.
+                  </p>
+                  <div class="ui">
+                    <div class="line">
+                      <span class="dot failed"></span><b>37 failed</b>
+                      <span class="clip">in the last hour</span>
+                      <span class="spacer"></span>
+                      <button class="btn primary sm">
+                        <svg width="12" height="12" style="color: inherit">
+                          <use href="#i-replay" />
+                        </svg>
+                        Replay all
+                      </button>
+                    </div>
+                    <div class="line">
+                      <span class="clip mono">dlv_01M8E3F2</span>
+                      <b>api</b>
+                      <span class="spacer"></span>
+                      <span class="mono faint">503</span>
+                    </div>
+                    <div class="line">
+                      <span class="clip mono">dlv_01M8E3D9</span>
+                      <b>api</b>
+                      <span class="spacer"></span>
+                      <span class="mono faint">503</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ft">
+                  <span class="ic both"
+                    ><svg width="17" height="17">
+                      <use href="#u-scan-search" /></svg
+                  ></span>
+                  <h3>Inspect every request</h3>
+                  <p>Payload, headers, response and timing, live.</p>
+                  <div
+                    class="ui"
+                    id="live"
+                    aria-label="Requests arriving"
+                  ></div>
+                </div>
+
+                <div class="ft">
+                  <span class="ic both"
+                    ><svg width="17" height="17"><use href="#u-gauge" /></svg
+                  ></span>
+                  <h3>Control delivery rate</h3>
+                  <p>Queue spikes and throttle each destination.</p>
+                  <div class="ui">
+                    <div class="line">
+                      <b>api</b>
+                      <span class="clip mono">api.acme.dev</span>
+                      <span class="spacer"></span>
+                      <span class="tag mono">50 / sec</span>
+                    </div>
+                    <div class="line">
+                      <span class="dot pending"></span><b>1,204 queued</b>
+                      <span class="spacer"></span>
+                      <span class="faint">draining</span>
+                    </div>
+                    <div class="line">
+                      <b>audit</b>
+                      <span class="clip mono">audit.acme.dev</span>
+                      <span class="spacer"></span>
+                      <span class="tag">no limit</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ft">
+                  <span class="ic both"
+                    ><svg width="17" height="17">
+                      <use href="#u-bell-ring" /></svg
+                  ></span>
+                  <h3>Get alerted on failures</h3>
+                  <p>Know a destination is down before your customers do.</p>
+                  <div class="ui">
+                    <div class="line">
+                      <span class="dot failed"></span><b>api is failing</b>
+                      <span class="spacer"></span>
+                      <span class="mono faint">2 min ago</span>
+                    </div>
+                    <div class="line">
+                      <span class="clip"
+                        >37 deliveries returned 503 since 09:14</span
+                      >
+                    </div>
+                    <div class="line">
+                      <span class="faint">Sent to</span>
+                      <span class="mini"
+                        ><svg
+                          width="15"
+                          height="15"
+                          style="color: #e01e5a"
+                          role="img"
+                          aria-label="Slack"
+                        >
+                          <use href="#l-slack" /></svg
+                        ><svg
+                          width="15"
+                          height="15"
+                          style="color: #5865f2"
+                          role="img"
+                          aria-label="Discord"
+                        >
+                          <use href="#l-discord" /></svg
+                        ><svg
+                          width="15"
+                          height="15"
+                          style="color: #6264a7"
+                          role="img"
+                          aria-label="Microsoft Teams"
+                        >
+                          <use href="#l-microsoftteams" /></svg
+                        ><svg
+                          width="15"
+                          height="15"
+                          style="color: #06ac38"
+                          role="img"
+                          aria-label="PagerDuty"
+                        >
+                          <use href="#l-pagerduty" /></svg
+                        ><svg
+                          width="15"
+                          height="15"
+                          style="color: #2684ff"
+                          role="img"
+                          aria-label="Opsgenie"
+                        >
+                          <use href="#l-opsgenie" /></svg
+                        ><svg
+                          width="15"
+                          height="15"
+                          role="img"
+                          aria-label="Email"
+                        >
+                          <use href="#u-mail" /></svg
+                      ></span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ft">
+                  <span class="ic both"
+                    ><svg width="17" height="17">
+                      <use href="#u-chart-gantt" /></svg
+                  ></span>
+                  <h3>Trace every delivery</h3>
+                  <p>Follow one webhook from arrival to response.</p>
+                  <div class="ui">
+                    <div class="line">
+                      <span class="lab">Received</span>
+                      <i class="bar" style="width: 6%"></i>
+                      <span class="spacer"></span>
+                      <span class="mono faint">4 ms</span>
+                    </div>
+                    <div class="line">
+                      <span class="lab">Queued</span>
+                      <i class="bar" style="width: 12%; margin-left: 6%"></i>
+                      <span class="spacer"></span>
+                      <span class="mono faint">11 ms</span>
+                    </div>
+                    <div class="line">
+                      <span class="lab">Delivered</span>
+                      <i class="bar" style="width: 32%; margin-left: 14%"></i>
+                      <span class="spacer"></span>
+                      <span class="mono faint">142 ms</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tools -->
+          <div class="band">
+            <div class="wrap">
+              <h2>Tools for the way you work</h2>
+              <p class="lede tight">
+                Test locally, keep routing in your repo, send from your code.
+              </p>
+              <div class="tools">
+                <div class="card tool">
+                  <div class="say">
+                    <span class="ic tool"
+                      ><svg width="17" height="17">
+                        <use href="#u-terminal" /></svg
+                    ></span>
+                    <h3>CLI</h3>
+                    <p>Forward live webhooks to localhost.</p>
+                    <a class="more" href="#">Install the CLI</a>
+                  </div>
+                  <pre><span class="p">$</span> dh listen 3000
+<span class="o">stripe  invoice.paid  <span class="s">200</span>  41 ms
+github  push          <span class="s">200</span>  18 ms</span></pre>
+                </div>
+                <div class="card tool">
+                  <div class="say">
+                    <span class="ic tool"
+                      ><svg width="17" height="17">
+                        <use href="#u-file-code-2" /></svg
+                    ></span>
+                    <h3>Config as code</h3>
+                    <p>Routing in one TypeScript file, applied from CI.</p>
+                    <a class="more" href="#">See the config</a>
+                  </div>
+                  <pre>connections: [
+  { source: <span class="s">"stripe"</span>, destination: <span class="s">"api"</span> },
+  { source: <span class="s">"github"</span>, destination: <span class="s">"deploy"</span> },
+]</pre>
+                </div>
+                <div class="card tool">
+                  <div class="say">
+                    <span class="ic tool"
+                      ><svg width="17" height="17"><use href="#u-braces" /></svg
+                    ></span>
+                    <h3>API</h3>
+                    <p>Send an event with one request.</p>
+                    <a class="more" href="#">API reference</a>
+                  </div>
+                  <pre><span class="p">POST</span> /api/events
+<span class="o">{ "type": <span class="s">"invoice.paid"</span>,
+  "customer": <span class="s">"acme"</span>,
+  "data": { "amount": <span class="n">4900</span> } }</span></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Production -->
+          <div class="band">
+            <div class="wrap">
+              <h2>Ready for real traffic</h2>
+              <p class="lede tight">
+                Built on Cloudflare Workers and Durable Objects.
+              </p>
+              <div class="duo">
+                <div class="card">
+                  <h3>
+                    <svg width="22" height="22" style="color: #f38020">
+                      <use href="#l-cloudflare" /></svg
+                    >Dependable at the edge
+                  </h3>
+                  <p>
+                    Every webhook is written to durable storage before it is
+                    acknowledged.
+                  </p>
+                  <ul class="ticks">
+                    <li>
+                      <span class="dot delivered"></span>Accepts webhooks while
+                      your app is down
+                    </li>
+                    <li>
+                      <span class="dot delivered"></span>Isolated storage for
+                      every environment
+                    </li>
+                    <li>
+                      <span class="dot delivered"></span>At-least-once delivery
+                    </li>
+                  </ul>
+                </div>
+                <div class="card">
+                  <h3>
+                    <svg width="20" height="20"><use href="#l-github" /></svg
+                    >Open source
+                  </h3>
+                  <p>
+                    Apache-2.0. Use our cloud, or deploy to your own Cloudflare
+                    account.
+                  </p>
+                  <ul class="ticks">
+                    <li>
+                      <span class="dot delivered"></span>Self-host with one
+                      command
+                    </li>
+                    <li>
+                      <span class="dot delivered"></span>The same dashboard, API
+                      and CLI
+                    </li>
+                    <li><span class="dot delivered"></span>No lock-in</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Close -->
+          <div class="band close">
+            <div class="wrap">
+              <div class="banner">
+                <div>
+                  <h2>Get your first webhook through in minutes</h2>
+                  <p>Free to start. No credit card required.</p>
+                </div>
+                <span class="spacer"></span>
+                <div class="cta">
+                  <button class="btn primary lg out-only" data-go="access">
+                    Start for free
+                  </button>
+                  <button class="btn primary lg in-only">Open dashboard</button>
+                  <button class="btn lg">View pricing</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= Pricing ================= -->
+        <!-- Every price and limit here is a placeholder. None is decided. -->
+        <section class="screen" data-screen="pricing">
+          <div class="wrap">
+            <div class="pagehead">
+              <h1>Start free, scale as you grow</h1>
+              <p class="lede">
+                Every plan includes retries, replay and the CLI.
+              </p>
+            </div>
+            <div class="plans">
+              <div class="card plan">
+                <h2>Free</h2>
+                <div class="price">
+                  $0
+                  <small>For side projects and trying it out.</small>
+                </div>
+                <ul>
+                  <li>
+                    <span class="dot delivered"></span>10,000 webhooks a month
+                  </li>
+                  <li><span class="dot delivered"></span>3 days of history</li>
+                  <li><span class="dot delivered"></span>Retries and replay</li>
+                  <li><span class="dot delivered"></span>Local forwarding</li>
+                </ul>
+                <button class="btn lg" data-go="access">Start for free</button>
+              </div>
+              <div class="card plan featured">
+                <h2>Team <span class="tag">Most popular</span></h2>
+                <div class="price">
+                  $49<span> / month</span>
+                  <small>For products that depend on their webhooks.</small>
+                </div>
+                <ul>
+                  <li>
+                    <span class="dot delivered"></span>1 million webhooks a
+                    month
+                  </li>
+                  <li><span class="dot delivered"></span>30 days of history</li>
+                  <li>
+                    <span class="dot delivered"></span>Unlimited environments
+                  </li>
+                  <li>
+                    <span class="dot delivered"></span>Invite your whole team
+                  </li>
+                </ul>
+                <button class="btn primary lg" data-go="access">
+                  Get started
+                </button>
+              </div>
+              <div class="card plan">
+                <h2>Self-hosted</h2>
+                <div class="price">
+                  Free
+                  <small>Open source, on your own Cloudflare account.</small>
+                </div>
+                <ul>
+                  <li>
+                    <span class="dot delivered"></span>No limits but your own
+                  </li>
+                  <li>
+                    <span class="dot delivered"></span>Your data stays with you
+                  </li>
+                  <li>
+                    <span class="dot delivered"></span>Deploys with one command
+                  </li>
+                  <li>
+                    <span class="dot delivered"></span>Same dashboard, API and
+                    CLI
+                  </li>
+                </ul>
+                <button class="btn lg">Read the deploy guide</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= Sign up ================= -->
+        <section class="screen" data-screen="access">
+          <div class="gate">
+            <form class="box" id="accessform">
+              <div class="mark">
+                <svg width="22" height="22"><use href="#i-hook" /></svg>
+              </div>
+              <h1>Create your account</h1>
+              <p>Free to start. No card needed.</p>
+              <div id="accessfields">
+                <button class="btn primary lg" type="button">
+                  Continue with GitHub
+                </button>
+                <button class="btn lg" type="button">
+                  Continue with Google
+                </button>
+                <div class="or">or</div>
+                <input
+                  id="access-email"
+                  type="email"
+                  placeholder="you@company.com"
+                  autocomplete="email"
+                  aria-label="Email"
+                />
+                <button class="btn lg" type="submit">
+                  Continue with email
+                </button>
+              </div>
+              <div class="sent" id="accesssent" hidden>
+                <span class="dot delivered"></span>
+                <span>Check your inbox for a link to finish signing up.</span>
+              </div>
+              <small>
+                Already have an account? <button type="button">Sign in</button>
+              </small>
+            </form>
+          </div>
+        </section>
+
+        <!-- ================= Site map (planning sheet) ================= -->
+        <section class="screen" data-screen="map">
+          <div class="sheet">
+            <h1>Site map</h1>
+            <p>
+              One origin, one Worker, one set of tokens. Public pages are
+              prerendered HTML; everything under <span class="mono">/app</span>
+              is the dashboard's single-page app. A signed-in visitor sees the
+              same public pages, with Dashboard in the header.
+            </p>
+            <div class="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Path</th>
+                    <th>Page</th>
+                    <th>Notes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr class="group">
+                    <td colspan="3">Public, prerendered</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">/</td>
+                    <td>Home</td>
+                    <td>
+                      Mocked here. Covers receiving and sending. Never
+                      redirects, so it can be cached.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="mono">/pricing</td>
+                    <td>Pricing</td>
+                    <td>
+                      Mocked here. Every price and limit is a placeholder.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="mono">/sign-up</td>
+                    <td>Sign up</td>
+                    <td>
+                      Mocked here. Open sign-up, which needs email verification
+                      and rate limits first.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="mono">/docs</td>
+                    <td>Docs</td>
+                    <td>
+                      Links to the README on GitHub until docs get a milestone.
+                    </td>
+                  </tr>
+                  <tr class="group">
+                    <td colspan="3">Sign-in</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">/sign-in</td>
+                    <td>Sign in</td>
+                    <td>
+                      Already in dashboard.html. Goes to
+                      <span class="mono">/app</span> after.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="mono">/device</td>
+                    <td>Approve <span class="mono">dh login</span></td>
+                    <td>Moves here from the API Worker's stopgap page.</td>
+                  </tr>
+                  <tr class="group">
+                    <td colspan="3">
+                      Dashboard, single-page app, needs a session
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="mono">/app</td>
+                    <td>Redirect</td>
+                    <td>To the last workspace and environment used.</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">/app/:workspace/:environment</td>
+                    <td>Overview</td>
+                    <td>
+                      Then <span class="mono">/requests</span>,
+                      <span class="mono">/requests/:id</span>,
+                      <span class="mono">/deliveries</span>,
+                      <span class="mono">/connections</span>,
+                      <span class="mono">/settings</span>.
+                    </td>
+                  </tr>
+                  <tr class="group">
+                    <td colspan="3">
+                      Customer portal, opened by your customers
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="mono">/portal/:token</td>
+                    <td>Customer portal</td>
+                    <td>
+                      Embedded in a customer's app or opened from a signed link.
+                      No Durablehooks account, and none of the site's header.
+                    </td>
+                  </tr>
+                  <tr class="group">
+                    <td colspan="3">Not pages</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">/api/*</td>
+                    <td>API Worker</td>
+                    <td>
+                      Reached through a service binding, so the browser stays on
+                      one origin and the API needs no CORS.
+                    </td>
+                  </tr>
+                  <tr>
+                    <td class="mono">in.…/in/:slug/:source</td>
+                    <td>Ingest Worker</td>
+                    <td>
+                      Stays on its own host. Senders never touch the site.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= Site footer ================= -->
+        <footer class="sitefoot">
+          <div class="wrap">
+            <span
+              class="mark"
+              style="width: 20px; height: 20px; border-radius: 6px"
+            >
+              <svg width="12" height="12"><use href="#i-hook" /></svg>
+            </span>
+            <span>Webhooks on Durable Objects.</span>
+            <span class="spacer"></span>
+            <button data-go="pricing">Pricing</button>
+            <a href="#">Docs</a>
+            <a href="#">GitHub</a>
+            <a href="#">Apache-2.0</a>
+          </div>
+        </footer>
+      </div>
+    </div>
+
+    <script>
+      const root = document.documentElement;
+      const win = document.querySelector(".window");
+      const $ = (selector) => document.querySelector(selector);
+      const $$ = (selector) => [...document.querySelectorAll(selector)];
+      const press = (attribute, value) => {
+        for (const button of $$(`[${attribute}]`)) {
+          button.setAttribute(
+            "aria-pressed",
+            String(button.getAttribute(attribute) === value),
+          );
+        }
+      };
+
+      // ---- Theme: follow the host page when there is one, else the system.
+      const hostTheme = () => {
+        const probe = document.createElement("i");
+        probe.style.backgroundColor = "var(--background)";
+        document.body.append(probe);
+        const resolved = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        const canvas = document.createElement("canvas").getContext("2d");
+        canvas.fillStyle = resolved;
+        canvas.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = canvas.getImageData(0, 0, 1, 1).data;
+        if (a === 0) return null;
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128 ? "dark" : "light";
+      };
+      const setTheme = (theme) => {
+        root.dataset.theme = theme;
+        press("data-theme-set", theme);
+      };
+      const hosted = hostTheme();
+      if (hosted === null) root.classList.add("standalone");
+      setTheme(
+        hosted ??
+          (matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light"),
+      );
+      for (const button of $$("[data-theme-set]")) {
+        button.addEventListener("click", () =>
+          setTheme(button.dataset.themeSet),
+        );
+      }
+
+      // ---- Pages
+      const go = (screen) => {
+        for (const section of $$(".screen")) {
+          section.classList.toggle("on", section.dataset.screen === screen);
+        }
+        win.dataset.screen = screen;
+        for (const button of $$(".index [data-go]")) {
+          button.setAttribute(
+            "aria-pressed",
+            String(button.dataset.go === screen),
+          );
+        }
+        for (const button of $$("[data-nav]")) {
+          if (button.dataset.nav === screen) {
+            button.setAttribute("aria-current", "page");
+          } else {
+            button.removeAttribute("aria-current");
+          }
+        }
+      };
+      for (const button of $$("[data-go]")) {
+        button.addEventListener("click", () => go(button.dataset.go));
+      }
+      go("home");
+
+      // ---- Signed out or signed in: only the header and the main button change.
+      const setAuth = (auth) => {
+        win.dataset.auth = auth;
+        press("data-auth-set", auth);
+      };
+      for (const button of $$("[data-auth-set]")) {
+        button.addEventListener("click", () => setAuth(button.dataset.authSet));
+      }
+      setAuth("out");
+
+      // ---- Sign up: nothing is sent from a mockup.
+      $("#accessform").addEventListener("submit", (event) => {
+        event.preventDefault();
+        $("#accessfields").hidden = true;
+        $("#accesssent").hidden = false;
+      });
+
+      // ---- Invented live requests. Every fourth one fails once, then retries.
+      const feed = [
+        { source: "stripe", event: "invoice.paid", to: 2 },
+        { source: "github", event: "push", to: 1 },
+        { source: "stripe", event: "payment_intent.succeeded", to: 2 },
+        { source: "clerk", event: "user.created", to: 1 },
+        { source: "shopify", event: "orders/create", to: 1 },
+        { source: "stripe", event: "customer.subscription.updated", to: 2 },
+        { source: "linear", event: "Issue", to: 1 },
+      ];
+      const beat = 2.4;
+      let count = 0;
+      const make = (age, state) => ({
+        ...feed[count++ % feed.length],
+        age,
+        state,
+        fresh: false,
+      });
+      let rows = [0, 2, 5, 7].map((age) => make(age, "delivered"));
+      const ago = (age) => (age < 1 ? "now" : `${Math.round(age)}s`);
+      const draw = () => {
+        $("#live").innerHTML = rows
+          .map((row) => {
+            const dots = `<span class="dot ${row.state}"></span>`.repeat(
+              row.to,
+            );
+            return `<div class="line ${row.fresh ? "new" : ""}">
+              <b>${row.source}</b><span class="clip mono">${row.event}</span>
+              <span class="spacer"></span>
+              <span class="minidots">${dots}</span>
+              <span class="mono faint">${ago(row.age)}</span>
+            </div>`;
+          })
+          .join("");
+      };
+      draw();
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        setInterval(() => {
+          for (const row of rows) {
+            row.age += beat;
+            row.fresh = false;
+          }
+          const arrived = make(0, "pending");
+          const stumbles = count % 4 === 0;
+          arrived.fresh = true;
+          rows = [arrived, ...rows].slice(0, 4);
+          draw();
+          const settle = (state, after) =>
+            setTimeout(() => {
+              arrived.state = state;
+              arrived.fresh = false;
+              draw();
+            }, after);
+          if (stumbles) settle("failed", 600);
+          settle("delivered", stumbles ? 1900 : 700);
+        }, beat * 1000);
+      }
+    </script>
+  </body>
+</html>

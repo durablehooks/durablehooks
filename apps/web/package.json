@@ -1,0 +1,22 @@
+{
+  "name": "@durablehooks/web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The web Worker: serves the public site, and later the dashboard under /app.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@types/bun": "catalog:"
+  }
+}
