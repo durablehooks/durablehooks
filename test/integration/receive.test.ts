@@ -13,7 +13,7 @@ import { Effect } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import Stack from "../alchemy.run.ts";
+import Stack from "../../alchemy.run.ts";
 
 // Ports of their own, so the suite can run while `bun run dev` is up.
 process.env["DURABLEHOOKS_DEV_INGEST_PORT"] ??= "4500";

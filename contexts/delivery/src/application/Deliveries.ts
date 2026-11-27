@@ -16,7 +16,7 @@ import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { Attempt, AttemptOutcome } from "../domain/Attempt.ts";
 import * as AttemptId from "../domain/AttemptId.ts";
-import { Delivery, requeueAfter } from "../domain/Delivery.ts";
+import { Delivery, requeueAfter, TimeoutSeconds } from "../domain/Delivery.ts";
 import { AttemptRecorded, DeliveryRequeued } from "../domain/DeliveryEvent.ts";
 import { DeliveryId } from "../domain/DeliveryId.ts";
 import { forwardedHeaders } from "../domain/ForwardedHeaders.ts";
@@ -35,6 +35,8 @@ export class DispatchJob extends Schema.Class<DispatchJob>(
   deliveryId: DeliveryId,
   requestId: RequestId,
   url: Schema.NonEmptyString,
+  /** How long the destination has to answer: the delivery's own. */
+  timeoutSeconds: TimeoutSeconds,
   method: HttpMethod,
   /** The headers to send, already filtered and with ours added. */
   headers: Headers,
@@ -187,6 +189,7 @@ export class Deliveries extends Context.Service<
             deliveryId: delivery.id,
             requestId: request.value.id,
             url: delivery.url,
+            timeoutSeconds: delivery.timeoutSeconds,
             method: request.value.method,
             headers: forwardedHeaders(request.value.headers, {
               requestId: request.value.id,

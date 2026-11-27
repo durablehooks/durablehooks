@@ -35,7 +35,7 @@ You need the Bun build pinned in `package.json`: see
 ```bash
 bun install
 bun run dev                  # the stack: ingest on 4400, API on 4401
-bun scripts/receiver.ts      # in a second terminal: something to deliver to
+bun e2e/acme.ts              # in a second terminal: something to deliver to
 ```
 
 In a third terminal, say where webhooks go, send one, and see what happened:
@@ -49,7 +49,13 @@ curl -X POST http://localhost:4400/in/local/stripe \
 
 bun dh deliveries list
 bun dh requests list
+curl http://localhost:3000/receivers/app/received   # what the app was sent
 ```
+
+Acme (`e2e/acme.ts`) stands in for the outside world: it receives
+deliveries at `/hooks/<name>`, and sends webhooks as Stripe or GitHub would.
+It prints how to drive it with `curl` when it starts; see
+[e2e/README.md](e2e/README.md).
 
 `dh` talks to the local stack and its local environment unless told
 otherwise. The local stack runs with sign-in off.
@@ -84,14 +90,17 @@ import { defineConfig } from "durablehooks/config";
 
 export default defineConfig({
   destinations: {
-    receiver: { url: "http://localhost:3000/webhooks" },
+    app: { url: "http://localhost:3000/hooks/app", timeoutSeconds: 10 },
   },
-  connections: [{ source: "stripe", destination: "receiver" }],
+  connections: [{ source: "stripe", destination: "app" }],
 });
 ```
 
 A source is the first segment of the path a sender posts to, so nothing else
-needs declaring.
+needs declaring. A destination's `timeoutSeconds` is how long it has to
+answer a delivery: a whole number from 1 to 30, and 30 when it is left out.
+An attempt that takes longer is recorded as timed out. `dh apply` refuses a
+value outside that range and changes nothing.
 
 ## Where it is going
 

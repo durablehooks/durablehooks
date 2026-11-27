@@ -91,6 +91,12 @@ export const deliveries = sqliteTable(
     destination: text("destination").notNull(),
     /** The URL the delivery was created for. Routing may change later. */
     url: text("url").notNull(),
+    /**
+     * How long the destination is given to answer, in seconds, fixed when
+     * the delivery was created. Deliveries from before destinations had a
+     * timeout of their own were all given 30, which the default fills in.
+     */
+    timeoutSeconds: integer("timeout_seconds").notNull().default(30),
     /** `pending`, `delivered` or `failed`. */
     status: text("status").notNull(),
     /** Milliseconds since the Unix epoch. */

@@ -16,9 +16,20 @@
  * `/device` page while signed in there, and the CLI is given a session of
  * its own. Sessions last 30 days and each day of use extends them, so a
  * terminal that is used stays signed in.
+ *
+ * Better Auth's statements go through `RetryingD1`, as ours do, so a
+ * statement that met a busy database is sent again. One that still cannot
+ * run is thrown as an `APIError` 503: Better Auth passes an `APIError` on
+ * through its own error handling and answers with its status, where any
+ * other error becomes a 500 (or, on sign-up, a 422 that blames the caller).
  */
 import { BetterAuth } from "@alchemy.run/better-auth";
+import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
+import { Database } from "@alchemy.run/better-auth/Database";
+import type * as runtime from "@cloudflare/workers-types";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
+import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
+import * as RetryingD1 from "@durablehooks/d1/RetryingD1";
 import { APIError } from "better-auth/api";
 import { bearer, deviceAuthorization, organization } from "better-auth/plugins";
 import { Config, Context, Effect, Layer, Option } from "effect";
@@ -86,8 +97,40 @@ const make = Effect.gen(function* () {
   });
 });
 
+/**
+ * The control database as Better Auth is given it: the binding
+ * `CloudflareD1` gives, wrapped by `RetryingD1`. Deploy-time migrations are
+ * `CloudflareD1`'s own, untouched: they go over D1's HTTP API, not this
+ * binding.
+ */
+const controlDatabase = Layer.effect(
+  Database,
+  Effect.gen(function* () {
+    const d1 = yield* Database;
+    return Database.of({
+      ...d1,
+      runtime: Effect.map(d1.runtime, (binding) =>
+        RetryingD1.wrap(binding as runtime.D1Database, {
+          unavailable: (error) =>
+            new APIError(
+              "SERVICE_UNAVAILABLE",
+              {
+                code: "SERVICE_UNAVAILABLE",
+                message: "Sign-in could not be reached. Try again.",
+                cause: error,
+              },
+              { "retry-after": "1" },
+            ),
+        }),
+      ),
+    });
+  }),
+).pipe(Layer.provide(CloudflareD1(ControlDatabaseResource.Control)));
+
 export class Auth extends Context.Service<Auth, Effect.Success<typeof make>>()(
   "@durablehooks/api-worker/Auth",
 ) {
-  static readonly layer = Layer.effect(Auth, make);
+  static readonly layer = Layer.effect(Auth, make).pipe(
+    Layer.provide(controlDatabase),
+  );
 }

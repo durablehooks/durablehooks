@@ -37,8 +37,13 @@ import {
 const billing = {
   destination: "billing",
   url: "http://localhost:3000/webhooks",
+  timeoutSeconds: 30,
 };
-const audit = { destination: "audit", url: "https://audit.example.com/in" };
+const audit = {
+  destination: "audit",
+  url: "https://audit.example.com/in",
+  timeoutSeconds: 5,
+};
 
 const ok = new Responded({
   status: 200,
@@ -174,6 +179,21 @@ describe("Deliveries on SQLite", () => {
           "x-durablehooks-request-id": received.request.id,
           "x-durablehooks-delivery-id": job.deliveryId,
         });
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "a delivery keeps the timeout it was created with, and its job carries it",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+
+        const { deliveryId } = yield* receiveFor(audit);
+        const stored = yield* deliveries.get(deliveryId);
+        const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
+
+        expect(stored.delivery.timeoutSeconds).toBe(5);
+        expect(job.timeoutSeconds).toBe(5);
       }).pipe(Effect.provide(TestLayer)),
   );
 
@@ -463,6 +483,7 @@ describe("The sweep for deliveries left pending", () => {
         const targets = Array.from({ length: 130 }, (_, index) => ({
           destination: `d${index}`,
           url: billing.url,
+          timeoutSeconds: 30,
         }));
         yield* requests.receive(receiveInput({ targets }));
         yield* TestClock.adjust(requeueAfter);

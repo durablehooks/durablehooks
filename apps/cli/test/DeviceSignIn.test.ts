@@ -100,6 +100,27 @@ describe("DeviceSignIn.awaitApproval", () => {
       }),
   );
 
+  it.effect(
+    "asks again after the API could not answer, and still gives the token",
+    () =>
+      Effect.gen(function* () {
+        const unavailable = {
+          status: 503,
+          body: { code: "SERVICE_UNAVAILABLE", message: "Try again." },
+        };
+        const failed = { status: 500, body: null };
+        const { result, asked } = yield* poll(
+          [pending, unavailable, failed, granted],
+          9,
+        );
+
+        expect(outcome(result)).toEqual({ token: "session-token" });
+        // Every answer is one poll, at the same interval: a 5xx is not the
+        // end of the login, and is not sent again early.
+        expect(asked).toEqual([2_000, 4_000, 6_000, 8_000]);
+      }),
+  );
+
   it.effect("says so when the sign-in was denied", () =>
     Effect.gen(function* () {
       const { result, asked } = yield* poll(

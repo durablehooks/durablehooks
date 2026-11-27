@@ -47,6 +47,9 @@
       "path": "apps/web"
     },
     {
+      "path": "e2e"
+    },
+    {
       "path": "tsconfig.stack.json"
     }
   ]

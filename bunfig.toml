@@ -21,9 +21,15 @@ typeAware = true
     { target = "./adapters", from = ["./apps", "./packages/api"], message = "An adapter implements a context's port: it must not know which app hosts it." },
     { target = "./packages/api", from = ["./adapters", "./apps"], message = "The API contract is shared with clients: it must not pull in server code." },
     { target = "./apps/cli", from = ["./adapters", "./apps/environment", "./apps/ingest", "./apps/api"], message = "The CLI is a client of the API contract only." },
+    { target = "./e2e", from = ["./contexts", "./adapters", "./apps", "./packages"], message = "The end-to-end tests use Durablehooks from outside, as a person does: run it, never import it." },
+    { target = "./test/support", from = ["./contexts", "./adapters", "./apps", "./packages", "./e2e", "./test/integration", "./alchemy.run.ts"], message = "Shared test support reads what a stage leaves in .alchemy/; both test layers import it, so it imports nothing of Durablehooks or of either layer." },
   ] },
 ]
 
 [test]
+# `bun test` is the unit layer: the `test` folders beside the code, fast and
+# with no stack. The integration and end-to-end layers have their own
+# configuration (`test/integration/bunfig.toml`, `e2e/bunfig.toml`) and their
+# own commands, `bun run test:integration` and `bun run test:e2e`.
 # `repos/` holds other projects' source and test suites, for reference only.
-pathIgnorePatterns = ["repos/**"]
+pathIgnorePatterns = ["repos/**", "test/integration/**", "e2e/**"]

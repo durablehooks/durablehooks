@@ -56,8 +56,11 @@ const rememberMiss = Duration.seconds(10);
 
 const decodeMethod = Schema.decodeUnknownOption(HttpMethod);
 
-const refuse = (status: number, error: string) =>
-  HttpServerResponse.json({ error }, { status });
+const refuse = (
+  status: number,
+  error: string,
+  headers: Record<string, string> = {},
+) => HttpServerResponse.json({ error }, { status, headers });
 
 export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
   "Ingest",
@@ -152,11 +155,16 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
         Effect.catchTag("PayloadTooLarge", (error) =>
           refuse(413, `Body exceeds ${error.limit} bytes`),
         ),
-        // Anything else means the webhook was not stored. 503 asks the
-        // sender to deliver it again.
+        // Anything else means the webhook was not stored: the directory or
+        // the object could not be reached, after the control database's own
+        // retries. 503 asks the sender to deliver it again, in a second.
         Effect.catch((error) =>
           Effect.logError("request not stored", error).pipe(
-            Effect.andThen(refuse(503, "Could not store the request")),
+            Effect.andThen(
+              refuse(503, "Could not store the request", {
+                "retry-after": "1",
+              }),
+            ),
           ),
         ),
       ),

@@ -14,9 +14,35 @@ describe("ConfigFile", () => {
       const definition = yield* ConfigFile.load(fixture("valid.config.ts"));
 
       expect(definition.targetsFor(SourceName.make("stripe"))).toEqual([
-        { destination: "app", url: "http://localhost:3000/hooks" },
+        {
+          destination: "app",
+          url: "http://localhost:3000/hooks",
+          timeoutSeconds: 30,
+        },
+        {
+          destination: "slow",
+          url: "http://localhost:3000/slow",
+          timeoutSeconds: 5,
+        },
       ] as never);
     }),
+  );
+
+  it.live(
+    "refuses a timeout out of range, naming the destination and the range",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* ConfigFile.load(
+          fixture("timeout-out-of-range.config.ts"),
+        ).pipe(Effect.flip);
+
+        expect(error.message).toContain(
+          "a whole number of seconds from 1 to 30",
+        );
+        expect(error.message).toContain(
+          '["destinations"]["slow"]["timeoutSeconds"]',
+        );
+      }),
   );
 
   it.live("refuses a connection to a destination that is not defined", () =>
