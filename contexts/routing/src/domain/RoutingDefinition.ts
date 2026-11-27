@@ -23,10 +23,35 @@ export const DestinationUrl = Schema.String.check(
 ).pipe(Schema.brand("DestinationUrl"));
 export type DestinationUrl = typeof DestinationUrl.Type;
 
+/** The longest a destination may be given to answer, in seconds. */
+export const maxTimeoutSeconds = 30;
+
+/** How long a destination is given to answer when it does not say. */
+export const defaultTimeoutSeconds = maxTimeoutSeconds;
+
+/**
+ * How long a destination is given to answer a delivery: a whole number of
+ * seconds from 1 to 30. Seconds as a plain number, so a config file and the
+ * JSON API state it the same way. The limit is the delivery's: a dispatcher
+ * holds a delivery for 90 seconds, and must have sent and reported well
+ * within that.
+ */
+export const TimeoutSeconds = Schema.Number.check(
+  Schema.makeFilter(
+    (seconds) =>
+      Number.isInteger(seconds) && seconds >= 1 && seconds <= maxTimeoutSeconds,
+    {
+      expected: `a whole number of seconds from 1 to ${maxTimeoutSeconds}`,
+    },
+  ),
+);
+
 export class Destination extends Schema.Class<Destination>(
   "@durablehooks/routing/Destination",
 )({
   url: DestinationUrl,
+  /** Absent: `defaultTimeoutSeconds`. */
+  timeoutSeconds: Schema.optionalKey(TimeoutSeconds),
 }) {}
 
 /** Webhooks from `source` are sent to `destination`. */
@@ -37,10 +62,14 @@ export class Connection extends Schema.Class<Connection>(
   destination: DestinationName,
 }) {}
 
-/** One place a webhook is to be sent: a destination by name, and its URL. */
+/**
+ * One place a webhook is to be sent: a destination by name, its URL, and
+ * how long it is given to answer.
+ */
 export interface Target {
   readonly destination: DestinationName;
   readonly url: DestinationUrl;
+  readonly timeoutSeconds: number;
 }
 
 const RoutingFields = Schema.Struct({
@@ -95,6 +124,7 @@ export class RoutingDefinition extends Schema.Class<RoutingDefinition>(
         targets.push({
           destination: connection.destination,
           url: destination.url,
+          timeoutSeconds: destination.timeoutSeconds ?? defaultTimeoutSeconds,
         });
       }
     }

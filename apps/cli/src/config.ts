@@ -15,6 +15,7 @@
  * export default defineConfig({
  *   destinations: {
  *     app: { url: "http://localhost:3000/webhooks/stripe" },
+ *     slow: { url: "https://slow.example.com/in", timeoutSeconds: 10 },
  *   },
  *   connections: [{ source: "stripe", destination: "app" }],
  * })
@@ -27,6 +28,12 @@
 export interface DestinationConfig {
   /** The http or https URL webhooks are sent to. */
   readonly url: string;
+  /**
+   * How long the destination has to answer a delivery, in whole seconds,
+   * from 1 to 30. 30 when absent. An attempt that takes longer is given up
+   * and recorded as timed out.
+   */
+  readonly timeoutSeconds?: number;
 }
 
 export interface ConnectionConfig<Destination extends string> {

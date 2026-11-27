@@ -1,15 +1,20 @@
 /**
  * The sender against a real HTTP server on this machine: what it puts on the
- * wire, and how each way a send can end is reported.
+ * wire, and how each way a send can end is reported. How long it waits is
+ * tested on the test's clock, against a destination that answers when told.
  */
 import { afterAll, beforeAll, describe, expect } from "bun:test";
 import { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
-import { maxResponseExcerptBytes } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { it } from "@durablehooks/testing/it";
-import { Duration, Effect } from "effect";
-import { FetchHttpClient } from "effect/http";
+import {
+  maxResponseExcerptBytes,
+  TimedOut,
+} from "@durablehooks/delivery/domain/Attempt";
+import { Duration, Effect, Fiber, Layer } from "effect";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import { TestClock } from "effect/testing";
 import * as HttpSender from "../src/HttpSender.ts";
 
 interface Seen {
@@ -38,9 +43,6 @@ beforeAll(() => {
           return new Response("no thanks", { status: 500 });
         case "/large":
           return new Response("x".repeat(maxResponseExcerptBytes * 3));
-        case "/slow":
-          await Bun.sleep(2_000);
-          return new Response("late");
         default:
           return new Response('{"ok":true}', {
             headers: { "content-type": "application/json" },
@@ -63,8 +65,20 @@ const job = (path: string, overrides: Partial<DispatchJob> = {}) =>
       "stripe-signature": "t=1,v1=abc",
     },
     body: new Uint8Array([123, 0, 255, 254, 125]),
+    timeoutSeconds: 30,
     ...overrides,
   });
+
+/** A destination that answers 200 after this long, on the test's clock. */
+const answersAfter = (delay: Duration.Duration) =>
+  Layer.succeed(
+    HttpClient.HttpClient,
+    HttpClient.make((request) =>
+      Effect.sleep(delay).pipe(
+        Effect.as(HttpClientResponse.fromWeb(request, new Response("ok"))),
+      ),
+    ),
+  );
 
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
@@ -133,17 +147,41 @@ describe("HttpSender", () => {
     }).pipe(Effect.provide(FetchHttpClient.layer)),
   );
 
-  it.live("reports a destination that does not answer in time", () =>
-    Effect.gen(function* () {
-      const sent = yield* HttpSender.send(job("/slow"), {
-        timeout: Duration.millis(200),
-      });
+  it.effect(
+    "gives a destination as long as the delivery's timeout, and no longer",
+    () =>
+      Effect.gen(function* () {
+        const fiber = yield* HttpSender.send(
+          job("/never", { timeoutSeconds: 5 }),
+        ).pipe(
+          Effect.provide(answersAfter(Duration.hours(1))),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("4999 millis");
+        const early = fiber.pollUnsafe();
+        yield* TestClock.adjust("1 millis");
+        const sent = yield* Fiber.join(fiber);
 
-      expect(sent.outcome).toMatchObject({
-        _tag: "TimedOut",
-        afterMillis: 200,
-      });
-    }).pipe(Effect.provide(FetchHttpClient.layer)),
+        expect(early).toBeUndefined();
+        expect(sent.outcome).toEqual(new TimedOut({ afterMillis: 5_000 }));
+        expect(sent.durationMillis).toBe(5_000);
+      }),
+  );
+
+  it.effect("keeps an answer that comes just inside the timeout", () =>
+    Effect.gen(function* () {
+      const fiber = yield* HttpSender.send(
+        job("/hook", { timeoutSeconds: 1 }),
+      ).pipe(
+        Effect.provide(answersAfter(Duration.millis(999))),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 second");
+      const sent = yield* Fiber.join(fiber);
+
+      expect(sent.outcome).toMatchObject({ _tag: "Responded", status: 200 });
+      expect(sent.durationMillis).toBe(999);
+    }),
   );
 
   it.live("reports a destination that cannot be reached", () =>

@@ -17,9 +17,6 @@ import {
 import { Clock, DateTime, Duration, Effect, Option, Stream } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
-/** How long a destination has to answer before the attempt is given up. */
-export const defaultTimeout = Duration.seconds(30);
-
 /** One send, as a dispatcher reports it. */
 export interface Sent {
   readonly startedAt: DateTime.Utc;
@@ -64,11 +61,12 @@ const excerptOf = <E, R>(stream: Stream.Stream<Uint8Array, E, R>) =>
     return excerpt;
   });
 
-export const send = Effect.fn("HttpSender.send")(function* (
-  job: DispatchJob,
-  options?: { readonly timeout?: Duration.Duration },
-) {
-  const timeout = options?.timeout ?? defaultTimeout;
+/**
+ * Sends a delivery's request. The destination has as long to answer as the
+ * job says, which is the timeout the delivery was created with.
+ */
+export const send = Effect.fn("HttpSender.send")(function* (job: DispatchJob) {
+  const timeout = Duration.seconds(job.timeoutSeconds);
   yield* Effect.annotateCurrentSpan({
     "durablehooks.delivery.id": job.deliveryId,
     "durablehooks.request.id": job.requestId,

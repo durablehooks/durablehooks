@@ -25,6 +25,7 @@ const delivery = (overrides: Partial<Delivery> = {}) =>
     requestId: RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
     destination: "app",
     url: "http://localhost:3000/hooks",
+    timeoutSeconds: 30,
     status: "pending",
     createdAt: at,
     completedAt: null,
@@ -118,5 +119,32 @@ describe("DeliveryFormat", () => {
     expect(DeliveryFormat.routing(AppliedRouting.none, "/in/env_X")).toContain(
       "No routing has been applied",
     );
+  });
+
+  test("routing shows a destination's own timeout, and none for the default", () => {
+    const applied = new AppliedRouting({
+      version: 1,
+      appliedAt: at,
+      definition: Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: {
+          app: { url: "http://localhost:3000/hooks", timeoutSeconds: 5 },
+          audit: { url: "https://audit.example.com/in" },
+        },
+        connections: [
+          { source: "stripe", destination: "app" },
+          { source: "stripe", destination: "audit" },
+        ],
+      }),
+    });
+
+    expect(DeliveryFormat.routing(applied, "/in/env_X").split("\n")).toEqual([
+      "Routing version 1, applied 2026-11-26T12:00:00.000Z",
+      "",
+      "/in/env_X/stripe",
+      "  -> app (http://localhost:3000/hooks, timeout 5s)",
+      "",
+      "/in/env_X/stripe",
+      "  -> audit (https://audit.example.com/in)",
+    ]);
   });
 });

@@ -3,6 +3,10 @@ import { defineConfig } from "../../src/config.ts";
 export default defineConfig({
   destinations: {
     app: { url: "http://localhost:3000/hooks" },
+    slow: { url: "http://localhost:3000/slow", timeoutSeconds: 5 },
   },
-  connections: [{ source: "stripe", destination: "app" }],
+  connections: [
+    { source: "stripe", destination: "app" },
+    { source: "stripe", destination: "slow" },
+  ],
 });

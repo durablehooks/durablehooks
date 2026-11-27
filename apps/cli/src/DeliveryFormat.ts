@@ -50,7 +50,10 @@ export const detail = ({ delivery, attempts }: DeliveryDetail): string => {
   return lines.join("\n");
 };
 
-/** The routing in force: its version, then one line per connection. */
+/**
+ * The routing in force: its version, then one line per connection. A
+ * destination given its own timeout says so; one without has the default.
+ */
 export const routing = (
   applied: AppliedRouting,
   ingestPath: string,
@@ -68,11 +71,15 @@ export const routing = (
     );
   }
   for (const connection of applied.definition.connections) {
-    const url = applied.definition.destinations[connection.destination]?.url;
+    const destination = applied.definition.destinations[connection.destination];
+    const timeout =
+      destination?.timeoutSeconds === undefined
+        ? ""
+        : `, timeout ${destination.timeoutSeconds}s`;
     lines.push(
       "",
       `${ingestPath}/${connection.source}`,
-      `  -> ${connection.destination} (${url ?? "?"})`,
+      `  -> ${connection.destination} (${destination?.url ?? "?"}${timeout})`,
     );
   }
   return lines.join("\n");

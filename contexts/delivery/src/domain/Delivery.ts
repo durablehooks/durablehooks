@@ -3,8 +3,9 @@
  * request connected to three destinations has three deliveries, and each
  * succeeds or fails on its own.
  *
- * It remembers the URL it was created for. Routing may change afterwards;
- * what a delivery was meant to do does not.
+ * It remembers the URL it was created for, and how long its destination
+ * was given to answer. Routing may change afterwards; what a delivery was
+ * meant to do does not.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Duration, Schema } from "effect";
@@ -24,11 +25,21 @@ export const DeliveryStatus = Schema.Literals([
 ]);
 export type DeliveryStatus = typeof DeliveryStatus.Type;
 
+/**
+ * How long a destination is given to answer one attempt, in whole seconds.
+ * At most 30: well inside `claimLease`, which must outlast a send and its
+ * report.
+ */
+export const TimeoutSeconds = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: 30 }),
+);
+
 /** Where a delivery is to go, as the delivery context needs to know it. */
 export const DeliveryTarget = Schema.Struct({
   /** The destination's name, for people. */
   destination: Schema.NonEmptyString,
   url: Schema.NonEmptyString,
+  timeoutSeconds: TimeoutSeconds,
 });
 export type DeliveryTarget = typeof DeliveryTarget.Type;
 
@@ -57,6 +68,8 @@ export class Delivery extends Schema.Class<Delivery>(
   requestId: RequestId,
   destination: Schema.NonEmptyString,
   url: Schema.NonEmptyString,
+  /** How long the destination was given to answer when this was created. */
+  timeoutSeconds: TimeoutSeconds,
   status: DeliveryStatus,
   createdAt: Schema.DateTimeUtc,
   /** When the delivery stopped being pending. */
@@ -88,6 +101,7 @@ export class Delivery extends Schema.Class<Delivery>(
       requestId: input.requestId,
       destination: input.target.destination,
       url: input.target.url,
+      timeoutSeconds: input.target.timeoutSeconds,
       status: "pending",
       createdAt: input.at,
       completedAt: null,
