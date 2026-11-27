@@ -1,0 +1,24 @@
+{
+  "name": "@durablehooks/dispatcher",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The dispatcher Worker: takes deliveries off the queue, sends them, and reports each attempt.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@durablehooks/delivery": "workspace:*",
+    "@durablehooks/environment": "workspace:*",
+    "@durablehooks/http": "workspace:*",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:"
+  }
+}

@@ -1,0 +1,366 @@
+# Agent guide
+
+Durablehooks is a webhook platform on Cloudflare Durable Objects, written in
+Effect 4. Read [docs/definition.md](docs/definition.md) before changing how
+anything is shaped: it records what was decided and why. Setup and commands
+for people are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Before you finish
+
+```bash
+bun run verify    # fmt --check, lint, check, then the three test layers
+```
+
+All of it must pass. `bun fmt` fixes formatting; `bun lint --fix` fixes what
+it can. The tests come in three layers, each with its own command and its
+own Bun configuration, and none needs a Cloudflare account:
+
+- `bun test`: unit tests, the `test/` folders beside the code. Fast, no stack.
+- `bun run test:integration`: `test/integration/`, the stack booted in this
+  process with `@alchemy.run/test`, called through the typed API client.
+- `bun run test:e2e`: `e2e/`, the stack used from outside, as a person uses
+  it: `alchemy dev` as a process, HTTP to ingest, `dh` as a command, the
+  `/device` page in a browser. It attaches to the instances
+  `bun run e2e:up` keeps up, or starts its own. See `e2e/README.md`.
+- `bun run test:harness`: `e2e/harness/`, the end-to-end harness's own
+  clean-up promises. Slow by design; `verify` runs it.
+
+## Where things go
+
+```
+apps/          thin deployables: wiring only, no business rules
+  ingest/        Worker: the public endpoint senders post to
+  api/           Worker: serves the management API contract, sign-in, and
+                 the /device page where `dh login` is approved
+  environment/   the environment Durable Object, the Worker that hosts it,
+                 and the dispatch queue
+  dispatcher/    Worker: takes deliveries off the queue and sends them
+  cli/           dh, a client of the API contract, and the config file's types
+contexts/      bounded contexts: pure domain and use cases
+  delivery/      requests, deliveries and attempts
+  routing/       which destinations a source's webhooks go to
+  tenancy/       workspaces, environments, API keys, and who may reach what
+adapters/      implementations of the contexts' ports
+  sqlite/        Drizzle on SQLite: Durable Object storage, or a file
+  d1/            Drizzle on D1: the control database (directory and keys)
+  http/          sends a delivery over HTTP and reports the outcome
+packages/      shared primitives and contracts
+  kernel/        identifiers, PersistenceError
+  api/           the HttpApi contract
+  testing/       it.effect for bun:test
+alchemy.run.ts the one stack that wires every Worker
+durablehooks.config.ts  the routing this checkout develops against
+scripts/       sync-repos.ts
+test/integration/  integration tests: the stack in-process, the typed client
+test/support/  what a stage leaves in `.alchemy/` (`StageFiles.ts`), shared by
+               the integration and end-to-end layers
+e2e/           end-to-end tests from outside, and Acme (`e2e/acme.ts`), the
+               outside world: a provider that sends webhooks and an app that
+               receives them. Its own package, importing nothing of ours
+repos/         vendored reference source (read-only, gitignored)
+```
+
+Inside a context: `src/domain/` holds aggregates, value objects, events and
+identifiers; `src/application/` holds ports and the use-case services.
+
+### How a webhook moves
+
+1. A sender posts to `/in/<environment>/<source>`. The ingest Worker finds
+   the environment from the URL and calls its object.
+2. The environment object asks routing where that source goes, and the
+   delivery context stores the request with one delivery per destination, in
+   one transaction. Then it puts a message per delivery on the queue and
+   answers the sender.
+3. The dispatcher Worker takes a message, asks the object for the job
+   (`claimDelivery`), sends it with `HttpSender`, and reports the outcome
+   (`recordAttempt`). The object settles the delivery.
+4. A delivery nobody settled is queued again. Every pending delivery has a
+   `dueAt`, and the object keeps its one alarm on the earliest of them
+   (the `Wakeup` port). When the alarm fires, `Deliveries.sweep` queues what
+   is due. A claim holds a delivery for 90 seconds, so a second message for
+   it finds nothing to do while the first is being sent.
+
+Contexts never import each other. `EnvironmentLive.ts` hosts both and joins
+them: it is the only place that knows routing's answer becomes delivery's
+input.
+
+### Who may do what
+
+Sign-in is on unless `DURABLEHOOKS_AUTH=false`, which `bun run dev` and most
+tests set. Both the API Worker and the ingest Worker read that switch.
+
+- **The API.** Every endpoint is behind the `Authentication` middleware in
+  `packages/api`, which gives the handler a `Principal`: `Anyone` (sign-in
+  off), `SignedInUser` (a Better Auth session, as a cookie or a bearer
+  token) or `KeyHolder` (an API key, `dh_...`). A handler that touches an
+  environment goes through `Access.toEnvironment` first. The rules are in
+  `contexts/tenancy/src/application/Access.ts` and nowhere else.
+- **Signing in.** Better Auth's own endpoints (`/api/auth/*`) and the
+  `/device` page are outside `Authentication`: they are how a caller gets
+  credentials. `dh login` is OAuth device authorization (RFC 8628) through
+  Better Auth's `deviceAuthorization` plugin: the CLI asks for a code,
+  the person approves it on `/device` (`apps/api/src/DevicePage.ts`), and
+  the CLI is given an ordinary session token, which it sends as a bearer
+  token. The client id and the page's path are in
+  `packages/api/src/DeviceAuthorization.ts`, shared by both sides.
+- **The CLI's target.** Which API, credential and environment a command
+  uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
+  environment variables and the file `dh` keeps (`Credentials.ts`). Change
+  the order there, and in its table of tests, not in a command.
+- **Ingest.** The address in `/in/<address>/<source>` is an environment's
+  slug, looked up in the directory and cached per isolate. With sign-in off
+  it is `local` or an environment identifier, and nothing is looked up.
+- **The control database** is one D1 database. Better Auth owns its tables
+  (users, sessions, organizations, members, device codes) and migrates them
+  when the stack deploys. Ours (`environments`, `api_keys`) are in `adapters/d1`. A
+  workspace is a Better Auth organization: it is created through Better
+  Auth, and membership is read from its `member` table.
+
+### Dependency rules
+
+Dependencies point inward, and nothing points back:
+
+```
+apps  ->  adapters  ->  contexts  ->  packages/kernel
+```
+
+- A context imports only `effect` and `@durablehooks/kernel`. No database, no
+  Cloudflare, no HTTP, and no other context.
+- An adapter implements a context's port. It does not know which app hosts
+  it.
+- `packages/api` is shared with clients, so it never imports server code.
+- `apps/cli` imports the API contract and domain types, never a Worker or an
+  adapter.
+- `e2e/` imports nothing from `contexts/`, `adapters/`, `apps/` or
+  `packages/`: it runs Durablehooks, the way a person does.
+- Another app may import `@durablehooks/environment` (the object's contract,
+  host class and client) to bind to it. Apps do not otherwise import each
+  other.
+
+Two guards enforce this, and both are tested: `linker = "isolated"` in
+`bunfig.toml` means a package can only import what its `package.json`
+declares, and `import/no-restricted-paths` in `bunfig.toml` rejects relative
+imports that cross a boundary. If a rule blocks you, the design is telling
+you something: do not add a dependency or disable the rule to get past it.
+
+## Conventions
+
+### Effect
+
+- Before writing Effect code, read `repos/effect/LLMS.md`.
+- Model data with `Schema`: `Schema.Class` for aggregates and values,
+  `Schema.TaggedClass` for events, `Schema.TaggedError` for errors, and a
+  brand for every identifier. Never parse or validate by hand.
+- A port is a `Context.Service`. An implementation is a `Layer`, exported as
+  `layer` from the adapter's module or as a static `layer` on the service.
+- Write reusable effectful functions with `Effect.fn("Service.method")`, so
+  each is a span. Tag spans with the `durablehooks.*` attribute names already
+  in use.
+- Use `DateTime` and the `Clock`, never `Date.now()`, so tests control time.
+- Errors a caller can act on are typed and in the error channel. A broken
+  invariant (our own wire format failing to decode, a migration that cannot
+  apply) is a defect: `Effect.orDie`.
+- Import from the package entry points the docs use: `effect`,
+  `effect/http`, `effect/http-api`, `effect/cli`, `effect/crypto`,
+  `effect/testing`.
+
+### Files and names
+
+- One module per file, named for what it exports: `ReceivedRequest.ts`,
+  `RequestRepository.ts`. There are no `index.ts` barrels: import
+  `@durablehooks/delivery/domain/ReceivedRequest`.
+- A module that defines a branded identifier exports the Schema and its type
+  under one name (`RequestId`) and the generator as `generate`. Import it as
+  a namespace when you need the generator: `RequestId.generate`.
+- Relative imports carry the `.ts` extension.
+- Every module starts with a comment saying what it is for and why it exists.
+  Explain decisions a reader could not guess; do not restate the code.
+
+### Tests
+
+- Use `it.effect` from `@durablehooks/testing/it` for anything effectful. It
+  provides a `TestClock`; move time with `TestClock.adjust`.
+- Use cases are tested in `adapters/sqlite/test` against real SQLite in
+  memory, not against fakes: it is the same repository code the environment
+  object runs.
+- Pure domain rules are tested beside the context.
+- `test/integration/*.test.ts` runs the stack with `@alchemy.run/test/Bun`
+  in local mode. Give each test its own `EnvironmentId`, so tests never
+  share data.
+- `e2e/` tests what a person sees, and nothing else. A journey is one
+  `journey(...)` in `e2e/journeys/local/` (sign-in off) or
+  `e2e/journeys/hosted/` (sign-in on); journeys run concurrently and against
+  long-lived instances, so each uses its own environment, receivers and
+  `dh` config directory; it gets Acme and both stacks from the
+  run's world, and writes its expectations from the documentation, with its
+  own small schemas. Never a bare sleep: wait with `eventually`, Acme's
+  long poll, or a process's next line.
+
+## Recipes
+
+### Add a use case
+
+1. Model it in `contexts/<context>/src/domain`, with a test beside it.
+2. Add the method to the context's service in `src/application`, and to its
+   port if it needs new storage.
+3. Implement the port method in `adapters/sqlite`, and test the use case
+   there.
+4. Expose it: add a method to `EnvironmentRpc` in
+   `apps/environment/src/Environment.ts`, implement it in
+   `EnvironmentLive.ts`, and add it to `EnvironmentClient.ts`.
+5. If clients need it, add an endpoint to `packages/api/src/Api.ts`, handle
+   it in `apps/api/src/ApiWorker.ts`, and add a command to `apps/cli`.
+
+### Change the database
+
+1. Edit `adapters/sqlite/src/schema.ts`.
+2. Run `bun run generate` in `adapters/sqlite` and commit the new migration
+   folder with the schema change.
+3. Restart `bun run dev`: migrations are read when the stack starts.
+
+Migrations only add. Never edit or delete an applied migration: each
+environment's database migrates itself when it is next opened, and an edited
+file fails every one of them.
+
+### Add something to the config file
+
+The config file is deliberately small. Add to it only what a milestone
+needs.
+
+1. Add it to the Schema the file is checked with:
+   `contexts/routing/src/domain/RoutingDefinition.ts`.
+2. Mirror it in the types people write against: `apps/cli/src/config.ts`.
+3. Cover both in `contexts/routing/test` and `apps/cli/test/ConfigFile.test.ts`.
+
+### Add a Worker
+
+Declare it in its own package under `apps/`, with `main: import.meta.url`,
+then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
+`yield* Environment.from(EnvironmentHost)` and use `EnvironmentClient.make`.
+
+## Things that will trip you up
+
+- **Values lose their class across the Worker and object boundary.** Results,
+  and any argument that is more than strings and bytes, are sent as the JSON
+  form of their Schema (`Schema.toCodecJson`): `EnvironmentLive` and
+  `EnvironmentClient` do the encoding and decoding. Errors survive only if
+  they are listed in `errors` on the `Environment` class.
+- **A failed call to an object fails with Alchemy's `RpcCallError`,** which
+  the declared types do not mention. `EnvironmentClient` renames it
+  `EnvironmentUnreachable`, so it is visible in the types.
+- **`Schema.Record` with a branded or checked key drops entries whose key
+  does not match.** It does not fail. Where a bad key must be an error, key
+  the record by `Schema.String` and check the keys in a filter, as
+  `RoutingDefinition` does.
+- **`Cloudflare.SqlMigrations` takes a path from the workspace root.** An
+  absolute path differs between deploy time and run time, and the object
+  starts without its migrations. Use `migrationsFromWorkspaceRoot`.
+- **A file in `apps/` runs in two places:** in Bun while the stack is
+  planned, and in workerd when a request arrives. The outer `Effect.gen` of a
+  Worker or object runs in both; only the inner one has a request.
+- **Do not use `Buffer` in code a Worker runs.** The schema's `bytes` column
+  type exists for this reason.
+- **The local queue drops a message sent before its consumer has
+  registered.** A webhook sent before `alchemy dev` prints `Done` is
+  delivered by the sweep 30 seconds later, not at once. Tests are safe:
+  `deploy` returns after the consumer is registered.
+- **SQLite uses a partial index only when it can see the condition.** The
+  sweep's queries write `status = 'pending'` into the SQL. Bound as a
+  parameter, the same condition scans the table.
+- **D1 has no transactions and no `db.batch` in this Drizzle build.** Every
+  method of a control-database repository is one statement. Do not call
+  `db.transaction` there: it dies at runtime.
+- **The control database sends a statement again after a transient
+  failure,** below Drizzle and Better Auth alike (`adapters/d1/src/RetryingD1.ts`).
+  Which failures count, and which allow a write to be repeated, is decided
+  in `TransientFailure.ts` and nowhere else; anything it does not recognise
+  fails at once. A 503 from the API or ingest carries `Retry-After`, and
+  `dh` asks again on a 503 only when the request is safe to repeat
+  (`apps/cli/src/Unavailable.ts`).
+- **A `Config` a Worker needs must be read in its outer Effect,** where the
+  Worker is constructed. Alchemy binds what is read there to the deployed
+  Worker. One read only inside `fetch` is never bound and comes back as its
+  default.
+- **`HttpApi.middleware` covers only groups added before it.** Add new
+  groups above `.middleware(Authentication)` in `packages/api/src/Api.ts`,
+  or they are served without it.
+- **Better Auth's tables are never in our migrations.** Its migrate step
+  creates them when the stack deploys, from the options in
+  `apps/api/src/Auth.ts`, and runs again whenever a plugin or field changes
+  them: adding `deviceAuthorization` created `deviceCode` that way. Do not
+  write a Drizzle migration for one.
+- **The `/device` page runs under a strict content security policy.** Only
+  its one `<style>` and one `<script>`, carrying the response's nonce, are
+  allowed, and it may connect only to its own origin. A `style=` attribute,
+  a second script, a web font or an image from elsewhere is blocked. Write
+  every value from the server or the address with `textContent`.
+- **Better Auth rate-limits `GET /api/auth/device`** to five calls per code
+  lifetime when it runs in production. The page calls it once per load,
+  after sign-in; do not poll it.
+- **`dh` finds the local stack by `DURABLEHOOKS_DEV_API_PORT` and
+  `DURABLEHOOKS_DEV_INGEST_PORT`,** the variables the stack is started with.
+  The hosted integration test points them at a stand-in server, and the
+  end-to-end tests at the run's own stack, so `--local` never reaches a
+  stack someone else is running.
+- **A `dh` command that changes something says where on stderr.** Stdout is
+  only the result, so `--json` output stays exactly the API's encoding. Keep
+  it that way in a new command.
+- **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
+  the stack reads it when it is built. A new one must set it too.
+- **An object has one alarm.** Never call `setAlarm` outside the `Wakeup`
+  adapter: a second caller would move the sweep's wake-up.
+- **Two `alchemy dev` processes must not share a stage.** They share state
+  and the environments' SQLite files. If a dev stack is already running in
+  this checkout (check who holds port 4400 before starting one), give yours
+  its own: `DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601
+bun alchemy dev --stage dev_<name>`.
+- **Stop a dev stack by its own process tree.** Other projects on the same
+  machine may be running `alchemy dev` too, and so may a person in this one:
+  never `pkill` by a pattern, and never stop a process you did not start.
+- **The integration test files share ports and a stage.** They pass run one
+  after another, which is `bun test`'s default. Do not run them in parallel.
+- **The end-to-end tests clean up after themselves, and after runs that
+  could not.** Each stack gets a stage `e2e_<random>` and free ports; on any
+  ending its process tree is stopped and its files in `.alchemy/` removed.
+  A run killed outright leaves entries in `.alchemy/e2e/`, which the next run
+  (or `bun run e2e:reap`) uses to finish the job. `bun run e2e:up` keeps
+  the stacks up between runs; stop it with Ctrl-C or `bun run e2e:down`,
+  never by killing its processes one by one.
+- **The integration layer removes what its stage left** in `.alchemy/`
+  when it ends (`test/integration/preload.ts`), and only what it created.
+
+## Vendored repositories
+
+`repos/` holds the source of the libraries this project builds on, as
+reference material. `bun install` clones them (or run `bun run repos:sync`),
+each at the release tag of the version pinned in the workspace catalog, so
+they match the code that runs. They are gitignored but searchable.
+
+- Treat `repos/` as read-only. Do not edit it, and do not import from it:
+  code imports from the normal package dependencies.
+- Prefer patterns, examples and APIs from the vendored source over memory,
+  generated guesses or web search results. Both libraries move fast, and
+  memory of them is often out of date.
+
+### Effect
+
+- `repos/effect/LLMS.md`: read first.
+- `repos/effect/ai-docs/src/`: worked examples, by topic.
+- `repos/effect/packages/effect/src/`: the source. `Schema.ts`, `http/`,
+  `http-api/`, `cli/`, `crypto/`, `sql/`.
+- `repos/effect/packages/*/test/`: how a module is meant to be used.
+
+### Alchemy
+
+- `repos/alchemy/examples/`: runnable projects. The closest to this one are
+  `cloudflare-durable-object-sql` and `monorepo-single-stack`.
+- `repos/alchemy/website/src/content/docs/`: the documentation source.
+  `cloudflare/compute/durable-objects.mdx` and
+  `cloudflare/compute/cross-worker-durable-object.mdx` cover the patterns
+  used here.
+- `repos/alchemy/packages/cloudflare/src/Workers/`: Workers, Durable Objects
+  and the calls between them.
+- `repos/alchemy/packages/drizzle/src/Cloudflare.ts`: Drizzle on Durable
+  Object SQLite.
+- `repos/alchemy/packages/integration-tests/test/Cloudflare/Workers/fixtures/`:
+  small, complete examples of each binding.

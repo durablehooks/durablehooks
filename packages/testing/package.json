@@ -1,0 +1,19 @@
+{
+  "name": "@durablehooks/testing",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Test helpers: run an Effect as a bun:test test with a controllable clock.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}

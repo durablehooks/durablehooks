@@ -1,0 +1,2348 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Durablehooks dashboard mockups</title>
+    <!--
+      A clickable mockup of the hosted dashboard. Nothing here is wired to the
+      API: every number and identifier is invented. Open the file in a browser.
+
+      The top row of links is not part of the product: it jumps between the
+      mocked screens and switches the theme. Inside the window, the tabs, the
+      environment switcher and the table rows work the way the product would.
+    -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --dh-bg: #ffffff;
+        --dh-subtle: #fafafa;
+        --dh-hover: #f5f5f5;
+        --dh-border: #eaeaea;
+        --dh-border-strong: #d4d4d4;
+        --dh-text: #171717;
+        --dh-text-2: #666666;
+        --dh-text-3: #8f8f8f;
+        --dh-primary: #171717;
+        --dh-primary-fg: #ffffff;
+        --dh-link: #0068d6;
+        --dh-good: #0aac23;
+        --dh-warn: #fbb315;
+        --dh-bad: #dc3c3d;
+        --dh-bar: #b4b4b4;
+        --dh-grid: #efefef;
+        --dh-json-key: #171717;
+        --dh-json-str: #0a6e2c;
+        --dh-json-num: #0068d6;
+        --dh-shadow:
+          0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.06);
+        --dh-sans:
+          "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+          sans-serif;
+        --dh-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+      }
+      :root[data-theme="dark"] {
+        --dh-bg: #0a0a0a;
+        --dh-subtle: #111111;
+        --dh-hover: #1a1a1a;
+        --dh-border: #242424;
+        --dh-border-strong: #383838;
+        --dh-text: #ededed;
+        --dh-text-2: #a1a1a1;
+        --dh-text-3: #707070;
+        --dh-primary: #ededed;
+        --dh-primary-fg: #0a0a0a;
+        --dh-link: #52a8ff;
+        --dh-bar: #5a5a5a;
+        --dh-grid: #1c1c1c;
+        --dh-json-key: #ededed;
+        --dh-json-str: #62c073;
+        --dh-json-num: #52a8ff;
+        --dh-shadow:
+          0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.5);
+      }
+
+      /* Only when opened on its own: inside a host page the host owns the page. */
+      html.standalone body {
+        margin: 0;
+        padding: 32px 24px 64px;
+        background: var(--dh-subtle);
+      }
+
+      .stage {
+        max-width: 1180px;
+        margin: 0 auto;
+        font-family: var(--dh-sans);
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--dh-text);
+        -webkit-font-smoothing: antialiased;
+        font-feature-settings: "tnum";
+      }
+      .stage *,
+      .stage *::before,
+      .stage *::after {
+        box-sizing: border-box;
+      }
+      .stage button {
+        font: inherit;
+        color: inherit;
+        cursor: pointer;
+      }
+      .stage [hidden] {
+        display: none !important;
+      }
+      .mono {
+        font-family: var(--dh-mono);
+        font-size: 12px;
+      }
+      .muted {
+        color: var(--dh-text-2);
+      }
+      .faint {
+        color: var(--dh-text-3);
+      }
+
+      /* ---- The row above the window: not part of the product ---- */
+      .index {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
+        margin-bottom: 12px;
+      }
+      .index button {
+        border: 0;
+        background: none;
+        padding: 4px 8px;
+        border-radius: 6px;
+        color: var(--dh-text-2);
+        font-size: 12px;
+      }
+      .index button:hover {
+        color: var(--dh-text);
+      }
+      .index button[aria-pressed="true"] {
+        background: var(--dh-hover);
+        color: var(--dh-text);
+        font-weight: 500;
+      }
+      .index .gap {
+        flex: 1;
+      }
+
+      /* ---- The window ---- */
+      .window {
+        container-type: inline-size;
+        background: var(--dh-bg);
+        border: 1px solid var(--dh-border);
+        border-radius: 12px;
+        overflow: hidden;
+        min-height: 760px;
+        position: relative;
+      }
+      .screen {
+        display: none;
+      }
+      .screen.on {
+        display: block;
+      }
+
+      /* ---- Chrome: top bar and tabs ---- */
+      .topbar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 52px;
+        padding: 0 20px;
+      }
+      .mark {
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        background: var(--dh-primary);
+        color: var(--dh-primary-fg);
+        display: grid;
+        place-items: center;
+        flex: none;
+      }
+      .slash {
+        color: var(--dh-border-strong);
+        font-size: 18px;
+        font-weight: 300;
+      }
+      .switch {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border: 0;
+        background: none;
+        padding: 5px 8px;
+        border-radius: 6px;
+        font-weight: 500;
+        position: relative;
+      }
+      .switch:hover {
+        background: var(--dh-hover);
+      }
+      .switch svg {
+        color: var(--dh-text-3);
+      }
+      .avatar {
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
+        background: linear-gradient(135deg, #ff7a18, #f0308f);
+        flex: none;
+      }
+      .avatar.round {
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #3291ff, #7928ca);
+      }
+      .tag {
+        font-size: 11px;
+        font-weight: 500;
+        padding: 1px 6px;
+        border-radius: 999px;
+        border: 1px solid var(--dh-border);
+        color: var(--dh-text-2);
+        background: var(--dh-subtle);
+        white-space: nowrap;
+      }
+      .spacer {
+        flex: 1;
+      }
+      .search {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 30px;
+        padding: 0 8px 0 10px;
+        border: 1px solid var(--dh-border);
+        border-radius: 6px;
+        color: var(--dh-text-3);
+        width: 220px;
+        background: var(--dh-bg);
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      .kbd {
+        margin-left: auto;
+        font-family: var(--dh-mono);
+        font-size: 10px;
+        border: 1px solid var(--dh-border);
+        border-radius: 4px;
+        padding: 0 4px;
+      }
+      .toplink {
+        color: var(--dh-text-2);
+        text-decoration: none;
+      }
+      .tabs {
+        display: flex;
+        gap: 2px;
+        padding: 0 12px;
+        border-bottom: 1px solid var(--dh-border);
+        overflow-x: auto;
+      }
+      .tabs button {
+        border: 0;
+        background: none;
+        padding: 8px 10px 10px;
+        color: var(--dh-text-2);
+        position: relative;
+        white-space: nowrap;
+      }
+      .tabs button:hover {
+        color: var(--dh-text);
+      }
+      .tabs button[aria-current="page"] {
+        color: var(--dh-text);
+      }
+      .tabs button[aria-current="page"]::after {
+        content: "";
+        position: absolute;
+        left: 10px;
+        right: 10px;
+        bottom: -1px;
+        height: 2px;
+        background: var(--dh-text);
+      }
+      .count {
+        margin-left: 6px;
+        font-size: 11px;
+        padding: 0 5px;
+        border-radius: 999px;
+        background: var(--dh-hover);
+        color: var(--dh-text-2);
+      }
+
+      /* ---- Environment menu ---- */
+      .menu {
+        display: none;
+        position: absolute;
+        top: 46px;
+        left: 150px;
+        width: 290px;
+        background: var(--dh-bg);
+        border: 1px solid var(--dh-border);
+        border-radius: 10px;
+        box-shadow: var(--dh-shadow);
+        padding: 6px;
+        z-index: 5;
+      }
+      .menu.open {
+        display: block;
+      }
+      .menu h6 {
+        margin: 6px 8px 4px;
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--dh-text-3);
+      }
+      .menu button {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        border: 0;
+        background: none;
+        padding: 7px 8px;
+        border-radius: 6px;
+        text-align: left;
+      }
+      .menu button:hover {
+        background: var(--dh-hover);
+      }
+      .menu hr {
+        border: 0;
+        border-top: 1px solid var(--dh-border);
+        margin: 6px 0;
+      }
+
+      /* ---- Page ---- */
+      .page {
+        padding: 24px 24px 40px;
+        max-width: 1120px;
+        margin: 0 auto;
+      }
+      .head {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-bottom: 18px;
+      }
+      .head h1 {
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        margin: 0;
+        line-height: 1.3;
+      }
+      .head p {
+        margin: 2px 0 0;
+        color: var(--dh-text-2);
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 30px;
+        padding: 0 11px;
+        border-radius: 6px;
+        border: 1px solid var(--dh-border);
+        background: var(--dh-bg);
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .btn:hover {
+        background: var(--dh-hover);
+      }
+      .btn.primary {
+        background: var(--dh-primary);
+        border-color: var(--dh-primary);
+        color: var(--dh-primary-fg);
+      }
+      .btn.primary:hover {
+        opacity: 0.88;
+      }
+      .btn.sm {
+        height: 26px;
+        padding: 0 8px;
+        font-size: 12px;
+      }
+      .btn[disabled] {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .seg {
+        display: inline-flex;
+        border: 1px solid var(--dh-border);
+        border-radius: 6px;
+        padding: 2px;
+        gap: 2px;
+      }
+      .seg button {
+        border: 0;
+        background: none;
+        height: 24px;
+        padding: 0 9px;
+        border-radius: 4px;
+        color: var(--dh-text-2);
+        font-size: 12px;
+      }
+      .seg button.on {
+        background: var(--dh-hover);
+        color: var(--dh-text);
+        font-weight: 500;
+      }
+      .live {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--dh-text-2);
+        font-size: 12px;
+      }
+      .pulse {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--dh-good);
+        box-shadow: 0 0 0 0 var(--dh-good);
+        animation: pulse 2s infinite;
+      }
+      @keyframes pulse {
+        0% {
+          box-shadow: 0 0 0 0
+            color-mix(in srgb, var(--dh-good) 50%, transparent);
+        }
+        100% {
+          box-shadow: 0 0 0 7px transparent;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .pulse {
+          animation: none;
+        }
+      }
+      .card {
+        border: 1px solid var(--dh-border);
+        border-radius: 10px;
+        background: var(--dh-bg);
+      }
+      .card > header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--dh-border);
+      }
+      .card > header h2 {
+        font-size: 13px;
+        font-weight: 600;
+        margin: 0;
+      }
+      .grid2 {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+        gap: 16px;
+      }
+
+      /* ---- Status ---- */
+      .st {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        white-space: nowrap;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex: none;
+        background: var(--dh-text-3);
+      }
+      .dot.delivered {
+        background: var(--dh-good);
+      }
+      .dot.failed {
+        background: var(--dh-bad);
+      }
+      .dot.pending {
+        background: transparent;
+        border: 2px solid var(--dh-warn);
+      }
+      .dot.none {
+        background: transparent;
+        border: 1.5px solid var(--dh-border-strong);
+      }
+      .method {
+        font-family: var(--dh-mono);
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--dh-text-2);
+        margin-right: 8px;
+      }
+      .code {
+        font-family: var(--dh-mono);
+        font-size: 12px;
+      }
+
+      /* ---- Stat tiles ---- */
+      .tiles {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        border: 1px solid var(--dh-border);
+        border-radius: 10px;
+        margin-bottom: 16px;
+      }
+      .tile {
+        padding: 14px 16px 16px;
+        border-right: 1px solid var(--dh-border);
+        min-width: 0;
+      }
+      .tile:last-child {
+        border-right: 0;
+      }
+      .tile label {
+        display: block;
+        color: var(--dh-text-2);
+        font-size: 12px;
+      }
+      .tile strong {
+        display: block;
+        font-size: 24px;
+        font-weight: 600;
+        letter-spacing: -0.03em;
+        line-height: 1.35;
+      }
+      .tile span {
+        font-size: 12px;
+        color: var(--dh-text-2);
+      }
+
+      /* ---- Chart ---- */
+      .chart {
+        padding: 16px;
+        position: relative;
+      }
+      .legend {
+        display: flex;
+        gap: 14px;
+        margin-left: auto;
+        font-size: 12px;
+        color: var(--dh-text-2);
+      }
+      .legend i {
+        display: inline-block;
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        margin-right: 6px;
+      }
+      .plot {
+        display: grid;
+        grid-template-columns: 34px 1fr;
+        gap: 0 8px;
+      }
+      .yaxis {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        height: 160px;
+        text-align: right;
+        font-size: 11px;
+        color: var(--dh-text-3);
+        line-height: 1;
+      }
+      .bars {
+        height: 160px;
+        display: flex;
+        align-items: flex-end;
+        gap: 2px;
+        border-bottom: 1px solid var(--dh-border-strong);
+        background:
+          linear-gradient(var(--dh-grid), var(--dh-grid)) 0 0 / 100% 1px
+            no-repeat,
+          linear-gradient(var(--dh-grid), var(--dh-grid)) 0 50% / 100% 1px
+            no-repeat;
+      }
+      .bar {
+        flex: 1;
+        min-width: 0;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        gap: 2px;
+        cursor: default;
+      }
+      .bar i {
+        display: block;
+        background: var(--dh-bar);
+      }
+      .bar i.f {
+        background: var(--dh-bad);
+        min-height: 2px;
+      }
+      .bar i:first-child {
+        border-radius: 3px 3px 0 0;
+      }
+      .bar:hover i {
+        filter: brightness(0.82);
+      }
+      :root[data-theme="dark"] .bar:hover i {
+        filter: brightness(1.35);
+      }
+      .xaxis {
+        grid-column: 2;
+        display: flex;
+        justify-content: space-between;
+        font-size: 11px;
+        color: var(--dh-text-3);
+        padding-top: 6px;
+      }
+      .tip {
+        display: none;
+        position: absolute;
+        pointer-events: none;
+        background: var(--dh-bg);
+        border: 1px solid var(--dh-border);
+        border-radius: 8px;
+        box-shadow: var(--dh-shadow);
+        padding: 8px 10px;
+        font-size: 12px;
+        white-space: nowrap;
+        z-index: 3;
+      }
+      .tip b {
+        font-weight: 500;
+        display: block;
+        margin-bottom: 2px;
+      }
+      .tip div {
+        display: flex;
+        gap: 16px;
+        justify-content: space-between;
+        color: var(--dh-text-2);
+      }
+
+      /* ---- Tables ---- */
+      .filters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .filters .search {
+        flex: 1;
+        min-width: 200px;
+        width: auto;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 30px;
+        padding: 0 10px;
+        border: 1px solid var(--dh-border);
+        border-radius: 6px;
+        background: var(--dh-bg);
+        color: var(--dh-text-2);
+      }
+      .chip b {
+        color: var(--dh-text);
+        font-weight: 500;
+      }
+      .tablewrap {
+        border: 1px solid var(--dh-border);
+        border-radius: 10px;
+        overflow: hidden;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        table-layout: auto;
+      }
+      th {
+        text-align: left;
+        font-weight: 400;
+        font-size: 12px;
+        color: var(--dh-text-2);
+        background: var(--dh-subtle);
+        padding: 8px 12px;
+        border-bottom: 1px solid var(--dh-border);
+        white-space: nowrap;
+      }
+      td {
+        padding: 0 12px;
+        height: 42px;
+        border-bottom: 1px solid var(--dh-border);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 280px;
+      }
+      tr:last-child td {
+        border-bottom: 0;
+      }
+      tbody tr.link {
+        cursor: pointer;
+      }
+      tbody tr.link:hover td {
+        background: var(--dh-subtle);
+      }
+      th:first-child,
+      td:first-child {
+        padding-left: 16px;
+      }
+      th.r,
+      td.r {
+        text-align: right;
+      }
+      .foot {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 12px 10px 16px;
+        border-top: 1px solid var(--dh-border);
+        color: var(--dh-text-2);
+        font-size: 12px;
+        background: var(--dh-subtle);
+      }
+      .minidots {
+        display: inline-flex;
+        gap: 3px;
+        vertical-align: middle;
+        margin-right: 8px;
+      }
+      .minidots .dot {
+        width: 6px;
+        height: 6px;
+      }
+
+      /* ---- Detail ---- */
+      .crumbs {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--dh-text-2);
+        margin-bottom: 14px;
+      }
+      .crumbs button {
+        border: 0;
+        background: none;
+        padding: 0;
+        color: var(--dh-text-2);
+      }
+      .crumbs button:hover {
+        color: var(--dh-text);
+      }
+      .meta {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        border: 1px solid var(--dh-border);
+        border-radius: 10px;
+        margin-bottom: 16px;
+      }
+      .meta div {
+        padding: 12px 16px;
+        min-width: 0;
+      }
+      .meta dt {
+        font-size: 12px;
+        color: var(--dh-text-2);
+        margin-bottom: 2px;
+      }
+      .meta dd {
+        margin: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .detail {
+        display: grid;
+        grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+        gap: 16px;
+        align-items: start;
+      }
+      .delivery {
+        padding: 14px 16px;
+        border-bottom: 1px solid var(--dh-border);
+      }
+      .delivery:last-child {
+        border-bottom: 0;
+      }
+      .delivery .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .delivery .url {
+        color: var(--dh-text-2);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        margin: 2px 0 10px 15px;
+      }
+      .attempts {
+        list-style: none;
+        margin: 0 0 0 3px;
+        padding: 0;
+        border-left: 1px solid var(--dh-border);
+      }
+      .attempts li {
+        position: relative;
+        padding: 0 0 10px 18px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px 10px;
+        align-items: baseline;
+      }
+      .attempts li:last-child {
+        padding-bottom: 0;
+      }
+      .attempts li::before {
+        content: "";
+        position: absolute;
+        left: -4px;
+        top: 6px;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--dh-bg);
+        border: 1.5px solid var(--dh-border-strong);
+      }
+      .attempts li.ok::before {
+        background: var(--dh-good);
+        border-color: var(--dh-good);
+      }
+      .attempts li.bad::before {
+        background: var(--dh-bad);
+        border-color: var(--dh-bad);
+      }
+      .attempts .why {
+        flex-basis: 100%;
+        color: var(--dh-text-2);
+        font-size: 12px;
+      }
+      .subtabs {
+        display: flex;
+        gap: 14px;
+        margin-right: auto;
+      }
+      .subtabs button {
+        border: 0;
+        background: none;
+        padding: 0;
+        color: var(--dh-text-2);
+      }
+      .subtabs button.on {
+        color: var(--dh-text);
+        font-weight: 600;
+      }
+      pre {
+        margin: 0;
+        padding: 14px 16px;
+        font-family: var(--dh-mono);
+        font-size: 12px;
+        line-height: 1.65;
+        overflow-x: auto;
+      }
+      pre .k {
+        color: var(--dh-json-key);
+      }
+      pre .s {
+        color: var(--dh-json-str);
+      }
+      pre .n {
+        color: var(--dh-json-num);
+      }
+      pre .p {
+        color: var(--dh-text-3);
+      }
+      .kv {
+        display: grid;
+        grid-template-columns: minmax(120px, 34%) 1fr;
+        font-family: var(--dh-mono);
+        font-size: 12px;
+      }
+      .kv > * {
+        padding: 7px 16px;
+        border-bottom: 1px solid var(--dh-border);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .kv > :nth-last-child(-n + 2) {
+        border-bottom: 0;
+      }
+      .kv dt {
+        color: var(--dh-text-2);
+      }
+      .kv dd {
+        margin: 0;
+      }
+
+      /* ---- Connections ---- */
+      .banner {
+        display: none;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        border: 1px solid var(--dh-border);
+        border-radius: 10px;
+        background: var(--dh-subtle);
+        margin-bottom: 16px;
+        color: var(--dh-text-2);
+      }
+      .window[data-env="local"] .banner {
+        display: flex;
+      }
+      .window[data-env="local"] .hosted-only {
+        display: none;
+      }
+      .conn {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 56px minmax(0, 1fr);
+        align-items: stretch;
+        border-bottom: 1px solid var(--dh-border);
+      }
+      .conn:last-child {
+        border-bottom: 0;
+      }
+      .conn > div {
+        padding: 14px 16px;
+        min-width: 0;
+      }
+      .conn .name {
+        font-weight: 500;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .conn .addr {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--dh-text-2);
+        margin-top: 2px;
+        min-width: 0;
+      }
+      .conn .addr span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .conn .wire {
+        display: grid;
+        place-items: center;
+        padding: 0;
+        color: var(--dh-border-strong);
+      }
+      .dest + .dest {
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px dashed var(--dh-border);
+      }
+      .icon-btn {
+        border: 0;
+        background: none;
+        padding: 2px;
+        border-radius: 4px;
+        color: var(--dh-text-3);
+        display: inline-grid;
+        flex: none;
+      }
+      .icon-btn:hover {
+        color: var(--dh-text);
+        background: var(--dh-hover);
+      }
+
+      /* ---- Settings ---- */
+      .settings {
+        display: grid;
+        grid-template-columns: 180px minmax(0, 1fr);
+        gap: 32px;
+      }
+      .sidenav {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .sidenav button {
+        border: 0;
+        background: none;
+        text-align: left;
+        padding: 6px 10px;
+        border-radius: 6px;
+        color: var(--dh-text-2);
+      }
+      .sidenav button.on {
+        background: var(--dh-hover);
+        color: var(--dh-text);
+        font-weight: 500;
+      }
+      .section + .section {
+        margin-top: 28px;
+      }
+      .section > .head {
+        margin-bottom: 12px;
+      }
+      .section h2 {
+        font-size: 15px;
+        font-weight: 600;
+        margin: 0;
+      }
+      .who {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 0;
+        line-height: 1.35;
+      }
+      .who .avatar.round {
+        width: 24px;
+        height: 24px;
+      }
+
+      /* ---- Sign in ---- */
+      .signin {
+        min-height: 760px;
+        display: grid;
+        place-items: center;
+        padding: 32px 20px;
+        background: radial-gradient(
+          circle at 50% 0,
+          var(--dh-subtle),
+          var(--dh-bg) 60%
+        );
+      }
+      .signin .box {
+        width: 100%;
+        max-width: 340px;
+        text-align: center;
+      }
+      .signin .mark {
+        width: 40px;
+        height: 40px;
+        border-radius: 11px;
+        margin: 0 auto 20px;
+      }
+      .signin h1 {
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: -0.03em;
+        margin: 0 0 6px;
+      }
+      .signin p {
+        color: var(--dh-text-2);
+        margin: 0 0 24px;
+      }
+      .signin .btn {
+        width: 100%;
+        height: 40px;
+        justify-content: center;
+        font-size: 14px;
+        margin-bottom: 10px;
+        border-radius: 8px;
+      }
+      .or {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        color: var(--dh-text-3);
+        font-size: 12px;
+        margin: 14px 0;
+      }
+      .or::before,
+      .or::after {
+        content: "";
+        flex: 1;
+        border-top: 1px solid var(--dh-border);
+      }
+      .field {
+        width: 100%;
+        height: 40px;
+        border: 1px solid var(--dh-border);
+        border-radius: 8px;
+        padding: 0 12px;
+        font: inherit;
+        font-size: 14px;
+        background: var(--dh-bg);
+        color: var(--dh-text-3);
+        display: flex;
+        align-items: center;
+        margin-bottom: 10px;
+      }
+      .signin small {
+        display: block;
+        margin-top: 22px;
+        color: var(--dh-text-3);
+        font-size: 12px;
+        line-height: 1.6;
+      }
+      .signin a {
+        color: var(--dh-text-2);
+      }
+
+      /* ---- Narrow windows ---- */
+      @container (max-width: 860px) {
+        .topbar .search,
+        .topbar .toplink,
+        .opt {
+          display: none;
+        }
+        .tiles {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .tile:nth-child(2) {
+          border-right: 0;
+        }
+        .tile:nth-child(-n + 2) {
+          border-bottom: 1px solid var(--dh-border);
+        }
+        .detail,
+        .settings {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 16px;
+        }
+        .sidenav {
+          flex-direction: row;
+        }
+        .page {
+          padding: 20px 16px 32px;
+        }
+        td {
+          max-width: 190px;
+        }
+      }
+      @container (max-width: 560px) {
+        .opt2 {
+          display: none;
+        }
+        .conn {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .conn .wire {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol
+        id="i-hook"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+      >
+        <path d="M6 3.2v6.3a3 3 0 0 0 6 0V8.2" />
+        <circle cx="6" cy="3.2" r="0.6" fill="currentColor" />
+      </symbol>
+      <symbol
+        id="i-chev"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="m5 6.5 3-3 3 3M5 9.5l3 3 3-3" />
+      </symbol>
+      <symbol
+        id="i-down"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="m4.5 6.5 3.5 3.5 3.5-3.5" />
+      </symbol>
+      <symbol
+        id="i-search"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+      >
+        <circle cx="7" cy="7" r="4.2" />
+        <path d="m10.2 10.2 3 3" />
+      </symbol>
+      <symbol
+        id="i-copy"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linejoin="round"
+      >
+        <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+        <path
+          d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"
+        />
+      </symbol>
+      <symbol
+        id="i-arrow"
+        viewBox="0 0 40 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M2 8h34m-5-4.5L36 8l-5 4.5" />
+      </symbol>
+      <symbol
+        id="i-replay"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      >
+        <path d="M2.8 8a5.2 5.2 0 1 0 1.6-3.8" />
+        <path d="M2.6 2.4v2.9h2.9" />
+      </symbol>
+      <symbol
+        id="i-file"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.4"
+        stroke-linejoin="round"
+      >
+        <path d="M4 2h5l3 3v9H4z" />
+        <path d="M9 2v3h3" />
+      </symbol>
+      <symbol
+        id="i-plus"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linecap="round"
+      >
+        <path d="M8 3.5v9M3.5 8h9" />
+      </symbol>
+    </svg>
+
+    <div class="stage">
+      <nav class="index" aria-label="Mocked screens">
+        <button data-go="overview">Overview</button>
+        <button data-go="requests">Requests</button>
+        <button data-go="request">Request detail</button>
+        <button data-go="deliveries">Deliveries</button>
+        <button data-go="connections">Connections</button>
+        <button data-go="settings">Settings</button>
+        <button data-go="signin">Sign in</button>
+        <span class="gap"></span>
+        <button data-theme-set="light">Light</button>
+        <button data-theme-set="dark">Dark</button>
+      </nav>
+
+      <div class="window" data-env="production">
+        <!-- ================= Sign in ================= -->
+        <section class="screen" data-screen="signin">
+          <div class="signin">
+            <div class="box">
+              <div class="mark">
+                <svg width="22" height="22"><use href="#i-hook" /></svg>
+              </div>
+              <h1>Sign in to Durablehooks</h1>
+              <p>Webhooks on Durable Objects.</p>
+              <button class="btn primary" data-go="overview">
+                Continue with GitHub
+              </button>
+              <button class="btn" data-go="overview">
+                Continue with Google
+              </button>
+              <div class="or">or</div>
+              <div class="field">you@company.com</div>
+              <button class="btn" data-go="overview">
+                Email me a sign-in link
+              </button>
+              <small>
+                Running it yourself?
+                <a href="#">Deploy to your own Cloudflare account</a><br />with
+                one command.
+              </small>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= App chrome ================= -->
+        <div class="chrome">
+          <div class="topbar">
+            <div class="mark">
+              <svg width="15" height="15"><use href="#i-hook" /></svg>
+            </div>
+            <span class="slash">/</span>
+            <button class="switch">
+              <span class="avatar"></span>Acme
+              <svg width="14" height="14"><use href="#i-chev" /></svg>
+            </button>
+            <span class="slash">/</span>
+            <button class="switch" id="envswitch" aria-haspopup="menu">
+              <span class="dot delivered" id="envdot"></span
+              ><span id="envname">production</span>
+              <svg width="14" height="14"><use href="#i-chev" /></svg>
+            </button>
+            <span class="spacer"></span>
+            <div class="search">
+              <svg width="14" height="14"><use href="#i-search" /></svg>Find a
+              request…<span class="kbd">⌘K</span>
+            </div>
+            <a class="toplink" href="#">Docs</a>
+            <span class="avatar round"></span>
+          </div>
+          <div class="menu" id="envmenu" role="menu">
+            <h6>Hosted</h6>
+            <button data-env="production">
+              <span class="dot delivered"></span>production<span
+                class="spacer"
+              ></span
+              ><span class="faint mono">12.4k / day</span>
+            </button>
+            <button data-env="staging">
+              <span class="dot delivered"></span>staging<span
+                class="spacer"
+              ></span
+              ><span class="faint mono">318 / day</span>
+            </button>
+            <h6>Linked from a machine</h6>
+            <button data-env="local">
+              <span class="dot pending"></span>local<span class="tag"
+                >Mara’s MacBook</span
+              ><span class="spacer"></span
+              ><span class="faint mono">online</span>
+            </button>
+            <hr />
+            <button>
+              <svg width="14" height="14"><use href="#i-plus" /></svg>New
+              environment
+            </button>
+          </div>
+          <div class="tabs" role="navigation">
+            <button data-go="overview">Overview</button>
+            <button data-go="requests">Requests</button>
+            <button data-go="deliveries">
+              Deliveries<span class="count">37 failed</span>
+            </button>
+            <button data-go="connections">Connections</button>
+            <button data-go="settings">Settings</button>
+          </div>
+        </div>
+
+        <!-- ================= Overview ================= -->
+        <section class="screen" data-screen="overview">
+          <div class="page">
+            <div class="head">
+              <div>
+                <h1>Overview</h1>
+              </div>
+              <span class="spacer"></span>
+              <span class="live"><span class="pulse"></span>Live</span>
+              <div class="seg">
+                <button>1h</button><button class="on">24h</button
+                ><button>7d</button>
+              </div>
+            </div>
+
+            <div class="tiles">
+              <div class="tile">
+                <label>Requests received</label><strong>12,482</strong
+                ><span>+8.1% on the day before</span>
+              </div>
+              <div class="tile">
+                <label>Delivered</label><strong>99.7%</strong
+                ><span>13,904 of 13,944 deliveries</span>
+              </div>
+              <div class="tile">
+                <label>Failed</label><strong>37</strong
+                ><span>across 2 destinations</span>
+              </div>
+              <div class="tile">
+                <label>Median response</label><strong>142 ms</strong
+                ><span>p95 611 ms</span>
+              </div>
+            </div>
+
+            <div class="card" style="margin-bottom: 16px">
+              <header>
+                <h2>Deliveries per hour</h2>
+                <div class="legend">
+                  <span
+                    ><i style="background: var(--dh-bar)"></i>Delivered</span
+                  >
+                  <span><i style="background: var(--dh-bad)"></i>Failed</span>
+                </div>
+              </header>
+              <div class="chart">
+                <div class="plot">
+                  <div class="yaxis">
+                    <span>900</span><span>450</span><span>0</span>
+                  </div>
+                  <div class="bars" id="bars"></div>
+                  <div class="xaxis">
+                    <span>Yesterday 09:00</span><span class="opt2">15:00</span
+                    ><span>21:00</span><span class="opt2">03:00</span
+                    ><span>Now</span>
+                  </div>
+                </div>
+                <div class="tip" id="tip"></div>
+              </div>
+            </div>
+
+            <div class="grid2">
+              <div class="card">
+                <header>
+                  <h2>Needs attention</h2>
+                  <span class="spacer"></span>
+                  <button class="btn sm" data-go="deliveries">
+                    View all failed
+                  </button>
+                </header>
+                <table>
+                  <tbody id="attention"></tbody>
+                </table>
+              </div>
+              <div class="card">
+                <header>
+                  <h2>Sources</h2>
+                  <span class="spacer"></span>
+                  <button class="btn sm" data-go="connections">
+                    Connections
+                  </button>
+                </header>
+                <table>
+                  <tbody>
+                    <tr>
+                      <td><b style="font-weight: 500">stripe</b></td>
+                      <td class="r mono muted">8,214</td>
+                      <td class="r">
+                        <span class="st"
+                          ><span class="dot delivered"></span>100%</span
+                        >
+                      </td>
+                    </tr>
+                    <tr>
+                      <td><b style="font-weight: 500">github</b></td>
+                      <td class="r mono muted">2,960</td>
+                      <td class="r">
+                        <span class="st"
+                          ><span class="dot delivered"></span>100%</span
+                        >
+                      </td>
+                    </tr>
+                    <tr>
+                      <td><b style="font-weight: 500">clerk</b></td>
+                      <td class="r mono muted">1,112</td>
+                      <td class="r">
+                        <span class="st"
+                          ><span class="dot failed"></span>96.7%</span
+                        >
+                      </td>
+                    </tr>
+                    <tr>
+                      <td><b style="font-weight: 500">resend</b></td>
+                      <td class="r mono muted">196</td>
+                      <td class="r">
+                        <span class="st"
+                          ><span class="dot delivered"></span>100%</span
+                        >
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= Requests ================= -->
+        <section class="screen" data-screen="requests">
+          <div class="page">
+            <div class="head">
+              <div>
+                <h1>Requests</h1>
+                <p>Every webhook this environment received, as it arrived.</p>
+              </div>
+              <span class="spacer"></span>
+              <span class="live"><span class="pulse"></span>Live</span>
+            </div>
+            <div class="filters">
+              <div class="search">
+                <svg width="14" height="14"><use href="#i-search" /></svg>Search
+                by identifier, path or header
+              </div>
+              <button class="chip">
+                Source <b>All</b
+                ><svg width="12" height="12"><use href="#i-down" /></svg>
+              </button>
+              <button class="chip">
+                Deliveries <b>Any</b
+                ><svg width="12" height="12"><use href="#i-down" /></svg>
+              </button>
+              <button class="chip opt2">
+                Received <b>Last 24 hours</b
+                ><svg width="12" height="12"><use href="#i-down" /></svg>
+              </button>
+            </div>
+            <div class="tablewrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Request</th>
+                    <th class="opt">Identifier</th>
+                    <th>Deliveries</th>
+                    <th class="r opt2">Size</th>
+                    <th class="r">Received</th>
+                  </tr>
+                </thead>
+                <tbody id="requests"></tbody>
+              </table>
+              <div class="foot">
+                <span>Newest first</span><span class="spacer"></span>
+                <button class="btn sm" disabled>Newer</button
+                ><button class="btn sm">Older</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= Request detail ================= -->
+        <section class="screen" data-screen="request">
+          <div class="page">
+            <div class="crumbs">
+              <button data-go="requests">Requests</button
+              ><span class="faint">/</span>
+              <span class="mono" style="color: var(--dh-text)"
+                >req_01M8E3EC4TV8ZV9Y0EM9DK429G</span
+              >
+              <button class="icon-btn" aria-label="Copy identifier">
+                <svg width="14" height="14"><use href="#i-copy" /></svg>
+              </button>
+            </div>
+            <div class="head">
+              <h1>
+                <span class="method" style="font-size: 13px">POST</span>/stripe
+              </h1>
+              <span class="tag">stripe</span>
+              <span class="spacer"></span>
+              <button class="btn opt2">Copy as cURL</button>
+              <button class="btn primary">
+                <svg width="14" height="14"><use href="#i-replay" /></svg>Replay
+              </button>
+            </div>
+            <dl class="meta">
+              <div>
+                <dt>Received</dt>
+                <dd>27 Nov, 08:55:08 UTC</dd>
+              </div>
+              <div>
+                <dt>Deliveries</dt>
+                <dd>
+                  <span class="st"
+                    ><span class="dot delivered"></span>2 of 2 delivered</span
+                  >
+                </dd>
+              </div>
+              <div>
+                <dt>Size</dt>
+                <dd>1.2 KB · JSON</dd>
+              </div>
+              <div>
+                <dt>Trace</dt>
+                <dd>
+                  <a
+                    href="#"
+                    class="mono"
+                    style="color: var(--dh-link); text-decoration: none"
+                    >cd9fe6b3cff5…</a
+                  >
+                </dd>
+              </div>
+            </dl>
+            <div class="detail">
+              <div class="card">
+                <header><h2>Deliveries</h2></header>
+                <div class="delivery">
+                  <div class="row">
+                    <span class="dot delivered"></span
+                    ><b style="font-weight: 500">billing-api</b>
+                    <span class="spacer"></span
+                    ><span class="muted">Delivered on attempt 2</span>
+                  </div>
+                  <div class="url mono">
+                    https://api.acme.dev/webhooks/stripe
+                  </div>
+                  <ol class="attempts">
+                    <li class="bad">
+                      <span>Attempt 1</span><span class="code">503</span
+                      ><span class="muted">30.0 s</span
+                      ><span class="spacer"></span
+                      ><span class="faint mono">08:55:09</span>
+                      <span class="why"
+                        >Service Unavailable · retried after 30 s</span
+                      >
+                    </li>
+                    <li class="ok">
+                      <span>Attempt 2</span><span class="code">200</span
+                      ><span class="muted">184 ms</span
+                      ><span class="spacer"></span
+                      ><span class="faint mono">08:55:39</span>
+                    </li>
+                  </ol>
+                </div>
+                <div class="delivery">
+                  <div class="row">
+                    <span class="dot delivered"></span
+                    ><b style="font-weight: 500">audit-log</b>
+                    <span class="spacer"></span
+                    ><span class="muted">Delivered</span>
+                  </div>
+                  <div class="url mono">https://audit.acme.dev/in</div>
+                  <ol class="attempts">
+                    <li class="ok">
+                      <span>Attempt 1</span><span class="code">204</span
+                      ><span class="muted">61 ms</span
+                      ><span class="spacer"></span
+                      ><span class="faint mono">08:55:09</span>
+                    </li>
+                  </ol>
+                </div>
+              </div>
+
+              <div class="card">
+                <header>
+                  <div class="subtabs">
+                    <button class="on" data-pane="body">Body</button>
+                    <button data-pane="headers">
+                      Headers <span class="faint">9</span>
+                    </button>
+                  </div>
+                  <button class="icon-btn" aria-label="Copy">
+                    <svg width="14" height="14"><use href="#i-copy" /></svg>
+                  </button>
+                </header>
+                <pre data-pane-of="body"><span class="p">{</span>
+  <span class="k">"id"</span><span class="p">:</span> <span class="s">"evt_3QxKb2Lr8mPz0aVn"</span><span class="p">,</span>
+  <span class="k">"type"</span><span class="p">:</span> <span class="s">"payment_intent.succeeded"</span><span class="p">,</span>
+  <span class="k">"created"</span><span class="p">:</span> <span class="n">1795769708</span><span class="p">,</span>
+  <span class="k">"livemode"</span><span class="p">:</span> <span class="n">true</span><span class="p">,</span>
+  <span class="k">"data"</span><span class="p">: {</span>
+    <span class="k">"object"</span><span class="p">: {</span>
+      <span class="k">"id"</span><span class="p">:</span> <span class="s">"pi_3QxKb2Lr8mPz1c9T"</span><span class="p">,</span>
+      <span class="k">"amount"</span><span class="p">:</span> <span class="n">4900</span><span class="p">,</span>
+      <span class="k">"currency"</span><span class="p">:</span> <span class="s">"gbp"</span><span class="p">,</span>
+      <span class="k">"customer"</span><span class="p">:</span> <span class="s">"cus_RmT41xQe7dLw"</span><span class="p">,</span>
+      <span class="k">"status"</span><span class="p">:</span> <span class="s">"succeeded"</span>
+    <span class="p">}</span>
+  <span class="p">}</span>
+<span class="p">}</span></pre>
+                <dl class="kv" data-pane-of="headers" hidden>
+                  <dt>content-type</dt>
+                  <dd>application/json</dd>
+                  <dt>content-length</dt>
+                  <dd>1204</dd>
+                  <dt>stripe-signature</dt>
+                  <dd>
+                    t=1795769708,v1=5257a869e7ecebeda32affa62cdca3fa51cad7e7…
+                  </dd>
+                  <dt>user-agent</dt>
+                  <dd>Stripe/1.0 (+https://stripe.com/docs/webhooks)</dd>
+                  <dt>accept</dt>
+                  <dd>*/*; q=0.5, application/xml</dd>
+                  <dt>cache-control</dt>
+                  <dd>no-cache</dd>
+                  <dt>cf-connecting-ip</dt>
+                  <dd>54.187.174.169</dd>
+                  <dt>cf-ipcountry</dt>
+                  <dd>US</dd>
+                  <dt>traceparent</dt>
+                  <dd>
+                    00-cd9fe6b3cff55639a8bf6051798d6759-93c21b53e5f5749e-01
+                  </dd>
+                </dl>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= Deliveries ================= -->
+        <section class="screen" data-screen="deliveries">
+          <div class="page">
+            <div class="head">
+              <div>
+                <h1>Deliveries</h1>
+                <p>Each request, once per destination it was sent to.</p>
+              </div>
+              <span class="spacer"></span>
+              <button class="btn">
+                <svg width="14" height="14"><use href="#i-replay" /></svg>Replay
+                37 failed
+              </button>
+            </div>
+            <div class="filters">
+              <div class="seg">
+                <button>All</button
+                ><button class="on">Failed <span class="faint">37</span></button
+                ><button>Pending <span class="faint">3</span></button
+                ><button>Delivered</button>
+              </div>
+              <span class="spacer"></span>
+              <button class="chip">
+                Destination <b>All</b
+                ><svg width="12" height="12"><use href="#i-down" /></svg>
+              </button>
+              <button class="chip opt2">
+                Created <b>Last 24 hours</b
+                ><svg width="12" height="12"><use href="#i-down" /></svg>
+              </button>
+            </div>
+            <div class="tablewrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Status</th>
+                    <th>Destination</th>
+                    <th class="opt2">Request</th>
+                    <th>Response</th>
+                    <th class="r opt">Attempts</th>
+                    <th class="r opt">Took</th>
+                    <th class="r">Created</th>
+                  </tr>
+                </thead>
+                <tbody id="deliveries"></tbody>
+              </table>
+              <div class="foot">
+                <span>Newest first</span><span class="spacer"></span>
+                <button class="btn sm" disabled>Newer</button
+                ><button class="btn sm">Older</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================= Connections ================= -->
+        <section class="screen" data-screen="connections">
+          <div class="page">
+            <div class="head">
+              <div>
+                <h1>Connections</h1>
+                <p>Where each source’s webhooks are sent.</p>
+              </div>
+              <span class="spacer"></span>
+              <button class="btn primary hosted-only">
+                <svg width="14" height="14"><use href="#i-plus" /></svg>New
+                connection
+              </button>
+            </div>
+            <div class="banner">
+              <svg width="15" height="15"><use href="#i-file" /></svg>
+              <span
+                >This environment’s routing comes from
+                <span class="mono" style="color: var(--dh-text)"
+                  >durablehooks.config.ts</span
+                >. Edit the file and run
+                <span class="mono" style="color: var(--dh-text)">dh apply</span
+                >.</span
+              >
+              <span class="spacer"></span
+              ><span class="tag">Version 4 · applied 12 min ago</span>
+            </div>
+            <div class="card" id="connections"></div>
+          </div>
+        </section>
+
+        <!-- ================= Settings ================= -->
+        <section class="screen" data-screen="settings">
+          <div class="page">
+            <div class="head"><h1>Settings</h1></div>
+            <div class="settings">
+              <div class="sidenav">
+                <button>General</button><button class="on">Members</button
+                ><button>API keys</button><button>Environments</button>
+              </div>
+              <div>
+                <div class="section">
+                  <div class="head">
+                    <div>
+                      <h2>Members</h2>
+                      <p>People who can see and change the Acme workspace.</p>
+                    </div>
+                    <span class="spacer"></span
+                    ><button class="btn primary">Invite</button>
+                  </div>
+                  <div class="tablewrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Member</th>
+                          <th>Role</th>
+                          <th class="r opt2">Joined</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td>
+                            <div class="who">
+                              <span class="avatar round"></span>
+                              <div>
+                                <div style="font-weight: 500">
+                                  Mara Lindqvist
+                                </div>
+                                <div class="muted" style="font-size: 12px">
+                                  mara@acme.dev
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td>Owner</td>
+                          <td class="r muted opt2">3 Nov 2026</td>
+                        </tr>
+                        <tr>
+                          <td>
+                            <div class="who">
+                              <span
+                                class="avatar round"
+                                style="
+                                  background: linear-gradient(
+                                    135deg,
+                                    #f5a623,
+                                    #f81ce5
+                                  );
+                                "
+                              ></span>
+                              <div>
+                                <div style="font-weight: 500">Tomás Ibarra</div>
+                                <div class="muted" style="font-size: 12px">
+                                  tomas@acme.dev
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td>Admin</td>
+                          <td class="r muted opt2">9 Nov 2026</td>
+                        </tr>
+                        <tr>
+                          <td>
+                            <div class="who">
+                              <span
+                                class="avatar round"
+                                style="
+                                  background: linear-gradient(
+                                    135deg,
+                                    #50e3c2,
+                                    #0070f3
+                                  );
+                                "
+                              ></span>
+                              <div>
+                                <div style="font-weight: 500">Ines Okafor</div>
+                                <div class="muted" style="font-size: 12px">
+                                  ines@acme.dev
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td>Member</td>
+                          <td class="r muted opt2">21 Nov 2026</td>
+                        </tr>
+                        <tr>
+                          <td>
+                            <div class="who">
+                              <span
+                                class="avatar round"
+                                style="background: var(--dh-hover)"
+                              ></span>
+                              <div>
+                                <div class="muted">jo@acme.dev</div>
+                                <div class="faint" style="font-size: 12px">
+                                  Invited 2 days ago
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+                          <td class="muted">Member</td>
+                          <td class="r opt2">
+                            <button class="btn sm">Resend</button>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div class="section">
+                  <div class="head">
+                    <div>
+                      <h2>API keys</h2>
+                      <p>
+                        For the CLI, CI and agents. A key works in one
+                        environment.
+                      </p>
+                    </div>
+                    <span class="spacer"></span
+                    ><button class="btn">Create key</button>
+                  </div>
+                  <div class="tablewrap">
+                    <table>
+                      <thead>
+                        <tr>
+                          <th>Name</th>
+                          <th>Key</th>
+                          <th class="opt2">Environment</th>
+                          <th class="r">Last used</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td style="font-weight: 500">deploy pipeline</td>
+                          <td class="mono muted">dh_live_8fK2…q9Xa</td>
+                          <td class="opt2">
+                            <span class="st"
+                              ><span class="dot delivered"></span
+                              >production</span
+                            >
+                          </td>
+                          <td class="r muted">4 minutes ago</td>
+                        </tr>
+                        <tr>
+                          <td style="font-weight: 500">support agent</td>
+                          <td class="mono muted">dh_live_Zt41…m0Lc</td>
+                          <td class="opt2">
+                            <span class="st"
+                              ><span class="dot delivered"></span
+                              >production</span
+                            >
+                          </td>
+                          <td class="r muted">2 hours ago</td>
+                        </tr>
+                        <tr>
+                          <td style="font-weight: 500">staging smoke tests</td>
+                          <td class="mono muted">dh_test_c7Pw…e3Rb</td>
+                          <td class="opt2">
+                            <span class="st"
+                              ><span class="dot delivered"></span>staging</span
+                            >
+                          </td>
+                          <td class="r muted">Yesterday</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <script>
+      const root = document.documentElement;
+      const win = document.querySelector(".window");
+      const $ = (selector) => document.querySelector(selector);
+      const $$ = (selector) => [...document.querySelectorAll(selector)];
+
+      // ---- Theme: follow the host page when there is one, else the system.
+      const hostTheme = () => {
+        const probe = document.createElement("i");
+        probe.style.backgroundColor = "var(--background)";
+        document.body.append(probe);
+        const resolved = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        const canvas = document.createElement("canvas").getContext("2d");
+        canvas.fillStyle = resolved;
+        canvas.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = canvas.getImageData(0, 0, 1, 1).data;
+        if (a === 0) return null;
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128 ? "dark" : "light";
+      };
+      const setTheme = (theme) => {
+        root.dataset.theme = theme;
+        for (const button of $$("[data-theme-set]")) {
+          button.setAttribute(
+            "aria-pressed",
+            String(button.dataset.themeSet === theme),
+          );
+        }
+      };
+      const hosted = hostTheme();
+      if (hosted === null) root.classList.add("standalone");
+      setTheme(
+        hosted ??
+          (matchMedia("(prefers-color-scheme: dark)").matches
+            ? "dark"
+            : "light"),
+      );
+      for (const button of $$("[data-theme-set]")) {
+        button.addEventListener("click", () =>
+          setTheme(button.dataset.themeSet),
+        );
+      }
+
+      // ---- Invented data
+      const ulid = (seed) => {
+        const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+        let out = "01M8E3";
+        let x = seed * 2654435761;
+        for (let i = 0; i < 20; i++) {
+          x = (x * 1103515245 + 12345) >>> 0;
+          out += alphabet[x % 32];
+        }
+        return out;
+      };
+      const short = (id) => `${id.slice(0, 10)}…${id.slice(-4)}`;
+      const status = (kind, label) =>
+        `<span class="st"><span class="dot ${kind}"></span>${label}</span>`;
+
+      const requests = [
+        ["POST", "/stripe", ["delivered", "delivered"], "1.2 KB", "4s ago"],
+        ["POST", "/github", ["delivered"], "8.9 KB", "11s ago"],
+        ["POST", "/stripe", ["delivered", "delivered"], "1.1 KB", "19s ago"],
+        ["POST", "/clerk", ["failed"], "2.4 KB", "32s ago"],
+        ["POST", "/stripe", ["delivered", "pending"], "1.3 KB", "41s ago"],
+        ["POST", "/github/deployments", ["delivered"], "14.2 KB", "1m ago"],
+        ["POST", "/resend", ["delivered"], "640 B", "1m ago"],
+        ["POST", "/stripe", ["delivered", "delivered"], "1.2 KB", "2m ago"],
+        ["POST", "/linear", [], "3.0 KB", "2m ago"],
+        ["POST", "/clerk", ["delivered"], "2.2 KB", "3m ago"],
+        ["POST", "/stripe", ["delivered", "delivered"], "980 B", "3m ago"],
+        ["PUT", "/github", ["delivered"], "5.5 KB", "4m ago"],
+      ];
+      const summary = (states) => {
+        if (states.length === 0)
+          return `<span class="st faint"><span class="dot none"></span>Not routed</span>`;
+        const dots = states
+          .map((state) => `<span class="dot ${state}"></span>`)
+          .join("");
+        const label = states.includes("failed")
+          ? "failed"
+          : states.includes("pending")
+            ? "pending"
+            : "delivered";
+        const count = states.filter((state) => state === label).length;
+        return `<span class="minidots">${dots}</span>${count} of ${states.length} ${label}`;
+      };
+      $("#requests").innerHTML = requests
+        .map(
+          ([method, path, states, size, when], index) => `
+          <tr class="link" data-go="request">
+            <td><span class="method">${method}</span>${path}</td>
+            <td class="mono muted opt">req_${short(ulid(index + 3))}</td>
+            <td>${summary(states)}</td>
+            <td class="r muted opt2">${size}</td>
+            <td class="r muted">${when}</td>
+          </tr>`,
+        )
+        .join("");
+
+      const failures = [
+        [
+          "user-sync",
+          "/clerk",
+          "500",
+          "Internal Server Error",
+          3,
+          "212 ms",
+          "32s ago",
+        ],
+        [
+          "user-sync",
+          "/clerk",
+          "500",
+          "Internal Server Error",
+          3,
+          "198 ms",
+          "6m ago",
+        ],
+        [
+          "crm-import",
+          "/stripe",
+          null,
+          "Timed out after 30 s",
+          3,
+          "30.0 s",
+          "14m ago",
+        ],
+        [
+          "user-sync",
+          "/clerk",
+          "500",
+          "Internal Server Error",
+          3,
+          "240 ms",
+          "21m ago",
+        ],
+        ["user-sync", "/clerk", "502", "Bad Gateway", 3, "87 ms", "38m ago"],
+        [
+          "crm-import",
+          "/stripe",
+          null,
+          "Connection refused",
+          3,
+          "12 ms",
+          "52m ago",
+        ],
+        [
+          "user-sync",
+          "/clerk",
+          "500",
+          "Internal Server Error",
+          3,
+          "305 ms",
+          "1h ago",
+        ],
+        [
+          "user-sync",
+          "/clerk",
+          "500",
+          "Internal Server Error",
+          3,
+          "221 ms",
+          "1h ago",
+        ],
+        [
+          "crm-import",
+          "/stripe",
+          "429",
+          "Too Many Requests",
+          3,
+          "44 ms",
+          "2h ago",
+        ],
+        [
+          "user-sync",
+          "/clerk",
+          "500",
+          "Internal Server Error",
+          3,
+          "190 ms",
+          "2h ago",
+        ],
+      ];
+      const response = (code, text) =>
+        code === null
+          ? `<span class="muted">${text}</span>`
+          : `<span class="code">${code}</span> <span class="muted opt">${text}</span>`;
+      $("#deliveries").innerHTML = failures
+        .map(
+          ([destination, path, code, text, attempts, took, when]) => `
+          <tr class="link" data-go="request">
+            <td>${status("failed", "Failed")}</td>
+            <td style="font-weight:500">${destination}</td>
+            <td class="opt2"><span class="method">POST</span>${path}</td>
+            <td>${response(code, text)}</td>
+            <td class="r muted opt">${attempts}</td>
+            <td class="r muted opt">${took}</td>
+            <td class="r muted">${when}</td>
+          </tr>`,
+        )
+        .join("");
+      $("#attention").innerHTML = failures
+        .slice(0, 4)
+        .map(
+          ([destination, , code, text, , , when]) => `
+          <tr class="link" data-go="request">
+            <td>${status("failed", `<b style="font-weight:500">${destination}</b>`)}</td>
+            <td>${response(code, text)}</td>
+            <td class="r muted">${when}</td>
+          </tr>`,
+        )
+        .join("");
+
+      const connections = [
+        [
+          "stripe",
+          "8,214",
+          [
+            [
+              "billing-api",
+              "https://api.acme.dev/webhooks/stripe",
+              "delivered",
+              "100%",
+            ],
+            ["audit-log", "https://audit.acme.dev/in", "delivered", "100%"],
+            [
+              "crm-import",
+              "https://crm.acme.dev/hooks/payments",
+              "failed",
+              "99.4%",
+            ],
+          ],
+        ],
+        [
+          "github",
+          "2,960",
+          [
+            [
+              "deploy-bot",
+              "https://deploy.acme.dev/github",
+              "delivered",
+              "100%",
+            ],
+          ],
+        ],
+        [
+          "clerk",
+          "1,112",
+          [
+            [
+              "user-sync",
+              "https://api.acme.dev/webhooks/clerk",
+              "failed",
+              "96.7%",
+            ],
+          ],
+        ],
+        [
+          "resend",
+          "196",
+          [["audit-log", "https://audit.acme.dev/in", "delivered", "100%"]],
+        ],
+      ];
+      const copy = `<button class="icon-btn" aria-label="Copy"><svg width="13" height="13"><use href="#i-copy"/></svg></button>`;
+      $("#connections").innerHTML = connections
+        .map(
+          ([source, volume, destinations]) => `
+          <div class="conn">
+            <div>
+              <div class="name">${source}<span class="spacer"></span><span class="faint mono">${volume} / day</span></div>
+              <div class="addr mono"><span>in.durablehooks.dev/<span data-env-slug>k3v8q2x9</span>/${source}</span>${copy}</div>
+            </div>
+            <div class="wire"><svg width="40" height="16"><use href="#i-arrow"/></svg></div>
+            <div>${destinations
+              .map(
+                ([name, url, kind, rate]) => `
+                <div class="dest">
+                  <div class="name"><span class="dot ${kind}"></span>${name}<span class="spacer"></span><span class="muted" style="font-weight:400">${rate}</span></div>
+                  <div class="addr mono"><span>${url}</span></div>
+                </div>`,
+              )
+              .join("")}</div>
+          </div>`,
+        )
+        .join("");
+
+      // ---- Chart: 24 hourly bars, delivered with failed stacked on top.
+      const hours = [
+        612, 655, 701, 760, 742, 690, 648, 602, 571, 520, 468, 410, 352, 298,
+        262, 240, 255, 301, 388, 470, 548, 610, 664, 590,
+      ];
+      const failed = [
+        0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 14, 9, 4, 1, 0,
+      ];
+      const ceiling = 900;
+      const tip = $("#tip");
+      $("#bars").innerHTML = hours
+        .map((count, index) => {
+          const bad = failed[index];
+          const badHeight =
+            bad === 0
+              ? ""
+              : `<i class="f" style="height:${(bad / ceiling) * 100}%"></i>`;
+          return `<div class="bar" data-i="${index}">${badHeight}<i style="height:${(count / ceiling) * 100}%"></i></div>`;
+        })
+        .join("");
+      for (const bar of $$(".bar")) {
+        bar.addEventListener("mouseenter", () => {
+          const index = Number(bar.dataset.i);
+          const hour = (9 + index) % 24;
+          tip.innerHTML = `<b>${String(hour).padStart(2, "0")}:00 to ${String((hour + 1) % 24).padStart(2, "0")}:00</b>
+            <div><span>Delivered</span><span>${hours[index]}</span></div>
+            <div><span>Failed</span><span>${failed[index]}</span></div>`;
+          tip.style.display = "block";
+          const chart = bar.closest(".chart").getBoundingClientRect();
+          const box = bar.getBoundingClientRect();
+          const left = Math.min(
+            Math.max(box.left - chart.left - 60, 8),
+            chart.width - tip.offsetWidth - 8,
+          );
+          tip.style.left = `${left}px`;
+          tip.style.top = "8px";
+        });
+        bar.addEventListener("mouseleave", () => (tip.style.display = "none"));
+      }
+
+      // ---- Navigation
+      const tabOf = { request: "requests" };
+      const go = (screen) => {
+        for (const section of $$(".screen"))
+          section.classList.toggle("on", section.dataset.screen === screen);
+        $(".chrome").style.display = screen === "signin" ? "none" : "";
+        for (const button of $$(".tabs button")) {
+          if (button.dataset.go === (tabOf[screen] ?? screen))
+            button.setAttribute("aria-current", "page");
+          else button.removeAttribute("aria-current");
+        }
+        for (const button of $$(".index [data-go]"))
+          button.setAttribute(
+            "aria-pressed",
+            String(button.dataset.go === screen),
+          );
+        $("#envmenu").classList.remove("open");
+      };
+      document.addEventListener("click", (event) => {
+        const target = event.target.closest("[data-go]");
+        if (target) go(target.dataset.go);
+      });
+
+      // ---- Environment switcher
+      const slugs = {
+        production: "k3v8q2x9",
+        staging: "9w4n6m0r",
+        local: "r2aa7xtc",
+      };
+      $("#envswitch").addEventListener("click", (event) => {
+        event.stopPropagation();
+        $("#envmenu").classList.toggle("open");
+      });
+      for (const item of $$("#envmenu [data-env]")) {
+        item.addEventListener("click", () => {
+          const env = item.dataset.env;
+          win.dataset.env = env;
+          $("#envname").textContent = env;
+          $("#envdot").className =
+            `dot ${env === "local" ? "pending" : "delivered"}`;
+          for (const slug of $$("[data-env-slug]"))
+            slug.textContent = slugs[env];
+          $("#envmenu").classList.remove("open");
+        });
+      }
+      document.addEventListener("click", () =>
+        $("#envmenu").classList.remove("open"),
+      );
+
+      // ---- Body and headers panes
+      for (const button of $$("[data-pane]")) {
+        button.addEventListener("click", () => {
+          for (const other of $$("[data-pane]"))
+            other.classList.toggle("on", other === button);
+          for (const pane of $$("[data-pane-of]"))
+            pane.hidden = pane.dataset.paneOf !== button.dataset.pane;
+        });
+      }
+
+      go(root.dataset.start ?? "overview");
+    </script>
+  </body>
+</html>

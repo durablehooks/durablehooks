@@ -1,0 +1,1 @@
+ALTER TABLE `deliveries` ADD `timeout_seconds` integer DEFAULT 30 NOT NULL;

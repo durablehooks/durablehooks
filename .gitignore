@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+*.tgz
+*.tsbuildinfo
+.env
+.env.*
+.npmrc
+.DS_Store
+
+# Alchemy's local state, logs and simulator data.
+.alchemy/
+.alchemy-test/
+
+# Reference source for coding agents, cloned by `bun run repos:sync`.
+/repos/

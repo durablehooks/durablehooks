@@ -1,0 +1,21 @@
+{
+  "name": "@durablehooks/delivery",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The delivery context: requests received, and later their deliveries and attempts. Pure domain and use cases.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@durablehooks/kernel": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

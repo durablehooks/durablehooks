@@ -1,0 +1,221 @@
+/**
+ * Delivery, end to end, on the stack run locally: routing is applied through
+ * the API, a webhook goes in through ingest, crosses the queue, is sent by
+ * the dispatcher to a real HTTP server in this process, and the attempt is
+ * read back through the API.
+ */
+import {
+  afterAll as afterAllBun,
+  beforeAll as beforeAllBun,
+  expect,
+} from "bun:test";
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Test from "@alchemy.run/test/Bun";
+import { Api } from "@durablehooks/api/Api";
+import type { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
+import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
+import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { Effect, Schedule, Schema } from "effect";
+import { SecureRandom } from "effect/crypto";
+import { HttpClient, HttpClientRequest } from "effect/http";
+import { HttpApiClient } from "effect/http-api";
+import Stack from "../../alchemy.run.ts";
+
+// Ports of their own, so the suite can run while `bun run dev` is up.
+process.env["DURABLEHOOKS_DEV_INGEST_PORT"] ??= "4500";
+process.env["DURABLEHOOKS_DEV_API_PORT"] ??= "4501";
+// Sign-in off, as `bun run dev` runs it: any environment can be used.
+process.env["DURABLEHOOKS_AUTH"] = "false";
+
+const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+  providers: Cloudflare.providers(),
+  dev: true,
+});
+
+const stack = beforeAll(deploy(Stack));
+afterAll(destroy(Stack));
+
+/** What the destination server was sent. */
+interface Seen {
+  readonly method: string;
+  readonly path: string;
+  readonly headers: Record<string, string>;
+  readonly body: Uint8Array;
+}
+
+let destination: ReturnType<typeof Bun.serve>;
+const seen: Array<Seen> = [];
+
+beforeAllBun(() => {
+  destination = Bun.serve({
+    port: 0,
+    fetch: async (request) => {
+      const url = new URL(request.url);
+      seen.push({
+        method: request.method,
+        path: url.pathname,
+        headers: Object.fromEntries(request.headers),
+        body: new Uint8Array(await request.arrayBuffer()),
+      });
+      return url.pathname === "/broken"
+        ? new Response("not today", { status: 500 })
+        : new Response("thanks");
+    },
+  });
+});
+
+afterAllBun(() => destination.stop(true));
+
+const newEnvironment = EnvironmentId.generate.pipe(
+  Effect.provide(SecureRandom.layerWebCrypto),
+);
+
+const routingTo = (destinations: Record<string, string>) =>
+  Schema.decodeUnknownSync(RoutingDefinition)({
+    destinations: Object.fromEntries(
+      Object.entries(destinations).map(([name, url]) => [name, { url }]),
+    ),
+    connections: Object.keys(destinations).map((name) => ({
+      source: "stripe",
+      destination: name,
+    })),
+  });
+
+/** Sets an environment up with routing, and returns what a test needs. */
+const setUp = (destinations: (base: string) => Record<string, string>) =>
+  Effect.gen(function* () {
+    const { ingestUrl, apiUrl } = yield* stack;
+    const environmentId = yield* newEnvironment;
+    const api = yield* HttpApiClient.make(Api, { baseUrl: apiUrl });
+    yield* Test.getWhenReady(
+      `${apiUrl}/v1/environments/${environmentId}/routing`,
+    );
+    yield* api.routing.apply({
+      params: { environmentId },
+      payload: routingTo(destinations(`http://localhost:${destination.port}`)),
+    });
+
+    const post = (path: string, body: Uint8Array) =>
+      HttpClient.execute(
+        HttpClientRequest.post(`${ingestUrl}/in/${environmentId}${path}`).pipe(
+          HttpClientRequest.setHeader("stripe-signature", "t=1,v1=abc"),
+          HttpClientRequest.bodyUint8Array(body, "application/json"),
+        ),
+      ).pipe(
+        Effect.flatMap((response) => response.json),
+        Effect.map(
+          (json) =>
+            json as { id: string; deliveries: ReadonlyArray<DeliveryId> },
+        ),
+      );
+
+    /** Waits for a delivery to stop being pending, and returns it. */
+    const settled = (deliveryId: DeliveryId) =>
+      api.deliveries.get({ params: { environmentId, deliveryId } }).pipe(
+        Effect.flatMap((detail): Effect.Effect<DeliveryDetail, "pending"> =>
+          detail.delivery.status === "pending"
+            ? Effect.fail("pending")
+            : Effect.succeed(detail),
+        ),
+        Effect.retry({
+          schedule: Schedule.spaced("250 millis"),
+          times: 80,
+        }),
+      );
+
+    return { api, environmentId, post, settled };
+  });
+
+test(
+  "a routed webhook reaches its destination byte for byte, and the attempt is recorded",
+  Effect.gen(function* () {
+    const { post, settled } = yield* setUp((base) => ({
+      app: `${base}/hooks/stripe`,
+    }));
+    // Not valid UTF-8, so a body that was re-encoded as text would differ.
+    const body = new Uint8Array([123, 0, 255, 254, 16, 128, 125]);
+
+    const received = yield* post("/stripe/events", body);
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    const detail = yield* settled(deliveryId);
+
+    expect(detail.delivery.status).toBe("delivered");
+    expect(detail.delivery.responseStatus).toBe(200);
+    expect(detail.delivery.destination).toBe("app");
+    expect(detail.attempts).toHaveLength(1);
+    expect(detail.attempts[0]?.outcome).toMatchObject({
+      _tag: "Responded",
+      status: 200,
+    });
+
+    const arrived = seen.filter(
+      (request) => request.headers["x-durablehooks-delivery-id"] === deliveryId,
+    );
+    expect(arrived).toHaveLength(1);
+    expect(arrived[0]?.method).toBe("POST");
+    expect(arrived[0]?.path).toBe("/hooks/stripe");
+    expect(arrived[0]?.body).toEqual(body);
+    expect(arrived[0]?.headers["stripe-signature"]).toBe("t=1,v1=abc");
+    expect(arrived[0]?.headers["content-type"]).toBe("application/json");
+    expect(arrived[0]?.headers["x-durablehooks-request-id"]).toBe(received.id);
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "each destination gets its own delivery, and one failing does not fail the others",
+  Effect.gen(function* () {
+    const { post, settled } = yield* setUp((base) => ({
+      app: `${base}/ok`,
+      broken: `${base}/broken`,
+      // Port 1 is reserved and nothing listens on it.
+      gone: "http://localhost:1/nothing",
+    }));
+
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const details = yield* Effect.forEach(received.deliveries, settled, {
+      concurrency: "unbounded",
+    });
+    const byDestination = Object.fromEntries(
+      details.map((detail) => [detail.delivery.destination, detail]),
+    );
+
+    expect(received.deliveries).toHaveLength(3);
+    expect(byDestination["app"]?.delivery.status).toBe("delivered");
+    expect(byDestination["broken"]?.delivery.status).toBe("failed");
+    expect(byDestination["broken"]?.delivery.responseStatus).toBe(500);
+    expect(byDestination["gone"]?.delivery.status).toBe("failed");
+    expect(byDestination["gone"]?.attempts[0]?.outcome._tag).toBe(
+      "Unreachable",
+    );
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "a webhook from a source with no connection is stored and sent nowhere",
+  Effect.gen(function* () {
+    const { api, environmentId, post } = yield* setUp((base) => ({
+      app: `${base}/ok`,
+    }));
+
+    const received = yield* post("/github", new TextEncoder().encode("{}"));
+    const requests = yield* api.requests.list({
+      params: { environmentId },
+      query: {},
+    });
+    const deliveries = yield* api.deliveries.list({
+      params: { environmentId },
+      query: {},
+    });
+
+    expect(received.deliveries).toEqual([]);
+    expect(requests.items.map((item) => String(item.id))).toEqual([
+      received.id,
+    ]);
+    expect(deliveries.items).toEqual([]);
+  }),
+  { timeout: 120_000 },
+);

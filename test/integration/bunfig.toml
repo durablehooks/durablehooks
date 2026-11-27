@@ -1,0 +1,8 @@
+# The integration layer: `bun run test:integration`. These tests boot the
+# stack in this process with `@alchemy.run/test` and call it through the
+# typed API client. They share ports (4500, 4501) and a stage, so they run
+# one file after another, which is Bun's default.
+[test]
+root = "test/integration"
+# Removes what the stage's destroy leaves in `.alchemy/`, and only that.
+preload = ["./test/integration/preload.ts"]

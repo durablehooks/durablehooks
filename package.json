@@ -1,0 +1,69 @@
+{
+  "name": "durablehooks-monorepo",
+  "private": true,
+  "description": "Durablehooks: webhooks on Durable Objects.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "bun@1.4.5-canary.20261126.1",
+  "workspaces": {
+    "packages": [
+      "apps/*",
+      "contexts/*",
+      "adapters/*",
+      "packages/*",
+      "e2e"
+    ],
+    "catalog": {
+      "@alchemy.run/better-auth": "2.0.0-beta.87",
+      "@alchemy.run/cloudflare": "2.0.0-beta.87",
+      "@alchemy.run/drizzle": "2.0.0-beta.87",
+      "@alchemy.run/test": "2.0.0-beta.87",
+      "@cloudflare/workers-types": "5.20261026.1",
+      "@effect/platform-bun": "4.1.5",
+      "@effect/platform-node": "4.1.5",
+      "@effect/sql-d1": "4.1.5",
+      "@effect/sql-sqlite-bun": "4.1.5",
+      "@effect/sql-sqlite-do": "4.1.5",
+      "@types/bun": "1.4.5",
+      "alchemy": "2.0.0-beta.87",
+      "better-auth": "1.7.27",
+      "drizzle-kit": "1.0.0-rc.5",
+      "drizzle-orm": "1.0.0-rc.5",
+      "effect": "4.1.5",
+      "kysely": "0.29.9"
+    }
+  },
+  "scripts": {
+    "verify": "bun fmt --check && bun lint && bun check && bun run test && bun run test:integration && bun run test:harness && bun run test:e2e",
+    "test": "bun test",
+    "test:integration": "bun test --config=test/integration/bunfig.toml",
+    "test:e2e": "bun e2e/run.ts",
+    "test:harness": "bun test --config=e2e/harness/bunfig.toml",
+    "e2e:up": "bun e2e/up.ts",
+    "e2e:down": "bun e2e/down.ts",
+    "e2e:status": "bun e2e/status.ts",
+    "e2e:reap": "bun e2e/reap.ts",
+    "dev": "DURABLEHOOKS_AUTH=false alchemy dev",
+    "repos:sync": "bun scripts/sync-repos.ts",
+    "prepare": "bun scripts/sync-repos.ts"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/test": "catalog:",
+    "@durablehooks/api": "workspace:*",
+    "@durablehooks/api-worker": "workspace:*",
+    "@durablehooks/delivery": "workspace:*",
+    "@durablehooks/dispatcher": "workspace:*",
+    "@durablehooks/environment": "workspace:*",
+    "@durablehooks/ingest": "workspace:*",
+    "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/routing": "workspace:*",
+    "@durablehooks/tenancy": "workspace:*",
+    "@effect/platform-bun": "catalog:",
+    "@effect/platform-node": "catalog:",
+    "@types/bun": "catalog:",
+    "alchemy": "catalog:",
+    "durablehooks": "workspace:*",
+    "effect": "catalog:"
+  }
+}

@@ -1,0 +1,136 @@
+/**
+ * Sign-in, by Better Auth on the control database.
+ *
+ * Accounts are email and password. Sign-up is closed: only an address on
+ * the allowlist can create an account, and the allowlist is deployment
+ * configuration (`DURABLEHOOKS_SIGNUP_ALLOWLIST`, addresses separated by
+ * commas), so no address is ever written in this repository. With the
+ * variable unset, nobody can sign up.
+ *
+ * A workspace is a Better Auth organization. The bearer plugin lets a client
+ * without cookies, such as the CLI, send its session token in the
+ * `Authorization` header.
+ *
+ * The CLI signs in through the browser, with OAuth device authorization
+ * (RFC 8628): `dh login` asks for a code, the person approves it on the
+ * `/device` page while signed in there, and the CLI is given a session of
+ * its own. Sessions last 30 days and each day of use extends them, so a
+ * terminal that is used stays signed in.
+ *
+ * Better Auth's statements go through `RetryingD1`, as ours do, so a
+ * statement that met a busy database is sent again. One that still cannot
+ * run is thrown as an `APIError` 503: Better Auth passes an `APIError` on
+ * through its own error handling and answers with its status, where any
+ * other error becomes a 500 (or, on sign-up, a 422 that blames the caller).
+ */
+import { BetterAuth } from "@alchemy.run/better-auth";
+import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
+import { Database } from "@alchemy.run/better-auth/Database";
+import type * as runtime from "@cloudflare/workers-types";
+import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
+import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
+import * as RetryingD1 from "@durablehooks/d1/RetryingD1";
+import { APIError } from "better-auth/api";
+import { bearer, deviceAuthorization, organization } from "better-auth/plugins";
+import { Config, Context, Effect, Layer, Option } from "effect";
+
+/** Where Better Auth's own endpoints are served. */
+export const basePath = "/api/auth";
+
+const allowlist = Config.String("DURABLEHOOKS_SIGNUP_ALLOWLIST").pipe(
+  Config.withDefault(""),
+  Config.map(
+    (text) =>
+      new Set(
+        text
+          .split(",")
+          .map((address) => address.trim().toLowerCase())
+          .filter((address) => address !== ""),
+      ),
+  ),
+);
+
+const make = Effect.gen(function* () {
+  const allowed = yield* allowlist;
+  // The address clients reach the API at. Unset, Better Auth uses the
+  // origin of each request, which is right locally.
+  const baseURL = yield* Config.String("DURABLEHOOKS_API_BASE_URL").pipe(
+    Config.option,
+  );
+
+  return yield* BetterAuth({
+    basePath,
+    baseURL: Option.getOrUndefined(baseURL),
+    emailAndPassword: { enabled: true },
+    session: {
+      expiresIn: 60 * 60 * 24 * 30,
+      // Each day a session is used, its 30 days start again.
+      updateAge: 60 * 60 * 24,
+    },
+    plugins: [
+      bearer(),
+      organization(),
+      deviceAuthorization({
+        validateClient: (clientId) => clientId === DeviceAuthorization.clientId,
+        expiresIn: "10m",
+        interval: "2s",
+        // Resolved against the base URL, which ends in `basePath`: a path
+        // from the root replaces that, so the address given out is
+        // `<origin>/device?user_code=...`, the page the API Worker serves.
+        verificationUri: DeviceAuthorization.pagePath,
+      }),
+    ],
+    databaseHooks: {
+      user: {
+        create: {
+          before: (user) => {
+            if (!allowed.has(user.email.toLowerCase())) {
+              throw new APIError("FORBIDDEN", {
+                message: "Sign-up is closed.",
+              });
+            }
+            return Promise.resolve({ data: user });
+          },
+        },
+      },
+    },
+  });
+});
+
+/**
+ * The control database as Better Auth is given it: the binding
+ * `CloudflareD1` gives, wrapped by `RetryingD1`. Deploy-time migrations are
+ * `CloudflareD1`'s own, untouched: they go over D1's HTTP API, not this
+ * binding.
+ */
+const controlDatabase = Layer.effect(
+  Database,
+  Effect.gen(function* () {
+    const d1 = yield* Database;
+    return Database.of({
+      ...d1,
+      runtime: Effect.map(d1.runtime, (binding) =>
+        RetryingD1.wrap(binding as runtime.D1Database, {
+          unavailable: (error) =>
+            new APIError(
+              "SERVICE_UNAVAILABLE",
+              {
+                code: "SERVICE_UNAVAILABLE",
+                message: "Sign-in could not be reached. Try again.",
+                cause: error,
+              },
+              { "retry-after": "1" },
+            ),
+        }),
+      ),
+    });
+  }),
+).pipe(Layer.provide(CloudflareD1(ControlDatabaseResource.Control)));
+
+export class Auth extends Context.Service<Auth, Effect.Success<typeof make>>()(
+  "@durablehooks/api-worker/Auth",
+) {
+  static readonly layer = Layer.effect(Auth, make).pipe(
+    Layer.provide(controlDatabase),
+  );
+}

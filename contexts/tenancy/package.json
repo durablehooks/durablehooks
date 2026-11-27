@@ -1,0 +1,21 @@
+{
+  "name": "@durablehooks/tenancy",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The tenancy context: workspaces, their environments, API keys, and who may reach what. Pure domain and use cases.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@durablehooks/kernel": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

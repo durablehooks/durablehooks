@@ -1,0 +1,28 @@
+{
+  "name": "@durablehooks/environment",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The environment Durable Object: one object per environment, holding that environment's data in its own SQLite.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/drizzle": "catalog:",
+    "@durablehooks/delivery": "workspace:*",
+    "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/routing": "workspace:*",
+    "@durablehooks/sqlite": "workspace:*",
+    "@effect/sql-sqlite-do": "catalog:",
+    "alchemy": "catalog:",
+    "drizzle-orm": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:"
+  }
+}

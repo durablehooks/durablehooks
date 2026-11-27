@@ -1,0 +1,135 @@
+/**
+ * The facts this context records, in the order they happened. Each one is
+ * written to its environment's change log in the same transaction as the
+ * change it describes, so anything built later (live views, exports, another
+ * store) can follow the log and never miss or invent a change.
+ *
+ * A dispatcher's claim on a delivery is not here. It is a lock, not a fact
+ * about the delivery: it ends in an attempt, which is recorded, or lapses.
+ */
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { type DateTime, Schema } from "effect";
+import { type Attempt, responseStatus, succeeded } from "./Attempt.ts";
+import { AttemptId } from "./AttemptId.ts";
+import { type Delivery, DeliveryStatus } from "./Delivery.ts";
+import { DeliveryId } from "./DeliveryId.ts";
+import { HttpMethod } from "./HttpMethod.ts";
+import type { ReceivedRequest } from "./ReceivedRequest.ts";
+import { RequestId } from "./RequestId.ts";
+
+/** A sender delivered a webhook and it was stored. */
+export class RequestReceived extends Schema.TaggedClass<RequestReceived>()(
+  "RequestReceived",
+  {
+    requestId: RequestId,
+    environmentId: EnvironmentId,
+    occurredAt: Schema.DateTimeUtc,
+    method: HttpMethod,
+    path: Schema.String,
+    bodySize: Schema.Int,
+  },
+) {
+  static of(request: ReceivedRequest): RequestReceived {
+    return new RequestReceived({
+      requestId: request.id,
+      environmentId: request.environmentId,
+      occurredAt: request.receivedAt,
+      method: request.method,
+      path: request.path,
+      bodySize: request.body.byteLength,
+    });
+  }
+}
+
+/** A request was routed to a destination: it is now owed a delivery. */
+export class DeliveryCreated extends Schema.TaggedClass<DeliveryCreated>()(
+  "DeliveryCreated",
+  {
+    deliveryId: DeliveryId,
+    environmentId: EnvironmentId,
+    requestId: RequestId,
+    occurredAt: Schema.DateTimeUtc,
+    destination: Schema.String,
+    url: Schema.String,
+  },
+) {
+  static of(delivery: Delivery): DeliveryCreated {
+    return new DeliveryCreated({
+      deliveryId: delivery.id,
+      environmentId: delivery.environmentId,
+      requestId: delivery.requestId,
+      occurredAt: delivery.createdAt,
+      destination: delivery.destination,
+      url: delivery.url,
+    });
+  }
+}
+
+/**
+ * A delivery was still pending when it fell due, so it was put on the queue
+ * again: its earlier message was lost, or is waiting behind a backlog.
+ */
+export class DeliveryRequeued extends Schema.TaggedClass<DeliveryRequeued>()(
+  "DeliveryRequeued",
+  {
+    deliveryId: DeliveryId,
+    environmentId: EnvironmentId,
+    occurredAt: Schema.DateTimeUtc,
+    /** When it is due again, should it still be pending then. */
+    nextDueAt: Schema.NullOr(Schema.DateTimeUtc),
+  },
+) {
+  static of(delivery: Delivery, occurredAt: DateTime.Utc): DeliveryRequeued {
+    return new DeliveryRequeued({
+      deliveryId: delivery.id,
+      environmentId: delivery.environmentId,
+      occurredAt,
+      nextDueAt: delivery.dueAt,
+    });
+  }
+}
+
+/** A delivery was tried, and this is how it left the delivery. */
+export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
+  "AttemptRecorded",
+  {
+    attemptId: AttemptId,
+    deliveryId: DeliveryId,
+    environmentId: EnvironmentId,
+    occurredAt: Schema.DateTimeUtc,
+    number: Schema.Int,
+    succeeded: Schema.Boolean,
+    responseStatus: Schema.NullOr(Schema.Int),
+    deliveryStatus: DeliveryStatus,
+  },
+) {
+  static of(
+    delivery: Delivery,
+    attempt: Attempt,
+    occurredAt: DateTime.Utc,
+  ): AttemptRecorded {
+    return new AttemptRecorded({
+      attemptId: attempt.id,
+      deliveryId: delivery.id,
+      environmentId: delivery.environmentId,
+      occurredAt,
+      number: attempt.number,
+      succeeded: succeeded(attempt.outcome),
+      responseStatus: responseStatus(attempt.outcome),
+      deliveryStatus: delivery.status,
+    });
+  }
+}
+
+/** Every event of this context. */
+export const DeliveryEvent = Schema.Union([
+  RequestReceived,
+  DeliveryCreated,
+  DeliveryRequeued,
+  AttemptRecorded,
+]);
+export type DeliveryEvent = typeof DeliveryEvent.Type;
+
+/** The identifier of the thing an event is about. */
+export const subjectId = (event: DeliveryEvent): string =>
+  event._tag === "RequestReceived" ? event.requestId : event.deliveryId;

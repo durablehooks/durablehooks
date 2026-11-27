@@ -1,0 +1,35 @@
+[install]
+# Supply-chain guard: never install a version published less than 3 days ago.
+minimumReleaseAge = 259200
+# A package can only import what its own package.json declares. This is the
+# first of two guards on the dependency rules in AGENTS.md.
+linker = "isolated"
+
+[lint]
+# Also run the rules that need type information.
+typeAware = true
+
+[lint.rules]
+"import/no-cycle" = "error"
+# The second guard on the dependency rules: dependencies point inward.
+# apps -> adapters -> contexts -> packages/kernel, and nothing points back.
+"import/no-restricted-paths" = [
+  "error",
+  { zones = [
+    { target = "./packages/kernel", from = ["./contexts", "./adapters", "./apps", "./packages/api"], message = "The kernel depends on nothing else in the workspace." },
+    { target = "./contexts", from = ["./adapters", "./apps", "./packages/api"], message = "A context is pure domain and use cases: it must not know about a database, a runtime or an API." },
+    { target = "./adapters", from = ["./apps", "./packages/api"], message = "An adapter implements a context's port: it must not know which app hosts it." },
+    { target = "./packages/api", from = ["./adapters", "./apps"], message = "The API contract is shared with clients: it must not pull in server code." },
+    { target = "./apps/cli", from = ["./adapters", "./apps/environment", "./apps/ingest", "./apps/api"], message = "The CLI is a client of the API contract only." },
+    { target = "./e2e", from = ["./contexts", "./adapters", "./apps", "./packages"], message = "The end-to-end tests use Durablehooks from outside, as a person does: run it, never import it." },
+    { target = "./test/support", from = ["./contexts", "./adapters", "./apps", "./packages", "./e2e", "./test/integration", "./alchemy.run.ts"], message = "Shared test support reads what a stage leaves in .alchemy/; both test layers import it, so it imports nothing of Durablehooks or of either layer." },
+  ] },
+]
+
+[test]
+# `bun test` is the unit layer: the `test` folders beside the code, fast and
+# with no stack. The integration and end-to-end layers have their own
+# configuration (`test/integration/bunfig.toml`, `e2e/bunfig.toml`) and their
+# own commands, `bun run test:integration` and `bun run test:e2e`.
+# `repos/` holds other projects' source and test suites, for reference only.
+pathIgnorePatterns = ["repos/**", "test/integration/**", "e2e/**"]

@@ -1,0 +1,33 @@
+{
+  "name": "@durablehooks/d1",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The control database on Cloudflare D1: the directory of environments and their API keys, on Drizzle.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/drizzle": "catalog:",
+    "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/tenancy": "workspace:*",
+    "@effect/sql-d1": "catalog:",
+    "alchemy": "catalog:",
+    "drizzle-orm": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@durablehooks/testing": "workspace:*",
+    "@effect/sql-sqlite-bun": "catalog:",
+    "@types/bun": "catalog:",
+    "drizzle-kit": "catalog:"
+  },
+  "scripts": {
+    "generate": "drizzle-kit generate"
+  }
+}

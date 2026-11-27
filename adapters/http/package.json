@@ -1,0 +1,22 @@
+{
+  "name": "@durablehooks/http",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Sends a delivery to its destination over HTTP and reports what came of it.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@durablehooks/delivery": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}
