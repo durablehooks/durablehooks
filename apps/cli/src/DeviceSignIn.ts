@@ -12,6 +12,7 @@
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
 import { Clock, Duration, Effect, Option, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
+import * as Unavailable from "./Unavailable.ts";
 
 /** Signing in did not work, and the message says why. */
 export class SignInError extends Schema.TaggedError<SignInError>()(
@@ -54,15 +55,21 @@ export const formatCode = (code: string): string =>
 const unreachable = (apiUrl: string) =>
   new SignInError({ message: `Nothing answered at ${apiUrl}.` });
 
-/** Sends one request and reads its JSON, which may be absent. */
+/**
+ * Sends one request and reads its JSON, which may be absent. A request that
+ * is safe to send twice is sent again after a 503 (`Unavailable.ts`); the
+ * token endpoint is not, because the loop that polls it asks again anyway.
+ */
 const send = Effect.fnUntraced(function* (
   apiUrl: string,
   request: HttpClientRequest.HttpClientRequest,
+  options: { readonly repeatable: boolean },
 ) {
   const client = yield* HttpClient.HttpClient;
-  const response = yield* client
-    .execute(request)
-    .pipe(Effect.mapError(() => unreachable(apiUrl)));
+  const execute = client.execute(request);
+  const response = yield* (
+    options.repeatable ? Unavailable.whileUnavailable(execute) : execute
+  ).pipe(Effect.mapError(() => unreachable(apiUrl)));
   const json: unknown = yield* response.json.pipe(
     Effect.catch(() => Effect.succeed(null)),
   );
@@ -94,6 +101,9 @@ export const requestCode = Effect.fn("DeviceSignIn.requestCode")(function* (
         client_id: DeviceAuthorization.clientId,
       }),
     ),
+    // A second code, if the first was made after all, is never used and
+    // expires.
+    { repeatable: true },
   );
   const code = decodeCode(answer.json);
   if (answer.ok && Option.isSome(code)) {
@@ -135,10 +145,16 @@ export const awaitApproval = Effect.fn("DeviceSignIn.awaitApproval")(function* (
           client_id: DeviceAuthorization.clientId,
         }),
       ),
+      { repeatable: false },
     );
     const granted = decodeGranted(answer.json);
     if (answer.ok && Option.isSome(granted)) {
       return Redacted.make(granted.value.access_token);
+    }
+    // The API could not answer this time, such as when its database was
+    // busy: nothing about the code has changed, so ask again next interval.
+    if (answer.status >= 500) {
+      continue;
     }
     const refused = Option.map(decodeRefused(answer.json), (r) => r.error);
     switch (Option.getOrUndefined(refused)) {
@@ -173,6 +189,7 @@ export const accountOf = Effect.fn("DeviceSignIn.accountOf")(function* (
     HttpClientRequest.get(authUrl(apiUrl, "/get-session")).pipe(
       withToken(token),
     ),
+    { repeatable: true },
   );
   const account = decodeAccount(answer.json);
   if (answer.ok && Option.isSome(account)) {
@@ -194,6 +211,8 @@ export const signOut = (apiUrl: string, token: Redacted.Redacted) =>
       withToken(token),
       HttpClientRequest.bodyJsonUnsafe({}),
     ),
+    // Ending a session that has ended already changes nothing.
+    { repeatable: true },
   ).pipe(
     Effect.map((answer) => answer.ok),
     Effect.catch(() => Effect.succeed(false)),

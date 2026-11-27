@@ -65,6 +65,7 @@ import * as DeviceSignIn from "./DeviceSignIn.ts";
 import * as RequestFormat from "./RequestFormat.ts";
 import * as Target from "./Target.ts";
 import * as TenancyFormat from "./TenancyFormat.ts";
+import * as Unavailable from "./Unavailable.ts";
 
 /**
  * Where `alchemy dev` serves the API and ingest Workers. The CLI reads the
@@ -147,13 +148,15 @@ const rememberedApi = Effect.gen(function* () {
 const clientFor = (apiUrl: string, token: Option.Option<Redacted.Redacted>) =>
   HttpApiClient.make(Api, {
     baseUrl: apiUrl,
-    ...(Option.isSome(token)
-      ? {
-          transformClient: HttpClient.mapRequest(
-            HttpClientRequest.bearerToken(Redacted.value(token.value)),
-          ),
-        }
-      : {}),
+    transformClient: (client) =>
+      Unavailable.client(
+        Option.isSome(token)
+          ? HttpClient.mapRequest(
+              client,
+              HttpClientRequest.bearerToken(Redacted.value(token.value)),
+            )
+          : client,
+      ),
   });
 type ApiClient = Effect.Success<ReturnType<typeof clientFor>>;
 

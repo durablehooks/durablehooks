@@ -11,7 +11,6 @@
  * request is `Anyone` and may reach any environment, which is right for a
  * stack that only its developer can reach and wrong anywhere else.
  */
-import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   Api,
@@ -47,7 +46,13 @@ import { Workspace, WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { RuntimeContext } from "alchemy";
 import { Config, Effect, Layer, Option, Predicate, Redacted } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
-import { Etag, HttpPlatform, HttpRouter, HttpServerRequest } from "effect/http";
+import {
+  Etag,
+  HttpPlatform,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { Auth, basePath } from "./Auth.ts";
 import * as DevicePage from "./DevicePage.ts";
@@ -93,6 +98,27 @@ const unavailable = <A, E, R>(
         : (error as Exclude<E, Unavailable>),
     ),
   );
+
+/** How long a caller told 503 is asked to wait before trying again. */
+const retryAfterSeconds = "1";
+
+/**
+ * Every 503 this Worker answers says when to try again: those of the
+ * management API, of sign-in, and of the `/device` page alike.
+ */
+const RetryAfter = HttpRouter.middleware(
+  (app) =>
+    Effect.map(app, (response) =>
+      response.status === 503 && response.headers["retry-after"] === undefined
+        ? HttpServerResponse.setHeader(
+            response,
+            "retry-after",
+            retryAfterSeconds,
+          )
+        : response,
+    ),
+  { global: true },
+);
 
 /** Who the request being handled comes from. */
 const caller = Effect.gen(function* () {
@@ -393,6 +419,7 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
         HttpApiBuilder.layer(Api),
         signInRoutes,
         devicePage,
+        RetryAfter,
       ).pipe(
         Layer.provide([
           session,
@@ -410,11 +437,7 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
       ),
     };
   }).pipe(
-    Effect.provide(
-      Auth.layer.pipe(
-        Layer.provide(CloudflareD1(ControlDatabaseResource.Control)),
-      ),
-    ),
+    Effect.provide(Auth.layer),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
   ),
 ) {}
