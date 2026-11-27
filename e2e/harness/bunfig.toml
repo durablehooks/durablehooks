@@ -1,0 +1,7 @@
+# The harness's own tests: `bun run test:harness`. They start, interrupt
+# and kill stacks on purpose, to test that nothing is ever left behind, so
+# they are slow and run one at a time, apart from the journeys.
+[test]
+root = "e2e/harness"
+preload = ["./e2e/support/preload.ts"]
+timeout = 300000

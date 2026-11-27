@@ -8,12 +8,22 @@ for people are in [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Before you finish
 
 ```bash
-bun run verify    # bun fmt --check && bun lint && bun check && bun test
+bun run verify    # fmt --check, lint, check, then the three test layers
 ```
 
-All four must pass. `bun fmt` fixes formatting; `bun lint --fix` fixes what
-it can. `bun test` includes an end-to-end suite that boots the whole stack
-locally, with no Cloudflare account.
+All of it must pass. `bun fmt` fixes formatting; `bun lint --fix` fixes what
+it can. The tests come in three layers, each with its own command and its
+own Bun configuration, and none needs a Cloudflare account:
+
+- `bun test`: unit tests, the `test/` folders beside the code. Fast, no stack.
+- `bun run test:integration`: `test/integration/`, the stack booted in this
+  process with `@alchemy.run/test`, called through the typed API client.
+- `bun run test:e2e`: `e2e/`, the stack used from outside, as a person uses
+  it: `alchemy dev` as a process, HTTP to ingest, `dh` as a command, the
+  `/device` page in a browser. It attaches to the instances
+  `bun run e2e:up` keeps up, or starts its own. See `e2e/README.md`.
+- `bun run test:harness`: `e2e/harness/`, the end-to-end harness's own
+  clean-up promises. Slow by design; `verify` runs it.
 
 ## Where things go
 
@@ -40,8 +50,13 @@ packages/      shared primitives and contracts
   testing/       it.effect for bun:test
 alchemy.run.ts the one stack that wires every Worker
 durablehooks.config.ts  the routing this checkout develops against
-scripts/       sync-repos.ts, and receiver.ts to deliver to while developing
-test/          end-to-end tests of the stack
+scripts/       sync-repos.ts
+test/integration/  integration tests: the stack in-process, the typed client
+test/support/  what a stage leaves in `.alchemy/` (`StageFiles.ts`), shared by
+               the integration and end-to-end layers
+e2e/           end-to-end tests from outside, and Acme (`e2e/acme.ts`), the
+               outside world: a provider that sends webhooks and an app that
+               receives them. Its own package, importing nothing of ours
 repos/         vendored reference source (read-only, gitignored)
 ```
 
@@ -116,6 +131,8 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
 - `packages/api` is shared with clients, so it never imports server code.
 - `apps/cli` imports the API contract and domain types, never a Worker or an
   adapter.
+- `e2e/` imports nothing from `contexts/`, `adapters/`, `apps/` or
+  `packages/`: it runs Durablehooks, the way a person does.
 - Another app may import `@durablehooks/environment` (the object's contract,
   host class and client) to bind to it. Apps do not otherwise import each
   other.
@@ -167,8 +184,17 @@ you something: do not add a dependency or disable the rule to get past it.
   memory, not against fakes: it is the same repository code the environment
   object runs.
 - Pure domain rules are tested beside the context.
-- `test/*.e2e.test.ts` runs the stack with `@alchemy.run/test/Bun` in local
-  mode. Give each test its own `EnvironmentId`, so tests never share data.
+- `test/integration/*.test.ts` runs the stack with `@alchemy.run/test/Bun`
+  in local mode. Give each test its own `EnvironmentId`, so tests never
+  share data.
+- `e2e/` tests what a person sees, and nothing else. A journey is one
+  `journey(...)` in `e2e/journeys/local/` (sign-in off) or
+  `e2e/journeys/hosted/` (sign-in on); journeys run concurrently and against
+  long-lived instances, so each uses its own environment, receivers and
+  `dh` config directory; it gets Acme and both stacks from the
+  run's world, and writes its expectations from the documentation, with its
+  own small schemas. Never a bare sleep: wait with `eventually`, Acme's
+  long poll, or a process's next line.
 
 ## Recipes
 
@@ -244,6 +270,13 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
 - **D1 has no transactions and no `db.batch` in this Drizzle build.** Every
   method of a control-database repository is one statement. Do not call
   `db.transaction` there: it dies at runtime.
+- **The control database sends a statement again after a transient
+  failure,** below Drizzle and Better Auth alike (`adapters/d1/src/RetryingD1.ts`).
+  Which failures count, and which allow a write to be repeated, is decided
+  in `TransientFailure.ts` and nowhere else; anything it does not recognise
+  fails at once. A 503 from the API or ingest carries `Retry-After`, and
+  `dh` asks again on a 503 only when the request is safe to repeat
+  (`apps/cli/src/Unavailable.ts`).
 - **A `Config` a Worker needs must be read in its outer Effect,** where the
   Worker is constructed. Alchemy binds what is read there to the deployed
   Worker. One read only inside `fetch` is never bound and comes back as its
@@ -266,12 +299,13 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   after sign-in; do not poll it.
 - **`dh` finds the local stack by `DURABLEHOOKS_DEV_API_PORT` and
   `DURABLEHOOKS_DEV_INGEST_PORT`,** the variables the stack is started with.
-  The hosted end-to-end test points them at a stand-in server, so `--local`
-  never reaches a stack someone else is running.
+  The hosted integration test points them at a stand-in server, and the
+  end-to-end tests at the run's own stack, so `--local` never reaches a
+  stack someone else is running.
 - **A `dh` command that changes something says where on stderr.** Stdout is
   only the result, so `--json` output stays exactly the API's encoding. Keep
   it that way in a new command.
-- **The end-to-end test files set `DURABLEHOOKS_AUTH` themselves,** because
+- **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
   the stack reads it when it is built. A new one must set it too.
 - **An object has one alarm.** Never call `setAlarm` outside the `Wakeup`
   adapter: a second caller would move the sweep's wake-up.
@@ -283,8 +317,17 @@ bun alchemy dev --stage dev_<name>`.
 - **Stop a dev stack by its own process tree.** Other projects on the same
   machine may be running `alchemy dev` too, and so may a person in this one:
   never `pkill` by a pattern, and never stop a process you did not start.
-- **The end-to-end test files share ports and a stage.** They pass run one
+- **The integration test files share ports and a stage.** They pass run one
   after another, which is `bun test`'s default. Do not run them in parallel.
+- **The end-to-end tests clean up after themselves, and after runs that
+  could not.** Each stack gets a stage `e2e_<random>` and free ports; on any
+  ending its process tree is stopped and its files in `.alchemy/` removed.
+  A run killed outright leaves entries in `.alchemy/e2e/`, which the next run
+  (or `bun run e2e:reap`) uses to finish the job. `bun run e2e:up` keeps
+  the stacks up between runs; stop it with Ctrl-C or `bun run e2e:down`,
+  never by killing its processes one by one.
+- **The integration layer removes what its stage left** in `.alchemy/`
+  when it ends (`test/integration/preload.ts`), and only what it created.
 
 ## Vendored repositories
 

@@ -1,0 +1,9 @@
+# The end-to-end journeys: `bun run test:e2e` (`e2e/run.ts`) runs them with
+# this configuration, in parallel workers, against long-lived instances. The
+# harness's own tests have their own configuration, `e2e/harness/bunfig.toml`.
+# See e2e/README.md.
+[test]
+root = "e2e/journeys"
+preload = ["./e2e/support/preload.ts"]
+# Journeys set their own timeouts; this covers the rest.
+timeout = 120000

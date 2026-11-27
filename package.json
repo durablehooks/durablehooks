@@ -10,7 +10,8 @@
       "apps/*",
       "contexts/*",
       "adapters/*",
-      "packages/*"
+      "packages/*",
+      "e2e"
     ],
     "catalog": {
       "@alchemy.run/better-auth": "2.0.0-beta.87",
@@ -33,7 +34,15 @@
     }
   },
   "scripts": {
-    "verify": "bun fmt --check && bun lint && bun check && bun test",
+    "verify": "bun fmt --check && bun lint && bun check && bun run test && bun run test:integration && bun run test:harness && bun run test:e2e",
+    "test": "bun test",
+    "test:integration": "bun test --config=test/integration/bunfig.toml",
+    "test:e2e": "bun e2e/run.ts",
+    "test:harness": "bun test --config=e2e/harness/bunfig.toml",
+    "e2e:up": "bun e2e/up.ts",
+    "e2e:down": "bun e2e/down.ts",
+    "e2e:status": "bun e2e/status.ts",
+    "e2e:reap": "bun e2e/reap.ts",
     "dev": "DURABLEHOOKS_AUTH=false alchemy dev",
     "repos:sync": "bun scripts/sync-repos.ts",
     "prepare": "bun scripts/sync-repos.ts"

@@ -10,12 +10,34 @@ with `npm install --global bun@<that version>`.
 
 ```bash
 bun install
-bun run verify    # format check, lint, typecheck, tests
+bun run verify    # format check, lint, typecheck, all three test layers
 bun fmt           # format
 bun lint --fix    # lint and apply fixes
 bun check         # typecheck
-bun test          # tests, including the end-to-end suite
+bun test          # unit tests: fast, no stack
+bun run test:integration   # the stack in this process, through the typed client
+bun run test:e2e  # the stack from outside, as a person uses it
+bun run test:harness  # the end-to-end harness's own clean-up tests
+bun run e2e:up    # keep end-to-end instances up, so test:e2e takes seconds
 ```
+
+The three test layers each have their own Bun configuration, so each
+command runs only its own files:
+
+| Layer       | Command                    | Files                                                                     | Configuration                  |
+| ----------- | -------------------------- | ------------------------------------------------------------------------- | ------------------------------ |
+| Unit        | `bun test`                 | `test/` beside the code in `contexts/`, `adapters/`, `apps/`, `packages/` | `bunfig.toml`                  |
+| Integration | `bun run test:integration` | `test/integration/*.test.ts`                                              | `test/integration/bunfig.toml` |
+| End-to-end  | `bun run test:e2e`         | `e2e/journeys/`                                                           | `e2e/bunfig.toml`              |
+| Harness     | `bun run test:harness`     | `e2e/harness/`                                                            | `e2e/harness/bunfig.toml`      |
+
+The integration tests boot the stack in-process with `@alchemy.run/test`
+and call it with the API's typed client. The end-to-end tests treat
+Durablehooks as a black box: they start `alchemy dev` as a process, send
+webhooks over HTTP, run `dh` as a command, and use the `/device` page in a
+browser. With `bun run e2e:up` running in another terminal, a run attaches
+to its instances and takes about 20 seconds; without, it starts its own.
+How to run and extend them is in [e2e/README.md](e2e/README.md).
 
 `bun install` also clones the Effect and Alchemy sources into `repos/`, each
 at the tag of the version pinned in the workspace catalog, as reference for
@@ -41,8 +63,12 @@ Wait for it to print `Done`, then, in a second terminal, start something to
 deliver to:
 
 ```bash
-bun scripts/receiver.ts      # prints what it is sent; listens on 3000
+bun e2e/acme.ts              # prints what it is sent; listens on 3000
 ```
+
+Acme records every request a receiver (`/hooks/<name>`) is sent, answers
+200 unless scripted otherwise, and can send webhooks itself. It prints a
+`curl` cheat sheet when it starts.
 
 In a third, apply the routing in `durablehooks.config.ts`, send a webhook,
 and look at what happened:
@@ -89,12 +115,16 @@ created the first time it is used. Local data is kept in `.alchemy/` and
 survives a restart. Delete that folder to start empty.
 
 A webhook posted to a source with no connection is stored and sent nowhere.
-A path ending in `/fail` makes the receiver answer 500, to see a failed
-delivery.
+To see a failed delivery, script the receiver to fail:
+
+```bash
+curl -X PUT http://localhost:3000/receivers/app/behavior -d '{"status":500}'
+```
 
 `DURABLEHOOKS_DEV_INGEST_PORT` and `DURABLEHOOKS_DEV_API_PORT` change the
-ports. The end-to-end tests use 4500 and 4501, so they can run while
-`bun run dev` is up.
+ports. The integration tests use 4500 and 4501, and the end-to-end tests
+free ports and stages of their own, so both can run while `bun run dev` is
+up.
 
 To run a second stack beside one that is already up, give it its own stage
 as well as its own ports, or the two will share state:

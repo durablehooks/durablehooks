@@ -1,0 +1,353 @@
+# End-to-end tests
+
+These tests use Durablehooks the way someone outside it does: webhooks over
+HTTP to the ingest address, `dh` as a command, and the `/device` page in a
+browser. They import nothing from the workspace (a lint rule in
+`bunfig.toml` enforces it), and their expectations come from the
+documentation, with small schemas of their own.
+
+They are the third of three test layers:
+
+| Command                    | What runs                                                            |
+| -------------------------- | -------------------------------------------------------------------- |
+| `bun test`                 | unit tests beside the code, no stack                                 |
+| `bun run test:integration` | `test/integration/`: the stack in-process, the typed client          |
+| `bun run test:e2e`         | `e2e/journeys/`: the stacks as separate processes, used from outside |
+| `bun run test:harness`     | `e2e/harness/`: the harness's own clean-up promises                  |
+
+Each has its own Bun configuration (`bunfig.toml`,
+`test/integration/bunfig.toml`, `e2e/bunfig.toml`, `e2e/harness/bunfig.toml`),
+passed with `--config`, so each command runs only its own files. `bun run
+verify` runs all of them.
+
+## The fast loop
+
+Starting two stacks takes most of the time of a run, so keep them up:
+
+```bash
+bun run e2e:up                       # terminal 1: Acme and both stacks, until Ctrl-C
+bun run test:e2e                     # terminal 2: every journey, attached, ~20 s
+bun run test:e2e e2e/journeys/local/receive.test.ts    # one file, 1-5 s
+bun test --config=e2e/bunfig.toml e2e/journeys/local/cli.test.ts   # one file, plain bun test
+bun run e2e:status                   # what is up, and how much of the sign-up pool is used
+bun run e2e:down                     # stop them from another terminal (or Ctrl-C in terminal 1)
+```
+
+`e2e:up` starts Acme, the stack with sign-in off and the stack with sign-in
+on under the same supervised harness a run uses, waits until each is ready
+(including the dispatcher canary, once), prints their addresses and writes
+them to `.alchemy/e2e/instances.json`. `alchemy dev` rebuilds a Worker when
+its source changes (`[Ingest] Rebuilding` ... `Updated in 1208ms`), so
+product changes reach the running stacks without a restart. Acme and the
+harness do not reload: after changing `e2e/acme/` or the stacks'
+configuration, restart `e2e:up`. Stopping it, by Ctrl-C or `e2e:down`,
+stops every process and removes every file the stages left; if it is killed
+outright, the next run (or `bun run e2e:reap`) cleans up after it, as after
+any dead runner.
+
+`bun run test:e2e` (`e2e/run.ts`) says on its first line which of two
+things happened:
+
+- `e2e: attached to the instances of bun run e2e:up (pid N) in 80ms.` The
+  file was there, its process alive (by pid and start time), and Acme and
+  all four Workers answered. A stale file is removed and reaped.
+- `e2e: no instances are up ...: starting this run's own...`, then
+  `e2e: started in 12s.` It starts the same instances itself, runs, and
+  stops them afterwards. This is what CI and `verify` do.
+
+Either way it bundles `dh` from source once for the run (`dh` started from
+the bundle takes about 60 ms instead of 140 ms, and a run starts a few
+hundred), then runs the journeys: `e2e/journeys/local` in six workers and
+`e2e/journeys/hosted` in eight (a worker per file), at the same time, the
+tests of each file concurrently. Hosted output is printed when the hosted
+half ends. A run is bound by CPU: each half alone is a third or more
+quicker than the two together.
+`bun test --config=e2e/bunfig.toml <file>` also works with nothing up: it
+starts its own stacks in-process, as before, in about 15 s.
+
+### Runs that come back
+
+Instances outlive runs, so nothing a run leaves may matter to the next:
+
+- Every journey works in an environment of its own (a fresh identifier on
+  the open stack, a new environment on the hosted one) and receivers with
+  random names. Nothing counts what is in a shared place.
+- The hosted stack's sign-up allowlist is fixed when it starts. It is given
+  a pool of 2000 addresses (`person-0001@example.com` ...), handed out in
+  order by a counter beside the instances file, under a lock, so workers
+  and consecutive runs never reuse one. Most hosted journeys share one
+  account per file (`support/Owner.ts`: signed up over HTTP, no device
+  flow) and make environments, so a warm run takes about 10 addresses: the
+  pool lasts about 200 runs. When it is used up the run says so; restart
+  `e2e:up` for a new stage and a fresh pool. (A product change would remove
+  the limit: an allowlist entry for a whole domain, such as
+  `*@example.com`. It is not made here.)
+- Each journey's `dh` has its own config directory, so journeys that change
+  what `dh` remembers (`dh use`, `dh logout`) cannot disturb each other.
+
+### Readiness, and when a journey fails
+
+A stack is ready only when `alchemy dev` has printed `Done` on the ports it
+was given, the API and ingest Workers answer, and a canary webhook has gone
+through the queue to Acme within seconds. The local queue drops messages
+sent before the dispatcher has registered (docs/definition.md, "A lost
+message costs 30 seconds"), so no journey starts before that is past.
+
+When a journey fails it prints the end of both stacks' output and everything
+Acme's receivers were sent, and the run's temporary directory, with every
+process's full log (and a screenshot, for Chrome), is kept and its path
+printed.
+
+### The real browser
+
+`journeys/hosted/sign-in-page.test.ts` drives headless Chrome over the
+DevTools protocol (`support/Chrome.ts`), with no dependency. Chrome is
+looked for where macOS and Linux usually install it, or at
+`DURABLEHOOKS_E2E_CHROME`. Without it, that journey is skipped with a
+message; with `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`, a missing Chrome fails
+the run instead, which is what CI should set.
+
+### Against a stack that is already running
+
+`DURABLEHOOKS_E2E_HOSTED_API_URL` and `DURABLEHOOKS_E2E_HOSTED_INGEST_URL`
+point the hosted journeys at a stack this run does not start, such as a
+deployment; `DURABLEHOOKS_E2E_HOSTED_ALLOWLIST` lists the addresses they may
+sign up with. Only the service boundary exists so far: nothing else about
+running against a deployment has been built.
+
+## Acme, by hand
+
+Acme (`acme.ts`) is the outside world in one small server. As a provider it
+sends webhooks; as the customer's app it receives deliveries, records each
+one exactly (method, path, query, headers, body bytes, time), and answers
+as it was scripted to. State is in memory.
+
+```bash
+bun e2e/acme.ts               # listens on 3000
+bun e2e/acme.ts --port 3100
+```
+
+It prints its address and a cheat sheet. With `bun run dev` up and
+`durablehooks.config.ts` applied (`bun dh apply`), deliveries go to the
+receiver `app`:
+
+```bash
+# Send a webhook, and see what Durablehooks answered.
+curl localhost:3000/emit -d '{"to":"http://localhost:4400/in/local/stripe","json":{"hello":"world"}}'
+curl localhost:3000/emit/stripe -d '{"to":"http://localhost:4400/in/local/stripe"}'
+curl localhost:3000/emit/github -d '{"to":"http://localhost:4400/in/local/github","event":"push"}'
+
+# A burst: 20 sends, 5 at a time, of a 64 KiB body.
+curl localhost:3000/emit -d '{"to":"http://localhost:4400/in/local/stripe","size":65536,"count":20,"concurrency":5}'
+
+# What the app was sent; wait until 2 requests have arrived, or 30 seconds.
+curl localhost:3000/receivers/app/received
+curl 'localhost:3000/receivers/app/received?wait=2&timeout=30000'
+
+# Script the app: answer 500, fail twice then succeed, be slow, hang, drop.
+curl -X PUT localhost:3000/receivers/app/behavior -d '{"status":500}'
+curl -X PUT localhost:3000/receivers/app/behavior -d '{"failFirst":2}'
+curl -X PUT localhost:3000/receivers/app/behavior -d '{"delayMs":5000}'
+curl -X PUT localhost:3000/receivers/app/behavior -d '{"hang":true}'
+curl -X PUT localhost:3000/receivers/app/behavior -d '{"drop":true}'
+
+curl -X POST localhost:3000/reset    # forget everything, release hung requests
+curl localhost:3000/health
+```
+
+`POST /emit` takes `to`, and optionally `method`, `headers`, one of `json`,
+`text`, `base64` or `size` (a body of that many bytes), `count` and
+`concurrency`. It answers with what it sent (the body in base64) and every
+answer it got. `/emit/stripe` and `/emit/github` send payloads and headers
+as those providers do, signed with the secrets in the cheat sheet. A
+receiver is any path under `/hooks/<name>`. The schemas are in
+`acme/Wire.ts`, and tests drive it through `support/Acme.ts`.
+
+## Clean-up
+
+Everything with a lifetime is a scoped resource, so a pass, a failure, a
+test's timeout and Ctrl-C all go through the same release.
+
+**What one stack leaves**, as found by comparing `.alchemy/` before and
+after `alchemy dev --stage <stage>`: its state
+(`state/Durablehooks/<stage>/`), the Workers' bundles
+(`bundles/Durablehooks-<stage>-*`), each Worker's cache
+(`local/cache/<worker>/`), the environment objects' SQLite
+(`local/<environment host>-Environment/`), the control database
+(`local/d1/cloudflare-runtime-D1DatabaseObject/<id>.sqlite*`) and its
+gateway's cache (`local/cache/alchemy-d1-gateway-<database>/`), and the
+run log (`log/*-pid<pid>.ndjson`). Worker and database names are random and
+read from the stage's state. Alchemy has no command for this:
+`alchemy destroy --stage` removes only the state, and writes a log of its
+own. `test/support/StageFiles.ts` has the details; it lives outside `e2e/`
+because the integration layer uses it too, to remove what
+`@alchemy.run/test`'s destroy leaves behind (`test/integration/preload.ts`),
+and a lint zone keeps it importing nothing of Durablehooks or either layer.
+
+**What it runs**: `bun alchemy dev`, its supervisor, the child that runs the
+stack, a sidecar in a process group of its own, and `workerd` processes
+under the sidecar. Stopping one (`support/ProcessTable.ts`) collects the
+whole tree by parent and by process group before signalling anything,
+sends SIGINT (what Ctrl-C sends), gives it 15 seconds, then SIGTERM, then
+SIGKILL, and fails if anything survives. Then the ports must be closed and
+the stage's files are removed.
+
+**Ctrl-C** during a run stops every stack before the run exits. A second
+Ctrl-C kills everything at once.
+
+**A run killed outright** (SIGKILL, a crash, a closed laptop) runs no
+clean-up. So every process the harness starts has an entry in
+`.alchemy/e2e/`: the runner's pid, the stage and ports, and the process tree
+as last seen. The run's temporary directory has an entry of its own from the
+moment it is made (`support/LedgerFile.ts`), so a runner killed before it
+started anything still has its directory removed. A dead `e2e:up` is a dead
+runner like any other, and its instances file is removed with it. Each run begins by reaping the entries of runners that are no
+longer alive: it stops their processes (a root only if its command line
+still carries the stage, anything else only if it is the same process by pid
+and start time), removes their stages' files and temporary directory, and
+then the entry. To do it by hand:
+
+```bash
+bun run e2e:reap
+```
+
+## Writing a journey
+
+A journey is one file in `journeys/local/` (sign-in off: a developer on
+their machine) or `journeys/hosted/` (sign-in on: an owner with a
+deployment):
+
+```ts
+import { expect } from "bun:test";
+import { Effect } from "effect";
+import { Acme } from "../../support/Acme.ts";
+import * as Dh from "../../support/Dh.ts";
+import { journey } from "../../support/Journey.ts";
+import { OpenStack } from "../../support/LocalStack.ts";
+import * as Names from "../../support/Names.ts";
+
+journey(
+  "a developer ...",
+  Effect.gen(function* () {
+    const open = yield* OpenStack;
+    const acme = yield* Acme;
+    const dh = yield* Dh.make({
+      local: open,
+      environment: yield* Names.environment,
+    });
+    // ...
+  }),
+  { timeout: 120_000 },
+);
+```
+
+- On the open stack any well-formed environment identifier is an
+  environment: take a fresh one from `Names.environment`, so journeys never
+  share data. A hosted journey takes the file's owner (`const owner =
+Owner.once()` at the top, `yield* owner` inside), makes an environment
+  with `owner.environment(purpose)` and a `dh` of its own with
+  `owner.cli({ environment })`. Only journeys about signing up or `dh login`
+  take a new address from `Accounts.next`.
+- Tests of a file run concurrently (`--concurrent`), so a journey must not
+  depend on another's order or leave state another reads.
+- `Dh.make` gives a `dh` with its own config directory and none of your
+  `DURABLEHOOKS_*` variables. `run` runs a command to the end; `json`
+  decodes `--json` output with a schema; `start` runs one that keeps going,
+  such as `dh login`, whose output can be awaited line by line.
+- `Browser.make` is a fast browser over HTTP with a cookie jar;
+  `Chrome.launch` is the real one.
+- Never sleep. Wait with Acme's long poll (`received(name, { wait })`), a
+  process's `line`, or `eventually`.
+- Options: `timeout`; `concurrent`; `skip`; `failing` (below).
+
+### Expected failures
+
+When a journey shows the product does not do what is documented, or what is
+plainly right, it keeps the right expectation and is marked
+`failing: "<what happens instead>"`. It then passes while one of its
+`expect`s fails, printing `Expected failure: <name>` and the reason. It
+fails if it passes (the product caught up: remove the mark) and if it fails
+any other way (a timeout, a crash, a harness error), so a broken test
+cannot hide behind the mark. The known gaps of docs/definition.md that can
+be seen from outside are written this way too.
+
+## The journeys
+
+| File                        | Who, doing what                                                                                                                                 |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `local/receive`             | a developer reads back what a provider sent: JSON, binary, empty and 5 MiB bodies, the 413 above it, Stripe and GitHub presets, methods, paging |
+| `local/deliver`             | routes a source to their app: once, byte for byte; fan-out; a source with no connection; which headers a destination gets                       |
+| `local/failing-destination` | their app answers 500, is slower than its destination's timeout, drops the connection, or is not there; one that hangs holds up another         |
+| `local/routing-changes`     | applies the config file again without a connection; an invalid file; a timeout out of range; the API's refusal                                  |
+| `local/burst`               | a provider sends 50 webhooks, 10 at a time                                                                                                      |
+| `local/cli`                 | `dh` with no flags, mistakes, no stack, `--json`, `--help` everywhere                                                                           |
+| `hosted/first-login`        | an owner's first `dh login`                                                                                                                     |
+| `hosted/sign-in-page`       | the `/device` page in Chrome: sign-up, a stranger, Deny, a bad code, signing out, its headers                                                   |
+| `hosted/login-edge-cases`   | deny, a code approved twice, another client id, signed in already, sign-in off, password reset                                                  |
+| `hosted/closed-door`        | no credentials and made-up ones on every route `dh` uses; ingest's own door                                                                     |
+| `hosted/api-keys`           | a key shown once, used by a program, refused elsewhere, unable to manage, revoked                                                               |
+| `hosted/tenant-isolation`   | two owners: every refusal the same as for a made-up identifier                                                                                  |
+| `hosted/context`            | `dh use`, `--local`, `dh whoami`, `dh logout`, where a change was made                                                                          |
+| `hosted/delivery`           | routing in a hosted environment; a second environment kept apart; private destinations                                                          |
+
+## What this suite found
+
+The expected failures, and two properties of the local stacks:
+
+- Under concurrent use, the hosted stack's control database (one D1
+  database, a SQLite file the local Workers open from separate `workerd`
+  processes) is busy now and then: `SQLITE_BUSY` in workerd's log, and
+  `D1_ERROR: Failed to get session commit token: internal error` in the
+  Worker. It used to reach callers as 503s and 500s, and `dh login` gave up
+  on a 500. The D1 adapter now sends such a statement again
+  (`adapters/d1/src/TransientFailure.ts`, docs/definition.md), what is left
+  is a 503 with `Retry-After`, and `dh` asks again. The hosted half runs at
+  full concurrency with no retry of its own. Acme still sends a webhook
+  again on 503, as providers do, and a journey says so on stderr
+  (`acme: resent after 503 ...`) when it had to, so a rise is seen.
+- While one delivery waits on a destination that does not answer, the open
+  stack's dispatcher takes no other batch, so deliveries to other
+  destinations wait too. `local/failing-destination` states the right
+  behaviour as an expected failure. The journeys that make a destination
+  slow give it a timeout of a few seconds, so the others are held up that
+  long at most.
+
+## What this suite does not cover, and what does
+
+From outside, some promises cannot be seen without faking them:
+
+- **The pending-delivery sweep and the 90-second claim lease** (a delivery
+  sent twice when a dispatcher stops before reporting): seeing either needs
+  a dispatcher stopped mid-send, or 90 seconds of waiting.
+  `adapters/sqlite/test` covers the sweep and the claim against real SQLite.
+- **A message lost before the dispatcher registered** (docs/definition.md,
+  "A lost message costs 30 seconds"): the harness waits it out with its
+  canary before any journey starts.
+- **Rate limiting of sign-in across isolates**: one local stack has one
+  isolate per Worker; there is nothing to observe until Workers scale out.
+- **CORS**: what the API should answer depends on the dashboard's origin,
+  which milestone 3b decides.
+- **A new environment's address missed for 10 seconds** after it was probed
+  before it existed: slugs are 60 random bits given by the server, so no
+  one outside can probe a slug before the environment exists.
+- **Stack state on one machine, the control database's change log, a CLI
+  session's reach**: properties of deployment and storage, not of what a
+  person sees.
+
+## Layout
+
+```
+acme.ts            the world server; acme/ holds its pieces
+run.ts             bun run test:e2e: attach or start, then the journeys
+up.ts, down.ts, status.ts   bun run e2e:up / e2e:down / e2e:status
+reap.ts            clean up after killed runs
+support/           the harness (ProcessTable, Supervised, Ledger,
+                   LedgerFile, Reaper, LocalStack, Instances, World,
+                   Journey) and the drivers (Dh, Owner, Http, Browser,
+                   Chrome, Acme, Eventually)
+harness/           tests of the harness's own clean-up promises
+journeys/local/    sign-in off
+journeys/hosted/   sign-in on
+../test/support/StageFiles.ts   what a stage leaves in .alchemy/, shared
+                   with the integration layer
+```

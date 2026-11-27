@@ -206,6 +206,17 @@
         "@types/bun": "catalog:",
       },
     },
+    "e2e": {
+      "name": "@durablehooks/e2e",
+      "version": "0.0.0",
+      "dependencies": {
+        "@effect/platform-bun": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@types/bun": "catalog:",
+      },
+    },
     "packages/api": {
       "name": "@durablehooks/api",
       "version": "0.0.0",
@@ -334,6 +345,8 @@
     "@durablehooks/delivery": ["@durablehooks/delivery@workspace:contexts/delivery"],
 
     "@durablehooks/dispatcher": ["@durablehooks/dispatcher@workspace:apps/dispatcher"],
+
+    "@durablehooks/e2e": ["@durablehooks/e2e@workspace:e2e"],
 
     "@durablehooks/environment": ["@durablehooks/environment@workspace:apps/environment"],
 

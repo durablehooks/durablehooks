@@ -44,6 +44,9 @@
       "path": "apps/cli"
     },
     {
+      "path": "e2e"
+    },
+    {
       "path": "tsconfig.stack.json"
     }
   ]

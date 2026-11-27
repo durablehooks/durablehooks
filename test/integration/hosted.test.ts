@@ -23,7 +23,7 @@ import { local as localEnvironment } from "@durablehooks/kernel/EnvironmentId";
 import { Effect, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import Stack from "../alchemy.run.ts";
+import Stack from "../../alchemy.run.ts";
 
 // Ports of their own, so the suite can run while `bun run dev` is up.
 process.env["DURABLEHOOKS_DEV_INGEST_PORT"] ??= "4500";
@@ -256,7 +256,7 @@ beforeAllBun(() => {
 
 afterAllBun(() => localStack.stop(true));
 
-const cliMain = new URL("../apps/cli/src/main.ts", import.meta.url).pathname;
+const cliMain = new URL("../../apps/cli/src/main.ts", import.meta.url).pathname;
 
 /**
  * The environment `dh` runs in: its own config directory, the local stack
