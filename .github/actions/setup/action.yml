@@ -22,13 +22,22 @@ runs:
         key: bun-${{ runner.os }}-${{ steps.bun.outputs.version }}-${{ hashFiles('bun.lock') }}
         restore-keys: bun-${{ runner.os }}-${{ steps.bun.outputs.version }}-
 
+    # The package's postinstall puts the real binary in place; without it
+    # `bun` is a stub that only errors. npm asks for install scripts to be
+    # allowed by name. The check after makes sure the `bun` on the PATH is
+    # this one, not one the runner image came with.
     - name: Install Bun
       shell: bash
       env:
         BUN_VERSION: ${{ steps.bun.outputs.version }}
       run: |
-        npm install --global --no-fund --no-audit "bun@$BUN_VERSION"
-        bun --version
+        npm install --global --allow-scripts=bun --no-fund --no-audit "bun@$BUN_VERSION"
+        installed="$(npm prefix --global)/bin/bun"
+        if [ "$(command -v bun)" != "$installed" ]; then
+          echo "::error::bun on the PATH is $(command -v bun), not $installed"
+          exit 1
+        fi
+        bun --revision
 
     # `prepare` would clone `repos/`; it sees `CI` and skips.
     - name: Install dependencies

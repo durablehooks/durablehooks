@@ -42,6 +42,23 @@ export const entries = Effect.sync(() => {
 export const entryFor = (stage: string) =>
   Effect.map(entries, (all) => all.find(({ entry }) => entry.stage === stage));
 
+/**
+ * What the local simulators share between every stage: the first stage a
+ * checkout ever runs makes them (in CI, every run's first), and every
+ * stage after uses them. They are no stage's to remove, so their arrival
+ * is not a leftover.
+ */
+const local = join(StageFiles.alchemy, "local");
+const d1Namespace = join(local, "d1", "cloudflare-runtime-D1DatabaseObject");
+const sharedBySimulators = new Set([
+  join(local, "cache"),
+  join(local, "d1"),
+  join(local, "email"),
+  ...["", "-shm", "-wal"].map((suffix) =>
+    join(d1Namespace, `metadata.sqlite${suffix}`),
+  ),
+]);
+
 export const gather = (options: {
   readonly stage: string;
   readonly ports: ReadonlyArray<number>;
@@ -85,6 +102,7 @@ export const gather = (options: {
         !options.before.has(path) &&
         !theirs.has(path) &&
         !otherFiles.has(path) &&
+        !sharedBySimulators.has(path) &&
         // SQLite's journal beside a database that was already there, such
         // as the D1 namespace's shared `metadata.sqlite`, open by someone.
         !options.before.has(path.replace(/-(shm|wal)$/, "")),
