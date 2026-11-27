@@ -57,9 +57,11 @@ things happened:
 
 Either way it bundles `dh` from source once for the run (`dh` started from
 the bundle takes about 60 ms instead of 140 ms, and a run starts a few
-hundred), then runs the journeys: `e2e/journeys/local` in six workers and
-`e2e/journeys/hosted` in eight (a worker per file), at the same time, the
-tests of each file concurrently. Hosted output is printed when the hosted
+hundred), then runs the journeys: `e2e/journeys/local` and
+`e2e/journeys/hosted` at the same time, in four workers each (or one
+`bun test` in six, given paths), the tests of each file concurrently. A
+machine with fewer than eight cores gets a worker for every two, so the
+stacks keep the CPU they need. Hosted output is printed when the hosted
 half ends. A run is bound by CPU: each half alone is a third or more
 quicker than the two together.
 `bun test --config=e2e/bunfig.toml <file>` also works with nothing up: it

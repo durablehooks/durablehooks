@@ -38,6 +38,7 @@ runs:
           exit 1
         fi
         bun --revision
+        echo "cores: $(nproc)"
 
     # `prepare` would clone `repos/`; it sees `CI` and skips.
     - name: Install dependencies
