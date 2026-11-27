@@ -1,0 +1,20 @@
+{
+  "name": "@durablehooks/kernel",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared primitives every context builds on: identifiers and nothing that knows about a runtime.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

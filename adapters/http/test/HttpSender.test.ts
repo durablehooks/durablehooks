@@ -1,0 +1,159 @@
+/**
+ * The sender against a real HTTP server on this machine: what it puts on the
+ * wire, and how each way a send can end is reported.
+ */
+import { afterAll, beforeAll, describe, expect } from "bun:test";
+import { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
+import { maxResponseExcerptBytes } from "@durablehooks/delivery/domain/Attempt";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { it } from "@durablehooks/testing/it";
+import { Duration, Effect } from "effect";
+import { FetchHttpClient } from "effect/http";
+import * as HttpSender from "../src/HttpSender.ts";
+
+interface Seen {
+  readonly method: string;
+  readonly path: string;
+  readonly headers: Record<string, string>;
+  readonly body: Uint8Array;
+}
+
+let server: ReturnType<typeof Bun.serve>;
+let seen: Array<Seen> = [];
+
+beforeAll(() => {
+  server = Bun.serve({
+    port: 0,
+    fetch: async (request) => {
+      const url = new URL(request.url);
+      seen.push({
+        method: request.method,
+        path: url.pathname,
+        headers: Object.fromEntries(request.headers),
+        body: new Uint8Array(await request.arrayBuffer()),
+      });
+      switch (url.pathname) {
+        case "/error":
+          return new Response("no thanks", { status: 500 });
+        case "/large":
+          return new Response("x".repeat(maxResponseExcerptBytes * 3));
+        case "/slow":
+          await Bun.sleep(2_000);
+          return new Response("late");
+        default:
+          return new Response('{"ok":true}', {
+            headers: { "content-type": "application/json" },
+          });
+      }
+    },
+  });
+});
+
+afterAll(() => server.stop(true));
+
+const job = (path: string, overrides: Partial<DispatchJob> = {}) =>
+  new DispatchJob({
+    deliveryId: DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+    requestId: RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+    url: `http://localhost:${server.port}${path}`,
+    method: "POST",
+    headers: {
+      "content-type": "application/webhook+json",
+      "stripe-signature": "t=1,v1=abc",
+    },
+    body: new Uint8Array([123, 0, 255, 254, 125]),
+    ...overrides,
+  });
+
+const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+
+describe("HttpSender", () => {
+  it.live(
+    "sends the method, headers and exact body, and reports the answer",
+    () =>
+      Effect.gen(function* () {
+        seen = [];
+
+        const sent = yield* HttpSender.send(job("/hook"));
+
+        expect(sent.outcome).toMatchObject({
+          _tag: "Responded",
+          status: 200,
+          contentType: "application/json",
+        });
+        expect(
+          sent.outcome._tag === "Responded" && text(sent.outcome.bodyExcerpt),
+        ).toBe('{"ok":true}');
+        expect(sent.durationMillis).toBeGreaterThanOrEqual(0);
+        expect(seen).toHaveLength(1);
+        expect(seen[0]?.method).toBe("POST");
+        expect(seen[0]?.path).toBe("/hook");
+        expect(seen[0]?.body).toEqual(new Uint8Array([123, 0, 255, 254, 125]));
+        expect(seen[0]?.headers["content-type"]).toBe(
+          "application/webhook+json",
+        );
+        expect(seen[0]?.headers["stripe-signature"]).toBe("t=1,v1=abc");
+      }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.live(
+    "reports an error status as an answer, with the start of its body",
+    () =>
+      Effect.gen(function* () {
+        const sent = yield* HttpSender.send(job("/error"));
+
+        expect(sent.outcome).toMatchObject({ _tag: "Responded", status: 500 });
+        expect(
+          sent.outcome._tag === "Responded" && text(sent.outcome.bodyExcerpt),
+        ).toBe("no thanks");
+      }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.live("keeps only the start of a large response", () =>
+    Effect.gen(function* () {
+      const sent = yield* HttpSender.send(job("/large"));
+
+      expect(
+        sent.outcome._tag === "Responded" &&
+          sent.outcome.bodyExcerpt.byteLength,
+      ).toBe(maxResponseExcerptBytes);
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.live("sends no body with GET", () =>
+    Effect.gen(function* () {
+      seen = [];
+
+      const sent = yield* HttpSender.send(job("/hook", { method: "GET" }));
+
+      expect(sent.outcome).toMatchObject({ _tag: "Responded", status: 200 });
+      expect(seen[0]?.method).toBe("GET");
+      expect(seen[0]?.body.byteLength).toBe(0);
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.live("reports a destination that does not answer in time", () =>
+    Effect.gen(function* () {
+      const sent = yield* HttpSender.send(job("/slow"), {
+        timeout: Duration.millis(200),
+      });
+
+      expect(sent.outcome).toMatchObject({
+        _tag: "TimedOut",
+        afterMillis: 200,
+      });
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.live("reports a destination that cannot be reached", () =>
+    Effect.gen(function* () {
+      // Port 1 is reserved and nothing listens on it.
+      const sent = yield* HttpSender.send(
+        job("/hook", { url: "http://localhost:1/hook" }),
+      );
+
+      expect(sent.outcome._tag).toBe("Unreachable");
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+});

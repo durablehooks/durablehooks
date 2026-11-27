@@ -1,0 +1,1275 @@
+#!/usr/bin/env bun
+/**
+ * `dh`, the Durablehooks command line.
+ *
+ * It is a client of the management API and nothing more: every command calls
+ * the same contract the API Worker serves, through a client derived from it.
+ * `--json` prints a command's result exactly as the API encodes it, for
+ * scripts and agents.
+ *
+ * Before `dh login` it talks to the local stack, which runs with sign-in off.
+ * `dh login` signs in to a hosted API through the browser and makes it
+ * current: plain commands then act on the environment login selected, until
+ * `dh use local` or `dh logout`. `--local` goes to the local stack for one
+ * command. `Target.ts` has the whole order in which flags, environment
+ * variables and what is remembered decide.
+ *
+ * A command that changes something says, on stderr, which environment and
+ * API it acted on, so stdout stays exactly the result.
+ */
+import { Api, defaultPageSize } from "@durablehooks/api/Api";
+import {
+  DeliveryDetail,
+  DeliveryPage,
+} from "@durablehooks/delivery/application/Deliveries";
+import {
+  maxPageSize,
+  RequestPage,
+} from "@durablehooks/delivery/application/Requests";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import {
+  EnvironmentId,
+  local as localEnvironment,
+} from "@durablehooks/kernel/EnvironmentId";
+import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { IssuedApiKey } from "@durablehooks/tenancy/application/ApiKeys";
+import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
+import { Environment } from "@durablehooks/tenancy/domain/Environment";
+import { Principal } from "@durablehooks/tenancy/domain/Principal";
+import {
+  DisplayName,
+  Workspace,
+  WorkspaceId,
+} from "@durablehooks/tenancy/domain/Workspace";
+import { BunRuntime, BunServices } from "@effect/platform-bun";
+import {
+  Config,
+  Console,
+  Effect,
+  flow,
+  Option,
+  Predicate,
+  Redacted,
+  Schema,
+} from "effect";
+import { Argument, Command, Flag, Prompt } from "effect/cli";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { HttpApiClient } from "effect/http-api";
+import * as Browser from "./Browser.ts";
+import * as ConfigFile from "./ConfigFile.ts";
+import * as Credentials from "./Credentials.ts";
+import * as DeliveryFormat from "./DeliveryFormat.ts";
+import * as DeviceSignIn from "./DeviceSignIn.ts";
+import * as RequestFormat from "./RequestFormat.ts";
+import * as Target from "./Target.ts";
+import * as TenancyFormat from "./TenancyFormat.ts";
+
+/**
+ * Where `alchemy dev` serves the API and ingest Workers. The CLI reads the
+ * same variables the stack does, so a stack moved to other ports is still
+ * the local one.
+ */
+const localStack = Effect.gen(function* () {
+  const api = yield* Config.Number("DURABLEHOOKS_DEV_API_PORT").pipe(
+    Config.withDefault(4401),
+  );
+  const ingest = yield* Config.Number("DURABLEHOOKS_DEV_INGEST_PORT").pipe(
+    Config.withDefault(4400),
+  );
+  return {
+    apiUrl: `http://localhost:${api}`,
+    ingestUrl: `http://localhost:${ingest}`,
+  };
+}).pipe(Effect.orDie);
+
+const dh = Command.make("dh").pipe(
+  Command.withSharedFlags({
+    apiUrl: Flag.String("api-url").pipe(
+      Flag.withDescription(
+        "Base URL of the Durablehooks API (or DURABLEHOOKS_API_URL). Defaults to the one `dh login` signed in to, else the local stack",
+      ),
+      Flag.withFallbackConfig(Config.String("DURABLEHOOKS_API_URL")),
+      Flag.optional,
+    ),
+    local: Flag.Boolean("local").pipe(
+      Flag.withDescription(
+        "Talk to the local stack for this command, whatever `dh login` selected",
+      ),
+      Flag.withDefault(false),
+    ),
+    environment: Flag.String("environment").pipe(
+      Flag.withAlias("e"),
+      Flag.withDescription(
+        "The environment to act on (or DURABLEHOOKS_ENVIRONMENT). Defaults to an API key's own, else the one `dh use` selected, else the local one",
+      ),
+      Flag.withFallbackConfig(Config.String("DURABLEHOOKS_ENVIRONMENT")),
+      Flag.withSchema(EnvironmentId),
+      Flag.optional,
+    ),
+    apiKey: Flag.Redacted("api-key").pipe(
+      Flag.withDescription(
+        "An API key to send (or DURABLEHOOKS_API_KEY). Without one, the session from `dh login` is used",
+      ),
+      Flag.withFallbackConfig(Config.Redacted("DURABLEHOOKS_API_KEY")),
+      Flag.optional,
+    ),
+    json: Flag.Boolean("json").pipe(
+      Flag.withDescription("Print the result as JSON"),
+      Flag.withDefault(false),
+    ),
+  }),
+  Command.withDescription("Durablehooks: webhooks on Durable Objects"),
+);
+
+/** The API, credential and environment this command goes to. */
+const target = Effect.gen(function* () {
+  const root = yield* dh;
+  const local = yield* localStack;
+  return yield* Effect.fromResult(
+    Target.resolve(root, yield* Credentials.load, local.apiUrl),
+  );
+});
+
+/**
+ * The API that `dh login`, `dh logout` and `dh use` mean, which may be
+ * remembered rather than current: see `Target.remembered`.
+ */
+const rememberedApi = Effect.gen(function* () {
+  const root = yield* dh;
+  const local = yield* localStack;
+  return yield* Effect.fromResult(
+    Target.remembered(root, yield* Credentials.load, local.apiUrl),
+  );
+});
+
+const clientFor = (apiUrl: string, token: Option.Option<Redacted.Redacted>) =>
+  HttpApiClient.make(Api, {
+    baseUrl: apiUrl,
+    ...(Option.isSome(token)
+      ? {
+          transformClient: HttpClient.mapRequest(
+            HttpClientRequest.bearerToken(Redacted.value(token.value)),
+          ),
+        }
+      : {}),
+  });
+type ApiClient = Effect.Success<ReturnType<typeof clientFor>>;
+
+const tokenOf = (
+  credential: Target.Credential,
+): Option.Option<Redacted.Redacted> => {
+  switch (credential._tag) {
+    case "None":
+      return Option.none();
+    case "ApiKey":
+      return Option.some(credential.key);
+    case "Session":
+      return Option.some(Redacted.make(credential.token));
+  }
+};
+
+const client = Effect.gen(function* () {
+  const { api, credential } = yield* target;
+  return yield* clientFor(api.url, tokenOf(credential));
+});
+
+/** No environment was named, and none is selected for a hosted API. */
+class EnvironmentUnselected extends Schema.TaggedError<EnvironmentUnselected>()(
+  "EnvironmentUnselected",
+  { message: Schema.String },
+) {}
+
+const unselected = (where: Target.Target) =>
+  new EnvironmentUnselected({
+    message:
+      where.credential._tag === "Session"
+        ? `No environment is selected for ${where.api.url}.\nChoose one with \`dh use\`, or name one with -e.`
+        : `You are not signed in to ${where.api.url}.\nSign in with \`dh login\`, or give a key with --api-key.`,
+  });
+
+/** The environment a target's choice comes to. */
+const environmentOf = Effect.fnUntraced(function* (where: Target.Target) {
+  const choice = where.environment;
+  switch (choice._tag) {
+    case "Named":
+    case "Selected":
+      return choice.id;
+    case "Local":
+      return localEnvironment;
+    case "OfKey": {
+      const api = yield* clientFor(where.api.url, tokenOf(where.credential));
+      const who = yield* api.session.whoami();
+      if (who._tag === "KeyHolder") {
+        return who.environmentId;
+      }
+      // A key on a stack with sign-in off stands for nobody in particular.
+      if (where.api.local) {
+        return localEnvironment;
+      }
+      return yield* unselected(where);
+    }
+    case "Unselected":
+      return yield* unselected(where);
+  }
+});
+
+/** The environment this command acts on. */
+const environment = Effect.flatMap(target, environmentOf);
+
+/** An environment by name if the API will say it, else by identifier. */
+const describe = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
+  const api = yield* client;
+  const found = yield* api.environments
+    .get({ params: { environmentId } })
+    .pipe(Effect.option);
+  return Option.match(found, {
+    onSome: TenancyFormat.environmentLabel,
+    onNone: () =>
+      environmentId === localEnvironment ? "local" : String(environmentId),
+  });
+});
+
+/**
+ * Says, on stderr, where a change was made. Stdout keeps only the result,
+ * so `--json` output is unchanged.
+ */
+const actedOn = Effect.fnUntraced(function* (place: string) {
+  const { api } = yield* target;
+  yield* Console.error(`${place}, at ${api.url}.`);
+});
+
+const actedOnEnvironment = Effect.fnUntraced(function* (
+  environmentId: EnvironmentId,
+) {
+  yield* actedOn(`In ${yield* describe(environmentId)}`);
+});
+
+/** A stored session the API no longer accepts. */
+class SessionEnded extends Schema.TaggedError<SessionEnded>()("SessionEnded", {
+  message: Schema.String,
+}) {}
+
+/**
+ * Turns the API's 401 into "your session has ended" when the credential
+ * sent was a session `dh login` stored: it expired, or was ended elsewhere.
+ */
+const sessionEnded = <A, E, R>(self: Effect.Effect<A, E, R>) =>
+  self.pipe(
+    Effect.catchIf(
+      (error) => Predicate.isTagged(error, "Unauthorized"),
+      (error) =>
+        Effect.flatMap(
+          target,
+          (where): Effect.Effect<never, SessionEnded | typeof error> =>
+            where.credential._tag === "Session"
+              ? Effect.fail(
+                  new SessionEnded({
+                    message: `Your session for ${where.api.url} has ended. Run \`dh login\` to sign in again.`,
+                  }),
+                )
+              : Effect.fail(error),
+        ),
+    ),
+  );
+
+const printJson = <S extends Schema.Top>(schema: S, value: S["Type"]) =>
+  Schema.encodeEffect(Schema.toCodecJson(schema))(value).pipe(
+    Effect.flatMap((json) => Console.log(JSON.stringify(json, null, 2))),
+  );
+
+const list = Command.make(
+  "list",
+  {
+    limit: Flag.Int("limit").pipe(
+      Flag.withDescription(`How many to show, up to ${maxPageSize}`),
+      Flag.withDefault(defaultPageSize),
+    ),
+    before: Flag.String("before").pipe(
+      Flag.withDescription("Show only requests older than this one"),
+      Flag.withSchema(RequestId),
+      Flag.optional,
+    ),
+  },
+  Effect.fn(function* ({ limit, before }) {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const page = yield* api.requests.list({
+      params: { environmentId: environmentId },
+      query: { limit, before: Option.getOrUndefined(before) },
+    });
+
+    if (root.json) {
+      return yield* printJson(RequestPage, page);
+    }
+    if (page.items.length === 0) {
+      return yield* Console.log("No requests yet.");
+    }
+    for (const summary of page.items) {
+      yield* Console.log(RequestFormat.summaryLine(summary));
+    }
+    if (page.next !== null) {
+      yield* Console.log(`\nMore: --before ${page.next}`);
+    }
+  }, sessionEnded),
+).pipe(
+  Command.withDescription("List received requests, newest first"),
+  Command.withAlias("ls"),
+);
+
+const get = Command.make(
+  "get",
+  {
+    id: Argument.String("request-id").pipe(
+      Argument.withDescription("The request to show, such as req_01..."),
+      Argument.withSchema(RequestId),
+    ),
+  },
+  Effect.fn(function* ({ id }) {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const request = yield* api.requests.get({
+      params: { environmentId: environmentId, requestId: id },
+    });
+
+    if (root.json) {
+      return yield* printJson(ReceivedRequest, request);
+    }
+    yield* Console.log(RequestFormat.detail(request));
+  }, sessionEnded),
+).pipe(Command.withDescription("Show one request with its headers and body"));
+
+const requests = Command.make("requests").pipe(
+  Command.withDescription("Webhooks as they were received"),
+  Command.withSubcommands([list, get]),
+);
+
+const listDeliveries = Command.make(
+  "list",
+  {
+    limit: Flag.Int("limit").pipe(
+      Flag.withDescription(`How many to show, up to ${maxPageSize}`),
+      Flag.withDefault(defaultPageSize),
+    ),
+    before: Flag.String("before").pipe(
+      Flag.withDescription("Show only deliveries older than this one"),
+      Flag.withSchema(DeliveryId),
+      Flag.optional,
+    ),
+  },
+  Effect.fn(function* ({ limit, before }) {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const page = yield* api.deliveries.list({
+      params: { environmentId: environmentId },
+      query: { limit, before: Option.getOrUndefined(before) },
+    });
+
+    if (root.json) {
+      return yield* printJson(DeliveryPage, page);
+    }
+    if (page.items.length === 0) {
+      return yield* Console.log("No deliveries yet.");
+    }
+    for (const delivery of page.items) {
+      yield* Console.log(DeliveryFormat.summaryLine(delivery));
+    }
+    if (page.next !== null) {
+      yield* Console.log(`\nMore: --before ${page.next}`);
+    }
+  }, sessionEnded),
+).pipe(
+  Command.withDescription("List deliveries, newest first"),
+  Command.withAlias("ls"),
+);
+
+const getDelivery = Command.make(
+  "get",
+  {
+    id: Argument.String("delivery-id").pipe(
+      Argument.withDescription("The delivery to show, such as dlv_01..."),
+      Argument.withSchema(DeliveryId),
+    ),
+  },
+  Effect.fn(function* ({ id }) {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const detail = yield* api.deliveries.get({
+      params: { environmentId: environmentId, deliveryId: id },
+    });
+
+    if (root.json) {
+      return yield* printJson(DeliveryDetail, detail);
+    }
+    yield* Console.log(DeliveryFormat.detail(detail));
+  }, sessionEnded),
+).pipe(Command.withDescription("Show one delivery with its attempts"));
+
+const deliveries = Command.make("deliveries").pipe(
+  Command.withDescription(
+    "Requests on their way to a destination, and what came of each attempt",
+  ),
+  Command.withSubcommands([listDeliveries, getDelivery]),
+);
+
+/**
+ * Where a sender posts to for an environment, before the source name.
+ *
+ * The address is the environment's slug where there is a directory to read
+ * it from. On a stack with sign-in off there is none, and the address is
+ * `local` or the identifier itself. The API does not say where ingest is
+ * served, so the host is only known for the local stack.
+ */
+const ingestBaseOn = Effect.fnUntraced(function* (
+  api: ApiClient,
+  where: Target.Api,
+  environmentId: EnvironmentId,
+) {
+  const local = yield* localStack;
+  const address = yield* api.environments
+    .get({ params: { environmentId } })
+    .pipe(
+      Effect.map((environment): string => environment.slug),
+      Effect.catch(() =>
+        Effect.succeed(
+          environmentId === localEnvironment ? "local" : environmentId,
+        ),
+      ),
+    );
+  return `${where.local ? local.ingestUrl : ""}/in/${address}`;
+});
+
+const ingestBase = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
+  const { api } = yield* target;
+  return yield* ingestBaseOn(yield* client, api, environmentId);
+});
+
+const apply = Command.make(
+  "apply",
+  {
+    config: Flag.String("config").pipe(
+      Flag.withAlias("c"),
+      Flag.withDescription("The config file to apply"),
+      Flag.withDefault(ConfigFile.defaultPath),
+    ),
+  },
+  Effect.fn(function* ({ config }) {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const definition = yield* ConfigFile.load(config);
+    const api = yield* client;
+    const applied = yield* api.routing.apply({
+      params: { environmentId: environmentId },
+      payload: definition,
+    });
+    yield* actedOnEnvironment(environmentId);
+
+    if (root.json) {
+      return yield* printJson(AppliedRouting, applied);
+    }
+    yield* Console.log(
+      DeliveryFormat.routing(applied, yield* ingestBase(environmentId)),
+    );
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Make a config file the environment's routing, replacing what was there",
+  ),
+);
+
+const routing = Command.make(
+  "routing",
+  {},
+  Effect.fn(function* () {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const applied = yield* api.routing.get({
+      params: { environmentId: environmentId },
+    });
+
+    if (root.json) {
+      return yield* printJson(AppliedRouting, applied);
+    }
+    yield* Console.log(
+      DeliveryFormat.routing(applied, yield* ingestBase(environmentId)),
+    );
+  }, sessionEnded),
+).pipe(Command.withDescription("Show the environment's routing"));
+
+/** An environment with the workspace it belongs to. */
+interface Placed {
+  readonly workspace: Workspace;
+  readonly environment: Environment;
+}
+
+/** Every environment the caller can see, across their workspaces. */
+const everyEnvironment = Effect.fnUntraced(function* (
+  api: ApiClient,
+  workspaces: ReadonlyArray<Workspace>,
+) {
+  const lists = yield* Effect.forEach(workspaces, (workspace) =>
+    api.environments
+      .list({ params: { workspaceId: workspace.id } })
+      .pipe(
+        Effect.map((all) =>
+          all.map((environment): Placed => ({ workspace, environment })),
+        ),
+      ),
+  );
+  return lists.flat();
+});
+
+const placedLine = ({ workspace, environment }: Placed): string =>
+  `${workspace.name} / ${TenancyFormat.environmentLine(environment)}`;
+
+/** Whether a person is at the keyboard to choose from a list. */
+const interactive = Effect.sync(
+  () => process.stdin.isTTY === true && process.stdout.isTTY === true,
+);
+
+/** Asks which environment, when someone is there to answer. */
+const ask = Effect.fnUntraced(function* (all: ReadonlyArray<Placed>) {
+  if (!(yield* interactive)) {
+    return Option.none<Placed>();
+  }
+  return yield* Prompt.Select({
+    message: "Which environment should commands act on?",
+    choices: all.map((placed) => ({
+      title: `${placed.workspace.name} / ${placed.environment.name}`,
+      description: `/in/${placed.environment.slug}`,
+      value: placed,
+    })),
+  }).pipe(
+    Effect.map(Option.some),
+    Effect.catch(() => Effect.succeed(Option.none<Placed>())),
+  );
+});
+
+const personal = DisplayName.make("Personal");
+const production = DisplayName.make("production");
+
+/**
+ * The environment plain commands should act on after signing in, creating
+ * the defaults when the account has nowhere to work yet. `note` says what
+ * was done, or why nothing was selected.
+ */
+const chooseAfterLogin = Effect.fnUntraced(function* (
+  api: ApiClient,
+  previous: EnvironmentId | undefined,
+) {
+  const workspaces = yield* api.workspaces.list();
+  const [only, ...others] = workspaces;
+  if (only === undefined) {
+    const workspace = yield* api.workspaces.create({
+      payload: { name: personal },
+    });
+    const created = yield* api.environments.create({
+      params: { workspaceId: workspace.id },
+      payload: { name: production },
+    });
+    return {
+      picked: Option.some<Placed>({ workspace, environment: created }),
+      note: `Created the workspace ${workspace.name} and its environment ${created.name}.`,
+    };
+  }
+
+  const all = yield* everyEnvironment(api, workspaces);
+  if (all.length === 0 && others.length === 0) {
+    const created = yield* api.environments.create({
+      params: { workspaceId: only.id },
+      payload: { name: production },
+    });
+    return {
+      picked: Option.some<Placed>({ workspace: only, environment: created }),
+      note: `Created the environment ${created.name} in ${only.name}.`,
+    };
+  }
+  if (all.length === 0) {
+    return {
+      picked: Option.none<Placed>(),
+      note: "None of your workspaces has an environment. Create one with `dh environments create <name> -w <workspace>`.",
+    };
+  }
+
+  const kept = all.find((placed) => placed.environment.id === previous);
+  if (kept !== undefined) {
+    return { picked: Option.some(kept), note: "" };
+  }
+  const [single, ...more] = all;
+  if (single !== undefined && more.length === 0) {
+    return { picked: Option.some(single), note: "" };
+  }
+  const chosen = yield* ask(all);
+  return {
+    picked: chosen,
+    note: Option.isSome(chosen)
+      ? ""
+      : "You have several environments, and none is selected. Choose one with `dh use`.",
+  };
+});
+
+const LoginResult = Schema.Struct({
+  apiUrl: Schema.String,
+  email: Schema.String,
+  environment: Schema.NullOr(Environment),
+});
+
+const SelectResult = Schema.Struct({
+  apiUrl: Schema.String,
+  environmentId: Schema.NullOr(EnvironmentId),
+  environment: Schema.NullOr(Environment),
+});
+
+/** `dh login` and `dh use` were not told which API, and nothing says. */
+const noApi = new Target.TargetUnclear({
+  message:
+    "Which API? Give its address once, as --api-url https://..., and it is remembered after that.",
+});
+
+const login = Command.make(
+  "login",
+  {
+    noBrowser: Flag.Boolean("no-browser").pipe(
+      Flag.withDescription(
+        "Only print the address to approve the sign-in at; do not open a browser",
+      ),
+      Flag.withDefault(false),
+    ),
+  },
+  Effect.fn(function* ({ noBrowser }) {
+    const root = yield* dh;
+    const known = yield* rememberedApi;
+    if (Option.isNone(known)) {
+      return yield* noApi;
+    }
+    const where = known.value;
+
+    const anonymous = yield* clientFor(where.url, Option.none());
+    const who = yield* anonymous.session.whoami().pipe(
+      Effect.map(Option.some),
+      Effect.catchTag("Unauthorized", () => Effect.succeed(Option.none())),
+    );
+    if (Option.isSome(who) && who.value._tag === "Anyone") {
+      return yield* Console.log(
+        `Sign-in is off on ${where.url}: there is nothing to sign in to. Commands work without it.`,
+      );
+    }
+
+    const code = yield* DeviceSignIn.requestCode(where.url);
+    yield* Console.error(
+      [
+        "To sign in, open this address and approve the code:",
+        "",
+        `  ${code.verification_uri_complete}`,
+        "",
+        `  Code: ${DeviceSignIn.formatCode(code.user_code)}`,
+        "",
+      ].join("\n"),
+    );
+    if (!noBrowser && !(yield* Browser.open(code.verification_uri_complete))) {
+      yield* Console.error(
+        "The browser could not be opened. Open the address yourself.",
+      );
+    }
+    yield* Console.error("Waiting for approval. Press Ctrl-C to stop.");
+
+    const token = yield* DeviceSignIn.awaitApproval(where.url, code);
+    const email = yield* DeviceSignIn.accountOf(where.url, token);
+    const previous = (yield* Credentials.load).sessions[where.url]?.environment;
+    const signedIn = yield* clientFor(where.url, Option.some(token));
+    const { picked, note } = yield* chooseAfterLogin(signedIn, previous);
+
+    yield* Credentials.modify(
+      flow(
+        Credentials.withSession(where.url, {
+          token: Redacted.value(token),
+          email,
+          ...Option.match(picked, {
+            onNone: () => ({}),
+            onSome: (placed) => ({ environment: placed.environment.id }),
+          }),
+        }),
+        Credentials.withCurrent(where.url),
+      ),
+    );
+
+    if (root.json) {
+      return yield* printJson(LoginResult, {
+        apiUrl: where.url,
+        email,
+        environment: Option.match(picked, {
+          onNone: () => null,
+          onSome: (placed) => placed.environment,
+        }),
+      });
+    }
+    const lines = [`Signed in to ${where.url} as ${email}.`];
+    if (note !== "") {
+      lines.push(note);
+    }
+    if (Option.isSome(picked)) {
+      lines.push(
+        "",
+        TenancyFormat.inUse({
+          ...picked.value,
+          ingest: yield* ingestBaseOn(
+            signedIn,
+            where,
+            picked.value.environment.id,
+          ),
+        }),
+        "",
+        `Commands now act on ${picked.value.environment.name}. \`dh use\` changes that; --local or \`dh use local\` goes to the local stack.`,
+      );
+    }
+    yield* Console.log(lines.join("\n"));
+  }),
+).pipe(
+  Command.withDescription(
+    "Sign in through the browser, and make this API the one commands go to",
+  ),
+);
+
+/** Finds the environments a word names: an identifier, a slug, or a name. */
+const named = (all: ReadonlyArray<Placed>, word: string) => {
+  const byId = all.filter((placed) => placed.environment.id === word);
+  if (byId.length > 0) {
+    return byId;
+  }
+  const bySlug = all.filter((placed) => placed.environment.slug === word);
+  if (bySlug.length > 0) {
+    return bySlug;
+  }
+  return all.filter(
+    (placed) => placed.environment.name.toLowerCase() === word.toLowerCase(),
+  );
+};
+
+/** What `dh use` was asked for cannot be selected. */
+class SelectionUnclear extends Schema.TaggedError<SelectionUnclear>()(
+  "SelectionUnclear",
+  { message: Schema.String },
+) {}
+
+const use = Command.make(
+  "use",
+  {
+    choice: Argument.String("environment").pipe(
+      Argument.withDescription(
+        "An environment's identifier, slug or name, or `local` for the local stack. Asked for when absent",
+      ),
+      Argument.optional,
+    ),
+  },
+  Effect.fn(function* ({ choice }) {
+    const root = yield* dh;
+    const local = yield* localStack;
+
+    if (Option.isSome(choice) && choice.value === "local") {
+      const stored = yield* Credentials.modify(
+        Credentials.withCurrent(undefined),
+      );
+      if (root.json) {
+        return yield* printJson(SelectResult, {
+          apiUrl: local.apiUrl,
+          environmentId: localEnvironment,
+          environment: null,
+        });
+      }
+      const kept = Object.keys(stored.sessions).filter(
+        (url) => url !== local.apiUrl,
+      );
+      return yield* Console.log(
+        [
+          `Commands now go to the local stack, at ${local.apiUrl}.`,
+          ...(kept.length > 0
+            ? [
+                `Your session for ${kept.join(", ")} is kept: \`dh use <environment>\` goes back to it.`,
+              ]
+            : []),
+        ].join("\n"),
+      );
+    }
+
+    const known = yield* rememberedApi;
+    if (Option.isNone(known)) {
+      return yield* noApi;
+    }
+    const where = known.value;
+    const session = (yield* Credentials.load).sessions[where.url];
+    if (session === undefined) {
+      return yield* new SelectionUnclear({
+        message: where.local
+          ? `There is no session for ${where.url}. The local stack acts on its local environment without one.`
+          : `There is no session for ${where.url}. Sign in with \`dh login\` first.`,
+      });
+    }
+
+    const api = yield* clientFor(
+      where.url,
+      Option.some(Redacted.make(session.token)),
+    );
+    const all = yield* everyEnvironment(api, yield* api.workspaces.list());
+    if (all.length === 0) {
+      return yield* new SelectionUnclear({
+        message:
+          "You have no environments yet. Create one with `dh environments create <name>`.",
+      });
+    }
+
+    let picked: Placed;
+    if (Option.isSome(choice)) {
+      const matches = named(all, choice.value);
+      const [found, ...others] = matches;
+      if (found === undefined) {
+        return yield* new SelectionUnclear({
+          message: [
+            `No environment is called ${choice.value}. You have:`,
+            ...all.map(placedLine),
+          ].join("\n"),
+        });
+      }
+      if (others.length > 0) {
+        return yield* new SelectionUnclear({
+          message: [
+            `Several environments are called ${choice.value}. Name one by its identifier:`,
+            ...matches.map(placedLine),
+          ].join("\n"),
+        });
+      }
+      picked = found;
+    } else {
+      const [single, ...more] = all;
+      const asked =
+        single !== undefined && more.length === 0
+          ? Option.some(single)
+          : yield* ask(all);
+      if (Option.isNone(asked)) {
+        return yield* new SelectionUnclear({
+          message: [
+            "Name the environment: dh use <environment>. You have:",
+            ...all.map(placedLine),
+          ].join("\n"),
+        });
+      }
+      picked = asked.value;
+    }
+
+    yield* Credentials.modify(
+      flow(
+        Credentials.withEnvironment(where.url, picked.environment.id),
+        Credentials.withCurrent(where.url),
+      ),
+    );
+    if (root.json) {
+      return yield* printJson(SelectResult, {
+        apiUrl: where.url,
+        environmentId: picked.environment.id,
+        environment: picked.environment,
+      });
+    }
+    yield* Console.log(
+      [
+        `Commands now act on ${picked.environment.name}, at ${where.url}.`,
+        "",
+        TenancyFormat.inUse({
+          ...picked,
+          ingest: yield* ingestBaseOn(api, where, picked.environment.id),
+        }),
+      ].join("\n"),
+    );
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Choose the environment plain commands act on, or `local` for the local stack",
+  ),
+);
+
+const logout = Command.make(
+  "logout",
+  {},
+  Effect.fn(function* () {
+    const local = yield* localStack;
+    const known = yield* rememberedApi;
+    if (Option.isNone(known)) {
+      return yield* Console.log("There is no session to sign out of.");
+    }
+    const where = known.value;
+    const before = yield* Credentials.load;
+    const session = before.sessions[where.url];
+    if (session === undefined) {
+      return yield* Console.log(`There was no session for ${where.url}.`);
+    }
+
+    const ended = yield* DeviceSignIn.signOut(
+      where.url,
+      Redacted.make(session.token),
+    );
+    yield* Credentials.modify(Credentials.withoutSession(where.url));
+
+    const lines = [`Signed out of ${where.url}.`];
+    if (!ended) {
+      lines.push(
+        "The API could not be told, so the session stays valid there until it expires. It is forgotten here.",
+      );
+    }
+    if (before.current === where.url && !where.local) {
+      lines.push(`Commands now go to the local stack, at ${local.apiUrl}.`);
+    }
+    yield* Console.log(lines.join("\n"));
+  }),
+).pipe(
+  Command.withDescription(
+    "End the session on the API and forget it here; commands go back to the local stack",
+  ),
+);
+
+const whoami = Command.make(
+  "whoami",
+  {},
+  Effect.fn(function* () {
+    const root = yield* dh;
+    const where = yield* target;
+    const api = yield* client;
+    const who = yield* api.session.whoami();
+    const environmentId = yield* environmentOf(where).pipe(
+      Effect.map(Option.some),
+      Effect.catchTag("EnvironmentUnselected", () =>
+        Effect.succeed(Option.none()),
+      ),
+    );
+
+    if (root.json) {
+      // The principal as before, with where it was asked beside it.
+      const principal = yield* Schema.encodeEffect(
+        Schema.toCodecJson(Principal),
+      )(who);
+      return yield* Console.log(
+        JSON.stringify(
+          {
+            ...(principal as object),
+            apiUrl: where.api.url,
+            environmentId: Option.getOrNull(environmentId),
+          },
+          null,
+          2,
+        ),
+      );
+    }
+    yield* Console.log(
+      [
+        who._tag === "SignedInUser" && where.credential._tag === "Session"
+          ? `Signed in as ${where.credential.email} (user ${who.userId}).`
+          : TenancyFormat.principal(who),
+        "",
+        `  API          ${where.api.url}${where.api.local ? " (the local stack)" : ""}`,
+        `  environment  ${
+          Option.isSome(environmentId)
+            ? yield* describe(environmentId.value)
+            : "none selected: choose one with `dh use`"
+        }`,
+      ].join("\n"),
+    );
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Say who the API takes you for, and which API and environment commands go to",
+  ),
+);
+
+const name = Argument.String("name").pipe(
+  Argument.withDescription("A name for people to read"),
+  Argument.withSchema(DisplayName),
+);
+
+const listWorkspaces = Command.make(
+  "list",
+  {},
+  Effect.fn(function* () {
+    const root = yield* dh;
+    const api = yield* client;
+    const all = yield* api.workspaces.list();
+
+    if (root.json) {
+      return yield* printJson(Schema.Array(Workspace), all);
+    }
+    if (all.length === 0) {
+      return yield* Console.log(
+        "You are in no workspace. Create one with `dh workspaces create <name>`.",
+      );
+    }
+    for (const workspace of all) {
+      yield* Console.log(TenancyFormat.workspaceLine(workspace));
+    }
+  }, sessionEnded),
+).pipe(
+  Command.withDescription("List the workspaces you belong to"),
+  Command.withAlias("ls"),
+);
+
+const createWorkspace = Command.make(
+  "create",
+  { name },
+  Effect.fn(function* (input) {
+    const root = yield* dh;
+    const api = yield* client;
+    const workspace = yield* api.workspaces.create({ payload: input });
+    yield* actedOn("Created");
+
+    if (root.json) {
+      return yield* printJson(Workspace, workspace);
+    }
+    yield* Console.log(`Created ${TenancyFormat.workspaceLine(workspace)}`);
+  }, sessionEnded),
+).pipe(Command.withDescription("Create a workspace, with you as its owner"));
+
+const workspaces = Command.make("workspaces").pipe(
+  Command.withDescription(
+    "The unit of membership. A workspace owns environments",
+  ),
+  Command.withSubcommands([listWorkspaces, createWorkspace]),
+);
+
+/** The workspace a command needs was not named and could not be guessed. */
+class WorkspaceUnclear extends Schema.TaggedError<WorkspaceUnclear>()(
+  "WorkspaceUnclear",
+  { message: Schema.String },
+) {}
+
+const workspace = Flag.String("workspace").pipe(
+  Flag.withAlias("w"),
+  Flag.withDescription(
+    "The workspace to act in (or DURABLEHOOKS_WORKSPACE). Not needed when you are in exactly one",
+  ),
+  Flag.withFallbackConfig(Config.String("DURABLEHOOKS_WORKSPACE")),
+  Flag.withSchema(WorkspaceId),
+  Flag.optional,
+);
+
+/** The workspace named, or the only one the caller is in. */
+const resolveWorkspace = Effect.fnUntraced(function* (
+  named: Option.Option<WorkspaceId>,
+) {
+  if (Option.isSome(named)) {
+    return named.value;
+  }
+  const api = yield* client;
+  const all = yield* api.workspaces.list();
+  const [only, ...others] = all;
+  if (only === undefined) {
+    return yield* new WorkspaceUnclear({
+      message:
+        "You are in no workspace. Create one with `dh workspaces create <name>`.",
+    });
+  }
+  if (others.length > 0) {
+    return yield* new WorkspaceUnclear({
+      message: [
+        "You are in several workspaces. Name one with --workspace:",
+        ...all.map(TenancyFormat.workspaceLine),
+      ].join("\n"),
+    });
+  }
+  return only.id;
+});
+
+const listEnvironments = Command.make(
+  "list",
+  { workspace },
+  Effect.fn(function* (input) {
+    const root = yield* dh;
+    const api = yield* client;
+    const all = yield* api.environments.list({
+      params: { workspaceId: yield* resolveWorkspace(input.workspace) },
+    });
+
+    if (root.json) {
+      return yield* printJson(Schema.Array(Environment), all);
+    }
+    if (all.length === 0) {
+      return yield* Console.log(
+        "No environments yet. Create one with `dh environments create <name>`.",
+      );
+    }
+    for (const environment of all) {
+      yield* Console.log(TenancyFormat.environmentLine(environment));
+    }
+  }, sessionEnded),
+).pipe(
+  Command.withDescription("List a workspace's environments"),
+  Command.withAlias("ls"),
+);
+
+const createEnvironment = Command.make(
+  "create",
+  { name, workspace },
+  Effect.fn(function* (input) {
+    const root = yield* dh;
+    const api = yield* client;
+    const workspaceId = yield* resolveWorkspace(input.workspace);
+    const environment = yield* api.environments.create({
+      params: { workspaceId },
+      payload: { name: input.name },
+    });
+    yield* actedOn(`In workspace ${workspaceId}`);
+
+    if (root.json) {
+      return yield* printJson(Environment, environment);
+    }
+    yield* Console.log(TenancyFormat.environmentCreated(environment));
+  }, sessionEnded),
+).pipe(Command.withDescription("Create an environment in a workspace"));
+
+const environments = Command.make("environments").pipe(
+  Command.withDescription(
+    "Each environment has its own webhook data and its own ingest address",
+  ),
+  Command.withAlias("envs"),
+  Command.withSubcommands([listEnvironments, createEnvironment]),
+);
+
+const listKeys = Command.make(
+  "list",
+  {},
+  Effect.fn(function* () {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const all = yield* api.keys.list({
+      params: { environmentId: environmentId },
+    });
+
+    if (root.json) {
+      return yield* printJson(Schema.Array(ApiKey), all);
+    }
+    if (all.length === 0) {
+      return yield* Console.log("This environment has no API keys.");
+    }
+    for (const key of all) {
+      yield* Console.log(TenancyFormat.keyLine(key));
+    }
+  }, sessionEnded),
+).pipe(
+  Command.withDescription("List the environment's API keys"),
+  Command.withAlias("ls"),
+);
+
+const createKey = Command.make(
+  "create",
+  { name },
+  Effect.fn(function* (input) {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const issued = yield* api.keys.issue({
+      params: { environmentId: environmentId },
+      payload: input,
+    });
+    yield* actedOnEnvironment(environmentId);
+
+    if (root.json) {
+      return yield* printJson(IssuedApiKey, issued);
+    }
+    yield* Console.log(TenancyFormat.keyIssued(issued));
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Create an API key for the environment. Its secret is shown once",
+  ),
+);
+
+const revokeKey = Command.make(
+  "revoke",
+  {
+    id: Argument.String("key-id").pipe(
+      Argument.withDescription("The key to revoke, such as key_01..."),
+      Argument.withSchema(ApiKeyId),
+    ),
+  },
+  Effect.fn(function* ({ id }) {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const key = yield* api.keys.revoke({
+      params: { environmentId: environmentId, keyId: id },
+    });
+    yield* actedOnEnvironment(environmentId);
+
+    if (root.json) {
+      return yield* printJson(ApiKey, key);
+    }
+    yield* Console.log(`Revoked ${key.name} (${key.id}).`);
+  }, sessionEnded),
+).pipe(Command.withDescription("Revoke an API key, at once and for good"));
+
+const keys = Command.make("keys").pipe(
+  Command.withDescription(
+    "Credentials for programs. A key works in one environment",
+  ),
+  Command.withSubcommands([listKeys, createKey, revokeKey]),
+);
+
+/** Prints a message for a failure the user can act on, and exits 1. */
+const exitWith = (message: string) =>
+  Console.error(message).pipe(
+    Effect.andThen(Effect.sync(() => void (process.exitCode = 1))),
+  );
+
+dh.pipe(
+  Command.withSubcommands([
+    requests,
+    deliveries,
+    apply,
+    routing,
+    login,
+    use,
+    logout,
+    whoami,
+    workspaces,
+    environments,
+    keys,
+  ]),
+  Command.run({ version: "0.0.0" }),
+  Effect.catchTags({
+    RequestNotFound: (error) =>
+      exitWith(`No request ${error.id} in this environment.`),
+    DeliveryNotFound: (error) =>
+      exitWith(`No delivery ${error.id} in this environment.`),
+    ConfigFileError: (error) => exitWith(`${error.path}\n${error.message}`),
+    ServiceUnavailable: (error) => exitWith(error.message),
+    Unauthorized: (error) =>
+      exitWith(
+        `${error.message}\nSign in with \`dh login\`, or give a key with --api-key or DURABLEHOOKS_API_KEY.`,
+      ),
+    SessionEnded: (error) => exitWith(error.message),
+    Forbidden: (error) => exitWith(error.message),
+    ApiKeyNotFound: (error) =>
+      exitWith(`No API key ${error.id} in this environment.`),
+    SignInError: (error) => exitWith(error.message),
+    TargetUnclear: (error) => exitWith(error.message),
+    EnvironmentUnselected: (error) => exitWith(error.message),
+    SelectionUnclear: (error) => exitWith(error.message),
+    WorkspaceUnclear: (error) => exitWith(error.message),
+    HttpClientError: (error) =>
+      Effect.flatMap(localStack, (local) => {
+        if (error.reason._tag !== "TransportError") {
+          return exitWith(error.message);
+        }
+        const origin = new URL(error.reason.request.url).origin;
+        return exitWith(
+          origin === local.apiUrl
+            ? `Nothing answered at ${origin}.\nStart the local stack with \`bun run dev\`, or name a running one with --api-url.`
+            : `Nothing answered at ${origin}.\nCheck the address, or add --local to use the local stack.`,
+        );
+      }),
+  }),
+  Effect.provide(FetchHttpClient.layer),
+  Effect.provide(BunServices.layer),
+  BunRuntime.runMain,
+);

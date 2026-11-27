@@ -1,0 +1,105 @@
+# Durablehooks
+
+Webhooks on Durable Objects.
+
+Durablehooks receives webhooks and stores them at the edge: each environment
+is one Cloudflare Durable Object with its own SQLite database, so a webhook
+is written and acknowledged where it arrives. It is written in
+[Effect](https://effect.website) and deployed with
+[Alchemy](https://alchemy.run).
+
+> **Status: early.** It receives webhooks, routes them, and delivers each
+> one once, on your machine. It does not retry or replay yet. Sign-in, API
+> keys and per-environment ingest addresses are built and tested locally,
+> but it has not been deployed. `bun run dev` runs with sign-in off, so do
+> not put that stack on the internet: its ingest and API endpoints are open
+> to anyone who can reach them.
+
+## What works today
+
+- An ingest endpoint that stores any webhook, with its exact bytes.
+- Routing from a small TypeScript config file: which source goes to which
+  destinations.
+- Delivery: each webhook is sent once to every connected destination, byte
+  for byte, and the attempt is recorded with its status, timing and the start
+  of the response.
+- An API for all of it, and `dh`, a command line client of that API.
+- The whole stack running on your machine with one command, no Cloudflare
+  account needed.
+
+## Try it
+
+You need the Bun build pinned in `package.json`: see
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+```bash
+bun install
+bun run dev                  # the stack: ingest on 4400, API on 4401
+bun scripts/receiver.ts      # in a second terminal: something to deliver to
+```
+
+In a third terminal, say where webhooks go, send one, and see what happened:
+
+```bash
+bun dh apply                 # reads durablehooks.config.ts, prints the URL to send to
+
+curl -X POST http://localhost:4400/in/local/stripe \
+  -H 'content-type: application/json' \
+  -d '{"type":"payment_intent.succeeded"}'
+
+bun dh deliveries list
+bun dh requests list
+```
+
+`dh` talks to the local stack and its local environment unless told
+otherwise. The local stack runs with sign-in off.
+
+### Against a deployed stack
+
+A deployed stack requires sign-in, and only addresses on its allowlist can
+create an account.
+
+```bash
+bun dh login --api-url https://<your API Worker>   # once: signs in in the browser
+bun dh apply                 # acts on the environment login selected
+bun dh keys create ci        # prints the key's secret, once
+bun dh --local requests list # the local stack, for one command
+bun dh use local             # the local stack until `bun dh use <environment>`
+```
+
+`dh login` opens a page where you sign in, or create your account the first
+time, and approve the code the terminal shows. Without a browser, open the
+address it prints anywhere. The first login creates a workspace, Personal,
+with an environment, production, and selects it; `dh use` chooses another.
+After that, commands need no flags, and each one that changes something
+says which environment it acted on. `dh logout` ends the session.
+
+A program needs only a key: with `DURABLEHOOKS_API_KEY` set, every command
+acts in that key's environment.
+
+The config file is the whole of an environment's routing:
+
+```ts
+import { defineConfig } from "durablehooks/config";
+
+export default defineConfig({
+  destinations: {
+    receiver: { url: "http://localhost:3000/webhooks" },
+  },
+  connections: [{ source: "stripe", destination: "receiver" }],
+});
+```
+
+A source is the first segment of the path a sender posts to, so nothing else
+needs declaring.
+
+## Where it is going
+
+Retries and replay, a hosted multi-tenant service with a dashboard, and a
+tunnel from hosted environments to your machine. The plan
+and the reasoning behind the architecture are in
+[docs/definition.md](docs/definition.md).
+
+## Licence
+
+[Apache-2.0](LICENSE)

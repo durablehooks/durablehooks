@@ -1,0 +1,29 @@
+{
+  "name": "@durablehooks/sqlite",
+  "version": "0.0.0",
+  "private": true,
+  "description": "SQLite persistence for the contexts, on Drizzle. The same code runs on Durable Object storage and on a local SQLite file.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@durablehooks/delivery": "workspace:*",
+    "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/routing": "workspace:*",
+    "@effect/sql-sqlite-bun": "catalog:",
+    "drizzle-orm": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:",
+    "drizzle-kit": "catalog:"
+  },
+  "scripts": {
+    "generate": "drizzle-kit generate"
+  }
+}

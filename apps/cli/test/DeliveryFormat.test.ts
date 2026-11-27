@@ -1,0 +1,122 @@
+import { describe, expect, test } from "bun:test";
+import { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
+import {
+  Attempt,
+  Responded,
+  Unreachable,
+} from "@durablehooks/delivery/domain/Attempt";
+import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
+import { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { DateTime, Schema } from "effect";
+import * as DeliveryFormat from "../src/DeliveryFormat.ts";
+
+const at = DateTime.makeUnsafe("2026-11-26T12:00:00Z");
+const deliveryId = DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
+
+const delivery = (overrides: Partial<Delivery> = {}) =>
+  new Delivery({
+    id: deliveryId,
+    environmentId: EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+    requestId: RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+    destination: "app",
+    url: "http://localhost:3000/hooks",
+    status: "pending",
+    createdAt: at,
+    completedAt: null,
+    responseStatus: null,
+    dueAt: null,
+    claimedUntil: null,
+    ...overrides,
+  });
+
+const attempt = (outcome: Attempt["outcome"]) =>
+  new Attempt({
+    id: AttemptId.make("att_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+    deliveryId,
+    number: 1,
+    startedAt: at,
+    durationMillis: 42,
+    outcome,
+  });
+
+describe("DeliveryFormat", () => {
+  test("a summary line has the identifier, time, status, response and destination", () => {
+    expect(
+      DeliveryFormat.summaryLine(
+        delivery({ status: "delivered", responseStatus: 200 }),
+      ),
+    ).toBe(
+      "dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC  2026-11-26T12:00:00.000Z  delivered  200  app (http://localhost:3000/hooks)",
+    );
+    expect(DeliveryFormat.summaryLine(delivery())).toContain("pending    -  ");
+  });
+
+  test("the detail shows each attempt and the start of the response", () => {
+    const text = DeliveryFormat.detail(
+      new DeliveryDetail({
+        delivery: delivery({ status: "failed", responseStatus: 500 }),
+        attempts: [
+          attempt(
+            new Responded({
+              status: 500,
+              contentType: "text/plain",
+              bodyExcerpt: new TextEncoder().encode("boom"),
+            }),
+          ),
+        ],
+      }),
+    );
+
+    expect(text.split("\n").slice(1)).toEqual([
+      "request  req_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+      "",
+      "attempt 1  2026-11-26T12:00:00.000Z  42ms  500  text/plain",
+      "boom",
+    ]);
+  });
+
+  test("an attempt that got no answer says why", () => {
+    const text = DeliveryFormat.detail(
+      new DeliveryDetail({
+        delivery: delivery({ status: "failed" }),
+        attempts: [attempt(new Unreachable({ reason: "connection refused" }))],
+      }),
+    );
+
+    expect(text).toContain("unreachable: connection refused");
+  });
+
+  test("a delivery with no attempt yet says so", () => {
+    expect(
+      DeliveryFormat.detail(
+        new DeliveryDetail({ delivery: delivery(), attempts: [] }),
+      ),
+    ).toContain("No attempt yet.");
+  });
+
+  test("routing shows the path a sender posts to for each connection", () => {
+    const applied = new AppliedRouting({
+      version: 3,
+      appliedAt: at,
+      definition: Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: { app: { url: "http://localhost:3000/hooks" } },
+        connections: [{ source: "stripe", destination: "app" }],
+      }),
+    });
+
+    expect(DeliveryFormat.routing(applied, "/in/env_X").split("\n")).toEqual([
+      "Routing version 3, applied 2026-11-26T12:00:00.000Z",
+      "",
+      "/in/env_X/stripe",
+      "  -> app (http://localhost:3000/hooks)",
+    ]);
+    expect(DeliveryFormat.routing(AppliedRouting.none, "/in/env_X")).toContain(
+      "No routing has been applied",
+    );
+  });
+});

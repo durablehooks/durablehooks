@@ -1,0 +1,50 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "packages/kernel"
+    },
+    {
+      "path": "packages/testing"
+    },
+    {
+      "path": "packages/api"
+    },
+    {
+      "path": "contexts/delivery"
+    },
+    {
+      "path": "contexts/routing"
+    },
+    {
+      "path": "contexts/tenancy"
+    },
+    {
+      "path": "adapters/sqlite"
+    },
+    {
+      "path": "adapters/d1"
+    },
+    {
+      "path": "adapters/http"
+    },
+    {
+      "path": "apps/environment"
+    },
+    {
+      "path": "apps/ingest"
+    },
+    {
+      "path": "apps/api"
+    },
+    {
+      "path": "apps/dispatcher"
+    },
+    {
+      "path": "apps/cli"
+    },
+    {
+      "path": "tsconfig.stack.json"
+    }
+  ]
+}

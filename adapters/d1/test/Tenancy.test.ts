@@ -1,0 +1,286 @@
+/**
+ * Workspaces, environments and API keys, run for real against SQLite in
+ * memory: who can create what, and who is refused.
+ */
+import { describe, expect } from "bun:test";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { it } from "@durablehooks/testing/it";
+import { Access, Forbidden } from "@durablehooks/tenancy/application/Access";
+import {
+  ApiKeyNotFound,
+  ApiKeys,
+} from "@durablehooks/tenancy/application/ApiKeys";
+import { Environments } from "@durablehooks/tenancy/application/Environments";
+import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
+import { useRecordedEvery } from "@durablehooks/tenancy/domain/ApiKey";
+import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
+import { Anyone, KeyHolder } from "@durablehooks/tenancy/domain/Principal";
+import { DateTime, Effect, Option, Redacted } from "effect";
+import { TestClock } from "effect/testing";
+import { ControlDatabase } from "../src/ControlDatabase.ts";
+import { apiKeys } from "../src/schema.ts";
+import { mara, TestLayer, tomas } from "./support.ts";
+
+const start = Date.UTC(2026, 10, 27, 12, 0, 0);
+
+/** Mara's workspace with one environment in it. */
+const maraEnvironment = Effect.gen(function* () {
+  const workspaces = yield* Workspaces;
+  const environments = yield* Environments;
+  const workspace = yield* workspaces.create(mara, { name: "Acme" });
+  const environment = yield* environments.create(mara, {
+    workspaceId: workspace.id,
+    name: "production",
+  });
+  return { workspace, environment };
+});
+
+/** A key issued by Mara for her environment, as a request would carry it. */
+const maraKey = Effect.gen(function* () {
+  const keys = yield* ApiKeys;
+  const { environment } = yield* maraEnvironment;
+  const issued = yield* keys.issue(mara, {
+    environmentId: environment.id,
+    name: "ci",
+  });
+  return { environment, issued, secret: Redacted.make(issued.secret) };
+});
+
+const unknownEnvironment = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
+
+describe("Workspaces and environments", () => {
+  it.effect("a person sees the workspaces they are in, and only those", () =>
+    Effect.gen(function* () {
+      const workspaces = yield* Workspaces;
+      const acme = yield* workspaces.create(mara, { name: "Acme" });
+      yield* workspaces.create(tomas, { name: "Globex" });
+
+      expect(yield* workspaces.list(mara)).toEqual([acme]);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "an environment gets an identifier and a slug, and is found by either",
+    () =>
+      Effect.gen(function* () {
+        const environments = yield* Environments;
+        yield* TestClock.setTime(start);
+        const { workspace, environment } = yield* maraEnvironment;
+
+        expect(environment.id).toMatch(/^env_/);
+        expect(environment.slug).toMatch(/^[0-9a-hjkmnp-tv-z]{12}$/);
+        expect(DateTime.toEpochMillis(environment.createdAt)).toBe(start);
+        expect(yield* environments.list(mara, workspace.id)).toEqual([
+          environment,
+        ]);
+        expect(yield* environments.get(mara, environment.id)).toEqual(
+          environment,
+        );
+        expect(yield* environments.bySlug(environment.slug)).toEqual(
+          Option.some(environment),
+        );
+        expect(
+          yield* environments.bySlug(EnvironmentSlug.make("aaaaaaaaaaaa")),
+        ).toEqual(Option.none());
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("someone outside a workspace can do nothing in it", () =>
+    Effect.gen(function* () {
+      const environments = yield* Environments;
+      const access = yield* Access;
+      const { workspace, environment } = yield* maraEnvironment;
+
+      const refusals = yield* Effect.all([
+        environments.list(tomas, workspace.id).pipe(Effect.flip),
+        environments
+          .create(tomas, { workspaceId: workspace.id, name: "mine" })
+          .pipe(Effect.flip),
+        access.toEnvironment(tomas, environment.id).pipe(Effect.flip),
+      ]);
+
+      for (const refusal of refusals) {
+        expect(refusal).toBeInstanceOf(Forbidden);
+      }
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "a refusal reads the same whether or not the environment exists",
+    () =>
+      Effect.gen(function* () {
+        const access = yield* Access;
+        const { environment } = yield* maraEnvironment;
+
+        const theirs = yield* access
+          .toEnvironment(tomas, environment.id)
+          .pipe(Effect.flip);
+        const nobodys = yield* access
+          .toEnvironment(tomas, unknownEnvironment)
+          .pipe(Effect.flip);
+
+        expect(theirs).toEqual(nobodys);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "with sign-in off anyone reaches any environment, and there are no workspaces",
+    () =>
+      Effect.gen(function* () {
+        const access = yield* Access;
+        const workspaces = yield* Workspaces;
+        const anyone = new Anyone();
+
+        yield* access.toEnvironment(anyone, unknownEnvironment);
+        const refusal = yield* workspaces.list(anyone).pipe(Effect.flip);
+
+        expect(refusal).toBeInstanceOf(Forbidden);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+describe("API keys", () => {
+  it.effect("a key stands for its environment, and no other", () =>
+    Effect.gen(function* () {
+      const keys = yield* ApiKeys;
+      const access = yield* Access;
+      const { environment, issued, secret } = yield* maraKey;
+
+      const holder = Option.getOrThrow(yield* keys.authenticate(secret));
+      yield* access.toEnvironment(holder, environment.id);
+      const elsewhere = yield* access
+        .toEnvironment(holder, unknownEnvironment)
+        .pipe(Effect.flip);
+
+      expect(holder).toEqual(
+        new KeyHolder({ keyId: issued.key.id, environmentId: environment.id }),
+      );
+      expect(elsewhere).toBeInstanceOf(Forbidden);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("only its hash is stored", () =>
+    Effect.gen(function* () {
+      const db = yield* ControlDatabase;
+      const { issued } = yield* maraKey;
+
+      const rows = yield* db.select().from(apiKeys);
+
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.secretHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(JSON.stringify(rows)).not.toContain(issued.secret);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("a secret nobody issued, or a session token, is no key", () =>
+    Effect.gen(function* () {
+      const keys = yield* ApiKeys;
+      yield* maraKey;
+
+      for (const token of ["dh_not-a-real-secret", "a-session-token", ""]) {
+        expect(
+          Option.isNone(yield* keys.authenticate(Redacted.make(token))),
+        ).toBe(true);
+      }
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("a revoked key stops working at once, and stays listed", () =>
+    Effect.gen(function* () {
+      const keys = yield* ApiKeys;
+      yield* TestClock.setTime(start);
+      const { environment, issued, secret } = yield* maraKey;
+
+      const revoked = yield* keys.revoke(mara, {
+        environmentId: environment.id,
+        keyId: issued.key.id,
+      });
+      const listed = yield* keys.list(mara, environment.id);
+
+      expect(Option.isNone(yield* keys.authenticate(secret))).toBe(true);
+      expect(
+        revoked.revokedAt && DateTime.toEpochMillis(revoked.revokedAt),
+      ).toBe(start);
+      expect(listed).toEqual([revoked]);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("a key cannot issue, list or revoke keys", () =>
+    Effect.gen(function* () {
+      const keys = yield* ApiKeys;
+      const { environment, issued, secret } = yield* maraKey;
+      const holder = Option.getOrThrow(yield* keys.authenticate(secret));
+
+      const refusals = yield* Effect.all([
+        keys
+          .issue(holder, { environmentId: environment.id, name: "more" })
+          .pipe(Effect.flip),
+        keys.list(holder, environment.id).pipe(Effect.flip),
+        keys
+          .revoke(holder, {
+            environmentId: environment.id,
+            keyId: issued.key.id,
+          })
+          .pipe(Effect.flip),
+      ]);
+
+      for (const refusal of refusals) {
+        expect(refusal).toBeInstanceOf(Forbidden);
+      }
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("a key is revoked through its own environment only", () =>
+    Effect.gen(function* () {
+      const keys = yield* ApiKeys;
+      const environments = yield* Environments;
+      const { environment, issued } = yield* maraKey;
+      const other = yield* environments.create(mara, {
+        workspaceId: environment.workspaceId,
+        name: "staging",
+      });
+
+      const refusal = yield* keys
+        .revoke(mara, { environmentId: other.id, keyId: issued.key.id })
+        .pipe(Effect.flip);
+
+      expect(refusal).toBeInstanceOf(ApiKeyNotFound);
+      expect((yield* keys.list(mara, environment.id))[0]?.revokedAt).toBeNull();
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("someone outside the workspace cannot touch its keys", () =>
+    Effect.gen(function* () {
+      const keys = yield* ApiKeys;
+      const { environment } = yield* maraKey;
+
+      const refusal = yield* keys
+        .issue(tomas, { environmentId: environment.id, name: "sneaky" })
+        .pipe(Effect.flip);
+
+      expect(refusal).toBeInstanceOf(Forbidden);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("a key's use is recorded, at most once a minute", () =>
+    Effect.gen(function* () {
+      const keys = yield* ApiKeys;
+      yield* TestClock.setTime(start);
+      const { environment, secret } = yield* maraKey;
+      const lastUsed = Effect.map(keys.list(mara, environment.id), (all) =>
+        all[0]?.lastUsedAt ? DateTime.toEpochMillis(all[0].lastUsedAt) : null,
+      );
+
+      expect(yield* lastUsed).toBeNull();
+      yield* keys.authenticate(secret);
+      yield* TestClock.adjust("30 seconds");
+      yield* keys.authenticate(secret);
+      const afterTwoUses = yield* lastUsed;
+      yield* TestClock.adjust(useRecordedEvery);
+      yield* keys.authenticate(secret);
+
+      expect(afterTwoUses).toBe(start);
+      expect(yield* lastUsed).toBe(start + 90_000);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+});

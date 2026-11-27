@@ -1,0 +1,106 @@
+/** `ApiKeyRepository` on the control database. */
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { failAs } from "@durablehooks/kernel/PersistenceError";
+import { ApiKeyRepository } from "@durablehooks/tenancy/application/ApiKeyRepository";
+import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
+import { DisplayName } from "@durablehooks/tenancy/domain/Workspace";
+import { desc, eq } from "drizzle-orm";
+import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import { ControlDatabase } from "./ControlDatabase.ts";
+import { apiKeys } from "./schema.ts";
+
+const Row = Schema.Struct({
+  id: ApiKeyId,
+  environmentId: EnvironmentId,
+  name: DisplayName,
+  hint: Schema.String,
+  createdAt: Schema.DateTimeUtcFromMillis,
+  lastUsedAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
+  revokedAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
+});
+
+const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
+
+const toKeys = (rows: ReadonlyArray<unknown>) =>
+  Effect.map(decodeRows(rows), (decoded) =>
+    decoded.map((row) => new ApiKey(row)),
+  );
+
+const millisOrNull = (time: DateTime.Utc | null): number | null =>
+  time === null ? null : DateTime.toEpochMillis(time);
+
+export const layer = Layer.effect(
+  ApiKeyRepository,
+  Effect.gen(function* () {
+    const db = yield* ControlDatabase;
+
+    const add = Effect.fn("ApiKeyRepository.add")(function* (
+      key: ApiKey,
+      secretHash: string,
+    ) {
+      yield* db.insert(apiKeys).values({
+        id: key.id,
+        environmentId: key.environmentId,
+        name: key.name,
+        hint: key.hint,
+        secretHash,
+        createdAt: DateTime.toEpochMillis(key.createdAt),
+        lastUsedAt: millisOrNull(key.lastUsedAt),
+        revokedAt: millisOrNull(key.revokedAt),
+      });
+    }, failAs("ApiKeyRepository.add"));
+
+    const findBySecretHash = Effect.fn("ApiKeyRepository.findBySecretHash")(
+      function* (secretHash: string) {
+        const rows = yield* db
+          .select()
+          .from(apiKeys)
+          .where(eq(apiKeys.secretHash, secretHash))
+          .limit(1);
+        return Option.fromNullishOr((yield* toKeys(rows))[0]);
+      },
+      failAs("ApiKeyRepository.findBySecretHash"),
+    );
+
+    const findById = Effect.fn("ApiKeyRepository.findById")(function* (
+      id: ApiKeyId,
+    ) {
+      const rows = yield* db
+        .select()
+        .from(apiKeys)
+        .where(eq(apiKeys.id, id))
+        .limit(1);
+      return Option.fromNullishOr((yield* toKeys(rows))[0]);
+    }, failAs("ApiKeyRepository.findById"));
+
+    const listByEnvironment = Effect.fn("ApiKeyRepository.listByEnvironment")(
+      function* (environmentId: EnvironmentId) {
+        const rows = yield* db
+          .select()
+          .from(apiKeys)
+          .where(eq(apiKeys.environmentId, environmentId))
+          .orderBy(desc(apiKeys.id));
+        return yield* toKeys(rows);
+      },
+      failAs("ApiKeyRepository.listByEnvironment"),
+    );
+
+    const save = Effect.fn("ApiKeyRepository.save")(function* (key: ApiKey) {
+      yield* db
+        .update(apiKeys)
+        .set({
+          lastUsedAt: millisOrNull(key.lastUsedAt),
+          revokedAt: millisOrNull(key.revokedAt),
+        })
+        .where(eq(apiKeys.id, key.id));
+    }, failAs("ApiKeyRepository.save"));
+
+    return ApiKeyRepository.of({
+      add,
+      findBySecretHash,
+      findById,
+      listByEnvironment,
+      save,
+    });
+  }),
+);

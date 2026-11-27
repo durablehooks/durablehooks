@@ -1,0 +1,200 @@
+/**
+ * Signing the CLI in through the browser, with OAuth device authorization
+ * (RFC 8628). The CLI asks for a code, the person approves it on the API's
+ * `/device` page, and the CLI, which has been asking all along, is given a
+ * session token that the API accepts as a bearer token.
+ *
+ * These calls go to the sign-in system's own endpoints, which the API Worker
+ * serves beside the management API, so they are plain HTTP calls rather
+ * than the `HttpApi` client. None of them carries a cookie, so none needs
+ * the `origin` header the sign-in system checks cookie requests by.
+ */
+import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
+import { Clock, Duration, Effect, Option, Redacted, Schema } from "effect";
+import { HttpClient, HttpClientRequest } from "effect/http";
+
+/** Signing in did not work, and the message says why. */
+export class SignInError extends Schema.TaggedError<SignInError>()(
+  "SignInError",
+  { message: Schema.String },
+) {}
+
+/** What the API gives for a new sign-in: the code and where to approve it. */
+export const DeviceCode = Schema.Struct({
+  device_code: Schema.String,
+  user_code: Schema.String,
+  verification_uri: Schema.String,
+  verification_uri_complete: Schema.String,
+  expires_in: Schema.Number,
+  interval: Schema.Number,
+});
+export type DeviceCode = typeof DeviceCode.Type;
+
+const Granted = Schema.Struct({ access_token: Schema.String });
+
+/** An OAuth error, as RFC 8628 has the token endpoint answer with. */
+const Refused = Schema.Struct({
+  error: Schema.String,
+  error_description: Schema.optionalKey(Schema.String),
+});
+
+const Account = Schema.Struct({
+  user: Schema.Struct({ email: Schema.String }),
+});
+
+const decodeCode = Schema.decodeUnknownOption(DeviceCode);
+const decodeGranted = Schema.decodeUnknownOption(Granted);
+const decodeRefused = Schema.decodeUnknownOption(Refused);
+const decodeAccount = Schema.decodeUnknownOption(Account);
+
+/** How a code is shown, so it reads the same here and on the page. */
+export const formatCode = (code: string): string =>
+  code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
+
+const unreachable = (apiUrl: string) =>
+  new SignInError({ message: `Nothing answered at ${apiUrl}.` });
+
+/** Sends one request and reads its JSON, which may be absent. */
+const send = Effect.fnUntraced(function* (
+  apiUrl: string,
+  request: HttpClientRequest.HttpClientRequest,
+) {
+  const client = yield* HttpClient.HttpClient;
+  const response = yield* client
+    .execute(request)
+    .pipe(Effect.mapError(() => unreachable(apiUrl)));
+  const json: unknown = yield* response.json.pipe(
+    Effect.catch(() => Effect.succeed(null)),
+  );
+  return {
+    ok: response.status >= 200 && response.status < 300,
+    status: response.status,
+    json,
+  };
+});
+
+const authUrl = (apiUrl: string, path: string) => `${apiUrl}/api/auth${path}`;
+
+const unexpected = (status: number, json: unknown) =>
+  new SignInError({
+    message: Option.match(decodeRefused(json), {
+      onNone: () => `The API answered ${status}.`,
+      onSome: (refused) => refused.error_description ?? refused.error,
+    }),
+  });
+
+/** Asks the API for a new code to approve. */
+export const requestCode = Effect.fn("DeviceSignIn.requestCode")(function* (
+  apiUrl: string,
+) {
+  const answer = yield* send(
+    apiUrl,
+    HttpClientRequest.post(authUrl(apiUrl, "/device/code")).pipe(
+      HttpClientRequest.bodyJsonUnsafe({
+        client_id: DeviceAuthorization.clientId,
+      }),
+    ),
+  );
+  const code = decodeCode(answer.json);
+  if (answer.ok && Option.isSome(code)) {
+    return code.value;
+  }
+  return yield* unexpected(answer.status, answer.json);
+});
+
+const expired = new SignInError({
+  message:
+    "The code expired before it was approved. Run `dh login` again for a new one.",
+});
+
+/**
+ * Asks, at the interval the API gave, whether the code has been approved,
+ * and gives the session token once it has. It waits longer when the API
+ * says `slow_down`, and stops when the code has expired.
+ */
+export const awaitApproval = Effect.fn("DeviceSignIn.awaitApproval")(function* (
+  apiUrl: string,
+  code: DeviceCode,
+) {
+  const deadline =
+    (yield* Clock.currentTimeMillis) +
+    Duration.toMillis(Duration.seconds(code.expires_in));
+  let interval = Duration.seconds(Math.max(code.interval, 1));
+
+  while (true) {
+    yield* Effect.sleep(interval);
+    if ((yield* Clock.currentTimeMillis) >= deadline) {
+      return yield* expired;
+    }
+    const answer = yield* send(
+      apiUrl,
+      HttpClientRequest.post(authUrl(apiUrl, "/device/token")).pipe(
+        HttpClientRequest.bodyJsonUnsafe({
+          grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+          device_code: code.device_code,
+          client_id: DeviceAuthorization.clientId,
+        }),
+      ),
+    );
+    const granted = decodeGranted(answer.json);
+    if (answer.ok && Option.isSome(granted)) {
+      return Redacted.make(granted.value.access_token);
+    }
+    const refused = Option.map(decodeRefused(answer.json), (r) => r.error);
+    switch (Option.getOrUndefined(refused)) {
+      case "authorization_pending":
+        continue;
+      case "slow_down":
+        // RFC 8628, section 3.5: wait five seconds longer from now on.
+        interval = Duration.sum(interval, Duration.seconds(5));
+        continue;
+      case "access_denied":
+        return yield* new SignInError({
+          message: "Sign-in was denied in the browser. Nothing was stored.",
+        });
+      case "expired_token":
+        return yield* expired;
+      default:
+        return yield* unexpected(answer.status, answer.json);
+    }
+  }
+});
+
+const withToken = (token: Redacted.Redacted) =>
+  HttpClientRequest.bearerToken(Redacted.value(token));
+
+/** The address of the account a session token belongs to. */
+export const accountOf = Effect.fn("DeviceSignIn.accountOf")(function* (
+  apiUrl: string,
+  token: Redacted.Redacted,
+) {
+  const answer = yield* send(
+    apiUrl,
+    HttpClientRequest.get(authUrl(apiUrl, "/get-session")).pipe(
+      withToken(token),
+    ),
+  );
+  const account = decodeAccount(answer.json);
+  if (answer.ok && Option.isSome(account)) {
+    return account.value.user.email;
+  }
+  return yield* new SignInError({
+    message: "The API did not accept the session it had just given.",
+  });
+});
+
+/**
+ * Ends a session on the server. `false` if that did not work; the caller
+ * forgets the session either way.
+ */
+export const signOut = (apiUrl: string, token: Redacted.Redacted) =>
+  send(
+    apiUrl,
+    HttpClientRequest.post(authUrl(apiUrl, "/sign-out")).pipe(
+      withToken(token),
+      HttpClientRequest.bodyJsonUnsafe({}),
+    ),
+  ).pipe(
+    Effect.map((answer) => answer.ok),
+    Effect.catch(() => Effect.succeed(false)),
+  );

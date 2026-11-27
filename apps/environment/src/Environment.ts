@@ -1,0 +1,130 @@
+/**
+ * The environment object's contract: its name, the calls it answers, and the
+ * errors those calls can fail with. Nothing here runs.
+ *
+ * Workers that call the object import this file, or `EnvironmentClient`,
+ * which wraps it. Only the host Worker imports `EnvironmentLive`, so the
+ * object's code is bundled into exactly one Worker.
+ *
+ * Values cross the boundary between a Worker and the object as plain data,
+ * and class instances do not survive it. So every result, and every argument
+ * that is more than strings and bytes, is the JSON form of its Schema, and
+ * the other side decodes it back.
+ */
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import {
+  DeliveryDetail,
+  DeliveryNotFound,
+  DeliveryPage,
+  DispatchJob,
+  type ListDeliveriesQuery,
+  RecordAttemptInput,
+} from "@durablehooks/delivery/application/Deliveries";
+import {
+  type IncomingRequest,
+  type ListRequestsQuery,
+  PayloadTooLarge,
+  Received,
+  RequestNotFound,
+  RequestPage,
+} from "@durablehooks/delivery/application/Requests";
+import { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
+import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import type { RuntimeContext } from "alchemy";
+import { type Effect, Schema } from "effect";
+
+export const ReceivedWire = Schema.toCodecJson(Received);
+export const RequestWire = Schema.toCodecJson(ReceivedRequest);
+export const RequestPageWire = Schema.toCodecJson(RequestPage);
+export const DeliveryWire = Schema.toCodecJson(Delivery);
+export const DeliveryPageWire = Schema.toCodecJson(DeliveryPage);
+export const DeliveryDetailWire = Schema.toCodecJson(DeliveryDetail);
+export const DispatchJobWire = Schema.toCodecJson(DispatchJob);
+export const RecordAttemptWire = Schema.toCodecJson(RecordAttemptInput);
+export const RoutingDefinitionWire = Schema.toCodecJson(RoutingDefinition);
+export const AppliedRoutingWire = Schema.toCodecJson(AppliedRouting);
+
+type Call<Wire extends Schema.Top, E = never> = Effect.Effect<
+  Wire["Encoded"],
+  E | PersistenceError,
+  RuntimeContext
+>;
+
+export interface EnvironmentRpc {
+  /**
+   * Stores one incoming webhook, with a delivery for every destination the
+   * environment's routing connects its source to.
+   */
+  readonly receive: (
+    input: IncomingRequest,
+  ) => Call<typeof ReceivedWire, PayloadTooLarge>;
+
+  /** One page of requests, newest first. */
+  readonly listRequests: (
+    query: ListRequestsQuery,
+  ) => Call<typeof RequestPageWire>;
+
+  /** One request with its headers and body. */
+  readonly getRequest: (
+    id: RequestId,
+  ) => Call<typeof RequestWire, RequestNotFound>;
+
+  /** One page of deliveries, newest first. */
+  readonly listDeliveries: (
+    query: ListDeliveriesQuery,
+  ) => Call<typeof DeliveryPageWire>;
+
+  /** One delivery with its attempts. */
+  readonly getDelivery: (
+    id: DeliveryId,
+  ) => Call<typeof DeliveryDetailWire, DeliveryNotFound>;
+
+  /**
+   * The request to send for a delivery that is still pending, or `null`
+   * when there is nothing to send.
+   */
+  readonly claimDelivery: (
+    id: DeliveryId,
+  ) => Effect.Effect<
+    (typeof DispatchJobWire)["Encoded"] | null,
+    PersistenceError,
+    RuntimeContext
+  >;
+
+  /** Records what came of trying to send a delivery. */
+  readonly recordAttempt: (
+    input: (typeof RecordAttemptWire)["Encoded"],
+  ) => Call<typeof DeliveryWire, DeliveryNotFound>;
+
+  /** Replaces the environment's routing. */
+  readonly applyRouting: (
+    environmentId: EnvironmentId,
+    definition: (typeof RoutingDefinitionWire)["Encoded"],
+  ) => Call<typeof AppliedRoutingWire>;
+
+  /** The routing in force. */
+  readonly getRouting: () => Call<typeof AppliedRoutingWire>;
+}
+
+/**
+ * One instance per environment, named by its `EnvironmentId`. It holds that
+ * environment's database, and everything that reads or writes the
+ * environment's data goes through it, one call at a time.
+ */
+export class Environment extends Cloudflare.DurableObject<
+  Environment,
+  EnvironmentRpc
+>()("Environment", {
+  errors: [
+    PayloadTooLarge,
+    RequestNotFound,
+    DeliveryNotFound,
+    PersistenceError,
+  ],
+}) {}
