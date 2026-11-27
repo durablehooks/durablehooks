@@ -1,0 +1,46 @@
+# Every CI job starts here: the Bun build `package.json` pins, then the
+# workspace's dependencies from the lockfile.
+#
+# The pinned build is a canary (`bun lint` is not in a release yet), and
+# canaries are published to npm, not as GitHub releases, so it is installed
+# the way CONTRIBUTING.md says: `npm install --global bun@<version>`.
+name: Set up
+description: Install the pinned Bun and the workspace's dependencies.
+
+runs:
+  using: composite
+  steps:
+    - name: Read the pinned Bun version
+      id: bun
+      shell: bash
+      run: echo "version=$(jq -r '.packageManager | sub("^bun@"; "")' package.json)" >> "$GITHUB_OUTPUT"
+
+    - name: Restore Bun's package cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.bun/install/cache
+        key: bun-${{ runner.os }}-${{ steps.bun.outputs.version }}-${{ hashFiles('bun.lock') }}
+        restore-keys: bun-${{ runner.os }}-${{ steps.bun.outputs.version }}-
+
+    # The package's postinstall puts the real binary in place; without it
+    # `bun` is a stub that only errors. npm asks for install scripts to be
+    # allowed by name. The check after makes sure the `bun` on the PATH is
+    # this one, not one the runner image came with.
+    - name: Install Bun
+      shell: bash
+      env:
+        BUN_VERSION: ${{ steps.bun.outputs.version }}
+      run: |
+        npm install --global --allow-scripts=bun --no-fund --no-audit "bun@$BUN_VERSION"
+        installed="$(npm prefix --global)/bin/bun"
+        if [ "$(command -v bun)" != "$installed" ]; then
+          echo "::error::bun on the PATH is $(command -v bun), not $installed"
+          exit 1
+        fi
+        bun --revision
+        echo "cores: $(nproc)"
+
+    # `prepare` would clone `repos/`; it sees `CI` and skips.
+    - name: Install dependencies
+      shell: bash
+      run: bun install --frozen-lockfile

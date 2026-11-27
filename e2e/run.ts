@@ -14,6 +14,7 @@
  * ends, however it ends.
  */
 import { BunRuntime } from "@effect/platform-bun";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { Console, Effect, Option } from "effect";
 import * as Instances from "./support/Instances.ts";
@@ -93,23 +94,31 @@ const bunTest = (
  * Four workers a half is a measurement, not a limit: the run is bound by
  * CPU, spent starting `dh` processes, and on a 12-core machine more workers
  * were slower (about 19 seconds at six or eight against 17 at four).
+ *
+ * The stacks, Chrome and the `dh` processes need the same cores, so a
+ * smaller machine gets fewer workers: a worker for every two cores, up to
+ * those counts. On CI's two cores, six workers starved the stacks, and a
+ * sign-up, which hashes a password, took longer than the journey waited.
  */
+const workers = (atMost: number) =>
+  `--parallel=${Math.max(1, Math.min(atMost, Math.floor(availableParallelism() / 2)))}`;
+
 const journeys = (cli: Option.Option<string>) => {
   const named = args.some((arg) => arg.startsWith("e2e/"));
   if (named) {
-    return bunTest(cli, ["--parallel=6", "--concurrent", ...args], false);
+    return bunTest(cli, [workers(6), "--concurrent", ...args], false);
   }
   return Effect.map(
     Effect.all(
       [
         bunTest(
           cli,
-          ["--parallel=4", "--concurrent", ...args, "e2e/journeys/local"],
+          [workers(4), "--concurrent", ...args, "e2e/journeys/local"],
           false,
         ),
         bunTest(
           cli,
-          ["--parallel=4", "--concurrent", ...args, "e2e/journeys/hosted"],
+          [workers(4), "--concurrent", ...args, "e2e/journeys/hosted"],
           true,
         ),
       ],
