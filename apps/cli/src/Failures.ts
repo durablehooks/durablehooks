@@ -1,0 +1,107 @@
+/**
+ * What `dh` says when a command fails in a way the person can act on: one
+ * table, from each typed error to a message on stderr and exit code 1.
+ *
+ * `handled` takes exactly the errors the commands can fail with, so a new
+ * one that is not given a message here does not compile. A defect is not
+ * here: it is a bug, and the runtime prints it whole.
+ *
+ * `SchemaError` reaching here means the API's answer did not decode, which
+ * happens when this `dh` and the API speak different versions of the
+ * contract: what `dh` encodes itself never fails as an error
+ * (`Dh.printJson`).
+ */
+import type { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
+import type { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
+import type { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
+import type { Forbidden } from "@durablehooks/tenancy/application/Access";
+import type { ApiKeyNotFound } from "@durablehooks/tenancy/application/ApiKeys";
+import { Console, Effect, type Schema } from "effect";
+import type { CliError } from "effect/cli";
+import type { HttpClientError } from "effect/http";
+import type { ConfigFileError } from "./ConfigFile.ts";
+import type { CredentialsUnreadable } from "./Credentials.ts";
+import type { SignInError } from "./DeviceSignIn.ts";
+import { localStack, type SessionEnded } from "./Dh.ts";
+import type { IngestRefused, IngestUnreachable, SendUsage } from "./Send.ts";
+import type { SelectionUnclear, WorkspaceUnclear } from "./Selection.ts";
+import * as Target from "./Target.ts";
+
+/** Prints a message for a failure the user can act on, and exits 1. */
+export const exitWith = (message: string) =>
+  Console.error(message).pipe(
+    Effect.andThen(Effect.sync(() => void (process.exitCode = 1))),
+  );
+
+/** Every error a command fails with that is the person's to act on. */
+export type Failure =
+  | RequestNotFound
+  | DeliveryNotFound
+  | ApiKeyNotFound
+  | ConfigFileError
+  | ServiceUnavailable
+  | Unauthorized
+  | SessionEnded
+  | Forbidden
+  | SignInError
+  | Target.TargetUnclear
+  | Target.EnvironmentUnselected
+  | SelectionUnclear
+  | WorkspaceUnclear
+  | CredentialsUnreadable
+  | SendUsage
+  | IngestUnreachable
+  | IngestRefused
+  | HttpClientError.HttpClientError
+  | Schema.SchemaError;
+
+export const versionsDiffer =
+  "dh could not read the API's answer, so this dh and the API are most likely different versions. Update dh, then try again.";
+
+const nothingAnswered = (error: HttpClientError.HttpClientError) =>
+  Effect.flatMap(localStack, (local) => {
+    if (error.reason._tag !== "TransportError") {
+      return exitWith(error.message);
+    }
+    const origin = new URL(error.reason.request.url).origin;
+    return exitWith(
+      Target.isLocal(origin, local.apiUrl)
+        ? `Nothing answered at ${origin}.\nStart the local stack with \`bun run dev\`, or name a running one with --api-url.`
+        : `Nothing answered at ${origin}.\nCheck the address, or add --local to use the local stack.`,
+    );
+  });
+
+/** Says what went wrong for each failure in the table, and exits 1. */
+export const handled = <A, R>(
+  self: Effect.Effect<A, Failure | CliError.CliError, R>,
+) =>
+  self.pipe(
+    Effect.catchTags({
+      RequestNotFound: (error) =>
+        exitWith(`No request ${error.id} in this environment.`),
+      DeliveryNotFound: (error) =>
+        exitWith(`No delivery ${error.id} in this environment.`),
+      ApiKeyNotFound: (error) =>
+        exitWith(`No API key ${error.id} in this environment.`),
+      ConfigFileError: (error) => exitWith(`${error.path}\n${error.message}`),
+      ServiceUnavailable: (error) => exitWith(error.message),
+      Unauthorized: (error) =>
+        exitWith(
+          `${error.message}\nSign in with \`dh login\`, or give a key with --api-key or DURABLEHOOKS_API_KEY.`,
+        ),
+      SessionEnded: (error) => exitWith(error.message),
+      Forbidden: (error) => exitWith(error.message),
+      SignInError: (error) => exitWith(error.message),
+      TargetUnclear: (error) => exitWith(error.message),
+      EnvironmentUnselected: (error) => exitWith(error.message),
+      SelectionUnclear: (error) => exitWith(error.message),
+      WorkspaceUnclear: (error) => exitWith(error.message),
+      CredentialsUnreadable: (error) => exitWith(error.message),
+      SendUsage: (error) => exitWith(error.message),
+      IngestUnreachable: (error) => exitWith(error.message),
+      IngestRefused: (error) => exitWith(error.message),
+      HttpClientError: nothingAnswered,
+      SchemaError: (error) =>
+        exitWith(`${versionsDiffer}\n\nWhat did not match:\n${error.message}`),
+    }),
+  );

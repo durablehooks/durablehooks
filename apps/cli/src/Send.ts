@@ -19,6 +19,18 @@ export class SendUsage extends Schema.TaggedError<SendUsage>()("SendUsage", {
   message: Schema.String,
 }) {}
 
+/** Nothing answered where the API says ingest is served. */
+export class IngestUnreachable extends Schema.TaggedError<IngestUnreachable>()(
+  "IngestUnreachable",
+  { message: Schema.String },
+) {}
+
+/** Ingest answered, and did not store the request. */
+export class IngestRefused extends Schema.TaggedError<IngestRefused>()(
+  "IngestRefused",
+  { message: Schema.String },
+) {}
+
 /** A header name, as HTTP allows it: a token. */
 const tokenPattern = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 

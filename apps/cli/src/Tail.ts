@@ -12,13 +12,20 @@
  * the first page of a busy environment by the time it does. What was there
  * before tail started is not shown: it is what `dh requests list` is for.
  *
- * It is pure, so the rules are tested without a stack.
+ * Deliveries can wait a long time (one for `dh listen` waits up to an hour
+ * for its machine), so following them is bounded: each look asks about at
+ * most `followPerLook` of them, those asked about longest ago, and at most
+ * `maxFollowed` are kept. Past that, the longest waiting is let go, and its
+ * outcome is not shown.
+ *
+ * The rules are pure, so they are tested without a stack; `newerThan` is
+ * the one effect, the paging each look does.
  */
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRequest";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 /** One line of `dh tail`: a request arrived, or a delivery has its outcome. */
 export const TailEvent = Schema.Union([
@@ -32,9 +39,18 @@ export interface Seen {
   readonly lastRequest: RequestId | null;
   /** The newest delivery seen, or `null` when there was none. */
   readonly lastDelivery: DeliveryId | null;
-  /** Deliveries seen pending since tail started, waiting for an outcome. */
+  /**
+   * Deliveries seen pending since tail started, waiting for an outcome:
+   * the one asked about longest ago first.
+   */
   readonly pending: ReadonlyArray<DeliveryId>;
 }
+
+/** The most pending deliveries one look asks about. */
+export const followPerLook = 8;
+
+/** The most pending deliveries followed at once. */
+export const maxFollowed = 500;
 
 /** Where tail starts: after the newest of each, as the first pages show. */
 export const start = (
@@ -48,6 +64,20 @@ export const start = (
 
 const isAfter = (id: string, mark: string | null): boolean =>
   mark === null || id > mark;
+
+/**
+ * The pending deliveries to ask about in this look, and what has been seen
+ * once they have been: they go to the back, so the next look asks others.
+ */
+export const toFollow = (
+  seen: Seen,
+): { readonly ask: ReadonlyArray<DeliveryId>; readonly seen: Seen } => {
+  const ask = seen.pending.slice(0, followPerLook);
+  return {
+    ask,
+    seen: { ...seen, pending: [...seen.pending.slice(ask.length), ...ask] },
+  };
+};
 
 /**
  * The items of a newest-first page that come after `mark`, and whether the
@@ -83,6 +113,19 @@ const arrival = (item: ReceivedRequestSummary): ReceivedRequestSummary =>
     bodySize: item.bodySize,
   });
 
+/** Past `maxFollowed`, lets go of those waiting longest: the oldest ids. */
+const withinLimit = (
+  followed: ReadonlyArray<DeliveryId>,
+): ReadonlyArray<DeliveryId> => {
+  if (followed.length <= maxFollowed) {
+    return followed;
+  }
+  const oldest = new Set(
+    [...followed].sort().slice(0, followed.length - maxFollowed),
+  );
+  return followed.filter((id) => !oldest.has(id));
+};
+
 /**
  * Takes in what one look found: requests after `lastRequest`, deliveries
  * after `lastDelivery`, and the pending deliveries as they are now. Gives
@@ -102,6 +145,7 @@ export const observe = (
   }
 
   const waiting = new Set(seen.pending);
+  const newlyPending: Array<DeliveryId> = [];
   let lastDelivery = seen.lastDelivery;
   const settled: Array<Delivery> = [];
   for (const delivery of [...deliveries].sort(byId)) {
@@ -112,13 +156,19 @@ export const observe = (
     if (isNew && isAfter(delivery.id, lastDelivery)) {
       lastDelivery = delivery.id;
     }
-    if (delivery.status === "pending") {
-      waiting.add(delivery.id);
-    } else {
+    if (delivery.status !== "pending") {
       waiting.delete(delivery.id);
       settled.push(delivery);
+    } else if (!waiting.has(delivery.id)) {
+      waiting.add(delivery.id);
+      newlyPending.push(delivery.id);
     }
   }
+  const followed = [
+    ...seen.pending.filter((id) => waiting.has(id)),
+    ...newlyPending,
+  ];
+  const kept = withinLimit(followed);
   // In the order the outcomes came, as a person watching would see them.
   settled.sort((a, b) => {
     const at = (d: Delivery) =>
@@ -133,8 +183,38 @@ export const observe = (
     seen: {
       lastRequest: freshRequests.at(-1)?.id ?? seen.lastRequest,
       lastDelivery,
-      pending: [...waiting].sort(),
+      pending: kept,
     },
     events,
   };
 };
+
+/** Every item newer than `mark`, across as many pages as that takes. */
+export const newerThan = <
+  A extends { readonly id: string },
+  Id extends string,
+  E,
+  R,
+>(
+  page: (
+    before: Id | undefined,
+  ) => Effect.Effect<
+    { readonly items: ReadonlyArray<A>; readonly next: Id | null },
+    E,
+    R
+  >,
+  mark: string | null,
+): Effect.Effect<ReadonlyArray<A>, E, R> =>
+  Effect.gen(function* () {
+    const found: Array<A> = [];
+    let before: Id | undefined;
+    while (true) {
+      const { items, next } = yield* page(before);
+      const { fresh, reachedMark } = newer(items, mark);
+      found.push(...fresh);
+      if (reachedMark || next === null) {
+        return found;
+      }
+      before = next;
+    }
+  });

@@ -54,11 +54,8 @@ export const choose = (sources: Sources): MachineName => {
   );
   return Option.match(first, {
     onNone: () => fallback,
-    // A name cut to the limit by characters may still exceed it in UTF-16
-    // code units only for astral characters; those are cut further.
     onSome: (name) => {
-      let text = cut(name);
-      while (text.length > machineNameMaxLength) text = text.slice(0, -1);
+      const text = cut(name);
       return text === "" ? fallback : text;
     },
   });
