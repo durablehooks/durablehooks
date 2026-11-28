@@ -488,7 +488,7 @@ export const EnvironmentPageNoDeps = Html.component({
             ),
           )
           .attrs({
-            href: "https://github.com/durablehooks/durablehooks#readme",
+            href: "/docs",
             target: "_blank",
             rel: "noreferrer",
           })

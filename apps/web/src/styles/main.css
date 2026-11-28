@@ -343,3 +343,12 @@
     }
   }
 }
+
+/*
+ * The docs kit's classes and the few rules of its own (`docs-steps`,
+ * `docs-anchor`, `docs-sticky`), drawn from the tokens through the
+ * `--docs-*` variables set in `tokens.css`. Last, because it adds colours
+ * to the theme, and the reset of Tailwind's palette above would remove
+ * them if it came after.
+ */
+@import "@durablehooks/docs-kit/styles.css";

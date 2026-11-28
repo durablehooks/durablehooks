@@ -1,0 +1,24 @@
+{
+  "name": "@durablehooks/docs-kit",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A documentation site from Markdown on Effect UI: compiled at build time to a manifest, rendered with replaceable view functions, and served with no script.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./styles.css": "./styles.css",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@effect/ui": "catalog:",
+    "effect": "catalog:",
+    "prismjs": "1.30.0"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "@types/prismjs": "1.26.6",
+    "tailwindcss": "4.3.5"
+  }
+}

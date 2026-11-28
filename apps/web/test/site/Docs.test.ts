@@ -1,0 +1,172 @@
+/**
+ * The docs as pages of the site: under the site's header with Docs marked,
+ * drawn from the compiled manifest, and with every link on every page,
+ * the site's and the docs', leading somewhere this origin serves.
+ */
+import { describe, expect, test } from "bun:test";
+import { it } from "@durablehooks/testing/it";
+import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
+import { Locator } from "@effect/ui/testing";
+import { Effect } from "effect";
+import { docsSearchIndex } from "../../src/Build.ts";
+import { site } from "../../src/site/Docs.ts";
+import { manifest } from "../../src/site/DocsManifest.ts";
+import * as Links from "../../src/site/Links.ts";
+import { makeDocsPage } from "../../src/site/pages/DocsPage.ts";
+import * as Render from "../../src/site/Render.ts";
+import * as AppShell from "../../src/worker/AppShell.ts";
+import * as Site from "../../src/worker/Site.ts";
+
+const links = Links.defaults;
+const DocsPage = makeDocsPage(manifest);
+const rendered = await Effect.runPromise(Render.render(links));
+const served = Site.make(rendered);
+const shell = AppShell.make({ ingestOrigin: null });
+
+describe("the docs", () => {
+  test("are every page the navigation names, each at its address", () => {
+    const named = site.navigation.flatMap((group) => group.pages);
+    expect(manifest.pages.map((page) => page.source)).toEqual(named);
+    for (const page of manifest.pages) {
+      expect(rendered.pages.has(page.path)).toBe(true);
+    }
+    expect(rendered.pages.has("/docs")).toBe(true);
+  });
+
+  it.effect("are set in the site's header and footer, with Docs marked", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(DocsPage, { links, path: "/docs/cli" });
+
+      s.expect(HtmlLocator.role("banner")).toHaveCount(1);
+      s.expect(HtmlLocator.role("main")).toHaveCount(1);
+      s.expect(HtmlLocator.role("contentinfo")).toHaveCount(1);
+      s.expect(HtmlLocator.role("heading", { level: 1 })).toHaveText("CLI");
+      s.expect(
+        Locator.inside(
+          HtmlLocator.role("navigation", { name: "Site" }),
+          HtmlLocator.role("link", { name: "Docs" }),
+        ),
+      ).toHaveAttribute("aria-current", "page");
+      s.expect(
+        HtmlLocator.role("link", { name: "Skip to content" }),
+      ).toHaveAttribute("href", "#main");
+      s.expect(
+        Locator.inside(
+          Locator.attr("data-slot", "docs-sidebar"),
+          HtmlLocator.role("link", { name: "CLI" }),
+        ),
+      ).toHaveAttribute("aria-current", "page");
+    }),
+  );
+
+  test("each page has its own title and description", () => {
+    const titles = new Set<string>();
+    for (const page of manifest.pages) {
+      const body = rendered.pages.get(page.path) ?? "";
+      const title = /<title[^>]*>([^<]*)<\/title>/.exec(body)?.[1] ?? "";
+      expect(title).toBe(`${page.title} · Durablehooks docs`);
+      titles.add(title);
+      expect(page.description).not.toBeNull();
+      expect(body).toContain(
+        `<meta name="description" content="${page.description ?? ""}"`,
+      );
+    }
+    expect(titles.size).toBe(manifest.pages.length);
+  });
+
+  test("llms.txt lists every page", () => {
+    const text = rendered.texts.get("/docs/llms.txt") ?? "";
+    for (const page of manifest.pages) {
+      expect(text).toContain(`[${page.title}](${page.path})`);
+    }
+  });
+});
+
+describe("every link on every page", () => {
+  const documents = [...rendered.pages, ["404", rendered.notFound] as const];
+  const idsOf = (body: string) =>
+    new Set(Array.from(body.matchAll(/\sid="([^"]+)"/g), (match) => match[1]));
+
+  test("on this origin leads to an address it serves, and to a heading it has", () => {
+    let checked = 0;
+    for (const [from, body] of documents) {
+      const page = body.slice(body.indexOf("<body"));
+      for (const [, href = ""] of page.matchAll(/href="([^"]*)"/g)) {
+        if (!href.startsWith("/") && !href.startsWith("#")) {
+          continue;
+        }
+        const [path = "", fragment] = href.split("#", 2);
+        if (path === "") {
+          // A link within the page: the heading must be on it.
+          expect({ from, href, found: idsOf(body).has(fragment) }).toEqual({
+            from,
+            href,
+            found: true,
+          });
+          checked++;
+          continue;
+        }
+        const target = path;
+        const answered =
+          shell.respond({ method: "GET", path: target }) ??
+          served.respond({ method: "GET", path: target });
+        expect({ from, href, status: answered.status }).toEqual({
+          from,
+          href,
+          status: 200,
+        });
+        if (
+          fragment !== undefined &&
+          fragment !== "" &&
+          !target.startsWith("/app")
+        ) {
+          const targetBody = rendered.pages.get(target) ?? "";
+          expect({
+            from,
+            href,
+            found: idsOf(targetBody).has(fragment),
+          }).toEqual({
+            from,
+            href,
+            found: true,
+          });
+        }
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(100);
+  });
+});
+
+describe("the search index", () => {
+  test("is built beside the script, and leads only to pages and headings the site has", async () => {
+    const index = (await Bun.file(docsSearchIndex).json()) as {
+      readonly version: number;
+      readonly entries: ReadonlyArray<
+        readonly [string, string, string, string]
+      >;
+    };
+
+    expect(index.version).toBe(1);
+    expect(index.entries.length).toBeGreaterThan(manifest.pages.length);
+    for (const [, , url] of index.entries) {
+      const [path = "", fragment] = url.split("#", 2);
+      expect({
+        url,
+        status: served.respond({ method: "GET", path }).status,
+      }).toEqual({
+        url,
+        status: 200,
+      });
+      if (fragment !== undefined) {
+        expect({
+          url,
+          found: (rendered.pages.get(path) ?? "").includes(` id="${fragment}"`),
+        }).toEqual({
+          url,
+          found: true,
+        });
+      }
+    }
+  });
+});

@@ -1,7 +1,9 @@
 /**
  * The site's pages as finished HTML documents: which page is at which
  * address, each rendered once with Effect UI's server renderer and set in
- * a document.
+ * a document. The docs are pages like the others, one for each page of the
+ * compiled manifest, and `llms.txt` beside them is their table of contents
+ * as text.
  *
  * The pages are static: what they show does not depend on who asks or
  * when. So the render keeps none of what a page that comes alive in the
@@ -13,18 +15,30 @@
  * result; a build could call it instead and write the documents to files,
  * and neither the pages nor what serves them would change.
  */
+import type * as DocsKit from "@durablehooks/docs-kit/Manifest";
+import { llmsTxt } from "@durablehooks/docs-kit/LlmsTxt";
 import { HtmlServer } from "@effect/ui/html";
 import { Effect } from "effect";
 import * as Head from "../Head.ts";
+import { llmsTxtPath } from "./Docs.ts";
+import { manifest as docs } from "./DocsManifest.ts";
 import type { Links } from "./Links.ts";
+import { makeDocsPage } from "./pages/DocsPage.ts";
 import { HomePage } from "./pages/HomePage.ts";
 import { NotFoundPage } from "./pages/NotFoundPage.ts";
 import { PricingPage } from "./pages/PricingPage.ts";
 
 /** The site, rendered: a document for each address, and one for every other. */
 export interface Rendered {
-  /** By path: `/`, `/pricing`. */
+  /** By path: `/`, `/pricing`, `/docs`, `/docs/cli`. */
   readonly pages: ReadonlyMap<string, string>;
+  /** Plain text by path: `/docs/llms.txt`. */
+  readonly texts: ReadonlyMap<string, string>;
+  /**
+   * The pages that load a script, the docs' (`Head.docsScript`), and are
+   * served with the policy that allows it. Every other page runs nothing.
+   */
+  readonly scripted: ReadonlySet<string>;
   readonly notFound: string;
 }
 
@@ -35,11 +49,12 @@ export interface Rendered {
  */
 const document = (
   page: HtmlServer.Rendered<unknown>,
+  script = "",
 ): string => `<!doctype html>
 <html ${page.htmlAttributes}>
   <head>
     ${Head.tags}
-    ${page.head}
+    ${page.head}${script === "" ? "" : `\n    ${script}`}
   </head>
   <body ${page.bodyAttributes}>
     ${page.html}
@@ -57,14 +72,23 @@ const options = { budget: 0, static: true } as const;
  * a 200. It is our own page that is broken, so the render dies instead.
  */
 const finished =
-  (name: string) =>
+  (name: string, script = "") =>
   (rendered: HtmlServer.Rendered<unknown>): Effect.Effect<string> =>
     rendered.model === undefined
       ? Effect.die(new Error(`The site's ${name} page did not render.`))
-      : Effect.succeed(document(rendered));
+      : Effect.succeed(document(rendered, script));
 
-/** Every page, rendered with these links. */
-export const render = (links: Links): Effect.Effect<Rendered> =>
+/**
+ * Every page, rendered with these links. The docs are the manifest the
+ * build compiled, unless a test gives its own.
+ *
+ * The docs pages are rendered with the rest, so the first request an
+ * isolate serves pays for all of them: a few milliseconds a page.
+ */
+export const render = (
+  links: Links,
+  manifest: DocsKit.Manifest = docs,
+): Effect.Effect<Rendered> =>
   Effect.gen(function* () {
     const home = yield* HtmlServer.renderToHtml(
       HomePage,
@@ -81,11 +105,24 @@ export const render = (links: Links): Effect.Effect<Rendered> =>
       { links },
       options,
     ).pipe(Effect.flatMap(finished("not-found")));
+    const DocsPage = makeDocsPage(manifest);
+    const docsPages: Array<readonly [string, string]> = [];
+    for (const page of manifest.pages) {
+      docsPages.push([
+        page.path,
+        yield* HtmlServer.renderToHtml(
+          DocsPage,
+          { links, path: page.path },
+          options,
+        ).pipe(
+          Effect.flatMap(finished(`docs ${page.path}`, Head.docsScriptTag)),
+        ),
+      ]);
+    }
     return {
-      pages: new Map([
-        ["/", home],
-        ["/pricing", pricing],
-      ]),
+      pages: new Map([["/", home], ["/pricing", pricing], ...docsPages]),
+      texts: new Map([[llmsTxtPath, llmsTxt(manifest)]]),
+      scripted: new Set(docsPages.map(([path]) => path)),
       notFound,
     };
   });

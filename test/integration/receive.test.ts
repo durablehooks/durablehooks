@@ -144,7 +144,7 @@ test(
 );
 
 test(
-  "the web origin serves the site and the dashboard, and passes the API on to the API Worker",
+  "the web origin serves the site, the docs and the dashboard, and passes the API on to the API Worker",
   Effect.gen(function* () {
     const { webUrl, ingestUrl } = yield* stack;
     const environmentId = yield* newEnvironment;
@@ -161,6 +161,16 @@ test(
     const missing = yield* HttpClient.get(`${webUrl}/assets/nope.js`);
     const site = yield* HttpClient.get(`${webUrl}/`);
     const home = yield* site.text;
+    // The docs are compiled at build time and bundled into the Worker.
+    const docsPage = yield* HttpClient.get(`${webUrl}/docs/deliveries`);
+    const docs = yield* docsPage.text;
+    const llms = yield* HttpClient.get(`${webUrl}/docs/llms.txt`);
+    const llmsText = yield* llms.text;
+    const docsScript = yield* HttpClient.get(`${webUrl}/assets/docs.js`);
+    const searchIndex = yield* HttpClient.get(
+      `${webUrl}/assets/docs-search.json`,
+    );
+    const searchEntries = yield* searchIndex.text;
     const who = yield* api.session.whoami();
     yield* HttpClient.execute(
       HttpClientRequest.post(`${ingestUrl}/in/${environmentId}/stripe`),
@@ -189,6 +199,21 @@ test(
     expect(home).toContain('<meta name="description"');
     expect(home).toContain('href="/assets/main.css"');
     expect(home).not.toContain("<script");
+    expect(docsPage.status).toBe(200);
+    expect(docs).toMatch(/<title[^>]*>Deliveries · Durablehooks docs<\/title>/);
+    expect(docs).toContain('<h1 class="');
+    expect(docs).toContain("x-durablehooks-delivery-id");
+    expect(docs).toContain('<span class="text-docs-syntax-function">dh</span>');
+    expect(docs).toContain('<script defer src="/assets/docs.js"></script>');
+    expect(docsPage.headers["content-security-policy"]).toContain(
+      "script-src 'self'",
+    );
+    expect(docsScript.status).toBe(200);
+    expect(docsScript.headers["content-type"]).toContain("javascript");
+    expect(searchIndex.status).toBe(200);
+    expect(searchEntries).toContain('"/docs/deliveries#retries"');
+    expect(llms.headers["content-type"]).toBe("text/plain; charset=utf-8");
+    expect(llmsText).toContain("- [Introduction](/docs)");
     expect(who._tag).toBe("Anyone");
     expect(listed.items.map((item) => item.path)).toEqual(["/stripe"]);
   }),
