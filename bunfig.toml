@@ -20,11 +20,9 @@ typeAware = true
     { target = "./contexts", from = ["./adapters", "./apps", "./packages/api"], message = "A context is pure domain and use cases: it must not know about a database, a runtime or an API." },
     { target = "./adapters", from = ["./apps", "./packages/api"], message = "An adapter implements a context's port: it must not know which app hosts it." },
     { target = "./packages/api", from = ["./adapters", "./apps"], message = "The API contract is shared with clients: it must not pull in server code." },
-    { target = "./apps/cli", from = ["./adapters", "./apps/environment", "./apps/ingest", "./apps/api"], message = "The CLI is a client of the API contract only." },
+    { target = "./apps/cli", from = ["./adapters/sqlite", "./adapters/d1", "./apps/environment", "./apps/ingest", "./apps/api"], message = "The CLI is a client of the API contract. Of the adapters it may use only adapters/http, the dispatcher's sender, since dh listen is a dispatcher: never the server's storage." },
     { target = "./apps/dashboard", from = ["./adapters", "./apps/environment", "./apps/ingest", "./apps/api", "./apps/dispatcher", "./apps/web", "./apps/cli"], message = "The dashboard is a client of the API contract only: it runs in a browser." },
     { target = "./e2e", from = ["./contexts", "./adapters", "./apps", "./packages"], message = "The end-to-end tests use Durablehooks from outside, as a person does: run it, never import it." },
-    { target = "./spikes", from = ["./apps", "./contexts", "./adapters", "./packages"], message = "A spike stands beside the product: it mirrors the shapes it needs and imports none of them." },
-    { target = ["./apps", "./contexts", "./adapters", "./packages"], from = "./spikes", message = "The product never imports a spike: a spike is removed or replaced when its feature is built." },
     { target = "./test/support", from = ["./contexts", "./adapters", "./apps", "./packages", "./e2e", "./test/integration", "./alchemy.run.ts"], message = "Shared test support reads what a stage leaves in .alchemy/; both test layers import it, so it imports nothing of Durablehooks or of either layer." },
   ] },
 ]

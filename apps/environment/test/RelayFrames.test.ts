@@ -29,6 +29,7 @@ const down: ReadonlyArray<Relay.Down> = [
   }),
   new Relay.Nothing({}),
   new Relay.Settled({ deliveryId, status: "delivered" }),
+  new Relay.Forgotten({ deliveryId }),
   new Relay.Superseded({ machine: "Mara's MacBook" }),
 ];
 

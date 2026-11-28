@@ -6,6 +6,7 @@ import { describe, expect } from "bun:test";
 import {
   Deliveries,
   DeliveryNotFound,
+  type DispatchJob,
 } from "@durablehooks/delivery/application/Deliveries";
 import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
 import { Requests } from "@durablehooks/delivery/application/Requests";
@@ -18,6 +19,8 @@ import {
 import {
   claimLease,
   type DeliveryTarget,
+  type DeliveryVia,
+  machineDidNotTake,
   maxRequeueDelay,
   maxWaitForMachine,
   noMachineListening,
@@ -34,6 +37,7 @@ import {
   environmentId,
   receiveInput,
   TestLayer,
+  TestListeners,
   TestQueue,
   TestWakeup,
 } from "./support.ts";
@@ -76,15 +80,22 @@ const receiveFor = (...targets: ReadonlyArray<DeliveryTarget>) =>
     return { received, deliveryId };
   });
 
-const attempt = (deliveryId: DeliveryId, outcome: AttemptOutcome) =>
+const attempt = (
+  deliveryId: DeliveryId,
+  outcome: AttemptOutcome,
+  by: DeliveryVia = "dispatch",
+) =>
   Effect.gen(function* () {
     const deliveries = yield* Deliveries;
-    return yield* deliveries.recordAttempt({
-      deliveryId,
-      startedAt: yield* DateTime.now,
-      durationMillis: 42,
-      outcome,
-    });
+    return yield* deliveries.recordAttempt(
+      {
+        deliveryId,
+        startedAt: yield* DateTime.now,
+        durationMillis: 42,
+        outcome,
+      },
+      by,
+    );
   });
 
 /** The time the environment last asked to be woken at, as ISO text. */
@@ -96,8 +107,10 @@ const wakeAt = Effect.gen(function* () {
 });
 
 const start = Date.UTC(2026, 10, 26, 12, 0, 0);
-const after = (duration: Duration.Duration) =>
-  new Date(start + Duration.toMillis(duration)).toISOString();
+const after = (duration: Duration.Input) =>
+  new Date(
+    start + Duration.toMillis(Duration.fromInputUnsafe(duration)),
+  ).toISOString();
 
 describe("Deliveries on SQLite", () => {
   it.effect(
@@ -696,6 +709,296 @@ describe("Deliveries a machine sends", () => {
         expect(yield* Ref.get(queue.messages)).toEqual([
           { environmentId, deliveryId: billingId },
         ]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+/** How many nudges the listeners have been sent so far. */
+const nudges = Effect.flatMap(TestListeners, (listeners) =>
+  Ref.get(listeners.nudges),
+);
+
+/** Whether a machine is there to be nudged, from now on. */
+const machineListening = (listening: boolean) =>
+  Effect.flatMap(TestListeners, (listeners) =>
+    Ref.set(listeners.listening, listening),
+  );
+
+/** Takes a delivery as a machine does, and returns only its identifier. */
+const takeId = Effect.flatMap(Deliveries, (deliveries) =>
+  Effect.map(
+    deliveries.take,
+    Option.map((job) => job.deliveryId),
+  ),
+);
+
+describe("A machine takes its deliveries", () => {
+  it.effect("oldest first, whatever their due times, until none is left", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(start);
+      const first = (yield* receiveFor(mine)).deliveryId;
+      yield* TestClock.adjust("1 second");
+      const second = (yield* receiveFor(mine)).deliveryId;
+      yield* TestClock.adjust("1 second");
+      const third = (yield* receiveFor(mine)).deliveryId;
+
+      expect(yield* takeId).toEqual(Option.some(first));
+      expect(yield* takeId).toEqual(Option.some(second));
+      expect(yield* takeId).toEqual(Option.some(third));
+      expect(yield* takeId).toEqual(Option.none());
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "skips one that is held, and gives it again once the claim lapses",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        const first = (yield* receiveFor(mine)).deliveryId;
+        yield* TestClock.adjust("1 second");
+        const second = (yield* receiveFor(mine)).deliveryId;
+
+        expect(yield* takeId).toEqual(Option.some(first));
+        const held = yield* deliveries.get(first);
+        expect(yield* takeId).toEqual(Option.some(second));
+        expect(yield* takeId).toEqual(Option.none());
+
+        yield* TestClock.adjust(Duration.toMillis(claimLease) - 1);
+        expect(yield* takeId).toEqual(Option.none());
+        yield* TestClock.adjust("1 milli");
+        expect(yield* takeId).toEqual(Option.some(first));
+
+        expect(
+          held.delivery.claimedUntil &&
+            DateTime.formatIso(held.delivery.claimedUntil),
+        ).toBe(after(Duration.sum(claimLease, Duration.seconds(1))));
+        expect(held.delivery.status).toBe("pending");
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("never gives the dispatcher's, nor a settled one", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(start);
+      yield* receiveFor(billing);
+      const settled = (yield* receiveFor(mine)).deliveryId;
+      yield* attempt(settled, ok, "listen");
+
+      expect(yield* takeId).toEqual(Option.none());
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("builds the job exactly as claim builds the dispatcher's", () =>
+    Effect.gen(function* () {
+      const requests = yield* Requests;
+      const deliveries = yield* Deliveries;
+      const body = new Uint8Array([0, 255, 254, 16, 128]);
+      const received = yield* requests.receive(
+        receiveInput({
+          method: "PUT",
+          headers: {
+            "content-type": "application/octet-stream",
+            "content-length": "5",
+            host: "ingest.example.com",
+            "cf-connecting-ip": "203.0.113.7",
+            "stripe-signature": "t=1,v1=abc",
+          },
+          body,
+          targets: [mine, billing],
+        }),
+      );
+      const [mineId, billingId] = received.deliveries;
+
+      const taken = Option.getOrThrow(yield* deliveries.take);
+      const claimed = Option.getOrThrow(
+        yield* deliveries.claim(billingId ?? DeliveryId.make("")),
+      );
+
+      expect(taken.deliveryId).toBe(mineId!);
+      expect(taken.url).toBe(mine.url);
+      expect(taken.timeoutSeconds).toBe(mine.timeoutSeconds);
+      expect(taken.headers).toEqual({
+        "content-type": "application/octet-stream",
+        "stripe-signature": "t=1,v1=abc",
+        "x-durablehooks-request-id": received.request.id,
+        "x-durablehooks-delivery-id": taken.deliveryId,
+      });
+      // The same request to send, but for its own delivery and URL.
+      const request = (job: DispatchJob) => ({
+        requestId: job.requestId,
+        timeoutSeconds: job.timeoutSeconds,
+        method: job.method,
+        body: job.body,
+        headers: Object.fromEntries(
+          Object.entries(job.headers).filter(
+            ([name]) => name !== "x-durablehooks-delivery-id",
+          ),
+        ),
+      });
+      expect(request(taken)).toEqual(request(claimed));
+      expect(claimed.headers["x-durablehooks-delivery-id"]).toBe(billingId);
+      expect(taken.body).toEqual(body);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "a machine's attempt settles its delivery, and the dispatcher's is ignored",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(mine);
+        yield* deliveries.take;
+
+        const fromDispatcher = yield* attempt(deliveryId, ok, "dispatch");
+        const before = yield* deliveries.get(deliveryId);
+        const fromMachine = yield* attempt(deliveryId, ok, "listen");
+        const afterwards = yield* deliveries.get(deliveryId);
+
+        expect(fromDispatcher.status).toBe("pending");
+        expect(before.attempts).toEqual([]);
+        expect(fromMachine.status).toBe("delivered");
+        expect(afterwards.attempts).toHaveLength(1);
+        expect(afterwards.delivery.claimedUntil).toBeNull();
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("a machine's attempt at the dispatcher's delivery is ignored", () =>
+    Effect.gen(function* () {
+      const deliveries = yield* Deliveries;
+      const { deliveryId } = yield* receiveFor(billing);
+      yield* deliveries.claim(deliveryId);
+
+      const fromMachine = yield* attempt(deliveryId, ok, "listen");
+      const detail = yield* deliveries.get(deliveryId);
+
+      expect(fromMachine.status).toBe("pending");
+      expect(detail.attempts).toEqual([]);
+      expect((yield* attempt(deliveryId, ok, "dispatch")).status).toBe(
+        "delivered",
+      );
+    }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+describe("The machine listening is nudged", () => {
+  it.effect("when a webhook gives it a delivery, and only then", () =>
+    Effect.gen(function* () {
+      yield* receiveFor(billing);
+      expect(yield* nudges).toBe(0);
+      yield* receiveFor(mine);
+      expect(yield* nudges).toBe(1);
+      yield* receiveFor(mine, billing, mine);
+      expect(yield* nudges).toBe(2);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "once per sweep however many are due; with a machine there each is looked at again as a requeued delivery is",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* Database;
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        const { received } = yield* receiveFor(mine, mine, billing);
+        const [one, two, forDispatcher] = received.deliveries as [
+          DeliveryId,
+          DeliveryId,
+          DeliveryId,
+        ];
+        yield* machineListening(true);
+        const before = yield* nudges;
+
+        yield* TestClock.adjust(requeueAfter);
+        const swept = yield* deliveries.sweep;
+        const stored = yield* deliveries.get(one);
+        const log = yield* db
+          .select()
+          .from(changeLog)
+          .orderBy(asc(changeLog.seq));
+
+        expect((yield* nudges) - before).toBe(1);
+        expect(swept.offered).toEqual([one, two]);
+        expect(swept.waiting).toEqual([]);
+        expect(swept.requeued).toEqual([forDispatcher]);
+        // 30 seconds old, so looked at again 30 seconds on, as requeued.
+        expect(
+          stored.delivery.dueAt && DateTime.formatIso(stored.delivery.dueAt),
+        ).toBe(after(Duration.times(requeueAfter, 2)));
+        expect(
+          log
+            .filter((row) => row.kind === "DeliveryOfferedToMachine")
+            .map((row) => [row.subjectId, row.payload]),
+        ).toEqual([
+          [one, expect.objectContaining({ nextDueAt: after("60 seconds") })],
+          [two, expect.objectContaining({ nextDueAt: after("60 seconds") })],
+        ]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "with nobody there, each is left until the end of its hour; and nothing is nudged when only the dispatcher's are due",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(mine);
+        yield* receiveFor(billing);
+        const before = yield* nudges;
+
+        yield* TestClock.adjust(requeueAfter);
+        const swept = yield* deliveries.sweep;
+        const stored = yield* deliveries.get(deliveryId);
+        yield* TestClock.adjust(requeueAfter);
+        const onlyDispatcher = yield* deliveries.sweep;
+
+        expect(swept.waiting).toEqual([deliveryId]);
+        expect(swept.offered).toEqual([]);
+        expect(
+          stored.delivery.dueAt && DateTime.formatIso(stored.delivery.dueAt),
+        ).toBe(after(maxWaitForMachine));
+        expect(onlyDispatcher.requeued).toHaveLength(1);
+        expect((yield* nudges) - before).toBe(1);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "a machine that is told and never takes it: looked at with doubling waits, never past the hour, then given up saying so",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const wakeup = yield* TestWakeup;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(mine);
+        yield* machineListening(true);
+
+        const looks: Array<string> = [];
+        let given: ReadonlyArray<DeliveryId> = [];
+        for (let sweeps = 0; sweeps < 20 && given.length === 0; sweeps++) {
+          const wake = Option.getOrThrow(yield* Ref.get(wakeup.at));
+          yield* TestClock.setTime(DateTime.toEpochMillis(wake));
+          yield* Ref.set(wakeup.at, Option.none());
+          looks.push(DateTime.formatIso(wake));
+          given = (yield* deliveries.sweep).givenUp;
+        }
+        const detail = yield* deliveries.get(deliveryId);
+
+        expect(looks).toEqual([
+          after("30 seconds"),
+          after("60 seconds"),
+          after("2 minutes"),
+          after("4 minutes"),
+          after("8 minutes"),
+          after("16 minutes"),
+          after("31 minutes"),
+          after("46 minutes"),
+          after(maxWaitForMachine),
+        ]);
+        expect(given).toEqual([deliveryId]);
+        expect(detail.attempts[0]?.outcome).toEqual(
+          new Unreachable({ reason: machineDidNotTake }),
+        );
+        expect(detail.delivery.status).toBe("failed");
       }).pipe(Effect.provide(TestLayer)),
   );
 });

@@ -1,12 +1,14 @@
 /**
- * The use cases for deliveries: hand one to a dispatcher, record what came
- * of the attempt, queue again the ones nobody came for, and read them back.
+ * The use cases for deliveries: hand one to its sender, record what came of
+ * the attempt, call again on the senders of the ones nobody came for, and
+ * read them back.
  *
  * Sending is not here. Whatever sends a delivery lives outside the
- * environment, asks for the job with `claim`, and reports with
- * `recordAttempt`. A delivery is sent by the dispatcher Worker or, when its
- * destination says `via: "listen"`, by a machine running `dh listen`; only
- * the first kind is ever put on the queue.
+ * environment, asks for the job, and reports with `recordAttempt`. A
+ * delivery is sent by the dispatcher Worker, which is told of it by the
+ * queue and asks with `claim`; or, when its destination says
+ * `via: "listen"`, by a machine running `dh listen`, which is nudged
+ * through `Listeners` and asks with `take`. The two never send each other's.
  *
  * A delivery is sent at least once, not exactly once. A message can be lost
  * between the environment and a dispatcher, and a dispatcher can stop after
@@ -21,12 +23,13 @@ import * as AttemptId from "../domain/AttemptId.ts";
 import {
   Delivery,
   DeliveryStatus,
-  noMachineListening,
+  type DeliveryVia,
   requeueAfter,
   TimeoutSeconds,
 } from "../domain/Delivery.ts";
 import {
   AttemptRecorded,
+  DeliveryOfferedToMachine,
   DeliveryRequeued,
   DeliveryWaitingForMachine,
 } from "../domain/DeliveryEvent.ts";
@@ -40,6 +43,7 @@ import { Headers } from "../domain/ReceivedRequest.ts";
 import { RequestId } from "../domain/RequestId.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { DispatchQueue } from "./DispatchQueue.ts";
+import { Listeners } from "./Listeners.ts";
 import { RequestRepository } from "./RequestRepository.ts";
 import { Wakeup } from "./Wakeup.ts";
 
@@ -59,7 +63,7 @@ export class DispatchJob extends Schema.Class<DispatchJob>(
   body: Schema.Uint8Array,
 }) {}
 
-/** What a dispatcher reports after trying to send a delivery. */
+/** What a sender reports after trying to send a delivery. */
 export const RecordAttemptInput = Schema.Struct({
   deliveryId: DeliveryId,
   startedAt: Schema.DateTimeUtc,
@@ -82,8 +86,10 @@ export const sweepBatchSize = 100;
 export class Swept extends Schema.Class<Swept>("@durablehooks/delivery/Swept")({
   /** The deliveries put on the queue again. */
   requeued: Schema.Array(DeliveryId),
-  /** Deliveries for a machine, left to wait for one. */
+  /** Deliveries for a machine, left to wait for one: nobody was listening. */
   waiting: Schema.Array(DeliveryId),
+  /** Deliveries for a machine, which the machine listening was told of. */
+  offered: Schema.Array(DeliveryId),
   /** Deliveries for a machine that none took in time, now failed. */
   givenUp: Schema.Array(DeliveryId),
   /** When the environment asked to be woken next, if anything is pending. */
@@ -143,12 +149,24 @@ export class Deliveries extends Context.Service<
     ) => Effect.Effect<Option.Option<DispatchJob>, PersistenceError>;
 
     /**
+     * For a machine that asks for work: claims the oldest pending delivery
+     * that goes `via: "listen"` and that nobody holds, exactly as `claim`
+     * does for a dispatcher, and returns its job. `None` when there is
+     * none. It does not look at `dueAt`: a machine that connects is given
+     * whatever is owed, at once.
+     */
+    readonly take: Effect.Effect<Option.Option<DispatchJob>, PersistenceError>;
+
+    /**
      * Records an attempt and settles the delivery: delivered if the attempt
-     * succeeded, failed if not. An attempt reported for a delivery that is
-     * no longer pending is ignored, and the delivery is returned as it is.
+     * succeeded, failed if not. `by` is who reports it, and only the sender
+     * the delivery belongs to is listened to: an attempt from the other, or
+     * for a delivery that is no longer pending, is ignored, and the
+     * delivery is returned as it is.
      */
     readonly recordAttempt: (
       input: RecordAttemptInput,
+      by: DeliveryVia,
     ) => Effect.Effect<Delivery, DeliveryNotFound | PersistenceError>;
 
     /**
@@ -158,9 +176,10 @@ export class Deliveries extends Context.Service<
      *
      * One the dispatcher sends is put on the queue again. If the queue
      * refuses, those are not changed and the sweep asks to be woken again
-     * after `requeueAfter`. One a machine sends is left to wait for a
-     * machine, or failed as `Unreachable` once it has waited
-     * `maxWaitForMachine`.
+     * after `requeueAfter`. For those a machine sends, the machine
+     * listening is nudged once, and each is looked at again later if one
+     * was there, left until the end of its wait if not, and failed as
+     * `Unreachable` once it has waited `maxWaitForMachine`.
      */
     readonly sweep: Effect.Effect<Swept, PersistenceError>;
 
@@ -196,6 +215,7 @@ export class Deliveries extends Context.Service<
       const deliveries = yield* DeliveryRepository;
       const requests = yield* RequestRepository;
       const queue = yield* DispatchQueue;
+      const listeners = yield* Listeners;
       const wakeup = yield* Wakeup;
       const random = yield* SecureRandom.SecureRandom;
 
@@ -207,26 +227,20 @@ export class Deliveries extends Context.Service<
         return found.value;
       });
 
-      const claim = Effect.fn("Deliveries.claim")(function* (id: DeliveryId) {
-        yield* Effect.annotateCurrentSpan({ "durablehooks.delivery.id": id });
-        const now = yield* DateTime.now;
-        const found = yield* deliveries.findById(id);
-        // A machine's delivery is never the dispatcher's to send, so a
-        // stray queue message cannot send it from the cloud.
-        if (
-          Option.isNone(found) ||
-          !found.value.isDispatched ||
-          !found.value.isClaimable(now)
-        ) {
-          return Option.none<DispatchJob>();
-        }
-        const delivery = found.value;
+      /**
+       * Claims a delivery its sender may take now, and builds the job: the
+       * one way a delivery is handed out, by `claim` and `take` alike.
+       */
+      const handOut = Effect.fnUntraced(function* (
+        delivery: Delivery,
+        now: DateTime.Utc,
+      ) {
         const request = yield* requests.findById(delivery.requestId);
         if (Option.isNone(request)) {
           return Option.none<DispatchJob>();
         }
         // Nothing waits on anything outside the environment between the
-        // check above and this write, so no other claim can come between.
+        // caller's check and this write, so no other claim can come between.
         yield* deliveries.save([delivery.claimed(now)], []);
         return Option.some(
           new DispatchJob({
@@ -243,6 +257,34 @@ export class Deliveries extends Context.Service<
           }),
         );
       });
+
+      const claim = Effect.fn("Deliveries.claim")(function* (id: DeliveryId) {
+        yield* Effect.annotateCurrentSpan({ "durablehooks.delivery.id": id });
+        const now = yield* DateTime.now;
+        const found = yield* deliveries.findById(id);
+        // A machine's delivery is never the dispatcher's to send, so a
+        // stray queue message cannot send it from the cloud.
+        if (
+          Option.isNone(found) ||
+          !found.value.isDispatched ||
+          !found.value.isClaimable(now)
+        ) {
+          return Option.none<DispatchJob>();
+        }
+        return yield* handOut(found.value, now);
+      });
+
+      const take = Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const found = yield* deliveries.oldestForMachine(now);
+        if (Option.isNone(found)) {
+          return Option.none<DispatchJob>();
+        }
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.delivery.id": found.value.id,
+        });
+        return yield* handOut(found.value, now);
+      }).pipe(Effect.withSpan("Deliveries.take"));
 
       /** Asks to be woken for the next due delivery, no earlier than `from`. */
       const wakeForNextDue = Effect.fnUntraced(function* (from: DateTime.Utc) {
@@ -326,43 +368,64 @@ export class Deliveries extends Context.Service<
           "durablehooks.sweep.due": due.length,
         });
 
+        // Once per sweep, however many are due: one nudge sets the machine
+        // asking until it is told there is nothing. Whether it was there
+        // decides what becomes of each of them, those at the end of their
+        // wait included (it says why they failed).
+        const machineListening = due.some((delivery) => !delivery.isDispatched)
+          ? yield* listeners.nudge
+          : false;
+
         const toRequeue: Array<Delivery> = [];
-        const waitEvents: Array<DeliveryWaitingForMachine> = [];
-        const waiting: Array<Delivery> = [];
-        const givenUp: Array<Delivery> = [];
+        const forMachine: Array<Delivery> = [];
+        const machineEvents: Array<
+          DeliveryWaitingForMachine | DeliveryOfferedToMachine
+        > = [];
+        const waiting: Array<DeliveryId> = [];
+        const offered: Array<DeliveryId> = [];
+        const givenUp: Array<{ delivery: Delivery; reason: string }> = [];
         for (const delivery of due) {
-          const action = delivery.whenDue(now);
+          const action = delivery.whenDue(now, machineListening);
           switch (action._tag) {
             case "Requeue":
               toRequeue.push(delivery);
               break;
             case "WaitForMachine":
-              waiting.push(delivery.waitingForMachine(action.until));
-              waitEvents.push(
+              forMachine.push(delivery.waitingForMachine(action.until));
+              machineEvents.push(
                 DeliveryWaitingForMachine.of(delivery, action.until, now),
               );
+              waiting.push(delivery.id);
+              break;
+            case "OfferedToMachine":
+              forMachine.push(delivery.waitingForMachine(action.until));
+              machineEvents.push(
+                DeliveryOfferedToMachine.of(delivery, action.until, now),
+              );
+              offered.push(delivery.id);
               break;
             case "GiveUp":
-              givenUp.push(delivery);
+              givenUp.push({ delivery, reason: action.reason });
               break;
           }
         }
 
         // A machine's deliveries need nothing outside the environment, so
         // they are dealt with whether or not the queue is up.
-        if (waiting.length > 0) {
-          yield* deliveries.save(waiting, waitEvents);
+        if (forMachine.length > 0) {
+          yield* deliveries.save(forMachine, machineEvents);
         }
         yield* Effect.forEach(
           givenUp,
-          (delivery) =>
+          ({ delivery, reason }) =>
             settle(delivery, {
               startedAt: now,
               durationMillis: 0,
-              outcome: new Unreachable({ reason: noMachineListening }),
+              outcome: new Unreachable({ reason }),
             }),
           { discard: true },
         );
+        const givenUpIds = givenUp.map(({ delivery }) => delivery.id);
 
         const queued = yield* requeue(toRequeue, now);
         if (!queued) {
@@ -372,16 +435,18 @@ export class Deliveries extends Context.Service<
           yield* wakeup.noLaterThan(retryAt);
           return new Swept({
             requeued: [],
-            waiting: waiting.map((delivery) => delivery.id),
-            givenUp: givenUp.map((delivery) => delivery.id),
+            waiting,
+            offered,
+            givenUp: givenUpIds,
             nextWakeAt: retryAt,
           });
         }
 
         return new Swept({
           requeued: toRequeue.map((delivery) => delivery.id),
-          waiting: waiting.map((delivery) => delivery.id),
-          givenUp: givenUp.map((delivery) => delivery.id),
+          waiting,
+          offered,
+          givenUp: givenUpIds,
           nextWakeAt: yield* wakeForNextDue(now),
         });
       }).pipe(Effect.withSpan("Deliveries.sweep"));
@@ -392,12 +457,16 @@ export class Deliveries extends Context.Service<
 
       const recordAttempt = Effect.fn("Deliveries.recordAttempt")(function* (
         input: RecordAttemptInput,
+        by: DeliveryVia,
       ) {
         yield* Effect.annotateCurrentSpan({
           "durablehooks.delivery.id": input.deliveryId,
+          "durablehooks.attempt.by": by,
         });
         const delivery = yield* find(input.deliveryId);
-        if (!delivery.isPending) {
+        // The sender that never had the delivery cannot have sent it: such a
+        // report is a bug or a forgery, and changes nothing.
+        if (!delivery.isPending || delivery.via !== by) {
           return delivery;
         }
 
@@ -451,6 +520,7 @@ export class Deliveries extends Context.Service<
 
       return Deliveries.of({
         claim,
+        take,
         recordAttempt,
         sweep,
         scheduleSweep,

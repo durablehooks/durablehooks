@@ -26,6 +26,7 @@ import {
 import * as RequestId from "../domain/RequestId.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { DispatchQueue } from "./DispatchQueue.ts";
+import { Listeners } from "./Listeners.ts";
 import { RequestRepository } from "./RequestRepository.ts";
 import { Wakeup } from "./Wakeup.ts";
 
@@ -143,12 +144,13 @@ export class Requests extends Context.Service<
   {
     /**
      * Stores an incoming webhook with a delivery for each of its targets,
-     * then hands the dispatcher's deliveries to the dispatch queue. A
-     * delivery a machine sends is only stored: it waits for a machine.
+     * then hands the dispatcher's deliveries to the dispatch queue, and
+     * nudges the machine listening if any delivery is a machine's to send.
      *
      * It succeeds once the webhook is stored. If the queue then refuses the
      * deliveries, they stay `pending`: the webhook is safe, it has not been
-     * sent on yet, and `Deliveries.sweep` queues them again.
+     * sent on yet, and `Deliveries.sweep` queues them again. A nudge that
+     * goes nowhere is the same: the delivery waits, and the sweep nudges.
      */
     readonly receive: (
       input: ReceiveRequestInput,
@@ -171,6 +173,7 @@ export class Requests extends Context.Service<
       const repository = yield* RequestRepository;
       const deliveryRepository = yield* DeliveryRepository;
       const queue = yield* DispatchQueue;
+      const listeners = yield* Listeners;
       const wakeup = yield* Wakeup;
       const random = yield* SecureRandom.SecureRandom;
       const withRandom = Effect.provideService(
@@ -219,7 +222,7 @@ export class Requests extends Context.Service<
         yield* repository.add(request, deliveries, events);
 
         // Only the dispatcher's go on the queue. A machine's delivery waits,
-        // pending, for a machine to ask for it.
+        // pending, for a machine to ask for it, which it is nudged to below.
         const dispatched = deliveries.filter(
           (delivery) => delivery.isDispatched,
         );
@@ -242,6 +245,16 @@ export class Requests extends Context.Service<
                 ),
               ),
             );
+        }
+
+        if (deliveries.some((delivery) => !delivery.isDispatched)) {
+          // The webhook is stored, so nothing here may fail the receive;
+          // whether a machine heard is the sweep's concern, not this one's.
+          yield* listeners.nudge.pipe(
+            Effect.catchCause((cause) =>
+              Effect.logError("could not nudge the listener", cause),
+            ),
+          );
         }
 
         const [first] = deliveries;

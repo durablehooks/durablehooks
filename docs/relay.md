@@ -1,19 +1,26 @@
 # The relay: design
 
-Written on 2026-11-28, for milestone 6 of [definition.md](definition.md),
-which is built straight after the dashboard (3b). It comes with a spike,
-`spikes/relay/`, that ran the parts a document cannot settle. Nothing here is
-built in the product yet.
+Written on 2026-11-28, for milestone 4 of [definition.md](definition.md),
+the link, which is built straight after the dashboard (3b).
+
+**What is built.** Slices 1 to 3 of [the build plan](#8-the-build-plan): a
+destination can say `via: "listen"`, `dh listen` holds the socket, and
+deliveries travel over it to an app on the machine. Presence in the
+dashboard (slice 4) and events for `dh tail` and the dashboard (slice 5)
+are designed here and not built. None of it has run on Cloudflare.
+
+A spike came first and ran the parts a document cannot settle. It was
+removed when the relay was built; what it saw is kept in
+[Evidence](#evidence).
 
 Every claim about how Cloudflare or Alchemy behaves carries one of three
 marks:
 
-- **[spike]**: the spike ran it under `alchemy dev` and saw it.
+- **[spike]**: the spike ran it under `alchemy dev` and saw it. Where a test
+  now holds the same thing, Evidence says which.
 - **[read]**: read in the vendored source or in Cloudflare's documentation,
   not run.
 - **[untested]**: neither. It is a plan.
-
-The marks are gathered in [Evidence](#evidence), with what the spike saw.
 
 ## What was already decided
 
@@ -25,7 +32,7 @@ The marks are gathered in [Evidence](#evidence), with what the spike saw.
 - The mockup shows the result as an environment listed under "Linked from a
   machine", with the machine's name and "online".
 - The same socket later carries live deliveries to the dashboard
-  (milestone 5) and replaces the polling in `dh tail`.
+  (milestone 6) and replaces the polling in `dh tail`.
 
 ## Words
 
@@ -59,7 +66,7 @@ The marks are gathered in [Evidence](#evidence), with what the spike saw.
 One endpoint on the API, for every kind of socket to an environment:
 
 ```
-GET /environments/<environmentId>/relay?protocol=1&listener=<id>&machine=<name>
+GET /v1/environments/<environmentId>/relay?protocol=1&listener=<id>&machine=<name>
 Upgrade: websocket
 Authorization: Bearer <session token or API key>
 ```
@@ -115,6 +122,11 @@ export class Settled extends Schema.TaggedClass<Settled>()("Settled", {
   status: DeliveryStatus,
 }) {}
 
+/** The answer to `Outcome` for a delivery the environment does not have. */
+export class Forgotten extends Schema.TaggedClass<Forgotten>()("Forgotten", {
+  deliveryId: DeliveryId,
+}) {}
+
 /** Another machine is the listener now. The socket closes after this. */
 export class Superseded extends Schema.TaggedClass<Superseded>()("Superseded", {
   machine: MachineName,
@@ -126,6 +138,7 @@ export const Down = Schema.Union([
   Job,
   Nothing,
   Settled,
+  Forgotten,
   Superseded,
 ]);
 
@@ -163,12 +176,20 @@ the local runtime **[spike]**, and Cloudflare accepts messages up to 32 MiB
 3. The machine makes the HTTP request, within the job's timeout, and sends
    `Outcome`.
 4. The object records the attempt, settles the delivery and answers
-   `Settled`. The machine sends `Take` again, until it is told `Nothing`.
+   `Settled`. The machine asks again.
 
-The machine also sends `Take` as soon as it is welcomed, so whatever built
-up while it was away comes down oldest first, with no paging and no list of
-what has been announced. It keeps a few takes in flight at once; six, as
-the dispatcher does.
+The machine also asks as soon as it is welcomed, so whatever built up while
+it was away comes down oldest first, with no paging and no list of what has
+been announced. It keeps at most six deliveries in hand at once, takes
+outstanding and requests running together, as the dispatcher's limit is.
+Told `Nothing`, it stops asking until it is told `Waiting` or connects
+again.
+
+Only the listener's own socket may take: a `Take` on a socket that is on
+its way out is not answered. An `Outcome` is honoured from any accepted
+socket, because it is true whichever socket carries it, and a request can
+finish after a takeover. An `Outcome` for a delivery the environment does
+not have is answered `Forgotten`, so the machine stops sending it.
 
 `Outcome` has no `startedAt`. The object stamps it when the outcome
 arrives, as that moment less the duration: a laptop's clock is not trusted
@@ -262,8 +283,16 @@ A browser cannot set a header on a WebSocket, so the dashboard's upgrade is
 authenticated by its session cookie, and the upgrade route must then check
 `Origin`: a cookie alone would let any page open the socket. **[untested]**
 
+The dashboard reaches the API through the web Worker, which passes `/v1`
+on to the API Worker. An upgrade does not survive that hop today: tried by
+hand, the handshake through the web Worker answered 500, because the
+forwarder sends the request again with an HTTP client and streams the body
+back. For the dashboard's socket the web Worker must pass an upgrade
+through as a raw fetch on its service binding. `dh` is unaffected: it is
+given the API Worker's own address.
+
 This is designed here so the endpoint, the framing and the tags are right
-the first time. It is built with milestone 5, not with the link.
+the first time. It is built with milestone 6, not with the link.
 
 ### Rejected transports
 
@@ -285,9 +314,10 @@ the first time. It is built with milestone 5, not with the link.
 **A linked machine is a second dispatcher.** Not a destination, and not a
 new kind of delivery. The dispatcher Worker is told about a delivery by a
 queue message, claims it, sends it and records the attempt. A machine is
-told by the socket, and does the same three things through it. The claim,
-its 90-second lease, `recordAttempt` and the sweep are unchanged and are the
-whole of the guarantee.
+told by the socket, and does the same three things through it. The claim
+and its 90-second lease are the dispatcher's own, built by the same code,
+and with `recordAttempt` and the sweep they are the whole of the
+guarantee.
 
 What the delivery context learns:
 
@@ -303,6 +333,14 @@ What the delivery context learns:
   for a machine that nobody holds. `Deliveries.claim` refuses a delivery
   that is not the dispatcher's, so a stray queue message cannot send one
   from the cloud.
+- **An attempt is recorded only from the sender the delivery belongs to.**
+  `recordAttempt` is told who reports, the dispatcher or a machine, and
+  ignores the wrong one as it ignores an attempt for a delivery already
+  settled.
+
+The query behind `take` names its partial index (`INDEXED BY`). Without
+statistics, which an object never gathers, SQLite's planner preferred a
+wider index and read every pending delivery.
 
 **Rejected: the dispatcher Worker sends through the socket.** The Worker
 would call the object, the object would write to the socket and hold the
@@ -314,7 +352,9 @@ ruled out, and it spends an object's time waiting on a laptop.
 The delivery is created pending and stays so. A machine that connects is
 given it, oldest first. If none has taken it an hour after it was created,
 the object settles it as failed, with one attempt whose outcome is
-`Unreachable`, "no machine was listening".
+`Unreachable`: "No machine was listening.", or, when one was connected and
+did not get to it, "A machine was listening, and did not take it in
+time.".
 
 - **Why wait at all:** the common gap is seconds long. `dh listen` is
   restarted, a laptop wakes, a deploy drops the socket. A webhook sent in
@@ -328,14 +368,12 @@ the object settles it as failed, with one attempt whose outcome is
   be taught to every client for a case the model already describes.
 
 The sweep does this with what it has. A waiting delivery's `dueAt` is first
-30 seconds out, as any delivery's is. When the sweep finds it due and a
-listener is connected, it nudges and pushes `dueAt` out, as it requeues for
-a dispatcher. When nobody is connected, it sets `dueAt` to the hour's end
-and leaves the delivery alone until then: a connecting machine's `Take`
-does not look at `dueAt`.
-
-The hour is the recommendation. It is the user's to set: see
-[Decisions that are the user's](#decisions-that-are-the-users).
+30 seconds out, as any delivery's is. When the sweep finds such deliveries
+due it nudges once, however many there are. If a machine was there, each is
+looked at again after the doubling wait a requeue uses, never past the
+hour's end. If nobody was, `dueAt` goes to the hour's end and the delivery
+is left alone until then: a connecting machine's `Take` does not look at
+`dueAt`. Each of these is written to the change log, as every change is.
 
 ## 3. How routing names it
 
@@ -369,8 +407,9 @@ to show.
 
 **The machine decides where it will send.** The URL comes from the
 environment's routing, which anyone with access to the environment can
-change. So `dh listen` sends only to its own machine (`localhost`,
-`127.0.0.1`, `[::1]`) unless it is started with `--allow-host <host>`, and
+change. So `dh listen` sends only to its own machine (`localhost`, any
+address in `127.0.0.0/8`, `[::1]`) unless it is started with
+`--allow-host <host>`, and
 refuses anything else as `Unreachable` with a reason that says so.
 Otherwise a colleague's `dh apply` could aim a laptop at its own network.
 
@@ -419,8 +458,9 @@ serves nothing.
 
 The route sits beside the `HttpApi` router, as `/api/auth/*` and `/device`
 do, because the answer is a raw 101 with a socket on it. Unlike those it is
-authenticated. Whether `HttpApi` can carry such a response is **[untested]**;
-the plain route is known to work.
+authenticated. `HttpApi` would pass a handler's raw response through
+**[read]**, but the route would then be in the generated client and the
+OpenAPI document as an ordinary GET, which it is not.
 
 The object writes the principal into the socket's attachment. It is the
 record of who is listening, shown with the machine's name.
@@ -430,8 +470,12 @@ session can be revoked, a key deleted, a member removed, and an open socket
 would not know. So no socket lives longer than an hour: the object closes
 one that has reached that age with 4003, and the machine connects again
 through the Worker, which checks again. The object needs no timer for it.
-It looks at a socket's age whenever it is about to send on it, which is the
-only moment an old socket could do any harm. **[untested]**
+It looks at a socket's age whenever it picks the listener's socket, which
+it does before every use of one, the only moment an old socket could do
+any harm. `dh listen` also makes its ordinary call to the API before every
+reconnect, not only the first, so a revoked key stops it there with the
+usual message. The rule is tested; a socket actually reaching an hour is
+not run.
 
 With sign-in off every request is `Anyone`, and anyone who can reach the
 stack can listen, as they can do everything else there.
@@ -477,11 +521,12 @@ Two people who each want every webhook each have an environment, which is
 what the mockup shows: the environment is the thing that is linked.
 
 Watchers are not listeners. Any number may watch, up to a limit set when
-milestone 5 builds them.
+milestone 6 builds them.
 
 **Where the dashboard reads it.** The object answers a new call,
 `presence`, with the listener's machine, principal and times, or nothing.
-The API serves it as `GET /environments/<id>/presence`. For the list of
+The API serves it as `GET /v1/environments/<id>/presence`, and `dh listener`
+prints it. That much is built. For the list of
 environments, the directory must know which ones to ask without waking
 every object: the API Worker, which every upgrade passes through, records
 the machine's name and the time on the environment's row in the control
@@ -579,81 +624,72 @@ only `prod` is deployed, the relay's first real run is there.
 
 ## 8. The build plan
 
-After 3b merges. Each slice ends in something that runs, and each follows
-the "add a use case" recipe: domain, use case, SQLite, `Environment`,
-`EnvironmentLive`, `EnvironmentClient`, then the API and `dh`.
+Each slice ends in something that runs, and each follows the "add a use
+case" recipe: domain, use case, SQLite, `Environment`, `EnvironmentLive`,
+`EnvironmentClient`, then the API and `dh`.
 
-1. **Routing and deliveries learn `via`.** `Destination.via`, the config
-   types, `Target.via`; `Delivery.via` with its migration and index;
+1. **Routing and deliveries learn `via`.** Built. `Destination.via`, the
+   config types, `Target.via`; `Delivery.via` with its migration and index;
    `receive` queues only what the dispatcher sends; the sweep fails a
-   waiting delivery at the hour. _Runs:_ `dh apply` a file with
-   `via: "listen"`, `dh send`, and the delivery shows pending, is never
-   sent from the cloud, and (in a test, with the clock moved) fails as
-   `Unreachable`.
-2. **The socket, with nothing on it yet.** `packages/api/src/Relay.ts`; the
-   object's `fetch`, `webSocketClose` and `webSocketError`; the heartbeat;
-   the upgrade route in the API Worker with the credential check taken out
-   of the middleware; `presence` as a call and an endpoint; `dh listen`
-   that connects, says who it is, and reconnects. _Runs:_ `dh listen`
-   prints that it is listening, and `dh environments` shows the machine
-   online, then offline once it is stopped. An integration test waits out
-   an eviction.
-3. **Deliveries over it.** `Deliveries.take`, the `Listeners` port, `Take`,
-   `Job`, `Nothing`, `Outcome`, `Settled`; `dh listen` sends with the same
-   sender the dispatcher uses and keeps to its own machine. _Runs:_ an
-   end-to-end journey, hosted and local: a webhook posted to ingest
-   arrives at Acme through `dh listen`, `dh deliveries` shows it
-   delivered, and one posted while `dh listen` was stopped arrives when it
-   starts.
-4. **Presence where people see it.** The directory records the machine;
-   the list of environments carries it; the dashboard's switcher shows
-   "Linked from a machine" and "online"; `Superseded` and the takeover.
-   _Runs:_ the mockup's screen, against a real `dh listen`.
-5. **Events on the same socket** (milestone 5). `events=<sequence>`,
-   `Event` frames from the change log, `dh tail` without polling, the
-   dashboard's live deliveries, the `Origin` check.
-
-Slices 1 and 2 do not depend on each other.
+   waiting delivery at the hour.
+2. **The socket.** Built. `packages/api/src/Relay.ts`; the object's `fetch`
+   and `webSocket*` handlers (`RelaySockets.ts`, with its rules in
+   `RelayListener.ts`); the heartbeat; the upgrade route in the API Worker,
+   with the credential check taken out of the middleware so both use it;
+   `presence` as a call and an endpoint; `dh listen`, which connects, says
+   who it is and reconnects; `dh listener`, which shows who is listening.
+3. **Deliveries over it.** Built. `Deliveries.take`, the `Listeners` port,
+   `Take`, `Job`, `Nothing`, `Outcome`, `Settled`, `Forgotten`; `dh listen`
+   sends with the dispatcher's own sender and keeps to its own machine.
+   _Runs:_ end to end, hosted and local, a webhook posted to ingest arrives
+   at an app through `dh listen`, `dh deliveries` shows it delivered, and
+   one posted while `dh listen` was stopped arrives when it starts.
+4. **Presence where people see it.** Not built. The directory records the
+   machine; the list of environments carries it; the dashboard's switcher
+   shows "Linked from a machine" and "online". _Runs:_ the mockup's screen,
+   against a real `dh listen`. It waits for the dashboard's restructuring
+   to land.
+5. **Events on the same socket** (milestone 6). Not built.
+   `events=<sequence>`, `Event` frames from the change log, `dh tail`
+   without polling, the dashboard's live deliveries, the `Origin` check,
+   and the web Worker passing an upgrade through.
 
 No new Cloudflare resource or binding is added, so the token CI deploys
 `prod` with needs nothing new.
 
-## Decisions that are the user's
+## Decisions the user made
 
-These are recommended above and are not the design's to settle alone.
+Each was put with a recommendation and the alternatives, and settled on
+2026-11-28 as recommended.
 
-1. **How long a delivery waits for a machine.** Recommended: an hour, then
-   it fails. The others: fail at once (the simplest, but a webhook sent
-   while `dh listen` restarts is lost until replay exists), or wait for
-   ever (nothing is lost, and Monday morning brings the weekend's webhooks
-   all at once).
-2. **What a person writes.** Recommended: `via: "listen"` on a destination.
-   The others are in section 3.
-3. **Two machines.** Recommended: one listener, the newer takes over. The
-   other: refuse the second unless it says `--takeover`, which is more
-   careful and one more thing to type when moving from a desk to a laptop.
-4. **`dh listen` and the sender.** A machine should classify an outcome
-   exactly as the dispatcher does, which means using `adapters/http`'s
-   `HttpSender`. The lint rule forbids the CLI every adapter. Recommended:
-   narrow the rule to the adapters that are server code (`sqlite`, `d1`),
-   since a listener is a dispatcher and `HttpSender` knows nothing of
-   where it runs. The other: move the sender into a package. Either
-   changes a guard, so it is asked, not assumed.
-5. **Addresses beyond the machine.** Recommended: `dh listen` sends only to
-   loopback addresses unless told `--allow-host`.
+1. **How long a delivery waits for a machine:** an hour, then it fails.
+   Rejected: fail at once (the simplest, but a webhook sent while
+   `dh listen` restarts is lost until replay exists), and wait for ever
+   (nothing is lost, and Monday morning brings the weekend's webhooks all
+   at once).
+2. **What a person writes:** `via: "listen"` on a destination. The others
+   are in section 3.
+3. **Two machines:** one listener, the newer takes over. Rejected: refuse
+   the second unless it says `--takeover`, which is more careful and one
+   more thing to type when moving from a desk to a laptop.
+4. **`dh listen` and the sender:** a machine classifies an outcome exactly
+   as the dispatcher does, with `adapters/http`'s `HttpSender`. The lint
+   rule that kept every adapter from the CLI now names the server adapters
+   (`sqlite`, `d1`): a listener is a dispatcher, and `HttpSender` knows
+   nothing of where it runs. Rejected: moving the sender into a package.
+5. **Addresses beyond the machine:** `dh listen` sends only to loopback
+   addresses unless told `--allow-host`.
 
 ## Evidence
 
 ### What the spike ran
 
-`spikes/relay/` is an object declared the way `Environment` is, a Worker
-that hosts it, a second Worker that reaches it with
-`RelayObject.from(RelayHost)`, and a listener in Effect on Bun. It ran as
+Before anything was built, a spike stood beside the product: an object
+declared the way `Environment` is, a Worker that hosted it, a second Worker
+that reached it across scripts, and a listener in Effect on Bun. It ran as
 `alchemy dev` on a stage of its own (Alchemy 2.0.0-beta.87, workerd
-1.20261026.1), three times in full with the same results.
-`bun spikes/relay/run.ts` runs it again in about four minutes; its
-`README.md` has the table of what was seen. The spike is removed or replaced
-when the relay is built.
+1.20261026.1), three times in full with the same results. It was removed
+when slice 3 was built; it is in the branch's history as `spikes/relay/`.
 
 | Claim                                                                            | Seen                                                                                                                                                                             |
 | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -696,6 +732,37 @@ when the relay is built.
 | `makeCallback` and `scheduleEvent` use the object's native alarm                        | `repos/alchemy/.../compute/durable-objects.mdx`, `Workers/Workerd/DurableObjectAlarmStorage.ts`. |
 | Alchemy's RPC transport owns the auto-response and resets calls in flight on a wake     | `repos/alchemy/packages/alchemy/src/Workers/Workerd/RpcWebSocket.ts`.                            |
 
+### What the tests hold now
+
+`test/integration/relay.test.ts` runs the real upgrade against the stack
+booted in-process, and `e2e/journeys/*/listen.test.ts` run `dh listen` as a
+process with an app behind it. Between them, on the local runtime:
+
+- `Welcome` first; presence with the machine, its principal and online; a
+  takeover (`Superseded`, 4001); a quiet replace (4004); nobody after a
+  clean close; `ping` and `pong`; a protocol not spoken (4002).
+- The object evicted with the socket open: the socket still open and
+  presence still right, and an `Outcome` that arrives after an eviction
+  still recorded.
+- A webhook for a machine: `Waiting`, `Take`, a `Job` with the right
+  request, `Outcome`, `Settled`, and the attempt's start stamped by the
+  environment. `Nothing`, a backlog oldest first, an `Outcome` repeated
+  and one for an unknown delivery, and a 5 MiB body in one frame.
+- A destination the dispatcher sends to, on the same source, still
+  delivered by it.
+- With sign-in on: a session and the environment's own key let in, no
+  credential and another environment's key refused before the object, and
+  a principal header sent by the client replaced.
+- Through `dh`: a webhook arriving at an app, one sent while `dh listen`
+  was stopped arriving when it starts, an address off the machine refused
+  and then sent with `--allow-host`.
+
+The use cases (`take`, the sweep's nudge and its two waits, giving up at
+the hour, an attempt from the wrong sender) are tested on SQLite in
+`adapters/sqlite/test`, and the rules on both ends (which socket is the
+listener, a socket's age, what `dh listen` does on each frame and close,
+six in hand) are tables in `apps/environment/test` and `apps/cli/test`.
+
 ### Untested
 
 - **Everything on Cloudflare itself**: when a real object is evicted, the
@@ -703,21 +770,16 @@ when the relay is built.
   between, what a deploy does to an open socket, a frame of several
   megabytes. The local runtime is workerd, and agreed with the
   documentation wherever both spoke.
-- **The real credentials.** The spike checked a fixed token. Better Auth's
-  session, an API key and `Access.toEnvironment` on the upgrade route are
-  not run.
-- **Whether `HttpApi` can return the 101**, or the route must sit beside it.
-- **The hour**: a socket closed at its age, and a delivery failed when no
-  machine came. Both are ordinary code on things the spike did show (a
-  close with 4003, an alarm with a socket open).
-- **The sweep nudging.** The spike's alarm sent `Waiting`; the real sweep
-  doing it through `Wakeup` and a `Listeners` port is not built.
-- **Six takes at once.** The spike's listener took one at a time.
-- **Watchers**: `events=`, `Event` frames, the cookie and the `Origin`
-  check.
+- **An hour passing on a real socket.** The rule that closes an aged
+  socket is tested; no socket has been left open that long.
+- **`webSocketError`.** Nothing made the runtime call it, in the spike or
+  since. It only logs.
+- **A `Take` from a socket that is not the listener.** The object closes a
+  displaced socket at once, so only a race reaches that branch.
+- **Watchers**: `events=`, `Event` frames, the cookie, the `Origin` check
+  and the upgrade through the web Worker.
 - **The directory's record of a machine**, and presence in the list of
   environments.
-- **`--allow-host`** and the refusal of an address off the machine.
 
 ## Known gaps in this design
 
@@ -726,6 +788,13 @@ when the relay is built.
 - **A `Job` lost on the way down costs 90 seconds,** the length of its
   claim.
 - **An open socket outlives a revoked credential by up to an hour.**
+- **Ctrl-C drops requests in flight.** `dh listen` does not wait for them:
+  their claims lapse and they are offered again, 90 seconds later.
+- **A deploy that adds `via` is briefly ahead of its objects.** A delivery
+  read from an object still on old code has no `via`, and a Worker on new
+  code fails to decode it until the object wakes on the new code.
+- **The dashboard cannot open the socket yet.** An upgrade does not pass
+  through the web Worker's forwarder.
 - **Presence can be up to 75 seconds stale** after a machine vanishes
   without closing.
 - **Offline says nothing about when.** The directory remembers the

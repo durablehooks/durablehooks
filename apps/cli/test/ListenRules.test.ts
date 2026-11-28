@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { ListenerId } from "@durablehooks/api/ListenerId";
 import * as Relay from "@durablehooks/api/Relay";
+import { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
+import { Responded } from "@durablehooks/delivery/domain/Attempt";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Option } from "effect";
 import * as Listen from "../src/Listen.ts";
 import * as ListenRules from "../src/ListenRules.ts";
@@ -122,11 +126,18 @@ describe("ListenRules.onFrame", () => {
   });
 
   test("frames about deliveries are handed on untouched", () => {
-    const waiting = new Relay.Waiting({});
-    expect(ListenRules.onFrame(welcomed, waiting)).toEqual([
-      welcomed,
-      { _tag: "Deliveries", frame: waiting },
-    ]);
+    const deliveryId = DeliveryId.make("dlv_01M8F0TE5CYABT9AWXMDS4RYV2");
+    for (const frame of [
+      new Relay.Waiting({}),
+      new Relay.Nothing({}),
+      new Relay.Settled({ deliveryId, status: "delivered" }),
+      new Relay.Forgotten({ deliveryId }),
+    ]) {
+      expect(ListenRules.onFrame(welcomed, frame)).toEqual([
+        welcomed,
+        { _tag: "Deliveries", frame },
+      ]);
+    }
   });
 });
 
@@ -181,5 +192,202 @@ describe("Listen.relayUrl", () => {
         machine: "m",
       }),
     ).toStartWith("ws://localhost:4401/v1/");
+  });
+});
+
+const idOf = (n: number) =>
+  DeliveryId.make(`dlv_01M8F0TE5CYABT9AWXMDS4RYV${n}`);
+const jobFor = (n: number) =>
+  new DispatchJob({
+    deliveryId: idOf(n),
+    requestId: RequestId.make("req_01M8F0TE5CYABT9AWXMDS4RYV2"),
+    url: `http://localhost:3000/hooks/${n}`,
+    timeoutSeconds: 10,
+    method: "POST",
+    headers: {},
+    body: new Uint8Array(),
+  });
+const reportFor = (n: number): ListenRules.Report => ({
+  outcome: new Relay.Outcome({
+    deliveryId: idOf(n),
+    durationMillis: 12,
+    outcome: new Responded({
+      status: 200,
+      contentType: null,
+      bodyExcerpt: new Uint8Array(),
+    }),
+  }),
+  url: `http://localhost:3000/hooks/${n}`,
+});
+const takes = (count: number): ReadonlyArray<ListenRules.Action> =>
+  Array.from({ length: count }, () => ({
+    _tag: "Send",
+    frame: new Relay.Take({}),
+  }));
+const hands = (
+  overrides: Partial<ListenRules.Hands> = {},
+): ListenRules.Hands => ({
+  ...ListenRules.empty,
+  connected: true,
+  ...overrides,
+});
+const frame = (
+  value: ListenRules.DeliveryFrame,
+): ListenRules.DeliveryEvent => ({ _tag: "Frame", frame: value });
+const unanswered = (...ns: ReadonlyArray<number>) =>
+  new Map(ns.map((n) => [idOf(n), reportFor(n)] as const));
+
+describe("ListenRules.onDelivery", () => {
+  const cases: ReadonlyArray<
+    readonly [
+      string,
+      ListenRules.Hands,
+      ListenRules.DeliveryEvent,
+      ListenRules.Hands,
+      ReadonlyArray<ListenRules.Action>,
+    ]
+  > = [
+    [
+      "welcomed: asks for six",
+      ListenRules.empty,
+      { _tag: "Connected" },
+      hands({ asking: 6 }),
+      takes(6),
+    ],
+    [
+      "welcomed again: sends every unanswered outcome first, then asks for what room is left",
+      {
+        ...ListenRules.empty,
+        running: 2,
+        idle: true,
+        unanswered: unanswered(1, 2),
+      },
+      { _tag: "Connected" },
+      hands({ asking: 4, running: 2, unanswered: unanswered(1, 2) }),
+      [
+        { _tag: "Send", frame: reportFor(1).outcome },
+        { _tag: "Send", frame: reportFor(2).outcome },
+        ...takes(4),
+      ],
+    ],
+    [
+      "Waiting: asks only for the room left",
+      hands({ asking: 2, running: 3 }),
+      frame(new Relay.Waiting({})),
+      hands({ asking: 3, running: 3 }),
+      takes(1),
+    ],
+    [
+      "Waiting with six in hand: asks for nothing",
+      hands({ asking: 1, running: 5 }),
+      frame(new Relay.Waiting({})),
+      hands({ asking: 1, running: 5 }),
+      [],
+    ],
+    [
+      "Waiting after Nothing: asks again",
+      hands({ idle: true }),
+      frame(new Relay.Waiting({})),
+      hands({ asking: 6 }),
+      takes(6),
+    ],
+    [
+      "Job: runs it, and it is in hand as a request now",
+      hands({ asking: 6 }),
+      frame(new Relay.Job({ job: jobFor(1) })),
+      hands({ asking: 5, running: 1 }),
+      [{ _tag: "Run", job: jobFor(1) }],
+    ],
+    [
+      "Nothing: stops asking",
+      hands({ asking: 3, running: 1 }),
+      frame(new Relay.Nothing({})),
+      hands({ asking: 2, running: 1, idle: true }),
+      [],
+    ],
+    [
+      "a request finishes: its outcome is sent and kept until answered",
+      hands({ running: 2 }),
+      { _tag: "Finished", report: reportFor(1) },
+      hands({ running: 1, unanswered: unanswered(1) }),
+      [{ _tag: "Send", frame: reportFor(1).outcome }],
+    ],
+    [
+      "a request finishes with no connection: its outcome waits for the next",
+      { ...ListenRules.empty, running: 1 },
+      { _tag: "Finished", report: reportFor(1) },
+      { ...ListenRules.empty, unanswered: unanswered(1) },
+      [],
+    ],
+    [
+      "Settled: says so, forgets the outcome, and asks again",
+      hands({ asking: 0, running: 5, unanswered: unanswered(1) }),
+      frame(new Relay.Settled({ deliveryId: idOf(1), status: "delivered" })),
+      hands({ asking: 1, running: 5 }),
+      [
+        { _tag: "Settled", report: reportFor(1), status: "delivered" },
+        ...takes(1),
+      ],
+    ],
+    [
+      "Settled while idle: says so, and does not ask",
+      hands({ idle: true, unanswered: unanswered(1) }),
+      frame(new Relay.Settled({ deliveryId: idOf(1), status: "failed" })),
+      hands({ idle: true }),
+      [{ _tag: "Settled", report: reportFor(1), status: "failed" }],
+    ],
+    [
+      "Settled a second time for an outcome sent twice: says nothing more",
+      hands({ asking: 6 }),
+      frame(new Relay.Settled({ deliveryId: idOf(1), status: "delivered" })),
+      hands({ asking: 6 }),
+      [],
+    ],
+    [
+      "Forgotten: forgets the outcome, says so, and asks again",
+      hands({ asking: 5, unanswered: unanswered(1, 2) }),
+      frame(new Relay.Forgotten({ deliveryId: idOf(2) })),
+      hands({ asking: 6, unanswered: unanswered(1) }),
+      [{ _tag: "Forgotten", deliveryId: idOf(2) }, ...takes(1)],
+    ],
+    [
+      "the connection ends: takes are gone with it, requests and outcomes are not",
+      hands({ asking: 3, running: 2, idle: true, unanswered: unanswered(1) }),
+      { _tag: "Disconnected" },
+      {
+        ...ListenRules.empty,
+        running: 2,
+        idle: true,
+        unanswered: unanswered(1),
+      },
+      [],
+    ],
+  ];
+  for (const [name, before, event, after, actions] of cases) {
+    test(name, () => {
+      expect(ListenRules.onDelivery(before, event)).toEqual([after, actions]);
+    });
+  }
+
+  test("never more than six in hand, however the frames come", () => {
+    let current = ListenRules.empty;
+    const step = (event: ListenRules.DeliveryEvent) => {
+      const [next] = ListenRules.onDelivery(current, event);
+      current = next;
+      expect(current.asking + current.running).toBeLessThanOrEqual(
+        ListenRules.maxInHand,
+      );
+    };
+    step({ _tag: "Connected" });
+    for (let n = 1; n <= 6; n++) step(frame(new Relay.Job({ job: jobFor(n) })));
+    step(frame(new Relay.Waiting({})));
+    step(frame(new Relay.Waiting({})));
+    step({ _tag: "Finished", report: reportFor(1) });
+    step(frame(new Relay.Waiting({})));
+    step(
+      frame(new Relay.Settled({ deliveryId: idOf(1), status: "delivered" })),
+    );
+    expect(current).toMatchObject({ asking: 1, running: 5 });
+    expect(ListenRules.maxInHand).toBe(6);
   });
 });

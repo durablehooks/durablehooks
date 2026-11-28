@@ -1,10 +1,12 @@
 /** How deliveries and routing are shown in a terminal. */
 import type { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
-import type { Attempt } from "@durablehooks/delivery/domain/Attempt";
+import type { AttemptOutcome } from "@durablehooks/delivery/domain/Attempt";
 import {
   type Delivery,
+  type DeliveryStatus,
   maxWaitForMachine,
 } from "@durablehooks/delivery/domain/Delivery";
+import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { AppliedRouting } from "@durablehooks/routing/application/Routing";
 import { DateTime } from "effect";
 import { bodyText } from "./RequestFormat.ts";
@@ -19,16 +21,35 @@ export const summaryLine = (delivery: Delivery): string =>
     `${delivery.destination} (${delivery.url})`,
   ].join("  ");
 
-const outcomeText = (attempt: Attempt): string => {
-  switch (attempt.outcome._tag) {
+const outcomeText = (outcome: AttemptOutcome): string => {
+  switch (outcome._tag) {
     case "Responded":
-      return `${attempt.outcome.status}  ${attempt.outcome.contentType ?? "-"}`;
+      return `${outcome.status}  ${outcome.contentType ?? "-"}`;
     case "Unreachable":
-      return `unreachable: ${attempt.outcome.reason}`;
+      return `unreachable: ${outcome.reason}`;
     case "TimedOut":
-      return `timed out after ${attempt.outcome.afterMillis}ms`;
+      return `timed out after ${outcome.afterMillis}ms`;
   }
 };
+
+/**
+ * What `dh listen` prints once a delivery it sent is settled: identifier,
+ * status, how long it took, where it went, and what came of it.
+ */
+export const sentLine = (sent: {
+  readonly deliveryId: DeliveryId;
+  readonly status: DeliveryStatus;
+  readonly durationMillis: number;
+  readonly url: string;
+  readonly outcome: AttemptOutcome;
+}): string =>
+  [
+    sent.deliveryId,
+    sent.status.padEnd(9),
+    `${sent.durationMillis}ms`.padStart(7),
+    sent.url,
+    outcomeText(sent.outcome),
+  ].join("  ");
 
 /** A delivery in full: its line, its request, then each attempt. */
 export const detail = ({ delivery, attempts }: DeliveryDetail): string => {
@@ -46,7 +67,7 @@ export const detail = ({ delivery, attempts }: DeliveryDetail): string => {
   for (const attempt of attempts) {
     lines.push(
       "",
-      `attempt ${attempt.number}  ${DateTime.formatIso(attempt.startedAt)}  ${attempt.durationMillis}ms  ${outcomeText(attempt)}`,
+      `attempt ${attempt.number}  ${DateTime.formatIso(attempt.startedAt)}  ${attempt.durationMillis}ms  ${outcomeText(attempt.outcome)}`,
     );
     if (attempt.outcome._tag === "Responded") {
       lines.push(bodyText(attempt.outcome.bodyExcerpt));

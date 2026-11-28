@@ -7,6 +7,11 @@
  * routing where a webhook goes and hands the answer to the delivery context.
  * Neither context knows about the other, so the place that hosts both joins
  * them.
+ *
+ * The relay's socket (`RelaySockets.ts`) is both a port of the delivery
+ * context, `Listeners`, through which it is nudged, and a caller of it, for
+ * `Take` and `Outcome`. So it is built first, and its message handler is
+ * given the use cases once they exist.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Cloudflare";
@@ -16,6 +21,7 @@ import {
   DispatchQueue,
   DispatchQueueError,
 } from "@durablehooks/delivery/application/DispatchQueue";
+import { Listeners } from "@durablehooks/delivery/application/Listeners";
 import {
   IncomingRequest,
   Requests,
@@ -136,6 +142,16 @@ export default Environment.make(
         }),
       );
 
+      // The relay's socket: its own module, beside the typed calls.
+      const relay = yield* RelaySockets.make(state);
+
+      const ListenersLive = Layer.succeed(
+        Listeners,
+        Listeners.of({
+          nudge: relay.nudge.pipe(Effect.provideContext(runtime)),
+        }),
+      );
+
       const services = yield* Layer.build(
         Layer.mergeAll(
           Requests.layer,
@@ -151,7 +167,9 @@ export default Environment.make(
               StatsRepositorySqlite.layer,
             ),
           ),
-          Layer.provide(Layer.mergeAll(DispatchQueueLive, WakeupLive)),
+          Layer.provide(
+            Layer.mergeAll(DispatchQueueLive, ListenersLive, WakeupLive),
+          ),
           Layer.provide(Layer.succeed(Database, db)),
           Layer.provide(SecureRandom.layerWebCrypto),
         ),
@@ -169,14 +187,17 @@ export default Environment.make(
         ),
       );
 
-      // The relay's socket: its own module, beside the typed calls.
-      const relay = yield* RelaySockets.make(state);
-
       return {
         // The runtime's handlers for the relay socket, which only the runtime
         // calls. Not type-checked against anything: see `RelaySockets.ts`.
         fetch: relay.fetch,
-        webSocketMessage: relay.webSocketMessage,
+        webSocketMessage: (
+          socket: Cloudflare.WebSocket,
+          message: string | ArrayBuffer,
+        ) =>
+          relay
+            .webSocketMessage(socket, message)
+            .pipe(Effect.provideService(Deliveries, deliveries)),
         webSocketClose: relay.webSocketClose,
         webSocketError: relay.webSocketError,
         presence: () => relay.presence.pipe(Effect.flatMap(encodePresence)),
@@ -189,6 +210,13 @@ export default Environment.make(
                 ? Effect.void
                 : Effect.logInfo("sweep queued pending deliveries again", {
                     count: swept.requeued.length,
+                  }),
+            ),
+            Effect.tap((swept) =>
+              swept.offered.length === 0
+                ? Effect.void
+                : Effect.logInfo("sweep told the listener of deliveries", {
+                    count: swept.offered.length,
                   }),
             ),
             Effect.tap((swept) =>
@@ -268,7 +296,11 @@ export default Environment.make(
           ),
         recordAttempt: (input: unknown) =>
           decodeAttempt(input).pipe(
-            Effect.flatMap(deliveries.recordAttempt),
+            // Only the dispatcher calls this; a machine reports over the
+            // relay's socket.
+            Effect.flatMap((attempt) =>
+              deliveries.recordAttempt(attempt, "dispatch"),
+            ),
             Effect.flatMap(encodeDelivery),
           ),
         applyRouting: (environmentId: unknown, definition: unknown) =>

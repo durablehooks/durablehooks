@@ -7,8 +7,10 @@ import { AttemptId } from "../src/domain/AttemptId.ts";
 import {
   claimLease,
   Delivery,
+  machineDidNotTake,
   maxRequeueDelay,
   maxWaitForMachine,
+  noMachineListening,
   requeueAfter,
 } from "../src/domain/Delivery.ts";
 import { DeliveryId } from "../src/domain/DeliveryId.ts";
@@ -136,12 +138,18 @@ describe("Delivery", () => {
     expect(new Delivery(fields).via).toBe("dispatch");
   });
 
-  test("when due, the dispatcher's delivery goes on the queue again", () => {
-    expect(delivery.whenDue(later(requeueAfter))).toEqual({ _tag: "Requeue" });
-    expect(delivery.whenDue(later("3 hours"))).toEqual({ _tag: "Requeue" });
+  test("when due, the dispatcher's delivery goes on the queue again, whoever is listening", () => {
+    for (const listening of [false, true]) {
+      expect(delivery.whenDue(later(requeueAfter), listening)).toEqual({
+        _tag: "Requeue",
+      });
+      expect(delivery.whenDue(later("3 hours"), listening)).toEqual({
+        _tag: "Requeue",
+      });
+    }
   });
 
-  test("when due, a machine's delivery waits for a machine until its hour is up", () => {
+  test("when due with nobody listening, a machine's delivery waits for a machine until its hour is up", () => {
     const until = later(maxWaitForMachine);
 
     expect(Duration.toMinutes(maxWaitForMachine)).toBe(60);
@@ -150,7 +158,7 @@ describe("Delivery", () => {
       Duration.minutes(30),
       Duration.minutes(59),
     ]) {
-      expect(forMachine.whenDue(later(age))).toEqual({
+      expect(forMachine.whenDue(later(age), false)).toEqual({
         _tag: "WaitForMachine",
         until,
       });
@@ -163,11 +171,44 @@ describe("Delivery", () => {
     expect(waiting.isDue(until)).toBe(true);
   });
 
-  test("when due an hour or more after it was created, a machine's delivery is given up", () => {
-    expect(forMachine.whenDue(later(maxWaitForMachine))).toEqual({
-      _tag: "GiveUp",
+  test("when due with a machine listening, it is looked at again as a requeued delivery is, never past its hour", () => {
+    const cases: ReadonlyArray<readonly [Duration.Input, Duration.Input]> = [
+      // age when due, then when it is looked at again
+      [requeueAfter, Duration.seconds(60)],
+      [Duration.seconds(60), Duration.seconds(120)],
+      [Duration.minutes(8), Duration.minutes(16)],
+      [Duration.minutes(30), Duration.minutes(45)],
+      // 15 more minutes would be past the hour: the hour it is.
+      [Duration.minutes(50), maxWaitForMachine],
+      [Duration.seconds(59 * 60 + 59), maxWaitForMachine],
+    ];
+    for (const [age, next] of cases) {
+      expect(forMachine.whenDue(later(age), true)).toEqual({
+        _tag: "OfferedToMachine",
+        until: later(next),
+      });
+    }
+    // The same wait a delivery for the dispatcher is given.
+    expect(forMachine.whenDue(later(Duration.minutes(8)), true)).toMatchObject({
+      until: delivery.requeued(later("8 minutes")).dueAt,
     });
-    expect(forMachine.whenDue(later("2 hours"))).toEqual({ _tag: "GiveUp" });
+  });
+
+  test("when due an hour or more after it was created, a machine's delivery is given up, saying whether a machine was there", () => {
+    for (const age of [maxWaitForMachine, Duration.hours(2)]) {
+      expect(forMachine.whenDue(later(age), false)).toEqual({
+        _tag: "GiveUp",
+        reason: noMachineListening,
+      });
+      expect(forMachine.whenDue(later(age), true)).toEqual({
+        _tag: "GiveUp",
+        reason: machineDidNotTake,
+      });
+    }
+    expect(noMachineListening).toBe("No machine was listening.");
+    expect(machineDidNotTake).toBe(
+      "A machine was listening, and did not take it in time.",
+    );
   });
 
   test("a machine's claim keeps the sweep away until it lapses, even past the hour", () => {
@@ -179,6 +220,9 @@ describe("Delivery", () => {
 
     expect(claimed.isDue(later(maxWaitForMachine))).toBe(false);
     expect(claimed.isDue(lapsesAt)).toBe(true);
-    expect(claimed.whenDue(lapsesAt)).toEqual({ _tag: "GiveUp" });
+    expect(claimed.whenDue(lapsesAt, true)).toEqual({
+      _tag: "GiveUp",
+      reason: machineDidNotTake,
+    });
   });
 });

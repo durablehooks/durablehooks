@@ -1,6 +1,6 @@
 /**
- * The port through which use cases read deliveries, keep their schedule and
- * record attempts.
+ * The port through which use cases read deliveries, find work for a sender,
+ * keep their schedule and record attempts.
  * Deliveries are created with their request, through `RequestRepository`.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
@@ -67,6 +67,14 @@ export class DeliveryRepository extends Context.Service<
       readonly now: DateTime.Utc;
       readonly limit: number;
     }) => Effect.Effect<ReadonlyArray<Delivery>, PersistenceError>;
+
+    /**
+     * The oldest pending delivery that goes `via: "listen"` and that nobody
+     * holds at `now`, whatever its `dueAt`. `None` if there is none.
+     */
+    readonly oldestForMachine: (
+      now: DateTime.Utc,
+    ) => Effect.Effect<Option.Option<Delivery>, PersistenceError>;
 
     /** When the next pending delivery falls due. `None` if none is pending. */
     readonly nextDue: Effect.Effect<

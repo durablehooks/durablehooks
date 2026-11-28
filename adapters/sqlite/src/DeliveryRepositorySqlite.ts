@@ -131,6 +131,40 @@ const changes = (delivery: Delivery) => {
   };
 };
 
+/**
+ * The query behind `oldestForMachine`, exported so a test can read its plan.
+ *
+ * The pending deliveries for a machine are few, so the partial index of them
+ * (`deliveries_pending_listen_id`) is what this must read, walking it in
+ * `id` order and stepping over the few a machine holds. Without statistics,
+ * which nothing ever gathers in an environment's database, SQLite's planner
+ * prefers `deliveries_status_id` instead, and walks every pending delivery.
+ * So the index is named with `INDEXED BY`: SQLite then uses it or refuses
+ * the statement, and never quietly reads another. The condition is written
+ * into the SQL, because SQLite uses a partial index only when it can see
+ * that the query implies the index's own.
+ */
+export const oldestForMachineQuery = (
+  db: Database["Service"],
+  now: DateTime.Utc,
+) =>
+  db
+    .select()
+    .from(deliveries)
+    .where(
+      eq(
+        deliveries.id,
+        sql`(
+          SELECT id FROM deliveries INDEXED BY deliveries_pending_listen_id
+          WHERE status = 'pending' AND via = 'listen'
+            AND (claimed_until IS NULL OR claimed_until <= ${DateTime.toEpochMillis(now)})
+          ORDER BY id
+          LIMIT 1
+        )`,
+      ),
+    )
+    .limit(1);
+
 export const layer = Layer.effect(
   DeliveryRepository,
   Effect.gen(function* () {
@@ -268,6 +302,17 @@ export const layer = Layer.effect(
       return decoded.map((row) => new Delivery(row));
     }, failAs("DeliveryRepository.due"));
 
+    const oldestForMachine = Effect.fn("DeliveryRepository.oldestForMachine")(
+      function* (now: DateTime.Utc) {
+        const rows = yield* oldestForMachineQuery(db, now);
+        const [row] = yield* decodeDeliveryRows(rows);
+        return row === undefined
+          ? Option.none<Delivery>()
+          : Option.some(new Delivery(row));
+      },
+      failAs("DeliveryRepository.oldestForMachine"),
+    );
+
     const nextDue = Effect.gen(function* () {
       const rows = yield* db
         .select({ dueAt: min(deliveries.dueAt) })
@@ -357,6 +402,7 @@ export const layer = Layer.effect(
       countsByRequest,
       pendingCount,
       due,
+      oldestForMachine,
       nextDue,
       save,
       recordAttempt,

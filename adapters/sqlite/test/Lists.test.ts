@@ -59,12 +59,15 @@ const settle = (
       return yield* Effect.die(new Error("no delivery was created"));
     }
     const deliveries = yield* Deliveries;
-    return yield* deliveries.recordAttempt({
-      deliveryId,
-      startedAt: yield* DateTime.now,
-      durationMillis,
-      outcome,
-    });
+    return yield* deliveries.recordAttempt(
+      {
+        deliveryId,
+        startedAt: yield* DateTime.now,
+        durationMillis,
+        outcome,
+      },
+      "dispatch",
+    );
   });
 
 /** The identifier of one of a received request's deliveries, as text. */

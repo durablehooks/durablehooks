@@ -19,7 +19,7 @@
  */
 import { Api, defaultPageSize, defaultWindow } from "@durablehooks/api/Api";
 import * as ListenerId from "@durablehooks/api/ListenerId";
-import { Presence } from "@durablehooks/api/Relay";
+import { Outcome, Presence } from "@durablehooks/api/Relay";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import {
   DeliveryDetail,
@@ -1373,6 +1373,37 @@ const activity = Command.make(
  */
 let stoppedByPerson = false;
 
+/** The JSON form of an `Outcome`, as the relay's contract encodes it. */
+const encodeOutcome = Schema.encodeSync(Schema.toCodecJson(Outcome));
+
+/**
+ * Says, on stderr, when nothing in the environment's routing is sent by
+ * `dh listen`: it would listen and never be given anything. Only a hint,
+ * so a routing it cannot read says nothing.
+ */
+const warnIfNothingGoesHere = Effect.fnUntraced(function* (
+  api: ApiClient,
+  environmentId: EnvironmentId,
+) {
+  const applied = yield* api.routing
+    .get({ params: { environmentId } })
+    .pipe(Effect.option);
+  if (Option.isNone(applied)) {
+    return;
+  }
+  const destinations = Object.values(applied.value.definition.destinations);
+  if (destinations.some((destination) => destination.via === "listen")) {
+    return;
+  }
+  yield* Console.error(
+    [
+      "No destination in this environment's routing goes via dh listen, so nothing will be sent here.",
+      'Give one `via: "listen"` in durablehooks.config.ts, then run `dh apply`:',
+      '  app: { url: "http://localhost:3000/webhooks", via: "listen" },',
+    ].join("\n"),
+  );
+});
+
 const listen = Command.make(
   "listen",
   {
@@ -1382,16 +1413,27 @@ const listen = Command.make(
       ),
       Flag.optional,
     ),
+    allowHost: Flag.String("allow-host").pipe(
+      Flag.withDescription(
+        "Also send to this host, not only to this machine (localhost, 127.0.0.0/8, [::1]). Repeat for more than one",
+      ),
+      Flag.atLeast(0),
+    ),
   },
-  Effect.fn(function* ({ name }) {
+  Effect.fn(function* ({ name, allowHost }) {
+    const root = yield* dh;
     const where = yield* target;
     const environmentId = yield* environment;
     const api = yield* client;
+    // Once, after the first check has shown the environment is reachable.
+    const warnOnce = yield* Effect.cached(
+      warnIfNothingGoesHere(api, environmentId),
+    );
     // The ordinary call made before each connection: it is where a bad
     // credential or an environment that is not the caller's fails.
     const check = api.relay
       .presence({ params: { environmentId } })
-      .pipe(Effect.asVoid, sessionEnded);
+      .pipe(Effect.asVoid, sessionEnded, Effect.andThen(warnOnce));
     const machine = yield* MachineName.current(name);
     const listener = yield* ListenerId.generate.pipe(
       Effect.provide(SecureRandom.layerWebCrypto),
@@ -1405,6 +1447,7 @@ const listen = Command.make(
         token: tokenOf(where.credential),
         listener,
         machine,
+        allowHosts: allowHost,
         report: (event) => {
           switch (event._tag) {
             case "Welcomed":
@@ -1423,6 +1466,24 @@ const listen = Command.make(
                       : event.ending.why
                 }). Connecting again in ${Math.ceil(event.retryInMillis / 1000)}s.`,
               );
+            // Stdout is one line per delivery once it is settled; with
+            // --json, the outcome reported, in the contract's encoding.
+            case "Settled":
+              return Console.log(
+                root.json
+                  ? JSON.stringify(encodeOutcome(event.report.outcome))
+                  : DeliveryFormat.sentLine({
+                      deliveryId: event.report.outcome.deliveryId,
+                      status: event.status,
+                      durationMillis: event.report.outcome.durationMillis,
+                      url: event.report.url,
+                      outcome: event.report.outcome.outcome,
+                    }),
+              );
+            case "Forgotten":
+              return Console.error(
+                `The environment has no delivery ${event.deliveryId}, so what came of it was not recorded.`,
+              );
           }
         },
       },
@@ -1438,7 +1499,7 @@ const listen = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Connect this machine to the environment, and keep it connected until Ctrl-C",
+    "Connect this machine to the environment, and send it the deliveries that go via dh listen, until Ctrl-C",
   ),
 );
 

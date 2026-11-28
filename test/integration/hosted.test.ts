@@ -19,7 +19,15 @@ import { join } from "node:path";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
-import { principalHeader } from "@durablehooks/api/Relay";
+import {
+  type Down,
+  Outcome,
+  principalHeader,
+  Take,
+  UpFrame,
+} from "@durablehooks/api/Relay";
+import { Responded } from "@durablehooks/delivery/domain/Attempt";
+import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { local as localEnvironment } from "@durablehooks/kernel/EnvironmentId";
 import { Effect, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
@@ -773,6 +781,85 @@ test(
       listener,
       principal: { _tag: "SignedInUser" },
     });
+  }).pipe(Effect.scoped),
+  { timeout: 120_000 },
+);
+
+test(
+  "with sign-in on, a webhook sent to an environment's slug goes down a key holder's relay socket and is settled",
+  Effect.gen(function* () {
+    const { apiUrl, ingestUrl } = yield* stack;
+    const owner = yield* apiAs(apiUrl, yield* ownerToken);
+    const workspace = yield* owner.workspaces.create({
+      payload: { name: "Relay deliveries" },
+    });
+    const environment = yield* owner.environments.create({
+      params: { workspaceId: workspace.id },
+      payload: { name: "development" },
+    });
+    yield* owner.routing.apply({
+      params: { environmentId: environment.id },
+      payload: Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: {
+          app: { url: "http://localhost:3000/webhooks", via: "listen" },
+        },
+        connections: [{ source: "stripe", destination: "app" }],
+      }),
+    });
+    const key = yield* owner.keys.issue({
+      params: { environmentId: environment.id },
+      payload: { name: "laptop" },
+    });
+    const listener = yield* RelaySocket.newListener.pipe(
+      Effect.provide(SecureRandom.layerWebCrypto),
+    );
+    const socket = yield* RelaySocket.open(
+      relayUrl(apiUrl, environment.id, listener),
+      { headers: { authorization: `Bearer ${key.secret}` } },
+    );
+    expect((yield* socket.nextFrame)._tag).toBe("Welcome");
+    const encodeUp = Schema.encodeSync(UpFrame);
+
+    const sent = yield* HttpClient.execute(
+      HttpClientRequest.post(`${ingestUrl}/in/${environment.slug}/stripe`).pipe(
+        HttpClientRequest.bodyText('{"live":false}', "application/json"),
+      ),
+    );
+    expect(sent.status).toBe(200);
+    expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+    yield* socket.send(encodeUp(new Take({})));
+    const job: Down = yield* socket.nextFrame;
+    if (job._tag !== "Job") {
+      return yield* Effect.die(new Error(`expected a Job, got ${job._tag}`));
+    }
+    expect(new TextDecoder().decode(job.job.body)).toBe('{"live":false}');
+    yield* socket.send(
+      encodeUp(
+        new Outcome({
+          deliveryId: job.job.deliveryId,
+          durationMillis: 7,
+          outcome: new Responded({
+            status: 204,
+            contentType: null,
+            bodyExcerpt: new Uint8Array(),
+          }),
+        }),
+      ),
+    );
+
+    expect(yield* socket.nextFrame).toMatchObject({
+      _tag: "Settled",
+      deliveryId: job.job.deliveryId,
+      status: "delivered",
+    });
+    const detail = yield* owner.deliveries.get({
+      params: {
+        environmentId: environment.id,
+        deliveryId: job.job.deliveryId,
+      },
+    });
+    expect(detail.delivery.status).toBe("delivered");
+    expect(detail.attempts).toHaveLength(1);
   }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );

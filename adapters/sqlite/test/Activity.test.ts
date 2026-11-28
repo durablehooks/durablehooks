@@ -42,16 +42,19 @@ const settle = (
       return yield* Effect.die(new Error("no delivery was created"));
     }
     const deliveries = yield* Deliveries;
-    return yield* deliveries.recordAttempt({
-      deliveryId,
-      startedAt: yield* DateTime.now,
-      durationMillis,
-      outcome: new Responded({
-        status,
-        contentType: null,
-        bodyExcerpt: new Uint8Array(),
-      }),
-    });
+    return yield* deliveries.recordAttempt(
+      {
+        deliveryId,
+        startedAt: yield* DateTime.now,
+        durationMillis,
+        outcome: new Responded({
+          status,
+          contentType: null,
+          bodyExcerpt: new Uint8Array(),
+        }),
+      },
+      "dispatch",
+    );
   });
 
 const noon = Date.UTC(2026, 10, 26, 12, 0, 0);

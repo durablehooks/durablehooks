@@ -10,10 +10,10 @@
  * texts `ping` and `pong`, which are not JSON: the runtime answers `ping`
  * for the object, without waking it, only when the message matches exactly.
  *
- * Every frame is defined here, so the file is the whole protocol. The first
- * slice of the relay uses only `Connect`, `Welcome`, `Superseded`, the
- * heartbeat and the close codes; deliveries (`Waiting`, `Take`, `Job`,
- * `Nothing`, `Outcome`, `Settled`) travel on it in the next.
+ * Every frame is defined here, so the file is the whole protocol: `Connect`,
+ * `Welcome`, `Superseded`, the heartbeat and the close codes hold the socket
+ * up; `Waiting`, `Take`, `Job`, `Nothing`, `Outcome`, `Settled` and
+ * `Forgotten` carry deliveries on it.
  */
 import { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
 import { AttemptOutcome } from "@durablehooks/delivery/domain/Attempt";
@@ -72,6 +72,14 @@ export class Settled extends Schema.TaggedClass<Settled>()("Settled", {
   status: DeliveryStatus,
 }) {}
 
+/**
+ * The answer to `Outcome` for a delivery the environment does not have, so
+ * the machine stops sending it again. Nothing was recorded.
+ */
+export class Forgotten extends Schema.TaggedClass<Forgotten>()("Forgotten", {
+  deliveryId: DeliveryId,
+}) {}
+
 /** Another machine is the listener now. The socket closes after this. */
 export class Superseded extends Schema.TaggedClass<Superseded>()("Superseded", {
   machine: MachineName,
@@ -83,6 +91,7 @@ export const Down = Schema.Union([
   Job,
   Nothing,
   Settled,
+  Forgotten,
   Superseded,
 ]);
 export type Down = typeof Down.Type;

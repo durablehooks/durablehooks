@@ -9,19 +9,28 @@
  * who it is lives in its tag and attachment, and when it last pinged in the
  * runtime. Every decision is made by the pure rules of `RelayListener.ts`
  * from what the runtime says now, through `listener`, the one place that
- * picks the listener's socket. Presence, an arrival's takeover and (later)
- * the nudge all go through it.
+ * picks the listener's socket. Presence, an arrival's takeover, the nudge
+ * (`Waiting`) and who may `Take` all go through it.
+ *
+ * Deliveries travel on it as a dispatcher's do (docs/relay.md, section 2):
+ * the machine asks with `Take` and is given the oldest delivery waiting for
+ * a machine (`Deliveries.take`), or `Nothing`; it reports with `Outcome`,
+ * which is recorded as the machine's attempt and answered with `Settled`,
+ * or `Forgotten` for a delivery this environment does not have. A claimed
+ * delivery is a row, not a promise held here, so an `Outcome` that arrives
+ * after the object was evicted is recorded all the same.
  *
  * The relay keeps no timer and never sets the alarm, which belongs to the
- * sweep (`Wakeup`). A socket that reached its age is closed when `listener`
- * comes across it.
+ * sweep (`Wakeup`): a delivery nobody took falls due, and the sweep nudges
+ * again. A socket that reached its age is closed when `listener` comes
+ * across it.
  *
  * The handlers are not checked by the types: `make` in `EnvironmentLive`
  * checks what it returns only against `EnvironmentRpc`, so a misspelt
- * handler compiles and is never called. `fetch`, `webSocketMessage` and
- * `webSocketClose` are each reached by a test in
- * `test/integration/relay.test.ts`; `webSocketError` only logs, and no test
- * can make the runtime call it.
+ * handler compiles and is never called. `fetch`, `webSocketMessage` (each
+ * frame, and a `ping` the auto-response misses) and `webSocketClose` are
+ * each reached by a test in `test/integration/relay.test.ts`;
+ * `webSocketError` only logs, and no test can make the runtime call it.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
@@ -29,20 +38,27 @@ import {
   Connect,
   DownFrame,
   type Down,
+  Forgotten,
   heartbeatSeconds,
+  Job,
+  Nothing,
+  type Outcome,
   ping,
   pong,
   Presence,
   principalHeader,
   PrincipalHeader,
   protocolVersion,
+  Settled,
   socketLifetimeSeconds,
   Superseded,
   UpFrame,
+  Waiting,
   Welcome,
 } from "@durablehooks/api/Relay";
+import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import type { RuntimeContext } from "alchemy";
-import { DateTime, Effect, Option, Schema } from "effect";
+import { DateTime, Duration, Effect, Option, Schema } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
   arrival,
@@ -160,6 +176,130 @@ export const make = Effect.fn("RelaySockets.make")(function* (
     return { now, listener: selection.listener };
   }).pipe(Effect.withSpan("RelaySockets.listener"));
 
+  /**
+   * Tells the listener there may be work: `Waiting` on its socket. False
+   * when there is no listener, or its socket cannot be written to, which
+   * comes to the same thing.
+   */
+  const nudge = Effect.gen(function* () {
+    const found = yield* listener;
+    if (Option.isNone(found.listener)) {
+      return false;
+    }
+    return yield* send(found.listener.value.socket, new Waiting({})).pipe(
+      Effect.as(true),
+    );
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("relay: could not nudge the listener", cause).pipe(
+        Effect.as(false),
+      ),
+    ),
+    Effect.withSpan("RelaySockets.nudge"),
+  );
+
+  /** Whether `socket` is the listener's, as `listener` picks it now. */
+  const isListener = Effect.fnUntraced(function* (
+    socket: Cloudflare.WebSocket,
+  ) {
+    const found = yield* listener;
+    if (Option.isNone(found.listener)) {
+      return false;
+    }
+    const mine = yield* Effect.option(
+      socket.getAttachment(ListenerAttachmentWire),
+    );
+    // By what the socket carries, not by object identity: the runtime may
+    // hand the same socket to a handler and to `getWebSockets` as two
+    // objects. A listener's identifier and when it connected name one
+    // socket.
+    const current = found.listener.value.attachment.value;
+    return (
+      Option.isSome(mine) &&
+      mine.value.listener === current.listener &&
+      DateTime.Equivalence(mine.value.connectedAt, current.connectedAt)
+    );
+  });
+
+  /**
+   * `Take`: the oldest delivery waiting for a machine, claimed for this
+   * one. Only the listener may take, so a socket on its way out (displaced,
+   * aged) is never handed work; it is not answered at all.
+   */
+  const take = Effect.fn("RelaySockets.take")(function* (
+    socket: Cloudflare.WebSocket,
+  ) {
+    if (!(yield* isListener(socket))) {
+      return yield* Effect.logInfo("relay: a Take from a socket not listening");
+    }
+    const deliveries = yield* Deliveries;
+    const job = yield* deliveries.take.pipe(
+      // `Nothing` sets the machine waiting for `Waiting`, which the sweep
+      // sends again once the delivery falls due.
+      Effect.catch((error) =>
+        Effect.logError("relay: could not take a delivery", error).pipe(
+          Effect.as(Option.none()),
+        ),
+      ),
+    );
+    yield* send(
+      socket,
+      Option.match(job, {
+        onNone: (): Down => new Nothing({}),
+        onSome: (found): Down => new Job({ job: found }),
+      }),
+    );
+  });
+
+  /**
+   * `Outcome`: the machine's attempt. Honoured from any listener socket,
+   * since it is true whichever socket carries it: a request can finish
+   * after its socket was replaced. The attempt starts when the outcome
+   * arrives, less the duration: a laptop's clock does not order attempts.
+   */
+  const outcome = Effect.fn("RelaySockets.outcome")(function* (
+    socket: Cloudflare.WebSocket,
+    reported: Outcome,
+  ) {
+    const deliveries = yield* Deliveries;
+    const durationMillis = Math.max(0, reported.durationMillis);
+    const startedAt = DateTime.subtractDuration(
+      yield* DateTime.now,
+      Duration.millis(durationMillis),
+    );
+    const answer = yield* deliveries
+      .recordAttempt(
+        {
+          deliveryId: reported.deliveryId,
+          startedAt,
+          durationMillis,
+          outcome: reported.outcome,
+        },
+        "listen",
+      )
+      .pipe(
+        Effect.map(
+          (delivery): Down | undefined =>
+            new Settled({ deliveryId: delivery.id, status: delivery.status }),
+        ),
+        Effect.catchTag("DeliveryNotFound", (error) =>
+          Effect.succeed<Down | undefined>(
+            new Forgotten({ deliveryId: error.id }),
+          ),
+        ),
+        // Unanswered, the machine keeps the outcome and sends it again on
+        // its next connection.
+        Effect.catch((error) =>
+          Effect.logError("relay: could not record an outcome", error).pipe(
+            Effect.as<Down | undefined>(undefined),
+          ),
+        ),
+      );
+    if (answer !== undefined) {
+      yield* send(socket, answer);
+    }
+  });
+
   const presence = Effect.gen(function* () {
     const found = yield* listener;
     return new Presence({
@@ -256,11 +396,12 @@ export const make = Effect.fn("RelaySockets.make")(function* (
       if (Option.isNone(frame)) {
         return yield* Effect.logWarning("relay: a frame that is not one");
       }
-      // Deliveries over the socket (`Take`, `Outcome`) come in the next
-      // slice; until then a frame is read and set aside.
-      yield* Effect.logInfo("relay: a frame not handled yet", {
-        tag: frame.value._tag,
-      });
+      switch (frame.value._tag) {
+        case "Take":
+          return yield* take(socket);
+        case "Outcome":
+          return yield* outcome(socket, frame.value);
+      }
     });
 
   const webSocketClose = (
@@ -283,5 +424,6 @@ export const make = Effect.fn("RelaySockets.make")(function* (
     webSocketError,
     presence,
     listener,
+    nudge,
   };
 });

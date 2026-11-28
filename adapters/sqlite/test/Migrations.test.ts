@@ -10,7 +10,8 @@ import { it } from "@durablehooks/testing/it";
 import { SqliteClient } from "@effect/sql-sqlite-bun";
 import * as BunDrizzle from "drizzle-orm/effect-sqlite-bun";
 import { migrate } from "drizzle-orm/effect-sqlite-bun/migrator";
-import { Effect, Layer, Option } from "effect";
+import { sql as drizzleSql } from "drizzle-orm";
+import { DateTime, Effect, Layer, Option } from "effect";
 import { cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -152,6 +153,44 @@ describe("Migrations", () => {
         expect(plan.map((row) => row.detail).join("\n")).toContain(
           "deliveries_pending_listen_id",
         );
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+  it.effect(
+    "a machine's take reads the index of deliveries waiting for a machine, with no statistics gathered",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+          INSERT INTO deliveries
+            (id, environment_id, request_id, destination, url, via, status, created_at, due_at)
+          SELECT printf('dlv_%05d', i), 'env', 'req', 'app', 'http://x',
+                 CASE WHEN i % 100 = 0 THEN 'listen' ELSE 'dispatch' END,
+                 CASE WHEN i % 3 = 0 THEN 'delivered' ELSE 'pending' END, i, i
+          FROM n
+        `;
+        // No ANALYZE, as in every environment's database: nothing gathers
+        // statistics there. The plan is of the very statement the
+        // repository runs.
+        const query = DeliveryRepositorySqlite.oldestForMachineQuery(
+          db,
+          DateTime.makeUnsafe(0),
+        );
+        const plan = yield* db.all<{ detail: string }>(
+          drizzleSql`EXPLAIN QUERY PLAN ${query.getSQL()}`,
+        );
+        const found = yield* query;
+        const details = plan.map((row) => row.detail);
+
+        expect(details).toContain(
+          "SCAN deliveries USING INDEX deliveries_pending_listen_id",
+        );
+        expect(details.join("\n")).not.toContain("deliveries_status_id");
+        expect(details.join("\n")).not.toMatch(/SCAN deliveries$/m);
+        // The oldest pending one for a machine.
+        expect(found.map((row) => row.id)).toEqual(["dlv_00100"]);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 });

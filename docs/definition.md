@@ -48,6 +48,7 @@ Apache-2.0.
 | First deploy        | The `workers.dev` addresses of the owner's Cloudflare account, signed in to with `alchemy profile edit --add Cloudflare`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Custom domain       | Optional, set when deploying with `DURABLEHOOKS_DOMAIN`. The site is served at the domain itself, with `www.` redirecting to it; the API, sign-in and `/device` at `api.<domain>`; ingest at `in.<domain>`. Every Worker keeps its `workers.dev` address too. The domain's zone must be in the account being deployed to: Cloudflare attaches a custom domain only from the Worker's own account.                                                                                                                                                                                                                                                          |
 | Delivery timeout    | A destination may say how long it has to answer, `timeoutSeconds`: a whole number from 1 to 30, 30 when absent, in the config file and the API alike. A delivery keeps the timeout it was created with, as it keeps its URL. 30 is the ceiling because a claim lasts 90 seconds.                                                                                                                                                                                                                                                                                                                                                                           |
+| Via `dh listen`     | A destination may say `via: "listen"` in the config file: the machine running `dh listen` sends to its URL, from where it is, instead of the dispatcher. Such a delivery waits, pending, for up to an hour after it was created for a machine to take it, and then fails as `Unreachable`. The machine sends only to itself unless started with `--allow-host`, because anyone with access to the environment can change its routing. The design is in `docs/relay.md`.                                                                                                                                                                                    |
 | Transient failures  | The control database's adapter sends a statement again after a failure that passes on its own: refused (busy, overloaded) for any statement, outcome unknown (connection lost, database reset) only for a read. Five more tries over about a second, jittered. Better Auth's statements get the same, through the binding it is given. What is left is a 503 with `Retry-After`, never a 500; `dh` asks again on a 503 when the request is safe to repeat.                                                                                                                                                                                                 |
 
 ## Architecture
@@ -172,9 +173,16 @@ Each ends in something that runs.
      menu, and a trace link. Not built: inviting a member (sign-in has no
      email), sign-in with GitHub or Google, editing routing, and search by
      path or header.
-4. The link: a hosted environment relays to a developer's machine through
-   `dh listen` (see "Local development"). Moved ahead of retries, because
-   it is how a webhook under development reaches localhost at all.
+4. **The link.** Built, not yet deployed: a hosted environment relays to a
+   developer's machine through `dh listen` (see "Local development"), over
+   a hibernatable WebSocket to the environment's object, through the API
+   Worker. A destination says `via: "listen"`; the machine asks for the
+   oldest delivery waiting for it, sends it with the dispatcher's own
+   sender, and reports the attempt; `dh listener` says who is listening.
+   Moved ahead of retries, because it is how a webhook under development
+   reaches localhost at all. Left for later: the linked machine in the
+   dashboard and in the list of environments, which needs the directory to
+   record it.
 5. Hosted ingest and delivery: retries with backoff, and replay. The sweep
    that re-queues deliveries left pending is done, ahead of the rest: an
    environment wakes itself with its object's alarm, and retries will use
@@ -249,7 +257,24 @@ Each ends in something that runs.
   and a delivery carries `traceparent` to its destination, but traces are not
   exported anywhere yet.
 - **A destination can be any URL,** including private addresses. That is
-  right for local development and must be restricted before hosting.
+  right for local development and must be restricted before hosting. When
+  it is, a refused `localhost` URL is the moment to suggest `via: "listen"`.
+- **A delivery through `dh listen` can be sent twice,** as through the
+  dispatcher and for the same reasons; and a `Job` lost on the way down
+  costs 90 seconds, the length of its claim.
+- **A machine is believed.** The environment records the outcome a
+  listener reports, as it records the dispatcher's. It stamps the
+  attempt's time itself, and takes only outcomes for deliveries that go
+  `via: "listen"`.
+- **An open relay socket outlives a revoked credential** by up to an hour,
+  the most a socket lives before its machine connects again and is checked
+  again.
+- **Presence can be up to 75 seconds stale** after a machine vanishes
+  without closing, and offline says nothing about when it left.
+- **The relay is unproven on Cloudflare.** Everything about it ran in the
+  local runtime (workerd), which agreed with Cloudflare's documentation;
+  only `prod` will show eviction, a deploy with sockets open, and frames of
+  several megabytes there.
 
 ## Open questions
 

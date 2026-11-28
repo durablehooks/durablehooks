@@ -23,6 +23,9 @@ is written and acknowledged where it arrives. It is written in
 - Delivery: each webhook is sent once to every connected destination, byte
   for byte, and the attempt is recorded with its status, timing and the start
   of the response.
+- `dh listen`: a hosted environment hands the deliveries of destinations
+  that say `via: "listen"` to your machine, which sends them to the app you
+  are developing and reports back.
 - An API for all of it, and `dh`, a command line client of that API.
 - A dashboard on the same API: what an environment received and delivered,
   every request with its body and what became of each delivery, its
@@ -80,6 +83,8 @@ bun dh apply                 # acts on the environment login selected
 bun dh keys create ci        # prints the key's secret, once
 bun dh --local requests list # the local stack, for one command
 bun dh use local             # the local stack until `bun dh use <environment>`
+bun dh listen                # sends this environment's via: "listen" deliveries
+                             # to your machine, until Ctrl-C
 ```
 
 `dh login` opens a page where you sign in, or create your account the first
@@ -111,12 +116,28 @@ answer a delivery: a whole number from 1 to 30, and 30 when it is left out.
 An attempt that takes longer is recorded as timed out. `dh apply` refuses a
 value outside that range and changes nothing.
 
+A destination with `via: "listen"` is sent by the machine running
+`dh listen`, from there, so its `url` is an address on that machine:
+
+```ts
+app: { url: "http://localhost:3000/webhooks/stripe", via: "listen" },
+```
+
+`dh listen` prints a line for each delivery once the environment has
+recorded it (`--json` for the outcome it reported). A webhook sent while
+nobody is listening waits up to an hour for a machine, then fails as
+unreachable. `dh listen` sends only to its own machine (`localhost`,
+`127.0.0.0/8`, `[::1]`) unless started with `--allow-host <host>`: the URL
+comes from routing anyone in the environment can change. Give `dh` the API
+Worker's address, not the site's: the relay's socket is not passed on by the
+web Worker.
+
 ## Where it is going
 
-A link from hosted environments to your machine, so webhooks from a real
-provider reach the app you are developing; then retries and replay. The plan
-and the reasoning behind the architecture are in
-[docs/definition.md](docs/definition.md).
+Retries and replay, then the dashboard pushed live over the relay's socket.
+The plan and the reasoning behind the architecture are in
+[docs/definition.md](docs/definition.md); the relay's design is in
+[docs/relay.md](docs/relay.md).
 
 ## Licence
 

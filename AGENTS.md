@@ -30,11 +30,14 @@ own Bun configuration, and none needs a Cloudflare account:
 ```
 apps/          thin deployables: wiring only, no business rules
   ingest/        Worker: the public endpoint senders post to
-  api/           Worker: serves the management API contract and sign-in
+  api/           Worker: serves the management API contract, sign-in, and the
+                 relay's upgrade
   environment/   the environment Durable Object, the Worker that hosts it,
-                 and the dispatch queue
+                 the dispatch queue, and the object's side of the relay's
+                 socket (`RelaySockets.ts`, `RelayListener.ts`)
   dispatcher/    Worker: takes deliveries off the queue and sends them
-  cli/           dh, a client of the API contract, and the config file's types
+  cli/           dh, a client of the API contract, and the config file's
+                 types. `dh listen` is a dispatcher for one machine
   dashboard/     the dashboard: a single-page app on the API contract, built
                  for the browser and served by the web Worker under /app
   web/           Worker: the one origin a browser opens. The public site
@@ -47,10 +50,12 @@ contexts/      bounded contexts: pure domain and use cases
 adapters/      implementations of the contexts' ports
   sqlite/        Drizzle on SQLite: Durable Object storage, or a file
   d1/            Drizzle on D1: the control database (directory and keys)
-  http/          sends a delivery over HTTP and reports the outcome
+  http/          sends a delivery over HTTP and reports the outcome, for the
+                 dispatcher and `dh listen` alike
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
-  api/           the HttpApi contract
+  api/           the HttpApi contract, and the relay's wire protocol
+                 (`Relay.ts`)
   testing/       it.effect for bun:test
 alchemy.run.ts the one stack that wires every Worker
 durablehooks.config.ts  the routing this checkout develops against
@@ -80,8 +85,9 @@ of the screen that runs it.
    the environment from the URL and calls its object.
 2. The environment object asks routing where that source goes, and the
    delivery context stores the request with one delivery per destination, in
-   one transaction. Then it puts a message per delivery on the queue and
-   answers the sender.
+   one transaction. Then it puts a message per delivery for the dispatcher
+   on the queue, nudges the machine listening if any delivery is for a
+   machine, and answers the sender.
 3. The dispatcher Worker takes a message, asks the object for the job
    (`claimDelivery`), sends it with `HttpSender`, and reports the outcome
    (`recordAttempt`). The object settles the delivery.
@@ -90,6 +96,15 @@ of the screen that runs it.
    (the `Wakeup` port). When the alarm fires, `Deliveries.sweep` queues what
    is due. A claim holds a delivery for 90 seconds, so a second message for
    it finds nothing to do while the first is being sent.
+5. A delivery whose destination says `via: "listen"` is never queued: a
+   machine running `dh listen` sends it, over the relay's socket
+   (docs/relay.md). The nudge is the `Listeners` port, a `Waiting` frame on
+   the listener's socket. The machine asks with `Take` and is given the
+   oldest one nobody holds (`Deliveries.take`, claimed as `claimDelivery`
+   claims), sends it with `HttpSender` and reports `Outcome`, recorded as
+   the machine's attempt. When one falls due the sweep nudges again, once
+   per sweep, and fails it as `Unreachable` an hour after it was created.
+   An attempt is taken only from the sender a delivery belongs to.
 
 Contexts never import each other. `EnvironmentLive.ts` hosts both and joins
 them: it is the only place that knows routing's answer becomes delivery's
@@ -122,6 +137,15 @@ tests set. Both the API Worker and the ingest Worker read that switch.
   first (`GetViewer`): `Local` when sign-in is off, and otherwise a person
   or nobody, and someone signed out is shown the way in at whatever address
   they opened.
+- **The relay.** `dh listen` upgrades
+  `/v1/environments/<id>/relay` on the API Worker, beside the `HttpApi`
+  router, with the credential every command sends, as a bearer token. The
+  API Worker resolves the principal exactly as `Authentication` does (one
+  piece of code, `principals`), checks `Access.toEnvironment`, and passes
+  the upgrade to the object with the principal in a header it sets itself
+  (`Relay.principalHeader`), replacing any the caller sent. A refusal is a
+  plain 401 or 403 and never wakes the object. A socket lives at most an
+  hour, so access is checked again within one.
 - **The CLI's target.** Which API, credential and environment a command
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
   environment variables and the file `dh` keeps (`Credentials.ts`). Change
@@ -149,8 +173,11 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
   it.
 - `packages/api` is shared with clients, so it never imports server code.
 - `apps/cli` and `apps/dashboard` import the API contract and domain types,
-  never a Worker or an adapter. The dashboard runs in a browser: it also
-  never imports anything that needs Bun or a Worker.
+  never a Worker. The dashboard imports no adapter, and runs in a browser:
+  it also never imports anything that needs Bun or a Worker. The CLI may
+  import one adapter, `adapters/http`, because `dh listen` is a dispatcher
+  and must classify an outcome exactly as the cloud's does; never the
+  server's storage (`adapters/sqlite`, `adapters/d1`).
 - `e2e/` imports nothing from `contexts/`, `adapters/`, `apps/` or
   `packages/`: it runs Durablehooks, the way a person does.
 - Another app may import `@durablehooks/environment` (the object's contract,
@@ -393,7 +420,28 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
 - **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
   the stack reads it when it is built. A new one must set it too.
 - **An object has one alarm.** Never call `setAlarm` outside the `Wakeup`
-  adapter: a second caller would move the sweep's wake-up.
+  adapter: a second caller would move the sweep's wake-up. The relay sets
+  none: everything it must do later is a pending delivery's `dueAt`, which
+  the sweep already wakes for. Alchemy's `makeCallback` and `scheduleEvent`
+  keep their jobs on the same native alarm, so they are out too.
+- **The object's runtime handlers are not checked by the types.** `fetch`,
+  `alarm` and the `webSocket*` handlers are returned beside the calls of
+  `EnvironmentRpc`, and only those are checked: a misspelt handler, or a
+  frame no case handles, compiles and is never called. Every path you add
+  to one needs a test that reaches it (`test/integration/relay.test.ts`).
+- **`state.getWebSockets` lists sockets that are dead or closing.** A
+  replaced socket stays listed for a while, and a closed laptop's stays
+  open on the server until the network gives up. Pick the listener's
+  socket only through `listener` in `RelaySockets.ts`: presence, the
+  nudge, the takeover and who may `Take` all go through it.
+- **The heartbeat is the runtime's auto-response,** a text `ping` answered
+  `pong` without waking the object. Alchemy's RPC-over-WebSocket transport
+  insists on owning that pair, so it cannot share the environment object
+  with the relay.
+- **An upgrade does not pass through the web Worker.** Its forwarder passes
+  `/v1` on as ordinary requests, and a relay upgrade through it fails with
+  a 500. Give `dh` the API Worker's address (`api.<domain>`), not the
+  site's.
 - **Two `alchemy dev` processes must not share a stage.** They share state
   and the environments' SQLite files. If a dev stack is already running in
   this checkout (check who holds port 4400 before starting one), give yours

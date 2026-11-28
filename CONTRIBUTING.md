@@ -144,6 +144,16 @@ curl -X PUT http://localhost:3000/receivers/app/behavior -d '{"status":500}'
 4500, 4501 and 4502, and the end-to-end tests free ports and stages of
 their own, so both can run while `bun run dev` is up.
 
+A destination with `via: "listen"` is sent by `dh listen`, not the
+dispatcher, even on the local stack. Leave `via` off locally, where the
+dispatcher already reaches `localhost`; to try the relay, add it and run
+`dh listen --local` beside the stack:
+
+```bash
+bun dh listen --local        # stderr says where it listens; stdout a line per delivery
+bun dh listener              # who is listening, and whether they are online
+```
+
 To run a second stack beside one that is already up, give it its own stage
 as well as its own ports, or the two will share state:
 
