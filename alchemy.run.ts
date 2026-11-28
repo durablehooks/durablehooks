@@ -21,6 +21,11 @@
  * integration and end-to-end stacks) keeps it on disk and needs no account.
  * The choice is made from the stage, not a variable, so a deploy of `prod`
  * from a laptop finds the same state CI does.
+ *
+ * `prod`'s public Workers have short names (`www`, `api`, `in`), so their
+ * `workers.dev` addresses can be typed and shown until there is a domain.
+ * Each Worker decides its own from the stage. The stage is written `"prod"`
+ * there too: change it here and there together.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import ApiWorkerLive, { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
@@ -37,7 +42,7 @@ import WebWorker from "@durablehooks/web/worker/WebWorker";
 import * as Alchemy from "alchemy";
 import { Effect, Layer } from "effect";
 
-/** The stage `.github/workflows/ci.yml` deploys on a merge to `main`. */
+/** The stage `.github/workflows/deploy.yml` deploys on a merge to `main`. */
 const productionStage = "prod";
 
 export default Alchemy.Stack(
