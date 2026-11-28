@@ -53,7 +53,7 @@ import { isSecret } from "@durablehooks/tenancy/domain/ApiKey";
 import { Anyone, SignedInUser } from "@durablehooks/tenancy/domain/Principal";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { Workspace, WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
-import { RuntimeContext } from "alchemy";
+import { RuntimeContext, Stage } from "alchemy";
 import {
   Config,
   Effect,
@@ -94,6 +94,21 @@ const devPort = Config.Number("DURABLEHOOKS_DEV_API_PORT").pipe(
 const domain = Config.String("DURABLEHOOKS_DOMAIN").pipe(
   Config.map((apex) => `api.${apex}`),
   Config.withDefault(undefined),
+);
+
+/**
+ * The name this Worker is deployed under. On `prod` it is `api`, so its
+ * `workers.dev` address is `api.<account>.workers.dev`, short enough to
+ * type and show until there is a domain. On every other stage Alchemy
+ * derives one from the stack, the stage and the Worker, so stages in one
+ * account never collide. A Worker's props cannot ask for the stage, but
+ * Alchemy evaluates them where the stack provides it, so it is read as an
+ * optional service. Changing the name replaces the Worker.
+ */
+const named = Effect.serviceOption(Stage).pipe(
+  Effect.map((stage) =>
+    Option.contains(stage, "prod") ? { name: "api" } : {},
+  ),
 );
 
 /** Whether requests must carry credentials. On unless explicitly turned off. */
@@ -192,13 +207,14 @@ export class ApiWorker extends Cloudflare.Worker<
 >()("Api") {}
 
 export default ApiWorker.make(
-  {
+  Effect.map(named, (named) => ({
     main: import.meta.url,
     dev: { port: devPort },
+    ...named,
     domain,
     // Better Auth uses Node's crypto for password hashing.
     compatibility: { flags: ["nodejs_compat"] },
-  },
+  })),
   Effect.gen(function* () {
     const objects = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;

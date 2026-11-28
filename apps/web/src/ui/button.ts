@@ -11,11 +11,13 @@ import {
 } from "@effect/ui-kit";
 import { cn } from "#lib/cn";
 
+// A press shrinks the button a little, as something pushed in does. A disabled button does not give,
+// and nor does a link: words in a line of text that shrank would only look as if they jumped.
 const base =
   "inline-flex h-8.5 shrink-0 items-center justify-center gap-1.5 rounded-md border border-transparent px-3.5 " +
   "text-[13px] leading-none font-medium whitespace-nowrap no-underline select-none " +
-  "transition-[background-color,border-color,color,opacity] duration-150 active:translate-y-px " +
-  "data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 [&_svg]:size-[15px] [&_svg]:shrink-0 " +
+  "transition-[background-color,border-color,color,opacity,scale] duration-150 active:scale-97 motion-reduce:scale-100! " +
+  "data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 data-[disabled]:active:scale-100 [&_svg]:size-[15px] [&_svg]:shrink-0 " +
   "data-[loading]:before:size-3 data-[loading]:before:animate-spin data-[loading]:before:rounded-full " +
   "data-[loading]:before:border-2 data-[loading]:before:border-current data-[loading]:before:border-r-transparent";
 
@@ -28,7 +30,7 @@ const variants = {
   brand: "bg-brand-soft text-brand-soft-foreground hover:bg-brand-soft/85",
   destructive:
     "bg-destructive text-destructive-foreground hover:bg-destructive/85",
-  link: "h-auto px-0 text-foreground underline decoration-transparent underline-offset-4 hover:decoration-current",
+  link: "h-auto px-0 text-foreground underline decoration-transparent underline-offset-4 hover:decoration-current active:scale-100",
 } as const;
 
 const sizes = {

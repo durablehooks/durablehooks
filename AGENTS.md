@@ -94,8 +94,9 @@ apps/          thin deployables: wiring only, no business rules
   cli/           dh, a client of the API contract, and the config file's
                  types. `dh listen` is a dispatcher for one machine
   web/           everything a browser opens, on Effect UI: the public site
-                 (`/`, `/pricing`), the dashboard (`/app`), the component
-                 library both are drawn with, and the Worker that serves
+                 (`/`, `/pricing`), the docs (`/docs`, Markdown in
+                 `content/docs/`), the dashboard (`/app`), the component
+                 library they are drawn with, and the Worker that serves
                  them and passes `/v1` and `/api/auth` on to the API
 contexts/      bounded contexts: pure domain and use cases
   delivery/      requests, deliveries and attempts
@@ -111,6 +112,9 @@ packages/      shared primitives and contracts
   api/           the HttpApi contract, and the relay's wire protocol
                  (`Relay.ts`)
   testing/       it.effect for bun:test
+  docs-kit/      docs from Markdown on Effect UI: compiled to a manifest at
+                 build time, rendered with replaceable views. Knows nothing
+                 of Durablehooks, so it can become a package of its own
 alchemy.run.ts the one stack that wires every Worker
 durablehooks.config.ts  the routing this checkout develops against
 t3.json        T3 Code's project file: leaves `repos/` out of the project
@@ -141,7 +145,9 @@ site/      the public site: pages rendered to HTML on the server, no script
 worker/    the Worker: serves the site and the dashboard's document, and
            forwards the API's paths
 Head.ts    what both documents load: the stylesheet, the font, the icon
-Build.ts   builds the stylesheet and the dashboard's script into `dist/`
+Build.ts   builds the stylesheet, the dashboard's script, and the docs'
+           script and search index into `dist/`, and the docs' manifest
+           into `generated/` (gitignored)
 DevTools.ts  the switch for Effect UI's devtools, in development only
 ```
 
@@ -156,7 +162,10 @@ runs it.
 Inside the site (`src/site`): `pages/` has one component per page, and the
 home page's sections under `pages/home/`; `components/` what pages share;
 `Content.ts` every word and sample the pages show; `Links.ts` where their
-links lead; `Render.ts` turns the pages into documents.
+links lead; `Render.ts` turns the pages into documents. The docs are pages
+of the site too: `Docs.ts` is their navigation and the kit's views drawn
+with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
+`pages/DocsPage.ts` the kit's layout under the site's header.
 
 ### How a webhook moves
 
@@ -282,6 +291,9 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
   neither the dashboard nor the site, and the dashboard and the site do not
   import each other: a page of the site is rendered without the dashboard's
   code, and the dashboard's script carries none of the site.
+- `packages/docs-kit` imports only `effect`, `@effect/ui` and `prismjs`,
+  and nothing in it names Durablehooks (its own test checks). The site
+  joins it to our look; the kit never reaches back.
 - `e2e/` imports nothing from `contexts/`, `adapters/`, `apps/` or
   `packages/`: it runs Durablehooks, the way a person does.
 - Another app may import `@durablehooks/environment` (the object's contract,
@@ -532,6 +544,31 @@ given by hand. This checks it against a real stack, before you push.
 3. Render it at its address in `site/Render.ts`.
 4. Test what it shows in `apps/web/test/site`.
 
+### Add a docs page
+
+The docs are for people using Durablehooks, not running it: no page tells a
+reader to clone the repository or explains the stack's internals. Write
+only what the product does today, checked against the code.
+
+Pages are organised by what a person is doing, not by tool, and lead with
+the dashboard: where to click, what the screen shows, in its own words
+(quote the labels from `apps/web/src/app`). The CLI is one way in: a page
+closes with a short "From the terminal" section, and only the CLI's
+reference page documents it in full. Where only the CLI can do a thing
+(routing, today), say so in one sentence and send the reader to it, without
+letting it take over the page.
+
+1. Write `apps/web/content/docs/<name>.md`, starting with frontmatter:
+   `title` and `description`. The title is the page's heading, so the body
+   starts at `##`. Beyond Markdown, it may use `:::Callout{tone="..."}`,
+   `:::Steps` and `:::CodeGroup` (see `packages/docs-kit/README.md`).
+2. Add `<name>` to a group of `navigation` in `apps/web/src/site/Docs.ts`.
+3. Link other pages by address (`/docs/cli#signing-in`): the build checks
+   every docs link and heading, and fails with the file and line.
+4. `bun run build` compiles it and its search index, and `bun test` too
+   (its preload). Restart a running stack to serve it: the pages are part
+   of the Worker.
+
 ### Change the database
 
 1. Edit `adapters/sqlite/src/schema.ts`.
@@ -622,7 +659,10 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   an image or a request to anywhere else is blocked. `style` attributes
   are allowed, for the chart's bars and for where the kit places a menu.
   The site's policy (`worker/Site.ts`) allows no script and no `style`
-  attribute at all. With the devtools on (`apps/web/src/DevTools.ts`),
+  attribute at all, with one exception: a docs page loads the docs kit's
+  script (`/assets/docs.js`) and may fetch its search index, so its policy
+  adds `script-src 'self'` and `connect-src 'self'`. Nothing there is
+  inline either. With the devtools on (`apps/web/src/DevTools.ts`),
   the dashboard's policy also allows inline stylesheets, for their panel's
   frame, and connections to their server on `127.0.0.1:4774`. Only
   `alchemy dev` serves that policy: `alchemy.run.ts` refuses
@@ -648,6 +688,19 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
 - **Better Auth rate-limits `GET /api/auth/device`** to five calls per code
   lifetime when it runs in production. The dashboard asks once per code
   (`ReviewCode`, never stale); do not poll it.
+- **The docs' manifest is generated, not committed.** `Build.ts` writes
+  `apps/web/generated/docs-manifest.json`, and `src/generated.d.ts` types
+  it as `unknown`, so a checkout typechecks before its first build. It is
+  imported only when the pages are rendered (`DocsManifest.load`), never
+  when a module loads: `alchemy.run.ts` imports the web Worker before it
+  has run the build, so an import at the top of a file stops a fresh
+  checkout's first deploy. `bun test` writes it in its preload
+  (`apps/web/test/preload.ts`); a script that renders the site some other
+  way must run `buildDocs()` first.
+- **The docs kit's stylesheet comes last in `main.css`.** It adds colours
+  to the theme, and Tailwind's palette reset above it would remove them if
+  it came after. Its classes are linted against `packages/docs-kit/host.css`,
+  the theme a host promises it, not against ours.
 - **The stylesheet and the dashboard's script are built when the stack
   starts.** `alchemy.run.ts` runs `apps/web/src/Build.ts` before it plans
   the web Worker, whose static assets are `apps/web/dist`. A running

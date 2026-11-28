@@ -98,6 +98,20 @@ export interface Page {
     value: string,
   ) => Effect.Effect<void, ChromeError>;
   readonly click: (selector: string) => Effect.Effect<void, ChromeError>;
+  /**
+   * Clicks an element with the mouse, as a person does: the browser takes
+   * it as a gesture of theirs, which some things (the clipboard) need.
+   */
+  readonly tap: (selector: string) => Effect.Effect<void, ChromeError>;
+  /** Presses a key on the keyboard: `"/"`, `"Enter"`, `"ArrowDown"`, `"k"`. */
+  readonly press: (
+    key: string,
+    modifiers?: { readonly ctrl?: boolean; readonly meta?: boolean },
+  ) => Effect.Effect<void, ChromeError>;
+  /** Types text into whatever has the focus, as a keyboard does. */
+  readonly type: (text: string) => Effect.Effect<void, ChromeError>;
+  /** Lets the page read and write the clipboard, as a person can allow. */
+  readonly allowClipboard: (origin: string) => Effect.Effect<void, ChromeError>;
   /** Waits until an element matches, and returns its text. */
   readonly shows: (
     selector: string,
@@ -364,6 +378,65 @@ export const launch = Effect.fn("Chrome.launch")(function* (
       Effect.mapError((error) => new ChromeError({ message: error.message })),
     );
 
+  /** What DevTools needs to know of a key to press it. */
+  const keys: Record<
+    string,
+    { readonly code: string; readonly keyCode: number; readonly text?: string }
+  > = {
+    Enter: { code: "Enter", keyCode: 13, text: "\r" },
+    Escape: { code: "Escape", keyCode: 27 },
+    ArrowDown: { code: "ArrowDown", keyCode: 40 },
+    ArrowUp: { code: "ArrowUp", keyCode: 38 },
+    "/": { code: "Slash", keyCode: 191, text: "/" },
+  };
+  const press = (
+    key: string,
+    modifiers: { readonly ctrl?: boolean; readonly meta?: boolean } = {},
+  ) => {
+    const known = keys[key] ?? {
+      code: `Key${key.toUpperCase()}`,
+      keyCode: key.toUpperCase().charCodeAt(0),
+      text: key,
+    };
+    const held =
+      (modifiers.ctrl === true ? 2 : 0) + (modifiers.meta === true ? 4 : 0);
+    const text = held === 0 ? known.text : undefined;
+    const common = {
+      key,
+      code: known.code,
+      windowsVirtualKeyCode: known.keyCode,
+      modifiers: held,
+    };
+    return cdp
+      .send("Input.dispatchKeyEvent", {
+        ...common,
+        type: text === undefined ? "rawKeyDown" : "keyDown",
+        ...(text === undefined ? {} : { text }),
+      })
+      .pipe(
+        Effect.andThen(
+          cdp.send("Input.dispatchKeyEvent", { ...common, type: "keyUp" }),
+        ),
+        Effect.asVoid,
+      );
+  };
+  const tap = (selector: string) =>
+    Effect.gen(function* () {
+      const box = (yield* evaluate(
+        `(() => { const r = ${element(selector)}.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`,
+      )) as [number, number];
+      const [x, y] = box;
+      for (const type of ["mousePressed", "mouseReleased"]) {
+        yield* cdp.send("Input.dispatchMouseEvent", {
+          type,
+          x,
+          y,
+          button: "left",
+          clickCount: 1,
+        });
+      }
+    });
+
   const page: Page = {
     navigate: (url) =>
       Effect.gen(function* () {
@@ -380,6 +453,16 @@ export const launch = Effect.fn("Chrome.launch")(function* (
       ).pipe(Effect.asVoid),
     click: (selector) =>
       evaluate(`${element(selector)}.click()`).pipe(Effect.asVoid),
+    tap,
+    press,
+    type: (text) => cdp.send("Input.insertText", { text }).pipe(Effect.asVoid),
+    allowClipboard: (origin) =>
+      cdp
+        .send("Browser.grantPermissions", {
+          origin,
+          permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"],
+        })
+        .pipe(Effect.asVoid),
     shows: (selector, within = "15 seconds") =>
       waitFor(
         `${selector} to show`,

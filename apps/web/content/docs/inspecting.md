@@ -1,0 +1,65 @@
+---
+title: Inspecting requests
+description: The Requests list and its filters, a request's page, finding a request by id, and the Overview's numbers.
+---
+
+Every webhook an environment receives is kept as a request, exactly as it
+arrived.
+
+## The Requests list
+
+**Requests** lists every webhook the environment received, newest first,
+with its source, path, size and when it arrived, and how its deliveries
+went. It stays up to date while it is open (**Live**). Narrow it with:
+
+| Filter         | Choices                                                          |
+| -------------- | ---------------------------------------------------------------- |
+| **Source**     | **All**, or one source.                                          |
+| **Deliveries** | **Any**, **Failed**, **Pending**, or **Not routed** (none made). |
+| **Received**   | **Last hour**, **Last 24 hours**, **Last 7 days**, **Any time**. |
+
+The filters are part of the page's address, so a link to it shows the same
+list.
+
+## A request's page
+
+Select a request to open it. It shows when it was received, its source and
+size, its headers, and its body (JSON laid out, text as text, and other
+bytes noted by their size). Under **Deliveries** is each delivery with its
+attempts.
+
+**Copy as cURL** copies a `curl` command that sends the same request to your
+ingest address again: a way to send it once more while you work on your app.
+
+## Finding a request by id
+
+The field in the bar at the top of the dashboard, **Find a request by
+identifier**, opens a request from its id (`req_…`) or from one of its
+deliveries' ids (`dlv_…`), such as one your app logged from
+`x-durablehooks-delivery-id`. On a narrow window the field is not shown.
+
+## The Overview
+
+**Overview** counts what the environment received and delivered over the
+last hour, 24 hours or 7 days (**1h**, **24h**, **7d**):
+
+- **Requests received**, against the window before.
+- **Delivered**: the share of settled deliveries that were delivered.
+- **Failed**, and across how many destinations.
+- **Median response**: how quickly your app answered, with the 95th
+  percentile.
+
+Below are a chart of deliveries over the window, **Needs attention** with
+the destinations whose deliveries failed (and **View all failed**), and
+**Sources** with how each source's deliveries went; a source no connection
+names is **Not routed**.
+
+## From the terminal
+
+```bash
+dh requests list --deliveries failed --since 24h
+dh requests get req_01...
+dh activity --window 24h
+```
+
+See [the CLI reference](/docs/cli#watching-and-reading).

@@ -1,6 +1,8 @@
 /**
  * What the site answers to each request, as a pure function of the method,
- * the path and the `If-None-Match` header. The web Worker turns the answer
+ * the path and the `If-None-Match` header. The pages are the public site's
+ * and the docs', and `llms.txt` is served beside the docs as plain text,
+ * with the same headers. The web Worker turns the answer
  * into a response; the tests call it directly.
  *
  * The pages are documents rendered once (`site/Render.ts`), never per
@@ -41,6 +43,15 @@ export const contentSecurityPolicy = [
   "frame-ancestors 'none'",
 ].join("; ");
 
+/**
+ * A docs page's policy: the site's, and one script from this origin, which
+ * may fetch the search index from this origin. Still no inline script, no
+ * `eval` and no inline style.
+ */
+export const docsContentSecurityPolicy = contentSecurityPolicy
+  .replace("script-src 'none'", "script-src 'self'")
+  .concat("; connect-src 'self'");
+
 /** Sent with every response. */
 const security: Readonly<Record<string, string>> = {
   "x-content-type-options": "nosniff",
@@ -51,17 +62,24 @@ const security: Readonly<Record<string, string>> = {
     "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
 };
 
-/** Sent with every page. */
-const pageSecurity: Readonly<Record<string, string>> = {
+/** Sent with every page, with the policy it is served under. */
+const pageSecurityWith = (
+  policy: string,
+): Readonly<Record<string, string>> => ({
   ...security,
-  "content-security-policy": contentSecurityPolicy,
+  "content-security-policy": policy,
   "x-frame-options": "DENY",
-};
+});
+
+const pageSecurity = pageSecurityWith(contentSecurityPolicy);
+const docsSecurity = pageSecurityWith(docsContentSecurityPolicy);
 
 /** Pages are revalidated on every visit, so a new deploy shows at once. */
 const pageCache = "public, max-age=0, must-revalidate";
 
 const html = "text/html; charset=utf-8";
+
+const text = "text/plain; charset=utf-8";
 
 /**
  * A 53-bit hash of a string (cyrb53, public domain), as 13 hex digits at
@@ -87,11 +105,19 @@ export const contentHash = (value: string): string => {
 interface Page {
   readonly body: string;
   readonly etag: string;
+  readonly contentType: string;
+  readonly security: Readonly<Record<string, string>>;
 }
 
-const page = (body: string): Page => ({
+const page = (
+  body: string,
+  contentType: string = html,
+  headers = pageSecurity,
+): Page => ({
   body,
   etag: `"${contentHash(body)}"`,
+  contentType,
+  security: headers,
 });
 
 export interface Site {
@@ -104,9 +130,24 @@ export interface Site {
 
 /** The site that serves these rendered pages. */
 export const make = (rendered: Render.Rendered): Site => {
-  const pages = new Map<string, Page>(
-    Array.from(rendered.pages, ([path, body]) => [path, page(body)]),
-  );
+  const pages = new Map<string, Page>([
+    ...Array.from(
+      rendered.pages,
+      ([path, body]) =>
+        [
+          path,
+          page(
+            body,
+            html,
+            rendered.scripted.has(path) ? docsSecurity : pageSecurity,
+          ),
+        ] as const,
+    ),
+    ...Array.from(
+      rendered.texts,
+      ([path, body]) => [path, page(body, text)] as const,
+    ),
+  ]);
   const notFound = page(rendered.notFound);
 
   return {
@@ -139,8 +180,8 @@ export const make = (rendered: Render.Rendered): Site => {
       const withBody = (status: number, served: Page, cache: string) => ({
         status,
         headers: {
-          ...pageSecurity,
-          "content-type": html,
+          ...served.security,
+          "content-type": served.contentType,
           "cache-control": cache,
           ...(status === 200 ? { etag: served.etag } : {}),
         },
@@ -166,7 +207,7 @@ export const make = (rendered: Render.Rendered): Site => {
         return {
           status: 304,
           headers: {
-            ...pageSecurity,
+            ...found.security,
             etag: found.etag,
             "cache-control": pageCache,
           },
