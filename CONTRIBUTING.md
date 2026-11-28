@@ -47,11 +47,13 @@ start once Checks has passed. The **CI** job passes only when all of them pass: 
 the one to require in branch protection. A failed end-to-end run uploads
 its logs as an artifact.
 
-`bun install` also clones the Effect and Alchemy sources into `repos/`, each
+`bun install` also puts the Effect and Alchemy sources into `repos/`, each
 at the tag of the version pinned in the workspace catalog, as reference for
-coding agents (see [AGENTS.md](AGENTS.md)). The folder is gitignored, skipped
-in CI, and only warns when offline. Run `bun run repos:sync` after changing
-either version.
+coding agents (see [AGENTS.md](AGENTS.md)). A tag is cloned once per machine
+into `~/.cache/durablehooks/repos/` (or under `$XDG_CACHE_HOME`) and copied
+into each checkout, so a new worktree does not fetch it again. The folder is
+gitignored, skipped in CI, and only warns when offline. Run
+`bun run repos:sync` after changing either version.
 
 ## Run it locally
 

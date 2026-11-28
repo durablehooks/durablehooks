@@ -51,6 +51,7 @@ packages/      shared primitives and contracts
   testing/       it.effect for bun:test
 alchemy.run.ts the one stack that wires every Worker
 durablehooks.config.ts  the routing this checkout develops against
+t3.json        T3 Code's project file: leaves `repos/` out of the project
 scripts/       sync-repos.ts
 test/integration/  integration tests: the stack in-process, the typed client
 test/support/  what a stage leaves in `.alchemy/` (`StageFiles.ts`), shared by
@@ -348,12 +349,19 @@ DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_<name>`.
 ## Vendored repositories
 
 `repos/` holds the source of the libraries this project builds on, as
-reference material. `bun install` clones them (or run `bun run repos:sync`),
-each at the release tag of the version pinned in the workspace catalog, so
-they match the code that runs. They are gitignored but searchable.
+reference material. `bun install` puts them there (or run
+`bun run repos:sync`), each at the release tag of the version pinned in the
+workspace catalog, so they match the code that runs. They are gitignored but
+searchable.
 
 - Treat `repos/` as read-only. Do not edit it, and do not import from it:
   code imports from the normal package dependencies.
+- Each tag is cloned once per machine, into `~/.cache/durablehooks/repos/`,
+  and copied into each checkout without `.git`. The copies are plain
+  folders, not nested repositories, on purpose: T3 Code would give a nested
+  repository a worktree of its own in every thread and initialise its
+  submodules (Alchemy's are 1.6 GB). `t3.json` also tells it to leave
+  `repos/` alone. Do not turn them back into clones.
 - Prefer patterns, examples and APIs from the vendored source over memory,
   generated guesses or web search results. Both libraries move fast, and
   memory of them is often out of date.
