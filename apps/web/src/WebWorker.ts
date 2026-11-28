@@ -22,6 +22,18 @@ const devPort = Config.Number("DURABLEHOOKS_DEV_WEB_PORT").pipe(
   Config.withDefault(4402),
 );
 
+/**
+ * The custom domain this Worker is served on: the domain
+ * `DURABLEHOOKS_DOMAIN` names itself, with `www.` redirecting to it. Unset,
+ * as it is locally, in the tests and until the domain's zone is in the
+ * account being deployed to, the Worker has only its `workers.dev` address
+ * and Alchemy leaves custom domains alone.
+ */
+const domain = Config.String("DURABLEHOOKS_DOMAIN").pipe(
+  Config.map((apex) => ({ name: apex, redirects: [`www.${apex}`] })),
+  Config.withDefault(undefined),
+);
+
 const site = Site.make(Links.defaults);
 
 /** A reply from `Site` as an HTTP response. */
@@ -40,7 +52,7 @@ export const toResponse = (
 
 export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
   "Web",
-  { main: import.meta.url, dev: { port: devPort } },
+  { main: import.meta.url, dev: { port: devPort }, domain },
   Effect.succeed({
     fetch: Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;

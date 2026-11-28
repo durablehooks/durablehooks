@@ -278,6 +278,11 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   fails at once. A 503 from the API or ingest carries `Retry-After`, and
   `dh` asks again on a 503 only when the request is safe to repeat
   (`apps/cli/src/Unavailable.ts`).
+- **A custom domain needs its zone in the account being deployed to.**
+  `DURABLEHOOKS_DOMAIN` gives each Worker its hostname (the site at the
+  domain, `api.`, `in.`). Leave it unset for local work and tests, and for
+  any deploy to an account that does not hold the domain's zone: unset,
+  Alchemy leaves custom domains alone.
 - **A `Config` a Worker needs must be read in its outer Effect,** where the
   Worker is constructed. Alchemy binds what is read there to the deployed
   Worker. One read only inside `fetch` is never bound and comes back as its
