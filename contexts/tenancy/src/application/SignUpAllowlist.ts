@@ -10,13 +10,13 @@ import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import * as AllowedAddress from "../domain/AllowedAddress.ts";
 import { normalizeAddress, type Operator } from "../domain/Operator.ts";
+import type { SignupPolicy } from "../domain/SignupPolicy.ts";
 import {
   ActionName,
   type Reason,
   type Target,
 } from "../domain/OperatorAction.ts";
 import { OperatorLog } from "./OperatorLog.ts";
-import { parseAddresses } from "./Operators.ts";
 import { SignUpAllowlistRepository } from "./SignUpAllowlistRepository.ts";
 
 /** No operator added this address, so there is nothing to take back. */
@@ -63,14 +63,14 @@ export class SignUpAllowlist extends Context.Service<
     ) => Effect.Effect<void, AllowedAddressNotFound | PersistenceError>;
   }
 >()("@durablehooks/tenancy/application/SignUpAllowlist") {
-  /** The use cases, with the deployment's list separated by commas. */
-  static readonly layer = (configured: string) =>
+  /** The use cases, beside the deployment's own list (`SignupPolicy`). */
+  static readonly layer = (configured: SignupPolicy) =>
     Layer.effect(
       SignUpAllowlist,
       Effect.gen(function* () {
         const repository = yield* SignUpAllowlistRepository;
         const log = yield* OperatorLog;
-        const listed = parseAddresses(configured);
+        const listed = configured.allowed;
 
         const list = Effect.fn("SignUpAllowlist.list")(function* (
           operator: Operator,

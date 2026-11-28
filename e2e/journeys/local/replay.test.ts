@@ -22,14 +22,11 @@ import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
+import * as Accepted from "../../support/Accepted.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import { journey } from "../../support/Journey.ts";
 import { attemptsUntilFailed, OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
-
-const Accepted = Schema.fromJsonString(
-  Schema.Struct({ id: Schema.String, deliveries: Schema.Array(Schema.String) }),
-);
 
 /** `dh deliveries get --json`: a delivery and its attempts. */
 const DeliveryDetail = Schema.Struct({
@@ -85,11 +82,7 @@ const setUp = Effect.gen(function* () {
         to: `${open.ingestUrl}/in/${environment}/${source}`,
         json: { source },
       });
-      const [answer] = emitted.answers;
-      expect(answer).toMatchObject({ status: 200 });
-      return yield* Schema.decodeUnknownEffect(Accepted)(
-        answer !== undefined && "body" in answer ? answer.body : "",
-      );
+      return yield* Accepted.of(emitted);
     });
 
   /** Waits until `dh deliveries get` shows the delivery in this state. */

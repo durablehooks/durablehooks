@@ -51,7 +51,7 @@ export const LiveFeed = <M>(h: Html.H<M>) =>
         .class(cn("relative animate-feed"))
         .children(
           rows.map((item, index) =>
-            PreviewRow(h, { class: "pr-11" })
+            PreviewRow(h, { class: cn("pr-11") })
               .key(String(index))
               .children(
                 h.b.class(cn("font-medium")).children(item.source),
@@ -59,7 +59,7 @@ export const LiveFeed = <M>(h: Html.H<M>) =>
                   .class(cn("truncate font-mono text-muted-foreground"))
                   .children(item.event),
                 h.span.class(cn("flex-1")),
-                DotRow(h, { class: "mr-0" }).children(
+                DotRow(h, { class: cn("mr-0") }).children(
                   Array.from({ length: item.to }, (_, dot) =>
                     Dot(h, { tone: "success", size: "sm" }).key(String(dot)),
                   ),

@@ -18,35 +18,21 @@ import {
   beforeAll as beforeAllBun,
   expect,
 } from "bun:test";
-import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
-import { Effect, Schedule, Schema } from "effect";
+import { Effect, Redacted, Schedule, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import Stack from "../../alchemy.run.ts";
+import * as Stack from "./Stack.ts";
 
-// Ports of their own, so the suite can run while `bun run dev` is up.
-process.env["DURABLEHOOKS_DEV_INGEST_PORT"] ??= "4500";
-process.env["DURABLEHOOKS_DEV_API_PORT"] ??= "4501";
-process.env["DURABLEHOOKS_DEV_WEB_PORT"] ??= "4502";
-process.env["DURABLEHOOKS_DEV_ADMIN_PORT"] ??= "4503";
 process.env["DURABLEHOOKS_AUTH"] = "true";
-// Built as a deploy builds it, whatever the shell running the tests says.
-process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
 // Only the operator is on the deployment's list: everyone else in this
 // file is let in by an operator.
 process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] = "operator@example.test";
 process.env["DURABLEHOOKS_OPERATORS"] = "operator@example.test";
 
-const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-  providers: Cloudflare.providers(),
-  dev: true,
-});
-
-const stack = beforeAll(deploy(Stack));
-afterAll(destroy(Stack));
+const { test, stack } = Stack.make();
 
 const password = "correct horse battery staple";
 const operatorEmail = "operator@example.test";
@@ -276,7 +262,7 @@ test(
       ]),
     );
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -336,7 +322,7 @@ test(
       ]),
     );
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -398,7 +384,7 @@ test(
       ]),
     );
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -422,7 +408,7 @@ test(
       outcome: "failed",
     });
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -519,7 +505,7 @@ test(
       ],
       presence: { listening: false },
     });
-    expect(view.text).not.toContain(issued.secret);
+    expect(view.text).not.toContain(Redacted.value(issued.secret));
     for (const answer of [view, listed, detail, people, person]) {
       expect(answer.status).toBe(200);
     }
@@ -527,7 +513,7 @@ test(
       expect(answer).not.toContain(marker);
     }
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -550,7 +536,7 @@ test(
     });
     const withKey = () =>
       send(`${apiUrl}/v1/environments/${environment.id}`, {
-        headers: { authorization: `Bearer ${issued.secret}` },
+        headers: { authorization: `Bearer ${Redacted.value(issued.secret)}` },
       });
 
     const before = yield* withKey();
@@ -578,7 +564,7 @@ test(
       outcome: "succeeded",
     });
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 /** One endpoint of each of this slice's groups. */
@@ -606,7 +592,7 @@ test(
       })).status,
     ).toBe(403);
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -626,5 +612,5 @@ test(
       }
     }
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );

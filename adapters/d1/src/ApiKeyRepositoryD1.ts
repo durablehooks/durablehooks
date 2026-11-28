@@ -1,10 +1,17 @@
-/** `ApiKeyRepository` on the control database. */
+/**
+ * `ApiKeyRepository` on the control database.
+ *
+ * A use and a revocation each write their own column and nothing else, in
+ * one statement, so neither can undo the other however they interleave
+ * across Workers. A revocation keeps the time already stored, in SQL
+ * (`coalesce`), not by reading the row first.
+ */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { failAs } from "@durablehooks/kernel/PersistenceError";
 import { ApiKeyRepository } from "@durablehooks/tenancy/application/ApiKeyRepository";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { DisplayName } from "@durablehooks/tenancy/domain/Workspace";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { ControlDatabase } from "./ControlDatabase.ts";
 import { apiKeys } from "./schema.ts";
@@ -85,15 +92,29 @@ export const layer = Layer.effect(
       failAs("ApiKeyRepository.listByEnvironment"),
     );
 
-    const save = Effect.fn("ApiKeyRepository.save")(function* (key: ApiKey) {
+    const recordUse = Effect.fn("ApiKeyRepository.recordUse")(function* (
+      id: ApiKeyId,
+      at: DateTime.Utc,
+    ) {
       yield* db
         .update(apiKeys)
+        .set({ lastUsedAt: DateTime.toEpochMillis(at) })
+        .where(eq(apiKeys.id, id));
+    }, failAs("ApiKeyRepository.recordUse"));
+
+    const revoke = Effect.fn("ApiKeyRepository.revoke")(function* (
+      id: ApiKeyId,
+      at: DateTime.Utc,
+    ) {
+      const rows = yield* db
+        .update(apiKeys)
         .set({
-          lastUsedAt: millisOrNull(key.lastUsedAt),
-          revokedAt: millisOrNull(key.revokedAt),
+          revokedAt: sql`coalesce(${apiKeys.revokedAt}, ${DateTime.toEpochMillis(at)})`,
         })
-        .where(eq(apiKeys.id, key.id));
-    }, failAs("ApiKeyRepository.save"));
+        .where(eq(apiKeys.id, id))
+        .returning();
+      return Option.fromNullishOr((yield* toKeys(rows))[0]);
+    }, failAs("ApiKeyRepository.revoke"));
 
     const removeByEnvironment = Effect.fn(
       "ApiKeyRepository.removeByEnvironment",
@@ -107,7 +128,8 @@ export const layer = Layer.effect(
       findBySecretHash,
       findById,
       listByEnvironment,
-      save,
+      recordUse,
+      revoke,
     });
   }),
 );

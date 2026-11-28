@@ -9,6 +9,7 @@
  */
 import * as DevTools from "../DevTools.ts";
 import * as Head from "../Head.ts";
+import * as Security from "./Security.ts";
 import type { Reply } from "./Site.ts";
 
 /**
@@ -52,18 +53,11 @@ export const devToolsContentSecurityPolicy = contentSecurityPolicy
   );
 
 const headersFor = (policy: string): Readonly<Record<string, string>> => ({
+  ...Security.forDocument(policy),
   "content-type": "text/html; charset=utf-8",
-  "content-security-policy": policy,
   // Never stored: the document names the script by a fixed address, and a
   // new deploy must show at once.
   "cache-control": "no-store",
-  "x-content-type-options": "nosniff",
-  "x-frame-options": "DENY",
-  "referrer-policy": "strict-origin-when-cross-origin",
-  "strict-transport-security": "max-age=31536000",
-  "cross-origin-opener-policy": "same-origin",
-  "permissions-policy":
-    "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
 });
 
 const document = `<!doctype html>
@@ -98,7 +92,6 @@ export const make = (
     readonly devtools?: boolean;
   } = {},
 ): AppShell => {
-  const body = document;
   const headers = headersFor(
     options.devtools === true
       ? devToolsContentSecurityPolicy
@@ -112,11 +105,19 @@ export const make = (
       if (method !== "GET" && method !== "HEAD") {
         return {
           status: 405,
-          headers: { allow: "GET, HEAD", "cache-control": "no-store" },
+          headers: {
+            ...Security.base,
+            allow: "GET, HEAD",
+            "cache-control": "no-store",
+          },
           body: null,
         };
       }
-      return { status: 200, headers, body: method === "HEAD" ? null : body };
+      return {
+        status: 200,
+        headers,
+        body: method === "HEAD" ? null : document,
+      };
     },
   };
 };

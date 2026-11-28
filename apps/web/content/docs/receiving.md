@@ -46,9 +46,9 @@ or `OPTIONS`.
 ## From the terminal
 
 ```bash
-dh routing                                # each connected source's address
-dh send stripe --ingest-url <ingest address>   # post a test event, as a provider would
+dh routing        # each connected source's address
+dh send stripe    # post a test event, as a provider would
 ```
 
-`dh send` needs the ingest address given to it: see
-[the CLI reference](/docs/cli#sending-a-test-webhook).
+See [the CLI reference](/docs/cli#sending-a-test-webhook) for its body and
+headers.

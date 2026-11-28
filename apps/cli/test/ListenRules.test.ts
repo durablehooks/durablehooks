@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { ListenerId } from "@durablehooks/api/ListenerId";
+import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
+import { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
 import * as Relay from "@durablehooks/api/Relay";
-import { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
+import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Option } from "effect";
+import { HttpClientError, HttpClientRequest } from "effect/http";
 import * as Listen from "../src/Listen.ts";
 import * as ListenRules from "../src/ListenRules.ts";
 
@@ -67,6 +69,18 @@ describe("ListenRules.after", () => {
       welcomed,
       closed(4004),
       { _tag: "Stop", stop: { _tag: "Duplicate" } },
+    ],
+    [
+      "1007, a frame it could not read, stops: update dh",
+      welcomed,
+      closed(1007),
+      { _tag: "Stop", stop: { _tag: "Unreadable", code: 1007 } },
+    ],
+    [
+      "1008 stops the same way",
+      welcomed,
+      closed(1008),
+      { _tag: "Stop", stop: { _tag: "Unreadable", code: 1008 } },
     ],
     [
       "4003 connects again at once",
@@ -169,6 +183,57 @@ describe("ListenRules.stopMessage", () => {
       }),
     ).toContain("desk is listening to this environment now");
   });
+});
+
+describe("ListenRules.stopMessage, for a frame not read", () => {
+  test("says to update dh", () => {
+    expect(ListenRules.stopMessage({ _tag: "Unreadable", code: 1007 })).toBe(
+      "The environment could not read what this dh sent (closed with 1007), so it has stopped. Update dh, then run `dh listen` again.",
+    );
+  });
+});
+
+describe("ListenRules.failuresAfter", () => {
+  const cases: ReadonlyArray<
+    readonly [string, number, ListenRules.Connection, number]
+  > = [
+    ["a connection never welcomed keeps the count", 3, ListenRules.fresh, 3],
+    ["a welcomed one starts it over", 3, welcomed, 0],
+    ["superseded still counts as welcomed", 2, superseded, 0],
+  ];
+  for (const [name, failures, connection, expected] of cases) {
+    test(name, () => {
+      expect(ListenRules.failuresAfter(failures, connection)).toBe(expected);
+    });
+  }
+});
+
+describe("ListenRules.isPassing", () => {
+  const request = HttpClientRequest.get("http://localhost:4401/v1/whoami");
+  const cases: ReadonlyArray<readonly [string, unknown, boolean]> = [
+    ["a 503", new ServiceUnavailable({ message: "busy" }), true],
+    [
+      "nothing answered",
+      new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({ request }),
+      }),
+      true,
+    ],
+    [
+      "a request that could not be encoded",
+      new HttpClientError.HttpClientError({
+        reason: new HttpClientError.EncodeError({ request }),
+      }),
+      false,
+    ],
+    ["a refused credential", new Unauthorized({ message: "no" }), false],
+    ["anything else", new Error("boom"), false],
+  ];
+  for (const [name, error, expected] of cases) {
+    test(name, () => {
+      expect(ListenRules.isPassing(error)).toBe(expected);
+    });
+  }
 });
 
 describe("Listen.relayUrl", () => {

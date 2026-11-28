@@ -4,7 +4,7 @@
  * Nothing in an environment runs unless something calls it. A delivery that
  * is still pending when it falls due has, by definition, nobody about to
  * call on its behalf, so the environment asks its host for a call at that
- * time and runs `Deliveries.sweep` when the call comes.
+ * time and runs `Sweep.run` when the call comes.
  *
  * An environment has one wake-up, not one per delivery: it is always the
  * earliest time anything asked for.

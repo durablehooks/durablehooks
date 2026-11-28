@@ -214,7 +214,7 @@ export const SignUpPageNoDeps = Html.component({
         .key(address.email)
         .children(
           // Who allowed it goes under the address, so a phone shows it too.
-          TableCell(h, { class: "py-2" }).children(
+          TableCell(h, { class: cn("py-2") }).children(
             h.div.class(cn("min-w-0 leading-snug")).children(
               h.div
                 .class(cn("flex min-w-0 items-center gap-1.5"))
@@ -237,7 +237,7 @@ export const SignUpPageNoDeps = Html.component({
                   ),
             ),
           ),
-          TableCell(h, { align: "end", class: "w-0 py-1.5" }).children(
+          TableCell(h, { align: "end", class: cn("w-0 py-1.5") }).children(
             removable
               ? Button(h, {
                   variant: "outline",
@@ -268,7 +268,7 @@ export const SignUpPageNoDeps = Html.component({
       model.notice !== null &&
         Banner(h, {
           variant: model.notice.tone,
-          class: "flex-nowrap justify-between",
+          class: cn("flex-nowrap justify-between"),
         })
           .attr("role", "status")
           .children(
@@ -293,7 +293,7 @@ export const SignUpPageNoDeps = Html.component({
         )
         .children(
           h.input
-            .class(inputVariants({ class: "min-w-56 flex-1 basis-64" }))
+            .class(inputVariants({ class: cn("min-w-56 flex-1 basis-64") }))
             .attrs({
               name: "email",
               type: "email",
@@ -305,7 +305,7 @@ export const SignUpPageNoDeps = Html.component({
               required: "",
             }),
           h.input
-            .class(inputVariants({ class: "min-w-56 flex-2 basis-64" }))
+            .class(inputVariants({ class: cn("min-w-56 flex-2 basis-64") }))
             .attrs({
               name: "reason",
               type: "text",
@@ -322,7 +322,7 @@ export const SignUpPageNoDeps = Html.component({
           ),
         ),
       model.allowError !== null &&
-        Hint(h, { tone: "destructive", class: "mb-3" })
+        Hint(h, { tone: "destructive", class: cn("mb-3") })
           .attr("role", "alert")
           .children(model.allowError),
       TableFrame(h).children(

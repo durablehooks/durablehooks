@@ -88,7 +88,7 @@ describe("dh requests replay", () => {
     lastOutcome: null,
     lastDurationMillis: null,
     responseStatus: null,
-    dueAt: null,
+    dueAt: DateTime.addDuration(at, "30 seconds"),
     claimedUntil: null,
   });
 

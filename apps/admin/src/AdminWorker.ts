@@ -56,6 +56,7 @@ import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
 import { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
 import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
+import * as TransientFailure from "@durablehooks/d1/TransientFailure";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
 import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepositoryD1";
@@ -81,6 +82,10 @@ import {
   TenantDirectory,
 } from "@durablehooks/tenancy/application/TenantDirectory";
 import type { Operator } from "@durablehooks/tenancy/domain/Operator";
+import {
+  SignupAllowlist,
+  SignupPolicy,
+} from "@durablehooks/tenancy/domain/SignupPolicy";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { RuntimeContext, Stage } from "alchemy";
 import { Config, Effect, Layer, Option, Predicate, Schema } from "effect";
@@ -145,40 +150,66 @@ const operatorList = Config.String("DURABLEHOOKS_OPERATORS").pipe(
 );
 
 /**
- * The deployment's sign-up list, as the API Worker reads it: shown beside
- * the addresses operators added, and never changed from here.
+ * The deployment's sign-up list, decoded as the API Worker decodes it
+ * (`SignupAllowlist`): shown beside the addresses operators added, and
+ * never changed from here.
  */
-const signUpList = Config.String("DURABLEHOOKS_SIGNUP_ALLOWLIST").pipe(
-  Config.withDefault(""),
-);
+const signUpList = Config.schema(
+  SignupAllowlist,
+  "DURABLEHOOKS_SIGNUP_ALLOWLIST",
+).pipe(Config.withDefault(SignupPolicy.closed));
 
-type Unavailable = PersistenceError | EnvironmentClient.EnvironmentUnreachable;
+/** The ways a store (the control database, an object) can fail. */
+type StoreFailure = PersistenceError | EnvironmentClient.EnvironmentUnreachable;
 
-const isUnavailable = (error: unknown): error is Unavailable =>
+const isStoreFailure = (error: unknown): error is StoreFailure =>
   Predicate.isTagged(error, "PersistenceError") ||
   Predicate.isTagged(error, "EnvironmentUnreachable");
 
 /**
- * Reports a store that could not answer (the control database, an
- * environment's object) as `ServiceUnavailable`, and leaves every other
- * error as it is.
+ * Whether asking again, a moment later, could get a store's answer: the
+ * rule the API Worker keeps too. An object that could not be reached, or
+ * the control database unavailable after its own retries
+ * (`TransientFailure.isUnavailable`). An object unreachable behind
+ * `EnvironmentStore` arrives as the `PersistenceError` it is wrapped in
+ * (`store`, below), and counts the same. Anything else will fail the same
+ * way again: our bug, not the caller's to retry.
+ */
+const mayAskAgain = (error: StoreFailure): boolean =>
+  error._tag === "EnvironmentUnreachable" ||
+  Predicate.isTagged(error.cause, "EnvironmentUnreachable") ||
+  TransientFailure.isUnavailable(error);
+
+/**
+ * Reports a store that could not answer for now as `ServiceUnavailable`
+ * (a 503 with `Retry-After`), makes any other store failure a defect (a
+ * 500), and leaves every other error as it is.
  */
 const storesUnavailable = <A, E, R>(
   call: Effect.Effect<A, E, R>,
-): Effect.Effect<A, Exclude<E, Unavailable> | ServiceUnavailable, R> =>
-  call.pipe(
-    Effect.tapError((error) =>
-      isUnavailable(error)
-        ? Effect.logError("a store was unavailable", error)
-        : Effect.void,
-    ),
-    Effect.mapError((error) =>
-      isUnavailable(error)
-        ? new ServiceUnavailable({
-            message: "The service could not be reached. Try again.",
-          })
-        : (error as Exclude<E, Unavailable>),
-    ),
+): Effect.Effect<A, Exclude<E, StoreFailure> | ServiceUnavailable, R> =>
+  Effect.catch(
+    call,
+    (
+      error,
+    ): Effect.Effect<never, Exclude<E, StoreFailure> | ServiceUnavailable> => {
+      if (!isStoreFailure(error)) {
+        return Effect.fail(error as Exclude<E, StoreFailure>);
+      }
+      return mayAskAgain(error)
+        ? Effect.logError("a store was unavailable", error).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new ServiceUnavailable({
+                  message: "The service could not be reached. Try again.",
+                }),
+              ),
+            ),
+          )
+        : Effect.logError("a store failed", error).pipe(
+            Effect.andThen(Effect.die(error)),
+          );
+    },
   );
 
 /** Runs a use case as the operator the request comes from. */
@@ -477,17 +508,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
             limit: query.limit ?? defaultLogPageSize,
             before: query.before,
           })
-          .pipe(
-            Effect.tapError((error) =>
-              Effect.logError("the operator log could not be read", error),
-            ),
-            Effect.mapError(
-              () =>
-                new ServiceUnavailable({
-                  message: "The service could not be reached. Try again.",
-                }),
-            ),
-          ),
+          .pipe(storesUnavailable),
       ),
     );
 

@@ -265,12 +265,12 @@ export const PersonPageNoDeps = Html.component({
           TableCell(h).children(
             RowLink(h, {
               href: workspaceHref(workspace.workspaceId),
-              class: "font-medium",
+              class: cn("font-medium"),
             }).children(workspace.name),
           ),
           TableCell(h, {
             align: "end",
-            class: "text-muted-foreground capitalize",
+            class: cn("text-muted-foreground capitalize"),
           }).children(workspace.role),
         );
 
@@ -278,7 +278,7 @@ export const PersonPageNoDeps = Html.component({
       TableRow(h)
         .key(String(index))
         .children(
-          TableCell(h, { class: "py-2" }).children(
+          TableCell(h, { class: cn("py-2") }).children(
             h.div.class(cn("min-w-0 leading-snug")).children(
               h.div
                 .attr("title", Format.moment(session.createdAt))
@@ -289,12 +289,12 @@ export const PersonPageNoDeps = Html.component({
                 .children(session.userAgent ?? "Program not given"),
             ),
           ),
-          TableCell(h, { class: "text-muted-foreground" })
+          TableCell(h, { class: cn("text-muted-foreground") })
             .attr("title", Format.moment(session.expiresAt))
             .children(Format.day(session.expiresAt)),
           TableCell(h, {
             hideBelow: "md",
-            class: "max-w-120 text-muted-foreground",
+            class: cn("max-w-120 text-muted-foreground"),
           })
             .attr("title", session.userAgent ?? undefined)
             .children(
@@ -335,7 +335,7 @@ export const PersonPageNoDeps = Html.component({
         model.notice !== null &&
           Banner(h, {
             variant: "success",
-            class: "flex-nowrap justify-between",
+            class: cn("flex-nowrap justify-between"),
           })
             .attr("role", "status")
             .children(
@@ -347,11 +347,11 @@ export const PersonPageNoDeps = Html.component({
               }).children("Dismiss"),
             ),
         person.disabledAt !== null &&
-          Banner(h, { variant: "destructive", class: "items-start" })
+          Banner(h, { variant: "destructive", class: cn("items-start") })
             .attr("role", "status")
             .attr("data-slot", "disabled-banner")
             .children(
-              Dot(h, { tone: "destructive", class: "mt-1.5" }),
+              Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
               h.div
                 .class(cn("min-w-0 flex-1"))
                 .children(
@@ -377,7 +377,9 @@ export const PersonPageNoDeps = Html.component({
           Detail(h, {
             label: "State",
             value: disabled
-              ? Status(h, { class: "font-medium text-destructive" }).children(
+              ? Status(h, {
+                  class: cn("font-medium text-destructive"),
+                }).children(
                   Dot(h, { tone: "destructive" }),
                   "Disabled: cannot sign in",
                 )

@@ -77,12 +77,12 @@ export const PeoplePageNoDeps = Html.component({
         .key(person.id)
         .attr("data-disabled", person.disabledAt === null ? undefined : "")
         .children(
-          TableCell(h, { class: "py-2" }).children(
+          TableCell(h, { class: cn("py-2") }).children(
             h.div.class(cn("min-w-0 leading-snug")).children(
               h.div.class(cn("flex min-w-0 items-center gap-1.5")).children(
                 RowLink(h, {
                   href: personHref(person.id),
-                  class: "truncate font-medium",
+                  class: cn("truncate font-medium"),
                 })
                   .attr("title", person.email)
                   .children(person.email),
@@ -102,12 +102,12 @@ export const PeoplePageNoDeps = Html.component({
           TableCell(h, {
             align: "end",
             hideBelow: "sm",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(Format.count(person.workspaceCount)),
           TableCell(h, {
             align: "end",
             hideBelow: "sm",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           })
             .attr(
               "title",
@@ -116,7 +116,7 @@ export const PeoplePageNoDeps = Html.component({
                 : Format.moment(person.lastActiveAt),
             )
             .children(lastActive(now, person.lastActiveAt)),
-          TableCell(h, { align: "end", class: "text-muted-foreground" })
+          TableCell(h, { align: "end", class: cn("text-muted-foreground") })
             .attr("title", Format.moment(person.createdAt))
             .children(Format.ago(now, person.createdAt)),
         );

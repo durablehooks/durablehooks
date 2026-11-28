@@ -10,7 +10,6 @@ import {
   Command,
   Component,
   Head,
-  Query,
   Router,
   UiSchema,
   type View,
@@ -30,102 +29,13 @@ import {
 } from "#ui/centered";
 import { inputVariants } from "#ui/input";
 import { UserCode } from "#ui/secret";
+import { field } from "../../domain/Form.ts";
+import { normalize, pretty } from "../../domain/DeviceCode.ts";
+import { ReviewCode, Trouble, troubleWith } from "../../queries/ReviewCode.ts";
 import { AppRoute, href } from "../../routes.ts";
-import { SignIn, type SignInRefused } from "../../services/SignIn.ts";
+import { SignIn } from "../../services/SignIn.ts";
 
 const DeviceRoute = AppRoute.subset(["Device"]);
-
-/** The sign-in system takes a code with or without its dash, in any case. */
-export const normalize = (text: string): string =>
-  text.replace(/[^a-z0-9]/gi, "").toUpperCase();
-
-/** A code as a terminal prints it: `ABCD-EFGH`. */
-export const pretty = (code: string): string =>
-  code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
-
-const again = "Run dh login again in your terminal for a new code.";
-
-/** What is wrong with a code, in words. */
-const Trouble = Schema.Struct({ title: Schema.String, text: Schema.String });
-type Trouble = typeof Trouble.Type;
-
-const troubleWith = (error: SignInRefused): Trouble => {
-  if (error.status === 0) {
-    return {
-      title: "Durablehooks could not be reached",
-      text: "Check your connection, then reload this page.",
-    };
-  }
-  if (error.status === 429) {
-    return { title: "Too many tries for this code", text: again };
-  }
-  if (error.code === "expired_token") {
-    return {
-      title: "This code has expired",
-      text: `A code lasts 10 minutes. ${again}`,
-    };
-  }
-  if (/already processed/i.test(error.message ?? "")) {
-    return { title: "This code has already been used", text: again };
-  }
-  return {
-    title: "This code is not valid",
-    text: `Check it against the code in your terminal. ${again}`,
-  };
-};
-
-/** A code that can be approved, or why it cannot. */
-export const Review = UiSchema.TaggedEnum({
-  Ready: {},
-  Refused: { trouble: Trouble },
-});
-
-/**
- * Claims a code for the signed-in account and says whether it can be
- * approved. Asked once per code and never again: the sign-in system allows
- * only a few looks at each.
- */
-export class ReviewCode extends Query.Service<ReviewCode>()(
-  "device/ReviewCode",
-  {
-    args: { code: Schema.String },
-    success: Review,
-    staleTime: "Infinity",
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const signIn = yield* SignIn;
-      return ({ code }) =>
-        signIn.deviceCode(code).pipe(
-          Effect.map((found) => {
-            if (found.status !== "pending") {
-              return Review.Refused({
-                trouble: {
-                  title: "This code has already been used",
-                  text: again,
-                },
-              });
-            }
-            // The client is named only to the account the code was claimed
-            // for, so its absence means someone else got here first.
-            if (found.client_id === undefined || found.client_id === null) {
-              return Review.Refused({
-                trouble: {
-                  title: "Another account is approving this code",
-                  text: `Someone else opened it while signed in. ${again}`,
-                },
-              });
-            }
-            return Review.Ready();
-          }),
-          Effect.catch((error) =>
-            Effect.succeed(Review.Refused({ trouble: troubleWith(error) })),
-          ),
-        );
-    }),
-  ).pipe(Layer.provide(SignIn.layer));
-}
 
 const Decision = Schema.Literals(["approve", "deny"]);
 
@@ -227,7 +137,11 @@ export const DevicePageNoDeps = Html.component({
     const link = (to: string, label: string) =>
       h.a
         .class(
-          buttonVariants({ variant: "outline", size: "lg", class: "w-full" }),
+          buttonVariants({
+            variant: "outline",
+            size: "lg",
+            class: cn("w-full"),
+          }),
         )
         .attr("href", to)
         .children(label);
@@ -243,7 +157,7 @@ export const DevicePageNoDeps = Html.component({
           .class(cn("flex flex-col gap-2.5"))
           .on("submit", ({ entries }) =>
             DevicePageMessage.SubmittedCode({
-              code: entries.find(([name]) => name === "code")?.[1] ?? "",
+              code: field(entries, "code"),
             }),
           )
           .children(
@@ -251,7 +165,7 @@ export const DevicePageNoDeps = Html.component({
               .class(
                 inputVariants({
                   size: "lg",
-                  class: "text-center font-mono tracking-widest uppercase",
+                  class: cn("text-center font-mono tracking-widest uppercase"),
                 }),
               )
               .attrs({
@@ -266,7 +180,7 @@ export const DevicePageNoDeps = Html.component({
               }),
             Button(h, {
               size: "lg",
-              class: "w-full",
+              class: cn("w-full"),
               props: { type: "submit" },
             }).children("Continue"),
           ),
@@ -308,7 +222,7 @@ export const DevicePageNoDeps = Html.component({
                   .children(h.props.email),
                 ". Approve only if this is the code it shows:",
               ],
-              UserCode(h, { class: "mb-5" }).children(pretty(code)),
+              UserCode(h, { class: cn("mb-5") }).children(pretty(code)),
               CenteredActions(h).children(
                 Button(h, {
                   size: "lg",

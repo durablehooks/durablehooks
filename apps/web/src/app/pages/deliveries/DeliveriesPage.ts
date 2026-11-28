@@ -9,8 +9,8 @@
 import {
   countCap,
   type DeliveryCount,
-  type ReplayedBatch,
-} from "@durablehooks/delivery/application/Deliveries";
+} from "@durablehooks/delivery/application/DeliveryCount";
+import type { ReplayedBatch } from "@durablehooks/delivery/application/ReplayedBatch";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -318,11 +318,13 @@ export const DeliveriesPageNoDeps = Html.component({
               )
               .children(DeliveryStatus(h, state, now)),
           ),
-          TableCell(h, { class: "font-medium" }).children(delivery.destination),
+          TableCell(h, { class: cn("font-medium") }).children(
+            delivery.destination,
+          ),
           TableCell(h, { hideBelow: "sm" }).children(
             delivery.source !== null && Badge(h).children(delivery.source),
             " ",
-            Code(h, { class: "text-muted-foreground" }).children(
+            Code(h, { class: cn("text-muted-foreground") }).children(
               Format.shortId(delivery.requestId),
             ),
           ),
@@ -330,18 +332,18 @@ export const DeliveriesPageNoDeps = Html.component({
           TableCell(h, {
             align: "end",
             hideBelow: "md",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(String(delivery.attemptCount)),
           TableCell(h, {
             align: "end",
             hideBelow: "md",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(
             delivery.lastDurationMillis === null
               ? "—"
               : Format.duration(delivery.lastDurationMillis),
           ),
-          TableCell(h, { align: "end", class: "text-muted-foreground" })
+          TableCell(h, { align: "end", class: cn("text-muted-foreground") })
             .attr("title", Format.moment(delivery.createdAt))
             .children(Format.ago(now, delivery.createdAt)),
         );
@@ -384,12 +386,12 @@ export const DeliveriesPageNoDeps = Html.component({
         h.div.children(
           alertDialog.portal(h.dialog)?.children(
             AlertDialogBackdrop(h, alertDialog, {
-              class: "data-[ending-style]:transition-none",
+              class: cn("data-[ending-style]:transition-none"),
             }),
             AlertDialogViewport(h, alertDialog).children(
               AlertDialogPopup(h, alertDialog, {
                 size: "sm",
-                class: "data-[ending-style]:transition-none",
+                class: cn("data-[ending-style]:transition-none"),
               }).children(
                 AlertDialogHeader(h).children(
                   AlertDialogTitle(h, alertDialog).children(
@@ -439,7 +441,7 @@ export const DeliveriesPageNoDeps = Html.component({
                   ? "No failed deliveries were left to replay."
                   : `Replayed ${Format.count(model.outcome.replayed)} failed ${model.outcome.replayed === 1 ? "delivery" : "deliveries"}.`,
               )
-          : Hint(h, { tone: "destructive", class: "mb-3" })
+          : Hint(h, { tone: "destructive", class: cn("mb-3") })
               .attr("role", "alert")
               .children(
                 model.outcome.replayed === 0

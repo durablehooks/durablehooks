@@ -1,4 +1,4 @@
-import { DeliveryCount } from "@durablehooks/delivery/application/Deliveries";
+import { DeliveryCount } from "@durablehooks/delivery/application/DeliveryCount";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Query } from "@effect/ui";

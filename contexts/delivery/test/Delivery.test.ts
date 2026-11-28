@@ -1,7 +1,7 @@
 /** The rules of a delivery's life that need no database to check. */
 import { describe, expect, test } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { DateTime, Duration } from "effect";
+import { DateTime, Duration, Schema } from "effect";
 import {
   Attempt,
   Responded,
@@ -21,6 +21,8 @@ import {
 import { DeliveryId } from "../src/domain/DeliveryId.ts";
 import { RequestId } from "../src/domain/RequestId.ts";
 import { defaultWaits } from "../src/domain/RetrySchedule.ts";
+
+const DeliveryJson = Schema.toCodecJson(Delivery);
 
 const createdAt = DateTime.makeUnsafe("2026-11-26T12:00:00Z");
 const later = (duration: Duration.Input) =>
@@ -247,6 +249,151 @@ describe("Delivery", () => {
       reason: machineDidNotTake,
     });
   });
+
+  test("a machine's delivery resumed after a pause has its hour again, and is due a check as a new one is", () => {
+    const resumedAt = later(Duration.hours(3));
+    const resumed = forMachine.resumed(resumedAt);
+
+    expect(forMachine.isTakeable(resumedAt)).toBe(false);
+    expect(resumed.readyAt).toEqual(resumedAt);
+    expect(resumed.dueAt).toEqual(
+      DateTime.addDuration(resumedAt, requeueAfter),
+    );
+    expect(resumed.waitEndsAt).toEqual(
+      DateTime.addDuration(resumedAt, maxWaitForMachine),
+    );
+    expect(resumed.isTakeable(resumedAt)).toBe(true);
+    expect(resumed.isDue(resumedAt)).toBe(false);
+    expect(resumed.whenDue(resumedAt, false)).toEqual({
+      _tag: "WaitForMachine",
+      until: resumed.waitEndsAt,
+    });
+  });
+
+  test("a machine may take its delivery while it is pending, unheld and inside its hour", () => {
+    const end = later(maxWaitForMachine);
+    const justBefore = DateTime.subtractDuration(end, Duration.millis(1));
+
+    expect(forMachine.isTakeable(createdAt)).toBe(true);
+    expect(forMachine.isTakeable(justBefore)).toBe(true);
+    expect(forMachine.isTakeable(end)).toBe(false);
+    // Not the dispatcher's, however long it has waited.
+    expect(delivery.isTakeable(createdAt)).toBe(false);
+    // Not one another machine holds, until the hold lapses.
+    const held = forMachine.claimed(createdAt);
+    expect(held.isTakeable(later("1 second"))).toBe(false);
+    expect(held.isTakeable(later(claimLease))).toBe(true);
+    // Nor one whose hold lapses after its hour: the sweep gives that up.
+    const heldLate = forMachine.claimed(
+      DateTime.subtractDuration(end, Duration.seconds(30)),
+    );
+    expect(
+      heldLate.isTakeable(later(Duration.sum(maxWaitForMachine, claimLease))),
+    ).toBe(false);
+    // Nor a settled one.
+    const settled = forMachine.afterAttempt(
+      attemptWith(new Unreachable({ reason: "connection refused" })),
+      later("1 second"),
+      schedule,
+    );
+    expect(settled.isTakeable(later("2 seconds"))).toBe(false);
+    // A replay gives it another hour, from the replay.
+    const replay = settled.replay(later("1 day"));
+    if (replay._tag !== "Reopened") throw new Error(replay._tag);
+    expect(replay.delivery.isTakeable(later("1 day"))).toBe(true);
+    expect(
+      replay.delivery.isTakeable(
+        DateTime.addDuration(later("1 day"), maxWaitForMachine),
+      ),
+    ).toBe(false);
+  });
+
+  test("a delivery cannot be made, nor read, in a state it could never be in", () => {
+    const settled = delivery.afterAttempt(
+      attemptWith(
+        new Responded({
+          status: 200,
+          contentType: null,
+          bodyExcerpt: new Uint8Array(),
+        }),
+      ),
+      later("1 second"),
+      schedule,
+    );
+    const soon = DateTime.formatIso(later("1 minute"));
+    /** Why the JSON form of `base`, changed so, is refused. */
+    const refusal = (base: Delivery, change: Record<string, unknown>) =>
+      String(
+        Schema.decodeUnknownExit(DeliveryJson)(
+          Object.assign({}, Schema.encodeSync(DeliveryJson)(base), change),
+        ),
+      );
+
+    expect(refusal(delivery, { dueAt: null })).toContain(
+      "a pending delivery has a dueAt",
+    );
+    expect(refusal(delivery, { completedAt: soon })).toContain(
+      "a pending delivery has no completedAt",
+    );
+    expect(
+      refusal(delivery, { readyAt: DateTime.formatIso(later("1 hour")) }),
+    ).toContain("a pending delivery is not due before it is ready");
+    expect(refusal(delivery, { retries: 1 })).toContain(
+      "a delivery has had an attempt before each retry",
+    );
+    expect(refusal(settled, { attemptCount: 0 })).toContain(
+      "a settled delivery has had an attempt",
+    );
+    expect(refusal(settled, { completedAt: null })).toContain(
+      "a settled delivery has a completedAt",
+    );
+    expect(refusal(settled, { dueAt: soon })).toContain(
+      "a settled delivery has no dueAt",
+    );
+    expect(refusal(settled, { claimedUntil: soon })).toContain(
+      "a settled delivery is not claimed",
+    );
+    // Made directly, the same rules hold.
+    expect(() => new Delivery({ ...delivery, dueAt: null })).toThrow();
+    expect(() => new Delivery({ ...settled, attemptCount: 0 })).toThrow();
+    expect(() => new Delivery({ ...delivery, attemptCount: -1 })).toThrow();
+    expect(() => new Delivery({ ...delivery, retries: -1 })).toThrow();
+  });
+
+  test("every state retries and replays leave a delivery in is one it can be in", () => {
+    const retrying = delivery
+      .claimed(createdAt)
+      .afterAttempt(attemptWith(serverError), later("1 second"), schedule);
+    const failed = retrying
+      .claimed(retrying.readyAt)
+      .afterAttempt(attemptWith(serverError, 2), retrying.readyAt, noRetries);
+    const replay = failed.replay(later("1 day"));
+    if (replay._tag !== "Reopened") throw new Error(replay._tag);
+    const reopened = replay.delivery;
+    const retriedAgain = reopened
+      .claimed(later("1 day"))
+      .afterAttempt(attemptWith(serverError, 3), later("1 day"), schedule);
+
+    for (const state of [
+      retrying,
+      retrying.requeued(retrying.readyAt),
+      retrying.claimed(retrying.readyAt),
+      failed,
+      reopened,
+      reopened.claimed(later("1 day")),
+      retriedAgain,
+    ]) {
+      expect(
+        Schema.decodeUnknownSync(DeliveryJson)(
+          Schema.encodeSync(DeliveryJson)(state),
+        ),
+      ).toEqual(state);
+    }
+    // A pending delivery with attempts behind it is a retry or a replay.
+    expect(retrying.isPending && retrying.attemptCount === 1).toBe(true);
+    expect(reopened.isPending && reopened.attemptCount === 2).toBe(true);
+  });
+
   test("a failed attempt the dispatcher made leaves it pending, ready at the end of the wait", () => {
     const at = later("1 second");
     for (const outcome of [
@@ -359,7 +506,11 @@ describe("Delivery", () => {
   });
 
   test("a machine's wait counts from when it was ready", () => {
-    const ready = new Delivery({ ...forMachine, readyAt: later("2 hours") });
+    const ready = new Delivery({
+      ...forMachine,
+      readyAt: later("2 hours"),
+      dueAt: later("7230 seconds"),
+    });
 
     expect(ready.whenDue(later("150 minutes"), false)).toEqual({
       _tag: "WaitForMachine",

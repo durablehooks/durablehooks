@@ -4,13 +4,23 @@
  * the wrapper sends again, and what it throws, can be seen. The delays are
  * real, and short: the policy itself is tested on a test clock in
  * `TransientFailure.test.ts`.
+ *
+ * Last, the binding under Drizzle, as a repository runs it: what a failure
+ * looks like by the time it reaches the repository's caller.
  */
 import { describe, expect } from "bun:test";
 import type * as runtime from "@cloudflare/workers-types";
+import { failAs } from "@durablehooks/kernel/PersistenceError";
 import { it } from "@durablehooks/testing/it";
+import * as D1Client from "@effect/sql-d1/D1Client";
+import * as D1Drizzle from "drizzle-orm/effect-d1";
 import { Effect } from "effect";
 import * as RetryingD1 from "../src/RetryingD1.ts";
-import { ControlDatabaseUnavailable } from "../src/TransientFailure.ts";
+import { apiKeys, relations } from "../src/schema.ts";
+import {
+  ControlDatabaseUnavailable,
+  isUnavailable,
+} from "../src/TransientFailure.ts";
 
 const busy = () =>
   new Error(
@@ -47,6 +57,7 @@ const binding = (failures: ReadonlyArray<Error>) => {
     }) as unknown as runtime.D1PreparedStatement;
   const database = {
     prepare: (sql: string) => statement(sql),
+    exec: (sql: string) => execute({ sql, values: [] }, { count: 1 }),
     batch: (statements: Array<runtime.D1PreparedStatement>) =>
       execute(
         {
@@ -162,5 +173,66 @@ describe("RetryingD1.wrap", () => {
 
         expect(ran).toHaveLength(1);
       }),
+  );
+
+  it.live("sends a script again only after it was refused", () =>
+    Effect.gen(function* () {
+      const refused = binding([busy()]);
+      yield* tryPromise(() =>
+        RetryingD1.wrap(refused.database).exec("create table t (x)"),
+      );
+
+      const lost = binding([connectionLost()]);
+      const thrown = yield* Effect.flip(
+        tryPromise(() => RetryingD1.wrap(lost.database).exec("select 1")),
+      );
+
+      expect(refused.ran).toHaveLength(2);
+      // A script is a write, even one that only reads.
+      expect(lost.ran).toHaveLength(1);
+      expect(thrown).toBeInstanceOf(ControlDatabaseUnavailable);
+    }),
+  );
+});
+
+describe("a failure, as a repository's caller sees it", () => {
+  /** Inserts a row through Drizzle on the wrapped binding, as `failAs` does. */
+  const insertThrough = (failure: Error) => {
+    const { database } = binding([failure]);
+    return Effect.gen(function* () {
+      const db = yield* D1Drizzle.makeWithDefaults({ relations });
+      yield* db.insert(apiKeys).values({
+        id: "key_1",
+        environmentId: "env_1",
+        name: "ci",
+        hint: "dh_",
+        secretHash: "hash",
+        createdAt: 0,
+      });
+    }).pipe(
+      failAs("ApiKeyRepository.add"),
+      Effect.provide(D1Client.layer({ db: RetryingD1.wrap(database) })),
+      Effect.flip,
+    );
+  };
+
+  it.live("is unavailable when the database was", () =>
+    Effect.gen(function* () {
+      const failure = yield* insertThrough(connectionLost());
+
+      expect(failure._tag).toBe("PersistenceError");
+      expect(isUnavailable(failure)).toBe(true);
+    }),
+  );
+
+  it.live("is not unavailable when the statement itself failed", () =>
+    Effect.gen(function* () {
+      const failure = yield* insertThrough(
+        new Error("D1_ERROR: UNIQUE constraint failed: api_keys.secret_hash"),
+      );
+
+      expect(failure._tag).toBe("PersistenceError");
+      expect(isUnavailable(failure)).toBe(false);
+    }),
   );
 });

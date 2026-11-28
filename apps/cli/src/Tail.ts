@@ -15,13 +15,20 @@
  * retries take. What was there before tail started is not shown: it is what
  * `dh requests list` is for.
  *
- * It is pure, so the rules are tested without a stack.
+ * Deliveries can wait a long time (one for `dh listen` waits up to an hour
+ * for its machine), so following them is bounded: each look asks about at
+ * most `followPerLook` of them, those asked about longest ago, and at most
+ * `maxFollowed` are kept. Past that, the longest waiting is let go, and its
+ * outcome is not shown.
+ *
+ * The rules are pure, so they are tested without a stack; `newerThan` is
+ * the one effect, the paging each look does.
  */
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRequest";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 /**
  * One line of `dh tail`, and with `--json` one object per line:
@@ -52,9 +59,18 @@ export interface Seen {
   readonly lastRequest: RequestId | null;
   /** The newest delivery seen, or `null` when there was none. */
   readonly lastDelivery: DeliveryId | null;
-  /** Deliveries seen pending since tail started, waiting for an outcome. */
+  /**
+   * Deliveries seen pending since tail started, waiting for an outcome:
+   * the one asked about longest ago first.
+   */
   readonly pending: ReadonlyArray<Watched>;
 }
+
+/** The most pending deliveries one look asks about. */
+export const followPerLook = 8;
+
+/** The most pending deliveries followed at once. */
+export const maxFollowed = 500;
 
 /** Where tail starts: after the newest of each, as the first pages show. */
 export const start = (
@@ -68,6 +84,23 @@ export const start = (
 
 const isAfter = (id: string, mark: string | null): boolean =>
   mark === null || id > mark;
+
+/**
+ * The pending deliveries to ask about in this look, and what has been seen
+ * once they have been: they go to the back, so the next look asks others.
+ */
+export const toFollow = (
+  seen: Seen,
+): { readonly ask: ReadonlyArray<DeliveryId>; readonly seen: Seen } => {
+  const asked = seen.pending.slice(0, followPerLook);
+  return {
+    ask: asked.map((watched) => watched.id),
+    seen: {
+      ...seen,
+      pending: [...seen.pending.slice(asked.length), ...asked],
+    },
+  };
+};
 
 /**
  * The items of a newest-first page that come after `mark`, and whether the
@@ -103,6 +136,22 @@ const arrival = (item: ReceivedRequestSummary): ReceivedRequestSummary =>
     bodySize: item.bodySize,
   });
 
+/** Past `maxFollowed`, lets go of those waiting longest: the oldest ids. */
+const withinLimit = (
+  followed: ReadonlyArray<Watched>,
+): ReadonlyArray<Watched> => {
+  if (followed.length <= maxFollowed) {
+    return followed;
+  }
+  const oldest = new Set(
+    followed
+      .map((watched) => watched.id)
+      .sort()
+      .slice(0, followed.length - maxFollowed),
+  );
+  return followed.filter((watched) => !oldest.has(watched.id));
+};
+
 /**
  * Takes in what one look found: requests after `lastRequest`, deliveries
  * after `lastDelivery`, and the pending deliveries as they are now. Gives
@@ -124,6 +173,7 @@ export const observe = (
   const waiting = new Map(
     seen.pending.map((watched) => [watched.id, watched.attemptCount]),
   );
+  const newlyPending: Array<DeliveryId> = [];
   let lastDelivery = seen.lastDelivery;
   const retrying: Array<Delivery> = [];
   const settled: Array<Delivery> = [];
@@ -136,18 +186,30 @@ export const observe = (
     if (isNew && isAfter(delivery.id, lastDelivery)) {
       lastDelivery = delivery.id;
     }
-    if (delivery.status === "pending") {
-      // More attempts than last time, and still pending: the last failed,
-      // and another is to come.
-      if (delivery.attemptCount > (before ?? 0)) {
-        retrying.push(delivery);
-      }
-      waiting.set(delivery.id, delivery.attemptCount);
-    } else {
+    if (delivery.status !== "pending") {
       waiting.delete(delivery.id);
       settled.push(delivery);
+      continue;
     }
+    // More attempts than last time, and still pending: the last failed,
+    // and another is to come.
+    if (delivery.attemptCount > (before ?? 0)) {
+      retrying.push(delivery);
+    }
+    if (before === undefined) {
+      newlyPending.push(delivery.id);
+    }
+    waiting.set(delivery.id, delivery.attemptCount);
   }
+  // The order they were asked about in is kept, the new ones last.
+  const watched = (id: DeliveryId): ReadonlyArray<Watched> => {
+    const attemptCount = waiting.get(id);
+    return attemptCount === undefined ? [] : [{ id, attemptCount }];
+  };
+  const kept = withinLimit([
+    ...seen.pending.flatMap((each) => watched(each.id)),
+    ...newlyPending.flatMap(watched),
+  ]);
   for (const delivery of retrying) {
     events.push({ _tag: "Retrying", delivery });
   }
@@ -165,10 +227,38 @@ export const observe = (
     seen: {
       lastRequest: freshRequests.at(-1)?.id ?? seen.lastRequest,
       lastDelivery,
-      pending: [...waiting]
-        .map(([id, attemptCount]) => ({ id, attemptCount }))
-        .sort((a, b) => byId(a, b)),
+      pending: kept,
     },
     events,
   };
 };
+
+/** Every item newer than `mark`, across as many pages as that takes. */
+export const newerThan = <
+  A extends { readonly id: string },
+  Id extends string,
+  E,
+  R,
+>(
+  page: (
+    before: Id | undefined,
+  ) => Effect.Effect<
+    { readonly items: ReadonlyArray<A>; readonly next: Id | null },
+    E,
+    R
+  >,
+  mark: string | null,
+): Effect.Effect<ReadonlyArray<A>, E, R> =>
+  Effect.gen(function* () {
+    const found: Array<A> = [];
+    let before: Id | undefined;
+    while (true) {
+      const { items, next } = yield* page(before);
+      const { fresh, reachedMark } = newer(items, mark);
+      found.push(...fresh);
+      if (reachedMark || next === null) {
+        return found;
+      }
+      before = next;
+    }
+  });

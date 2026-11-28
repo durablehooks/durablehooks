@@ -14,16 +14,12 @@
  * const page = yield* environment.listRequests({ limit: 50 })
  * ```
  */
-import type {
-  CountDeliveriesQuery,
-  ListDeliveriesQuery,
-  RecordAttemptInput,
-  ReplayDeliveriesQuery,
-} from "@durablehooks/delivery/application/Deliveries";
-import type {
-  IncomingRequest,
-  ListRequestsQuery,
-} from "@durablehooks/delivery/application/Requests";
+import type { CountDeliveriesQuery } from "@durablehooks/delivery/application/DeliveryCount";
+import type { ListDeliveriesQuery } from "@durablehooks/delivery/application/DeliveryPage";
+import type { RecordAttemptInput } from "@durablehooks/delivery/application/RecordAttemptInput";
+import type { ReplayDeliveriesQuery } from "@durablehooks/delivery/application/ReplayedBatch";
+import type { IncomingRequest } from "@durablehooks/delivery/application/Requests";
+import type { ListRequestsQuery } from "@durablehooks/delivery/application/RequestPage";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
@@ -269,3 +265,6 @@ export const make = <Stub extends EnvironmentStub>(
       reachable(stub.fetch(request)),
   };
 };
+
+/** One environment, as `make` gives it. */
+export type Client = ReturnType<typeof make>;

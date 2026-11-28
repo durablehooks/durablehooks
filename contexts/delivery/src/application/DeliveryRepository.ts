@@ -8,6 +8,7 @@ import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { Attempt } from "../domain/Attempt.ts";
 import type { Delivery, DeliveryStatus } from "../domain/Delivery.ts";
+import type { DeliveryCounts } from "../domain/DeliveryCounts.ts";
 import type { DeliveryEvent } from "../domain/DeliveryEvent.ts";
 import type { DeliveryId } from "../domain/DeliveryId.ts";
 import type { RequestId } from "../domain/RequestId.ts";
@@ -56,15 +57,10 @@ export class DeliveryRepository extends Context.Service<
      * How many deliveries each of these requests has in each state. A
      * request with no deliveries is not in the answer.
      */
-    readonly countsByRequest: (ids: ReadonlyArray<RequestId>) => Effect.Effect<
-      ReadonlyMap<
-        RequestId,
-        {
-          readonly pending: number;
-          readonly delivered: number;
-          readonly failed: number;
-        }
-      >,
+    readonly countsByRequest: (
+      ids: ReadonlyArray<RequestId>,
+    ) => Effect.Effect<
+      ReadonlyMap<RequestId, DeliveryCounts>,
       PersistenceError
     >;
 
@@ -81,14 +77,26 @@ export class DeliveryRepository extends Context.Service<
     }) => Effect.Effect<ReadonlyArray<Delivery>, PersistenceError>;
 
     /**
-     * The oldest pending delivery that goes `via: "listen"` and that nobody
-     * holds at `now`, whatever its `dueAt`. `None` if there is none. Its
-     * `readyAt` is not read: a machine's delivery is never retried, so it
-     * is ready from the moment it is pending (created, or replayed).
+     * The oldest delivery a machine may take at `now` (`Delivery.isTakeable`):
+     * pending, `via: "listen"`, held by nobody, and ready less than
+     * `maxWaitForMachine` ago, whatever its `dueAt`. `None` if there is
+     * none. A machine's delivery is never retried, so it is ready from the
+     * moment it is pending (created, or replayed), and its `readyAt` is
+     * only where its hour starts.
      */
     readonly oldestForMachine: (
       now: DateTime.Utc,
     ) => Effect.Effect<Option.Option<Delivery>, PersistenceError>;
+
+    /**
+     * Every pending delivery a machine sends, oldest first, whoever holds
+     * it and however long it has waited. They are few: a machine takes
+     * them as they come, and the sweep gives up on those it does not.
+     */
+    readonly pendingForMachine: Effect.Effect<
+      ReadonlyArray<Delivery>,
+      PersistenceError
+    >;
 
     /** When the next pending delivery falls due. `None` if none is pending. */
     readonly nextDue: Effect.Effect<
@@ -104,6 +112,25 @@ export class DeliveryRepository extends Context.Service<
       deliveries: ReadonlyArray<Delivery>,
       events: ReadonlyArray<DeliveryEvent>,
     ) => Effect.Effect<void, PersistenceError>;
+
+    /**
+     * Stores each change only where the delivery is still stored as it was
+     * `read`: in the same state, with the same claim, schedule and count of
+     * attempts. A delivery that changed since is left as it now is, and its
+     * event is not stored. Answers the deliveries that were stored. Either
+     * all of that is stored or none of it is.
+     *
+     * For a caller that read deliveries, then waited on something outside
+     * the environment before writing them: a claim or an attempt that came
+     * in meanwhile is kept, not overwritten with what was read before it.
+     */
+    readonly saveIfUnchanged: (
+      changes: ReadonlyArray<{
+        readonly read: Delivery;
+        readonly next: Delivery;
+        readonly event: DeliveryEvent;
+      }>,
+    ) => Effect.Effect<ReadonlyArray<DeliveryId>, PersistenceError>;
 
     /**
      * Stores what a replay did, with the events that record it: deliveries

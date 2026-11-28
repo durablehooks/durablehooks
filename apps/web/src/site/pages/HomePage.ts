@@ -10,7 +10,7 @@
 import { Head } from "@effect/ui";
 import { Html, HtmlHead } from "@effect/ui/html";
 import { Schema } from "effect";
-import { both, receive, send } from "../Content.ts";
+import { both, homeHead, receive, send } from "../Content.ts";
 import { LogoSprite } from "../components/Logo.ts";
 import { SiteFrame } from "../components/SiteFrame.ts";
 import { Links } from "../Links.ts";
@@ -31,13 +31,9 @@ export const HomePage = Html.component({
   init: () => ({}),
   update: ($) => $.model,
   head: () => [
-    Head.title("Durablehooks: receive and send webhooks, reliably"),
+    Head.title(homeHead.title),
     HtmlHead.lang("en"),
-    HtmlHead.meta({
-      name: "description",
-      content:
-        "Open-source webhook infrastructure on Cloudflare, for the webhooks you receive and the ones you send your customers.",
-    }),
+    HtmlHead.meta({ name: "description", content: homeHead.description }),
   ],
   view: (h) => {
     const { links } = h.props;

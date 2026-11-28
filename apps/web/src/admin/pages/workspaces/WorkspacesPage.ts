@@ -76,11 +76,11 @@ export const WorkspacesPageNoDeps = Html.component({
       TableRow(h, { link: true })
         .key(workspace.id)
         .children(
-          TableCell(h, { class: "py-2" }).children(
+          TableCell(h, { class: cn("py-2") }).children(
             h.div.class(cn("min-w-0 leading-snug")).children(
               RowLink(h, {
                 href: workspaceHref(workspace.id),
-                class: "block truncate font-medium",
+                class: cn("block truncate font-medium"),
               })
                 .attr("title", workspace.name)
                 .children(workspace.name),
@@ -95,14 +95,14 @@ export const WorkspacesPageNoDeps = Html.component({
           TableCell(h, {
             align: "end",
             hideBelow: "sm",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(Format.count(workspace.memberCount)),
           TableCell(h, {
             align: "end",
             hideBelow: "sm",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(Format.count(workspace.environmentCount)),
-          TableCell(h, { align: "end", class: "text-muted-foreground" })
+          TableCell(h, { align: "end", class: cn("text-muted-foreground") })
             .attr("title", Format.moment(workspace.createdAt))
             .children(Format.ago(now, workspace.createdAt)),
         );

@@ -4,7 +4,7 @@
  */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
-import { brands, providers } from "../../Content.ts";
+import { brands, providers, providersHeading } from "../../Content.ts";
 import { Wrap } from "../../components/Layout.ts";
 import { Logo } from "../../components/Logo.ts";
 
@@ -17,7 +17,7 @@ export const Providers = <M>(h: Html.H<M>) =>
             "mb-3.5 font-mono text-2xs tracking-wider text-faint-foreground uppercase",
           ),
         )
-        .children("Works with every provider"),
+        .children(providersHeading),
       h.ul
         .class(cn("flex flex-wrap justify-center gap-x-6.5 gap-y-3"))
         .children(

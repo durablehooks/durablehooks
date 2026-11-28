@@ -12,7 +12,8 @@
  * does the same in Chrome.
  */
 import { expect } from "bun:test";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Browser from "../../support/Browser.ts";
 import * as Dh from "../../support/Dh.ts";
@@ -21,10 +22,6 @@ import { HostedStack, OpenStack } from "../../support/LocalStack.ts";
 import { Accounts } from "../../support/World.ts";
 
 const password = "correct horse battery staple";
-
-const Accepted = Schema.fromJsonString(
-  Schema.Struct({ id: Schema.String, deliveries: Schema.Array(Schema.String) }),
-);
 
 journey(
   "an owner signs in with dh login for the first time, and webhooks reach the environment it made",
@@ -71,11 +68,7 @@ journey(
 
     // A provider sends to the address it printed, on the ingest Worker.
     const emitted = yield* acme.emitStripe({ to: `${sendTo}/stripe` });
-    const [answer] = emitted.answers;
-    expect(answer).toMatchObject({ status: 200 });
-    const accepted = yield* Schema.decodeUnknownEffect(Accepted)(
-      answer !== undefined && "body" in answer ? answer.body : "",
-    );
+    const accepted = yield* Accepted.of(emitted);
 
     // A plain command, with no flags, shows it.
     const listed = yield* dh.run("requests", "list");

@@ -10,6 +10,7 @@
  * an overview needs, and it never requires the attempts themselves.
  */
 import { DateTime, Duration, Schema } from "effect";
+import { maxTimeoutSeconds } from "./Delivery.ts";
 
 /** The width of one slot. Every window is a whole number of them. */
 export const slot = Duration.minutes(5);
@@ -39,11 +40,16 @@ export const durationBucket = (millis: number): number => {
   return index === -1 ? durationEdges.length : index;
 };
 
+/** The longest an attempt may run, where the last bucket is taken to end. */
+const longestAttemptMillis = Duration.toMillis(
+  Duration.seconds(maxTimeoutSeconds),
+);
+
 /**
  * The duration below which this share of attempts fell, read off the
  * buckets, or `null` when nothing was counted. Within a bucket the attempts
  * are taken to be spread evenly, and the bucket beyond the last edge is
- * taken to end at 30 seconds, the longest an attempt may run.
+ * taken to end at the longest an attempt may run.
  */
 export const percentile = (
   counts: ReadonlyArray<number>,
@@ -59,7 +65,7 @@ export const percentile = (
     const count = counts[index] ?? 0;
     if (count > 0 && below + count >= rank) {
       const lower = index === 0 ? 0 : (durationEdges[index - 1] ?? 0);
-      const upper = durationEdges[index] ?? 30_000;
+      const upper = durationEdges[index] ?? longestAttemptMillis;
       return Math.round(lower + ((rank - below) / count) * (upper - lower));
     }
     below += count;

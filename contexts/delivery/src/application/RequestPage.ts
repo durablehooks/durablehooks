@@ -1,0 +1,43 @@
+/**
+ * A page of requests, each with where its deliveries stand, and the query
+ * that asks for one. The shape the API serves and its clients read, in its
+ * own module so they need not load the use case that reads it.
+ */
+import { Schema } from "effect";
+import { DeliveriesFilter } from "../domain/DeliveriesFilter.ts";
+import { DeliveryCounts } from "../domain/DeliveryCounts.ts";
+import { ReceivedRequestSummary } from "../domain/ReceivedRequest.ts";
+import { RequestId } from "../domain/RequestId.ts";
+import { PageSize } from "./PageSize.ts";
+
+export const ListRequestsQuery = Schema.Struct({
+  limit: PageSize,
+  /** Return only requests older than this one. */
+  before: Schema.optional(RequestId),
+  /** Return only requests from this source. */
+  source: Schema.optional(Schema.String),
+  /** Return only requests whose deliveries are in this state. */
+  deliveries: Schema.optional(DeliveriesFilter),
+  /** Return only requests received at or after this time. */
+  since: Schema.optional(Schema.DateTimeUtc),
+});
+export type ListRequestsQuery = typeof ListRequestsQuery.Type;
+
+/**
+ * A request as a list shows it: its summary, and where its deliveries
+ * stand. The counts are read when the list is, because deliveries go on
+ * changing after the request, which never does.
+ */
+export class RequestListItem extends Schema.Class<RequestListItem>(
+  "@durablehooks/delivery/RequestListItem",
+)({
+  ...ReceivedRequestSummary.fields,
+  deliveries: DeliveryCounts,
+}) {}
+
+export const RequestPage = Schema.Struct({
+  items: Schema.Array(RequestListItem),
+  /** Pass as `before` for the next page. `null` on the last page. */
+  next: Schema.NullOr(RequestId),
+});
+export type RequestPage = typeof RequestPage.Type;

@@ -13,28 +13,24 @@
  * Every frame is defined here, so the file is the whole protocol: `Connect`,
  * `Welcome`, `Superseded`, the heartbeat and the close codes hold the socket
  * up; `Waiting`, `Take`, `Job`, `Nothing`, `Outcome`, `Settled` and
- * `Forgotten` carry deliveries on it.
+ * `Forgotten` carry deliveries on it. What the frames carry is the delivery
+ * context's: who a listener is (`ListenerId`, `MachineName`) and the rules
+ * for its sockets (`Listener.ts`), of which this only names the timings a
+ * machine is told.
  */
-import { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
-import { AttemptOutcome } from "@durablehooks/delivery/domain/Attempt";
+import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
+import {
+  AttemptOutcome,
+  DurationMillis,
+} from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import { Principal } from "@durablehooks/tenancy/domain/Principal";
-import { Schema } from "effect";
-import { ListenerId } from "./ListenerId.ts";
+import { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
+import { MachineName } from "@durablehooks/delivery/domain/MachineName";
+import { Schema, SchemaTransformation } from "effect";
 
 /** The version of this protocol, as `Connect` carries it. */
 export const protocolVersion = "1";
-
-/** The longest machine name kept. */
-export const machineNameMaxLength = 64;
-
-/** A label for people, at most 64 characters. Never an identity. */
-export const MachineName = Schema.String.check(
-  Schema.isMinLength(1),
-  Schema.isMaxLength(machineNameMaxLength),
-);
-export type MachineName = typeof MachineName.Type;
 
 /** The query of the upgrade request. */
 export const Connect = Schema.Struct({
@@ -108,7 +104,21 @@ export class Take extends Schema.TaggedClass<Take>()("Take", {}) {}
  */
 export class Outcome extends Schema.TaggedClass<Outcome>()("Outcome", {
   deliveryId: DeliveryId,
-  durationMillis: Schema.Int,
+  /**
+   * An attempt never takes less than no time, but a `dh` that timed one on
+   * a wall clock that stepped back could say it did. Such a frame is read
+   * as taking none, rather than refused: refused, the machine would keep
+   * the outcome and send it again for ever.
+   */
+  durationMillis: Schema.Int.pipe(
+    Schema.decodeTo(
+      DurationMillis,
+      SchemaTransformation.transform({
+        decode: (millis) => Math.max(0, millis),
+        encode: (millis) => millis,
+      }),
+    ),
+  ),
   outcome: AttemptOutcome,
 }) {}
 
@@ -134,47 +144,22 @@ export const CloseCode = {
   aged: 4003,
   /** A newer socket of the same listener replaced this one. */
   replaced: 4004,
+  /**
+   * A frame from the machine was not one of this protocol's: the two sides
+   * disagree about it, so the socket is closed with WebSocket's own code
+   * for data that is not what was agreed, and the reason says which.
+   */
+  unreadable: 1007,
+  /**
+   * WebSocket's general code for a broken rule. The object does not send
+   * it today, but a runtime or proxy between the two may, and `dh` reads it
+   * as `unreadable`: this side broke a rule of the other's, and sending
+   * the same again would break it again.
+   */
+  violation: 1008,
 } as const;
 
 /** How often the machine sends `ping`. */
 export const heartbeatSeconds = 30;
 /** How long the machine waits for `pong` before dropping the socket. */
 export const pongWithinSeconds = 10;
-/** Heard from within this long counts as online: two heartbeats and some slack. */
-export const onlineWithinSeconds = 75;
-/** No socket lives longer, so access is checked again within the hour. */
-export const socketLifetimeSeconds = 60 * 60;
-
-/**
- * The header the API Worker sets on the upgrade it passes to the object,
- * holding the principal it let in, as `PrincipalHeader` encodes it. It
- * replaces any header of that name the caller sent.
- */
-export const principalHeader = "x-durablehooks-principal";
-
-/** The principal, as the text of `principalHeader`. */
-export const PrincipalHeader = Schema.fromJsonString(
-  Schema.toCodecJson(Principal),
-);
-
-/** The listener of an environment, as its object knows it. */
-export class Listening extends Schema.Class<Listening>(
-  "@durablehooks/api/Listening",
-)({
-  listener: ListenerId,
-  machine: MachineName,
-  /** Who connected: the record of who is listening. */
-  principal: Principal,
-  connectedAt: Schema.DateTimeUtc,
-  /** The later of when it connected and when it last pinged. */
-  heardAt: Schema.DateTimeUtc,
-  /** Heard from within `onlineWithinSeconds`. */
-  online: Schema.Boolean,
-}) {}
-
-/** Who is listening to an environment: one listener, or nobody. */
-export class Presence extends Schema.Class<Presence>(
-  "@durablehooks/api/Presence",
-)({
-  listening: Schema.NullOr(Listening),
-}) {}

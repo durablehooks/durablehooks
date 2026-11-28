@@ -81,12 +81,12 @@ export const WorkspacePageNoDeps = Html.component({
           environment.suspendedAt === null ? undefined : "",
         )
         .children(
-          TableCell(h, { class: "py-2" }).children(
+          TableCell(h, { class: cn("py-2") }).children(
             h.div.class(cn("min-w-0 leading-snug")).children(
               h.div.class(cn("flex min-w-0 items-center gap-1.5")).children(
                 RowLink(h, {
                   href: environmentHref(environment.id),
-                  class: "truncate font-medium",
+                  class: cn("truncate font-medium"),
                 }).children(environment.name),
                 environment.suspendedAt !== null && SuspendedBadge(h),
               ),
@@ -97,13 +97,13 @@ export const WorkspacePageNoDeps = Html.component({
           ),
           TableCell(h, {
             hideBelow: "sm",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(Code(h).children(environment.slug)),
           TableCell(h, {
             hideBelow: "md",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(Code(h).children(environment.id)),
-          TableCell(h, { align: "end", class: "text-muted-foreground" })
+          TableCell(h, { align: "end", class: cn("text-muted-foreground") })
             .attr("title", Format.moment(environment.createdAt))
             .children(Format.day(environment.createdAt)),
         );
@@ -115,14 +115,14 @@ export const WorkspacePageNoDeps = Html.component({
           TableCell(h).children(
             RowLink(h, {
               href: personHref(member.userId),
-              class: "font-medium",
+              class: cn("font-medium"),
             })
               .attr("title", member.email)
               .children(member.email),
           ),
           TableCell(h, {
             align: "end",
-            class: "text-muted-foreground capitalize",
+            class: cn("text-muted-foreground capitalize"),
           }).children(member.role),
         );
 

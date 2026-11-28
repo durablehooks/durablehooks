@@ -10,30 +10,16 @@
  * each origin set, so what is checked is what crosses the wire.
  */
 import { expect } from "bun:test";
-import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
 import { Effect, Schema } from "effect";
-import Stack from "../../alchemy.run.ts";
+import * as Stack from "./Stack.ts";
 
-// Ports of their own, so the suite can run while `bun run dev` is up.
-process.env["DURABLEHOOKS_DEV_INGEST_PORT"] ??= "4500";
-process.env["DURABLEHOOKS_DEV_API_PORT"] ??= "4501";
-process.env["DURABLEHOOKS_DEV_WEB_PORT"] ??= "4502";
-process.env["DURABLEHOOKS_DEV_ADMIN_PORT"] ??= "4503";
 process.env["DURABLEHOOKS_AUTH"] = "true";
-// Built as a deploy builds it, whatever the shell running the tests says.
-process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
 process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] =
   "operator@example.test, tenant@example.test";
 process.env["DURABLEHOOKS_OPERATORS"] = " Operator@Example.test ";
 
-const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-  providers: Cloudflare.providers(),
-  dev: true,
-});
-
-const stack = beforeAll(deploy(Stack));
-afterAll(destroy(Stack));
+const { test, stack } = Stack.make();
 
 const password = "correct horse battery staple";
 const operatorEmail = "operator@example.test";
@@ -161,7 +147,7 @@ test(
       outcome: "succeeded",
     });
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -182,7 +168,7 @@ test(
       outcome: "failed",
     });
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -197,7 +183,7 @@ test(
       expect(json(sent)).toMatchObject({ _tag: "Unauthorized" });
     }
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -222,7 +208,7 @@ test(
       expect(refused.setCookies).toEqual([]);
     }
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -240,7 +226,7 @@ test(
     expect(presented.status).toBe(403);
     expect(json(presented)).toMatchObject({ _tag: "Forbidden" });
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -265,7 +251,7 @@ test(
     expect(throughSession.status).toBe(200);
     expect(json(throughSession)).toBeNull();
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -312,7 +298,7 @@ test(
     expect(signedOut.status).toBe(200);
     expect(afterwards.status).toBe(401);
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -333,7 +319,7 @@ test(
       expect(unknown.status).toBe(404);
     }
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -368,7 +354,7 @@ test(
       expect(sent.contentType ?? "").not.toContain("text/html");
     }
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );
 
 test(
@@ -425,5 +411,5 @@ test(
     expect(dashboard.status).toBe(200);
     expect(dashboard.text).not.toContain("Sign in to the control plane");
   }),
-  { timeout: 120_000 },
+  Stack.timeout,
 );

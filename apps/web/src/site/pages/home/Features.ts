@@ -62,7 +62,7 @@ export const Features = <M, C extends View.Input<M, unknown> = undefined>(
         band.kicker.text,
       ),
       BandHeading(h, { id: heading }).children(band.heading),
-      Lede(h, { class: "mb-7" }).children(band.lede),
+      Lede(h, { class: cn("mb-7") }).children(band.lede),
       h.div
         .class(
           cn(

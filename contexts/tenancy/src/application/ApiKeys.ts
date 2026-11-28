@@ -20,12 +20,17 @@ import type { DisplayName } from "../domain/Workspace.ts";
 import { Access, type Forbidden } from "./Access.ts";
 import { ApiKeyRepository } from "./ApiKeyRepository.ts";
 
-/** A key just issued, with the only copy of its secret there will ever be. */
+/**
+ * A key just issued, with the only copy of its secret there will ever be.
+ * The secret is redacted, so a log or a trace that shows this value shows a
+ * placeholder; its JSON encoding is the secret itself, which is how it
+ * reaches the person who asked for it.
+ */
 export class IssuedApiKey extends Schema.Class<IssuedApiKey>(
   "@durablehooks/tenancy/IssuedApiKey",
 )({
   key: ApiKey.ApiKey,
-  secret: Schema.String,
+  secret: Schema.Redacted(Schema.String),
 }) {}
 
 export class ApiKeyNotFound extends Schema.TaggedError<ApiKeyNotFound>()(
@@ -57,7 +62,10 @@ export class ApiKeys extends Context.Service<
       Forbidden | PersistenceError
     >;
 
-    /** Revokes a key, at once and for good. Revoking twice is not an error. */
+    /**
+     * Revokes a key, at once and for good. Revoking twice is not an error,
+     * and keeps the first time.
+     */
     readonly revoke: (
       principal: Principal,
       input: {
@@ -111,7 +119,7 @@ export class ApiKeys extends Context.Service<
           at: yield* DateTime.now,
         });
         yield* keys.add(key, yield* hash(secret));
-        return new IssuedApiKey({ key, secret: Redacted.value(secret) });
+        return new IssuedApiKey({ key, secret });
       });
 
       const list = Effect.fn("ApiKeys.list")(function* (
@@ -138,9 +146,11 @@ export class ApiKeys extends Context.Service<
         ) {
           return yield* new ApiKeyNotFound({ id: input.keyId });
         }
-        const revoked = found.value.revoked(yield* DateTime.now);
-        yield* keys.save(revoked);
-        return revoked;
+        const revoked = yield* keys.revoke(input.keyId, yield* DateTime.now);
+        if (Option.isNone(revoked)) {
+          return yield* new ApiKeyNotFound({ id: input.keyId });
+        }
+        return revoked.value;
       });
 
       const authenticate = Effect.fn("ApiKeys.authenticate")(function* (
@@ -157,7 +167,7 @@ export class ApiKeys extends Context.Service<
         const now = yield* DateTime.now;
         if (key.shouldRecordUse(now)) {
           yield* keys
-            .save(key.used(now))
+            .recordUse(key.id, now)
             .pipe(
               Effect.catch((error) =>
                 Effect.logWarning("could not record an API key's use", error),

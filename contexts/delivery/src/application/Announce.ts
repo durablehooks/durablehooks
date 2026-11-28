@@ -10,7 +10,7 @@
  * they fall due.
  *
  * A paused environment announces nothing: what is owed is stored, pending
- * and due, and waits. `Deliveries.resume` sets the wake-up again and nudges
+ * and due, and waits. `Pauses.resume` sets the wake-up again and nudges
  * the machine listening, and the sweep then sends it on. A webhook is
  * refused before it gets here, but a replay is not: it is stored, and
  * waits, like any other delivery owed while paused.
@@ -20,6 +20,7 @@ import type { Delivery } from "../domain/Delivery.ts";
 import { DispatchQueue } from "./DispatchQueue.ts";
 import { Listeners } from "./Listeners.ts";
 import { PauseRepository } from "./PauseRepository.ts";
+import { queueDeliveries } from "./queueDeliveries.ts";
 import { Wakeup } from "./Wakeup.ts";
 
 export const make = Effect.gen(function* () {
@@ -49,21 +50,11 @@ export const make = Effect.gen(function* () {
 
     // Only the dispatcher's go on the queue. A machine's delivery waits,
     // pending, for a machine to ask for it, which it is nudged to below.
-    const dispatched = owed.filter((delivery) => delivery.isDispatched);
-    if (dispatched.length > 0) {
-      yield* queue
-        .enqueue(
-          dispatched.map((delivery) => ({
-            environmentId: delivery.environmentId,
-            deliveryId: delivery.id,
-          })),
-        )
-        .pipe(
-          Effect.catch((error) =>
-            Effect.logError("deliveries not queued: left to the sweep", error),
-          ),
-        );
-    }
+    yield* queueDeliveries(
+      queue,
+      owed.filter((delivery) => delivery.isDispatched),
+      "deliveries not queued: left to the sweep",
+    );
 
     if (owed.some((delivery) => !delivery.isDispatched)) {
       // Whether a machine heard is the sweep's concern, not this one's.

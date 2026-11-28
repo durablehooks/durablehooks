@@ -3,13 +3,24 @@
  * other repositories keep. Every query is a range over the slots' primary
  * key, summed by the database, so its cost follows the length of the window
  * and not the environment's traffic.
+ *
+ * A slot is stored as milliseconds, and a count with no source under `""`
+ * (a primary key cannot hold a null); both are turned back here into what
+ * the port speaks of.
  */
 import {
   type Range,
   StatsRepository,
 } from "@durablehooks/delivery/application/StatsRepository";
 import { and, gte, lt, sql } from "drizzle-orm";
-import { Effect, Layer, Schema } from "effect";
+import {
+  DateTime,
+  Duration,
+  Effect,
+  Layer,
+  Schema,
+  SchemaTransformation,
+} from "effect";
 import { Database } from "./Database.ts";
 import { failAs } from "./failAs.ts";
 import { deliveryStats, requestStats } from "./schema.ts";
@@ -17,13 +28,24 @@ import { durationColumns } from "./StatsRows.ts";
 
 const Count = Schema.Int;
 
+/** How a count with no source is keyed: see `StatsRows`. */
+const SourceKey = Schema.String.pipe(
+  Schema.decodeTo(
+    Schema.NullOr(Schema.String),
+    SchemaTransformation.transform({
+      decode: (key) => (key === "" ? null : key),
+      encode: (source) => source ?? "",
+    }),
+  ),
+);
+
 const decodeReceived = Schema.decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ source: Schema.String, received: Count })),
+  Schema.Array(Schema.Struct({ source: SourceKey, received: Count })),
 );
 const decodeSteps = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
-      at: Schema.Int,
+      at: Schema.DateTimeUtcFromMillis,
       delivered: Count,
       failed: Count,
       retried: Count,
@@ -33,7 +55,7 @@ const decodeSteps = Schema.decodeUnknownEffect(
 const decodeBySource = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
-      source: Schema.String,
+      source: SourceKey,
       delivered: Count,
       failed: Count,
       retried: Count,
@@ -62,13 +84,13 @@ export const layer = Layer.effect(
 
     const requestsIn = (range: Range) =>
       and(
-        gte(requestStats.slot, range.from),
-        lt(requestStats.slot, range.until),
+        gte(requestStats.slot, DateTime.toEpochMillis(range.from)),
+        lt(requestStats.slot, DateTime.toEpochMillis(range.until)),
       );
     const deliveriesIn = (range: Range) =>
       and(
-        gte(deliveryStats.slot, range.from),
-        lt(deliveryStats.slot, range.until),
+        gte(deliveryStats.slot, DateTime.toEpochMillis(range.from)),
+        lt(deliveryStats.slot, DateTime.toEpochMillis(range.until)),
       );
     const settled = {
       delivered: total(deliveryStats.delivered),
@@ -93,10 +115,10 @@ export const layer = Layer.effect(
 
     const settledByStep = Effect.fn("StatsRepository.settledByStep")(function* (
       range: Range,
-      stepMillis: number,
+      step: Duration.Duration,
     ) {
       // The start of the step a slot falls in, counting from `from`.
-      const at = sql<number>`${deliveryStats.slot} - ((${deliveryStats.slot} - ${range.from}) % ${stepMillis})`;
+      const at = sql<number>`${deliveryStats.slot} - ((${deliveryStats.slot} - ${DateTime.toEpochMillis(range.from)}) % ${Duration.toMillis(step)})`;
       const rows = yield* db
         .select({ at, ...settled })
         .from(deliveryStats)

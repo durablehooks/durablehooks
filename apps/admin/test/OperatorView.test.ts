@@ -8,11 +8,11 @@ import {
   OperatorDelivery,
   OperatorPresence,
 } from "@durablehooks/api/AdminApi";
-import { ListenerId } from "@durablehooks/api/ListenerId";
-import { Listening, Presence } from "@durablehooks/api/Relay";
+import { Listening, Presence } from "@durablehooks/api/Presence";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";

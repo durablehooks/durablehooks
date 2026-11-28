@@ -36,7 +36,7 @@ export const Search = <Msg>(
       options.onSubmit(entries.find(([name]) => name === "q")?.[1] ?? ""),
     )
     .children(
-      InputGroup(h, { class: "min-w-0 flex-1" }).children(
+      InputGroup(h, { class: cn("min-w-0 flex-1") }).children(
         InputIcon(h).children(Icons.Search(h)),
         h.input
           .class(

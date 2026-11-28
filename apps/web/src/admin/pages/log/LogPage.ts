@@ -72,7 +72,7 @@ export const LogPageNoDeps = Html.component({
       return TableRow(h)
         .key(entry.id)
         .children(
-          TableCell(h, { class: "py-2" }).children(
+          TableCell(h, { class: cn("py-2") }).children(
             h.div.class(cn("min-w-0 leading-snug")).children(
               h.div
                 .class(cn("truncate font-medium"))
@@ -111,15 +111,15 @@ export const LogPageNoDeps = Html.component({
                 ),
             ),
           ),
-          TableCell(h, { hideBelow: "md", class: "text-muted-foreground" })
+          TableCell(h, { hideBelow: "md", class: cn("text-muted-foreground") })
             .attr("title", entry.operatorEmail)
             .children(entry.operatorEmail),
-          TableCell(h, { hideBelow: "sm", class: "text-muted-foreground" })
+          TableCell(h, { hideBelow: "sm", class: cn("text-muted-foreground") })
             .attr("title", entry.reason ?? undefined)
             .children(entry.reason ?? "—"),
           TableCell(h).children(
             Status(h, {
-              class: entry.outcome === "succeeded" ? undefined : "font-medium",
+              class: cn(entry.outcome !== "succeeded" && "font-medium"),
             })
               .attr("title", outcome.title)
               .attr("data-outcome", entry.outcome)
@@ -128,7 +128,7 @@ export const LogPageNoDeps = Html.component({
           TableCell(h, {
             align: "end",
             hideBelow: "sm",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           })
             .attr("title", Format.moment(entry.at))
             .children(when),

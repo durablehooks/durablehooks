@@ -1,3 +1,8 @@
+/**
+ * A routing definition as a config file and the API state it: what it
+ * accepts, what it refuses and in which words, and where a source's
+ * webhooks go under it.
+ */
 import { describe, expect, test } from "bun:test";
 import { Option, Schema } from "effect";
 import { DestinationName, SourceName, sourceOf } from "../src/domain/Names.ts";
@@ -127,14 +132,17 @@ describe("RoutingDefinition", () => {
         }),
       ).toThrow(/destinations"\]\["app"\]\["timeoutSeconds"\]/);
     }
-    expect(() =>
-      decode({
-        destinations: {
-          app: { url: "http://localhost:3000", timeoutSeconds: 31 },
-        },
-        connections: [],
-      }),
-    ).toThrow(/a whole number of seconds from 1 to 30/);
+    // A fraction is refused in the same words as a number out of range.
+    for (const timeoutSeconds of [31, 1.5]) {
+      expect(() =>
+        decode({
+          destinations: {
+            app: { url: "http://localhost:3000", timeoutSeconds },
+          },
+          connections: [],
+        }),
+      ).toThrow(/a whole number of seconds from 1 to 30/);
+    }
   });
 
   test("routing stored before timeouts existed still reads, with the default", () => {

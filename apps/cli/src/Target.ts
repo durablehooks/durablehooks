@@ -13,14 +13,23 @@
  *   environment, but only on the local stack. A hosted API with nothing
  *   selected is an error that says to run `dh use`.
  *
+ * The local stack is the API at the address `bun run dev` serves, by any
+ * name for this machine: `localhost`, `127.0.0.1` and `[::1]` on the same
+ * port are the same server. Sessions are still kept by the address given.
+ *
  * Where ingest is served is not decided here, or by anything a command is
  * told: it is part of the API's answer (`GET /v1/addresses`), so it is
  * always the ingest of the API chosen above.
  *
  * It is pure, so every case is tested in a table. Asking the API whose key a
- * key is happens afterwards, in the command: here it is only `OfKey`.
+ * key is happens afterwards, in the command: here it is only `OfKey`, and
+ * what its answer comes to is `keyEnvironment`.
  */
-import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import {
+  type EnvironmentId,
+  local as localEnvironment,
+} from "@durablehooks/kernel/EnvironmentId";
+import type { Principal } from "@durablehooks/tenancy/domain/Principal";
 import { Option, type Redacted, Result, Schema } from "effect";
 import type { Stored } from "./Credentials.ts";
 
@@ -68,11 +77,45 @@ export class TargetUnclear extends Schema.TaggedError<TargetUnclear>()(
   { message: Schema.String },
 ) {}
 
+/** No environment was named, and none is selected for a hosted API. */
+export class EnvironmentUnselected extends Schema.TaggedError<EnvironmentUnselected>()(
+  "EnvironmentUnselected",
+  { message: Schema.String },
+) {}
+
 const trimmed = (url: string): string => url.replace(/\/+$/, "");
+
+const loopback: ReadonlySet<string> = new Set([
+  "localhost",
+  "127.0.0.1",
+  "[::1]",
+]);
+
+/** The same server: one address, or both this machine's on one port. */
+const sameServer = (a: string, b: string): boolean => {
+  if (trimmed(a) === trimmed(b)) {
+    return true;
+  }
+  if (!URL.canParse(a) || !URL.canParse(b)) {
+    return false;
+  }
+  const [x, y] = [new URL(a), new URL(b)];
+  return (
+    x.protocol === y.protocol &&
+    x.port === y.port &&
+    x.pathname.replace(/\/+$/, "") === y.pathname.replace(/\/+$/, "") &&
+    loopback.has(x.hostname) &&
+    loopback.has(y.hostname)
+  );
+};
+
+/** Whether an address is the local stack's, by any of this machine's names. */
+export const isLocal = (url: string, localUrl: string): boolean =>
+  sameServer(url, localUrl);
 
 const api = (url: string, localUrl: string): Api => ({
   url: trimmed(url),
-  local: trimmed(url) === trimmed(localUrl),
+  local: isLocal(url, localUrl),
 });
 
 const conflict = new TargetUnclear({
@@ -149,3 +192,30 @@ export const remembered = (
       ? Option.some(api(only, localUrl))
       : Option.none();
   });
+
+/** What to say when a command has no environment to act on. */
+export const unselected = (where: Target): EnvironmentUnselected =>
+  new EnvironmentUnselected({
+    message:
+      where.credential._tag === "Session"
+        ? `No environment is selected for ${where.api.url}.\nChoose one with \`dh use\`, or name one with -e.`
+        : `You are not signed in to ${where.api.url}.\nSign in with \`dh login\`, or give a key with --api-key.`,
+  });
+
+/**
+ * The environment an `OfKey` target comes to, once the API has said whose
+ * the key is. A key on a stack with sign-in off stands for nobody in
+ * particular: the API says `Anyone`, and the local stack acts on its local
+ * environment. Anywhere else a key that is no key holder's has none.
+ */
+export const keyEnvironment = (
+  where: Target,
+  who: Principal,
+): Result.Result<EnvironmentId, EnvironmentUnselected> => {
+  if (who._tag === "KeyHolder") {
+    return Result.succeed(who.environmentId);
+  }
+  return where.api.local
+    ? Result.succeed(localEnvironment)
+    : Result.fail(unselected(where));
+};

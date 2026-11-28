@@ -2,9 +2,11 @@
  * What this package's tests run on: the tenancy use cases, on the real
  * repositories, on a fresh in-memory SQLite database with the committed
  * migrations applied. Only workspaces are a stand-in, because they belong to
- * the sign-in system: here they are a list in memory. So is the store of an
- * environment's webhook data, which is an object elsewhere: here it records
- * what it was asked.
+ * the sign-in system: here they are a list in memory. The real reads of the
+ * sign-in system's tables are tested on their own, in
+ * `WorkspaceMembership.test.ts`, and the control plane's on
+ * `TestDatabaseWithSignIn`. The store of an environment's webhook data is a
+ * stand-in too, an object elsewhere: here it records what it was asked.
  */
 import { Access } from "@durablehooks/tenancy/application/Access";
 import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
@@ -23,6 +25,7 @@ import { Member } from "@durablehooks/tenancy/domain/Member";
 import { SignedInUser } from "@durablehooks/tenancy/domain/Principal";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { Operator } from "@durablehooks/tenancy/domain/Operator";
+import { SignupAllowlist } from "@durablehooks/tenancy/domain/SignupPolicy";
 import { Workspace, WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { SqliteClient } from "@effect/sql-sqlite-bun";
 import * as BunDrizzle from "drizzle-orm/effect-sqlite-bun";
@@ -30,7 +33,7 @@ import { migrate } from "drizzle-orm/effect-sqlite-bun/migrator";
 import { type SQL, sql } from "drizzle-orm";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { Context, DateTime, Effect, Layer, Option, Ref } from "effect";
+import { Context, DateTime, Effect, Layer, Option, Ref, Schema } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as ApiKeyRepositoryD1 from "../src/ApiKeyRepositoryD1.ts";
 import { ControlDatabase } from "../src/ControlDatabase.ts";
@@ -55,17 +58,28 @@ const authTables = [
   `create table "member" ("id" text not null primary key, "organizationId" text not null references "organization" ("id") on delete cascade, "userId" text not null references "user" ("id") on delete cascade, "role" text not null, "createdAt" date not null)`,
 ];
 
-const TestDatabase = Layer.effect(
+/** A fresh control database with our migrations applied, and nothing in it. */
+export const TestDatabase = Layer.effect(
   ControlDatabase,
   Effect.gen(function* () {
     const db = yield* BunDrizzle.makeWithDefaults({ relations });
     yield* migrate(db, { migrationsFolder }).pipe(Effect.orDie);
-    for (const statement of authTables) {
-      yield* db.run(sql.raw(statement)).pipe(Effect.orDie);
-    }
     return db;
   }),
 ).pipe(Layer.provide(SqliteClient.layer({ filename: ":memory:" })));
+
+/**
+ * The same database with Better Auth's tables made too, empty: what the
+ * control plane's use cases read people, sessions and workspaces from.
+ */
+export const TestDatabaseWithSignIn = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const db = yield* ControlDatabase;
+    for (const statement of authTables) {
+      yield* db.run(sql.raw(statement)).pipe(Effect.orDie);
+    }
+  }),
+).pipe(Layer.provideMerge(TestDatabase));
 
 /** Runs one statement against the test's database. */
 const run = (statement: SQL) =>
@@ -209,7 +223,9 @@ export const tomas = new SignedInUser({ userId: UserId.make("user_tomas") });
 
 /** The operators' list, and the deployment's sign-up list, in these tests. */
 export const operatorsList = "operator@example.test";
-export const configuredAllowlist = "listed@example.test, operator@example.test";
+export const configuredAllowlist = Schema.decodeSync(SignupAllowlist)(
+  "listed@example.test, operator@example.test",
+);
 
 export const operator = new Operator({
   userId: UserId.make("user_operator"),
@@ -308,6 +324,6 @@ export const controlPlaneLayer = Layer.mergeAll(
     ),
   ),
   Layer.provideMerge(TestStore.layer),
-  Layer.provideMerge(TestDatabase),
+  Layer.provideMerge(TestDatabaseWithSignIn),
   Layer.provide(SecureRandom.layerWebCrypto),
 );

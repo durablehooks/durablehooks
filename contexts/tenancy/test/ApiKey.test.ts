@@ -1,12 +1,10 @@
-/** The rules of API keys and slugs that need no database to check. */
+/** The rules of API keys that need no database to check. */
 import { describe, expect } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { it } from "@durablehooks/testing/it";
-import { DateTime, Effect, Layer, Option, Redacted, Schema } from "effect";
+import { DateTime, Effect, Layer, Redacted } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as ApiKey from "../src/domain/ApiKey.ts";
-import * as EnvironmentSlug from "../src/domain/EnvironmentSlug.ts";
-import { DisplayName } from "../src/domain/Workspace.ts";
 
 const Crypto = Layer.mergeAll(
   SecureRandom.layerWebCrypto,
@@ -69,52 +67,11 @@ describe("ApiKey", () => {
   it.effect("a use is worth recording once a minute", () =>
     Effect.gen(function* () {
       const { key } = yield* issue;
-      const used = key.used(at);
+      const used = new ApiKey.ApiKey({ ...key, lastUsedAt: at });
 
       expect(key.shouldRecordUse(at)).toBe(true);
       expect(used.shouldRecordUse(later("59 seconds"))).toBe(false);
       expect(used.shouldRecordUse(later("1 minute"))).toBe(true);
     }).pipe(Effect.provide(Crypto)),
-  );
-
-  it.effect("revoking twice keeps the first time", () =>
-    Effect.gen(function* () {
-      const { key } = yield* issue;
-
-      const revoked = key.revoked(at).revoked(later("1 hour"));
-
-      expect(revoked.isRevoked).toBe(true);
-      expect(revoked.revokedAt).toEqual(at);
-    }).pipe(Effect.provide(Crypto)),
-  );
-});
-
-describe("EnvironmentSlug", () => {
-  it.effect("is 12 characters of lower-case base32, new every time", () =>
-    Effect.gen(function* () {
-      const slugs = yield* Effect.all(
-        Array.from({ length: 50 }, () => EnvironmentSlug.generate),
-      );
-
-      for (const slug of slugs) {
-        expect(slug).toMatch(/^[0-9a-hjkmnp-tv-z]{12}$/);
-      }
-      expect(new Set(slugs).size).toBe(slugs.length);
-    }).pipe(Effect.provide(Crypto)),
-  );
-});
-
-describe("DisplayName", () => {
-  const decode = Schema.decodeUnknownOption(DisplayName);
-
-  it.effect("is 1 to 64 characters with no space at either end", () =>
-    Effect.sync(() => {
-      for (const name of ["a", "ci pipeline", "x".repeat(64)]) {
-        expect(Option.isSome(decode(name))).toBe(true);
-      }
-      for (const name of ["", " ", " ci", "ci ", "x".repeat(65)]) {
-        expect(Option.isNone(decode(name))).toBe(true);
-      }
-    }),
   );
 });

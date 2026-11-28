@@ -7,7 +7,7 @@ import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import { Badge } from "#ui/badge";
 import { Dot } from "#ui/status";
-import { destinations } from "../../Content.ts";
+import { destinations, destinationsHeading, portal } from "../../Content.ts";
 import { Emblem, emblemLabel } from "../../components/Emblem.ts";
 import { Icon } from "../../components/Icon.ts";
 import { IconBox } from "../../components/IconBox.ts";
@@ -25,7 +25,7 @@ export const Channels = <M>(h: Html.H<M>) =>
     .children(
       h.b
         .class(cn("mr-1 font-semibold whitespace-nowrap"))
-        .children("Deliver to"),
+        .children(destinationsHeading),
       h.ul.class(cn("contents")).children(
         destinations.map((mark) =>
           h.li
@@ -44,34 +44,27 @@ const mono = "truncate font-mono text-muted-foreground";
 const spacer = <M>(h: Html.H<M>) => h.span.class(cn("flex-1"));
 
 /** The portal, said in a few lines beside a picture of one in someone's app. */
-export const Portal = <M>(h: Html.H<M>) =>
-  h.div
+export const Portal = <M>(h: Html.H<M>) => {
+  const { picture } = portal;
+  const { crumbs, endpoints, deliveries } = picture;
+  const tone = (ok: boolean) => (ok ? "success" : "destructive");
+  return h.div
     .class(cn("mt-4 grid grid-cols-12 overflow-hidden rounded-lg border"))
     .children(
-      h.div.class(cn("col-span-5 self-center p-6 max-md:col-span-12")).children(
-        IconBox(h, { tone: "out" }).children(Icon(h, "AppWindow", 17)),
-        h.h3
-          .class(cn("mb-1 text-xl font-semibold tracking-tight"))
-          .children("A portal for your customers"),
-        h.p
-          .class(cn("mb-4 text-base leading-normal text-muted-foreground"))
-          .children(
-            "Embed it in your app. Customers add endpoints, choose events, read logs and replay failures themselves.",
-          ),
-        Ticks(h, {
-          items: [
-            "Embed it, or send a link",
-            "Your logo, colours and domain",
-            "Fewer tickets about missing webhooks",
-          ],
-        }),
-      ),
       h.div
-        .attrs({
-          role: "img",
-          "aria-label":
-            "A customer's webhook settings in your app: their endpoints and recent deliveries, with a failed one to replay",
-        })
+        .class(cn("col-span-5 self-center p-6 max-md:col-span-12"))
+        .children(
+          IconBox(h, { tone: "out" }).children(Icon(h, "AppWindow", 17)),
+          h.h3
+            .class(cn("mb-1 text-xl font-semibold tracking-tight"))
+            .children(portal.title),
+          h.p
+            .class(cn("mb-4 text-base leading-normal text-muted-foreground"))
+            .children(portal.body),
+          Ticks(h, { items: portal.ticks }),
+        ),
+      h.div
+        .attrs({ role: "img", "aria-label": picture.label })
         .class(
           cn(
             "col-span-7 min-w-0 border-l bg-muted px-6 pt-6 max-md:col-span-12 max-md:border-t max-md:border-l-0",
@@ -92,59 +85,52 @@ export const Portal = <M>(h: Html.H<M>) =>
                   ),
                 )
                 .children(
-                  "yourapp.com",
+                  crumbs.host,
                   h.span.children("/"),
-                  "Settings",
+                  crumbs.section,
                   h.span.children("/"),
                   h.b
                     .class(cn("font-medium text-foreground"))
-                    .children("Webhooks"),
+                    .children(crumbs.page),
                 ),
               h.div
                 .class(cn("flex items-center gap-2 border-b px-3 pt-2.5 pb-2"))
                 .children(
-                  h.b.class(cn("font-semibold")).children("Endpoints"),
+                  h.b.class(cn("font-semibold")).children(endpoints.heading),
                   spacer(h),
-                  PictureButton(h, { primary: true }).children("Add endpoint"),
+                  PictureButton(h, { primary: true }).children(endpoints.add),
                 ),
-              PreviewRow(h).children(
-                Dot(h, { tone: "success" }),
-                h.span
-                  .class(cn(mono))
-                  .children("https://hooks.globex.com/yourapp"),
-                spacer(h),
-                Badge(h, { class: "font-mono" }).children("invoice.*"),
-              ),
-              PreviewRow(h).children(
-                Dot(h, { tone: "destructive" }),
-                h.span
-                  .class(cn(mono))
-                  .children("https://ops.globex.com/events"),
-                spacer(h),
-                Badge(h).children("all events"),
+              endpoints.rows.map((row) =>
+                PreviewRow(h).children(
+                  Dot(h, { tone: tone(row.ok) }),
+                  h.span.class(cn(mono)).children(row.url),
+                  spacer(h),
+                  Badge(h, { class: cn(row.mono && "font-mono") }).children(
+                    row.events,
+                  ),
+                ),
               ),
               h.div
                 .class(cn("flex items-center gap-2 border-b px-3 pt-2.5 pb-2"))
                 .children(
-                  h.b.class(cn("font-semibold")).children("Recent deliveries"),
+                  h.b.class(cn("font-semibold")).children(deliveries.heading),
                 ),
-              PreviewRow(h).children(
-                Dot(h, { tone: "success" }),
-                h.span.class(cn(mono)).children("invoice.paid"),
-                spacer(h),
-                h.span
-                  .class(cn("font-mono text-faint-foreground"))
-                  .children("200 · 2s ago"),
-              ),
-              PreviewRow(h, { class: "border-b-0" }).children(
-                Dot(h, { tone: "destructive" }),
-                h.span.class(cn(mono)).children("user.created"),
-                spacer(h),
-                h.span
-                  .class(cn("font-mono text-faint-foreground"))
-                  .children("503"),
-                PictureButton(h).children("Replay"),
+              deliveries.rows.map((row, index) =>
+                PreviewRow(h, {
+                  class: cn(
+                    index === deliveries.rows.length - 1 && "border-b-0",
+                  ),
+                }).children(
+                  Dot(h, { tone: tone(row.ok) }),
+                  h.span.class(cn(mono)).children(row.event),
+                  spacer(h),
+                  h.span
+                    .class(cn("font-mono text-faint-foreground"))
+                    .children(row.result),
+                  "replay" in row && PictureButton(h).children(row.replay),
+                ),
               ),
             ),
         ),
     );
+};

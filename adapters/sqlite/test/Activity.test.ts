@@ -3,10 +3,10 @@
  * requests arrive, attempts are recorded and deliveries settle, and read
  * back over a window.
  */
-import { describe, expect } from "bun:test";
-import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { Requests } from "@durablehooks/delivery/application/Requests";
+import { describe, expect } from "bun:test";
+import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";

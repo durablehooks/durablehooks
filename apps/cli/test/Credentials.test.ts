@@ -122,4 +122,31 @@ describe("Credentials", () => {
       }),
     ),
   );
+
+  it.live(
+    "a file it cannot read is read as nothing, and never written over",
+    () =>
+      inTempDirectory((file) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          // As a newer dh might write it: a shape this one does not know.
+          const newer = JSON.stringify({
+            version: 2,
+            sessions: { [hosted]: { tokens: ["a", "b"] } },
+          });
+          for (const text of [newer, "{ not json"]) {
+            yield* fs.writeFileString(file, text);
+
+            expect(yield* Credentials.load).toEqual(Credentials.empty);
+            const refused = yield* Credentials.modify(
+              Credentials.withCurrent(hosted),
+            ).pipe(Effect.flip);
+            expect(refused._tag).toBe("CredentialsUnreadable");
+            expect(refused.message).toContain(file);
+            expect(refused.message).toContain("update dh");
+            expect(yield* fs.readFileString(file)).toBe(text);
+          }
+        }),
+      ),
+  );
 });

@@ -6,8 +6,10 @@
  * `src/styles/tailwind.css`. It does not know Effect UI's builders, where a
  * class is the argument of a method: `h.div.class("flex gap-2")`. So the
  * first rule here sends every class through `cn`, where the other linter
- * finds it, and the second keeps styling out of `style` attributes, which
- * no linter reads at all.
+ * finds it, and also a class handed to a component as its `class` option,
+ * `Card(h, { class: "mt-2" })`, which the other linter reads no better.
+ * The second keeps styling out of `style` attributes, which no linter
+ * reads at all.
  *
  * It runs in `bun lint`, loaded from `bunfig.toml`.
  */
@@ -44,11 +46,24 @@ const classesThroughCn = {
         'Write classes through cn: `.class(cn("..."))`. The design linter only reads classes inside cn(...), so a class written straight into .class(...) is never checked against the theme.',
       attribute:
         'Set classes with `.class(cn("..."))`, not as a `class` attribute, so the design linter reads them.',
+      option:
+        'Write a `class` option through cn: `{ class: cn("...") }`. The design linter only reads classes inside cn(...), so a class handed to a component as text is never checked against the theme.',
     },
     schema: [],
   },
   create(context) {
     return {
+      Property(node) {
+        if (
+          !node.computed &&
+          (node.key.type === "Identifier"
+            ? node.key.name === "class"
+            : node.key.value === "class") &&
+          isClassText(node.value)
+        ) {
+          context.report({ node: node.value, messageId: "option" });
+        }
+      },
       CallExpression(node) {
         if (isMethod(node, "class")) {
           for (const argument of node.arguments) {

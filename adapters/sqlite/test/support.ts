@@ -4,8 +4,11 @@
  * listeners, the wake-up and where destinations point now are stand-ins,
  * and each records what it was given or is set by the test.
  */
-import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
+import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
+import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
+import { Pauses } from "@durablehooks/delivery/application/Pauses";
+import { Replays } from "@durablehooks/delivery/application/Replays";
 import { Destinations } from "@durablehooks/delivery/application/Destinations";
 import {
   type DispatchMessage,
@@ -18,6 +21,7 @@ import {
   type ReceiveRequestInput,
   Requests,
 } from "@durablehooks/delivery/application/Requests";
+import { Sweep } from "@durablehooks/delivery/application/Sweep";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
 import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import { defaultWaits } from "@durablehooks/delivery/domain/RetrySchedule";
@@ -40,12 +44,18 @@ import * as RequestRepositorySqlite from "../src/RequestRepositorySqlite.ts";
 import * as RoutingRepositorySqlite from "../src/RoutingRepositorySqlite.ts";
 import * as StatsRepositorySqlite from "../src/StatsRepositorySqlite.ts";
 
-/** The dispatch queue of a test: what was queued, and a switch to break it. */
+/**
+ * The dispatch queue of a test: what was queued, a switch to break it, and
+ * what else happens while it is being waited on. A real queue is a call
+ * outside the environment, and other calls to the environment run while
+ * it is in flight; `meanwhile` is one of them.
+ */
 export class TestQueue extends Context.Service<
   TestQueue,
   {
     readonly messages: Ref.Ref<ReadonlyArray<DispatchMessage>>;
     readonly broken: Ref.Ref<boolean>;
+    readonly meanwhile: Ref.Ref<Effect.Effect<void>>;
   }
 >()("@durablehooks/sqlite/test/TestQueue") {
   static readonly layer = Layer.effect(
@@ -53,6 +63,7 @@ export class TestQueue extends Context.Service<
     Effect.all({
       messages: Ref.make<ReadonlyArray<DispatchMessage>>([]),
       broken: Ref.make(false),
+      meanwhile: Ref.make<Effect.Effect<void>>(Effect.void),
     }),
   );
 }
@@ -64,6 +75,7 @@ const DispatchQueueTest = Layer.effect(
     return DispatchQueue.of({
       enqueue: (messages) =>
         Effect.gen(function* () {
+          yield* Effect.flatten(Ref.getAndSet(queue.meanwhile, Effect.void));
           if (yield* Ref.get(queue.broken)) {
             return yield* new DispatchQueueError({ cause: "queue is down" });
           }
@@ -176,9 +188,14 @@ export const testLayerWith = (waits: ReadonlyArray<Duration.Duration>) =>
   Layer.mergeAll(
     Requests.layer,
     Deliveries.layer,
+    DeliveryReads.layer,
+    Replays.layer,
+    Pauses.layer,
     Routing.layer,
     ActivityOverview.layer,
   ).pipe(
+    // Resuming asks the sweep for its wake-up, so it is one sweep for both.
+    Layer.provideMerge(Sweep.layer),
     Layer.provide(Repositories),
     Layer.provide(
       Layer.mergeAll(

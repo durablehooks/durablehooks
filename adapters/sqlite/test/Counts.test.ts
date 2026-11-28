@@ -4,12 +4,12 @@
  * delivery as it changes state, a replay included. The dashboard shows
  * these beside the lists they lead to, so they must agree with them.
  */
-import { describe, expect } from "bun:test";
-import {
-  countCap,
-  Deliveries,
-} from "@durablehooks/delivery/application/Deliveries";
+import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
+import { countCap } from "@durablehooks/delivery/application/DeliveryCount";
+import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
+import { Replays } from "@durablehooks/delivery/application/Replays";
 import { Requests } from "@durablehooks/delivery/application/Requests";
+import { describe, expect } from "bun:test";
 import {
   type AttemptOutcome,
   Responded,
@@ -83,22 +83,22 @@ const attempt = (deliveryId: DeliveryId, outcome: AttemptOutcome) =>
 describe("A count of deliveries in a state now", () => {
   it.effect("counts each state, and zero for one nothing is in", () =>
     Effect.gen(function* () {
-      const deliveries = yield* Deliveries;
+      const reads = yield* DeliveryReads;
       const [first] = yield* receiveFor(billing);
       const [second] = yield* receiveFor(billing);
       yield* receiveFor(billing);
       yield* attempt(first!, ok);
       yield* attempt(second!, serverError);
 
-      expect(yield* deliveries.count({ status: "pending" })).toEqual({
+      expect(yield* reads.count({ status: "pending" })).toEqual({
         count: 1,
         more: false,
       });
-      expect(yield* deliveries.count({ status: "delivered" })).toEqual({
+      expect(yield* reads.count({ status: "delivered" })).toEqual({
         count: 1,
         more: false,
       });
-      expect(yield* deliveries.count({ status: "failed" })).toEqual({
+      expect(yield* reads.count({ status: "failed" })).toEqual({
         count: 1,
         more: false,
       });
@@ -107,46 +107,46 @@ describe("A count of deliveries in a state now", () => {
 
   it.effect("is narrowed by destination and by when it was created", () =>
     Effect.gen(function* () {
-      const deliveries = yield* Deliveries;
+      const reads = yield* DeliveryReads;
       yield* receiveFor(billing, audit);
       yield* TestClock.adjust("1 hour");
       const since = yield* DateTime.now;
       yield* receiveFor(billing, audit);
       yield* receiveFor(billing);
 
-      expect(yield* deliveries.count({ status: "pending" })).toEqual({
+      expect(yield* reads.count({ status: "pending" })).toEqual({
         count: 5,
         more: false,
       });
       expect(
-        yield* deliveries.count({ status: "pending", destination: "audit" }),
+        yield* reads.count({ status: "pending", destination: "audit" }),
       ).toEqual({ count: 2, more: false });
-      expect(yield* deliveries.count({ status: "pending", since })).toEqual({
+      expect(yield* reads.count({ status: "pending", since })).toEqual({
         count: 3,
         more: false,
       });
       expect(
-        yield* deliveries.count({
+        yield* reads.count({
           status: "pending",
           destination: "audit",
           since,
         }),
       ).toEqual({ count: 1, more: false });
       expect(
-        yield* deliveries.count({ status: "pending", destination: "nowhere" }),
+        yield* reads.count({ status: "pending", destination: "nowhere" }),
       ).toEqual({ count: 0, more: false });
     }).pipe(Effect.provide(TestLayer)),
   );
 
   it.effect("stops at the cap, and says only that there are more", () =>
     Effect.gen(function* () {
-      const deliveries = yield* Deliveries;
+      const reads = yield* DeliveryReads;
       for (let i = 0; i < countCap; i++) {
         yield* receiveFor(billing);
       }
-      const atCap = yield* deliveries.count({ status: "pending" });
+      const atCap = yield* reads.count({ status: "pending" });
       yield* receiveFor(billing);
-      const pastCap = yield* deliveries.count({ status: "pending" });
+      const pastCap = yield* reads.count({ status: "pending" });
 
       expect(atCap).toEqual({ count: countCap, more: false });
       expect(pastCap).toEqual({ count: countCap, more: true });
@@ -157,26 +157,27 @@ describe("A count of deliveries in a state now", () => {
     "a failed delivery replayed and delivered is no longer counted as failed",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
+        const replays = yield* Replays;
         const [deliveryId] = yield* receiveFor(billing);
         yield* attempt(deliveryId!, serverError);
-        const failed = yield* deliveries.count({ status: "failed" });
+        const failed = yield* reads.count({ status: "failed" });
 
-        yield* deliveries.replay(deliveryId!);
-        const replayed = yield* deliveries.count({ status: "pending" });
+        yield* replays.replay(deliveryId!);
+        const replayed = yield* reads.count({ status: "pending" });
         yield* attempt(deliveryId!, ok);
 
         expect(failed).toEqual({ count: 1, more: false });
         expect(replayed).toEqual({ count: 1, more: false });
-        expect(yield* deliveries.count({ status: "failed" })).toEqual({
+        expect(yield* reads.count({ status: "failed" })).toEqual({
           count: 0,
           more: false,
         });
-        expect(yield* deliveries.count({ status: "pending" })).toEqual({
+        expect(yield* reads.count({ status: "pending" })).toEqual({
           count: 0,
           more: false,
         });
-        expect(yield* deliveries.count({ status: "delivered" })).toEqual({
+        expect(yield* reads.count({ status: "delivered" })).toEqual({
           count: 1,
           more: false,
         });

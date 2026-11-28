@@ -130,7 +130,10 @@ export class TenantDirectory extends Context.Service<
       EnvironmentNotFound | PersistenceError
     >;
 
-    /** Revokes any key, at once and for good. Revoking twice is not an error. */
+    /**
+     * Revokes any key, at once and for good. Revoking twice is not an
+     * error, and keeps the first time.
+     */
     readonly revokeKey: (
       operator: Operator,
       input: { readonly keyId: ApiKeyId; readonly reason: Reason },
@@ -390,13 +393,16 @@ export class TenantDirectory extends Context.Service<
             reason: input.reason,
           },
           Effect.gen(function* () {
-            const found = yield* keys.findById(input.keyId);
-            if (Option.isNone(found)) {
+            // One statement: revoking twice keeps the first time, and a
+            // use recorded meanwhile cannot bring the key back.
+            const revoked = yield* keys.revoke(
+              input.keyId,
+              yield* DateTime.now,
+            );
+            if (Option.isNone(revoked)) {
               return yield* new ApiKeyNotFound({ id: input.keyId });
             }
-            const revoked = found.value.revoked(yield* DateTime.now);
-            yield* keys.save(revoked);
-            return revoked;
+            return revoked.value;
           }),
         );
       });

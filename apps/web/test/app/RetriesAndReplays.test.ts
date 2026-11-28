@@ -6,7 +6,7 @@
  * failing on the overview.
  */
 import { describe, expect } from "bun:test";
-import { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
+import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { it } from "@durablehooks/testing/it";

@@ -11,8 +11,16 @@
  * sort correctly as text. A session's `token` is not declared: nothing here
  * may read it.
  */
-import { Schema } from "effect";
 import { sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { Schema } from "effect";
+
+/*
+ * Better Auth's Kysely adapter treats D1 as SQLite, which it says cannot
+ * hold dates, so it writes every date as ISO 8601 text (in a column of type
+ * `date`). The date columns are declared as text for that reason: read as
+ * stored, decoded with `StoredDate` where they are used, and ordered as
+ * text, which for ISO 8601 in UTC is the order in time.
+ */
 
 export const organization = sqliteTable("organization", {
   id: text("id").primaryKey(),

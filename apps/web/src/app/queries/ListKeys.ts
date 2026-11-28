@@ -1,7 +1,9 @@
+/**
+ * An environment's API keys, as Settings lists them. Tagged, so issuing or
+ * revoking one reads the list again.
+ */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { ApiKey } from "@durablehooks/tenancy/domain/ApiKey";
-import { Member } from "@durablehooks/tenancy/domain/Member";
-import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Query } from "@effect/ui";
 import { Effect, Layer, Schema } from "effect";
 import { DashboardApi } from "../services/DashboardApi.ts";
@@ -21,25 +23,6 @@ export class ListKeys extends Query.Service<ListKeys>()("keys/ListKeys", {
       const api = yield* DashboardApi;
       return (params) =>
         api.keys.list({ params }).pipe(Effect.mapError(Failure.from));
-    }),
-  ).pipe(Layer.provide(DashboardApi.layer));
-}
-
-/** The people in a workspace. */
-export class ListMembers extends Query.Service<ListMembers>()(
-  "members/ListMembers",
-  {
-    args: { workspaceId: WorkspaceId },
-    success: Schema.Array(Member),
-    error: Failure.Failure,
-    staleTime: "1 minute",
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* DashboardApi;
-      return (params) =>
-        api.workspaces.members({ params }).pipe(Effect.mapError(Failure.from));
     }),
   ).pipe(Layer.provide(DashboardApi.layer));
 }

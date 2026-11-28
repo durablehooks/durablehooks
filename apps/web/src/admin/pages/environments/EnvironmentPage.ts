@@ -396,7 +396,7 @@ export const EnvironmentPageNoDeps = Html.component({
         workspace !== null && [
           BreadcrumbLink(h, {
             href: workspaceHref(workspace.id),
-            class: "max-w-50 truncate",
+            class: cn("max-w-50 truncate"),
           }).children(workspace.name),
           BreadcrumbSeparator(h),
         ],
@@ -406,7 +406,7 @@ export const EnvironmentPageNoDeps = Html.component({
     /** Whether a machine is listening, in a few words. */
     const presence = ({ presence }: OperatorEnvironment) =>
       !presence.listening
-        ? Status(h, { class: "text-muted-foreground" }).children(
+        ? Status(h, { class: cn("text-muted-foreground") }).children(
             Dot(h, { tone: "none" }),
             "No machine is listening",
           )
@@ -442,7 +442,7 @@ export const EnvironmentPageNoDeps = Html.component({
         Detail(h, {
           label: "State",
           value: environment.suspended
-            ? Status(h, { class: "font-medium text-destructive" }).children(
+            ? Status(h, { class: cn("font-medium text-destructive") }).children(
                 Dot(h, { tone: "destructive" }),
                 environment.suspendedAt === null
                   ? "Suspended"
@@ -474,7 +474,7 @@ export const EnvironmentPageNoDeps = Html.component({
     const tiles = (activity: OperatorActivity) => {
       const settled = activity.delivered + activity.failed;
       return Stats(h, {
-        class: "mb-4 grid-cols-5 max-md:grid-cols-2",
+        class: cn("mb-4 grid-cols-5 max-md:grid-cols-2"),
       }).children(
         Stat(h, {
           label: "Received",
@@ -507,7 +507,7 @@ export const EnvironmentPageNoDeps = Html.component({
         }),
         Stat(h, {
           label: "Median response",
-          class: "max-md:col-span-2",
+          class: cn("max-md:col-span-2"),
           value:
             activity.responseMillis === null
               ? "—"
@@ -521,7 +521,7 @@ export const EnvironmentPageNoDeps = Html.component({
     };
 
     const sources = (activity: OperatorActivity) =>
-      Card(h, { class: "overflow-hidden" }).children(
+      Card(h, { class: cn("overflow-hidden") }).children(
         CardHeader(h).children(CardTitle(h).children("Sources")),
         activity.sources.length === 0
           ? State(h, {
@@ -545,7 +545,7 @@ export const EnvironmentPageNoDeps = Html.component({
                   TableRow(h)
                     .key(source.source ?? "")
                     .children(
-                      TableCell(h, { class: "font-medium" }).children(
+                      TableCell(h, { class: cn("font-medium") }).children(
                         source.source === null
                           ? h.span
                               .class(cn("font-normal text-muted-foreground"))
@@ -557,7 +557,7 @@ export const EnvironmentPageNoDeps = Html.component({
                       ),
                       TableCell(h, {
                         align: "end",
-                        class: "text-muted-foreground",
+                        class: cn("text-muted-foreground"),
                       }).children(Format.count(source.delivered)),
                       TableCell(h, {
                         align: "end",
@@ -570,7 +570,7 @@ export const EnvironmentPageNoDeps = Html.component({
                       TableCell(h, {
                         align: "end",
                         hideBelow: "sm",
-                        class: "text-muted-foreground",
+                        class: cn("text-muted-foreground"),
                       }).children(Format.count(source.retried)),
                     ),
                 ),
@@ -582,7 +582,7 @@ export const EnvironmentPageNoDeps = Html.component({
       TableRow(h)
         .key(delivery.id)
         .children(
-          TableCell(h, { class: "py-2" }).children(
+          TableCell(h, { class: cn("py-2") }).children(
             h.div.class(cn("min-w-0 leading-snug")).children(
               DeliveryState(h, delivery, now),
               // A phone has no room for the source and the host.
@@ -607,15 +607,15 @@ export const EnvironmentPageNoDeps = Html.component({
             ),
           TableCell(h, {
             hideBelow: "md",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(via[delivery.via]),
           TableCell(h, {
             align: "end",
             hideBelow: "md",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(String(delivery.attemptCount)),
           TableCell(h).children(LastResponse(h, delivery)),
-          TableCell(h, { align: "end", class: "text-muted-foreground" })
+          TableCell(h, { align: "end", class: cn("text-muted-foreground") })
             .attr("title", Format.moment(delivery.createdAt))
             .children(Format.ago(now, delivery.createdAt)),
         );
@@ -656,7 +656,7 @@ export const EnvironmentPageNoDeps = Html.component({
       TableRow(h)
         .key(key.id)
         .children(
-          TableCell(h, { class: "py-2" }).children(
+          TableCell(h, { class: cn("py-2") }).children(
             h.div
               .class(cn("min-w-0 leading-snug"))
               .children(
@@ -673,33 +673,33 @@ export const EnvironmentPageNoDeps = Html.component({
           ),
           TableCell(h, {
             hideBelow: "sm",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(Code(h).children(`${key.hint}…`)),
           TableCell(h, {
             align: "end",
             hideBelow: "md",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           })
             .attr("title", Format.moment(key.createdAt))
             .children(Format.day(key.createdAt)),
           TableCell(h, {
             align: "end",
             hideBelow: "sm",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(
             key.lastUsedAt === null ? "Never" : Format.ago(now, key.lastUsedAt),
           ),
           TableCell(h).children(
             key.revokedAt === null
               ? Status(h).children(Dot(h, { tone: "success" }), "Active")
-              : Status(h, { class: "text-muted-foreground" })
+              : Status(h, { class: cn("text-muted-foreground") })
                   .attr("title", Format.moment(key.revokedAt))
                   .children(
                     Dot(h, { tone: "none" }),
                     `Revoked ${Format.day(key.revokedAt)}`,
                   ),
           ),
-          TableCell(h, { align: "end", class: "w-0 py-1.5" }).children(
+          TableCell(h, { align: "end", class: cn("w-0 py-1.5") }).children(
             key.revokedAt === null &&
               Button(h, {
                 variant: "destructive-outline",
@@ -863,11 +863,11 @@ export const EnvironmentPageNoDeps = Html.component({
             ),
         }),
         environment.suspended &&
-          Banner(h, { variant: "destructive", class: "items-start" })
+          Banner(h, { variant: "destructive", class: cn("items-start") })
             .attr("role", "status")
             .attr("data-slot", "suspended-banner")
             .children(
-              Dot(h, { tone: "destructive", class: "mt-1.5" }),
+              Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
               h.div
                 .class(cn("min-w-0 flex-1"))
                 .children(

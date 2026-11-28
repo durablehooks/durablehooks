@@ -105,7 +105,7 @@ export const SignInPageNoDeps = Html.component({
         .children(
           label,
           h.input
-            .class(inputVariants({ size: "lg", class: "font-normal" }))
+            .class(inputVariants({ size: "lg", class: cn("font-normal") }))
             .attrs({ name, required: "", ...attrs }),
         );
 
@@ -140,7 +140,7 @@ export const SignInPageNoDeps = Html.component({
               .children(model.error),
           Button(h, {
             size: "lg",
-            class: "mt-1 w-full",
+            class: cn("mt-1 w-full"),
             loading: busy,
             props: { type: "submit" },
           }).children(busy ? "Signing in…" : "Sign in"),

@@ -18,6 +18,7 @@
 import { Effect } from "effect";
 import type { Links } from "../site/Links.ts";
 import * as Render from "../site/Render.ts";
+import * as Security from "./Security.ts";
 
 export interface Reply {
   readonly status: number;
@@ -52,27 +53,8 @@ export const docsContentSecurityPolicy = contentSecurityPolicy
   .replace("script-src 'none'", "script-src 'self'")
   .concat("; connect-src 'self'");
 
-/** Sent with every response. */
-const security: Readonly<Record<string, string>> = {
-  "x-content-type-options": "nosniff",
-  "referrer-policy": "strict-origin-when-cross-origin",
-  "strict-transport-security": "max-age=31536000",
-  "cross-origin-opener-policy": "same-origin",
-  "permissions-policy":
-    "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
-};
-
-/** Sent with every page, with the policy it is served under. */
-const pageSecurityWith = (
-  policy: string,
-): Readonly<Record<string, string>> => ({
-  ...security,
-  "content-security-policy": policy,
-  "x-frame-options": "DENY",
-});
-
-const pageSecurity = pageSecurityWith(contentSecurityPolicy);
-const docsSecurity = pageSecurityWith(docsContentSecurityPolicy);
+const pageSecurity = Security.forDocument(contentSecurityPolicy);
+const docsSecurity = Security.forDocument(docsContentSecurityPolicy);
 
 /** Pages are revalidated on every visit, so a new deploy shows at once. */
 const pageCache = "public, max-age=0, must-revalidate";
@@ -159,7 +141,7 @@ export const make = (rendered: Render.Rendered): Site => {
       if (path.startsWith("/assets/")) {
         return {
           status: 404,
-          headers: { ...security, "cache-control": "no-store" },
+          headers: { ...Security.base, "cache-control": "no-store" },
           body: null,
         };
       }
@@ -197,7 +179,7 @@ export const make = (rendered: Render.Rendered): Site => {
         ) {
           return {
             status: 308,
-            headers: { ...security, location: path.slice(0, -1) },
+            headers: { ...Security.base, location: path.slice(0, -1) },
             body: null,
           };
         }

@@ -4,8 +4,9 @@
  * Accounts are email and password. Sign-up is closed: only an allowed
  * address can create an account. An address is allowed if it is on the
  * deployment's list (`DURABLEHOOKS_SIGNUP_ALLOWLIST`, addresses separated
- * by commas, so no address is ever written in this repository), which is
- * how the first person gets in, or if an operator added it in the control
+ * by commas, so no address is ever written in this repository, decoded as
+ * `SignupPolicy`, so a malformed list stops the deploy), which is how the
+ * first person gets in, or if an operator added it in the control
  * plane, which needs no deploy. With the variable unset and nobody added,
  * nobody can sign up.
  *
@@ -63,6 +64,10 @@ import * as RetryingD1 from "@durablehooks/d1/RetryingD1";
 import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { SignInPolicy } from "@durablehooks/tenancy/application/SignInPolicy";
+import {
+  SignupAllowlist,
+  SignupPolicy,
+} from "@durablehooks/tenancy/domain/SignupPolicy";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { RuntimeContext } from "alchemy";
 import { APIError } from "better-auth/api";
@@ -74,10 +79,14 @@ import { webOrigin } from "./WebOrigin.ts";
 /** Where Better Auth's own endpoints are served. */
 export const basePath = "/api/auth";
 
-/** The deployment's sign-up list, addresses separated by commas. */
-const allowlist = Config.String("DURABLEHOOKS_SIGNUP_ALLOWLIST").pipe(
-  Config.withDefault(""),
-);
+/**
+ * The deployment's sign-up list. A list that does not decode stops the
+ * deploy (`SignupAllowlist`); unset, nobody is on it.
+ */
+const allowlist = Config.schema(
+  SignupAllowlist,
+  "DURABLEHOOKS_SIGNUP_ALLOWLIST",
+).pipe(Config.withDefault(SignupPolicy.closed));
 
 const signUpClosed = () =>
   new APIError("FORBIDDEN", { message: "Sign-up is closed." });

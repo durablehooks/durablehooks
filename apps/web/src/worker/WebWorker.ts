@@ -28,8 +28,9 @@ import {
 } from "effect/http";
 import * as DevTools from "../DevTools.ts";
 import * as AppShell from "./AppShell.ts";
-import { isForwarded } from "./Forwarded.ts";
+import { isForwarded, isUpgrade } from "./Forwarded.ts";
 import * as Links from "../site/Links.ts";
+import * as Security from "./Security.ts";
 import * as Site from "./Site.ts";
 
 /**
@@ -88,6 +89,35 @@ export const toResponse = (
           : { contentType: reply.headers["content-type"] }),
       });
 
+/**
+ * The answer when a request could not be passed on to the API Worker. It
+ * carries `Retry-After`, as the API's and ingest's own 503s do: `dh` asks
+ * again only when it is told how long to wait.
+ */
+export const unavailable: Site.Reply = {
+  status: 503,
+  headers: {
+    ...Security.base,
+    "retry-after": "1",
+    "cache-control": "no-store",
+  },
+  body: null,
+};
+
+/**
+ * The answer to a WebSocket upgrade on a path this origin passes on: the
+ * relay is the API Worker's, at its own address (`Forwarded.ts`).
+ */
+export const upgradeRefused: Site.Reply = {
+  status: 400,
+  headers: {
+    ...Security.base,
+    "content-type": "text/plain; charset=utf-8",
+    "cache-control": "no-store",
+  },
+  body: "A WebSocket is not passed on from this address. Give dh the API's own address (api.<domain>), not the dashboard's.",
+};
+
 export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
   "Web",
   Effect.map(named, (named) => ({
@@ -128,6 +158,9 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
         const request = yield* HttpServerRequest.HttpServerRequest;
         const url = new URL(request.url, "http://web");
 
+        if (isForwarded(url.pathname) && isUpgrade(request.headers)) {
+          return toResponse(upgradeRefused);
+        }
         if (
           isForwarded(url.pathname) &&
           HttpMethod.isHttpMethod(request.method)
@@ -174,10 +207,7 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
         Effect.catch((error) =>
           Effect.as(
             Effect.logError("a request could not be passed to the API", error),
-            HttpServerResponse.empty({
-              status: 503,
-              headers: { "retry-after": "1", "cache-control": "no-store" },
-            }),
+            toResponse(unavailable),
           ),
         ),
       ),

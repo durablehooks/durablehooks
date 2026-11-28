@@ -40,7 +40,12 @@ import { Loading, State } from "#ui/state";
 import { Dot, Live, Status } from "#ui/status";
 import { RowLink, Table, TableBody, TableCell, TableRow } from "#ui/table";
 import { CopyButton } from "../../components/CopyButton.ts";
-import { failureOf, Problem, Response } from "../../components/Parts.ts";
+import {
+  failureOf,
+  Problem,
+  Response,
+  stateTones,
+} from "../../components/Parts.ts";
 import * as Format from "#lib/format";
 import { GetActivity } from "../../queries/GetActivity.ts";
 import { ListDeliveries } from "../../queries/ListDeliveries.ts";
@@ -129,7 +134,7 @@ export const OverviewPageNoDeps = Html.component({
         activity.retried === 0
           ? null
           : `${Format.count(activity.retried)} ${activity.retried === 1 ? "attempt" : "attempts"} retried`;
-      return Stats(h, { class: "mb-4" }).children(
+      return Stats(h, { class: cn("mb-4") }).children(
         Stat(h, {
           label: "Requests received",
           value: Format.count(activity.received),
@@ -190,7 +195,7 @@ export const OverviewPageNoDeps = Html.component({
         (at) => steps[Math.floor(at * steps.length)],
       );
       const title = `Deliveries per ${chosen?.chart ?? "step"}`;
-      return Card(h, { class: "mb-4" }).children(
+      return Card(h, { class: cn("mb-4") }).children(
         CardHeader(h).children(
           CardTitle(h).children(title),
           ChartLegend(h).children(
@@ -198,7 +203,7 @@ export const OverviewPageNoDeps = Html.component({
             ChartLegendItem(h, { tone: "destructive", label: "Failed" }),
           ),
         ),
-        Chart(h, { class: "p-4" }).children(
+        Chart(h, { class: cn("p-4") }).children(
           ChartYAxis(h).children(
             h.span.children(Format.compact(top)),
             h.span.children(Format.compact(top / 2)),
@@ -240,7 +245,7 @@ export const OverviewPageNoDeps = Html.component({
     };
 
     const attention = () =>
-      Card(h, { class: "overflow-hidden" }).children(
+      Card(h, { class: cn("overflow-hidden") }).children(
         CardHeader(h).children(
           CardTitle(h).children("Needs attention"),
           h.span.class(cn("flex-1")),
@@ -282,8 +287,9 @@ export const OverviewPageNoDeps = Html.component({
                                   },
                                 }),
                               ),
-                              class:
+                              class: cn(
                                 "inline-flex items-center gap-1.5 font-medium",
+                              ),
                             }).children(
                               Dot(h, { tone: "destructive" }),
                               delivery.destination,
@@ -292,7 +298,7 @@ export const OverviewPageNoDeps = Html.component({
                           TableCell(h).children(Response(h, delivery)),
                           TableCell(h, {
                             align: "end",
-                            class: "text-muted-foreground",
+                            class: cn("text-muted-foreground"),
                           }).children(Format.ago(now, delivery.createdAt)),
                         ),
                     ),
@@ -302,7 +308,7 @@ export const OverviewPageNoDeps = Html.component({
       );
 
     const sources = (activity: Activity) =>
-      Card(h, { class: "overflow-hidden" }).children(
+      Card(h, { class: cn("overflow-hidden") }).children(
         CardHeader(h).children(
           CardTitle(h).children("Sources"),
           h.span.class(cn("flex-1")),
@@ -335,19 +341,19 @@ export const OverviewPageNoDeps = Html.component({
                                   search: { source: source.source },
                                 }),
                               ),
-                              class: "font-medium",
+                              class: cn("font-medium"),
                             }).children(source.source),
                       ),
                       TableCell(h, {
                         align: "end",
-                        class: "text-muted-foreground",
+                        class: cn("text-muted-foreground"),
                       }).children(
                         Code(h).children(Format.count(source.received)),
                       ),
                       TableCell(h, { align: "end" }).children(
                         settled === 0
                           ? Status(h, {
-                              class: "text-faint-foreground",
+                              class: cn("text-faint-foreground"),
                             }).children(Dot(h, { tone: "none" }), "Not routed")
                           : Status(h).children(
                               Dot(h, {
@@ -369,7 +375,7 @@ export const OverviewPageNoDeps = Html.component({
      * is down shows before its deliveries fail.
      */
     const destinations = (activity: Activity) =>
-      Card(h, { class: "overflow-hidden" }).children(
+      Card(h, { class: cn("overflow-hidden") }).children(
         CardHeader(h).children(
           CardTitle(h).children("Destinations"),
           h.span.class(cn("flex-1")),
@@ -390,10 +396,11 @@ export const OverviewPageNoDeps = Html.component({
                   const quiet = (count: number, word: string) =>
                     TableCell(h, {
                       align: "end",
-                      class:
+                      class: cn(
                         count === 0
                           ? "text-faint-foreground"
                           : "text-muted-foreground",
+                      ),
                     }).children(`${Format.count(count)} ${word}`);
                   return TableRow(h, { link: true })
                     .key(destination.destination)
@@ -408,7 +415,7 @@ export const OverviewPageNoDeps = Html.component({
                               },
                             }),
                           ),
-                          class: "font-medium",
+                          class: cn("font-medium"),
                         }).children(destination.destination),
                       ),
                       quiet(destination.retried, "retried"),
@@ -416,19 +423,19 @@ export const OverviewPageNoDeps = Html.component({
                       TableCell(h, { align: "end" }).children(
                         settled === 0
                           ? Status(h, {
-                              class: "text-muted-foreground",
+                              class: cn("text-muted-foreground"),
                             }).children(
-                              Dot(h, { tone: "warning" }),
+                              Dot(h, { tone: stateTones.Retrying }),
                               destination.retried > 0 ? "Retrying" : "Pending",
                             )
                           : Status(h).children(
                               Dot(h, {
                                 tone:
                                   destination.failed > 0
-                                    ? "destructive"
+                                    ? stateTones.Failed
                                     : destination.retried > 0
-                                      ? "warning"
-                                      : "success",
+                                      ? stateTones.Retrying
+                                      : stateTones.Delivered,
                               }),
                               Format.percent(destination.delivered, settled),
                             ),
@@ -442,7 +449,7 @@ export const OverviewPageNoDeps = Html.component({
     /** What a new environment shows: how to send it its first webhook. */
     const firstWebhook = () => {
       const command = `curl -X POST ${ingest}/hello \\\n  -H 'content-type: application/json' \\\n  -d '{"hello":"world"}'`;
-      return Card(h, { class: "mb-4" }).children(
+      return Card(h, { class: cn("mb-4") }).children(
         CardHeader(h).children(
           CardTitle(h).children("Send your first webhook"),
           h.span.class(cn("flex-1")),

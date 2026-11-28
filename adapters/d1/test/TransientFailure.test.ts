@@ -217,3 +217,39 @@ describe("TransientFailure.retrying", () => {
     }),
   );
 });
+
+describe("TransientFailure.isUnavailable", () => {
+  const unavailable = new TransientFailure.ControlDatabaseUnavailable({
+    message: "The control database could not run a statement. Try again.",
+    transience: "NotApplied",
+    attempts: 6,
+    cause: busy,
+  });
+
+  it.effect("finds the database unavailable under what wrapped it", () =>
+    Effect.sync(() => {
+      const wrapped = new Error("Failed query", {
+        cause: new Error("Failed to execute statement", { cause: unavailable }),
+      });
+
+      expect(TransientFailure.isUnavailable(unavailable)).toBe(true);
+      expect(TransientFailure.isUnavailable(wrapped)).toBe(true);
+    }),
+  );
+
+  it.effect("anything else, transient-sounding or not, is not", () =>
+    Effect.sync(() => {
+      for (const error of [
+        constraint,
+        // What a retry has not yet turned into `ControlDatabaseUnavailable`.
+        busy,
+        new Error("Expected a string", { cause: { cause: "deep" } }),
+        undefined,
+        null,
+        "unavailable",
+      ]) {
+        expect(TransientFailure.isUnavailable(error)).toBe(false);
+      }
+    }),
+  );
+});

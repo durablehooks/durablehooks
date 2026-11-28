@@ -21,14 +21,15 @@
  *   exactly as the cloud's would be, and only where `SendTo` allows.
  * - A request runs in the command's scope, not the connection's: a dropped
  *   socket does not cancel it, and its `Outcome` goes on the next
- *   connection.
+ *   connection. However it ends, it is reported: a defect in sending is an
+ *   `Unreachable` outcome, so a request that broke never holds a place in
+ *   hand for good.
  *
  * Its listener identifier is made by the caller, once per process.
  */
-import type { ListenerId } from "@durablehooks/api/ListenerId";
+import type { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
 import {
   DownFrame,
-  type MachineName,
   Outcome,
   ping,
   pong,
@@ -36,13 +37,15 @@ import {
   protocolVersion,
   UpFrame,
 } from "@durablehooks/api/Relay";
-import type { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
+import type { MachineName } from "@durablehooks/delivery/domain/MachineName";
+import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { Unreachable } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as HttpSender from "@durablehooks/http/HttpSender";
 import * as BunSocket from "@effect/platform-bun/BunSocket";
 import {
+  Cause,
   Deferred,
   Duration,
   Effect,
@@ -118,13 +121,6 @@ export const relayUrl = (
   }).toString();
   return url.toString();
 };
-
-/** Errors from the check that may pass if it is asked again later. */
-const isPassing = (error: unknown): boolean =>
-  Predicate.isTagged(error, "ServiceUnavailable") ||
-  (Predicate.isTagged(error, "HttpClientError") &&
-    Predicate.hasProperty(error, "reason") &&
-    Predicate.isTagged(error.reason, "TransportError"));
 
 /** The text an open that failed gives, as far as the client can tell. */
 const openFailure = (error: Socket.SocketError): string => {
@@ -263,6 +259,40 @@ const send = Effect.fnUntraced(function* (
   });
 });
 
+/** What broke, in a line: the error's message, else the thing itself. */
+const whyBroken = (cause: Cause.Cause<unknown>): string => {
+  const squashed = Cause.squash(cause);
+  return Predicate.hasProperty(squashed, "message")
+    ? String(squashed.message)
+    : String(squashed);
+};
+
+/**
+ * `send`, with a defect in it reported as the request not having been made:
+ * the outcome is still sent, so the delivery is settled rather than offered
+ * again for ever, and the place it held in hand is given back. Only being
+ * interrupted (the command stopping) ends it without an outcome.
+ */
+const sendOrReport = (
+  job: DispatchJob,
+  allowHosts: ReadonlyArray<string>,
+): Effect.Effect<Outcome, never, HttpClient.HttpClient> =>
+  send(job, allowHosts).pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.failCause(cause)
+        : Effect.succeed(
+            new Outcome({
+              deliveryId: job.deliveryId,
+              durationMillis: 0,
+              outcome: new Unreachable({
+                reason: `dh could not make the request: ${whyBroken(cause)}`,
+              }),
+            }),
+          ),
+    ),
+  );
+
 /**
  * Listens until the relay says to stop, and returns why. `check` is the
  * ordinary API call made before each connection.
@@ -297,7 +327,7 @@ export const run = <E, R>(options: Options, check: Effect.Effect<void, E, R>) =>
               break;
             }
             case "Run":
-              yield* send(action.job, options.allowHosts).pipe(
+              yield* sendOrReport(action.job, options.allowHosts).pipe(
                 Effect.flatMap((outcome) =>
                   perform({
                     _tag: "Finished",
@@ -337,8 +367,8 @@ export const run = <E, R>(options: Options, check: Effect.Effect<void, E, R>) =>
       );
       if (connection.welcomed) {
         welcomedBefore = true;
-        failures = 0;
       }
+      failures = ListenRules.failuresAfter(failures, connection);
       const next = ListenRules.after(connection, ending);
       if (next._tag === "Stop") {
         return next.stop;
@@ -356,7 +386,7 @@ export const run = <E, R>(options: Options, check: Effect.Effect<void, E, R>) =>
         const result = yield* Effect.result(check);
         if (result._tag === "Success") {
           checked = true;
-        } else if (isPassing(result.failure)) {
+        } else if (ListenRules.isPassing(result.failure)) {
           const wait = ListenRules.backoffMillis(failures, yield* Random.next);
           failures++;
           yield* options.report({

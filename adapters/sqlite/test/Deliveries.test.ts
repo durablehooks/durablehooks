@@ -2,14 +2,14 @@
  * Deliveries, run for real against SQLite in memory: created with their
  * request, claimed by a dispatcher, retried after a failed attempt, settled.
  */
-import { describe, expect } from "bun:test";
-import {
-  Deliveries,
-  DeliveryNotFound,
-  type DispatchJob,
-} from "@durablehooks/delivery/application/Deliveries";
-import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
+import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { Requests } from "@durablehooks/delivery/application/Requests";
+import { describe, expect } from "bun:test";
+import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
+import { Sweep } from "@durablehooks/delivery/application/Sweep";
+import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
+import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
+import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import {
   type AttemptOutcome,
   Responded,
@@ -28,11 +28,11 @@ import {
 } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { it } from "@durablehooks/testing/it";
-import { asc } from "drizzle-orm";
+import { asc, sql } from "drizzle-orm";
 import { DateTime, Duration, Effect, Option, Random, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/Database.ts";
-import { changeLog } from "../src/schema.ts";
+import { attempts, changeLog, deliveryStats } from "../src/schema.ts";
 import {
   environmentId,
   receiveInput,
@@ -141,11 +141,11 @@ describe("Deliveries on SQLite", () => {
     "a request gets one pending delivery per target, and each is queued",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
         const queue = yield* TestQueue;
 
         const { received } = yield* receiveFor(billing, audit);
-        const page = yield* deliveries.list({ limit: 10 });
+        const page = yield* reads.list({ limit: 10 });
 
         expect(received.deliveries).toHaveLength(2);
         expect(
@@ -166,13 +166,13 @@ describe("Deliveries on SQLite", () => {
   it.effect("a request with no target is stored and nothing is queued", () =>
     Effect.gen(function* () {
       const requests = yield* Requests;
-      const deliveries = yield* Deliveries;
+      const reads = yield* DeliveryReads;
       const queue = yield* TestQueue;
 
       const received = yield* requests.receive(receiveInput());
 
       expect(received.deliveries).toEqual([]);
-      expect((yield* deliveries.list({ limit: 10 })).items).toEqual([]);
+      expect((yield* reads.list({ limit: 10 })).items).toEqual([]);
       expect(yield* Ref.get(queue.messages)).toEqual([]);
     }).pipe(Effect.provide(TestLayer)),
   );
@@ -181,12 +181,12 @@ describe("Deliveries on SQLite", () => {
     "when the queue is down the webhook is still stored, and its delivery stays pending",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
         const queue = yield* TestQueue;
         yield* Ref.set(queue.broken, true);
 
         const { deliveryId } = yield* receiveFor(billing);
-        const detail = yield* deliveries.get(deliveryId);
+        const detail = yield* reads.get(deliveryId);
 
         expect(detail.delivery.status).toBe("pending");
         expect(yield* Ref.get(queue.messages)).toEqual([]);
@@ -238,9 +238,10 @@ describe("Deliveries on SQLite", () => {
     () =>
       Effect.gen(function* () {
         const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
 
         const { deliveryId } = yield* receiveFor(audit);
-        const stored = yield* deliveries.get(deliveryId);
+        const stored = yield* reads.get(deliveryId);
         const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
 
         expect(stored.delivery.timeoutSeconds).toBe(5);
@@ -250,12 +251,12 @@ describe("Deliveries on SQLite", () => {
 
   it.effect("a 2xx response settles the delivery as delivered", () =>
     Effect.gen(function* () {
-      const deliveries = yield* Deliveries;
+      const reads = yield* DeliveryReads;
       const { deliveryId } = yield* receiveFor(billing);
       yield* TestClock.setTime(Date.UTC(2026, 10, 26, 12, 0, 0));
 
       const settled = yield* attempt(deliveryId, ok);
-      const detail = yield* deliveries.get(deliveryId);
+      const detail = yield* reads.get(deliveryId);
 
       expect(settled.status).toBe("delivered");
       expect(detail.delivery.responseStatus).toBe(200);
@@ -290,10 +291,10 @@ describe("Deliveries on SQLite", () => {
         ] as const) {
           for (const outcome of outcomes) {
             yield* Effect.gen(function* () {
-              const deliveries = yield* Deliveries;
+              const reads = yield* DeliveryReads;
               const { deliveryId } = yield* receiveFor(billing);
               const settled = yield* attempt(deliveryId, outcome);
-              const detail = yield* deliveries.get(deliveryId);
+              const detail = yield* reads.get(deliveryId);
 
               expect(settled.status).toBe(status);
               expect(detail.attempts[0]?.outcome).toEqual(outcome);
@@ -311,6 +312,7 @@ describe("Deliveries on SQLite", () => {
     () =>
       Effect.gen(function* () {
         const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
         const { deliveryId } = yield* receiveFor(billing);
         yield* attempt(deliveryId, ok);
 
@@ -319,7 +321,7 @@ describe("Deliveries on SQLite", () => {
           deliveryId,
           new Unreachable({ reason: "late duplicate" }),
         );
-        const detail = yield* deliveries.get(deliveryId);
+        const detail = yield* reads.get(deliveryId);
 
         expect(Option.isNone(claimedAgain)).toBe(true);
         expect(reportedAgain.status).toBe("delivered");
@@ -330,10 +332,11 @@ describe("Deliveries on SQLite", () => {
   it.effect("an unknown delivery cannot be claimed, read or reported on", () =>
     Effect.gen(function* () {
       const deliveries = yield* Deliveries;
+      const reads = yield* DeliveryReads;
       const unknown = DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
 
       expect(Option.isNone(yield* deliveries.claim(unknown))).toBe(true);
-      expect(yield* deliveries.get(unknown).pipe(Effect.flip)).toBeInstanceOf(
+      expect(yield* reads.get(unknown).pipe(Effect.flip)).toBeInstanceOf(
         DeliveryNotFound,
       );
       expect(yield* attempt(unknown, ok).pipe(Effect.flip)).toBeInstanceOf(
@@ -373,7 +376,7 @@ describe("The sweep for deliveries left pending", () => {
     "a delivery whose message was never queued is queued when it falls due",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const sweep = yield* Sweep;
         const queue = yield* TestQueue;
         yield* TestClock.setTime(start);
         yield* Ref.set(queue.broken, true);
@@ -381,9 +384,9 @@ describe("The sweep for deliveries left pending", () => {
         yield* Ref.set(queue.broken, false);
 
         expect(yield* wakeAt).toBe(after(requeueAfter));
-        const early = yield* deliveries.sweep;
+        const early = yield* sweep.run;
         yield* TestClock.adjust(requeueAfter);
-        const swept = yield* deliveries.sweep;
+        const swept = yield* sweep.run;
 
         expect(early.requeued).toEqual([]);
         expect(swept.requeued).toEqual([deliveryId]);
@@ -398,17 +401,18 @@ describe("The sweep for deliveries left pending", () => {
     () =>
       Effect.gen(function* () {
         const deliveries = yield* Deliveries;
+        const sweep = yield* Sweep;
         const queue = yield* TestQueue;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(billing);
         yield* TestClock.adjust(requeueAfter);
-        yield* deliveries.sweep;
+        yield* sweep.run;
 
         const job = yield* deliveries.claim(deliveryId);
         yield* attempt(deliveryId, ok);
         yield* Ref.set(queue.messages, []);
         yield* TestClock.adjust("1 hour");
-        const swept = yield* deliveries.sweep;
+        const swept = yield* sweep.run;
 
         expect(Option.isSome(job)).toBe(true);
         expect(swept.requeued).toEqual([]);
@@ -422,6 +426,7 @@ describe("The sweep for deliveries left pending", () => {
     () =>
       Effect.gen(function* () {
         const deliveries = yield* Deliveries;
+        const sweep = yield* Sweep;
         const queue = yield* TestQueue;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(billing);
@@ -430,7 +435,7 @@ describe("The sweep for deliveries left pending", () => {
         const first = yield* deliveries.claim(deliveryId);
         const second = yield* deliveries.claim(deliveryId);
         yield* TestClock.adjust(requeueAfter);
-        const during = yield* deliveries.sweep;
+        const during = yield* sweep.run;
 
         expect(Option.isSome(first)).toBe(true);
         expect(Option.isNone(second)).toBe(true);
@@ -444,12 +449,13 @@ describe("The sweep for deliveries left pending", () => {
     () =>
       Effect.gen(function* () {
         const deliveries = yield* Deliveries;
+        const sweep = yield* Sweep;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(billing);
         yield* deliveries.claim(deliveryId);
 
         yield* TestClock.adjust(claimLease);
-        const swept = yield* deliveries.sweep;
+        const swept = yield* sweep.run;
         const again = yield* deliveries.claim(deliveryId);
 
         expect(swept.requeued).toEqual([deliveryId]);
@@ -461,7 +467,7 @@ describe("The sweep for deliveries left pending", () => {
     "the wait between two times on the queue doubles, up to a limit",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const sweep = yield* Sweep;
         yield* TestClock.setTime(start);
         yield* receiveFor(billing);
 
@@ -473,7 +479,7 @@ describe("The sweep for deliveries left pending", () => {
           );
           yield* TestClock.setTime(DateTime.toEpochMillis(wake));
           yield* Ref.set((yield* TestWakeup).at, Option.none());
-          const swept = yield* deliveries.sweep;
+          const swept = yield* sweep.run;
           expect(swept.requeued).toHaveLength(1);
           waits.push(
             Duration.toSeconds(DateTime.distance(before, yield* DateTime.now)),
@@ -489,7 +495,8 @@ describe("The sweep for deliveries left pending", () => {
     "when the queue is down the sweep changes nothing and asks to be woken again",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
+        const sweep = yield* Sweep;
         const queue = yield* TestQueue;
         const wakeup = yield* TestWakeup;
         yield* TestClock.setTime(start);
@@ -498,11 +505,11 @@ describe("The sweep for deliveries left pending", () => {
         yield* TestClock.adjust(requeueAfter);
         yield* Ref.set(wakeup.at, Option.none());
 
-        const down = yield* deliveries.sweep;
-        const stillDueAt = (yield* deliveries.get(deliveryId)).delivery.dueAt;
+        const down = yield* sweep.run;
+        const stillDueAt = (yield* reads.get(deliveryId)).delivery.dueAt;
         yield* Ref.set(queue.broken, false);
         yield* TestClock.adjust(requeueAfter);
-        const up = yield* deliveries.sweep;
+        const up = yield* sweep.run;
 
         expect(down.requeued).toEqual([]);
         expect(yield* wakeAt).toBe(after(Duration.times(requeueAfter, 2)));
@@ -517,7 +524,7 @@ describe("The sweep for deliveries left pending", () => {
     "a later webhook never pushes an earlier wake-up back, and starting sets it again",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const sweep = yield* Sweep;
         const wakeup = yield* TestWakeup;
         yield* TestClock.setTime(start);
         yield* receiveFor(billing);
@@ -528,7 +535,7 @@ describe("The sweep for deliveries left pending", () => {
 
         // As when an instance starts with its wake-up lost.
         yield* Ref.set(wakeup.at, Option.none());
-        yield* deliveries.scheduleSweep;
+        yield* sweep.schedule;
 
         expect(yield* wakeAt).toBe(after(requeueAfter));
       }).pipe(Effect.provide(TestLayer)),
@@ -538,7 +545,7 @@ describe("The sweep for deliveries left pending", () => {
     "a sweep takes a bounded batch and comes straight back for the rest",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const sweep = yield* Sweep;
         const requests = yield* Requests;
         yield* TestClock.setTime(start);
         const targets = Array.from({ length: 130 }, (_, index) => ({
@@ -550,8 +557,8 @@ describe("The sweep for deliveries left pending", () => {
         yield* requests.receive(receiveInput({ targets }));
         yield* TestClock.adjust(requeueAfter);
 
-        const first = yield* deliveries.sweep;
-        const second = yield* deliveries.sweep;
+        const first = yield* sweep.run;
+        const second = yield* sweep.run;
 
         expect(first.requeued).toHaveLength(100);
         expect(first.nextWakeAt && DateTime.formatIso(first.nextWakeAt)).toBe(
@@ -564,11 +571,11 @@ describe("The sweep for deliveries left pending", () => {
   it.effect("each time on the queue is in the change log", () =>
     Effect.gen(function* () {
       const db = yield* Database;
-      const deliveries = yield* Deliveries;
+      const sweep = yield* Sweep;
       yield* TestClock.setTime(start);
       const { deliveryId } = yield* receiveFor(billing);
       yield* TestClock.adjust(requeueAfter);
-      yield* deliveries.sweep;
+      yield* sweep.run;
 
       const log = yield* db
         .select()
@@ -591,15 +598,15 @@ describe("Deliveries a machine sends", () => {
     "are stored pending and never queued, beside the dispatcher's in the same request",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
         const queue = yield* TestQueue;
         yield* TestClock.setTime(start);
 
         const { received } = yield* receiveFor(mine, billing);
         const mineId = received.deliveries[0]!;
         const billingId = received.deliveries[1]!;
-        const forMachine = yield* deliveries.get(mineId);
-        const forDispatcher = yield* deliveries.get(billingId);
+        const forMachine = yield* reads.get(mineId);
+        const forDispatcher = yield* reads.get(billingId);
 
         expect(forMachine.delivery.via).toBe("listen");
         expect(forMachine.delivery.status).toBe("pending");
@@ -615,10 +622,11 @@ describe("Deliveries a machine sends", () => {
   it.effect("cannot be claimed by the dispatcher", () =>
     Effect.gen(function* () {
       const deliveries = yield* Deliveries;
+      const reads = yield* DeliveryReads;
       const { deliveryId } = yield* receiveFor(mine);
 
       const claimed = yield* deliveries.claim(deliveryId);
-      const stored = yield* deliveries.get(deliveryId);
+      const stored = yield* reads.get(deliveryId);
 
       expect(Option.isNone(claimed)).toBe(true);
       expect(stored.delivery.claimedUntil).toBeNull();
@@ -630,14 +638,15 @@ describe("Deliveries a machine sends", () => {
     () =>
       Effect.gen(function* () {
         const db = yield* Database;
-        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
+        const sweep = yield* Sweep;
         const queue = yield* TestQueue;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(mine);
 
         yield* TestClock.adjust(requeueAfter);
-        const swept = yield* deliveries.sweep;
-        const stored = yield* deliveries.get(deliveryId);
+        const swept = yield* sweep.run;
+        const stored = yield* reads.get(deliveryId);
         const log = yield* db
           .select()
           .from(changeLog)
@@ -669,16 +678,17 @@ describe("Deliveries a machine sends", () => {
     () =>
       Effect.gen(function* () {
         const db = yield* Database;
-        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
+        const sweep = yield* Sweep;
         const activity = yield* ActivityOverview;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(mine);
         yield* TestClock.adjust(requeueAfter);
-        yield* deliveries.sweep;
+        yield* sweep.run;
 
         yield* TestClock.setTime(start + Duration.toMillis(maxWaitForMachine));
-        const swept = yield* deliveries.sweep;
-        const detail = yield* deliveries.get(deliveryId);
+        const swept = yield* sweep.run;
+        const detail = yield* reads.get(deliveryId);
         const log = yield* db
           .select()
           .from(changeLog)
@@ -714,7 +724,8 @@ describe("Deliveries a machine sends", () => {
     "leave the dispatcher's deliveries to the queue, whether it is up or down",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
+        const sweep = yield* Sweep;
         const queue = yield* TestQueue;
         yield* TestClock.setTime(start);
         const { received } = yield* receiveFor(mine, billing);
@@ -724,11 +735,11 @@ describe("Deliveries a machine sends", () => {
         yield* Ref.set(queue.broken, true);
         yield* TestClock.adjust(requeueAfter);
 
-        const down = yield* deliveries.sweep;
-        const billingWhileDown = yield* deliveries.get(billingId);
+        const down = yield* sweep.run;
+        const billingWhileDown = yield* reads.get(billingId);
         yield* Ref.set(queue.broken, false);
         yield* TestClock.adjust(requeueAfter);
-        const up = yield* deliveries.sweep;
+        const up = yield* sweep.run;
 
         expect(down.waiting).toEqual([mineId]);
         expect(down.requeued).toEqual([]);
@@ -788,14 +799,14 @@ describe("A machine takes its deliveries", () => {
     "skips one that is held, and gives it again once the claim lapses",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
         yield* TestClock.setTime(start);
         const first = (yield* receiveFor(mine)).deliveryId;
         yield* TestClock.adjust("1 second");
         const second = (yield* receiveFor(mine)).deliveryId;
 
         expect(yield* takeId).toEqual(Option.some(first));
-        const held = yield* deliveries.get(first);
+        const held = yield* reads.get(first);
         expect(yield* takeId).toEqual(Option.some(second));
         expect(yield* takeId).toEqual(Option.none());
 
@@ -882,14 +893,15 @@ describe("A machine takes its deliveries", () => {
     () =>
       Effect.gen(function* () {
         const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(mine);
         yield* deliveries.take;
 
         const fromDispatcher = yield* attempt(deliveryId, ok, "dispatch");
-        const before = yield* deliveries.get(deliveryId);
+        const before = yield* reads.get(deliveryId);
         const fromMachine = yield* attempt(deliveryId, ok, "listen");
-        const afterwards = yield* deliveries.get(deliveryId);
+        const afterwards = yield* reads.get(deliveryId);
 
         expect(fromDispatcher.status).toBe("pending");
         expect(before.attempts).toEqual([]);
@@ -902,11 +914,12 @@ describe("A machine takes its deliveries", () => {
   it.effect("a machine's attempt at the dispatcher's delivery is ignored", () =>
     Effect.gen(function* () {
       const deliveries = yield* Deliveries;
+      const reads = yield* DeliveryReads;
       const { deliveryId } = yield* receiveFor(billing);
       yield* deliveries.claim(deliveryId);
 
       const fromMachine = yield* attempt(deliveryId, ok, "listen");
-      const detail = yield* deliveries.get(deliveryId);
+      const detail = yield* reads.get(deliveryId);
 
       expect(fromMachine.status).toBe("pending");
       expect(detail.attempts).toEqual([]);
@@ -934,7 +947,8 @@ describe("The machine listening is nudged", () => {
     () =>
       Effect.gen(function* () {
         const db = yield* Database;
-        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
+        const sweep = yield* Sweep;
         yield* TestClock.setTime(start);
         const { received } = yield* receiveFor(mine, mine, billing);
         const [one, two, forDispatcher] = received.deliveries as [
@@ -946,8 +960,8 @@ describe("The machine listening is nudged", () => {
         const before = yield* nudges;
 
         yield* TestClock.adjust(requeueAfter);
-        const swept = yield* deliveries.sweep;
-        const stored = yield* deliveries.get(one);
+        const swept = yield* sweep.run;
+        const stored = yield* reads.get(one);
         const log = yield* db
           .select()
           .from(changeLog)
@@ -976,17 +990,18 @@ describe("The machine listening is nudged", () => {
     "with nobody there, each is left until the end of its hour; and nothing is nudged when only the dispatcher's are due",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
+        const sweep = yield* Sweep;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(mine);
         yield* receiveFor(billing);
         const before = yield* nudges;
 
         yield* TestClock.adjust(requeueAfter);
-        const swept = yield* deliveries.sweep;
-        const stored = yield* deliveries.get(deliveryId);
+        const swept = yield* sweep.run;
+        const stored = yield* reads.get(deliveryId);
         yield* TestClock.adjust(requeueAfter);
-        const onlyDispatcher = yield* deliveries.sweep;
+        const onlyDispatcher = yield* sweep.run;
 
         expect(swept.waiting).toEqual([deliveryId]);
         expect(swept.offered).toEqual([]);
@@ -1002,7 +1017,8 @@ describe("The machine listening is nudged", () => {
     "a machine that is told and never takes it: looked at with doubling waits, never past the hour, then given up saying so",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
+        const sweep = yield* Sweep;
         const wakeup = yield* TestWakeup;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(mine);
@@ -1015,9 +1031,9 @@ describe("The machine listening is nudged", () => {
           yield* TestClock.setTime(DateTime.toEpochMillis(wake));
           yield* Ref.set(wakeup.at, Option.none());
           looks.push(DateTime.formatIso(wake));
-          given = (yield* deliveries.sweep).givenUp;
+          given = (yield* sweep.run).givenUp;
         }
-        const detail = yield* deliveries.get(deliveryId);
+        const detail = yield* reads.get(deliveryId);
 
         expect(looks).toEqual([
           after("30 seconds"),
@@ -1035,6 +1051,211 @@ describe("The machine listening is nudged", () => {
           new Unreachable({ reason: machineDidNotTake }),
         );
         expect(detail.delivery.status).toBe("failed");
+      }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+describe("The sweep, while the queue is waited on", () => {
+  it.effect(
+    "keeps a claim a dispatcher made meanwhile, and does not record a requeue over it",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* Database;
+        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
+        const sweep = yield* Sweep;
+        const queue = yield* TestQueue;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(billing);
+        yield* TestClock.adjust(requeueAfter);
+
+        yield* Ref.set(
+          queue.meanwhile,
+          deliveries.claim(deliveryId).pipe(Effect.orDie, Effect.asVoid),
+        );
+        const swept = yield* sweep.run;
+        const stored = yield* reads.get(deliveryId);
+        const log = yield* db
+          .select()
+          .from(changeLog)
+          .orderBy(asc(changeLog.seq));
+        const lapsesAt = after(Duration.sum(requeueAfter, claimLease));
+
+        // It was put on the queue: a second message finds it claimed.
+        expect(swept.requeued).toEqual([deliveryId]);
+        expect(
+          stored.delivery.claimedUntil &&
+            DateTime.formatIso(stored.delivery.claimedUntil),
+        ).toBe(lapsesAt);
+        expect(
+          stored.delivery.dueAt && DateTime.formatIso(stored.delivery.dueAt),
+        ).toBe(lapsesAt);
+        expect(log.map((row) => row.kind)).not.toContain("DeliveryRequeued");
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "keeps an attempt a dispatcher recorded meanwhile: the delivery stays settled",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
+        const sweep = yield* Sweep;
+        const queue = yield* TestQueue;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(billing);
+        yield* TestClock.adjust(requeueAfter);
+
+        yield* Ref.set(
+          queue.meanwhile,
+          deliveries
+            .claim(deliveryId)
+            .pipe(
+              Effect.andThen(attempt(deliveryId, ok)),
+              Effect.provideService(Deliveries, deliveries),
+              Effect.orDie,
+              Effect.asVoid,
+            ),
+        );
+        yield* sweep.run;
+        const stored = yield* reads.get(deliveryId);
+
+        expect(stored.delivery.status).toBe("delivered");
+        expect(stored.delivery.dueAt).toBeNull();
+        expect(stored.delivery.attemptCount).toBe(1);
+        expect(stored.attempts).toHaveLength(1);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "keeps a failed attempt recorded meanwhile: the delivery waits for its retry, not requeued as it was",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
+        const sweep = yield* Sweep;
+        const queue = yield* TestQueue;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(billing);
+        yield* TestClock.adjust(requeueAfter);
+
+        yield* Ref.set(
+          queue.meanwhile,
+          deliveries
+            .claim(deliveryId)
+            .pipe(
+              Effect.andThen(
+                attempt(deliveryId, new Unreachable({ reason: "refused" })),
+              ),
+              Effect.provideService(Deliveries, deliveries),
+              Effect.orDie,
+              Effect.asVoid,
+            ),
+        );
+        const swept = yield* sweep.run;
+        const stored = yield* reads.get(deliveryId);
+        const retryAt = after(Duration.sum(requeueAfter, Duration.seconds(30)));
+
+        // Queued, but the requeue was not stored over the retry: it is
+        // still pending, waiting out its first wait, its attempt kept.
+        expect(swept.requeued).toEqual([deliveryId]);
+        expect(stored.delivery.status).toBe("pending");
+        expect(stored.delivery.attemptCount).toBe(1);
+        expect(stored.delivery.retries).toBe(1);
+        expect(DateTime.formatIso(stored.delivery.readyAt)).toBe(retryAt);
+        expect(
+          stored.delivery.dueAt && DateTime.formatIso(stored.delivery.dueAt),
+        ).toBe(retryAt);
+        expect(stored.attempts).toHaveLength(1);
+      }).pipe(drawing(0), Effect.provide(TestLayer)),
+  );
+});
+
+describe("A machine past its hour", () => {
+  it.effect(
+    "cannot take a delivery whose claim lapsed after the hour, and the sweep gives it up",
+    () =>
+      Effect.gen(function* () {
+        const reads = yield* DeliveryReads;
+        const sweep = yield* Sweep;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(mine);
+
+        // Taken in the last minute of its hour, and never reported on.
+        yield* TestClock.setTime(
+          start + Duration.toMillis(maxWaitForMachine) - 30_000,
+        );
+        const taken = yield* takeId;
+        yield* TestClock.setTime(
+          start +
+            Duration.toMillis(maxWaitForMachine) -
+            30_000 +
+            Duration.toMillis(claimLease),
+        );
+        const again = yield* takeId;
+        const swept = yield* sweep.run;
+        const detail = yield* reads.get(deliveryId);
+
+        expect(taken).toEqual(Option.some(deliveryId));
+        expect(again).toEqual(Option.none());
+        expect(swept.givenUp).toEqual([deliveryId]);
+        expect(detail.delivery.status).toBe("failed");
+        expect(detail.attempts.map((attempt) => attempt.outcome)).toEqual([
+          new Unreachable({ reason: noMachineListening }),
+        ]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+/** Makes every insert into the change log fail, as a full disk would. */
+const refuseChangeLog = Effect.flatMap(Database, (db) =>
+  db.run(sql`
+    CREATE TRIGGER refuse_change_log BEFORE INSERT ON change_log
+    BEGIN SELECT RAISE(ABORT, 'refused'); END
+  `),
+);
+
+describe("What is stored together", () => {
+  it.effect(
+    "an attempt that cannot be stored whole leaves nothing of itself: no attempt, no count, no settled delivery",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* Database;
+        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(billing);
+        yield* deliveries.claim(deliveryId);
+        yield* refuseChangeLog;
+
+        const failure = yield* attempt(deliveryId, ok).pipe(Effect.flip);
+        const detail = yield* reads.get(deliveryId);
+
+        expect(failure._tag).toBe("PersistenceError");
+        expect(detail.delivery.status).toBe("pending");
+        expect(detail.delivery.attemptCount).toBe(0);
+        expect(yield* db.select().from(attempts)).toEqual([]);
+        expect(yield* db.select().from(deliveryStats)).toEqual([]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "a requeue that cannot be stored whole leaves the delivery as it was",
+    () =>
+      Effect.gen(function* () {
+        const reads = yield* DeliveryReads;
+        const sweep = yield* Sweep;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(billing);
+        const before = yield* reads.get(deliveryId);
+        yield* TestClock.adjust(requeueAfter);
+        yield* refuseChangeLog;
+
+        const failure = yield* sweep.run.pipe(Effect.flip);
+        const stored = yield* reads.get(deliveryId);
+
+        expect(failure._tag).toBe("PersistenceError");
+        expect(stored.delivery).toEqual(before.delivery);
       }).pipe(Effect.provide(TestLayer)),
   );
 });
@@ -1060,12 +1281,12 @@ describe("A failed delivery is retried", () => {
     () =>
       Effect.gen(function* () {
         const db = yield* Database;
-        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(billing);
 
         const retried = yield* attempt(deliveryId, serverError);
-        const detail = yield* deliveries.get(deliveryId);
+        const detail = yield* reads.get(deliveryId);
         const log = yield* db
           .select()
           .from(changeLog)
@@ -1117,6 +1338,8 @@ describe("A failed delivery is retried", () => {
     () =>
       Effect.gen(function* () {
         const deliveries = yield* Deliveries;
+        const sweep = yield* Sweep;
+        const reads = yield* DeliveryReads;
         const queue = yield* TestQueue;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(billing);
@@ -1126,10 +1349,10 @@ describe("A failed delivery is retried", () => {
         // A duplicate of the first message, arriving during the wait.
         const early = yield* deliveries.claim(deliveryId);
         yield* TestClock.adjust("29 seconds");
-        const sweptEarly = yield* deliveries.sweep;
+        const sweptEarly = yield* sweep.run;
         const stillEarly = yield* deliveries.claim(deliveryId);
         yield* TestClock.adjust("1 second");
-        const swept = yield* deliveries.sweep;
+        const swept = yield* sweep.run;
         const job = yield* deliveries.claim(deliveryId);
 
         expect(Option.isNone(early)).toBe(true);
@@ -1144,7 +1367,7 @@ describe("A failed delivery is retried", () => {
         );
 
         const delivered = yield* report(deliveryId, ok);
-        const detail = yield* deliveries.get(deliveryId);
+        const detail = yield* reads.get(deliveryId);
         expect(delivered.status).toBe("delivered");
         expect(delivered.attemptCount).toBe(2);
         expect(detail.attempts.map((each) => each.number)).toEqual([1, 2]);
@@ -1155,7 +1378,8 @@ describe("A failed delivery is retried", () => {
     "when the schedule runs out the delivery fails, with every attempt recorded",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const sweep = yield* Sweep;
+        const reads = yield* DeliveryReads;
         const wakeup = yield* TestWakeup;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(billing);
@@ -1167,10 +1391,10 @@ describe("A failed delivery is retried", () => {
           const wake = Option.getOrThrow(yield* Ref.get(wakeup.at));
           yield* TestClock.setTime(DateTime.toEpochMillis(wake));
           yield* Ref.set(wakeup.at, Option.none());
-          yield* deliveries.sweep;
+          yield* sweep.run;
           current = yield* attempt(deliveryId, serverError);
         }
-        const detail = yield* deliveries.get(deliveryId);
+        const detail = yield* reads.get(deliveryId);
 
         expect(readyTimes).toEqual([after("1 second"), after("3 seconds")]);
         expect(current.status).toBe("failed");
@@ -1182,7 +1406,7 @@ describe("A failed delivery is retried", () => {
         yield* TestClock.setTime(
           DateTime.toEpochMillis(Option.getOrThrow(yield* Ref.get(wakeup.at))),
         );
-        const last = yield* deliveries.sweep;
+        const last = yield* sweep.run;
         expect(last.requeued).toEqual([]);
         expect(last.nextWakeAt).toBeNull();
       }).pipe(
@@ -1197,21 +1421,22 @@ describe("A failed delivery is retried", () => {
     "a retry whose message is lost is queued again 30 seconds after it was ready, however old the delivery",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const sweep = yield* Sweep;
+        const reads = yield* DeliveryReads;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(billing);
         yield* TestClock.adjust("3 hours");
         yield* attempt(deliveryId, serverError);
         const readyAt = DateTime.toEpochMillis(
-          (yield* deliveries.get(deliveryId)).delivery.readyAt,
+          (yield* reads.get(deliveryId)).delivery.readyAt,
         );
 
         yield* TestClock.setTime(readyAt);
-        yield* deliveries.sweep;
+        yield* sweep.run;
         // That message is lost: nobody claims it.
-        const requeuedAt = (yield* deliveries.get(deliveryId)).delivery.dueAt;
+        const requeuedAt = (yield* reads.get(deliveryId)).delivery.dueAt;
         yield* TestClock.setTime(readyAt + 30_000);
-        const again = yield* deliveries.sweep;
+        const again = yield* sweep.run;
 
         expect(requeuedAt && DateTime.toEpochMillis(requeuedAt) - readyAt).toBe(
           30_000,
@@ -1224,13 +1449,13 @@ describe("A failed delivery is retried", () => {
     "a late copy of a report already recorded is ignored while the delivery waits",
     () =>
       Effect.gen(function* () {
-        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
         yield* TestClock.setTime(start);
         const { deliveryId } = yield* receiveFor(billing);
         yield* attempt(deliveryId, serverError);
 
         const copy = yield* report(deliveryId, serverError);
-        const detail = yield* deliveries.get(deliveryId);
+        const detail = yield* reads.get(deliveryId);
 
         expect(copy.attemptCount).toBe(1);
         expect(copy.retries).toBe(1);
@@ -1286,6 +1511,7 @@ describe("A delivery goes where its destination points when it is sent", () => {
     () =>
       Effect.gen(function* () {
         const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
         yield* TestClock.setTime(start);
         yield* routingHas(billing);
         const { deliveryId } = yield* receiveFor(billing);
@@ -1295,7 +1521,7 @@ describe("A delivery goes where its destination points when it is sent", () => {
         yield* TestClock.adjust("1 second");
         const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
         yield* report(deliveryId, ok);
-        const detail = yield* deliveries.get(deliveryId);
+        const detail = yield* reads.get(deliveryId);
 
         expect(job.url).toBe(moved.url);
         expect(job.timeoutSeconds).toBe(10);

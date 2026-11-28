@@ -12,21 +12,22 @@
  * nothing to send. A paused environment hands out nothing either, and a
  * deleted one refuses: both messages are acknowledged and dropped, and the
  * paused environment's sweep queues the delivery again once it is resumed.
+ * What becomes of each message is decided in
+ * `Dispatch.ts`; this file joins it to the queue, the environments and the
+ * sender.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { DispatchMessage } from "@durablehooks/delivery/application/DispatchQueue";
 import { DeliveryDispatch } from "@durablehooks/environment/DispatchQueueResource";
 import { Environment } from "@durablehooks/environment/Environment";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import * as HttpSender from "@durablehooks/http/HttpSender";
-import { Effect, Option, Schema, Stream } from "effect";
+import { Effect, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
+import * as Dispatch from "./Dispatch.ts";
 
 /** Cloudflare allows an invocation six outgoing connections at once. */
 const maxConcurrentSends = 6;
-
-const decodeMessage = Schema.decodeUnknownOption(DispatchMessage);
 
 export default class DispatcherWorker extends Cloudflare.Worker<DispatcherWorker>()(
   "Dispatcher",
@@ -35,36 +36,10 @@ export default class DispatcherWorker extends Cloudflare.Worker<DispatcherWorker
     const environments = yield* Environment.from(EnvironmentHost);
     const queue = yield* DeliveryDispatch;
 
-    const dispatch = Effect.fn("Dispatcher.dispatch")(function* (
-      message: DispatchMessage,
-    ) {
-      yield* Effect.annotateCurrentSpan({
-        "durablehooks.environment.id": message.environmentId,
-        "durablehooks.delivery.id": message.deliveryId,
-      });
-      const environment = EnvironmentClient.make(
-        environments,
-        message.environmentId,
-      );
-
-      // A deleted environment has nothing to send, now or ever.
-      const job = yield* environment
-        .claimDelivery(message.deliveryId)
-        .pipe(
-          Effect.catchTag("EnvironmentGone", () =>
-            Effect.succeed(Option.none()),
-          ),
-        );
-      if (Option.isNone(job)) {
-        return;
-      }
-      const sent = yield* HttpSender.send(job.value).pipe(
-        Effect.provide(FetchHttpClient.layer),
-      );
-      yield* environment.recordAttempt({
-        deliveryId: message.deliveryId,
-        ...sent,
-      });
+    const handle = Dispatch.make({
+      environment: (id) => EnvironmentClient.make(environments, id),
+      send: (job) =>
+        HttpSender.send(job).pipe(Effect.provide(FetchHttpClient.layer)),
     });
 
     yield* Cloudflare.Queues.consumeQueueMessages(
@@ -72,31 +47,7 @@ export default class DispatcherWorker extends Cloudflare.Worker<DispatcherWorker
       { batchSize: 10, maxWaitTime: "1 second", maxRetries: 10 },
       (messages) =>
         messages.pipe(
-          Stream.mapEffect(
-            (message) => {
-              const decoded = decodeMessage(message.body);
-              if (Option.isNone(decoded)) {
-                // Not one of ours and never will be: drop it.
-                return Effect.logError(
-                  "dropped a malformed dispatch message",
-                  message.body,
-                ).pipe(Effect.andThen(Effect.sync(() => message.ack())));
-              }
-              // Acknowledge once the attempt is recorded. If the
-              // environment could not be reached, hand the message back to
-              // be tried again.
-              return dispatch(decoded.value).pipe(
-                Effect.matchEffect({
-                  onSuccess: () => Effect.sync(() => message.ack()),
-                  onFailure: (error) =>
-                    Effect.logError("dispatch will be retried", error).pipe(
-                      Effect.andThen(Effect.sync(() => message.retry())),
-                    ),
-                }),
-              );
-            },
-            { concurrency: maxConcurrentSends },
-          ),
+          Stream.mapEffect(handle, { concurrency: maxConcurrentSends }),
           Stream.runDrain,
         ),
     );

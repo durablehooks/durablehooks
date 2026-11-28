@@ -5,20 +5,18 @@
  * that is not here does not exist for clients.
  */
 import { Activity } from "@durablehooks/delivery/application/Activity";
+import { DeliveryCount } from "@durablehooks/delivery/application/DeliveryCount";
+import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
+import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
+import { DeliveryPage } from "@durablehooks/delivery/application/DeliveryPage";
+import { maxPageSize } from "@durablehooks/delivery/application/PageSize";
 import {
-  DeliveryDetail,
-  DeliveryNotFound,
-  DeliveryCount,
-  DeliveryPage,
   ReplayDeliveriesQuery,
   ReplayedBatch,
-} from "@durablehooks/delivery/application/Deliveries";
-import {
-  DeliveriesFilter,
-  maxPageSize,
-  RequestNotFound,
-  RequestPage,
-} from "@durablehooks/delivery/application/Requests";
+} from "@durablehooks/delivery/application/ReplayedBatch";
+import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
+import { RequestPage } from "@durablehooks/delivery/application/RequestPage";
+import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import {
   Delivery,
   DeliveryStatus,
@@ -28,7 +26,7 @@ import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import {
@@ -53,7 +51,7 @@ import {
   HttpApiSchema,
   OpenApi,
 } from "effect/http-api";
-import { Presence } from "./Relay.ts";
+import { Presence } from "./Presence.ts";
 
 /** The page size when a client does not ask for one. */
 export const defaultPageSize = 50;

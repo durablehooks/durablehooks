@@ -10,6 +10,7 @@ import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { Delivery, DeliveryTarget } from "../domain/Delivery.ts";
+import { noDeliveries } from "../domain/DeliveryCounts.ts";
 import {
   DeliveryCreated,
   type DeliveryEvent,
@@ -26,7 +27,14 @@ import {
 import * as RequestId from "../domain/RequestId.ts";
 import * as Announce from "./Announce.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
+import { EnvironmentPaused } from "./EnvironmentPaused.ts";
 import { PauseRepository } from "./PauseRepository.ts";
+import { RequestNotFound } from "./RequestNotFound.ts";
+import {
+  type ListRequestsQuery,
+  RequestListItem,
+  type RequestPage,
+} from "./RequestPage.ts";
 import { RequestRepository } from "./RequestRepository.ts";
 
 /** One incoming webhook, as an entry point read it off the wire. */
@@ -67,60 +75,6 @@ export class Received extends Schema.Class<Received>(
   deliveries: Schema.Array(DeliveryId.DeliveryId),
 }) {}
 
-/** The largest page `list` returns, whatever the caller asks for. */
-export const maxPageSize = 100;
-
-/**
- * Which requests a list is narrowed to by what became of their deliveries:
- * those with a delivery that failed, those with one still pending, or those
- * with none, which routing sent nowhere and no replay has since sent
- * anywhere.
- */
-export const DeliveriesFilter = Schema.Literals(["failed", "pending", "none"]);
-export type DeliveriesFilter = typeof DeliveriesFilter.Type;
-
-export const ListRequestsQuery = Schema.Struct({
-  limit: Schema.Int.check(
-    Schema.isBetween({ minimum: 1, maximum: maxPageSize }),
-  ),
-  /** Return only requests older than this one. */
-  before: Schema.optional(RequestId.RequestId),
-  /** Return only requests from this source. */
-  source: Schema.optional(Schema.String),
-  /** Return only requests whose deliveries are in this state. */
-  deliveries: Schema.optional(DeliveriesFilter),
-  /** Return only requests received at or after this time. */
-  since: Schema.optional(Schema.DateTimeUtc),
-});
-export type ListRequestsQuery = typeof ListRequestsQuery.Type;
-
-/** How many of a request's deliveries are in each state. */
-export const DeliveryCounts = Schema.Struct({
-  pending: Schema.Int,
-  delivered: Schema.Int,
-  failed: Schema.Int,
-});
-export type DeliveryCounts = typeof DeliveryCounts.Type;
-
-/**
- * A request as a list shows it: its summary, and where its deliveries
- * stand. The counts are read when the list is, because deliveries go on
- * changing after the request, which never does.
- */
-export class RequestListItem extends Schema.Class<RequestListItem>(
-  "@durablehooks/delivery/RequestListItem",
-)({
-  ...ReceivedRequestSummary.fields,
-  deliveries: DeliveryCounts,
-}) {}
-
-export const RequestPage = Schema.Struct({
-  items: Schema.Array(RequestListItem),
-  /** Pass as `before` for the next page. `null` on the last page. */
-  next: Schema.NullOr(RequestId.RequestId),
-});
-export type RequestPage = typeof RequestPage.Type;
-
 /** The body is larger than a request may carry. Nothing was stored. */
 export class PayloadTooLarge extends Schema.TaggedError<PayloadTooLarge>()(
   "PayloadTooLarge",
@@ -130,26 +84,6 @@ export class PayloadTooLarge extends Schema.TaggedError<PayloadTooLarge>()(
   },
 ) {}
 
-/**
- * The environment is paused: it accepts no webhook until it is resumed.
- * Nothing was stored, so a sender that tries again later is not refused
- * then. It carries nothing: it crosses from the environment's object to
- * ingest as plain data, and nobody refused needs to know since when.
- */
-export class EnvironmentPaused extends Schema.TaggedError<EnvironmentPaused>()(
-  "EnvironmentPaused",
-  {},
-) {}
-
-export class RequestNotFound extends Schema.TaggedError<RequestNotFound>()(
-  "RequestNotFound",
-  {
-    id: RequestId.RequestId,
-  },
-) {}
-
-const noDeliveries: DeliveryCounts = { pending: 0, delivered: 0, failed: 0 };
-
 export class Requests extends Context.Service<
   Requests,
   {
@@ -158,10 +92,12 @@ export class Requests extends Context.Service<
      * then hands the dispatcher's deliveries to the dispatch queue, and
      * nudges the machine listening if any delivery is a machine's to send.
      *
-     * A paused environment refuses it with `EnvironmentPaused`, and stores
-     * nothing. It succeeds once the webhook is stored. If the queue then refuses the
+     * A paused environment (`PauseRepository`) refuses it with
+     * `EnvironmentPaused`, and stores nothing.
+     *
+     * It succeeds once the webhook is stored. If the queue then refuses the
      * deliveries, they stay `pending`: the webhook is safe, it has not been
-     * sent on yet, and `Deliveries.sweep` queues them again. A nudge that
+     * sent on yet, and the sweep (`Sweep`) queues them again. A nudge that
      * goes nowhere is the same: the delivery waits, and the sweep nudges.
      */
     readonly receive: (
@@ -187,7 +123,7 @@ export class Requests extends Context.Service<
     Effect.gen(function* () {
       const repository = yield* RequestRepository;
       const deliveryRepository = yield* DeliveryRepository;
-      const pause = yield* PauseRepository;
+      const pauses = yield* PauseRepository;
       const announce = yield* Announce.make;
       const random = yield* SecureRandom.SecureRandom;
       const withRandom = Effect.provideService(
@@ -198,8 +134,7 @@ export class Requests extends Context.Service<
       const receive = Effect.fn("Requests.receive")(function* (
         input: ReceiveRequestInput,
       ) {
-        const paused = yield* pause.pausedSince;
-        if (Option.isSome(paused)) {
+        if (Option.isSome(yield* pauses.pausedSince)) {
           return yield* new EnvironmentPaused({});
         }
         const size = input.body.byteLength;

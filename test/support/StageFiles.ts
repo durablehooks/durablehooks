@@ -90,10 +90,17 @@ export const noNames = (): Names => ({
  * Adds the names the stage's state holds now to `into`. A stage that is
  * destroyed and deployed again gets new names, so a caller that outlives
  * several deploys collects them as it goes.
+ *
+ * This and the functions below take the folder they look in, `.alchemy/`
+ * unless told otherwise, so their tests can give them one of their own.
  */
-export const remember = (stage: string, into: Names): Names => {
+export const remember = (
+  stage: string,
+  into: Names,
+  root: string = alchemy,
+): Names => {
   const { workers, databases } = into;
-  const directory = join(alchemy, "state", stack, stage);
+  const directory = join(root, "state", stack, stage);
   for (const file of entries(directory).filter((name) =>
     name.endsWith(".json"),
   )) {
@@ -115,13 +122,18 @@ export const remember = (stage: string, into: Names): Names => {
 export const footprint = (
   stage: string,
   remembered: Names = noNames(),
+  root: string = alchemy,
 ): Effect.Effect<ReadonlyArray<string>> =>
   Effect.sync(() => {
-    const at = (...parts: ReadonlyArray<string>) => join(alchemy, ...parts);
-    const { workers, databases } = remember(stage, {
-      workers: new Set(remembered.workers),
-      databases: new Set(remembered.databases),
-    });
+    const at = (...parts: ReadonlyArray<string>) => join(root, ...parts);
+    const { workers, databases } = remember(
+      stage,
+      {
+        workers: new Set(remembered.workers),
+        databases: new Set(remembered.databases),
+      },
+      root,
+    );
     // Physical names spell the stage with dashes, sometimes cut short.
     const token = `-${stage.replaceAll("_", "-")}-`;
     const found: Array<string> = [at("state", stack, stage)];
@@ -183,8 +195,11 @@ export const footprint = (
  * the harness starts its two stacks together, so this is only reached when
  * one of them is stopped while both are starting.
  */
-export const unclaimedSince = (since: number): ReadonlyArray<string> => {
-  const at = (...parts: ReadonlyArray<string>) => join(alchemy, ...parts);
+export const unclaimedSince = (
+  since: number,
+  root: string = alchemy,
+): ReadonlyArray<string> => {
+  const at = (...parts: ReadonlyArray<string>) => join(root, ...parts);
   const claimed = new Set<string>();
   for (const stackName of entries(at("state"))) {
     for (const stage of entries(at("state", stackName))) {

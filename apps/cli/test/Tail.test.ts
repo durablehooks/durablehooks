@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { RequestListItem } from "@durablehooks/delivery/application/Requests";
+import { RequestListItem } from "@durablehooks/delivery/application/RequestPage";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { DateTime, Schema } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 import * as Tail from "../src/Tail.ts";
 
 const environmentId = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
@@ -53,7 +53,7 @@ const delivery = (
     lastOutcome: status === "delivered" ? "Responded" : null,
     lastDurationMillis: status === "delivered" ? 12 : null,
     responseStatus: status === "delivered" ? 200 : null,
-    dueAt: null,
+    dueAt: status === "pending" ? at(n) : null,
     claimedUntil: null,
   });
 
@@ -270,5 +270,109 @@ describe("Tail.observe", () => {
     expect(
       printed.map((each) => Schema.decodeUnknownSync(codec)(each)),
     ).toEqual([...events]);
+  });
+});
+
+describe("Tail.toFollow", () => {
+  const waiting = (count: number): Tail.Seen => ({
+    lastRequest: null,
+    lastDelivery: null,
+    pending: Array.from({ length: count }, (_, n) => ({
+      id: deliveryId(n + 1),
+      attemptCount: 0,
+    })),
+  });
+
+  test("asks about at most a few each look, and the rest the next", () => {
+    const first = Tail.toFollow(waiting(10));
+    expect(first.ask).toEqual(
+      Array.from({ length: Tail.followPerLook }, (_, n) => deliveryId(n + 1)),
+    );
+    const second = Tail.toFollow(first.seen);
+    expect(second.ask).toEqual([
+      deliveryId(9),
+      deliveryId(10),
+      ...Array.from({ length: Tail.followPerLook - 2 }, (_, n) =>
+        deliveryId(n + 1),
+      ),
+    ]);
+  });
+
+  test("asks about all of them when there are few", () => {
+    const { ask, seen } = Tail.toFollow(waiting(3));
+    expect(ask).toEqual([deliveryId(1), deliveryId(2), deliveryId(3)]);
+    expect(seen.pending.map((watched) => watched.id)).toEqual([...ask]);
+  });
+
+  test("a delivery still pending keeps its place; a settled one goes", () => {
+    const { seen } = Tail.toFollow(waiting(3));
+    const after = Tail.observe(
+      seen,
+      [],
+      [delivery(2, "delivered"), delivery(1, "pending")],
+    );
+    expect(after.seen.pending).toEqual([
+      { id: deliveryId(1), attemptCount: 0 },
+      { id: deliveryId(3), attemptCount: 0 },
+    ]);
+  });
+});
+
+describe("Tail.observe follows at most maxFollowed", () => {
+  test("past the limit, lets go of those waiting longest", () => {
+    const idAt = (n: number) =>
+      DeliveryId.make(`dlv_01JDK3V8Q2Z5X7W9B4N6M${String(n).padStart(5, "0")}`);
+    const count = Tail.maxFollowed + 2;
+    const many = Array.from(
+      { length: count },
+      (_, n) => new Delivery({ ...delivery(1, "pending"), id: idAt(n) }),
+    );
+    const { seen } = Tail.observe(Tail.start([], []), [], many);
+    const followed = seen.pending.map((watched) => watched.id);
+    expect(followed).toHaveLength(Tail.maxFollowed);
+    expect(followed).not.toContain(idAt(0));
+    expect(followed).not.toContain(idAt(1));
+    expect(followed).toContain(idAt(2));
+    expect(followed).toContain(idAt(count - 1));
+  });
+});
+
+describe("Tail.newerThan", () => {
+  /** Pages of a newest-first list, two at a time, as the API gives them. */
+  const pages = (ids: ReadonlyArray<number>) => {
+    const asked: Array<string | undefined> = [];
+    const page = (before: RequestId | undefined) =>
+      Effect.sync(() => {
+        asked.push(before);
+        const start =
+          before === undefined
+            ? 0
+            : ids.findIndex((n) => requestId(n) === before) + 1;
+        const items = ids.slice(start, start + 2).map(request);
+        const last = items.at(-1);
+        return {
+          items,
+          next: start + 2 < ids.length && last !== undefined ? last.id : null,
+        };
+      });
+    return { asked, page };
+  };
+
+  test("reads pages until one reaches the mark", () => {
+    const { asked, page } = pages([9, 8, 7, 6, 5, 4]);
+    const found = Effect.runSync(Tail.newerThan(page, requestId(6)));
+    expect(found.map((item) => item.id)).toEqual([
+      requestId(9),
+      requestId(8),
+      requestId(7),
+    ]);
+    expect(asked).toEqual([undefined, requestId(8)]);
+  });
+
+  test("with no mark, reads to the last page", () => {
+    const { asked, page } = pages([3, 2, 1]);
+    const found = Effect.runSync(Tail.newerThan(page, null));
+    expect(found).toHaveLength(3);
+    expect(asked).toEqual([undefined, requestId(2)]);
   });
 });

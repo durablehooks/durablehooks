@@ -15,7 +15,7 @@ import {
   OperatorDelivery,
   OperatorPresence,
 } from "@durablehooks/api/AdminApi";
-import type { Presence } from "@durablehooks/api/Relay";
+import type { Presence } from "@durablehooks/api/Presence";
 import type { Activity } from "@durablehooks/delivery/application/Activity";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
+import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import {
   Attempt,
   Responded,
@@ -11,7 +11,7 @@ import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { DateTime, Schema } from "effect";
 import * as DeliveryFormat from "../src/DeliveryFormat.ts";
@@ -19,8 +19,10 @@ import * as DeliveryFormat from "../src/DeliveryFormat.ts";
 const at = DateTime.makeUnsafe("2026-11-26T12:00:00Z");
 const deliveryId = DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
 
-const delivery = (overrides: Partial<Delivery> = {}) =>
-  new Delivery({
+/** A delivery, pending unless told otherwise, and settled as a delivery is. */
+const delivery = (overrides: Partial<Delivery> = {}) => {
+  const settled = (overrides.status ?? "pending") !== "pending";
+  return new Delivery({
     id: deliveryId,
     environmentId: EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
     requestId: RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
@@ -30,17 +32,18 @@ const delivery = (overrides: Partial<Delivery> = {}) =>
     timeoutSeconds: 30,
     status: "pending",
     createdAt: at,
-    completedAt: null,
+    completedAt: settled ? at : null,
     readyAt: at,
-    attemptCount: 0,
+    attemptCount: settled ? 1 : 0,
     retries: 0,
     lastOutcome: null,
     lastDurationMillis: null,
     responseStatus: null,
-    dueAt: null,
+    dueAt: settled ? null : at,
     claimedUntil: null,
     ...overrides,
   });
+};
 
 const attempt = (outcome: Attempt["outcome"]) =>
   new Attempt({
@@ -207,6 +210,7 @@ describe("DeliveryFormat", () => {
           retries: 2,
           responseStatus: 503,
           readyAt: DateTime.makeUnsafe("2026-11-26T12:02:00Z"),
+          dueAt: DateTime.makeUnsafe("2026-11-26T12:02:00Z"),
         }),
         DateTime.makeUnsafe("2026-11-26T12:00:05Z"),
       ),

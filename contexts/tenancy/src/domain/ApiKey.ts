@@ -104,13 +104,4 @@ export class ApiKey extends Schema.Class<ApiKey>(
       )
     );
   }
-
-  used(now: DateTime.Utc): ApiKey {
-    return new ApiKey({ ...this, lastUsedAt: now });
-  }
-
-  /** Revoking twice keeps the first time. */
-  revoked(now: DateTime.Utc): ApiKey {
-    return this.isRevoked ? this : new ApiKey({ ...this, revokedAt: now });
-  }
 }

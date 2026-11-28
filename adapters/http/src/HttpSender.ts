@@ -5,17 +5,36 @@
  * destination answering with an error, not answering in time, or not being
  * reachable at all. Deciding what an outcome means for the delivery is the
  * delivery context's job, not this adapter's.
+ *
+ * How a send behaves is decided here and not by the host: the dispatcher
+ * Worker and `dh listen` both provide a plain `FetchHttpClient.layer`, and
+ * must classify an outcome exactly alike.
  */
-import type { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
+import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import {
   type AttemptOutcome,
   maxResponseExcerptBytes,
   Responded,
+  ResponseStatus,
   TimedOut,
   Unreachable,
 } from "@durablehooks/delivery/domain/Attempt";
-import { Clock, DateTime, Duration, Effect, Option, Stream } from "effect";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import {
+  Clock,
+  DateTime,
+  Duration,
+  Effect,
+  Option,
+  Predicate,
+  Schema,
+  Stream,
+} from "effect";
+import {
+  FetchHttpClient,
+  HttpClient,
+  type HttpClientError,
+  HttpClientRequest,
+} from "effect/http";
 
 /** One send, as a dispatcher reports it. */
 export interface Sent {
@@ -23,6 +42,16 @@ export interface Sent {
   readonly durationMillis: number;
   readonly outcome: AttemptOutcome;
 }
+
+/**
+ * How long the start of a body is waited for once the destination has
+ * answered. The answer is what the attempt is about, and it is in; the
+ * excerpt is only for a person to read, so whatever arrived by then is
+ * kept and the rest is not waited for.
+ */
+export const excerptWait = Duration.seconds(1);
+
+const isResponseStatus = Schema.is(ResponseStatus);
 
 /** Methods that carry no body: `fetch` refuses one on them. */
 const bodiless = new Set(["GET", "HEAD"]);
@@ -38,7 +67,11 @@ const request = (job: DispatchJob) => {
   ).pipe(HttpClientRequest.setHeaders(job.headers));
 };
 
-/** The start of a response body, up to the excerpt limit, without reading the rest. */
+/**
+ * The start of a response body, up to the excerpt limit, without reading
+ * the rest. A body that stalls or breaks off part-way gives what arrived
+ * before it did.
+ */
 const excerptOf = <E, R>(stream: Stream.Stream<Uint8Array, E, R>) =>
   Effect.gen(function* () {
     const chunks: Array<Uint8Array> = [];
@@ -49,7 +82,7 @@ const excerptOf = <E, R>(stream: Stream.Stream<Uint8Array, E, R>) =>
         size += chunk.byteLength;
         return size < maxResponseExcerptBytes;
       }),
-    );
+    ).pipe(Effect.timeoutOption(excerptWait), Effect.ignore);
     const excerpt = new Uint8Array(Math.min(size, maxResponseExcerptBytes));
     let offset = 0;
     for (const chunk of chunks) {
@@ -62,8 +95,28 @@ const excerptOf = <E, R>(stream: Stream.Stream<Uint8Array, E, R>) =>
   });
 
 /**
+ * Why a destination could not be reached, in words a person can act on:
+ * the client's own message names the request, and what it wraps (refused,
+ * not found) says what went wrong.
+ */
+const unreachableReason = (error: HttpClientError.HttpClientError): string => {
+  const cause: unknown = error.cause;
+  return Predicate.hasProperty(cause, "message") &&
+    Predicate.isString(cause.message) &&
+    cause.message !== ""
+    ? `${error.message}: ${cause.message}`
+    : error.message;
+};
+
+/**
  * Sends a delivery's request. The destination has as long to answer as the
  * job says, which is the timeout the delivery was created with.
+ *
+ * A redirect is not followed. A webhook is a POST with a body, and fetch
+ * follows a 301 or 302 with a GET and none, so the request a destination
+ * redirects to is never the one the sender made, and its 200 would record
+ * a delivery that was not made. A redirect is an answer like any other: a
+ * status that is not 2xx, so the attempt fails.
  */
 export const send = Effect.fn("HttpSender.send")(function* (job: DispatchJob) {
   const timeout = Duration.seconds(job.timeoutSeconds);
@@ -75,36 +128,50 @@ export const send = Effect.fn("HttpSender.send")(function* (job: DispatchJob) {
   });
   const startedAt = yield* DateTime.now;
   const startedMillis = yield* Clock.currentTimeMillis;
+  const init = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
 
   const outcome: AttemptOutcome = yield* Effect.gen(function* () {
-    const response = yield* HttpClient.execute(request(job));
-    // A body that breaks off part-way still came with a status: keep the
-    // answer and whatever of the body arrived.
-    const bodyExcerpt = yield* excerptOf(response.stream).pipe(
-      Effect.catch(() => Effect.succeed(new Uint8Array())),
+    // Only the answer is timed against the destination's timeout: once the
+    // status is in, the attempt is a response, however its body goes.
+    const answered = yield* HttpClient.execute(request(job)).pipe(
+      Effect.timeoutOption(timeout),
     );
+    if (Option.isNone(answered)) {
+      return new TimedOut({ afterMillis: Duration.toMillis(timeout) });
+    }
+    const response = answered.value;
+    // Never seen from a real server, but this must not fail: a status
+    // outside HTTP's range is no answer at all.
+    const status: number = response.status;
+    if (!isResponseStatus(status)) {
+      return new Unreachable({
+        reason: `The destination answered with status ${String(status)}, which is not an HTTP status.`,
+      });
+    }
     return new Responded({
-      status: response.status,
+      status,
       contentType: response.headers["content-type"] ?? null,
-      bodyExcerpt,
+      bodyExcerpt: yield* excerptOf(response.stream),
     });
   }).pipe(
     Effect.scoped,
-    Effect.timeoutOption(timeout),
-    Effect.map(
-      Option.getOrElse(
-        (): AttemptOutcome =>
-          new TimedOut({ afterMillis: Duration.toMillis(timeout) }),
-      ),
-    ),
+    Effect.provideService(FetchHttpClient.RequestInit, {
+      ...Option.getOrElse(init, () => ({})),
+      redirect: "manual",
+    }),
     Effect.catch((error) =>
       Effect.succeed<AttemptOutcome>(
-        new Unreachable({ reason: error.message }),
+        new Unreachable({ reason: unreachableReason(error) }),
       ),
     ),
   );
 
-  const durationMillis = (yield* Clock.currentTimeMillis) - startedMillis;
+  // The wall clock can step back while a request is in flight. An attempt
+  // never took less than no time.
+  const durationMillis = Math.max(
+    0,
+    (yield* Clock.currentTimeMillis) - startedMillis,
+  );
   yield* Effect.annotateCurrentSpan({
     "durablehooks.attempt.outcome": outcome._tag,
     ...(outcome._tag === "Responded"

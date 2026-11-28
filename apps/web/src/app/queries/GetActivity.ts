@@ -1,3 +1,7 @@
+/**
+ * An environment's activity over a window, the figures Overview draws.
+ * Polled, because an environment cannot yet push what it receives.
+ */
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";

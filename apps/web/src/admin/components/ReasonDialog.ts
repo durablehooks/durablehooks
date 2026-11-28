@@ -102,7 +102,7 @@ export const ReasonDialog = <Msg>(
     },
     view: (alertDialog) => {
       const field = h.input
-        .class(inputVariants({ class: "font-normal" }))
+        .class(inputVariants({ class: cn("font-normal") }))
         .attrs({
           name: "reason",
           type: "text",
@@ -122,11 +122,11 @@ export const ReasonDialog = <Msg>(
           // it is answered there is nothing to name, so the dialog goes at
           // once instead of fading out with another title.
           AlertDialogBackdrop(h, alertDialog, {
-            class: "data-[ending-style]:transition-none",
+            class: cn("data-[ending-style]:transition-none"),
           }),
           AlertDialogViewport(h, alertDialog).children(
             AlertDialogPopup(h, alertDialog, {
-              class: "data-[ending-style]:transition-none",
+              class: cn("data-[ending-style]:transition-none"),
             }).children(
               h.form
                 .attr("data-slot", "reason-form")
@@ -166,7 +166,7 @@ export const ReasonDialog = <Msg>(
                       ),
                       h.input
                         .class(
-                          inputVariants({ class: "font-mono font-normal" }),
+                          inputVariants({ class: cn("font-mono font-normal") }),
                         )
                         .attrs({
                           name: "confirmation",
