@@ -3,5 +3,11 @@
   "compilerOptions": {
     "types": ["bun"]
   },
-  "include": ["alchemy.run.ts", "durablehooks.config.ts", "scripts", "test"]
+  "include": [
+    "alchemy.run.ts",
+    "durablehooks.config.ts",
+    "scripts",
+    "spikes",
+    "test"
+  ]
 }
