@@ -127,7 +127,7 @@ export const TabsIndicator = <Msg>(
   tabs.indicator(
     h.span.class(
       cn(
-        "pointer-events-none absolute top-0 left-0 transition-[translate,width,height] duration-200 ease-out",
+        "pointer-events-none absolute top-0 left-0 transition-[translate,width,height] duration-200 ease-in-out motion-reduce:transition-none",
         "w-[var(--active-tab-width)] translate-x-[var(--active-tab-left)]",
         "group-data-[variant=underline]/tabs-list:data-[orientation=horizontal]:top-auto",
         "group-data-[variant=underline]/tabs-list:data-[orientation=horizontal]:-bottom-px",
@@ -147,7 +147,11 @@ export const TabsIndicator = <Msg>(
     ),
   );
 
-/** The content of one tab: `undefined` while hidden, unless it is kept mounted. Fades in. */
+/**
+ * The content of one tab: `undefined` while hidden, unless it is kept
+ * mounted. It shows at once: a switch between tabs is made often, and a
+ * fade on each would only slow it down.
+ */
 export const TabsPanel = <Msg>(
   h: Html.H<Msg>,
   tabs: TabsParts,
@@ -156,8 +160,7 @@ export const TabsPanel = <Msg>(
   tabs.panel({
     element: h.div.class(
       cn(
-        "min-w-0 flex-1 rounded-sm text-[13px] transition-opacity duration-200",
-        "data-[starting-style]:opacity-0 data-[ending-style]:hidden",
+        "min-w-0 flex-1 rounded-sm text-[13px] data-[ending-style]:hidden",
         options.class,
       ),
     ),

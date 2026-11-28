@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# What a build writes for the source to import (the docs' manifest).
+generated/
 coverage/
 *.tgz
 *.tsbuildinfo

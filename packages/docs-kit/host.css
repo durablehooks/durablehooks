@@ -1,0 +1,14 @@
+/*
+ * The theme a host gives the kit, as a stylesheet: Tailwind, the host's
+ * tokens (`host-tokens.css`), then the kit's own (`styles.css`), in the
+ * order a host's stylesheet has them.
+ *
+ * Nothing loads this file. It is what `@shadcn/lint` reads to check the
+ * kit's classes, so a view that names a colour outside the contract, or a
+ * class Tailwind does not have, fails `bun lint` here, before a host finds
+ * out. It is also the contract in a form a host can compare its theme
+ * with.
+ */
+@import "tailwindcss";
+@import "./host-tokens.css";
+@import "./styles.css";
