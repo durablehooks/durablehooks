@@ -2,7 +2,7 @@
  * How `dh listener` shows who is listening to an environment through the
  * relay, for a person. `--json` prints the API's own encoding instead.
  */
-import type { Presence } from "@durablehooks/api/Relay";
+import type { Presence } from "@durablehooks/api/Presence";
 import type { Principal } from "@durablehooks/tenancy/domain/Principal";
 import { DateTime } from "effect";
 

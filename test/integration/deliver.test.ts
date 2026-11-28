@@ -9,35 +9,17 @@ import {
   beforeAll as beforeAllBun,
   expect,
 } from "bun:test";
-import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
-import { Api } from "@durablehooks/api/Api";
-import type { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
-import { DateTime, Effect, Schedule, Schema } from "effect";
-import { SecureRandom } from "effect/crypto";
-import { HttpClient, HttpClientRequest } from "effect/http";
-import { HttpApiClient } from "effect/http-api";
-import Stack from "../../alchemy.run.ts";
+import { DateTime, Effect, Schema } from "effect";
+import * as Stack from "./Stack.ts";
 
-// Ports of their own, so the suite can run while `bun run dev` is up.
-process.env["DURABLEHOOKS_DEV_INGEST_PORT"] ??= "4500";
-process.env["DURABLEHOOKS_DEV_API_PORT"] ??= "4501";
-process.env["DURABLEHOOKS_DEV_WEB_PORT"] ??= "4502";
 // Sign-in off, as `bun run dev` runs it: any environment can be used.
 process.env["DURABLEHOOKS_AUTH"] = "false";
-// Built as a deploy builds it, whatever the shell running the tests says.
-process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
 
-const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-  providers: Cloudflare.providers(),
-  dev: true,
-});
-
-const stack = beforeAll(deploy(Stack));
-afterAll(destroy(Stack));
+const { test, stack } = Stack.make();
+const { timeout } = Stack;
 
 /** What the destination server was sent. */
 interface Seen {
@@ -70,10 +52,6 @@ beforeAllBun(() => {
 
 afterAllBun(() => destination.stop(true));
 
-const newEnvironment = EnvironmentId.generate.pipe(
-  Effect.provide(SecureRandom.layerWebCrypto),
-);
-
 /** A destination's URL, or its URL and who sends to it. */
 type DestinationSpec =
   string | { readonly url: string; readonly via: "listen" };
@@ -98,8 +76,8 @@ const setUp = (
 ) =>
   Effect.gen(function* () {
     const { ingestUrl, apiUrl } = yield* stack;
-    const environmentId = yield* newEnvironment;
-    const api = yield* HttpApiClient.make(Api, { baseUrl: apiUrl });
+    const environmentId = yield* Stack.newEnvironment;
+    const api = yield* Stack.client(apiUrl);
     yield* Test.getWhenReady(
       `${apiUrl}/v1/environments/${environmentId}/routing`,
     );
@@ -109,32 +87,9 @@ const setUp = (
     });
 
     const post = (path: string, body: Uint8Array) =>
-      HttpClient.execute(
-        HttpClientRequest.post(`${ingestUrl}/in/${environmentId}${path}`).pipe(
-          HttpClientRequest.setHeader("stripe-signature", "t=1,v1=abc"),
-          HttpClientRequest.bodyUint8Array(body, "application/json"),
-        ),
-      ).pipe(
-        Effect.flatMap((response) => response.json),
-        Effect.map(
-          (json) =>
-            json as { id: string; deliveries: ReadonlyArray<DeliveryId> },
-        ),
-      );
-
-    /** Waits for a delivery to stop being pending, and returns it. */
+      Stack.post(ingestUrl, environmentId, path, { body });
     const settled = (deliveryId: DeliveryId) =>
-      api.deliveries.get({ params: { environmentId, deliveryId } }).pipe(
-        Effect.flatMap((detail): Effect.Effect<DeliveryDetail, "pending"> =>
-          detail.delivery.status === "pending"
-            ? Effect.fail("pending")
-            : Effect.succeed(detail),
-        ),
-        Effect.retry({
-          schedule: Schedule.spaced("250 millis"),
-          times: 80,
-        }),
-      );
+      Stack.settled(api, environmentId, deliveryId);
 
     return { api, environmentId, post, settled };
   });
@@ -173,7 +128,7 @@ test(
     expect(arrived[0]?.headers["content-type"]).toBe("application/json");
     expect(arrived[0]?.headers["x-durablehooks-request-id"]).toBe(received.id);
   }),
-  { timeout: 120_000 },
+  timeout,
 );
 
 test(
@@ -203,7 +158,7 @@ test(
       "Unreachable",
     );
   }),
-  { timeout: 120_000 },
+  timeout,
 );
 
 test(
@@ -238,7 +193,7 @@ test(
     ).toEqual([]);
     expect(seen.filter((request) => request.path === "/mine")).toEqual([]);
   }),
-  { timeout: 120_000 },
+  timeout,
 );
 
 test(
@@ -264,7 +219,7 @@ test(
     ]);
     expect(deliveries.items).toEqual([]);
   }),
-  { timeout: 120_000 },
+  timeout,
 );
 
 test(
@@ -360,5 +315,5 @@ test(
       { destination: "app", delivered: 1, failed: 0 },
     ]);
   }),
-  { timeout: 120_000 },
+  timeout,
 );

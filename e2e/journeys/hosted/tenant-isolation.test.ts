@@ -13,6 +13,7 @@
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import { journey } from "../../support/Journey.ts";
 import * as Names from "../../support/Names.ts";
@@ -21,9 +22,6 @@ import * as Owner from "../../support/Owner.ts";
 const alice = Owner.once();
 const bob = Owner.once();
 
-const Accepted = Schema.fromJsonString(
-  Schema.Struct({ id: Schema.String, deliveries: Schema.Array(Schema.String) }),
-);
 const Issued = Schema.Struct({ key: Schema.Struct({ id: Schema.String }) });
 const Page = Schema.Struct({
   items: Schema.Array(Schema.Struct({ id: Schema.String })),
@@ -55,10 +53,7 @@ const alicesData = Effect.gen(function* () {
   const emitted = yield* acme.emitStripe({
     to: `${owner.ingest(place)}/stripe`,
   });
-  const [answer] = emitted.answers;
-  const accepted = yield* Schema.decodeUnknownEffect(Accepted)(
-    answer !== undefined && "body" in answer ? answer.body : "",
-  );
+  const accepted = yield* Accepted.of(emitted);
   const key = yield* dh.json(
     Issued,
     "-e",

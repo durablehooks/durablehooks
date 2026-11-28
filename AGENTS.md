@@ -10,9 +10,7 @@ for people are in [CONTRIBUTING.md](CONTRIBUTING.md).
 Check what you changed, not everything. CI runs the whole of
 `bun run verify` on every push to a pull request, split across runners, and
 that run is the one that counts. Running it locally after each edit spends
-minutes on stacks to learn what CI would have said, and the integration
-layer's fixed ports collide with any other checkout running it at the same
-time.
+minutes on stacks to learn what CI would have said.
 
 **After each change, the fast checks.** Over the whole workspace they take
 a few seconds, so run all of them:
@@ -49,9 +47,10 @@ bun run test:integration test/integration/deliver.test.ts   # one file, ~15 s
 bun run test:e2e e2e/journeys/local/receive.test.ts         # one journey; seconds with e2e:up running
 ```
 
-A new test is run on its own the same way. If another checkout may be
-running the integration layer, give yours free ports:
-`DURABLEHOOKS_DEV_INGEST_PORT=4810 DURABLEHOOKS_DEV_API_PORT=4811`.
+A new test is run on its own the same way. Each integration run picks free
+ports for itself (`test/integration/preload.ts`) unless the
+`DURABLEHOOKS_DEV_*_PORT` variables say otherwise, so it does not collide
+with `bun run dev` or another checkout.
 
 **To finish, push and read CI.** Commit, push to the pull request, and wait
 for its checks. When a job fails, read its log
@@ -772,9 +771,9 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   insists on owning that pair, so it cannot share the environment object
   with the relay.
 - **An upgrade does not pass through the web Worker.** Its forwarder passes
-  `/v1` on as ordinary requests, and a relay upgrade through it fails with
-  a 500. Give `dh` the API Worker's address (`api.<domain>`), not the
-  site's.
+  `/v1` on as ordinary requests, so it refuses a relay upgrade with a 400
+  (`upgradeRefused`). Give `dh` the API Worker's address (`api.<domain>`),
+  not the site's.
 - **CI deploys `prod` with a token that can do only what the stack does
   today.** A new kind of Cloudflare resource or binding (an R2 bucket, a KV
   namespace, a custom domain) needs its permission added to that token
@@ -793,9 +792,9 @@ DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_<name>`.
   never `pkill` by a pattern, and never stop a process you did not start.
 - **The integration test files share ports and a stage.** They pass run one
   after another, which is `bun test`'s default. Do not run them in parallel.
-  The ports (4500, 4501) are the same in every checkout, so two worktrees
-  running the layer at once fail each other; set the port variables when
-  another may be.
+  The ports are free ones the run picks in `test/integration/preload.ts`,
+  once, so two checkouts running the layer at once do not meet. Setup they
+  all share is in `test/integration/Stack.ts`.
 - **The end-to-end tests clean up after themselves, and after runs that
   could not.** Each stack gets a stage `e2e_<random>` and free ports; on any
   ending its process tree is stopped and its files in `.alchemy/` removed.

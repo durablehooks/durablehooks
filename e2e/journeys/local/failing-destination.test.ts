@@ -23,18 +23,15 @@
  */
 import { expect } from "bun:test";
 import { type Duration, Effect, Schema } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import type { Behavior } from "../../acme/Wire.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
-import { journey } from "../../support/Journey.ts";
+import { gap, journey } from "../../support/Journey.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 import * as Ports from "../../support/Ports.ts";
-
-const Accepted = Schema.fromJsonString(
-  Schema.Struct({ id: Schema.String, deliveries: Schema.Array(Schema.String) }),
-);
 
 /** `dh deliveries get --json`: a delivery and its attempts. */
 const DeliveryDetail = Schema.Struct({
@@ -104,11 +101,7 @@ const deliverTo = (
       to: `${open.ingestUrl}/in/${environment}/orders`,
       json: { order: 1001 },
     });
-    const [answer] = emitted.answers;
-    expect(answer).toMatchObject({ status: 200 });
-    const { deliveries } = yield* Schema.decodeUnknownEffect(Accepted)(
-      answer !== undefined && "body" in answer ? answer.body : "",
-    );
+    const { deliveries } = yield* Accepted.of(emitted);
     const [id = ""] = deliveries;
     const detail: DeliveryDetail = yield* eventually(
       Effect.flatMap(
@@ -239,7 +232,7 @@ journey(
     // A delivery to an app that answers at once takes well under a second;
     // two is generous. It must not wait for the other destination's four.
     const page = yield* acme.received(prompt, { wait: 1, timeout: 2_000 });
-    expect(page.count).toBe(1);
+    yield* gap(() => expect(page.count).toBe(1));
   }),
   {
     concurrent: true,
@@ -289,7 +282,7 @@ journey(
   Effect.gen(function* () {
     const { url } = yield* scripted("drops", { drop: true });
     const { shown } = yield* deliverTo(url);
-    expect(shown).toMatch(/closed|reset|hung up|ended/i);
+    yield* gap(() => expect(shown).toMatch(/closed|reset|hung up|ended/i));
   }),
   {
     concurrent: true,
@@ -304,7 +297,7 @@ journey(
     const { shown } = yield* deliverTo(
       `http://localhost:${yield* Ports.free}/hooks/nobody`,
     );
-    expect(shown).toMatch(/refused/i);
+    yield* gap(() => expect(shown).toMatch(/refused/i));
   }),
   {
     concurrent: true,
@@ -334,10 +327,7 @@ journey(
       to: `${open.ingestUrl}/in/${environment}/orders`,
       json: { order: 1002 },
     });
-    const [answer] = emitted.answers;
-    const { deliveries } = yield* Schema.decodeUnknownEffect(Accepted)(
-      answer !== undefined && "body" in answer ? answer.body : "",
-    );
+    const { deliveries } = yield* Accepted.of(emitted);
     const Scheduled = Schema.Struct({
       delivery: Schema.Struct({
         status: Schema.String,
@@ -354,8 +344,10 @@ journey(
       { what: "the first attempt to be recorded", within: "20 seconds" },
     );
     // Still to be delivered, and when it will be tried again.
-    expect(afterFirst.delivery.status).toBe("pending");
-    expect(afterFirst.delivery.dueAt).not.toBeNull();
+    yield* gap(() => {
+      expect(afterFirst.delivery.status).toBe("pending");
+      expect(afterFirst.delivery.dueAt).not.toBeNull();
+    });
     const page = yield* acme.received(receiver, { wait: 2, timeout: 90_000 });
     expect(page.count).toBe(2);
   }),

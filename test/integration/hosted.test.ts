@@ -4,7 +4,12 @@
  * the environment's slug. Everyone else is refused.
  *
  * `dh login` is run as a person runs it, as a separate process, while the
- * test plays the browser over HTTP with a cookie jar of its own.
+ * test plays the browser over HTTP with a cookie jar of its own. Only the
+ * hand-off is checked here: the session it is given is stored, and a plain
+ * command acts with it. What `dh` does with a session after that (`--local`,
+ * `dh use`, `dh logout`, a denied code) is what a person sees, so the
+ * end-to-end journeys check it (`e2e/journeys/hosted/context.test.ts`,
+ * `login-edge-cases.test.ts`).
  *
  * It still runs in local simulators, and no Cloudflare account is touched.
  */
@@ -16,45 +21,28 @@ import {
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
-import {
-  type Down,
-  Outcome,
-  principalHeader,
-  Take,
-  UpFrame,
-} from "@durablehooks/api/Relay";
+import { type Down, Outcome, Take, UpFrame } from "@durablehooks/api/Relay";
+import { principalHeader } from "@durablehooks/environment/PrincipalHeader";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { local as localEnvironment } from "@durablehooks/kernel/EnvironmentId";
-import { Effect, Schema } from "effect";
+import { Effect, Redacted, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
-import Stack from "../../alchemy.run.ts";
 import * as RelaySocket from "./RelaySocket.ts";
+import * as Stack from "./Stack.ts";
 
-// Ports of their own, so the suite can run while `bun run dev` is up.
-process.env["DURABLEHOOKS_DEV_INGEST_PORT"] ??= "4500";
-process.env["DURABLEHOOKS_DEV_API_PORT"] ??= "4501";
-process.env["DURABLEHOOKS_DEV_WEB_PORT"] ??= "4502";
 process.env["DURABLEHOOKS_AUTH"] = "true";
-// Built as a deploy builds it, whatever the shell running the tests says.
-process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
 // The newcomer signs in with `dh login` to an account that is in no
 // workspace yet, whatever the other tests have given the owner.
 process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] =
   "Owner@Example.com, Newcomer@Example.com";
 
-const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-  providers: Cloudflare.providers(),
-  dev: true,
-});
-
-const stack = beforeAll(deploy(Stack));
-afterAll(destroy(Stack));
+const { test, stack } = Stack.make();
+const { timeout } = Stack;
 
 const password = "correct horse battery staple";
 const Token = Schema.Struct({ token: Schema.String });
@@ -68,8 +56,8 @@ const auth = (apiUrl: string, path: string, body: Record<string, string>) =>
     ),
   );
 
-/** The API as someone holding this bearer token, or as nobody. */
-const apiAs = (apiUrl: string, token?: string) =>
+/** The API as someone holding this bearer token or key, or as nobody. */
+const apiAs = (apiUrl: string, token?: string | Redacted.Redacted<string>) =>
   HttpApiClient.make(Api, {
     baseUrl: apiUrl,
     ...(token === undefined
@@ -120,7 +108,7 @@ test(
     expect(refused.status).toBe(403);
     expect(signIn.status).toBe(401);
   }),
-  { timeout: 120_000 },
+  timeout,
 );
 
 test(
@@ -148,7 +136,7 @@ test(
       "Unauthorized",
     ]);
   }),
-  { timeout: 120_000 },
+  timeout,
 );
 
 test(
@@ -193,7 +181,7 @@ test(
     ]).toEqual([200, 404, 404, 404]);
     expect(page.items.map((item) => item.path)).toEqual(["/stripe"]);
   }),
-  { timeout: 120_000 },
+  timeout,
 );
 
 test(
@@ -249,12 +237,13 @@ test(
     expect(managing._tag).toBe("Forbidden");
     expect(afterRevoke._tag).toBe("Unauthorized");
   }),
-  { timeout: 120_000 },
+  timeout,
 );
 
 /**
- * A stand-in for the local stack, with sign-in off, so `--local` and
- * `dh use local` can be seen going somewhere other than the hosted API.
+ * A stand-in for the local stack, with sign-in off, where `dh` is told the
+ * local stack is: so nothing it does here reaches a stack someone is
+ * running on this machine.
  */
 let localStack: ReturnType<typeof Bun.serve>;
 
@@ -297,69 +286,82 @@ interface Finished {
   readonly stderr: string;
 }
 
+/**
+ * Starts `dh`, and kills it when the scope closes, whether it finished or
+ * the test failed waiting for it.
+ */
 const spawnDh = (configDir: string, args: ReadonlyArray<string>) =>
-  Bun.spawn([process.execPath, cliMain, ...args], {
-    env: cliEnvironment(configDir),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  Effect.acquireRelease(
+    Effect.sync(() =>
+      Bun.spawn([process.execPath, cliMain, ...args], {
+        env: cliEnvironment(configDir),
+        stdout: "pipe",
+        stderr: "pipe",
+      }),
+    ),
+    (child) => Effect.sync(() => child.kill()),
+  );
 
 /** Runs one `dh` command to the end. */
 const dh = (configDir: string, ...args: ReadonlyArray<string>) =>
-  Effect.promise(async (): Promise<Finished> => {
-    const child = spawnDh(configDir, args);
-    const [stdout, stderr, code] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    return { code, stdout, stderr };
+  Effect.gen(function* () {
+    const child = yield* spawnDh(configDir, args);
+    return yield* Effect.promise(async (): Promise<Finished> => {
+      const [stdout, stderr, code] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      return { code, stdout, stderr };
+    });
   });
 
 /**
  * Starts `dh login --no-browser` and reads the code it prints. `finished`
- * is the rest of its run.
+ * is the rest of its run. It is killed when the scope closes.
  */
 const startLogin = (configDir: string, apiUrl: string) =>
-  Effect.promise(async () => {
-    const child = spawnDh(configDir, [
+  Effect.gen(function* () {
+    const child = yield* spawnDh(configDir, [
       "--api-url",
       apiUrl,
       "login",
       "--no-browser",
     ]);
-    const reader = child.stderr.getReader();
-    const decoder = new TextDecoder();
-    let printed = "";
-    let found: RegExpExecArray | null = null;
-    while (found === null) {
-      const { value, done } = await reader.read();
-      if (done) {
-        throw new Error(`dh login stopped before giving a code:\n${printed}`);
-      }
-      printed += decoder.decode(value);
-      found = /\/device\?user_code=([A-Z0-9]+)/.exec(printed);
-    }
-    const userCode = found[1] ?? "";
-    const finished = (async (): Promise<Finished> => {
-      const readRest = async (): Promise<string> => {
-        let rest = "";
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) {
-            return rest;
-          }
-          rest += decoder.decode(value);
+    return yield* Effect.promise(async () => {
+      const reader = child.stderr.getReader();
+      const decoder = new TextDecoder();
+      let printed = "";
+      let found: RegExpExecArray | null = null;
+      while (found === null) {
+        const { value, done } = await reader.read();
+        if (done) {
+          throw new Error(`dh login stopped before giving a code:\n${printed}`);
         }
-      };
-      const [stdout, rest, code] = await Promise.all([
-        new Response(child.stdout).text(),
-        readRest(),
-        child.exited,
-      ]);
-      return { code, stdout, stderr: printed + rest };
-    })();
-    return { printed, userCode, finished };
+        printed += decoder.decode(value);
+        found = /\/device\?user_code=([A-Z0-9]+)/.exec(printed);
+      }
+      const userCode = found[1] ?? "";
+      const finished = (async (): Promise<Finished> => {
+        const readRest = async (): Promise<string> => {
+          let rest = "";
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) {
+              return rest;
+            }
+            rest += decoder.decode(value);
+          }
+        };
+        const [stdout, rest, code] = await Promise.all([
+          new Response(child.stdout).text(),
+          readRest(),
+          child.exited,
+        ]);
+        return { code, stdout, stderr: printed + rest };
+      })();
+      return { printed, userCode, finished };
+    });
   });
 
 /** A browser: requests to the API's origin, with the cookies it was given. */
@@ -431,9 +433,10 @@ const storedIn = (configDir: string) =>
     readFile(join(configDir, "credentials.json"), "utf8"),
   ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Stored)));
 
+/** `dh whoami --json`: the API's principal, and where commands go. */
 const WhoAmI = Schema.fromJsonString(
   Schema.Struct({
-    _tag: Schema.String,
+    principal: Schema.Struct({ _tag: Schema.String }),
     apiUrl: Schema.String,
     environmentId: Schema.NullOr(Schema.String),
   }),
@@ -447,12 +450,11 @@ const temporaryConfig = Effect.acquireRelease(
 );
 
 test(
-  "dh login signs in through the browser, and plain commands act on what it selected",
+  "dh login signs in through the browser, and a plain command acts with the session it stored",
   Effect.gen(function* () {
     const { apiUrl, ingestUrl } = yield* stack;
     const configDir = yield* temporaryConfig;
     const page = yield* newcomerBrowser;
-    const localUrl = `http://localhost:${localStack.port}`;
 
     // The CLI prints the page to open, with the code in it.
     const login = yield* startLogin(configDir, apiUrl);
@@ -480,7 +482,8 @@ test(
       "Created the workspace Personal and its environment production.",
     );
 
-    // The defaults were created on the server and selected here.
+    // The session it was given is stored, and the API takes it: the
+    // defaults were created on the server with it, and selected here.
     const stored = yield* storedIn(configDir);
     const session = stored.sessions[apiUrl];
     if (session === undefined) {
@@ -514,93 +517,17 @@ test(
       params: { environmentId: production?.id ?? localEnvironment },
     });
     expect(yield* whoami(who.stdout)).toEqual({
-      _tag: "SignedInUser",
+      principal: { _tag: "SignedInUser" },
       apiUrl,
       environmentId: production?.id ?? null,
     });
     expect(issued.code).toBe(0);
-    expect(issued.stderr).toBe(
-      `In production (${production?.id}), at ${apiUrl}.\n`,
-    );
     expect(JSON.parse(issued.stdout)).toMatchObject({
       key: { name: "ci", environmentId: production?.id },
     });
     expect(keys.map((key) => key.name)).toEqual(["ci"]);
-
-    // --local goes to the local stack for one command only.
-    const once = yield* dh(configDir, "--local", "whoami", "--json");
-    const after = yield* dh(configDir, "whoami", "--json");
-    expect(yield* whoami(once.stdout)).toEqual({
-      _tag: "Anyone",
-      apiUrl: localUrl,
-      environmentId: localEnvironment,
-    });
-    expect((yield* whoami(after.stdout)).apiUrl).toBe(apiUrl);
-
-    // A stack with sign-in off has nothing to sign in to.
-    const offLogin = yield* dh(configDir, "--local", "login", "--no-browser");
-    expect(offLogin.code).toBe(0);
-    expect(offLogin.stdout).toContain("there is nothing to sign in to");
-
-    // `dh use local` stays there, keeping the session to go back to.
-    const toLocal = yield* dh(configDir, "use", "local");
-    const there = yield* dh(configDir, "whoami", "--json");
-    const back = yield* dh(configDir, "use", "production");
-    const hostedAgain = yield* dh(configDir, "whoami", "--json");
-    expect(toLocal.code).toBe(0);
-    expect((yield* whoami(there.stdout)).apiUrl).toBe(localUrl);
-    expect(back.code).toBe(0);
-    expect(yield* whoami(hostedAgain.stdout)).toMatchObject({
-      apiUrl,
-      environmentId: production?.id ?? null,
-    });
-
-    // Signing out ends the session on the server too.
-    const loggedOut = yield* dh(configDir, "logout");
-    const refused = yield* newcomer.session.whoami().pipe(Effect.flip);
-    const afterLogout = yield* dh(configDir, "whoami", "--json");
-    expect(loggedOut.code).toBe(0);
-    expect(loggedOut.stdout).toContain(`Signed out of ${apiUrl}.`);
-    expect(refused._tag).toBe("Unauthorized");
-    expect((yield* storedIn(configDir)).sessions).toEqual({});
-    expect((yield* whoami(afterLogout.stdout)).apiUrl).toBe(localUrl);
   }).pipe(Effect.scoped),
-  { timeout: 120_000 },
-);
-
-test(
-  "dh login fails plainly when the sign-in is denied in the browser",
-  Effect.gen(function* () {
-    const { apiUrl } = yield* stack;
-    const configDir = yield* temporaryConfig;
-    const page = yield* newcomerBrowser;
-
-    const login = yield* startLogin(configDir, apiUrl);
-    yield* page.get(`/api/auth/device?user_code=${login.userCode}`);
-    const denied = yield* page.post("/api/auth/device/deny", {
-      userCode: login.userCode,
-    });
-    const finished = yield* Effect.promise(() => login.finished);
-    const stored = yield* Effect.promise(() =>
-      readFile(join(configDir, "credentials.json"), "utf8").then(
-        () => true,
-        () => false,
-      ),
-    );
-
-    expect(denied.status).toBe(200);
-    expect(finished.code).toBe(1);
-    expect(finished.stderr).toContain(
-      "Sign-in was denied in the browser. Nothing was stored.",
-    );
-    expect(stored).toBe(false);
-
-    // With no address given and none remembered, it asks for one.
-    const unknown = yield* dh(configDir, "login", "--no-browser");
-    expect(unknown.code).toBe(1);
-    expect(unknown.stderr).toContain("--api-url https://");
-  }).pipe(Effect.scoped),
-  { timeout: 120_000 },
+  timeout,
 );
 
 test(
@@ -632,7 +559,7 @@ test(
     );
     expect(yield* page.text).toContain('<div id="app"></div>');
   }),
-  { timeout: 120_000 },
+  timeout,
 );
 
 test(
@@ -659,7 +586,7 @@ test(
     const page = yield* HttpClient.get(`${webUrl}/app`);
     expect(yield* page.text).not.toContain("durablehooks-ingest");
   }),
-  { timeout: 120_000 },
+  timeout,
 );
 
 test(
@@ -708,7 +635,7 @@ test(
       { name: "Owner", email: "owner@example.com", role: "owner" },
     ]);
   }),
-  { timeout: 120_000 },
+  timeout,
 );
 
 /** The relay's address for an environment, with a listener's query. */
@@ -747,7 +674,9 @@ test(
       Effect.provide(SecureRandom.layerWebCrypto),
     );
     const url = relayUrl(apiUrl, mine.id, listener);
-    const bearer = (secret: string) => ({ authorization: `Bearer ${secret}` });
+    const bearer = (secret: string | Redacted.Redacted<string>) => ({
+      authorization: `Bearer ${Redacted.isRedacted(secret) ? Redacted.value(secret) : secret}`,
+    });
     const presence = owner.relay
       .presence({ params: { environmentId: mine.id } })
       .pipe(Effect.map((found) => found.listening));
@@ -814,7 +743,7 @@ test(
       principal: { _tag: "SignedInUser" },
     });
   }).pipe(Effect.scoped),
-  { timeout: 120_000 },
+  timeout,
 );
 
 test(
@@ -847,7 +776,7 @@ test(
     );
     const socket = yield* RelaySocket.open(
       relayUrl(apiUrl, environment.id, listener),
-      { headers: { authorization: `Bearer ${key.secret}` } },
+      { headers: { authorization: `Bearer ${Redacted.value(key.secret)}` } },
     );
     expect((yield* socket.nextFrame)._tag).toBe("Welcome");
     const encodeUp = Schema.encodeSync(UpFrame);
@@ -893,5 +822,5 @@ test(
     expect(detail.delivery.status).toBe("delivered");
     expect(detail.attempts).toHaveLength(1);
   }).pipe(Effect.scoped),
-  { timeout: 120_000 },
+  timeout,
 );

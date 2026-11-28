@@ -5,7 +5,7 @@
 import { describe, expect, it } from "bun:test";
 import * as Head from "../../src/Head.ts";
 import * as AppShell from "../../src/worker/AppShell.ts";
-import { isForwarded } from "../../src/worker/Forwarded.ts";
+import { isForwarded, isUpgrade } from "../../src/worker/Forwarded.ts";
 import * as Site from "../../src/worker/Site.ts";
 
 describe("the dashboard's document", () => {
@@ -134,5 +134,12 @@ describe("the paths passed on to the API", () => {
     expect(isForwarded("/device")).toBe(false);
     expect(isForwarded("/app/v1/whoami")).toBe(false);
     expect(isForwarded("/assets/main.css")).toBe(false);
+  });
+
+  it("are never asked to upgrade: a WebSocket is told apart by its header", () => {
+    expect(isUpgrade({ upgrade: "websocket" })).toBe(true);
+    expect(isUpgrade({ upgrade: "WebSocket" })).toBe(true);
+    expect(isUpgrade({ upgrade: "h2c" })).toBe(false);
+    expect(isUpgrade({})).toBe(false);
   });
 });

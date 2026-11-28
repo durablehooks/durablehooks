@@ -9,7 +9,7 @@ import * as Links from "../../src/site/Links.ts";
 import * as AppShell from "../../src/worker/AppShell.ts";
 import * as Security from "../../src/worker/Security.ts";
 import * as Site from "../../src/worker/Site.ts";
-import { unavailable } from "../../src/worker/WebWorker.ts";
+import { unavailable, upgradeRefused } from "../../src/worker/WebWorker.ts";
 
 const site = await Effect.runPromise(Site.render(Links.defaults));
 const shell = AppShell.make();
@@ -53,6 +53,7 @@ describe("every answer the Worker writes", () => {
       shell.respond({ method: "GET", path: "/app" }),
       shell.respond({ method: "POST", path: "/app" }),
       unavailable,
+      upgradeRefused,
     ];
     for (const reply of replies) {
       expect(reply).not.toBeNull();
@@ -75,5 +76,11 @@ describe("every answer the Worker writes", () => {
     expect(unavailable.headers["retry-after"]).toBe("1");
     expect(unavailable.headers["cache-control"]).toBe("no-store");
     expect(unavailable.body).toBeNull();
+  });
+
+  it("refuses a WebSocket on a forwarded path, saying where the relay is", () => {
+    expect(upgradeRefused.status).toBe(400);
+    expect(upgradeRefused.headers["cache-control"]).toBe("no-store");
+    expect(upgradeRefused.body).toContain("the API's own address");
   });
 });

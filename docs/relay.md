@@ -291,11 +291,13 @@ authenticated by its session cookie, and the upgrade route must then check
 `Origin`: a cookie alone would let any page open the socket. **[untested]**
 
 The dashboard reaches the API through the web Worker, which passes `/v1`
-on to the API Worker. An upgrade does not survive that hop today: tried by
-hand, the handshake through the web Worker answered 500, because the
+on to the API Worker. An upgrade does not survive that hop today: the
 forwarder sends the request again with an HTTP client and streams the body
-back. For the dashboard's socket the web Worker must pass an upgrade
-through as a raw fetch on its service binding. `dh` is unaffected: it is
+back, so the handshake through it answered 500. It now refuses an upgrade
+with a 400 that says to use the API's own address
+(`test/integration/relay.test.ts` checks it). For the dashboard's socket the
+web Worker must pass an upgrade through as a raw fetch on its service
+binding. `dh` is unaffected: it is
 given the API Worker's own address.
 
 This is designed here so the endpoint, the framing and the tags are right

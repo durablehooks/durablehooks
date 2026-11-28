@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { ListenerId } from "@durablehooks/api/ListenerId";
-import { Listening, Presence } from "@durablehooks/api/Relay";
+import { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
+import { Listening, Presence } from "@durablehooks/api/Presence";
 import { ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import {
   Anyone,

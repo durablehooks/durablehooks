@@ -11,7 +11,7 @@ import { hostname } from "node:os";
 import {
   machineNameMaxLength,
   type MachineName,
-} from "@durablehooks/api/Relay";
+} from "@durablehooks/delivery/domain/MachineName";
 import { Config, Effect, Option } from "effect";
 
 /** What the name can be taken from, most wanted first. */

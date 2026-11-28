@@ -27,10 +27,9 @@
  *
  * Its listener identifier is made by the caller, once per process.
  */
-import type { ListenerId } from "@durablehooks/api/ListenerId";
+import type { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
 import {
   DownFrame,
-  type MachineName,
   Outcome,
   ping,
   pong,
@@ -38,6 +37,7 @@ import {
   protocolVersion,
   UpFrame,
 } from "@durablehooks/api/Relay";
+import type { MachineName } from "@durablehooks/delivery/domain/MachineName";
 import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { Unreachable } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";

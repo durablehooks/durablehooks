@@ -43,7 +43,7 @@ const maraKey = Effect.gen(function* () {
     environmentId: environment.id,
     name: "ci",
   });
-  return { environment, issued, secret: Redacted.make(issued.secret) };
+  return { environment, issued, secret: issued.secret };
 });
 
 const unknownEnvironment = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
@@ -184,7 +184,7 @@ describe("API keys", () => {
 
       expect(rows).toHaveLength(1);
       expect(rows[0]?.secretHash).toMatch(/^[0-9a-f]{64}$/);
-      expect(JSON.stringify(rows)).not.toContain(issued.secret);
+      expect(JSON.stringify(rows)).not.toContain(Redacted.value(issued.secret));
     }).pipe(Effect.provide(TestLayer)),
   );
 

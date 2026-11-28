@@ -14,6 +14,7 @@
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
 import * as Http from "../../support/Http.ts";
@@ -22,10 +23,6 @@ import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 
 /** What ingest answers a sender that it stored. */
-const Accepted = Schema.fromJsonString(
-  Schema.Struct({ id: Schema.String, deliveries: Schema.Array(Schema.String) }),
-);
-
 /** `dh requests get --json`: the request as stored, its body in base64. */
 const StoredRequest = Schema.Struct({
   id: Schema.String,
@@ -65,20 +62,6 @@ const setUp = Effect.gen(function* () {
   };
 });
 
-/** The one answer to a single send, decoded as ingest's acceptance. */
-const accepted = (emitted: {
-  readonly answers: ReadonlyArray<
-    | { readonly status: number; readonly body: string }
-    | { readonly error: string }
-  >;
-}) => {
-  const [answer] = emitted.answers;
-  expect(answer).toMatchObject({ status: 200 });
-  return Schema.decodeUnknownEffect(Accepted)(
-    answer !== undefined && "body" in answer ? answer.body : "",
-  );
-};
-
 const base64 = (bytes: ReadonlyArray<number>) =>
   Buffer.from(bytes).toString("base64");
 
@@ -91,7 +74,7 @@ journey(
       headers: { "x-shop-signature": "sig-123", "X-Mixed-Case": "Kept" },
       json: { order: 1001, items: ["a", "b"], note: "café" },
     });
-    const { id, deliveries } = yield* accepted(emitted);
+    const { id, deliveries } = yield* Accepted.of(emitted);
     // No routing was applied: stored, and sent nowhere.
     expect(deliveries).toEqual([]);
 
@@ -137,10 +120,10 @@ journey(
     const { acme, dh, at } = yield* setUp;
     // Not valid UTF-8: a body re-encoded as text anywhere would differ.
     const bytes = [0x7b, 0x00, 0xff, 0xfe, 0x10, 0x80, 0xc3, 0x28, 0x7d];
-    const binary = yield* accepted(
+    const binary = yield* Accepted.of(
       yield* acme.emit({ to: at("/binary"), base64: base64(bytes) }),
     );
-    const empty = yield* accepted(yield* acme.emit({ to: at("/empty") }));
+    const empty = yield* Accepted.of(yield* acme.emit({ to: at("/empty") }));
 
     const storedBinary = yield* dh.json(
       StoredRequest,
@@ -180,7 +163,7 @@ journey(
   Effect.gen(function* () {
     const { acme, dh, at } = yield* setUp;
     const atLimit = yield* acme.emit({ to: at("/large"), size: limit });
-    const { id } = yield* accepted(atLimit);
+    const { id } = yield* Accepted.of(atLimit);
     const stored = yield* dh.json(StoredRequest, "requests", "get", id);
     expect(Buffer.from(stored.body, "base64").byteLength).toBe(limit);
     expect(stored.body).toBe(atLimit.sent.bodyBase64);
@@ -213,7 +196,7 @@ journey(
     const stripe = yield* acme.emitStripe({ to: at("/stripe") });
     const github = yield* acme.emitGithub({ to: at("/github"), event: "push" });
     for (const emitted of [stripe, github]) {
-      const { id } = yield* accepted(emitted);
+      const { id } = yield* Accepted.of(emitted);
       const stored = yield* dh.json(StoredRequest, "requests", "get", id);
       expect(stored.body).toBe(emitted.sent.bodyBase64);
       // Every header the provider sent is kept as it was sent.
@@ -269,7 +252,7 @@ journey(
     });
     const ids: Array<string> = [];
     for (const answer of sent.answers) {
-      ids.push((yield* accepted({ answers: [answer] })).id);
+      ids.push((yield* Accepted.ofAnswer(answer)).id);
     }
     const newestFirst = [...ids].reverse();
 

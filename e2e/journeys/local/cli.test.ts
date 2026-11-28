@@ -15,17 +15,14 @@
  * A message for a person is plain words: never a stack trace.
  */
 import { expect } from "bun:test";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
-import { journey } from "../../support/Journey.ts";
+import { gap, journey } from "../../support/Journey.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 import * as Ports from "../../support/Ports.ts";
-
-const Accepted = Schema.fromJsonString(
-  Schema.Struct({ id: Schema.String, deliveries: Schema.Array(Schema.String) }),
-);
 
 /** A stack trace's frames, as Bun and Effect print them. */
 const stackFrame = /^\s+at .+[:(]/m;
@@ -70,10 +67,7 @@ journey(
       to: `${open.ingestUrl}/in/local/${source}`,
       json: { plain: true },
     });
-    const [answer] = emitted.answers;
-    const { id } = yield* Schema.decodeUnknownEffect(Accepted)(
-      answer !== undefined && "body" in answer ? answer.body : "",
-    );
+    const { id } = yield* Accepted.of(emitted);
     const shown = yield* dh.run("requests", "get", id);
     expect(shown.code).toBe(0);
     expect(shown.stdout).toContain(`/${source}`);
@@ -125,10 +119,6 @@ journey(
     expect(result.stderr).toContain("100");
     expect(result.stderr).not.toMatch(stackFrame);
   }),
-  {
-    failing:
-      "it prints `ERROR (#2): SchemaError: Expected a value between 1 and 100` with a stack trace into the CLI's source",
-  },
 );
 
 journey(
@@ -197,7 +187,7 @@ journey(
     });
     const result = yield* dh.run("requests", "get", "nonsense", "--json");
     expect(result.code).toBe(1);
-    expect(result.stdout).toBe("");
+    yield* gap(() => expect(result.stdout).toBe(""));
   }),
   {
     failing:

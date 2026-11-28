@@ -22,19 +22,16 @@
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import type { Received } from "../../acme/Wire.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
-import { journey } from "../../support/Journey.ts";
+import { gap, journey } from "../../support/Journey.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 
 /** What ingest answers a sender: the stored request, and its deliveries. */
-const Accepted = Schema.fromJsonString(
-  Schema.Struct({ id: Schema.String, deliveries: Schema.Array(Schema.String) }),
-);
-
 /** `dh requests get --json`: the request as stored, its body in base64. */
 const StoredRequest = Schema.Struct({
   id: Schema.String,
@@ -107,20 +104,6 @@ const routed = (routing: {
     };
   });
 
-/** What ingest answered one send. */
-const acceptedBy = (emitted: {
-  readonly answers: ReadonlyArray<
-    | { readonly status: number; readonly body: string }
-    | { readonly error: string }
-  >;
-}) => {
-  const [answer] = emitted.answers;
-  expect(answer).toMatchObject({ status: 200 });
-  return Schema.decodeUnknownEffect(Accepted)(
-    answer !== undefined && "body" in answer ? answer.body : "",
-  );
-};
-
 /** Waits until every delivery has an outcome, and gives them. */
 const settled = (dh: Dh.Dh, ids: ReadonlyArray<string>) =>
   Effect.forEach(ids, (id) =>
@@ -184,11 +167,7 @@ journey(
 
     // Stripe sends an event to it.
     const emitted = yield* acme.emitStripe({ to: address ?? "" });
-    const [answer] = emitted.answers;
-    expect(answer).toMatchObject({ status: 200 });
-    const accepted = yield* Schema.decodeUnknownEffect(Accepted)(
-      answer !== undefined && "body" in answer ? answer.body : "",
-    );
+    const accepted = yield* Accepted.of(emitted);
     expect(accepted.deliveries).toHaveLength(1);
     const [deliveryId = ""] = accepted.deliveries;
 
@@ -275,7 +254,7 @@ journey(
       to: at("orders"),
       json: { fan: "out" },
     });
-    const accepted = yield* acceptedBy(emitted);
+    const accepted = yield* Accepted.of(emitted);
     expect(accepted.deliveries).toHaveLength(2);
     expect(new Set(accepted.deliveries).size).toBe(2);
 
@@ -313,7 +292,7 @@ journey(
       connections: [["stripe", "app"]],
     });
 
-    const accepted = yield* acceptedBy(
+    const accepted = yield* Accepted.of(
       yield* acme.emit({ to: at("unrouted"), json: { lonely: true } }),
     );
     expect(accepted.deliveries).toEqual([]);
@@ -360,7 +339,7 @@ journey(
         "cf-ray": "8f00000000000000-LHR",
       },
     });
-    const accepted = yield* acceptedBy(emitted);
+    const accepted = yield* Accepted.of(emitted);
     const [deliveryId = ""] = accepted.deliveries;
     const arrived = yield* onlyArrival(receiver);
     // What ingest was sent, as stored.
@@ -415,11 +394,13 @@ journey(
       destinations: { app: acme.hook(receiver) },
       connections: [["stripe", "app"]],
     });
-    yield* acceptedBy(yield* acme.emitStripe({ to: at("stripe") }));
+    yield* Accepted.of(yield* acme.emitStripe({ to: at("stripe") }));
     const arrived = yield* onlyArrival(receiver);
-    expect(
-      tracing.filter((name) => arrived.headers[name] !== undefined),
-    ).toEqual([]);
+    yield* gap(() =>
+      expect(
+        tracing.filter((name) => arrived.headers[name] !== undefined),
+      ).toEqual([]),
+    );
   }),
   {
     failing:
@@ -440,7 +421,7 @@ journey(
       traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
       tracestate: "acme=00f067aa0ba902b7",
     };
-    yield* acceptedBy(
+    yield* Accepted.of(
       yield* acme.emit({
         to: at("stripe"),
         json: { traced: true },
@@ -448,10 +429,12 @@ journey(
       }),
     );
     const arrived = yield* onlyArrival(receiver);
-    expect({
-      traceparent: arrived.headers["traceparent"],
-      tracestate: arrived.headers["tracestate"],
-    }).toEqual(theirs);
+    yield* gap(() =>
+      expect({
+        traceparent: arrived.headers["traceparent"],
+        tracestate: arrived.headers["tracestate"],
+      }).toEqual(theirs),
+    );
   }),
   {
     failing:

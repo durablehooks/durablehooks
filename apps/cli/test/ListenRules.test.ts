@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
-import { ListenerId } from "@durablehooks/api/ListenerId";
+import { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
 import * as Relay from "@durablehooks/api/Relay";
 import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";

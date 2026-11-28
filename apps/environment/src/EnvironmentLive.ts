@@ -185,6 +185,41 @@ export default Environment.make(
       const routing = Context.get(services, Routing);
       const activity = Context.get(services, ActivityOverview);
 
+      // The wake-up asked for through `Wakeup`, which the runtime calls as
+      // `alarm`: one sweep, and a line for each kind of thing it did. A
+      // failure is a defect, rethrown so Cloudflare runs the alarm again,
+      // backing off between tries.
+      const alarm = Effect.fn("Environment.alarm")(function* () {
+        const swept = yield* sweep.run.pipe(Effect.orDie);
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.sweep.requeued": swept.requeued.length,
+          "durablehooks.sweep.offered": swept.offered.length,
+          "durablehooks.sweep.given_up": swept.givenUp.length,
+        });
+        if (swept.requeued.length > 0) {
+          yield* Effect.logInfo("sweep queued pending deliveries again", {
+            count: swept.requeued.length,
+          });
+        }
+        if (swept.offered.length > 0) {
+          yield* Effect.logInfo("sweep told the listener of deliveries", {
+            count: swept.offered.length,
+          });
+        }
+        if (swept.givenUp.length > 0) {
+          yield* Effect.logInfo("sweep failed deliveries no machine took", {
+            count: swept.givenUp.length,
+          });
+        }
+      });
+
+      // One line each time an instance starts: in a log, a line between two
+      // calls means the object was evicted in between, which is how the
+      // integration tests know that an eviction they waited for happened.
+      yield* Effect.logInfo(
+        `environment object started: ${state.id.toString()}`,
+      );
+
       // An alarm that was lost, or never set because the instance stopped
       // between storing a delivery and asking, is set again here.
       yield* sweep.schedule.pipe(
@@ -207,34 +242,7 @@ export default Environment.make(
         webSocketClose: relay.webSocketClose,
         webSocketError: relay.webSocketError,
         presence: () => relay.presence.pipe(Effect.flatMap(encodePresence)),
-        // The wake-up asked for through `Wakeup`. A failure is rethrown so
-        // Cloudflare runs the alarm again, backing off between tries.
-        alarm: () =>
-          sweep.run.pipe(
-            Effect.tap((swept) =>
-              swept.requeued.length === 0
-                ? Effect.void
-                : Effect.logInfo("sweep queued pending deliveries again", {
-                    count: swept.requeued.length,
-                  }),
-            ),
-            Effect.tap((swept) =>
-              swept.offered.length === 0
-                ? Effect.void
-                : Effect.logInfo("sweep told the listener of deliveries", {
-                    count: swept.offered.length,
-                  }),
-            ),
-            Effect.tap((swept) =>
-              swept.givenUp.length === 0
-                ? Effect.void
-                : Effect.logInfo("sweep failed deliveries no machine took", {
-                    count: swept.givenUp.length,
-                  }),
-            ),
-            Effect.asVoid,
-            Effect.orDie,
-          ),
+        alarm,
         receive: (input: unknown) =>
           Effect.gen(function* () {
             const incoming = yield* decodeIncoming(input);

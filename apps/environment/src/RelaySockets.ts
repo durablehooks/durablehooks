@@ -33,9 +33,12 @@
  * The handlers are not checked by the types: `make` in `EnvironmentLive`
  * checks what it returns only against `EnvironmentRpc`, so a misspelt
  * handler compiles and is never called. `fetch`, `webSocketMessage` (each
- * frame, and a `ping` the auto-response misses) and `webSocketClose` are
- * each reached by a test in `test/integration/relay.test.ts`;
+ * frame, one that is not one, and a `ping` the auto-response misses) and
+ * `webSocketClose` (a close, one with no code, a cut) are each reached by a
+ * test in `test/integration/relay.test.ts`, as is the object's `alarm`;
  * `webSocketError` only logs, and no test can make the runtime call it.
+ * The two refusals at the top of `fetch` are for a caller other than the
+ * API Worker, which checks both first, so no test reaches them.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
@@ -401,7 +404,7 @@ export const make = Effect.fn("RelaySockets.make")(function* (
         // Both sides speak this protocol's version (`Connect` checked it),
         // so the machine and this object disagree about a frame: a bug in
         // one of them. Closed, its `dh` hears why instead of waiting for an
-        // answer; it connects again, and closes again on the next one.
+        // answer, and stops, saying to update it (`ListenRules`).
         // Its text is not logged: a frame can carry a webhook's response.
         yield* Effect.logWarning("relay: a frame that is not one", {
           length: text.length,

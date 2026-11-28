@@ -7,18 +7,22 @@
  *
  * Each test uses an environment of its own, so its object is its own. The
  * object's runtime handlers are not checked by the types, so each one is
- * reached here: `fetch` (every upgrade), `webSocketMessage` (a `ping` the
- * auto-response does not match, `Take`, `Outcome`), `webSocketClose` (a
- * clean close).
+ * reached here: `fetch` (every upgrade, and a query that is not the
+ * relay's), `webSocketMessage` (a `ping` the auto-response does not match,
+ * `Take`, `Outcome`, a frame that is not one), `webSocketClose` (a clean
+ * close, one with no code, a cut) and `alarm` (a delivery that falls due).
+ * The object's own refusals of a request with no principal header, or one
+ * that is not an upgrade, cannot be reached: only the API Worker calls its
+ * `fetch`, and it checks both first.
+ *
+ * An eviction is waited for, since only time causes one, and then seen in
+ * the object's log: a second instance started.
  */
 import {
   afterAll as afterAllBun,
   beforeAll as beforeAllBun,
   expect,
 } from "bun:test";
-import * as Cloudflare from "@alchemy.run/cloudflare";
-import * as Test from "@alchemy.run/test/Bun";
-import { Api } from "@durablehooks/api/Api";
 import {
   CloseCode,
   type Down,
@@ -29,45 +33,30 @@ import {
   Take,
   UpFrame,
 } from "@durablehooks/api/Relay";
-import type { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import * as Test from "@alchemy.run/test/Bun";
 import { DateTime, Duration, Effect, Schedule, Schema } from "effect";
-import { SecureRandom } from "effect/crypto";
-import { HttpClient, HttpClientRequest } from "effect/http";
-import { HttpApiClient } from "effect/http-api";
-import Stack from "../../alchemy.run.ts";
 import * as RelaySocket from "./RelaySocket.ts";
+import * as Stack from "./Stack.ts";
 
-// Ports of their own, so the suite can run while `bun run dev` is up.
-process.env["DURABLEHOOKS_DEV_INGEST_PORT"] ??= "4500";
-process.env["DURABLEHOOKS_DEV_API_PORT"] ??= "4501";
-process.env["DURABLEHOOKS_DEV_WEB_PORT"] ??= "4502";
 // Sign-in off, as `bun run dev` runs it: anyone may listen anywhere.
 process.env["DURABLEHOOKS_AUTH"] = "false";
 
-const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
-  providers: Cloudflare.providers(),
-  dev: true,
-});
-
-const stack = beforeAll(deploy(Stack));
-afterAll(destroy(Stack));
-
-const random = <A, E>(effect: Effect.Effect<A, E, SecureRandom.SecureRandom>) =>
-  Effect.provide(effect, SecureRandom.layerWebCrypto);
+const { test, stack } = Stack.make();
+const { random, timeout } = Stack;
 
 /** An environment of its own, the API, and a way to open relay sockets. */
 const setUp = Effect.gen(function* () {
-  const { apiUrl } = yield* stack;
-  const environmentId = yield* random(EnvironmentId.generate);
+  const { apiUrl, objectLog } = yield* stack;
+  const environmentId = yield* Stack.newEnvironment;
   yield* Test.getWhenReady(
     `${apiUrl}/v1/environments/${environmentId}/presence`,
   );
-  const api = yield* HttpApiClient.make(Api, { baseUrl: apiUrl });
-  const base = `${apiUrl.replace(/^http/, "ws")}/v1/environments/${environmentId}/relay`;
+  const api = yield* Stack.client(apiUrl);
+  const address = `/v1/environments/${environmentId}/relay`;
+  const base = `${apiUrl.replace(/^http/, "ws")}${address}`;
   const presence = api.relay
     .presence({ params: { environmentId } })
     .pipe(Effect.map((found) => found.listening));
@@ -75,10 +64,18 @@ const setUp = Effect.gen(function* () {
     RelaySocket.open(
       `${base}?${RelaySocket.query(listener, machine, protocol)}`,
     );
-  return { environmentId, presence, connect };
+  /** How many instances of this environment's object have started. */
+  const starts = Stack.startsOf(objectLog, environmentId);
+  return { environmentId, address, presence, connect, starts };
 });
 
-const timeout = { timeout: 120_000 };
+/**
+ * Waits out an idle object's eviction: the local runtime evicts one after
+ * 10 seconds with a socket open (measured when the relay was designed: not
+ * at 9, at 10). Nothing may be sent meanwhile, or nothing is evicted; the
+ * test then checks a new instance started.
+ */
+const evictionWait = Duration.seconds(12);
 
 /** The dispatcher's destination, for a source routed to both kinds. */
 let destination: ReturnType<typeof Bun.serve>;
@@ -113,7 +110,7 @@ const setUpRouted = (options: { readonly alsoDispatched?: boolean } = {}) =>
   Effect.gen(function* () {
     const base = yield* setUp;
     const { apiUrl, ingestUrl } = yield* stack;
-    const api = yield* HttpApiClient.make(Api, { baseUrl: apiUrl });
+    const api = yield* Stack.client(apiUrl);
     const { environmentId } = base;
     yield* api.routing.apply({
       params: { environmentId },
@@ -133,30 +130,11 @@ const setUpRouted = (options: { readonly alsoDispatched?: boolean } = {}) =>
       }),
     });
     const post = (body: Uint8Array, path = "/stripe") =>
-      HttpClient.execute(
-        HttpClientRequest.post(`${ingestUrl}/in/${environmentId}${path}`).pipe(
-          HttpClientRequest.setHeader("stripe-signature", "t=1,v1=abc"),
-          HttpClientRequest.bodyUint8Array(body, "application/json"),
-        ),
-      ).pipe(
-        Effect.flatMap((response) => response.json),
-        Effect.map(
-          (json) =>
-            json as { id: string; deliveries: ReadonlyArray<DeliveryId> },
-        ),
-      );
+      Stack.post(ingestUrl, environmentId, path, { body });
     const detail = (deliveryId: DeliveryId) =>
       api.deliveries.get({ params: { environmentId, deliveryId } });
-    /** Waits for a delivery to stop being pending, and returns it. */
     const settled = (deliveryId: DeliveryId) =>
-      detail(deliveryId).pipe(
-        Effect.flatMap((found): Effect.Effect<DeliveryDetail, "pending"> =>
-          found.delivery.status === "pending"
-            ? Effect.fail("pending")
-            : Effect.succeed(found),
-        ),
-        Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 }),
-      );
+      Stack.settled(api, environmentId, deliveryId);
     /** A listener's socket, welcomed. */
     const listen = Effect.gen(function* () {
       const socket = yield* base.connect(
@@ -313,21 +291,20 @@ test(
 test(
   "after the object is evicted, the same socket is open and presence is right",
   Effect.gen(function* () {
-    const { presence, connect } = yield* setUp;
+    const { presence, connect, starts } = yield* setUp;
     const listener = yield* random(RelaySocket.newListener);
     const socket = yield* connect(listener, "desk");
     yield* socket.nextFrame;
+    const before = yield* starts;
 
-    // A timed wait is the point here: the local runtime evicts an idle
-    // object after 10 seconds with a socket open (measured when the relay
-    // was designed: not at 9, at 10). Nothing is sent meanwhile, so nothing
-    // wakes it.
-    yield* Effect.sleep(Duration.seconds(12));
+    yield* Effect.sleep(evictionWait);
 
     expect(socket.raw.readyState).toBe(WebSocket.OPEN);
     // The call wakes a fresh instance, which knows the socket from its tag
     // and attachment alone.
-    expect(yield* presence).toMatchObject({
+    const listening = yield* presence;
+    expect(yield* starts).toBe(before + 1);
+    expect(listening).toMatchObject({
       listener,
       machine: "desk",
       principal: { _tag: "Anyone" },
@@ -356,7 +333,7 @@ test(
 
     const job = yield* takeJob(socket);
     expect(job.deliveryId).toBe(deliveryId);
-    expect(job.requestId).toBe(received.id as typeof job.requestId);
+    expect(job.requestId).toBe(received.id);
     expect(job.method).toBe("POST");
     expect(job.url).toBe(machineApp);
     expect(job.body).toEqual(body);
@@ -497,17 +474,16 @@ test(
 test(
   "an Outcome that arrives after the object was evicted is still recorded",
   Effect.gen(function* () {
-    const { post, detail, listen } = yield* setUpRouted();
+    const { post, detail, listen, starts } = yield* setUpRouted();
     const socket = yield* listen;
     const received = yield* post(new TextEncoder().encode("{}"));
     const deliveryId = received.deliveries[0]!;
     expect((yield* socket.nextFrame)._tag).toBe("Waiting");
     yield* takeJob(socket);
+    const before = yield* starts;
 
-    // A timed wait is the point here: the local runtime evicts an idle
-    // object after 10 seconds with a socket open. The claim is a row, not
-    // anything the evicted instance held.
-    yield* Effect.sleep(Duration.seconds(12));
+    // The claim is a row, not anything the evicted instance held.
+    yield* Effect.sleep(evictionWait);
 
     yield* socket.send(outcomeFor(deliveryId));
     expect(yield* socket.nextFrame).toMatchObject({
@@ -515,6 +491,7 @@ test(
       deliveryId,
       status: "delivered",
     });
+    expect(yield* starts).toBe(before + 1);
     expect((yield* detail(deliveryId)).attempts).toHaveLength(1);
   }).pipe(Effect.scoped),
   timeout,
@@ -538,5 +515,144 @@ test(
     expect(job.body.byteLength).toBe(body.byteLength);
     expect(job.body).toEqual(body);
   }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "a delivery nobody takes is offered again when it falls due: the alarm ran the sweep",
+  Effect.gen(function* () {
+    const { post, detail, listen } = yield* setUpRouted();
+    const socket = yield* listen;
+    const received = yield* post(new TextEncoder().encode("{}"));
+    const deliveryId = received.deliveries[0]!;
+    // The nudge that comes with the webhook. Not taken.
+    expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+    const due = (yield* detail(deliveryId)).delivery.dueAt;
+    expect(due).not.toBeNull();
+
+    // Nothing else sends `Waiting`: only the sweep, when the delivery falls
+    // due 30 seconds after it was made, and only the object's alarm runs
+    // the sweep.
+    const again = yield* socket.nextFrameWithin(Duration.seconds(50));
+    const arrived = yield* DateTime.now;
+
+    expect(again._tag).toBe("Waiting");
+    expect(
+      DateTime.toEpochMillis(arrived) - DateTime.toEpochMillis(due!),
+    ).toBeGreaterThanOrEqual(-1000);
+    // Still the machine's to take, and looked at again later.
+    const job = yield* takeJob(socket);
+    expect(job.deliveryId).toBe(deliveryId);
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "a frame that is not one of the protocol's closes the socket with 1007, saying why",
+  Effect.gen(function* () {
+    const { listen } = yield* setUpRouted();
+    const socket = yield* listen;
+    yield* socket.send(JSON.stringify({ _tag: "Gimme" }));
+
+    expect(yield* socket.closed).toEqual({
+      code: CloseCode.unreadable,
+      reason: "Not a frame of relay protocol 1. Update dh.",
+    });
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "an upgrade with a query that is not the relay's is refused with 400 by the object",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const { address, presence } = yield* setUp;
+
+    const refused = yield* RelaySocket.handshake(
+      `${apiUrl}${address}?protocol=1&listener=not-one&machine=desk`,
+    );
+
+    expect(refused).toEqual({
+      status: 400,
+      body: "The relay's query is not valid.",
+    });
+    expect(yield* presence).toBeNull();
+  }),
+  timeout,
+);
+
+test(
+  "the API refuses, in its own shape, an address that names no environment and a request that is not an upgrade",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const { address } = yield* setUp;
+    const get = (path: string) =>
+      Effect.promise(async () => {
+        const response = await fetch(`${apiUrl}${path}`);
+        return {
+          status: response.status,
+          body: (await response.json()) as unknown,
+        };
+      });
+
+    expect(yield* get("/v1/environments/nope/relay")).toEqual({
+      status: 400,
+      body: { _tag: "BadRequest", message: "Not an environment's identifier." },
+    });
+    expect(yield* get(address)).toEqual({
+      status: 426,
+      body: {
+        _tag: "UpgradeRequired",
+        message: "The relay is a WebSocket: connect with `dh listen`.",
+      },
+    });
+  }),
+  timeout,
+);
+
+test(
+  "a close with no code is answered with 1000, and after a cut nobody is listening",
+  Effect.gen(function* () {
+    const { presence, connect } = yield* setUp;
+    const quiet = yield* connect(yield* random(RelaySocket.newListener), "m");
+    yield* quiet.nextFrame;
+    // The object is told 1005, which may not be sent back.
+    expect((yield* quiet.close(null)).code).toBe(1000);
+
+    const cut = yield* connect(yield* random(RelaySocket.newListener), "m");
+    yield* cut.nextFrame;
+    // No close frame: the object is told 1006.
+    yield* cut.cut;
+    const nobody = yield* presence.pipe(
+      Effect.repeat({
+        until: (listening) => listening === null,
+        schedule: Schedule.spaced(Duration.millis(100)),
+        times: 50,
+      }),
+    );
+    expect(nobody).toBeNull();
+
+    // The object is none the worse: the next machine is welcomed.
+    const next = yield* connect(yield* random(RelaySocket.newListener), "m");
+    expect((yield* next.nextFrame)._tag).toBe("Welcome");
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "an upgrade through the web origin is refused with 400, saying to use the API's address",
+  Effect.gen(function* () {
+    const { webUrl } = yield* stack;
+    const { address, presence } = yield* setUp;
+    const listener = yield* random(RelaySocket.newListener);
+
+    const refused = yield* RelaySocket.handshake(
+      `${webUrl}${address}?${RelaySocket.query(listener, "desk")}`,
+    );
+
+    expect(refused.status).toBe(400);
+    expect(refused.body).toContain("the API's own address");
+    expect(yield* presence).toBeNull();
+  }),
   timeout,
 );

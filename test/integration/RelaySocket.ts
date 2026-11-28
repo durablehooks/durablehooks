@@ -6,7 +6,7 @@
  * and nothing more: what a machine does with them is `dh listen`'s, tested
  * in its own layers.
  */
-import * as ListenerId from "@durablehooks/api/ListenerId";
+import * as ListenerId from "@durablehooks/delivery/domain/ListenerId";
 import { type Down, DownFrame } from "@durablehooks/api/Relay";
 import { Deferred, Duration, Effect, Queue, Schema, type Scope } from "effect";
 
@@ -21,6 +21,11 @@ export interface RelaySocket {
   readonly nextText: Effect.Effect<string>;
   /** The next message, decoded as a frame. */
   readonly nextFrame: Effect.Effect<Down>;
+  /**
+   * The next frame, waiting as long as given rather than the usual 10
+   * seconds: for one the object sends only when something falls due.
+   */
+  readonly nextFrameWithin: (wait: Duration.Duration) => Effect.Effect<Down>;
   /** Every message received so far and not yet taken, without waiting. */
   readonly pending: Effect.Effect<ReadonlyArray<string>>;
   /** How it was closed, once it is. */
@@ -28,8 +33,17 @@ export interface RelaySocket {
   readonly send: (
     data: string | Uint8Array<ArrayBuffer>,
   ) => Effect.Effect<void>;
-  /** Closes it from this side and waits for the handshake to finish. */
-  readonly close: (code?: number) => Effect.Effect<Closed>;
+  /**
+   * Closes it from this side and waits for the handshake to finish. With
+   * `null`, the close frame carries no code, which the other side is told
+   * as 1005.
+   */
+  readonly close: (code?: number | null) => Effect.Effect<Closed>;
+  /**
+   * Drops the connection with no close frame, as a network that gives up
+   * does: the other side is told 1006. Bun's own `terminate`.
+   */
+  readonly cut: Effect.Effect<void>;
 }
 
 /** The socket did not open: refused, or nothing there. */
@@ -102,11 +116,16 @@ export const open = (
         orElse: () => Effect.fail(new NotOpened({ message: "timed out" })),
       }),
     );
-    const within = <A>(what: string, effect: Effect.Effect<A>) =>
+    const within = <A>(
+      what: string,
+      effect: Effect.Effect<A>,
+      wait = Duration.seconds(10),
+    ) =>
       effect.pipe(
         Effect.timeoutOrElse({
-          duration: Duration.seconds(10),
-          orElse: () => Effect.die(new Error(`no ${what} within 10 seconds`)),
+          duration: wait,
+          orElse: () =>
+            Effect.die(new Error(`no ${what} within ${Duration.format(wait)}`)),
         }),
       );
     const nextText = within("message", Queue.take(messages));
@@ -114,16 +133,113 @@ export const open = (
       raw,
       nextText,
       nextFrame: Effect.map(nextText, (text) => decodeDown(text)),
+      nextFrameWithin: (wait) =>
+        Effect.map(within("message", Queue.take(messages), wait), (text) =>
+          decodeDown(text),
+        ),
       pending: Queue.clear(messages),
       closed: within("close", Deferred.await(closed)),
       send: (data) => Effect.sync(() => raw.send(data)),
       close: (code = 1000) =>
         Effect.andThen(
-          Effect.sync(() => raw.close(code)),
+          Effect.sync(() => (code === null ? raw.close() : raw.close(code))),
           within("close", Deferred.await(closed)),
         ),
+      cut: Effect.sync(() =>
+        (raw as unknown as { readonly terminate: () => void }).terminate(),
+      ),
     } satisfies RelaySocket;
   });
+
+/** What an upgrade request was answered, when it was not upgraded. */
+export interface Refused {
+  readonly status: number;
+  readonly body: string;
+}
+
+/** The head and body of an HTTP answer read so far, if the head is whole. */
+const parse = (received: string) => {
+  const at = received.indexOf("\r\n\r\n");
+  if (at === -1) return undefined;
+  const head = received.slice(0, at);
+  const rest = received.slice(at + 4);
+  const status = Number(/^HTTP\/1\.1 (\d{3})/.exec(head)?.[1] ?? 0);
+  const length = /\r\ncontent-length: (\d+)/i.exec(head)?.[1];
+  if (status === 101) return { status, body: "", whole: true };
+  if (length !== undefined) {
+    return {
+      status,
+      body: rest,
+      whole: new TextEncoder().encode(rest).length >= Number(length),
+    };
+  }
+  // Chunked, as workerd sends a body it streams: sizes and chunks in
+  // turn, ending with a chunk of size 0.
+  const parts = rest.split("\r\n");
+  const body = parts.filter((_, index) => index % 2 === 1).join("");
+  return { status, body, whole: rest.endsWith("0\r\n\r\n") };
+};
+
+/**
+ * Sends an upgrade request by hand, over TCP, and reads the status and
+ * body of the answer. A WebSocket that is refused only says it did not
+ * open; this says how it was refused. A 101 is reported with no body, and
+ * the connection dropped.
+ */
+export const handshake = (
+  url: string,
+  headers: Record<string, string> = {},
+): Effect.Effect<Refused> =>
+  Effect.callback<Refused>((resume) => {
+    const target = new URL(url);
+    const request = [
+      `GET ${target.pathname}${target.search} HTTP/1.1`,
+      `Host: ${target.host}`,
+      "Upgrade: websocket",
+      "Connection: Upgrade",
+      "Sec-WebSocket-Version: 13",
+      "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==",
+      ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`),
+      "",
+      "",
+    ].join("\r\n");
+    let received = "";
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      const answer = parse(received);
+      resume(
+        Effect.succeed({
+          status: answer?.status ?? 0,
+          body: answer?.body ?? "",
+        }),
+      );
+    };
+    void Bun.connect({
+      hostname: target.hostname,
+      port: Number(target.port),
+      socket: {
+        open: (socket) => {
+          socket.write(request);
+        },
+        data: (socket, data) => {
+          received += new TextDecoder().decode(data);
+          if (parse(received)?.whole === true) {
+            socket.end();
+            finish();
+          }
+        },
+        close: () => finish(),
+        connectError: () => finish(),
+      },
+    });
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: Duration.seconds(10),
+      orElse: () => Effect.die(new Error("no answer within 10 seconds")),
+    }),
+  );
 
 /** A new listener identifier, as a `dh listen` process makes one. */
 export const newListener = ListenerId.generate;

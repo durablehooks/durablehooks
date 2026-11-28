@@ -5,7 +5,7 @@ import type { Environment } from "@durablehooks/tenancy/domain/Environment";
 import type { Member } from "@durablehooks/tenancy/domain/Member";
 import type { Principal } from "@durablehooks/tenancy/domain/Principal";
 import type { Workspace } from "@durablehooks/tenancy/domain/Workspace";
-import { DateTime } from "effect";
+import { DateTime, Redacted } from "effect";
 
 export const workspaceLine = (workspace: Workspace): string =>
   `${workspace.id}  ${workspace.name}`;
@@ -60,16 +60,18 @@ export const keyLine = (key: ApiKey): string =>
   [key.id, `${key.hint}…`, key.name, keyState(key)].join("  ");
 
 /** A new key. The secret is printed here and can never be shown again. */
-export const keyIssued = (issued: IssuedApiKey): string =>
-  [
+export const keyIssued = (issued: IssuedApiKey): string => {
+  const secret = Redacted.value(issued.secret);
+  return [
     `Created ${issued.key.name} (${issued.key.id})`,
     "",
-    `  ${issued.secret}`,
+    `  ${secret}`,
     "",
     "This is the only time the secret is shown. Give it to a program as:",
-    `  export DURABLEHOOKS_API_KEY=${issued.secret}`,
+    `  export DURABLEHOOKS_API_KEY=${secret}`,
     `  export DURABLEHOOKS_ENVIRONMENT=${issued.key.environmentId}`,
   ].join("\n");
+};
 
 export const principal = (who: Principal): string => {
   switch (who._tag) {

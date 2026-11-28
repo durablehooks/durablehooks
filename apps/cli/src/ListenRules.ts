@@ -122,9 +122,12 @@ export type Next =
 /**
  * The standard closes for a frame that could not be read (RFC 6455: 1007,
  * data not as the protocol says; 1008, a policy broken). The object gives
- * one to a socket that sends what `Up` does not decode.
+ * the first to a socket that sends what `Up` does not decode.
  */
-const unreadable: ReadonlySet<number> = new Set([1007, 1008]);
+const unreadable: ReadonlySet<number> = new Set([
+  CloseCode.unreadable,
+  CloseCode.violation,
+]);
 
 export const after = (connection: Connection, ending: Ending): Next => {
   if (

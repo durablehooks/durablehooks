@@ -18,17 +18,15 @@
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
-import { journey } from "../../support/Journey.ts";
+import { gap, journey } from "../../support/Journey.ts";
 import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
 
 const owner = Owner.once();
 
-const Accepted = Schema.fromJsonString(
-  Schema.Struct({ id: Schema.String, deliveries: Schema.Array(Schema.String) }),
-);
 const Page = Schema.Struct({
   items: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
@@ -70,10 +68,7 @@ journey(
     const emitted = yield* acme.emitStripe({
       to: `${ingest(production)}/stripe`,
     });
-    const [answer] = emitted.answers;
-    const accepted = yield* Schema.decodeUnknownEffect(Accepted)(
-      answer !== undefined && "body" in answer ? answer.body : "",
-    );
+    const accepted = yield* Accepted.of(emitted);
     expect(accepted.deliveries).toHaveLength(1);
     const arrived = yield* acme.received(receiver, {
       wait: 1,
@@ -179,7 +174,9 @@ journey(
         "--config",
         "private.config.ts",
       );
-      expect({ url, code: refused.code }).toEqual({ url, code: 1 });
+      yield* gap(() =>
+        expect({ url, code: refused.code }).toEqual({ url, code: 1 }),
+      );
     }
   }),
   {

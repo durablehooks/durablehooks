@@ -8,10 +8,9 @@ import { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { KeyHolder } from "@durablehooks/tenancy/domain/Principal";
-import * as Relay from "@durablehooks/api/Relay";
 import { DateTime, Schema } from "effect";
 import { ListenerAttachmentWire } from "../src/ListenerAttachment.ts";
-import { principalHeader, PrincipalHeader } from "../src/PrincipalHeader.ts";
+import { PrincipalHeader } from "../src/PrincipalHeader.ts";
 
 const principal = new KeyHolder({
   keyId: ApiKeyId.make("key_01M8F0TE5CYABT9AWXMDS4RYV2"),
@@ -25,12 +24,6 @@ describe("PrincipalHeader", () => {
     expect(Schema.decodeUnknownSync(PrincipalHeader)(header)).toEqual(
       principal,
     );
-  });
-
-  // The client package still names it, for the integration tests, until
-  // they import it from here: the two must not drift apart meanwhile.
-  test("is the name the client package still gives it", () => {
-    expect(principalHeader).toBe(Relay.principalHeader);
   });
 });
 

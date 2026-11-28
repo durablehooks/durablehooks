@@ -16,6 +16,7 @@
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
 import { journey } from "../../support/Journey.ts";
@@ -23,11 +24,6 @@ import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 
 /** `dh send --json`: what ingest answered. */
-const Accepted = Schema.Struct({
-  id: Schema.String,
-  deliveries: Schema.Array(Schema.String),
-});
-
 /** One line of `dh tail --json`. */
 const TailLine = Schema.fromJsonString(
   Schema.Union([
@@ -131,7 +127,7 @@ journey(
 
     // A source nothing is connected to: stored, sent nowhere.
     const answer = yield* dh.json(
-      Accepted,
+      Accepted.Accepted,
       "send",
       "unrouted",
       "-d",
@@ -168,7 +164,7 @@ journey(
     yield* acme.script(receiver, { status: 500 });
     const tail = yield* tailing(dh, "--json");
 
-    const answer = yield* dh.json(Accepted, "send", "stripe");
+    const answer = yield* dh.json(Accepted.Accepted, "send", "stripe");
     const [deliveryId = ""] = answer.deliveries;
     yield* tail.line(new RegExp(`"Settled".*"${deliveryId}"`), "30 seconds");
 
@@ -199,9 +195,9 @@ journey(
   "dh tail shows nothing that was there before it started",
   Effect.gen(function* () {
     const { dh } = yield* routed;
-    const before = yield* dh.json(Accepted, "send", "stripe");
+    const before = yield* dh.json(Accepted.Accepted, "send", "stripe");
     const tail = yield* tailing(dh);
-    const after = yield* dh.json(Accepted, "send", "stripe");
+    const after = yield* dh.json(Accepted.Accepted, "send", "stripe");
     yield* tail.line(new RegExp(`-->  ${after.id}`), "15 seconds");
     expect(yield* tail.outputOf("stdout")).not.toContain(before.id);
   }),

@@ -28,7 +28,7 @@ import {
 } from "effect/http";
 import * as DevTools from "../DevTools.ts";
 import * as AppShell from "./AppShell.ts";
-import { isForwarded } from "./Forwarded.ts";
+import { isForwarded, isUpgrade } from "./Forwarded.ts";
 import * as Links from "../site/Links.ts";
 import * as Security from "./Security.ts";
 import * as Site from "./Site.ts";
@@ -104,6 +104,20 @@ export const unavailable: Site.Reply = {
   body: null,
 };
 
+/**
+ * The answer to a WebSocket upgrade on a path this origin passes on: the
+ * relay is the API Worker's, at its own address (`Forwarded.ts`).
+ */
+export const upgradeRefused: Site.Reply = {
+  status: 400,
+  headers: {
+    ...Security.base,
+    "content-type": "text/plain; charset=utf-8",
+    "cache-control": "no-store",
+  },
+  body: "A WebSocket is not passed on from this address. Give dh the API's own address (api.<domain>), not the dashboard's.",
+};
+
 export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
   "Web",
   Effect.map(named, (named) => ({
@@ -144,6 +158,9 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
         const request = yield* HttpServerRequest.HttpServerRequest;
         const url = new URL(request.url, "http://web");
 
+        if (isForwarded(url.pathname) && isUpgrade(request.headers)) {
+          return toResponse(upgradeRefused);
+        }
         if (
           isForwarded(url.pathname) &&
           HttpMethod.isHttpMethod(request.method)

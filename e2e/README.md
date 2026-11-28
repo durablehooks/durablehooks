@@ -270,12 +270,14 @@ Owner.once()` at the top, `yield* owner` inside), makes an environment
 ### Expected failures
 
 When a journey shows the product does not do what is documented, or what is
-plainly right, it keeps the right expectation and is marked
-`failing: "<what happens instead>"`. It then passes while one of its
-`expect`s fails, printing `Expected failure: <name>` and the reason. It
-fails if it passes (the product caught up: remove the mark) and if it fails
-any other way (a timeout, a crash, a harness error), so a broken test
-cannot hide behind the mark. The known gaps of docs/definition.md that can
+plainly right, it keeps the right expectation, wraps it in `gap`
+(`yield* gap(() => expect(...))`), and is marked
+`failing: "<what happens instead>"`. It then passes while that `gap`
+fails, printing `Expected failure: <name>` and the reason. It fails if it
+passes (the product caught up: remove the mark and the `gap`) and if it
+fails any other way (any other `expect`, such as one that checks a step
+setting the journey up, a timeout, a crash, a harness error), so a broken
+test cannot hide behind the mark. The known gaps of docs/definition.md that can
 be seen from outside are written this way too.
 
 ## The journeys

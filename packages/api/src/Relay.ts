@@ -150,23 +150,16 @@ export const CloseCode = {
    * for data that is not what was agreed, and the reason says which.
    */
   unreadable: 1007,
+  /**
+   * WebSocket's general code for a broken rule. The object does not send
+   * it today, but a runtime or proxy between the two may, and `dh` reads it
+   * as `unreadable`: this side broke a rule of the other's, and sending
+   * the same again would break it again.
+   */
+  violation: 1008,
 } as const;
 
 /** How often the machine sends `ping`. */
 export const heartbeatSeconds = 30;
 /** How long the machine waits for `pong` before dropping the socket. */
 export const pongWithinSeconds = 10;
-
-// Kept while `dh` and the integration tests still import these from here;
-// each has a home of its own now, from which they should be imported.
-export {
-  machineNameMaxLength,
-  MachineName,
-} from "@durablehooks/delivery/domain/MachineName";
-export { Listening, Presence } from "./Presence.ts";
-/**
- * The API Worker's header to the object; its home is
- * `@durablehooks/environment/PrincipalHeader`, which this must match until
- * `test/integration/hosted.test.ts` imports it from there.
- */
-export const principalHeader = "x-durablehooks-principal";

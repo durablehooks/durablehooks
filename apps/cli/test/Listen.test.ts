@@ -10,7 +10,7 @@
  */
 import { describe, expect } from "bun:test";
 import { ServiceUnavailable } from "@durablehooks/api/Api";
-import { ListenerId } from "@durablehooks/api/ListenerId";
+import { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
 import * as Relay from "@durablehooks/api/Relay";
 import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";

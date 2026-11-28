@@ -16,7 +16,7 @@ import {
   Workspace,
   WorkspaceId,
 } from "@durablehooks/tenancy/domain/Workspace";
-import { DateTime } from "effect";
+import { DateTime, Redacted } from "effect";
 import * as TenancyFormat from "../src/TenancyFormat.ts";
 
 const at = DateTime.makeUnsafe("2026-11-28T12:00:00Z");
@@ -106,7 +106,7 @@ describe("TenancyFormat", () => {
   test("an issued key prints its secret once, ready to export", () => {
     const secret = "dh_abcd_the-whole-secret";
     const lines = TenancyFormat.keyIssued(
-      new IssuedApiKey({ key: key(), secret }),
+      new IssuedApiKey({ key: key(), secret: Redacted.make(secret) }),
     ).split("\n");
     expect(lines).toEqual([
       `Created deploy (${keyId})`,

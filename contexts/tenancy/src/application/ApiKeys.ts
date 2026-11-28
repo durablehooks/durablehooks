@@ -20,12 +20,17 @@ import type { DisplayName } from "../domain/Workspace.ts";
 import { Access, type Forbidden } from "./Access.ts";
 import { ApiKeyRepository } from "./ApiKeyRepository.ts";
 
-/** A key just issued, with the only copy of its secret there will ever be. */
+/**
+ * A key just issued, with the only copy of its secret there will ever be.
+ * The secret is redacted, so a log or a trace that shows this value shows a
+ * placeholder; its JSON encoding is the secret itself, which is how it
+ * reaches the person who asked for it.
+ */
 export class IssuedApiKey extends Schema.Class<IssuedApiKey>(
   "@durablehooks/tenancy/IssuedApiKey",
 )({
   key: ApiKey.ApiKey,
-  secret: Schema.String,
+  secret: Schema.Redacted(Schema.String),
 }) {}
 
 export class ApiKeyNotFound extends Schema.TaggedError<ApiKeyNotFound>()(
@@ -114,7 +119,7 @@ export class ApiKeys extends Context.Service<
           at: yield* DateTime.now,
         });
         yield* keys.add(key, yield* hash(secret));
-        return new IssuedApiKey({ key, secret: Redacted.value(secret) });
+        return new IssuedApiKey({ key, secret });
       });
 
       const list = Effect.fn("ApiKeys.list")(function* (

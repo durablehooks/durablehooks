@@ -8,7 +8,7 @@
  * outcome reported, in the relay contract's encoding. Everything else goes
  * to stderr.
  */
-import * as ListenerId from "@durablehooks/api/ListenerId";
+import * as ListenerId from "@durablehooks/delivery/domain/ListenerId";
 import { Outcome } from "@durablehooks/api/Relay";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Console, Effect, Option, Schema } from "effect";

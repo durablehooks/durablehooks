@@ -79,7 +79,7 @@ export class IssueKey extends Command.Service<IssueKey>()("keys/IssueKey", {
             onSuccess: (issued) =>
               KeysSectionMessage.SucceededIssueKey({
                 name: issued.key.name,
-                secret: Redacted.make(issued.secret),
+                secret: issued.secret,
               }),
             onFailure: (error) =>
               KeysSectionMessage.FailedIssueKey({

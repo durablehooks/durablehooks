@@ -22,6 +22,7 @@
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
@@ -47,10 +48,6 @@ const DeliveryDetail = Schema.Struct({
 });
 
 /** What ingest answers a sender. */
-const Accepted = Schema.fromJsonString(
-  Schema.Struct({ id: Schema.String, deliveries: Schema.Array(Schema.String) }),
-);
-
 /** One line of `dh listen --json`: the outcome it reported. */
 const Reported = Schema.fromJsonString(
   Schema.Struct({
@@ -86,11 +83,7 @@ const listenedTo = (url: string) =>
           to: `${open.ingestUrl}/in/${environment}/stripe`,
           json,
         });
-        const [answer] = emitted.answers;
-        expect(answer).toMatchObject({ status: 200 });
-        const accepted = yield* Schema.decodeUnknownEffect(Accepted)(
-          answer !== undefined && "body" in answer ? answer.body : "",
-        );
+        const accepted = yield* Accepted.of(emitted);
         const [deliveryId] = accepted.deliveries;
         if (deliveryId === undefined) {
           return yield* Effect.die(new Error("no delivery was created"));

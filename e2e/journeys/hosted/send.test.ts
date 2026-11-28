@@ -8,17 +8,13 @@
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import { journey } from "../../support/Journey.ts";
 import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
 
 const owner = Owner.once();
-
-const Accepted = Schema.Struct({
-  id: Schema.String,
-  deliveries: Schema.Array(Schema.String),
-});
 
 journey(
   "dh send posts to the hosted environment's address, which the API gives",
@@ -46,7 +42,7 @@ journey(
     expect(sent.code).toBe(0);
     expect(sent.stderr).toBe(`Sent to ${address}/stripe.\n`);
     const answer = yield* Schema.decodeUnknownEffect(
-      Schema.fromJsonString(Accepted),
+      Schema.fromJsonString(Accepted.Accepted),
     )(sent.stdout);
     expect(answer.deliveries).toHaveLength(1);
 

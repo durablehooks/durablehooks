@@ -18,17 +18,14 @@
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import * as Http from "../../support/Http.ts";
-import { journey } from "../../support/Journey.ts";
+import { gap, journey } from "../../support/Journey.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
-
-const Accepted = Schema.fromJsonString(
-  Schema.Struct({ id: Schema.String, deliveries: Schema.Array(Schema.String) }),
-);
 
 /** `dh routing --json` and `dh apply --json`. */
 const Routing = Schema.Struct({
@@ -68,11 +65,7 @@ const setUp = Effect.gen(function* () {
         to: `${open.ingestUrl}/in/${environment}/${source}`,
         json: { source },
       });
-      const [answer] = emitted.answers;
-      expect(answer).toMatchObject({ status: 200 });
-      return yield* Schema.decodeUnknownEffect(Accepted)(
-        answer !== undefined && "body" in answer ? answer.body : "",
-      );
+      return yield* Accepted.of(emitted);
     });
   return { open, acme, environment, receiver, dh, send };
 });
@@ -226,7 +219,7 @@ journey(
       },
     );
     expect(refused.status).toBe(400);
-    expect(refused.text).toContain("ap");
+    yield* gap(() => expect(refused.text).toContain("ap"));
   }),
   {
     failing:
