@@ -36,7 +36,7 @@ import { Page } from "#ui/page";
 import { Loading, State } from "#ui/state";
 import { Dot } from "#ui/status";
 import { failureOf, Problem } from "../components/Parts.ts";
-import * as Format from "../domain/Format.ts";
+import * as Format from "#lib/format";
 import { Viewer } from "../domain/Viewer.ts";
 import { GetActivity } from "../queries/GetActivity.ts";
 import { GetAddresses } from "../queries/GetAddresses.ts";

@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# The control plane's built files (`apps/web/src/Build.ts`).
+dist-admin/
 coverage/
 *.tgz
 *.tsbuildinfo

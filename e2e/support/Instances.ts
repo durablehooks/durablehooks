@@ -316,6 +316,7 @@ export const attachedStack = (
   apiUrl: `http://localhost:${record.apiPort}`,
   ingestUrl: `http://localhost:${record.ingestPort}`,
   webUrl: `http://localhost:${record.webPort}`,
+  adminUrl: `http://localhost:${record.adminPort}`,
   local: Option.some(record),
   tail: (lines = 60) =>
     Effect.sync(() => {

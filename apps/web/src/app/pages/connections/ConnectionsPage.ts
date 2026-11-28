@@ -25,7 +25,7 @@ import { Page, PageHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
-import * as Format from "../../domain/Format.ts";
+import * as Format from "#lib/format";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { AppRoute } from "../../routes.ts";
 

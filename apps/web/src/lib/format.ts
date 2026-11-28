@@ -1,7 +1,9 @@
 /**
- * How the dashboard writes numbers, sizes, durations and times. Pure
- * functions of their arguments: the time "now" is always passed in, so a
- * view shows the same thing for the same Model.
+ * How numbers, sizes, durations and times are written, in the dashboard and
+ * the control plane alike. Pure functions of their arguments: the time
+ * "now" is always passed in, so a view shows the same thing for the same
+ * Model. It is here, beside `cn`, because both apps write them and neither
+ * may import the other.
  */
 import { DateTime } from "effect";
 

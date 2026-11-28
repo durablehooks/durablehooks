@@ -30,7 +30,7 @@ import { Timeline, TimelineItem, TimelineNote } from "#ui/timeline";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { DeliverySummary, failureOf, Problem } from "../../components/Parts.ts";
 import * as Curl from "../../domain/Curl.ts";
-import * as Format from "../../domain/Format.ts";
+import * as Format from "#lib/format";
 import * as Json from "../../domain/Json.ts";
 import { GetRequest, GetRequestDeliveries } from "../../queries/GetRequest.ts";
 import { AppRoute, href } from "../../routes.ts";

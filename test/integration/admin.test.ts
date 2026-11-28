@@ -3,7 +3,8 @@
  * address in `DURABLEHOOKS_OPERATORS`. An operator signs in on the admin
  * Worker's own origin and is told who they are, and the sign-in is in the
  * operator log. Everyone else is refused, and the admin API exists nowhere
- * but there.
+ * but there. So does its app: the document at every address, under its
+ * own policy, and its script, which the public origin does not serve.
  *
  * Requests are sent as a browser sends them, with `fetch` and the cookies
  * each origin set, so what is checked is what crosses the wire.
@@ -336,7 +337,7 @@ test(
 );
 
 test(
-  "the admin origin passes on no other sign-in endpoint, and serves nothing else",
+  "the admin origin passes on no other sign-in endpoint, and no unknown path of its API",
   Effect.gen(function* () {
     const { adminUrl } = yield* stack;
     yield* accounts;
@@ -356,14 +357,73 @@ test(
         json: { client_id: "durablehooks-cli" },
       }),
       send(`${adminUrl}/api/auth/ok`),
-      send(`${adminUrl}/device?user_code=ABCD-EFGH`),
-      send(`${adminUrl}/`),
-      send(`${adminUrl}/app`),
+      send(`${adminUrl}/v1/no-such-path`),
+      send(`${adminUrl}/assets/main.js`),
     ]);
 
     expect(refused.map((sent) => sent.status)).toEqual([
-      404, 404, 404, 404, 404, 404, 404,
+      404, 404, 404, 404, 404, 404,
     ]);
+    for (const sent of refused) {
+      expect(sent.contentType ?? "").not.toContain("text/html");
+    }
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "the admin origin serves its app at every address, under its own policy, and the public origin does not",
+  Effect.gen(function* () {
+    const { adminUrl, webUrl } = yield* stack;
+    yield* accounts;
+    const headers = (url: string) =>
+      Effect.promise(async () => {
+        const response = await fetch(url, { redirect: "manual" });
+        return {
+          status: response.status,
+          headers: Object.fromEntries(response.headers),
+          text: await response.text(),
+        };
+      });
+
+    // Signed out, as anyone who opens the address is at first: the page is
+    // the same, and its script shows the way in.
+    for (const path of ["/", "/log", "/workspaces/ws_1/environments/env_1"]) {
+      const page = yield* headers(`${adminUrl}${path}`);
+      expect(page.status).toBe(200);
+      expect(page.headers["content-type"]).toBe("text/html; charset=utf-8");
+      expect(page.headers["cache-control"]).toBe("no-store");
+      expect(page.headers["x-robots-tag"]).toBe("noindex, nofollow");
+      expect(page.headers["x-content-type-options"]).toBe("nosniff");
+      expect(page.headers["x-frame-options"]).toBe("DENY");
+      const policy = (page.headers["content-security-policy"] ?? "").split(
+        "; ",
+      );
+      expect(policy).toContain("default-src 'none'");
+      expect(policy).toContain("script-src 'self'");
+      expect(policy).toContain("connect-src 'self'");
+      expect(policy).toContain("frame-ancestors 'none'");
+      expect(page.text).toContain(
+        '<script type="module" src="/assets/admin.js"></script>',
+      );
+    }
+
+    const script = yield* headers(`${adminUrl}/assets/admin.js`);
+    const styles = yield* headers(`${adminUrl}/assets/admin.css`);
+    expect(script.status).toBe(200);
+    expect(script.headers["content-type"]).toContain("javascript");
+    expect(script.text).toContain("Sign in to the control plane");
+    expect(styles.status).toBe(200);
+    expect(styles.headers["content-type"]).toContain("text/css");
+
+    // The public origin has the dashboard's files, and none of these.
+    const onWeb = yield* headers(`${webUrl}/assets/admin.js`);
+    expect(onWeb.status).toBe(404);
+    expect(onWeb.text).not.toContain("Sign in to the control plane");
+    expect((yield* headers(`${webUrl}/assets/admin.css`)).status).toBe(404);
+    const dashboard = yield* headers(`${webUrl}/assets/main.js`);
+    expect(dashboard.status).toBe(200);
+    expect(dashboard.text).not.toContain("Sign in to the control plane");
   }),
   { timeout: 120_000 },
 );

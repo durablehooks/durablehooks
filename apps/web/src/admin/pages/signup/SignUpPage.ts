@@ -1,0 +1,375 @@
+/**
+ * The Sign-up screen: the addresses that may create an account. Sign-up is
+ * closed to everyone else.
+ *
+ * An address is allowed in one of two ways. The deployment's list
+ * (`DURABLEHOOKS_SIGNUP_ALLOWLIST`) only a deploy changes, so those are
+ * marked and cannot be removed here. An operator can add one here, with no
+ * deploy, and take it back. Taking one back stops new sign-ups only: an
+ * account already made with it is untouched, and the question says so.
+ */
+import {
+  type AllowedAddress,
+  EmailAddress,
+} from "@durablehooks/tenancy/domain/AllowedAddress";
+import { Command, Component, Head, UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { Effect, Layer, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { cn } from "#lib/cn";
+import * as Format from "#lib/format";
+import { Badge } from "#ui/badge";
+import { Banner } from "#ui/banner";
+import { Button } from "#ui/button";
+import { inputVariants } from "#ui/input";
+import { Hint } from "#ui/label";
+import { Page, PageHeader } from "#ui/page";
+import { Loading, State } from "#ui/state";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableFrame,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "#ui/table";
+import { failureOf, Problem } from "../../components/Problem.ts";
+import {
+  maxReasonLength,
+  ReasonDialog,
+  reasonOf,
+} from "../../components/ReasonDialog.ts";
+import { ListAllowedAddresses } from "../../queries/ListAllowedAddresses.ts";
+import { AllowlistTag, LogTag } from "../../queries/tags.ts";
+import { AdminClient } from "../../services/AdminClient.ts";
+import * as Failure from "../../services/Failure.ts";
+
+export const SignUpPageMessage = UiSchema.TaggedEnum({
+  SubmittedAllowForm: {
+    email: Schema.String,
+    reason: Schema.optional(Schema.String),
+  },
+  SucceededAllowAddress: { email: Schema.String },
+  FailedAllowAddress: { message: Schema.String },
+  ClickedRemove: { email: Schema.String },
+  CancelledRemove: {},
+  SubmittedRemoveForm: { reason: Schema.optional(Schema.String) },
+  SucceededDisallowAddress: { email: Schema.String },
+  FailedDisallowAddress: { message: Schema.String },
+  ClickedDismissNotice: {},
+});
+
+const isEmail = Schema.is(EmailAddress);
+
+export class AllowAddress extends Command.Service<AllowAddress>()(
+  "signUp/AllowAddress",
+  {
+    args: { email: EmailAddress, reason: Schema.optional(Schema.String) },
+    success: SignUpPageMessage,
+    invalidates: () => [AllowlistTag, LogTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* AdminClient;
+      return ({ email, reason }) =>
+        api.signUp.allow({ payload: { email, reason } }).pipe(
+          Effect.match({
+            onSuccess: (allowed) =>
+              SignUpPageMessage.SucceededAllowAddress({ email: allowed.email }),
+            onFailure: (error) =>
+              SignUpPageMessage.FailedAllowAddress({
+                message: Failure.from(error).message,
+              }),
+          }),
+        );
+    }),
+  ).pipe(Layer.provide(AdminClient.layer));
+}
+
+export class DisallowAddress extends Command.Service<DisallowAddress>()(
+  "signUp/DisallowAddress",
+  {
+    args: { email: EmailAddress, reason: Schema.optional(Schema.String) },
+    success: SignUpPageMessage,
+    invalidates: () => [AllowlistTag, LogTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* AdminClient;
+      return ({ email, reason }) =>
+        api.signUp.disallow({ payload: { email, reason } }).pipe(
+          Effect.match({
+            onSuccess: () =>
+              SignUpPageMessage.SucceededDisallowAddress({ email }),
+            onFailure: (error) =>
+              SignUpPageMessage.FailedDisallowAddress({
+                message: Failure.from(error).message,
+              }),
+          }),
+        );
+    }),
+  ).pipe(Layer.provide(AdminClient.layer));
+}
+
+/** What the screen last did, said once above the list. */
+const Notice = Schema.Struct({
+  tone: Schema.Literals(["success", "default"]),
+  text: Schema.String,
+});
+
+export const SignUpPageNoDeps = Html.component({
+  name: "SignUpPage",
+  props: Schema.Struct({ now: Schema.DateTimeUtc }),
+  model: Schema.Struct({
+    /**
+     * How many addresses this screen has allowed. The form for the next is
+     * keyed by it, so what was typed for the last one is gone.
+     */
+    allowed: Schema.Number,
+    allowError: Schema.NullOr(Schema.String),
+    /** The address the operator has asked to remove, until they answer. */
+    removing: Schema.NullOr(Schema.String),
+    removeError: Schema.NullOr(Schema.String),
+    notice: Schema.NullOr(Notice),
+  }),
+  message: SignUpPageMessage,
+  queries: {
+    addresses: { query: ListAllowedAddresses, args: () => ({}) },
+  },
+}).make({
+  init: () => ({
+    allowed: 0,
+    allowError: null,
+    removing: null,
+    removeError: null,
+    notice: null,
+  }),
+  update: {
+    SubmittedAllowForm: ($, { email, reason }) => {
+      const address = email.trim();
+      if (!isEmail(address)) {
+        return $.evolve({
+          allowError: "Give one email address, such as name@example.test.",
+        });
+      }
+      const why = reason?.trim();
+      if (why !== undefined && why.length > maxReasonLength) {
+        return $.evolve({
+          allowError: `A reason is at most ${maxReasonLength} characters.`,
+        });
+      }
+      return $.evolve({ allowError: null, notice: null }).run(
+        AllowAddress.make({
+          email: address,
+          reason: why === "" ? undefined : why,
+        }),
+      );
+    },
+    SucceededAllowAddress: ($, { email }) =>
+      $.evolve({
+        allowed: (n) => n + 1,
+        allowError: null,
+        notice: {
+          tone: "success",
+          text: `${email} can now create an account.`,
+        },
+      }),
+    FailedAllowAddress: ($, { message }) => $.evolve({ allowError: message }),
+    ClickedRemove: ($, { email }) =>
+      $.evolve({ removing: email, removeError: null }),
+    CancelledRemove: ($) => $.evolve({ removing: null, removeError: null }),
+    SubmittedRemoveForm: ($, { reason }) => {
+      const email = $.model.removing;
+      return email === null || !isEmail(email)
+        ? $.model
+        : $.evolve({ removeError: null }).run(
+            DisallowAddress.make({ email, reason }),
+          );
+    },
+    SucceededDisallowAddress: ($, { email }) =>
+      $.evolve({
+        removing: null,
+        notice: {
+          tone: "default",
+          text: `${email} can no longer create an account. Any account already made with it is unchanged.`,
+        },
+      }),
+    // The question stays open, with what went wrong under the field.
+    FailedDisallowAddress: ($, { message }) =>
+      $.evolve({ removeError: message }),
+    ClickedDismissNotice: ($) => $.evolve({ notice: null }),
+  },
+  head: () => [Head.title("Sign-up")],
+  view: (h, model) => {
+    const { now } = h.props;
+
+    const row = (address: AllowedAddress) => {
+      // Only an operator's addition can be taken back here; an address the
+      // deployment lists stays allowed whatever is removed.
+      const removable = !address.configured && address.added !== null;
+      return TableRow(h)
+        .key(address.email)
+        .children(
+          // Who allowed it goes under the address, so a phone shows it too.
+          TableCell(h, { class: "py-2" }).children(
+            h.div.class(cn("min-w-0 leading-snug")).children(
+              h.div
+                .class(cn("flex min-w-0 items-center gap-1.5"))
+                .children(
+                  h.span
+                    .class(cn("truncate font-medium"))
+                    .attr("title", address.email)
+                    .children(address.email),
+                  address.configured &&
+                    Badge(h)
+                      .attr("title", "On DURABLEHOOKS_SIGNUP_ALLOWLIST")
+                      .children("Deployment"),
+                ),
+              address.added !== null &&
+                h.div
+                  .class(cn("truncate text-xs text-muted-foreground"))
+                  .attr("title", Format.moment(address.added.at))
+                  .children(
+                    `Added by ${address.added.by.email}, ${Format.ago(now, address.added.at)}`,
+                  ),
+            ),
+          ),
+          TableCell(h, { align: "end", class: "w-0 py-1.5" }).children(
+            removable
+              ? Button(h, {
+                  variant: "outline",
+                  size: "sm",
+                  onPress: SignUpPageMessage.ClickedRemove({
+                    email: address.email,
+                  }),
+                })
+                  .attr("aria-label", `Remove ${address.email}`)
+                  .children("Remove")
+              : h.span
+                  .class(cn("text-xs text-faint-foreground"))
+                  .attr(
+                    "title",
+                    "On the deployment's list, which only a deploy changes.",
+                  )
+                  .children("Set by deploy"),
+          ),
+        );
+    };
+
+    return Page(h).children(
+      PageHeader(h, {
+        title: "Sign-up",
+        description:
+          "Who may create an account. Everyone else is told sign-up is closed.",
+      }),
+      model.notice !== null &&
+        Banner(h, {
+          variant: model.notice.tone,
+          class: "flex-nowrap justify-between",
+        })
+          .attr("role", "status")
+          .children(
+            h.span.class(cn("min-w-0")).children(model.notice.text),
+            Button(h, {
+              variant: "ghost",
+              size: "sm",
+              onPress: SignUpPageMessage.ClickedDismissNotice(),
+            }).children("Dismiss"),
+          ),
+      h.form
+        // A new form once an address is added, so what was typed is gone.
+        .key(`allow:${model.allowed}`)
+        .attr("data-slot", "allow-form")
+        .attr("aria-label", "Allow an address to sign up")
+        .class(cn("mb-3 flex flex-wrap gap-2"))
+        .on("submit", ({ entries }) =>
+          SignUpPageMessage.SubmittedAllowForm({
+            email: entries.find(([name]) => name === "email")?.[1] ?? "",
+            reason: reasonOf(entries),
+          }),
+        )
+        .children(
+          h.input
+            .class(inputVariants({ class: "min-w-56 flex-1 basis-64" }))
+            .attrs({
+              name: "email",
+              type: "email",
+              placeholder: "Email address",
+              "aria-label": "Email address to allow",
+              autocomplete: "off",
+              spellcheck: "false",
+              maxlength: "128",
+              required: "",
+            }),
+          h.input
+            .class(inputVariants({ class: "min-w-56 flex-2 basis-64" }))
+            .attrs({
+              name: "reason",
+              type: "text",
+              placeholder: "Reason, for the log (optional)",
+              "aria-label": "Reason, for the log",
+              autocomplete: "off",
+              maxlength: String(maxReasonLength),
+            }),
+          Button(h, {
+            loading: h.isRunning(AllowAddress),
+            props: { type: "submit" },
+          }).children(
+            h.isRunning(AllowAddress) ? "Allowing…" : "Allow address",
+          ),
+        ),
+      model.allowError !== null &&
+        Hint(h, { tone: "destructive", class: "mb-3" })
+          .attr("role", "alert")
+          .children(model.allowError),
+      TableFrame(h).children(
+        AsyncResult.match(h.queries.addresses, {
+          onInitial: () => Loading(h),
+          onFailure: (failed) => Problem(h, failureOf(failed)),
+          onSuccess: ({ value }) =>
+            value.length === 0
+              ? State(h, {
+                  title: "Nobody may sign up",
+                  text: "No address is on the deployment's list, and none has been added here. Add one above to let that person create an account.",
+                })
+              : Table(h).children(
+                  TableHeader(h).children(
+                    h.tr.children(
+                      TableHead(h).children("Address"),
+                      TableHead(h, { align: "end" }).children(
+                        h.span.class(cn("sr-only")).children("Remove"),
+                      ),
+                    ),
+                  ),
+                  TableBody(h).children(value.map(row)),
+                ),
+        }),
+      ),
+      ReasonDialog(h, {
+        key: "remove",
+        open: model.removing !== null,
+        title: `Stop ${model.removing ?? "this address"} from signing up?`,
+        description:
+          "No new account can be made with this address. An account already made with it is not affected: to stop that person, disable their account.",
+        confirm: "Stop sign-up",
+        reason: "optional",
+        destructive: true,
+        busy: h.isRunning(DisallowAddress),
+        error: model.removeError,
+        onSubmit: (reason) => SignUpPageMessage.SubmittedRemoveForm({ reason }),
+        onCancel: SignUpPageMessage.CancelledRemove(),
+      }),
+    );
+  },
+});
+
+export const SignUpPage = SignUpPageNoDeps.pipe(
+  Component.provide([
+    ListAllowedAddresses.layer,
+    AllowAddress.layer,
+    DisallowAddress.layer,
+  ]),
+);

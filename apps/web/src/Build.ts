@@ -1,9 +1,15 @@
 /**
- * Builds what a browser downloads into `dist/`, laid out as it is served:
- * the web Worker's static assets are this directory, so
- * `dist/assets/main.css` is `/assets/main.css`. There are two files: the
- * stylesheet, which the public site and the dashboard share, and the
- * dashboard's script. The public site has no script.
+ * Builds what a browser downloads, into two directories laid out as they
+ * are served. Each is one Worker's static assets, so `dist/assets/main.css`
+ * is `/assets/main.css` on the web Worker's origin.
+ *
+ * - `dist/`, for the web Worker: the stylesheet, which the public site and
+ *   the dashboard share, and the dashboard's script. The public site has no
+ *   script.
+ * - `dist-admin/`, for the admin Worker: the control plane's script and the
+ *   same stylesheet, built again, as `admin.js` and `admin.css`. It is a
+ *   directory of its own so that nothing of the control plane can be
+ *   downloaded from the public origin: the web Worker never serves it.
  *
  * `alchemy.run.ts` runs it before the stack is planned, so every way of
  * starting the stack (`bun run dev`, a deploy, each test layer) serves
@@ -18,12 +24,19 @@ import tailwind from "bun-plugin-tailwind";
 
 const root = new URL("..", import.meta.url).pathname;
 const source = `${root}src`;
-const out = `${root}dist/assets`;
+
+/** The web Worker's static assets, under this package. */
+export const webDirectory = "dist";
+
+/** The admin Worker's static assets, under this package. */
+export const adminDirectory = "dist-admin";
 
 export interface Built {
   /** The size of each file as a browser downloads it, in bytes. */
   readonly script: number;
   readonly styles: number;
+  /** The control plane's script. */
+  readonly admin: number;
 }
 
 export interface Options {
@@ -32,16 +45,26 @@ export interface Options {
    * `DURABLEHOOKS_DEVTOOLS` says (`DevTools.ts`). Off unless set.
    */
   readonly devtools?: boolean;
+  /**
+   * Where the two directories are written: this package, unless a test
+   * builds somewhere of its own.
+   */
+  readonly into?: string;
 }
 
-/** Builds the script and the stylesheet. Rejects when the build fails. */
-export const build = async (options: Options = {}): Promise<Built> => {
+/** One bundle: a script and the stylesheet, into one directory. */
+const bundle = async (options: {
+  readonly script: string;
+  readonly out: string;
+  readonly naming: string;
+  readonly devtools: boolean;
+}) => {
   const result = await Bun.build({
     // The stylesheet is an entry of its own: nothing imports it, so the
     // same source renders on a server and in a test with no CSS in sight.
-    entrypoints: [`${source}/app/main.ts`, `${source}/styles/main.css`],
-    outdir: out,
-    naming: { entry: "[name].[ext]" },
+    entrypoints: [options.script, `${source}/styles/main.css`],
+    outdir: options.out,
+    naming: { entry: options.naming },
     target: "browser",
     format: "esm",
     minify: true,
@@ -53,20 +76,45 @@ export const build = async (options: Options = {}): Promise<Built> => {
       "process.env.NODE_ENV": '"production"',
       // A constant, so the branch of `app/main.ts` it rules out is dropped.
       "process.env.DURABLEHOOKS_DEVTOOLS": JSON.stringify(
-        String(options.devtools === true),
+        String(options.devtools),
       ),
     },
   });
   if (!result.success) {
     throw new AggregateError(result.logs, "The web module did not build.");
   }
-
-  const size = async (name: string): Promise<number> => {
+  return async (name: string): Promise<number> => {
     const output = result.outputs.find((each) => each.path.endsWith(name));
     return Bun.gzipSync(new Uint8Array((await output?.arrayBuffer()) ?? []))
       .byteLength;
   };
-  return { script: await size("main.js"), styles: await size("main.css") };
+};
+
+/** Builds both directories. Rejects when either build fails. */
+export const build = async (options: Options = {}): Promise<Built> => {
+  const into = (options.into ?? root).replace(/\/+$/, "");
+  const [web, admin] = await Promise.all([
+    bundle({
+      script: `${source}/app/main.ts`,
+      out: `${into}/${webDirectory}/assets`,
+      naming: "[name].[ext]",
+      devtools: options.devtools === true,
+    }),
+    bundle({
+      script: `${source}/admin/main.ts`,
+      out: `${into}/${adminDirectory}/assets`,
+      // `admin.js` and `admin.css`, so neither is ever taken for the
+      // dashboard's files of the same names.
+      naming: "admin.[ext]",
+      // The control plane carries no devtools (`admin/main.ts`).
+      devtools: false,
+    }),
+  ]);
+  return {
+    script: await web("main.js"),
+    styles: await web("main.css"),
+    admin: await admin("admin.js"),
+  };
 };
 
 if (import.meta.main) {
@@ -77,7 +125,7 @@ if (import.meta.main) {
         devtools: process.env.DURABLEHOOKS_DEVTOOLS === "true",
       });
       console.log(
-        `web: script ${(built.script / 1024).toFixed(0)} KB, styles ${(built.styles / 1024).toFixed(0)} KB, gzipped`,
+        `web: script ${(built.script / 1024).toFixed(0)} KB, styles ${(built.styles / 1024).toFixed(0)} KB, control plane ${(built.admin / 1024).toFixed(0)} KB, gzipped`,
       );
     } catch (error) {
       console.error(error);

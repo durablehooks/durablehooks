@@ -37,13 +37,19 @@ are quicker still.
   sign-in, workspaces, keys, slugs and `dh login`; `admin.test.ts` is the
   control plane's door (operators, their sign-in, the log), and
   `admin-tenants.test.ts` its work across tenants (sign-up, people, the
-  directory, and what an operator is never shown).
+  directory, and what an operator is never shown). `admin.test.ts` also
+  covers how the admin Worker serves the control plane's app.
 - What a person sees (`dh`'s output or flags, an HTTP response, the
   `/device` page): the journey that covers it, in `e2e/journeys/local/` or
   `e2e/journeys/hosted/`.
 - A dashboard screen (`apps/web/src/app`, `src/ui`): its tests in
   `apps/web/test/app`, then the screen itself, running, read through the
   devtools ("Check a dashboard change running", under Recipes).
+- A control plane screen (`apps/web/src/admin`): its tests in
+  `apps/web/test/admin`, then the screen itself, running, on a stack of
+  your own with sign-in on and an operator ("Check a control plane screen
+  running", under Recipes), and `e2e/journeys/hosted/control-plane.test.ts`
+  if what an operator does changed.
 - The end-to-end harness (`e2e/run.ts`, `up.ts`, `down.ts`, `reap.ts`,
   `e2e/support/`, `e2e/harness/`): `bun run test:harness`, and one journey
   to see the harness still runs one.
@@ -98,15 +104,18 @@ apps/          thin deployables: wiring only, no business rules
   dispatcher/    Worker: takes deliveries off the queue and sends them
   admin/         Worker: the control plane, for whoever runs the hosted
                  service, on its own origin: the admin API, operators'
-                 sign-in, the operator log, and the narrowing of an
+                 sign-in, the operator log, the narrowing of an
                  environment's data to what an operator may see
-                 (`OperatorView.ts`)
+                 (`OperatorView.ts`), and the control plane's app: its
+                 built files and its one document (`AdminShell.ts`)
   cli/           dh, a client of the API contract, and the config file's
                  types. `dh listen` is a dispatcher for one machine
   web/           everything a browser opens, on Effect UI: the public site
-                 (`/`, `/pricing`), the dashboard (`/app`), the component
-                 library both are drawn with, and the Worker that serves
-                 them and passes `/v1` and `/api/auth` on to the API
+                 (`/`, `/pricing`), the dashboard (`/app`), the control
+                 plane's app (served by `admin`, not here), the component
+                 library all three are drawn with, and the Worker that
+                 serves the site and the dashboard and passes `/v1` and
+                 `/api/auth` on to the API
 contexts/      bounded contexts: pure domain and use cases
   delivery/      requests, deliveries and attempts
   routing/       which destinations a source's webhooks go to
@@ -146,15 +155,23 @@ Inside `apps/web/src`:
 ```
 ui/        the component library: one file per component, imported as
            `#ui/<name>`. Presentational only: it knows nothing of webhooks
-lib/       `cn`, which every class is written through (`#lib/cn`)
+lib/       `cn`, which every class is written through (`#lib/cn`), and
+           `format`, how numbers and times are written (`#lib/format`)
 styles/    `tokens.css` (the colours, radii and shadows) and `main.css`
            (Tailwind, themed from the tokens): the one stylesheet
 app/       the dashboard, a single-page app on the API contract
+admin/     the control plane, a single-page app on the admin contract,
+           served by the admin Worker on its own origin
 site/      the public site: pages rendered to HTML on the server, no script
 worker/    the Worker: serves the site and the dashboard's document, and
            forwards the API's paths
-Head.ts    what both documents load: the stylesheet, the font, the icon
-Build.ts   builds the stylesheet and the dashboard's script into `dist/`
+Head.ts    what the site's and the dashboard's documents load: the
+           stylesheet, the font, the icon (the control plane's document,
+           `apps/admin/src/AdminShell.ts`, keeps in step with it by hand)
+Build.ts   builds into two directories: the stylesheet and the dashboard's
+           script into `dist/`, for the web Worker, and the control
+           plane's script and the stylesheet into `dist-admin/`, for the
+           admin Worker
 DevTools.ts  the switch for Effect UI's devtools, in development only
 ```
 
@@ -165,6 +182,16 @@ system's endpoints); `domain/` pure helpers; `components/` what screens
 share that knows about webhooks (a delivery's status, a list's filter);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
+
+Inside the control plane (`src/admin`): laid out as the dashboard is.
+`App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
+the way in, the way out for an account that is not an operator's, or
+`pages/ControlPlane.ts`: the layout (the bar, the tabs, sign-out) and the
+screen the address names. `services/` holds the admin contract's client,
+the three sign-in endpoints the admin origin passes on, and `Failure`;
+`components/` holds `Problem` (a list that could not be read) and
+`ReasonDialog` (the question before a change, with the reason the log
+keeps); `domain/Actions.ts` the operator log in words.
 
 Inside the site (`src/site`): `pages/` has one component per page, and the
 home page's sections under `pages/home/`; `components/` what pages share;
@@ -293,6 +320,14 @@ tests set. The API, ingest and admin Workers all read that switch.
   the keys and the directory row, then `purge` on the object. Every step of
   each is harmless to repeat, so a failed action is put right by running it
   again; a delete for a row already gone purges again and succeeds.
+  The control plane's app (`apps/web/src/admin`) is served by the admin
+  Worker too: its built files are that Worker's static assets
+  (`apps/web/dist-admin`, never the web Worker's `dist`), and every other
+  `GET` that is not `/v1`, `/api/auth` or `/assets` gets its one document
+  (`apps/admin/src/AdminShell.ts`), under a policy as strict as the
+  dashboard's that is never loosened for the devtools, sent `no-store` and
+  `noindex`. The app asks `GET /v1/operator` first: 401 shows the way in at
+  whatever address was opened, 403 the way out.
 - **Who may sign up, and who may sign in.** Better Auth asks
   `SignInPolicy` (`contexts/tenancy`) from two hooks in
   `apps/api/src/Auth.ts`. Sign-up: an address on
@@ -326,17 +361,21 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
 - An adapter implements a context's port. It does not know which app hosts
   it.
 - `packages/api` is shared with clients, so it never imports server code.
-- `apps/cli` and what a browser runs of `apps/web` (`src/app`, `src/site`,
-  `src/ui`, `src/lib`) import the API contract and domain types, never a
-  Worker. What a browser runs imports no adapter, and never anything that
+- `apps/cli` and what a browser runs of `apps/web` (`src/app`,
+  `src/admin`, `src/site`, `src/ui`, `src/lib`) import an API contract and
+  domain types, never a Worker. What a browser runs imports no adapter, and never anything that
   needs Bun or a Worker. The CLI may import one adapter, `adapters/http`,
   because `dh listen` is a dispatcher and must classify an outcome exactly
   as the cloud's does; never the server's storage (`adapters/sqlite`,
   `adapters/d1`).
 - Inside `apps/web`, the component library (`src/ui`, `src/lib`) imports
-  neither the dashboard nor the site, and the dashboard and the site do not
-  import each other: a page of the site is rendered without the dashboard's
-  code, and the dashboard's script carries none of the site.
+  none of the dashboard, the control plane and the site, and those three do
+  not import each other: a page of the site is rendered without the
+  dashboard's code, the dashboard's script carries none of the site, and
+  neither carries anything of the control plane, whose code the public
+  origin never serves. What two of them need goes in the component
+  library: the list's pager is `#ui/listing`, and how times are written
+  `#lib/format`.
 - `e2e/` imports nothing from `contexts/`, `adapters/`, `apps/` or
   `packages/`: it runs Durablehooks, the way a person does.
 - Another app may import `@durablehooks/environment` (the object's contract,
@@ -578,6 +617,37 @@ given by hand. This checks it against a real stack, before you push.
    those results and sends those messages, and says what should have
    happened. See it fail, then fix the screen.
 
+### Add a control plane screen
+
+As "Add a dashboard screen", in `apps/web/src/admin`:
+
+1. Its address in `admin/routes.ts`, with what narrows it in `search`, and
+   in `ScreenRoute` so the layout draws it.
+2. A `Query` per read in `admin/queries/`, on `AdminClient`, failures
+   mapped with `Failure.from`; give it the tag of what it reads
+   (`queries/tags.ts`).
+3. The component in `admin/pages/`, exported as `XPageNoDeps` and `XPage`.
+   A command that changes something names `LogTag` in `invalidates`, as
+   every change is in the operator log, and asks first with
+   `ReasonDialog`. A list pages with `Pager` from `#ui/listing` and says
+   why it could not be read with `Problem`.
+4. Draw it from `pages/ControlPlane.ts`, in the screen switch and, if it
+   has one, in `tabs`.
+5. Test it in `apps/web/test/admin`, and add its action names to
+   `domain/Actions.ts` if it makes new ones.
+
+### Check a control plane screen running
+
+The admin app carries no devtools. Run a stack of your own with sign-in on
+and an operator (free ports and a stage of your own, as "Two
+`alchemy dev` processes must not share a stage" says), with
+`DURABLEHOOKS_AUTH=true`, `DURABLEHOOKS_OPERATORS` and
+`DURABLEHOOKS_SIGNUP_ALLOWLIST` naming `@example.test` addresses, make the
+operator's account on the API (`POST /api/auth/sign-up/email`), and open
+the admin port. After changing the app, `bun run build` and reload: the
+running stack does not build it again. Look at each screen in light and
+dark and at a phone's width.
+
 ### Add a page to the public site
 
 1. Put its words in `apps/web/src/site/Content.ts` and its address in
@@ -705,13 +775,28 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   (`ReviewCode`, never stale); do not poll it.
 - **The stylesheet and the dashboard's script are built when the stack
   starts.** `alchemy.run.ts` runs `apps/web/src/Build.ts` before it plans
-  the web Worker, whose static assets are `apps/web/dist`. A running
+  the web Worker, whose static assets are `apps/web/dist`, and the admin
+  Worker, whose static assets are `apps/web/dist-admin` (the control
+  plane's `admin.js` and `admin.css`). Never put a file for the control
+  plane in `dist/`: the public origin serves all of it, and
+  `apps/web/test/Build.test.ts` checks that nothing of the control plane
+  is there. A running
   `bun run dev` does not build again when the source changes: run
   `bun run --filter @durablehooks/web dev` beside it (it builds with the
   devtools, as `bun run dev` does), and reload without
   the cache (the local asset server keeps answering "not modified" for a
   file it has served before). The site's pages are part of the Worker, so
   a change to one needs the stack restarted.
+- **Locally, a cookie reaches every port of `localhost`.** Cookies are not
+  kept apart by port, so a session made on the local web origin (4402) is
+  also sent to the local admin origin (4403): a tenant signed in to the
+  dashboard who opens the control plane is shown "This account is not an
+  operator", not the way in. Deployed, the origins are different hosts and
+  this cannot happen.
+- **The control plane's document is written by hand.** The admin Worker
+  cannot import `apps/web/src/Head.ts`, so `apps/admin/src/AdminShell.ts`
+  has its own copy of the font, the icon and the meta tags, and names the
+  built files `Build.ts` writes. Change one, and change the other.
 - **A Worker another Worker binds to is declared as a tag, apart from its
   implementation,** as `ApiWorker` and `EnvironmentHost` are. Imported
   whole, a Worker's code is bundled into the importer and run there.

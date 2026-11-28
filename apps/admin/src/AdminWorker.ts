@@ -31,8 +31,15 @@
  *   Worker's own origin (`SameOrigin.ts`).
  * - **Sign-in off.** With `DURABLEHOOKS_AUTH=false` there are no accounts,
  *   so there are no operators, and every request is refused.
+ * - **Its app.** The control plane's single-page app, built from
+ *   `apps/web/src/admin` into `apps/web/dist-admin`, is this Worker's static
+ *   assets, served before it runs: `/assets/admin.js` and
+ *   `/assets/admin.css`. The public web Worker serves another directory, so
+ *   none of it can be downloaded from the public origin. Every other `GET`
+ *   that is not the API or sign-in is answered with the app's one document
+ *   (`AdminShell.ts`), so a reload at any address works.
  *
- * Any other path answers 404: this Worker serves no pages yet.
+ * Any other path, under `/v1`, `/api/auth` or `/assets`, answers 404.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
@@ -89,6 +96,7 @@ import {
   HttpServerResponse,
 } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
+import * as AdminShell from "./AdminShell.ts";
 import * as OperatorView from "./OperatorView.ts";
 import * as SameOrigin from "./SameOrigin.ts";
 import * as SignIn from "./SignIn.ts";
@@ -237,6 +245,11 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
     dev: { port: devPort },
     ...named,
     domain,
+    // The control plane's built script and stylesheet, from the workspace
+    // root, and only those: never the web Worker's `apps/web/dist`.
+    // `alchemy.run.ts` builds them before this Worker is planned. A path
+    // that names no file falls through to `fetch` below.
+    assets: { directory: "apps/web/dist-admin" },
   })),
   Effect.gen(function* () {
     const api = yield* Cloudflare.Workers.Fetch(ApiWorker);
@@ -717,6 +730,35 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
     );
 
     /**
+     * The app's one document, for every `GET` no other route has. The API,
+     * sign-in and the built files keep answering 404 for a path they do
+     * not have, as any unknown path is answered.
+     */
+    const documentRoute = HttpRouter.add(
+      "GET",
+      "/*",
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const reply = AdminShell.respond({
+          method: request.method,
+          path: new URL(request.url, "http://admin").pathname,
+        });
+        return reply === null
+          ? HttpServerResponse.empty({ status: 404 })
+          : reply.body === null
+            ? HttpServerResponse.empty({
+                status: reply.status,
+                headers: reply.headers,
+              })
+            : HttpServerResponse.text(reply.body, {
+                status: reply.status,
+                headers: reply.headers,
+                contentType: reply.headers["content-type"],
+              });
+      }),
+    );
+
+    /**
      * Before any route: with sign-in off every request is refused, and a
      * request that changes something must come from this origin.
      */
@@ -745,6 +787,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       fetch: Layer.mergeAll(
         HttpApiBuilder.layer(AdminApi),
         signInRoutes,
+        documentRoute,
         Guard,
         RetryAfter,
       ).pipe(

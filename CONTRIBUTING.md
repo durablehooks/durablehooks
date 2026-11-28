@@ -74,11 +74,27 @@ Cloudflare account is needed.
 | Admin     | http://localhost:4403     |
 
 The admin Worker is the control plane, for whoever runs the hosted
-service. `bun run dev` runs with sign-in off, so it has no operators and
-refuses every request; it serves no pages yet, only its API under `/v1`.
+service: its app at every address, and its API under `/v1`. `bun run dev`
+runs with sign-in off, so it has no operators and refuses every request.
+To use it, start a stack of your own with sign-in on and an operator (on
+other ports and a stage of its own if `bun run dev` is up), make the
+operator's account, and sign in at the admin address:
 
-The site and the dashboard are one package, `apps/web`. Its stylesheet and
-the dashboard's script are built each time the stack starts. While you work
+```bash
+DURABLEHOOKS_AUTH=true DURABLEHOOKS_OPERATORS=operator@example.test \
+DURABLEHOOKS_SIGNUP_ALLOWLIST=operator@example.test \
+DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601 \
+DURABLEHOOKS_DEV_WEB_PORT=4602 DURABLEHOOKS_DEV_ADMIN_PORT=4603 \
+bun alchemy dev --stage dev_operator
+```
+
+Its script and stylesheet are built into `apps/web/dist-admin`, apart from
+the site's and the dashboard's, when the stack starts; `bun run build`
+builds both again.
+
+The site, the dashboard and the control plane's app are one package,
+`apps/web`. Its stylesheet and the two apps' scripts are built each time
+the stack starts. While you work
 on the dashboard, build them again as the source changes, in another
 terminal, and reload the page without the cache (the local server goes on
 answering "not modified" for a file it has already served):

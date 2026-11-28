@@ -49,7 +49,7 @@ import {
 } from "#ui/table";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
-import * as Format from "../../domain/Format.ts";
+import * as Format from "#lib/format";
 import { ListKeys, ListMembers } from "../../queries/ListKeys.ts";
 import { KeysTag, PlacesTag } from "../../queries/tags.ts";
 import { AppRoute, href, type SettingsSection } from "../../routes.ts";

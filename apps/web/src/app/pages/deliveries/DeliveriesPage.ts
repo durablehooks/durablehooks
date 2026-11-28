@@ -25,14 +25,14 @@ import {
   TableRow,
 } from "#ui/table";
 import { Filter } from "../../components/Filter.ts";
-import { Filters, Pager } from "../../components/Listing.ts";
+import { Filters, Pager } from "#ui/listing";
 import {
   DeliveryStatus,
   failureOf,
   Problem,
   Response,
 } from "../../components/Parts.ts";
-import * as Format from "../../domain/Format.ts";
+import * as Format from "#lib/format";
 import * as Since from "../../domain/Since.ts";
 import { GetActivity } from "../../queries/GetActivity.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";

@@ -35,7 +35,7 @@ import { Dot, Live, Status } from "#ui/status";
 import { RowLink, Table, TableBody, TableCell, TableRow } from "#ui/table";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem, Response } from "../../components/Parts.ts";
-import * as Format from "../../domain/Format.ts";
+import * as Format from "#lib/format";
 import { GetActivity } from "../../queries/GetActivity.ts";
 import { ListDeliveries } from "../../queries/ListDeliveries.ts";
 import { AppRoute, href } from "../../routes.ts";

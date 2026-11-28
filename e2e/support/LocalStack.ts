@@ -60,6 +60,11 @@ export interface Stack {
   readonly ingestUrl: string;
   /** Where the site and the dashboard are served. */
   readonly webUrl: string;
+  /**
+   * Where the control plane is served, on an origin of its own. Empty for
+   * a stack someone else runs that was not given one.
+   */
+  readonly adminUrl: string;
   /** Present when this run started the stack. */
   readonly local: Option.Option<{
     readonly stage: string;
@@ -190,16 +195,15 @@ const startOnce = (options: Options) =>
     const stage = `${Repository.stagePrefix}${yield* Names.word(8)}`;
     const ingestPort = yield* Ports.free;
     const apiPort = yield* Ports.free;
-    // Nothing here asks the site anything yet. It has a port of its own so two
-    // stacks never meet on the default one, 4402.
+    // The site and the control plane each have a port of their own, so two
+    // stacks never meet on the defaults, 4402 and 4403.
     const webPort = yield* Ports.free;
-    // The control plane's Worker, which no journey asks yet, likewise: two
-    // stacks must never meet on its default, 4403.
     const adminPort = yield* Ports.free;
     const canaryEmail = `canary+${stage.replaceAll("_", "-")}@example.com`;
+    // The operator may sign up too: an operator is an ordinary account.
     const allowlist = [
       ...(options.allowlist ?? []),
-      ...(options.signIn ? [canaryEmail] : []),
+      ...(options.signIn ? [canaryEmail, operatorAddress] : []),
     ];
 
     const process = yield* Supervised.start({
@@ -297,11 +301,12 @@ const startOnce = (options: Options) =>
         );
     yield* process
       .ready(
-        "the API, ingest and the site to answer",
+        "the API, ingest, the site and the control plane to answer",
         Effect.all([
           answers(`${apiUrl}${options.signIn ? "/api/auth/ok" : "/v1/whoami"}`),
           answers(`${ingestUrl}/`),
           answers(`${webUrl}/app`),
+          answers(`${adminUrl}/`),
         ]),
         "20 seconds",
       )
@@ -424,6 +429,7 @@ const startOnce = (options: Options) =>
       apiUrl,
       ingestUrl,
       webUrl,
+      adminUrl,
       local: Option.some({
         stage,
         apiPort,
@@ -462,8 +468,8 @@ export const start = Effect.fn("LocalStack.start")(function* (
 
 /**
  * A stack someone else runs, at `DURABLEHOOKS_E2E_<PREFIX>_API_URL`,
- * `..._INGEST_URL` and `..._WEB_URL`. Nothing is started, checked for
- * clean-up or removed.
+ * `..._INGEST_URL`, `..._WEB_URL` and, if it has one to test,
+ * `..._ADMIN_URL`. Nothing is started, checked for clean-up or removed.
  */
 export const attached = (prefix: string, signIn: boolean) =>
   Effect.gen(function* () {
@@ -472,12 +478,16 @@ export const attached = (prefix: string, signIn: boolean) =>
       `DURABLEHOOKS_E2E_${prefix}_INGEST_URL`,
     );
     const webUrl = yield* Config.String(`DURABLEHOOKS_E2E_${prefix}_WEB_URL`);
+    const adminUrl = yield* Config.String(
+      `DURABLEHOOKS_E2E_${prefix}_ADMIN_URL`,
+    ).pipe(Config.withDefault(""));
     const stack: Stack = {
       name: "attached",
       signIn,
       apiUrl: apiUrl.replace(/\/+$/, ""),
       ingestUrl: ingestUrl.replace(/\/+$/, ""),
       webUrl: webUrl.replace(/\/+$/, ""),
+      adminUrl: adminUrl.replace(/\/+$/, ""),
       local: Option.none(),
       tail: () => Effect.succeed(`(attached to ${apiUrl}: no output here)`),
     };

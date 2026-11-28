@@ -1,6 +1,6 @@
 /**
- * What the lists share: the row of filters above one, and the row of links
- * under it that pages through it.
+ * What the lists share, in the dashboard and the control plane: the row of
+ * filters above one, and the row of links under it that pages through it.
  */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
