@@ -34,6 +34,7 @@ import {
   failAs,
   type PersistenceError,
 } from "@durablehooks/kernel/PersistenceError";
+import * as DestinationPolicy from "@durablehooks/routing/domain/DestinationPolicy";
 import { Access } from "@durablehooks/tenancy/application/Access";
 import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
@@ -80,6 +81,14 @@ const domain = Config.String("DURABLEHOOKS_DOMAIN").pipe(
 /** Whether requests must carry credentials. On unless explicitly turned off. */
 const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
   Config.withDefault(true),
+);
+
+/**
+ * Where routing may send: public addresses only, unless this says
+ * otherwise. Routing that names any other destination is refused.
+ */
+const destinationPolicy = DestinationPolicy.fromConfig(
+  "DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS",
 );
 
 type Unavailable = PersistenceError | EnvironmentClient.EnvironmentUnreachable;
@@ -154,6 +163,7 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
   Effect.gen(function* () {
     const objects = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;
+    const destinations = yield* destinationPolicy;
     const auth = yield* Auth;
     const db = yield* ControlDatabaseResource.bind;
 
@@ -406,6 +416,7 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
           )
           .handle("apply", ({ params, payload }) =>
             environment(params).pipe(
+              Effect.tap(() => DestinationPolicy.admit(destinations, payload)),
               Effect.flatMap((object) => object.applyRouting(payload)),
               unavailable,
             ),

@@ -121,6 +121,17 @@ bun dh login --api-url http://localhost:4401
 `dh login` opens the sign-in page in your browser, where you create the
 account the first time and approve the code the terminal shows.
 
+Such a stack also sends only to public addresses, as a deployed one does:
+`dh apply` refuses a destination on `localhost`, and a delivery already
+routed there fails as `unreachable: refused to send to ...`.
+`DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS` opens it, with `all` (what `bun
+run dev` sets) or a list of `host` or `host:port` to except:
+
+```bash
+DURABLEHOOKS_SIGNUP_ALLOWLIST=you@example.com \
+  DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS=localhost:3000 bun alchemy dev
+```
+
 The allowlist is addresses separated by commas. It is deployment
 configuration: never write a real address into a file that is committed.
 
@@ -166,7 +177,9 @@ bun alchemy deploy --stage prod
 ```
 
 It still needs `DURABLEHOOKS_SIGNUP_ALLOWLIST` in its environment, or it
-closes sign-up.
+closes sign-up. `DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS` stays unset for
+`prod`, so it sends only to public addresses; the Deploy job fails if it is
+set.
 
 ### Setting it up, once
 

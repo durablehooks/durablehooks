@@ -26,3 +26,8 @@ There are no releases yet: only `main` is supported, and fixes land there.
 A stack started with `bun run dev`, or with `DURABLEHOOKS_AUTH=false`, runs
 with sign-in off: anyone who can reach it can use it. That is what the
 switch is for, and the README says not to put such a stack on the internet.
+
+A stack with `DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS=all`, as `bun run dev`
+sets it, sends deliveries to any address, `localhost` and private networks
+included. That is what local development needs. Unset, a stack sends only to
+public addresses (docs/definition.md, "Destinations").

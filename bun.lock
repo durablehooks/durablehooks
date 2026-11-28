@@ -51,6 +51,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@durablehooks/delivery": "workspace:*",
+        "@durablehooks/routing": "workspace:*",
         "effect": "catalog:",
       },
       "devDependencies": {
@@ -86,6 +87,7 @@
         "@durablehooks/d1": "workspace:*",
         "@durablehooks/environment": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/routing": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "alchemy": "catalog:",
         "better-auth": "catalog:",
@@ -127,6 +129,7 @@
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/environment": "workspace:*",
         "@durablehooks/http": "workspace:*",
+        "@durablehooks/routing": "workspace:*",
         "alchemy": "catalog:",
         "effect": "catalog:",
       },

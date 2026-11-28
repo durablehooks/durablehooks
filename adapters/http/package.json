@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@durablehooks/delivery": "workspace:*",
+    "@durablehooks/routing": "workspace:*",
     "effect": "catalog:"
   },
   "devDependencies": {

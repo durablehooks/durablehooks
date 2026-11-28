@@ -113,6 +113,10 @@ tests set. Both the API Worker and the ingest Worker read that switch.
 - **Ingest.** The address in `/in/<address>/<source>` is an environment's
   slug, looked up in the directory and cached per isolate. With sign-in off
   it is `local` or an environment identifier, and nothing is looked up.
+- **Where a stack may send.** Only to public addresses, unless
+  `DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS` says otherwise. The API checks
+  routing when it is applied, and `HttpSender` each URL before it sends; the
+  rule is in `contexts/routing/src/domain/DestinationPolicy.ts`.
 - **The control database** is one D1 database. Better Auth owns its tables
   (users, sessions, organizations, members, device codes) and migrates them
   when the stack deploys. Ours (`environments`, `api_keys`) are in `adapters/d1`. A
@@ -315,6 +319,14 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   it that way in a new command.
 - **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
   the stack reads it when it is built. A new one must set it too.
+- **A stack sends only to public addresses** unless
+  `DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS` says otherwise: `all`, or a list
+  of `host` or `host:port` excepted. `bun run dev`, `deliver.test.ts`,
+  `receive.test.ts` and the end-to-end stacks set it (the hosted one to
+  Acme's host and port only). A new test stack that delivers to `localhost`
+  must set it too, or `apply` answers 422 and every delivery fails as
+  `unreachable: refused to send to ...`. The rule is in `DestinationPolicy.ts`
+  and nowhere else. No stack follows a redirect.
 - **An object has one alarm.** Never call `setAlarm` outside the `Wakeup`
   adapter: a second caller would move the sweep's wake-up.
 - **CI deploys `prod` with a token that can do only what the stack does

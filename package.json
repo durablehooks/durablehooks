@@ -43,7 +43,7 @@
     "e2e:down": "bun e2e/down.ts",
     "e2e:status": "bun e2e/status.ts",
     "e2e:reap": "bun e2e/reap.ts",
-    "dev": "DURABLEHOOKS_AUTH=false alchemy dev",
+    "dev": "DURABLEHOOKS_AUTH=false DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS=all alchemy dev",
     "repos:sync": "bun scripts/sync-repos.ts",
     "prepare": "bun scripts/sync-repos.ts"
   },

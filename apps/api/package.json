@@ -17,6 +17,7 @@
     "@durablehooks/d1": "workspace:*",
     "@durablehooks/environment": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/routing": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
     "alchemy": "catalog:",
     "better-auth": "catalog:",

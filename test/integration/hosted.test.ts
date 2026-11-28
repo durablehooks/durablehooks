@@ -20,6 +20,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
 import { local as localEnvironment } from "@durablehooks/kernel/EnvironmentId";
+import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Effect, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
@@ -30,6 +31,9 @@ process.env["DURABLEHOOKS_DEV_INGEST_PORT"] ??= "4500";
 process.env["DURABLEHOOKS_DEV_API_PORT"] ??= "4501";
 process.env["DURABLEHOOKS_DEV_WEB_PORT"] ??= "4502";
 process.env["DURABLEHOOKS_AUTH"] = "true";
+// Unset, as a deployed stack has it: destinations on public addresses only.
+// The files run one after another in one process, and the others set it.
+delete process.env["DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS"];
 // The newcomer signs in with `dh login` to an account that is in no
 // workspace yet, whatever the other tests have given the owner.
 process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] =
@@ -235,6 +239,60 @@ test(
     expect(elsewhere._tag).toBe("Forbidden");
     expect(managing._tag).toBe("Forbidden");
     expect(afterRevoke._tag).toBe("Unauthorized");
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "routing that names a private destination is refused, and changes nothing",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const owner = yield* apiAs(apiUrl, yield* ownerToken);
+    const workspace = yield* owner.workspaces.create({
+      payload: { name: "Destinations" },
+    });
+    const environment = yield* owner.environments.create({
+      params: { workspaceId: workspace.id },
+      payload: { name: "production" },
+    });
+    const params = { environmentId: environment.id };
+    // Never delivered to: nothing is connected to it.
+    const publicRouting = {
+      destinations: { app: { url: "https://example.com/hooks" } },
+      connections: [],
+    };
+
+    const applied = yield* owner.routing.apply({
+      params,
+      payload: Schema.decodeUnknownSync(RoutingDefinition)(publicRouting),
+    });
+    const refused = yield* owner.routing
+      .apply({
+        params,
+        payload: Schema.decodeUnknownSync(RoutingDefinition)({
+          destinations: {
+            app: { url: "https://example.com/hooks" },
+            metadata: { url: "http://169.254.169.254/latest/meta-data/" },
+            internal: { url: "http://10.0.0.1/hooks/app" },
+          },
+          connections: [{ source: "stripe", destination: "internal" }],
+        }),
+      })
+      .pipe(Effect.flip);
+    const inForce = yield* owner.routing.get({ params });
+
+    expect(refused._tag).toBe("DestinationRefused");
+    if (refused._tag === "DestinationRefused") {
+      expect(refused.refusals.map((refusal) => refusal.destination)).toEqual([
+        "metadata",
+        "internal",
+      ]);
+      expect(refused.message).toContain(
+        "internal: refused to send to http://10.0.0.1/hooks/app: 10.0.0.1 is a private address",
+      );
+    }
+    expect(inForce).toEqual(applied);
+    expect(Object.keys(inForce.definition.destinations)).toEqual(["app"]);
   }),
   { timeout: 120_000 },
 );

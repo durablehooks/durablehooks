@@ -21,6 +21,8 @@ process.env["DURABLEHOOKS_DEV_API_PORT"] ??= "4501";
 process.env["DURABLEHOOKS_DEV_WEB_PORT"] ??= "4502";
 // Sign-in off, as `bun run dev` runs it: any environment can be used.
 process.env["DURABLEHOOKS_AUTH"] = "false";
+// Any destination, as `bun run dev` sends: the receivers are on localhost.
+process.env["DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS"] = "all";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: Cloudflare.providers(),

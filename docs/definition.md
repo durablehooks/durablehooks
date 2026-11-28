@@ -45,6 +45,7 @@ Apache-2.0.
 | First deploy        | The `workers.dev` addresses of the owner's Cloudflare account, signed in to with `alchemy profile edit --add Cloudflare`.                                                                                                                                                                                                                                                                                                                                  |
 | Custom domain       | Optional, set when deploying with `DURABLEHOOKS_DOMAIN`. The site is served at the domain itself, with `www.` redirecting to it; the API, sign-in and `/device` at `api.<domain>`; ingest at `in.<domain>`. Every Worker keeps its `workers.dev` address too. The domain's zone must be in the account being deployed to: Cloudflare attaches a custom domain only from the Worker's own account.                                                          |
 | Delivery timeout    | A destination may say how long it has to answer, `timeoutSeconds`: a whole number from 1 to 30, 30 when absent, in the config file and the API alike. A delivery keeps the timeout it was created with, as it keeps its URL. 30 is the ceiling because a claim lasts 90 seconds.                                                                                                                                                                           |
+| Destinations        | Public addresses only: reserved IPv4 and IPv6 blocks, `localhost`, names under `.localhost`, `.local`, `.internal` or `.home.arpa`, and one-label names are refused. `DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS` opens it: `all`, or `host` and `host:port` exceptions. Unset, as on `prod`, is the default. Checked at apply (422) and before each send. A redirect is never followed, on any stack.                                                        |
 | Transient failures  | The control database's adapter sends a statement again after a failure that passes on its own: refused (busy, overloaded) for any statement, outcome unknown (connection lost, database reset) only for a read. Five more tries over about a second, jittered. Better Auth's statements get the same, through the binding it is given. What is left is a 503 with `Retry-After`, never a 500; `dh` asks again on a 503 when the request is safe to repeat. |
 
 ## Architecture
@@ -220,8 +221,25 @@ Each ends in something that runs.
   a second by default, and follows each delivery it saw pending with a call
   of its own until it settles. A stream from the environment's object (the
   same one milestone 5's dashboard needs) would replace both.
-- **A destination can be any URL,** including private addresses. That is
-  right for local development and must be restricted before hosting.
+- **A destination is checked by its URL alone.** A stack sends only to
+  public addresses unless `DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS` says
+  otherwise, checked when routing is applied and again before each send, and
+  redirects are never followed. What stays open:
+  - A name that resolves to a private address. A Worker cannot resolve a
+    name before `fetch`, so only literal addresses and reserved names are
+    refused. On Cloudflare the dispatcher runs on Cloudflare's network,
+    where a private address leads to nothing of ours and there is no
+    metadata service. Cloudflare documents that a Worker's outbound sockets
+    cannot reach `localhost` or private addresses, and that a subrequest to
+    a Cloudflare-owned address is refused (error 1024), but documents no
+    such rule for `fetch` to a private address. A stack hosted anywhere else,
+    such as workerd on a private network, has only the literal check.
+  - A destination at one of our own public addresses, such as an
+    environment's own ingest address, which would loop. It is not checked.
+  - Any port is allowed.
+  - Routing stored before the restriction is not checked again when a stack
+    is deployed. A private destination already stored stays in the routing,
+    and each delivery to it is refused when it would be sent.
 
 ## Open questions
 

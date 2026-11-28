@@ -136,7 +136,7 @@ journey(
     yield* dh.write(
       "durablehooks.config.ts",
       `export default ${JSON.stringify({
-        destinations: { app: { url: "http://localhost:9/hooks/app" } },
+        destinations: { app: { url: "https://app.example.com/hooks/app" } },
         connections: [{ source: "stripe", destination: "app" }],
       })};\n`,
     );
@@ -208,7 +208,7 @@ journey(
     yield* dh.write(
       "durablehooks.config.ts",
       `export default ${JSON.stringify({
-        destinations: { app: { url: "http://localhost:9/hooks/app" } },
+        destinations: { app: { url: "https://app.example.com/hooks/app" } },
         connections: [{ source: "stripe", destination: "app" }],
       })};\n`,
     );

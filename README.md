@@ -100,6 +100,14 @@ with an environment, production, and selects it; `dh use` chooses another.
 After that, commands need no flags, and each one that changes something
 says which environment it acted on. `dh logout` ends the session.
 
+A deployed stack sends only to public addresses. `dh apply` refuses
+routing with a destination on a loopback, private, link-local or other
+reserved address, or at a name such as `localhost` or one under `.local` or
+`.internal`; it names each refused destination and why, and changes
+nothing. The local stack sends anywhere, `localhost` included. No stack
+follows a redirect: a destination that answers with a 3xx has answered,
+and the delivery fails.
+
 The API does not yet say where its ingest Worker is, so `dh send` is told
 with `--ingest-url` or `DURABLEHOOKS_INGEST_URL`. Given either, `dh apply`
 and `dh routing` print whole addresses too.

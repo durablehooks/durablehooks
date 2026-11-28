@@ -9,12 +9,14 @@
  * environment has its own webhook data and its own ingest address
  * (`dh environments --help`; docs/definition.md, "Ingest address").
  *
- * "A destination can be any URL, including private addresses. That is right
- * for local development and must be restricted before hosting"
- * (docs/definition.md, "Known gaps"): the restriction is an expected
- * failure here, tried with addresses no hosted service should call. This
- * stack's own journeys deliver to Acme on `localhost`, so whatever closes
- * the gap has to tell a local stack from a hosted one.
+ * "A deployed stack sends only to public addresses. `dh apply` refuses
+ * routing with a destination on a loopback, private, link-local or other
+ * reserved address, or at a name such as `localhost` or one under `.local`
+ * or `.internal`; it names each refused destination and why, and changes
+ * nothing" (README, "Against a deployed stack"). This stack is started the
+ * way CONTRIBUTING.md runs one "the way it is deployed", with Acme's one
+ * host and port excepted, so its journeys can deliver to Acme; every other
+ * private address, the same host on another port included, is refused.
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
@@ -164,9 +166,16 @@ journey(
     const { environment, cli } = yield* owner;
     const dh = yield* cli();
     const place = yield* environment("private");
+    const before = yield* dh.run("-e", place.id, "routing");
     for (const url of [
       "http://169.254.169.254/latest/meta-data/",
       "http://10.0.0.1/hooks/app",
+      // Loopback, though not on the port excepted for Acme.
+      "http://localhost:1/hooks/app",
+      "http://[::1]/hooks",
+      // 127.0.0.1, written as one number.
+      "http://2130706433/hooks",
+      "http://192.168.1.10/hooks",
     ]) {
       yield* dh.write(
         "private.config.ts",
@@ -179,11 +188,15 @@ journey(
         "--config",
         "private.config.ts",
       );
+      // It names each refused destination, by name and URL.
       expect({ url, code: refused.code }).toEqual({ url, code: 1 });
+      expect(refused.stderr).toContain(`inside: refused to send to ${url}`);
     }
+
+    // Nothing changed.
+    const after = yield* dh.run("-e", place.id, "routing");
+    expect(after.code).toBe(0);
+    expect(after.stdout).toBe(before.stdout);
+    expect(after.stdout).not.toContain("inside");
   }),
-  {
-    failing:
-      "known gap: any URL is accepted as a destination, and the dispatcher would call it",
-  },
 );

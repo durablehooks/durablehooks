@@ -1539,6 +1539,7 @@ dh.pipe(
     SendUsage: (error) => exitWith(error.message),
     IngestUnknown: (error) => exitWith(error.message),
     IngestRefused: (error) => exitWith(error.message),
+    DestinationRefused: (error) => exitWith(error.message),
     HttpClientError: (error) =>
       Effect.flatMap(localStack, (local) => {
         if (error.reason._tag !== "TransportError") {

@@ -2,6 +2,10 @@
  * The sender against a real HTTP server on this machine: what it puts on the
  * wire, and how each way a send can end is reported. How long it waits is
  * tested on the test's clock, against a destination that answers when told.
+ *
+ * The server is on `localhost`, which the default policy refuses, so most
+ * tests send under `anyDestination`, as a local stack does; the policy's
+ * own tests send under the others.
  */
 import { afterAll, beforeAll, describe, expect } from "bun:test";
 import { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
@@ -11,10 +15,17 @@ import { it } from "@durablehooks/testing/it";
 import {
   maxResponseExcerptBytes,
   TimedOut,
+  Unreachable,
 } from "@durablehooks/delivery/domain/Attempt";
 import { Duration, Effect, Fiber, Layer } from "effect";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
+import {
+  anyDestination,
+  Exception,
+  PublicDestinations,
+  publicOnly,
+} from "@durablehooks/routing/domain/DestinationPolicy";
 import * as HttpSender from "../src/HttpSender.ts";
 
 interface Seen {
@@ -41,6 +52,11 @@ beforeAll(() => {
       switch (url.pathname) {
         case "/error":
           return new Response("no thanks", { status: 500 });
+        case "/moved":
+          return new Response(null, {
+            status: 302,
+            headers: { location: "/moved-to" },
+          });
         case "/large":
           return new Response("x".repeat(maxResponseExcerptBytes * 3));
         default:
@@ -89,7 +105,7 @@ describe("HttpSender", () => {
       Effect.gen(function* () {
         seen = [];
 
-        const sent = yield* HttpSender.send(job("/hook"));
+        const sent = yield* HttpSender.send(job("/hook"), anyDestination);
 
         expect(sent.outcome).toMatchObject({
           _tag: "Responded",
@@ -115,7 +131,7 @@ describe("HttpSender", () => {
     "reports an error status as an answer, with the start of its body",
     () =>
       Effect.gen(function* () {
-        const sent = yield* HttpSender.send(job("/error"));
+        const sent = yield* HttpSender.send(job("/error"), anyDestination);
 
         expect(sent.outcome).toMatchObject({ _tag: "Responded", status: 500 });
         expect(
@@ -126,7 +142,7 @@ describe("HttpSender", () => {
 
   it.live("keeps only the start of a large response", () =>
     Effect.gen(function* () {
-      const sent = yield* HttpSender.send(job("/large"));
+      const sent = yield* HttpSender.send(job("/large"), anyDestination);
 
       expect(
         sent.outcome._tag === "Responded" &&
@@ -139,7 +155,10 @@ describe("HttpSender", () => {
     Effect.gen(function* () {
       seen = [];
 
-      const sent = yield* HttpSender.send(job("/hook", { method: "GET" }));
+      const sent = yield* HttpSender.send(
+        job("/hook", { method: "GET" }),
+        anyDestination,
+      );
 
       expect(sent.outcome).toMatchObject({ _tag: "Responded", status: 200 });
       expect(seen[0]?.method).toBe("GET");
@@ -153,6 +172,7 @@ describe("HttpSender", () => {
       Effect.gen(function* () {
         const fiber = yield* HttpSender.send(
           job("/never", { timeoutSeconds: 5 }),
+          anyDestination,
         ).pipe(
           Effect.provide(answersAfter(Duration.hours(1))),
           Effect.forkChild,
@@ -172,6 +192,7 @@ describe("HttpSender", () => {
     Effect.gen(function* () {
       const fiber = yield* HttpSender.send(
         job("/hook", { timeoutSeconds: 1 }),
+        anyDestination,
       ).pipe(
         Effect.provide(answersAfter(Duration.millis(999))),
         Effect.forkChild,
@@ -189,9 +210,82 @@ describe("HttpSender", () => {
       // Port 1 is reserved and nothing listens on it.
       const sent = yield* HttpSender.send(
         job("/hook", { url: "http://localhost:1/hook" }),
+        anyDestination,
       );
 
       expect(sent.outcome._tag).toBe("Unreachable");
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.live("records a redirect as the answer, and does not follow it", () =>
+    Effect.gen(function* () {
+      seen = [];
+
+      const sent = yield* HttpSender.send(job("/moved"), anyDestination);
+
+      expect(sent.outcome).toMatchObject({ _tag: "Responded", status: 302 });
+      expect(seen.map((request) => request.path)).toEqual(["/moved"]);
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+});
+
+describe("HttpSender under a destination policy", () => {
+  it.live("sends nothing to a refused destination, and reports why", () =>
+    Effect.gen(function* () {
+      seen = [];
+
+      const sent = yield* HttpSender.send(job("/hook"), publicOnly);
+
+      expect(sent.outcome).toEqual(
+        new Unreachable({
+          reason: `refused to send to http://localhost:${server.port}/hook: localhost is a name for this machine, and this stack sends only to public addresses`,
+        }),
+      );
+      expect(sent.durationMillis).toBeGreaterThanOrEqual(0);
+      expect(seen).toHaveLength(0);
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.live("sends to a host and port excepted from the restriction", () =>
+    Effect.gen(function* () {
+      seen = [];
+      const policy = new PublicDestinations({
+        exceptions: [
+          new Exception({ host: "localhost", port: server.port ?? 0 }),
+        ],
+      });
+
+      const sent = yield* HttpSender.send(job("/hook"), policy);
+
+      expect(sent.outcome).toMatchObject({ _tag: "Responded", status: 200 });
+      expect(seen).toHaveLength(1);
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.live("refuses the same host on a port the exception does not name", () =>
+    Effect.gen(function* () {
+      seen = [];
+      const policy = new PublicDestinations({
+        exceptions: [
+          new Exception({ host: "localhost", port: (server.port ?? 0) + 1 }),
+        ],
+      });
+
+      const sent = yield* HttpSender.send(job("/hook"), policy);
+
+      expect(sent.outcome._tag).toBe("Unreachable");
+      expect(seen).toHaveLength(0);
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.live("sends anywhere under anyDestination", () =>
+    Effect.gen(function* () {
+      seen = [];
+
+      const sent = yield* HttpSender.send(job("/hook"), anyDestination);
+
+      expect(sent.outcome).toMatchObject({ _tag: "Responded", status: 200 });
+      expect(seen).toHaveLength(1);
     }).pipe(Effect.provide(FetchHttpClient.layer)),
   );
 });

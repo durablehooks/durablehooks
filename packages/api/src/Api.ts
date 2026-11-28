@@ -19,6 +19,7 @@ import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { DestinationRefused } from "@durablehooks/routing/domain/DestinationPolicy";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import {
@@ -266,7 +267,7 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
       params: { environmentId: EnvironmentId },
       payload: RoutingDefinition,
       success: AppliedRouting,
-      error: refused,
+      error: [DestinationRefused.pipe(HttpApiSchema.status(422)), ...refused],
     }).annotateMerge(
       summary("Replace the environment's routing with this definition"),
     ),

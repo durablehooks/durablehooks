@@ -183,6 +183,11 @@ const startOnce = (options: Options) =>
     // stacks never meet on the default one, 4402.
     const webPort = yield* Ports.free;
     const canaryEmail = `canary+${stage.replaceAll("_", "-")}@example.com`;
+    // Where the stack may send. The open stack sends anywhere, as `bun run
+    // dev` does. The hosted one sends only to public addresses, as a
+    // deployed stack does, and to Acme: the one private address its
+    // journeys deliver to, so every other one is refused there.
+    const destinations = options.signIn ? new URL(acme.url).host : "all";
     const allowlist = [
       ...(options.allowlist ?? []),
       ...(options.signIn ? [canaryEmail] : []),
@@ -199,6 +204,7 @@ const startOnce = (options: Options) =>
         DURABLEHOOKS_DEV_API_PORT: String(apiPort),
         DURABLEHOOKS_DEV_WEB_PORT: String(webPort),
         DURABLEHOOKS_SIGNUP_ALLOWLIST: allowlist.join(","),
+        DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS: destinations,
         ...options.env,
       }),
       marker: `--stage ${stage}`,

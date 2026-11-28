@@ -5,6 +5,19 @@
  * destination answering with an error, not answering in time, or not being
  * reachable at all. Deciding what an outcome means for the delivery is the
  * delivery context's job, not this adapter's.
+ *
+ * Before anything goes on the wire the URL is checked against the stack's
+ * destination policy, which a caller must pass: a refused URL is reported as
+ * unreachable, with the reason, and nothing is sent. The check is here as
+ * well as where routing is applied because routing stored before a stack was
+ * restricted is not checked again.
+ *
+ * A redirect is never followed, under any policy: a 3xx is the destination's
+ * answer, recorded with its status, and fails the delivery as any answer
+ * other than a 2xx does. Following it would let a public URL send the
+ * request on to an address the policy refuses, and the policy sees only the
+ * first URL. It is the same on a local stack on purpose, so a destination
+ * that works locally does not start failing when it is hosted.
  */
 import type { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
 import {
@@ -14,8 +27,13 @@ import {
   TimedOut,
   Unreachable,
 } from "@durablehooks/delivery/domain/Attempt";
+import {
+  type DestinationPolicy,
+  describe,
+  refusalFor,
+} from "@durablehooks/routing/domain/DestinationPolicy";
 import { Clock, DateTime, Duration, Effect, Option, Stream } from "effect";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 /** One send, as a dispatcher reports it. */
 export interface Sent {
@@ -61,22 +79,12 @@ const excerptOf = <E, R>(stream: Stream.Stream<Uint8Array, E, R>) =>
     return excerpt;
   });
 
-/**
- * Sends a delivery's request. The destination has as long to answer as the
- * job says, which is the timeout the delivery was created with.
- */
-export const send = Effect.fn("HttpSender.send")(function* (job: DispatchJob) {
-  const timeout = Duration.seconds(job.timeoutSeconds);
-  yield* Effect.annotateCurrentSpan({
-    "durablehooks.delivery.id": job.deliveryId,
-    "durablehooks.request.id": job.requestId,
-    "http.request.method": job.method,
-    "url.full": job.url,
-  });
-  const startedAt = yield* DateTime.now;
-  const startedMillis = yield* Clock.currentTimeMillis;
+/** What `fetch` is told for every send: hand back a redirect, never follow it. */
+const noRedirects: RequestInit = { redirect: "manual" };
 
-  const outcome: AttemptOutcome = yield* Effect.gen(function* () {
+/** Puts the request on the wire and turns whatever comes of it into an outcome. */
+const deliver = (job: DispatchJob, timeout: Duration.Duration) =>
+  Effect.gen(function* () {
     const response = yield* HttpClient.execute(request(job));
     // A body that breaks off part-way still came with a status: keep the
     // answer and whatever of the body arrived.
@@ -90,6 +98,7 @@ export const send = Effect.fn("HttpSender.send")(function* (job: DispatchJob) {
     });
   }).pipe(
     Effect.scoped,
+    Effect.provideService(FetchHttpClient.RequestInit, noRedirects),
     Effect.timeoutOption(timeout),
     Effect.map(
       Option.getOrElse(
@@ -103,6 +112,30 @@ export const send = Effect.fn("HttpSender.send")(function* (job: DispatchJob) {
       ),
     ),
   );
+
+/**
+ * Sends a delivery's request, if the policy lets it be sent to. The
+ * destination has as long to answer as the job says, which is the timeout
+ * the delivery was created with.
+ */
+export const send = Effect.fn("HttpSender.send")(function* (
+  job: DispatchJob,
+  policy: DestinationPolicy,
+) {
+  const timeout = Duration.seconds(job.timeoutSeconds);
+  yield* Effect.annotateCurrentSpan({
+    "durablehooks.delivery.id": job.deliveryId,
+    "durablehooks.request.id": job.requestId,
+    "http.request.method": job.method,
+    "url.full": job.url,
+  });
+  const startedAt = yield* DateTime.now;
+  const startedMillis = yield* Clock.currentTimeMillis;
+
+  const refusal = refusalFor(policy, job.url);
+  const outcome: AttemptOutcome = Option.isSome(refusal)
+    ? new Unreachable({ reason: describe(refusal.value) })
+    : yield* deliver(job, timeout);
 
   const durationMillis = (yield* Clock.currentTimeMillis) - startedMillis;
   yield* Effect.annotateCurrentSpan({

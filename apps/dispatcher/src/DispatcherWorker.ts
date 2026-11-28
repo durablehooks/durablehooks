@@ -10,6 +10,11 @@
  * A message can arrive more than once. That is safe: an environment only
  * hands out a job for a delivery that is still pending, so a repeat finds
  * nothing to send.
+ *
+ * Where it may send is the stack's destination policy, read from
+ * `DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS` when the Worker is built: unset,
+ * only public addresses. A value that does not read fails the Worker, so a
+ * deploy with a mistyped setting fails instead of sending anywhere.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { DispatchMessage } from "@durablehooks/delivery/application/DispatchQueue";
@@ -18,6 +23,7 @@ import { Environment } from "@durablehooks/environment/Environment";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import * as HttpSender from "@durablehooks/http/HttpSender";
+import * as DestinationPolicy from "@durablehooks/routing/domain/DestinationPolicy";
 import { Effect, Option, Schema, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
 
@@ -26,12 +32,18 @@ const maxConcurrentSends = 6;
 
 const decodeMessage = Schema.decodeUnknownOption(DispatchMessage);
 
+/** Where this stack may send: public addresses only, unless this says otherwise. */
+const destinationPolicy = DestinationPolicy.fromConfig(
+  "DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS",
+);
+
 export default class DispatcherWorker extends Cloudflare.Worker<DispatcherWorker>()(
   "Dispatcher",
   { main: import.meta.url },
   Effect.gen(function* () {
     const environments = yield* Environment.from(EnvironmentHost);
     const queue = yield* DeliveryDispatch;
+    const policy = yield* destinationPolicy;
 
     const dispatch = Effect.fn("Dispatcher.dispatch")(function* (
       message: DispatchMessage,
@@ -49,7 +61,7 @@ export default class DispatcherWorker extends Cloudflare.Worker<DispatcherWorker
       if (Option.isNone(job)) {
         return;
       }
-      const sent = yield* HttpSender.send(job.value).pipe(
+      const sent = yield* HttpSender.send(job.value, policy).pipe(
         Effect.provide(FetchHttpClient.layer),
       );
       yield* environment.recordAttempt({

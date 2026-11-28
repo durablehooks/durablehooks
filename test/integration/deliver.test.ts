@@ -28,6 +28,8 @@ process.env["DURABLEHOOKS_DEV_API_PORT"] ??= "4501";
 process.env["DURABLEHOOKS_DEV_WEB_PORT"] ??= "4502";
 // Sign-in off, as `bun run dev` runs it: any environment can be used.
 process.env["DURABLEHOOKS_AUTH"] = "false";
+// Any destination, as `bun run dev` sends: the receivers are on localhost.
+process.env["DURABLEHOOKS_ALLOW_PRIVATE_DESTINATIONS"] = "all";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: Cloudflare.providers(),
@@ -59,6 +61,12 @@ beforeAllBun(() => {
         headers: Object.fromEntries(request.headers),
         body: new Uint8Array(await request.arrayBuffer()),
       });
+      if (url.pathname === "/moved") {
+        return new Response(null, {
+          status: 302,
+          headers: { location: `${url.origin}/moved/here` },
+        });
+      }
       return url.pathname === "/broken"
         ? new Response("not today", { status: 500 })
         : new Response("thanks");
@@ -191,6 +199,34 @@ test(
     expect(byDestination["gone"]?.attempts[0]?.outcome._tag).toBe(
       "Unreachable",
     );
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "a redirect is the destination's answer, and is not followed",
+  // The sender's own test shows this in Bun. This one shows it in the
+  // runtime the dispatcher is deployed on, whose `fetch` is another one.
+  Effect.gen(function* () {
+    const { post, settled } = yield* setUp((base) => ({
+      app: `${base}/moved`,
+    }));
+
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    const detail = yield* settled(deliveryId);
+
+    expect(detail.delivery.status).toBe("failed");
+    expect(detail.delivery.responseStatus).toBe(302);
+    expect(detail.attempts[0]?.outcome).toMatchObject({
+      _tag: "Responded",
+      status: 302,
+    });
+    const arrived = seen.filter(
+      (request) => request.headers["x-durablehooks-delivery-id"] === deliveryId,
+    );
+    expect(arrived.map((request) => request.path)).toEqual(["/moved"]);
   }),
   { timeout: 120_000 },
 );
