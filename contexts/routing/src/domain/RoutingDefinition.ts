@@ -29,6 +29,8 @@ export const maxTimeoutSeconds = 30;
 /** How long a destination is given to answer when it does not say. */
 export const defaultTimeoutSeconds = maxTimeoutSeconds;
 
+const timeoutExpected = `a whole number of seconds from 1 to ${maxTimeoutSeconds}`;
+
 /**
  * How long a destination is given to answer a delivery: a whole number of
  * seconds from 1 to 30. Seconds as a plain number, so a config file and the
@@ -37,12 +39,12 @@ export const defaultTimeoutSeconds = maxTimeoutSeconds;
  * within that.
  */
 export const TimeoutSeconds = Schema.Number.check(
-  Schema.makeFilter(
-    (seconds) =>
-      Number.isInteger(seconds) && seconds >= 1 && seconds <= maxTimeoutSeconds,
-    {
-      expected: `a whole number of seconds from 1 to ${maxTimeoutSeconds}`,
-    },
+  // Both checks say the same, so a fraction and a number out of range are
+  // refused in the same words.
+  Schema.isInt({ expected: timeoutExpected }),
+  Schema.isBetween(
+    { minimum: 1, maximum: maxTimeoutSeconds },
+    { expected: timeoutExpected },
   ),
 );
 

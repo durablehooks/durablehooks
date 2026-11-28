@@ -40,7 +40,7 @@ import {
   type Up,
   type Waiting,
 } from "@durablehooks/api/Relay";
-import type { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
+import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import type { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { Option } from "effect";

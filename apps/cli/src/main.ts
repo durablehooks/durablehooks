@@ -26,15 +26,11 @@ import { Api, defaultPageSize, defaultWindow } from "@durablehooks/api/Api";
 import * as ListenerId from "@durablehooks/api/ListenerId";
 import { Outcome, Presence } from "@durablehooks/api/Relay";
 import { Activity } from "@durablehooks/delivery/application/Activity";
-import {
-  DeliveryDetail,
-  DeliveryPage,
-} from "@durablehooks/delivery/application/Deliveries";
-import {
-  DeliveriesFilter,
-  maxPageSize,
-  RequestPage,
-} from "@durablehooks/delivery/application/Requests";
+import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
+import { DeliveryPage } from "@durablehooks/delivery/application/DeliveryPage";
+import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
+import { maxPageSize } from "@durablehooks/delivery/application/PageSize";
+import { RequestPage } from "@durablehooks/delivery/application/RequestPage";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
@@ -45,7 +41,7 @@ import {
   EnvironmentId,
   local as localEnvironment,
 } from "@durablehooks/kernel/EnvironmentId";
-import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { SourceName } from "@durablehooks/routing/domain/Names";
 import { IssuedApiKey } from "@durablehooks/tenancy/application/ApiKeys";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";

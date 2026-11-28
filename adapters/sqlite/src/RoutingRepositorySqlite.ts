@@ -1,5 +1,5 @@
 /** `RoutingRepository` on the environment database. */
-import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingRepository } from "@durablehooks/routing/application/RoutingRepository";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { RoutingEvent } from "@durablehooks/routing/domain/RoutingEvent";

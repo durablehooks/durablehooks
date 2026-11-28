@@ -1,7 +1,5 @@
-import {
-  DeliveriesFilter,
-  RequestPage,
-} from "@durablehooks/delivery/application/Requests";
+import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
+import { RequestPage } from "@durablehooks/delivery/application/RequestPage";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Query } from "@effect/ui";

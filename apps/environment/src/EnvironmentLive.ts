@@ -15,8 +15,9 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Cloudflare";
-import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
+import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
+import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
 import {
   DispatchQueue,
   DispatchQueueError,
@@ -26,6 +27,7 @@ import {
   IncomingRequest,
   Requests,
 } from "@durablehooks/delivery/application/Requests";
+import { Sweep } from "@durablehooks/delivery/application/Sweep";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -156,6 +158,8 @@ export default Environment.make(
         Layer.mergeAll(
           Requests.layer,
           Deliveries.layer,
+          DeliveryReads.layer,
+          Sweep.layer,
           Routing.layer,
           ActivityOverview.layer,
         ).pipe(
@@ -176,12 +180,14 @@ export default Environment.make(
       );
       const requests = Context.get(services, Requests);
       const deliveries = Context.get(services, Deliveries);
+      const deliveryReads = Context.get(services, DeliveryReads);
+      const sweep = Context.get(services, Sweep);
       const routing = Context.get(services, Routing);
       const activity = Context.get(services, ActivityOverview);
 
       // An alarm that was lost, or never set because the instance stopped
       // between storing a delivery and asking, is set again here.
-      yield* deliveries.scheduleSweep.pipe(
+      yield* sweep.schedule.pipe(
         Effect.catch((error) =>
           Effect.logError("could not schedule the sweep on start", error),
         ),
@@ -204,7 +210,7 @@ export default Environment.make(
         // The wake-up asked for through `Wakeup`. A failure is rethrown so
         // Cloudflare runs the alarm again, backing off between tries.
         alarm: () =>
-          deliveries.sweep.pipe(
+          sweep.run.pipe(
             Effect.tap((swept) =>
               swept.requeued.length === 0
                 ? Effect.void
@@ -266,7 +272,7 @@ export default Environment.make(
           ),
         requestDeliveries: (id: unknown) =>
           decodeRequestId(id).pipe(
-            Effect.flatMap(deliveries.ofRequest),
+            Effect.flatMap(deliveryReads.ofRequest),
             Effect.flatMap(encodeDeliveryDetails),
           ),
         activity: (window: unknown) =>
@@ -276,12 +282,12 @@ export default Environment.make(
           ),
         listDeliveries: (query: unknown) =>
           decodeDeliveriesQuery(query).pipe(
-            Effect.flatMap(deliveries.list),
+            Effect.flatMap(deliveryReads.list),
             Effect.flatMap(encodeDeliveryPage),
           ),
         getDelivery: (id: unknown) =>
           decodeDeliveryId(id).pipe(
-            Effect.flatMap(deliveries.get),
+            Effect.flatMap(deliveryReads.get),
             Effect.flatMap(encodeDeliveryDetail),
           ),
         claimDelivery: (id: unknown) =>

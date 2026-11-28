@@ -2,7 +2,7 @@
  * One request: what was received, exactly as it arrived, and what became
  * of each delivery it was given.
  */
-import type { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
+import type { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import type { Attempt } from "@durablehooks/delivery/domain/Attempt";
 import type { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { Component, Head, UiSchema } from "@effect/ui";

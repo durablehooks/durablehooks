@@ -1,11 +1,11 @@
 /** Values the dashboard's tests share: an environment, a time, some rows. */
 import { Activity } from "@durablehooks/delivery/application/Activity";
-import { RequestListItem } from "@durablehooks/delivery/application/Requests";
+import { RequestListItem } from "@durablehooks/delivery/application/RequestPage";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { DateTime, Schema } from "effect";
 
@@ -40,6 +40,10 @@ export const request = (
     ...overrides,
   });
 
+/**
+ * A failed delivery, unless told otherwise. One told it is pending is
+ * pending as a delivery is: due a look, and with no attempt yet.
+ */
 export const delivery = (
   index: number,
   overrides: Partial<Delivery> = {},
@@ -61,6 +65,13 @@ export const delivery = (
     responseStatus: 500,
     dueAt: null,
     claimedUntil: null,
+    ...(overrides.status === "pending"
+      ? {
+          completedAt: null,
+          attemptCount: 0,
+          dueAt: DateTime.makeUnsafe("2026-11-27T11:54:30Z"),
+        }
+      : {}),
     ...overrides,
   });
 

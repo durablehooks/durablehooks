@@ -12,9 +12,19 @@ import { DeliveryId } from "./DeliveryId.ts";
  */
 export const maxResponseExcerptBytes = 4096;
 
+/** How long something took, in whole milliseconds: never less than none. */
+export const DurationMillis = Schema.Int.check(
+  Schema.isGreaterThanOrEqualTo(0),
+);
+
+/** A status a server can answer with: 100 to 599. */
+export const ResponseStatus = Schema.Int.check(
+  Schema.isBetween({ minimum: 100, maximum: 599 }),
+);
+
 /** The destination answered. Any status counts, including errors. */
 export class Responded extends Schema.TaggedClass<Responded>()("Responded", {
-  status: Schema.Int,
+  status: ResponseStatus,
   contentType: Schema.NullOr(Schema.String),
   /** The first bytes of the response body, up to the excerpt limit. */
   bodyExcerpt: Schema.Uint8Array,
@@ -30,7 +40,7 @@ export class Unreachable extends Schema.TaggedClass<Unreachable>()(
 
 /** The destination did not answer in time. */
 export class TimedOut extends Schema.TaggedClass<TimedOut>()("TimedOut", {
-  afterMillis: Schema.Int,
+  afterMillis: DurationMillis,
 }) {}
 
 export const AttemptOutcome = Schema.Union([Responded, Unreachable, TimedOut]);
@@ -58,8 +68,8 @@ export class Attempt extends Schema.Class<Attempt>(
   id: AttemptId,
   deliveryId: DeliveryId,
   /** 1 for a delivery's first attempt, 2 for its second, and so on. */
-  number: Schema.Int,
+  number: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
   startedAt: Schema.DateTimeUtc,
-  durationMillis: Schema.Int,
+  durationMillis: DurationMillis,
   outcome: AttemptOutcome,
 }) {}

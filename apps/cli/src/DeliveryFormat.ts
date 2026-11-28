@@ -1,5 +1,5 @@
 /** How deliveries and routing are shown in a terminal. */
-import type { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
+import type { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import type { AttemptOutcome } from "@durablehooks/delivery/domain/Attempt";
 import {
   type Delivery,
@@ -7,7 +7,7 @@ import {
   maxWaitForMachine,
 } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import type { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { DateTime } from "effect";
 import { bodyText } from "./RequestFormat.ts";
 

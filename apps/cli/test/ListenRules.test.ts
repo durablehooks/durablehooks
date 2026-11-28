@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { ListenerId } from "@durablehooks/api/ListenerId";
 import * as Relay from "@durablehooks/api/Relay";
-import { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
+import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";

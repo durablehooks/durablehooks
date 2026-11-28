@@ -11,7 +11,9 @@ import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Duration, Effect, Schema } from "effect";
 import {
   type Attempt,
+  DurationMillis,
   OutcomeKind,
+  ResponseStatus,
   responseStatus,
   succeeded,
 } from "./Attempt.ts";
@@ -31,12 +33,14 @@ export const DeliveryStatus = Schema.Literals([
 export type DeliveryStatus = typeof DeliveryStatus.Type;
 
 /**
- * How long a destination is given to answer one attempt, in whole seconds.
- * At most 30: well inside `claimLease`, which must outlast a send and its
- * report.
+ * The longest a destination is given to answer one attempt, in seconds:
+ * well inside `claimLease`, which must outlast a send and its report.
  */
+export const maxTimeoutSeconds = 30;
+
+/** How long a destination is given to answer one attempt, in whole seconds. */
 export const TimeoutSeconds = Schema.Int.check(
-  Schema.isBetween({ minimum: 1, maximum: 30 }),
+  Schema.isBetween({ minimum: 1, maximum: maxTimeoutSeconds }),
 );
 
 /**
@@ -131,54 +135,96 @@ const nextLookAfter = (
     maxRequeueDelay,
   );
 
+/**
+ * What holds between a delivery's fields whatever has happened to it, so a
+ * delivery that could not have come about is refused wherever one is made
+ * or read: a pending one has a time to be looked at again and no attempt
+ * yet; a settled one has an attempt, a time it settled, and nothing left
+ * scheduled or claimed.
+ */
+const lifecycle = Schema.makeFilter(
+  (delivery: {
+    readonly status: DeliveryStatus;
+    readonly completedAt: DateTime.Utc | null;
+    readonly attemptCount: number;
+    readonly dueAt: DateTime.Utc | null;
+    readonly claimedUntil: DateTime.Utc | null;
+  }) => {
+    if (delivery.status === "pending") {
+      if (delivery.dueAt === null) return "a pending delivery has a dueAt";
+      if (delivery.completedAt !== null) {
+        return "a pending delivery has no completedAt";
+      }
+      if (delivery.attemptCount !== 0) {
+        return "a pending delivery has had no attempt";
+      }
+      return undefined;
+    }
+    if (delivery.completedAt === null) {
+      return "a settled delivery has a completedAt";
+    }
+    if (delivery.attemptCount < 1) {
+      return "a settled delivery has had an attempt";
+    }
+    if (delivery.dueAt !== null) return "a settled delivery has no dueAt";
+    if (delivery.claimedUntil !== null) {
+      return "a settled delivery is not claimed";
+    }
+    return undefined;
+  },
+  { expected: "a delivery in a state it can be in" },
+);
+
 export class Delivery extends Schema.Class<Delivery>(
   "@durablehooks/delivery/Delivery",
-)({
-  id: DeliveryId,
-  environmentId: EnvironmentId,
-  requestId: RequestId,
-  /**
-   * The source its request came from, copied here so deliveries can be
-   * listed and counted by source without reading their requests. `null`
-   * for a delivery made before sources were recorded.
-   */
-  source: Schema.NullOr(Schema.String),
-  destination: Schema.NonEmptyString,
-  url: Schema.NonEmptyString,
-  /** How long the destination was given to answer when this was created. */
-  timeoutSeconds: TimeoutSeconds,
-  /**
-   * Who sends it, fixed when it was created. Every delivery made before
-   * there was a choice went through the dispatcher, which the constructor
-   * fills in when it is not given.
-   */
-  via: DeliveryVia.pipe(
-    Schema.withConstructorDefault(Effect.succeed("dispatch" as const)),
-  ),
-  status: DeliveryStatus,
-  createdAt: Schema.DateTimeUtc,
-  /** When the delivery stopped being pending. */
-  completedAt: Schema.NullOr(Schema.DateTimeUtc),
-  /** How many attempts have been recorded. */
-  attemptCount: Schema.Int,
-  /** What kind of outcome the last attempt had, when there was one. */
-  lastOutcome: Schema.NullOr(OutcomeKind),
-  /** How long the last attempt took, when there was one. */
-  lastDurationMillis: Schema.NullOr(Schema.Int),
-  /** The status of the last attempt's response, when there was one. */
-  responseStatus: Schema.NullOr(Schema.Int),
-  /**
-   * While pending: if the delivery is still pending at this time, the sweep
-   * looks at it again (puts it on the queue again, or tells a machine).
-   * `null` once it is no longer pending.
-   */
-  dueAt: Schema.NullOr(Schema.DateTimeUtc),
-  /**
-   * A dispatcher, or a machine, is sending the delivery and has it to
-   * itself until this time. `null` when nobody has claimed it.
-   */
-  claimedUntil: Schema.NullOr(Schema.DateTimeUtc),
-}) {
+)(
+  Schema.Struct({
+    id: DeliveryId,
+    environmentId: EnvironmentId,
+    requestId: RequestId,
+    /**
+     * The source its request came from, copied here so deliveries can be
+     * listed and counted by source without reading their requests. `null`
+     * for a delivery made before sources were recorded.
+     */
+    source: Schema.NullOr(Schema.String),
+    destination: Schema.NonEmptyString,
+    url: Schema.NonEmptyString,
+    /** How long the destination was given to answer when this was created. */
+    timeoutSeconds: TimeoutSeconds,
+    /**
+     * Who sends it, fixed when it was created. Every delivery made before
+     * there was a choice went through the dispatcher, which the constructor
+     * fills in when it is not given.
+     */
+    via: DeliveryVia.pipe(
+      Schema.withConstructorDefault(Effect.succeed("dispatch" as const)),
+    ),
+    status: DeliveryStatus,
+    createdAt: Schema.DateTimeUtc,
+    /** When the delivery stopped being pending. */
+    completedAt: Schema.NullOr(Schema.DateTimeUtc),
+    /** How many attempts have been recorded. */
+    attemptCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    /** What kind of outcome the last attempt had, when there was one. */
+    lastOutcome: Schema.NullOr(OutcomeKind),
+    /** How long the last attempt took, when there was one. */
+    lastDurationMillis: Schema.NullOr(DurationMillis),
+    /** The status of the last attempt's response, when there was one. */
+    responseStatus: Schema.NullOr(ResponseStatus),
+    /**
+     * While pending: if the delivery is still pending at this time, the sweep
+     * looks at it again (puts it on the queue again, or tells a machine).
+     * `null` once it is no longer pending.
+     */
+    dueAt: Schema.NullOr(Schema.DateTimeUtc),
+    /**
+     * A dispatcher, or a machine, is sending the delivery and has it to
+     * itself until this time. `null` when nobody has claimed it.
+     */
+    claimedUntil: Schema.NullOr(Schema.DateTimeUtc),
+  }).check(lifecycle),
+) {
   /** A delivery just created for a request: pending, and due a check soon. */
   static create(input: {
     readonly id: DeliveryId;
@@ -227,13 +273,36 @@ export class Delivery extends Schema.Class<Delivery>(
     );
   }
 
-  /** Whether the delivery should be put on the queue again now. */
+  /**
+   * Whether the sweep is to look at the delivery now: it is pending and its
+   * `dueAt` has passed. The sweep's query finds these; this is the rule it
+   * checks each one it is given against.
+   */
   isDue(now: DateTime.Utc): boolean {
     return (
       this.isPending &&
       this.dueAt !== null &&
       DateTime.isLessThanOrEqualTo(this.dueAt, now)
     );
+  }
+
+  /**
+   * Whether a machine that asks for work may be given the delivery now: it
+   * is pending, a machine's to send, held by nobody, and has not waited out
+   * `maxWaitForMachine`. One past its wait is the sweep's to give up, even
+   * in the moments before the sweep comes for it.
+   */
+  isTakeable(now: DateTime.Utc): boolean {
+    return (
+      !this.isDispatched &&
+      this.isClaimable(now) &&
+      DateTime.isLessThan(now, this.waitEndsAt)
+    );
+  }
+
+  /** When a delivery for a machine stops waiting for one. */
+  get waitEndsAt(): DateTime.Utc {
+    return DateTime.addDuration(this.createdAt, maxWaitForMachine);
   }
 
   /**
@@ -253,7 +322,7 @@ export class Delivery extends Schema.Class<Delivery>(
     if (this.isDispatched) {
       return { _tag: "Requeue" };
     }
-    const end = DateTime.addDuration(this.createdAt, maxWaitForMachine);
+    const end = this.waitEndsAt;
     if (DateTime.isLessThanOrEqualTo(end, now)) {
       return {
         _tag: "GiveUp",

@@ -4,12 +4,13 @@
  * tested on the test's clock, against a destination that answers when told.
  */
 import { afterAll, beforeAll, describe, expect } from "bun:test";
-import { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
+import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { it } from "@durablehooks/testing/it";
 import {
   maxResponseExcerptBytes,
+  succeeded,
   TimedOut,
 } from "@durablehooks/delivery/domain/Attempt";
 import { Duration, Effect, Fiber, Layer } from "effect";
@@ -38,7 +39,24 @@ beforeAll(() => {
         headers: Object.fromEntries(request.headers),
         body: new Uint8Array(await request.arrayBuffer()),
       });
+      const redirect = /^\/redirect\/(\d+)$/.exec(url.pathname);
+      if (redirect !== null) {
+        return new Response(null, {
+          status: Number(redirect[1]),
+          headers: { location: "/hook" },
+        });
+      }
       switch (url.pathname) {
+        case "/stall":
+          // Answers, sends the start of a body, and never finishes it.
+          return new Response(
+            new ReadableStream({
+              start: (controller) => {
+                controller.enqueue(new TextEncoder().encode("partial"));
+              },
+            }),
+            { headers: { "content-type": "text/plain" } },
+          );
         case "/error":
           return new Response("no thanks", { status: 500 });
         case "/large":
@@ -52,7 +70,9 @@ beforeAll(() => {
   });
 });
 
-afterAll(() => server.stop(true));
+afterAll(async () => {
+  await server.stop(true);
+});
 
 const job = (path: string, overrides: Partial<DispatchJob> = {}) =>
   new DispatchJob({
@@ -79,6 +99,52 @@ const answersAfter = (delay: Duration.Duration) =>
       ),
     ),
   );
+
+/**
+ * A destination that answers 200 at once, sends the start of its body, and
+ * never the rest.
+ */
+const answersWithSlowBody = Layer.succeed(
+  HttpClient.HttpClient,
+  HttpClient.make((request) =>
+    Effect.succeed(
+      HttpClientResponse.fromWeb(
+        request,
+        new Response(
+          new ReadableStream({
+            start: (controller) => {
+              controller.enqueue(new TextEncoder().encode("start"));
+            },
+          }),
+        ),
+      ),
+    ),
+  ),
+);
+
+/**
+ * A destination that answers, sends part of its body and hangs up. Faked
+ * rather than served: whether fetch hands over the bytes that came before a
+ * real socket closed depends on timing, and the test must not.
+ */
+const breaksOff = Layer.succeed(
+  HttpClient.HttpClient,
+  HttpClient.make((request) =>
+    Effect.succeed(
+      HttpClientResponse.fromWeb(
+        request,
+        new Response(
+          new ReadableStream({
+            pull: (controller) => {
+              controller.enqueue(new TextEncoder().encode("partial"));
+              controller.error(new Error("connection reset"));
+            },
+          }),
+        ),
+      ),
+    ),
+  ),
+);
 
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
@@ -192,6 +258,94 @@ describe("HttpSender", () => {
       );
 
       expect(sent.outcome._tag).toBe("Unreachable");
+      // The request, and what went wrong with it.
+      const reason =
+        sent.outcome._tag === "Unreachable" ? sent.outcome.reason : "";
+      expect(reason).toContain("http://localhost:1/hook");
+      expect(reason).toMatch(/ECONNREFUSED|refused|Unable to connect/i);
     }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.live("says when a destination's name does not resolve", () =>
+    Effect.gen(function* () {
+      // `.invalid` is reserved never to resolve.
+      const sent = yield* HttpSender.send(
+        job("/hook", { url: "http://durablehooks.invalid/hook" }),
+      );
+
+      expect(sent.outcome._tag).toBe("Unreachable");
+      expect(
+        sent.outcome._tag === "Unreachable" ? sent.outcome.reason : "",
+      ).toMatch(/ENOTFOUND|not found|resolve/i);
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  for (const status of [301, 302, 307]) {
+    it.live(
+      `does not follow a ${status}: the redirect is the answer, and not a success`,
+      () =>
+        Effect.gen(function* () {
+          seen = [];
+
+          const sent = yield* HttpSender.send(job(`/redirect/${status}`));
+
+          expect(sent.outcome).toMatchObject({ _tag: "Responded", status });
+          expect(succeeded(sent.outcome)).toBe(false);
+          // Only the request the sender made reached the destination: no
+          // second one, bodiless, to where it pointed.
+          expect(seen.map((request) => request.path)).toEqual([
+            `/redirect/${status}`,
+          ]);
+          expect(seen[0]?.method).toBe("POST");
+        }).pipe(Effect.provide(FetchHttpClient.layer)),
+    );
+  }
+
+  it.live(
+    "keeps the answer of a destination whose body stalls, with what of it arrived",
+    () =>
+      Effect.gen(function* () {
+        const sent = yield* HttpSender.send(
+          job("/stall", { timeoutSeconds: 1 }),
+        );
+
+        expect(sent.outcome).toMatchObject({
+          _tag: "Responded",
+          status: 200,
+          contentType: "text/plain",
+        });
+        expect(
+          sent.outcome._tag === "Responded" && text(sent.outcome.bodyExcerpt),
+        ).toBe("partial");
+      }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.effect("keeps what arrived of a body that breaks off", () =>
+    Effect.gen(function* () {
+      const sent = yield* HttpSender.send(job("/hook"));
+
+      expect(sent.outcome).toMatchObject({ _tag: "Responded", status: 200 });
+      expect(
+        sent.outcome._tag === "Responded" && text(sent.outcome.bodyExcerpt),
+      ).toBe("partial");
+    }).pipe(Effect.provide(breaksOff)),
+  );
+
+  it.effect(
+    "times the answer alone: a body slower than the timeout keeps the answer",
+    () =>
+      Effect.gen(function* () {
+        const fiber = yield* HttpSender.send(
+          job("/hook", { timeoutSeconds: 1 }),
+        ).pipe(Effect.provide(answersWithSlowBody), Effect.forkChild);
+        yield* TestClock.adjust("1 second");
+        yield* TestClock.adjust(HttpSender.excerptWait);
+        const sent = yield* Fiber.join(fiber);
+
+        expect(sent.outcome).toMatchObject({ _tag: "Responded", status: 200 });
+        expect(
+          sent.outcome._tag === "Responded" && text(sent.outcome.bodyExcerpt),
+        ).toBe("start");
+      }),
   );
 });

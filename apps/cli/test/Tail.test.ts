@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { RequestListItem } from "@durablehooks/delivery/application/Requests";
+import { RequestListItem } from "@durablehooks/delivery/application/RequestPage";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRequest";
@@ -51,7 +51,7 @@ const delivery = (
     lastOutcome: status === "delivered" ? "Responded" : null,
     lastDurationMillis: status === "delivered" ? 12 : null,
     responseStatus: status === "delivered" ? 200 : null,
-    dueAt: null,
+    dueAt: status === "pending" ? at(n) : null,
     claimedUntil: null,
   });
 

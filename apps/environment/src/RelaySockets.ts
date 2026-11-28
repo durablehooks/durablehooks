@@ -262,7 +262,7 @@ export const make = Effect.fn("RelaySockets.make")(function* (
     reported: Outcome,
   ) {
     const deliveries = yield* Deliveries;
-    const durationMillis = Math.max(0, reported.durationMillis);
+    const { durationMillis } = reported;
     const startedAt = DateTime.subtractDuration(
       yield* DateTime.now,
       Duration.millis(durationMillis),

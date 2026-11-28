@@ -3,7 +3,7 @@
  * requests arrive and deliveries settle, and read back over a window.
  */
 import { describe, expect } from "bun:test";
-import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
+import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { Requests } from "@durablehooks/delivery/application/Requests";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";

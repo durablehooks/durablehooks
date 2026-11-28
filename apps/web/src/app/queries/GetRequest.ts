@@ -1,4 +1,4 @@
-import { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
+import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";

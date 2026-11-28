@@ -1,3 +1,7 @@
+/**
+ * A received request kept exactly as it arrived: its body byte for byte, its
+ * size limit, and the summary a list shows of it.
+ */
 import { describe, expect, test } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Schema } from "effect";

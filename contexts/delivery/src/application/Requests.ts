@@ -10,6 +10,7 @@ import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { Delivery, DeliveryTarget } from "../domain/Delivery.ts";
+import { noDeliveries } from "../domain/DeliveryCounts.ts";
 import {
   DeliveryCreated,
   type DeliveryEvent,
@@ -27,6 +28,13 @@ import * as RequestId from "../domain/RequestId.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { DispatchQueue } from "./DispatchQueue.ts";
 import { Listeners } from "./Listeners.ts";
+import { queueDeliveries } from "./queueDeliveries.ts";
+import { RequestNotFound } from "./RequestNotFound.ts";
+import {
+  type ListRequestsQuery,
+  RequestListItem,
+  type RequestPage,
+} from "./RequestPage.ts";
 import { RequestRepository } from "./RequestRepository.ts";
 import { Wakeup } from "./Wakeup.ts";
 
@@ -68,59 +76,6 @@ export class Received extends Schema.Class<Received>(
   deliveries: Schema.Array(DeliveryId.DeliveryId),
 }) {}
 
-/** The largest page `list` returns, whatever the caller asks for. */
-export const maxPageSize = 100;
-
-/**
- * Which requests a list is narrowed to by what became of their deliveries:
- * those with a delivery that failed, those with one still pending, or those
- * routing sent nowhere.
- */
-export const DeliveriesFilter = Schema.Literals(["failed", "pending", "none"]);
-export type DeliveriesFilter = typeof DeliveriesFilter.Type;
-
-export const ListRequestsQuery = Schema.Struct({
-  limit: Schema.Int.check(
-    Schema.isBetween({ minimum: 1, maximum: maxPageSize }),
-  ),
-  /** Return only requests older than this one. */
-  before: Schema.optional(RequestId.RequestId),
-  /** Return only requests from this source. */
-  source: Schema.optional(Schema.String),
-  /** Return only requests whose deliveries are in this state. */
-  deliveries: Schema.optional(DeliveriesFilter),
-  /** Return only requests received at or after this time. */
-  since: Schema.optional(Schema.DateTimeUtc),
-});
-export type ListRequestsQuery = typeof ListRequestsQuery.Type;
-
-/** How many of a request's deliveries are in each state. */
-export const DeliveryCounts = Schema.Struct({
-  pending: Schema.Int,
-  delivered: Schema.Int,
-  failed: Schema.Int,
-});
-export type DeliveryCounts = typeof DeliveryCounts.Type;
-
-/**
- * A request as a list shows it: its summary, and where its deliveries
- * stand. The counts are read when the list is, because deliveries go on
- * changing after the request, which never does.
- */
-export class RequestListItem extends Schema.Class<RequestListItem>(
-  "@durablehooks/delivery/RequestListItem",
-)({
-  ...ReceivedRequestSummary.fields,
-  deliveries: DeliveryCounts,
-}) {}
-
-export const RequestPage = Schema.Struct({
-  items: Schema.Array(RequestListItem),
-  /** Pass as `before` for the next page. `null` on the last page. */
-  next: Schema.NullOr(RequestId.RequestId),
-});
-export type RequestPage = typeof RequestPage.Type;
-
 /** The body is larger than a request may carry. Nothing was stored. */
 export class PayloadTooLarge extends Schema.TaggedError<PayloadTooLarge>()(
   "PayloadTooLarge",
@@ -129,15 +84,6 @@ export class PayloadTooLarge extends Schema.TaggedError<PayloadTooLarge>()(
     limit: Schema.Int,
   },
 ) {}
-
-export class RequestNotFound extends Schema.TaggedError<RequestNotFound>()(
-  "RequestNotFound",
-  {
-    id: RequestId.RequestId,
-  },
-) {}
-
-const noDeliveries: DeliveryCounts = { pending: 0, delivered: 0, failed: 0 };
 
 export class Requests extends Context.Service<
   Requests,
@@ -149,7 +95,7 @@ export class Requests extends Context.Service<
      *
      * It succeeds once the webhook is stored. If the queue then refuses the
      * deliveries, they stay `pending`: the webhook is safe, it has not been
-     * sent on yet, and `Deliveries.sweep` queues them again. A nudge that
+     * sent on yet, and the sweep (`Sweep`) queues them again. A nudge that
      * goes nowhere is the same: the delivery waits, and the sweep nudges.
      */
     readonly receive: (
@@ -226,26 +172,14 @@ export class Requests extends Context.Service<
         const dispatched = deliveries.filter(
           (delivery) => delivery.isDispatched,
         );
-        if (dispatched.length > 0) {
-          // The webhook is stored: from here on the sender must get a
-          // success. A queue failure leaves the deliveries pending, and the
-          // sweep queues them again when they fall due.
-          yield* queue
-            .enqueue(
-              dispatched.map((delivery) => ({
-                environmentId: delivery.environmentId,
-                deliveryId: delivery.id,
-              })),
-            )
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logError(
-                  "deliveries not queued: left to the sweep",
-                  error,
-                ),
-              ),
-            );
-        }
+        // The webhook is stored: from here on the sender must get a
+        // success. A queue failure leaves the deliveries pending, and the
+        // sweep queues them again when they fall due.
+        yield* queueDeliveries(
+          queue,
+          dispatched,
+          "deliveries not queued: left to the sweep",
+        );
 
         if (deliveries.some((delivery) => !delivery.isDispatched)) {
           // The webhook is stored, so nothing here may fail the receive;

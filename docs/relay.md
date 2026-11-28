@@ -324,8 +324,8 @@ What the delivery context learns:
 - **A delivery knows how it is sent**: `via`, `"dispatch"` or `"listen"`,
   fixed when it is created, as its URL and timeout are. A new column with a
   default, and a partial index over pending deliveries by `via`.
-- **`Requests.receive` and `Deliveries.sweep` hand a delivery to the right
-  sender.** Deliveries for the dispatcher go on the queue as now. For the
+- **`Requests.receive` and the sweep (`Sweep.run`) hand a delivery to the
+  right sender.** Deliveries for the dispatcher go on the queue as now. For the
   rest there is a second port beside `DispatchQueue`, `Listeners`, with one
   method, `nudge`, which the environment object implements by sending
   `Waiting` to the listener's socket, if there is one.

@@ -1,5 +1,5 @@
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { Query } from "@effect/ui";
 import { Effect, Layer } from "effect";
 import { DashboardApi } from "../services/DashboardApi.ts";

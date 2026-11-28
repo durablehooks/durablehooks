@@ -181,18 +181,19 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    (`recordAttempt`). The object settles the delivery.
 4. A delivery nobody settled is queued again. Every pending delivery has a
    `dueAt`, and the object keeps its one alarm on the earliest of them
-   (the `Wakeup` port). When the alarm fires, `Deliveries.sweep` queues what
-   is due. A claim holds a delivery for 90 seconds, so a second message for
+   (the `Wakeup` port). When the alarm fires, `Sweep.run` queues what is
+   due. A claim holds a delivery for 90 seconds, so a second message for
    it finds nothing to do while the first is being sent.
 5. A delivery whose destination says `via: "listen"` is never queued: a
    machine running `dh listen` sends it, over the relay's socket
    (docs/relay.md). The nudge is the `Listeners` port, a `Waiting` frame on
    the listener's socket. The machine asks with `Take` and is given the
-   oldest one nobody holds (`Deliveries.take`, claimed as `claimDelivery`
-   claims), sends it with `HttpSender` and reports `Outcome`, recorded as
-   the machine's attempt. When one falls due the sweep nudges again, once
-   per sweep, and fails it as `Unreachable` an hour after it was created.
-   An attempt is taken only from the sender a delivery belongs to.
+   oldest one nobody holds and younger than an hour (`Deliveries.take`,
+   claimed as `claimDelivery` claims), sends it with `HttpSender` and
+   reports `Outcome`, recorded as the machine's attempt. When one falls
+   due the sweep nudges again, once per sweep, and fails it as
+   `Unreachable` an hour after it was created. An attempt is taken only
+   from the sender a delivery belongs to.
 
 Contexts never import each other. `EnvironmentLive.ts` hosts both and joins
 them: it is the only place that knows routing's answer becomes delivery's
@@ -610,9 +611,15 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   registered.** A webhook sent before `alchemy dev` prints `Done` is
   delivered by the sweep 30 seconds later, not at once. Tests are safe:
   `deploy` returns after the consumer is registered.
-- **SQLite uses a partial index only when it can see the condition.** The
-  sweep's queries write `status = 'pending'` into the SQL. Bound as a
-  parameter, the same condition scans the table.
+- **SQLite uses a partial index only when it can see the condition, and
+  even then may not.** The sweep's queries and a machine's `take` write
+  `status = 'pending'` into the SQL: bound as a parameter, the condition
+  cannot match the index. And with no statistics, which nothing gathers in
+  an environment's database, the planner prefers any other index that
+  begins with `status`, so those queries also name their index with
+  `INDEXED BY` (`adapters/sqlite/src/DeliveryRepositorySqlite.ts`), and
+  `Migrations.test.ts` checks each one's plan. A new index that begins with
+  `status` can change the plan of a query that does not name its own.
 - **D1 has no transactions and no `db.batch` in this Drizzle build.** Every
   method of a control-database repository is one statement. Do not call
   `db.transaction` there: it dies at runtime.

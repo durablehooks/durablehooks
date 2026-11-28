@@ -36,7 +36,7 @@ import {
   protocolVersion,
   UpFrame,
 } from "@durablehooks/api/Relay";
-import type { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
+import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { Unreachable } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";

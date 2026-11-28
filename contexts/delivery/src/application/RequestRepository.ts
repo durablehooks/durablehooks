@@ -4,6 +4,7 @@
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type Effect, type Option } from "effect";
+import type { DeliveriesFilter } from "../domain/DeliveriesFilter.ts";
 import type { Delivery } from "../domain/Delivery.ts";
 import type { DeliveryEvent } from "../domain/DeliveryEvent.ts";
 import type {
@@ -37,7 +38,7 @@ export class RequestRepository extends Context.Service<
       readonly before: RequestId | undefined;
       readonly notBefore: RequestId | undefined;
       readonly source: string | undefined;
-      readonly deliveries: "failed" | "pending" | "none" | undefined;
+      readonly deliveries: DeliveriesFilter | undefined;
     }) => Effect.Effect<
       ReadonlyArray<ReceivedRequestSummary>,
       PersistenceError

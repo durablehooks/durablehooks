@@ -12,7 +12,7 @@ import {
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
-import type { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
+import type { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";

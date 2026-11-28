@@ -5,24 +5,20 @@
  * that is not here does not exist for clients.
  */
 import { Activity } from "@durablehooks/delivery/application/Activity";
-import {
-  DeliveryDetail,
-  DeliveryNotFound,
-  DeliveryPage,
-} from "@durablehooks/delivery/application/Deliveries";
-import {
-  DeliveriesFilter,
-  maxPageSize,
-  RequestNotFound,
-  RequestPage,
-} from "@durablehooks/delivery/application/Requests";
+import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
+import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
+import { DeliveryPage } from "@durablehooks/delivery/application/DeliveryPage";
+import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
+import { maxPageSize } from "@durablehooks/delivery/application/PageSize";
+import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
+import { RequestPage } from "@durablehooks/delivery/application/RequestPage";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import {

@@ -14,14 +14,10 @@
  * const page = yield* environment.listRequests({ limit: 50 })
  * ```
  */
-import type {
-  ListDeliveriesQuery,
-  RecordAttemptInput,
-} from "@durablehooks/delivery/application/Deliveries";
-import type {
-  IncomingRequest,
-  ListRequestsQuery,
-} from "@durablehooks/delivery/application/Requests";
+import type { ListDeliveriesQuery } from "@durablehooks/delivery/application/DeliveryPage";
+import type { RecordAttemptInput } from "@durablehooks/delivery/application/RecordAttemptInput";
+import type { IncomingRequest } from "@durablehooks/delivery/application/Requests";
+import type { ListRequestsQuery } from "@durablehooks/delivery/application/RequestPage";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { Window } from "@durablehooks/delivery/domain/Stats";

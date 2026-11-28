@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
+import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -60,6 +60,18 @@ describe("Relay frames", () => {
       expect(Schema.decodeUnknownSync(Relay.UpFrame)(text)).toEqual(frame);
     });
   }
+
+  test("an outcome that took less than no time, from a wall clock that stepped back, reads as taking none", () => {
+    const text = JSON.stringify({
+      _tag: "Outcome",
+      deliveryId,
+      durationMillis: -40,
+      outcome: { _tag: "Unreachable", reason: "connection refused" },
+    });
+    const frame = Schema.decodeUnknownSync(Relay.UpFrame)(text);
+
+    expect(frame).toMatchObject({ _tag: "Outcome", durationMillis: 0 });
+  });
 
   test("the heartbeat is not a frame", () => {
     expect(

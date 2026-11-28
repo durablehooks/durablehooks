@@ -1,9 +1,15 @@
+/**
+ * The identifiers every kind of record is named with: well-formed, sorted by
+ * the time they were made, bounded by a moment, and never mistaken for
+ * another kind's. Tested through `EnvironmentId`, one kind like any other.
+ */
 import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { DateTime, Effect, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { TestClock } from "effect/testing";
 import * as EnvironmentId from "../src/EnvironmentId.ts";
+import * as PrefixedId from "../src/PrefixedId.ts";
 
 describe("PrefixedId", () => {
   it.effect("generates an identifier its own Schema accepts", () =>
@@ -36,7 +42,9 @@ describe("PrefixedId", () => {
       yield* TestClock.adjust("1 second");
       const after = yield* EnvironmentId.generate;
 
-      const floor = EnvironmentId.floor(moment);
+      const floor = PrefixedId.prefix("env").floor(EnvironmentId.EnvironmentId)(
+        moment,
+      );
 
       expect(Schema.is(EnvironmentId.EnvironmentId)(floor)).toBe(true);
       expect(before < floor).toBe(true);

@@ -4,50 +4,57 @@
  * the same transaction as the change each one counts, so they never
  * disagree with it. This port only reads them back.
  *
- * Every range is `from` inclusive to `until` exclusive, in milliseconds
- * since the Unix epoch, on slot boundaries.
+ * Every range is `from` inclusive to `until` exclusive, on slot boundaries.
+ * How the counts are keyed in storage (a source, or none) is the adapter's
+ * business: this port speaks of a source as the rest of the context does.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { Context, type Effect } from "effect";
+import { Context, type DateTime, type Duration, type Effect } from "effect";
 
 export interface Range {
-  readonly from: number;
-  readonly until: number;
+  readonly from: DateTime.Utc;
+  readonly until: DateTime.Utc;
 }
 
 export class StatsRepository extends Context.Service<
   StatsRepository,
   {
-    /** Requests received in the range, by source. `""` is "no source". */
+    /**
+     * Requests received in the range, by source. `null` for requests whose
+     * path named none.
+     */
     readonly receivedBySource: (range: Range) => Effect.Effect<
       ReadonlyArray<{
-        readonly source: string;
+        readonly source: string | null;
         readonly received: number;
       }>,
       PersistenceError
     >;
 
     /**
-     * Deliveries settled in the range, in steps of `stepMillis` counted
-     * from `range.from`. A step in which nothing settled is not in the
-     * answer.
+     * Deliveries settled in the range, in steps of `step` counted from
+     * `range.from`. A step in which nothing settled is not in the answer.
      */
     readonly settledByStep: (
       range: Range,
-      stepMillis: number,
+      step: Duration.Duration,
     ) => Effect.Effect<
       ReadonlyArray<{
-        readonly at: number;
+        /** When the step starts. */
+        readonly at: DateTime.Utc;
         readonly delivered: number;
         readonly failed: number;
       }>,
       PersistenceError
     >;
 
-    /** Deliveries settled in the range, by source. `""` is "no source". */
+    /**
+     * Deliveries settled in the range, by source. `null` for deliveries
+     * with none.
+     */
     readonly settledBySource: (range: Range) => Effect.Effect<
       ReadonlyArray<{
-        readonly source: string;
+        readonly source: string | null;
         readonly delivered: number;
         readonly failed: number;
       }>,

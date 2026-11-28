@@ -2,10 +2,8 @@
  * The Requests screen: every webhook the environment received, newest
  * first, narrowed by source, by what became of its deliveries, and by time.
  */
-import {
-  DeliveriesFilter,
-  type RequestListItem,
-} from "@durablehooks/delivery/application/Requests";
+import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
+import type { RequestListItem } from "@durablehooks/delivery/application/RequestPage";
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Schema } from "effect";

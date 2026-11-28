@@ -4,8 +4,8 @@
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type Effect, type Option } from "effect";
+import type { AppliedRouting } from "../domain/AppliedRouting.ts";
 import type { RoutingEvent } from "../domain/RoutingEvent.ts";
-import type { AppliedRouting } from "./Routing.ts";
 
 export class RoutingRepository extends Context.Service<
   RoutingRepository,

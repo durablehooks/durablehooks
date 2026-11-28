@@ -15,12 +15,15 @@
  * up; `Waiting`, `Take`, `Job`, `Nothing`, `Outcome`, `Settled` and
  * `Forgotten` carry deliveries on it.
  */
-import { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
-import { AttemptOutcome } from "@durablehooks/delivery/domain/Attempt";
+import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
+import {
+  AttemptOutcome,
+  DurationMillis,
+} from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { Principal } from "@durablehooks/tenancy/domain/Principal";
-import { Schema } from "effect";
+import { Schema, SchemaTransformation } from "effect";
 import { ListenerId } from "./ListenerId.ts";
 
 /** The version of this protocol, as `Connect` carries it. */
@@ -108,7 +111,21 @@ export class Take extends Schema.TaggedClass<Take>()("Take", {}) {}
  */
 export class Outcome extends Schema.TaggedClass<Outcome>()("Outcome", {
   deliveryId: DeliveryId,
-  durationMillis: Schema.Int,
+  /**
+   * An attempt never takes less than no time, but a `dh` that timed one on
+   * a wall clock that stepped back could say it did. Such a frame is read
+   * as taking none, rather than refused: refused, the machine would keep
+   * the outcome and send it again for ever.
+   */
+  durationMillis: Schema.Int.pipe(
+    Schema.decodeTo(
+      DurationMillis,
+      SchemaTransformation.transform({
+        decode: (millis) => Math.max(0, millis),
+        encode: (millis) => millis,
+      }),
+    ),
+  ),
   outcome: AttemptOutcome,
 }) {}
 

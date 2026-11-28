@@ -4,7 +4,7 @@
  * what a list shows when it could not be read. The look of each is the
  * component library's; what they say is the dashboard's.
  */
-import type { DeliveryCounts } from "@durablehooks/delivery/application/Requests";
+import type { DeliveryCounts } from "@durablehooks/delivery/domain/DeliveryCounts";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { Html } from "@effect/ui/html";
 import { Option } from "effect";

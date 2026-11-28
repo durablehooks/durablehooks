@@ -29,7 +29,7 @@ import {
   Take,
   UpFrame,
 } from "@durablehooks/api/Relay";
-import type { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
+import type { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";

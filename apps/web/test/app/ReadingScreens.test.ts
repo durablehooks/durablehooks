@@ -4,7 +4,7 @@
  * asked what it shows.
  */
 import { describe, expect } from "bun:test";
-import { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
+import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { Attempt, Responded } from "@durablehooks/delivery/domain/Attempt";
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";

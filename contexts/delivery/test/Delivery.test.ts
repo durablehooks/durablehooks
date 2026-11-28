@@ -1,7 +1,7 @@
 /** The rules of a delivery's life that need no database to check. */
 import { describe, expect, test } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { DateTime, Duration } from "effect";
+import { DateTime, Duration, Schema } from "effect";
 import { Attempt, Responded, Unreachable } from "../src/domain/Attempt.ts";
 import { AttemptId } from "../src/domain/AttemptId.ts";
 import {
@@ -15,6 +15,8 @@ import {
 } from "../src/domain/Delivery.ts";
 import { DeliveryId } from "../src/domain/DeliveryId.ts";
 import { RequestId } from "../src/domain/RequestId.ts";
+
+const DeliveryJson = Schema.toCodecJson(Delivery);
 
 const createdAt = DateTime.makeUnsafe("2026-11-26T12:00:00Z");
 const later = (duration: Duration.Input) =>
@@ -224,5 +226,80 @@ describe("Delivery", () => {
       _tag: "GiveUp",
       reason: machineDidNotTake,
     });
+  });
+
+  test("a machine may take its delivery while it is pending, unheld and inside its hour", () => {
+    const end = later(maxWaitForMachine);
+    const justBefore = DateTime.subtractDuration(end, Duration.millis(1));
+
+    expect(forMachine.isTakeable(createdAt)).toBe(true);
+    expect(forMachine.isTakeable(justBefore)).toBe(true);
+    expect(forMachine.isTakeable(end)).toBe(false);
+    // Not the dispatcher's, however long it has waited.
+    expect(delivery.isTakeable(createdAt)).toBe(false);
+    // Not one another machine holds, until the hold lapses.
+    const held = forMachine.claimed(createdAt);
+    expect(held.isTakeable(later("1 second"))).toBe(false);
+    expect(held.isTakeable(later(claimLease))).toBe(true);
+    // Nor one whose hold lapses after its hour: the sweep gives that up.
+    const heldLate = forMachine.claimed(
+      DateTime.subtractDuration(end, Duration.seconds(30)),
+    );
+    expect(
+      heldLate.isTakeable(later(Duration.sum(maxWaitForMachine, claimLease))),
+    ).toBe(false);
+    // Nor a settled one.
+    const settled = forMachine.afterAttempt(
+      attemptWith(new Unreachable({ reason: "connection refused" })),
+      later("1 second"),
+    );
+    expect(settled.isTakeable(later("2 seconds"))).toBe(false);
+  });
+
+  test("a delivery cannot be made, nor read, in a state it could never be in", () => {
+    const settled = delivery.afterAttempt(
+      attemptWith(
+        new Responded({
+          status: 200,
+          contentType: null,
+          bodyExcerpt: new Uint8Array(),
+        }),
+      ),
+      later("1 second"),
+    );
+    const soon = DateTime.formatIso(later("1 minute"));
+    /** Why the JSON form of `base`, changed so, is refused. */
+    const refusal = (base: Delivery, change: Record<string, unknown>) =>
+      String(
+        Schema.decodeUnknownExit(DeliveryJson)(
+          Object.assign({}, Schema.encodeSync(DeliveryJson)(base), change),
+        ),
+      );
+
+    expect(refusal(delivery, { dueAt: null })).toContain(
+      "a pending delivery has a dueAt",
+    );
+    expect(refusal(delivery, { completedAt: soon })).toContain(
+      "a pending delivery has no completedAt",
+    );
+    expect(refusal(delivery, { attemptCount: 1 })).toContain(
+      "a pending delivery has had no attempt",
+    );
+    expect(refusal(settled, { attemptCount: 0 })).toContain(
+      "a settled delivery has had an attempt",
+    );
+    expect(refusal(settled, { completedAt: null })).toContain(
+      "a settled delivery has a completedAt",
+    );
+    expect(refusal(settled, { dueAt: soon })).toContain(
+      "a settled delivery has no dueAt",
+    );
+    expect(refusal(settled, { claimedUntil: soon })).toContain(
+      "a settled delivery is not claimed",
+    );
+    // Made directly, the same rules hold.
+    expect(() => new Delivery({ ...delivery, dueAt: null })).toThrow();
+    expect(() => new Delivery({ ...settled, attemptCount: 0 })).toThrow();
+    expect(() => new Delivery({ ...delivery, attemptCount: -1 })).toThrow();
   });
 });
