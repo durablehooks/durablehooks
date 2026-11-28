@@ -4,6 +4,14 @@
  *
  * `bun run dev` runs it on this machine, in local simulators. A deploy puts
  * the same stack on Cloudflare.
+ *
+ * The `prod` stage keeps its state in Cloudflare's state store, because it
+ * is deployed from CI, whose runners start with an empty `.alchemy/`. That
+ * state also holds the secret Better Auth signs sessions with, so a deploy
+ * that cannot find it would sign everyone out. Every other stage (dev, the
+ * integration and end-to-end stacks) keeps it on disk and needs no account.
+ * The choice is made from the stage, not a variable, so a deploy of `prod`
+ * from a laptop finds the same state CI does.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import ApiWorker from "@durablehooks/api-worker/ApiWorker";
@@ -14,13 +22,23 @@ import EnvironmentHostLive, {
 import IngestWorker from "@durablehooks/ingest/IngestWorker";
 import WebWorker from "@durablehooks/web/WebWorker";
 import * as Alchemy from "alchemy";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
+
+/** The stage `.github/workflows/ci.yml` deploys on a merge to `main`. */
+const productionStage = "prod";
 
 export default Alchemy.Stack(
   "Durablehooks",
   {
     providers: Cloudflare.providers(),
-    state: Alchemy.localState(),
+    state: Layer.unwrap(
+      Effect.gen(function* () {
+        const stage = yield* Alchemy.Stage;
+        return stage === productionStage
+          ? Cloudflare.state()
+          : Alchemy.localState();
+      }),
+    ),
   },
   Effect.gen(function* () {
     yield* EnvironmentHost;

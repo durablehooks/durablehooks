@@ -181,11 +181,11 @@ Each ends in something that runs.
   request may do everything, and any well-formed environment identifier
   creates an environment on first use. A stack must never be deployed that
   way.
-- **Stack state is on one machine.** Alchemy's record of what is deployed,
-  and the secret that signs sessions, live in `.alchemy/` in the checkout
-  that deployed. Losing it orphans the deployed resources and signs
-  everyone out. A remote state store has to come before anyone relies on a
-  deployment.
+- **Only `prod` is deployed, and only from `main`.** A merge deploys it once
+  the tests pass, with its state in Cloudflare's state store. There is no
+  staging stage and no preview per pull request, so a fault the local
+  simulators cannot show (a binding, a migration path, D1 or the queue
+  behaving as they do on Cloudflare) is first seen in `prod`.
 - **Sign-in is not atomic on D1.** Better Auth writes a sign-up's user and
   its session as separate statements, so a sign-up whose session could not
   be written answers 503 and leaves the account made: trying again says it

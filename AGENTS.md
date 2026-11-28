@@ -317,6 +317,14 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   the stack reads it when it is built. A new one must set it too.
 - **An object has one alarm.** Never call `setAlarm` outside the `Wakeup`
   adapter: a second caller would move the sweep's wake-up.
+- **CI deploys `prod` with a token that can do only what the stack does
+  today.** A new kind of Cloudflare resource or binding (an R2 bucket, a KV
+  namespace, a custom domain) needs its permission added to that token
+  before the merge, or the deploy after it fails with a 403, possibly
+  after applying the rest. No test catches this: the tests run in local
+  simulators, and pull requests never see the token. The permissions are
+  listed in CONTRIBUTING.md, under "Deploying"; update that list in the
+  same change, and say in the pull request that the token needs it.
 - **Two `alchemy dev` processes must not share a stage.** They share state
   and the environments' SQLite files. If a dev stack is already running in
   this checkout (check who holds port 4400 before starting one), give yours
