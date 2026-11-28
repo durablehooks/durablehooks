@@ -9,7 +9,7 @@ import { isForwarded } from "../../src/worker/Forwarded.ts";
 import * as Site from "../../src/worker/Site.ts";
 
 describe("the dashboard's document", () => {
-  const shell = AppShell.make({ ingestOrigin: "https://in.example.com" });
+  const shell = AppShell.make();
   const open = (path: string, method = "GET") =>
     shell.respond({ method, path });
 
@@ -55,27 +55,11 @@ describe("the dashboard's document", () => {
     expect(Site.contentSecurityPolicy).not.toContain("style-src-attr");
   });
 
-  it("says where webhooks are sent, when that is known", () => {
-    expect(open("/app")?.body).toContain(
-      '<meta name="durablehooks-ingest" content="https://in.example.com" />',
-    );
-    expect(
-      AppShell.make({ ingestOrigin: null }).respond({
-        method: "GET",
-        path: "/app",
-      })?.body,
-    ).toContain('<meta name="durablehooks-ingest" content="" />');
-  });
+  it("names no address of its own: the dashboard asks the API", () => {
+    const body = open("/app")?.body ?? "";
 
-  it("writes that address as text, whatever it holds", () => {
-    const body = AppShell.make({
-      ingestOrigin: 'https://in.example.com/"><script>',
-    }).respond({ method: "GET", path: "/app" })?.body;
-
-    expect(body).toContain(
-      'content="https://in.example.com/&quot;&gt;&lt;script&gt;"',
-    );
-    expect(body?.match(/<script/g)).toHaveLength(1);
+    expect(body).not.toContain('<meta name="durablehooks-');
+    expect(body.match(/<script/g)).toHaveLength(1);
   });
 
   it("answers only to reading", () => {

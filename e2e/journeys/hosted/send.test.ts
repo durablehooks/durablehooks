@@ -1,10 +1,10 @@
 /**
  * An owner tries their hosted environment out with `dh send`.
  *
- * The documented promises (`dh send --help`, `dh --help`): `dh send` posts
- * to the selected environment's ingest address. The API does not say where
- * its ingest is served, so for a hosted API `dh` is told, with
- * `--ingest-url` or `DURABLEHOOKS_INGEST_URL`, and says so when it is not.
+ * The documented promises (`dh send --help`, `dh --help`,
+ * docs/definition.md, "Worker addresses"): `dh send` posts to the selected
+ * environment's ingest address, which the API it talks to says. Nothing
+ * about ingest is given to `dh`.
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
@@ -21,26 +21,16 @@ const Accepted = Schema.Struct({
 });
 
 journey(
-  "dh send posts to the hosted environment's address when told where ingest is",
+  "dh send posts to the hosted environment's address, which the API gives",
   Effect.gen(function* () {
     const acme = yield* Acme;
     const { environment, ingest, cli } = yield* owner;
     const production = yield* environment("send");
     const address = ingest(production);
-    const ingestUrl = new URL(address).origin;
     const receiver = yield* Names.receiver("app");
 
-    // Without being told, it says what to give.
-    const untold = yield* cli({ environment: production });
-    const refused = yield* untold.run("send", "stripe");
-    expect(refused.code).toBe(1);
-    expect(refused.stderr).toContain("--ingest-url");
-    expect(refused.stderr).toContain("DURABLEHOOKS_INGEST_URL");
-
-    const dh = yield* cli({
-      environment: production,
-      env: { DURABLEHOOKS_INGEST_URL: ingestUrl },
-    });
+    // No flag and no variable says where ingest is.
+    const dh = yield* cli({ environment: production });
     yield* dh.write(
       "durablehooks.config.ts",
       `export default ${JSON.stringify({
@@ -49,7 +39,7 @@ journey(
       })};\n`,
     );
     expect((yield* dh.run("apply")).code).toBe(0);
-    // Told where ingest is, `dh routing` gives the whole address too.
+    // `dh routing` gives the whole address too.
     expect((yield* dh.run("routing")).stdout).toContain(`${address}/stripe`);
 
     const sent = yield* dh.run("send", "stripe", "--json");

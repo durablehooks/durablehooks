@@ -3,6 +3,10 @@
  * each environment's object; accounts, workspaces, the directory of
  * environments and API keys it keeps in the control database.
  *
+ * It also says where the stack's ingest is served (`/v1/addresses`), from
+ * what the stack bound into it (`IngestOrigin.ts`), so clients address
+ * ingest from the API they talk to and are never told it another way.
+ *
  * Every endpoint is behind `Authentication`. Beside them it serves the
  * sign-in system's own endpoints, and `/device`, which sends a person on to
  * the dashboard to approve `dh login`; those are how a caller gets
@@ -16,6 +20,7 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
+  Addresses,
   Api,
   Authentication,
   CurrentPrincipal,
@@ -68,6 +73,7 @@ import {
 } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { Auth, basePath } from "./Auth.ts";
+import * as IngestOrigin from "./IngestOrigin.ts";
 import * as WebOrigin from "./WebOrigin.ts";
 
 /**
@@ -197,6 +203,7 @@ export default ApiWorker.make(
     const objects = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;
     const web = yield* WebOrigin.webOrigin;
+    const ingest = yield* IngestOrigin.ingestOrigin;
     const auth = yield* Auth;
     const db = yield* ControlDatabaseResource.bind;
 
@@ -325,6 +332,22 @@ export default ApiWorker.make(
 
     const session = HttpApiBuilder.group(Api, "session", (handlers) =>
       handlers.handle("whoami", () => caller),
+    );
+
+    // Only a Worker the stack did not give the ingest origin has none to
+    // say, and it cannot be served: nothing would know where to post.
+    const addresses = HttpApiBuilder.group(Api, "addresses", (handlers) =>
+      handlers.handle("get", () =>
+        Option.match(ingest, {
+          onNone: () =>
+            Effect.fail(
+              new ServiceUnavailable({
+                message: "This API was not told where ingest is served.",
+              }),
+            ),
+          onSome: (origin) => Effect.succeed(new Addresses({ ingest: origin })),
+        }),
+      ),
     );
 
     const workspaces = HttpApiBuilder.group(Api, "workspaces", (handlers) =>
@@ -587,10 +610,20 @@ export default ApiWorker.make(
       "GET",
       DeviceAuthorization.pagePath,
       Effect.map(HttpServerRequest.HttpServerRequest, (request) =>
-        HttpServerResponse.redirect(
-          WebOrigin.devicePage(web, new URL(request.url, web).search),
-          { status: 302, headers: { "cache-control": "no-store" } },
-        ),
+        Option.match(web, {
+          // Only a Worker the stack did not give the web origin: there is
+          // nowhere to send anyone.
+          onNone: () =>
+            HttpServerResponse.empty({
+              status: 503,
+              headers: { "cache-control": "no-store" },
+            }),
+          onSome: (origin) =>
+            HttpServerResponse.redirect(
+              WebOrigin.devicePage(origin, new URL(request.url, origin).search),
+              { status: 302, headers: { "cache-control": "no-store" } },
+            ),
+        }),
       ),
     );
 
@@ -605,6 +638,7 @@ export default ApiWorker.make(
         Layer.provide([
           relay,
           session,
+          addresses,
           workspaces,
           environments,
           keys,

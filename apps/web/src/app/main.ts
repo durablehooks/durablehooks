@@ -3,9 +3,8 @@
  * Worker serves under `/app`.
  *
  * It provides what only a browser has, and nothing of the dashboard's own:
- * the address bar, `fetch`, and what the document says about where
- * webhooks are sent. Every screen provides the queries and commands it
- * uses itself.
+ * the address bar and `fetch`. Every screen provides the queries and
+ * commands it uses itself.
  */
 import { Router } from "@effect/ui";
 import { BrowserHost, BrowserRouter } from "@effect/ui/html";
@@ -17,12 +16,6 @@ import { AppRoute } from "./routes.ts";
 /** The path the web Worker serves the dashboard under. */
 const base = "/app";
 
-/** The `meta` element the web Worker writes the ingest address in. */
-const ingestOrigin =
-  document
-    .querySelector('meta[name="durablehooks-ingest"]')
-    ?.getAttribute("content") || null;
-
 const root = document.getElementById("app");
 if (root === null) {
   throw new Error("The dashboard's document has no element to mount in.");
@@ -33,7 +26,7 @@ const Main = Layer.unwrap(
     const { route } = yield* Router.props(AppRoute);
     return BrowserHost.mount(
       App,
-      { route, startedAt: yield* DateTime.now, ingestOrigin },
+      { route, startedAt: yield* DateTime.now },
       root,
     );
   }),

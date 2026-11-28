@@ -5,15 +5,66 @@ Effect 4. Read [docs/definition.md](docs/definition.md) before changing how
 anything is shaped: it records what was decided and why. Setup and commands
 for people are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Before you finish
+## Verifying a change
+
+Check what you changed, not everything. CI runs the whole of
+`bun run verify` on every push to a pull request, split across runners, and
+that run is the one that counts. Running it locally after each edit spends
+minutes on stacks to learn what CI would have said, and the integration
+layer's fixed ports collide with any other checkout running it at the same
+time.
+
+**After each change, the fast checks.** Over the whole workspace they take
+a few seconds, so run all of them:
 
 ```bash
-bun run verify    # fmt --check, lint, check, then the three test layers
+bun run verify:fast   # fmt --check, lint, check, unit tests: CI's Checks job
 ```
 
-All of it must pass. `bun fmt` fixes formatting; `bun lint --fix` fixes what
-it can. The tests come in three layers, each with its own command and its
-own Bun configuration, and none needs a Cloudflare account:
+`bun fmt` fixes formatting; `bun lint --fix` fixes what it can. While
+working inside one package, `bun test <dir or file>` and `bun check <dir>`
+are quicker still.
+
+**Then the slow layers, only where you touched them, one file at a time:**
+
+- `contexts/`, `adapters/`, `packages/kernel`, `packages/testing`, docs:
+  nothing more. The unit tests cover them.
+- `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/api`,
+  `packages/api`, `alchemy.run.ts`: the integration file for that path.
+  `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
+  is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
+  sign-in, workspaces, keys, slugs and `dh login`.
+- What a person sees (`dh`'s output or flags, an HTTP response, the
+  `/device` page): the journey that covers it, in `e2e/journeys/local/` or
+  `e2e/journeys/hosted/`.
+- The end-to-end harness (`e2e/run.ts`, `up.ts`, `down.ts`, `reap.ts`,
+  `e2e/support/`, `e2e/harness/`): `bun run test:harness`, and one journey
+  to see the harness still runs one.
+
+```bash
+bun run test:integration test/integration/deliver.test.ts   # one file, ~15 s
+bun run test:e2e e2e/journeys/local/receive.test.ts         # one journey; seconds with e2e:up running
+```
+
+A new test is run on its own the same way. If another checkout may be
+running the integration layer, give yours free ports:
+`DURABLEHOOKS_DEV_INGEST_PORT=4810 DURABLEHOOKS_DEV_API_PORT=4811`.
+
+**To finish, push and read CI.** Commit, push to the pull request, and wait
+for its checks. When a job fails, read its log
+(`gh run view <run> --log-failed`; a failed end-to-end job also uploads
+every process's log as an artifact), run that one file locally, fix it, and
+push again. The work is done when CI passes, not when the checks you chose
+pass. Run `bun run verify` locally only when asked, or when there is no
+pull request to push to.
+
+**When you brief a subagent,** name the files its slice should be checked
+with, tell it to run `bun run verify:fast` and those files and not
+`verify`, and ask it to report which it ran. The session that pushes reads
+CI.
+
+The tests come in three layers, each with its own command and its own Bun
+configuration, and none needs a Cloudflare account:
 
 - `bun test`: unit tests, the `test/` folders beside the code. Fast, no stack.
 - `bun run test:integration`: `test/integration/`, the stack booted in this
@@ -172,8 +223,8 @@ tests set. Both the API Worker and the ingest Worker read that switch.
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
   environment variables and the file `dh` keeps (`Credentials.ts`). Change
   the order there, and in its table of tests, not in a command. Where
-  ingest is, for `dh send`, is decided there too (`Target.ingest`): the API
-  does not say, so a hosted one needs `--ingest-url`.
+  ingest is, `dh` is never told: it asks the API it talks to
+  (`GET /v1/addresses`), as the dashboard does (`GetAddresses`).
 - **Ingest.** The address in `/in/<address>/<source>` is an environment's
   slug, looked up in the directory and cached per isolate. With sign-in off
   it is `local` or an environment identifier, and nothing is looked up.
@@ -507,15 +558,24 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   test what a submission does with a `Story` and the form's message.
 - **A count shown beside a label needs a space of its own,** or a screen
   reader hears "Failed40". Give the space as a child, not as CSS.
-- **Sign-in on, the stack is not assumed to be local.** The dashboard is
-  told where ingest is by `DURABLEHOOKS_INGEST_URL` or `DURABLEHOOKS_DOMAIN`,
-  and the API where the dashboard is by `DURABLEHOOKS_WEB_URL` or the
-  domain (`apps/api/src/WebOrigin.ts`). Tests that run with sign-in on set
-  what they need.
-- **`dh` finds the local stack by `DURABLEHOOKS_DEV_API_PORT` and
-  `DURABLEHOOKS_DEV_INGEST_PORT`,** the variables the stack is started with.
-  The hosted integration test points them at a stand-in server, and the
-  end-to-end tests at the run's own stack, so `--local` never reaches a
+- **A Worker that must name another's address is given it by the stack.**
+  `alchemy.run.ts` binds the web Worker's `url` into the API Worker
+  (`apps/api/src/WebOrigin.ts`: trusted origin, where `/device` sends
+  people) and the ingest Worker's too (`apps/api/src/IngestOrigin.ts`:
+  what `GET /v1/addresses` answers, the one source clients have for it),
+  as plain-text bindings of the `url` Alchemy reports: the custom domain,
+  else `workers.dev`, else the local server. Its own address a Worker gets
+  from `Cloudflare.Worker.URL`, as Better Auth's base URL does in
+  `apps/api/src/Auth.ts`.
+  Never build an address from the domain or a port, and never read one
+  from a request: the web Worker binds the API Worker, and Alchemy resolves
+  that cycle by pre-creating both. The value is read from the Worker's
+  environment, so it is unknown while the stack is planned; code that
+  needs it must cope with its absence there.
+- **`dh` finds the local stack by `DURABLEHOOKS_DEV_API_PORT`,** the
+  variable the stack is started with; where its ingest is, the local API
+  says. The hosted integration test points it at a stand-in server, and
+  the end-to-end tests at the run's own stack, so `--local` never reaches a
   stack someone else is running.
 - **A `dh` command that changes something says where on stderr.** Stdout is
   only the result, so `--json` output stays exactly the API's encoding. Keep
@@ -563,6 +623,9 @@ DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_<name>`.
   never `pkill` by a pattern, and never stop a process you did not start.
 - **The integration test files share ports and a stage.** They pass run one
   after another, which is `bun test`'s default. Do not run them in parallel.
+  The ports (4500, 4501) are the same in every checkout, so two worktrees
+  running the layer at once fail each other; set the port variables when
+  another may be.
 - **The end-to-end tests clean up after themselves, and after runs that
   could not.** Each stack gets a stage `e2e_<random>` and free ports; on any
   ending its process tree is stopped and its files in `.alchemy/` removed.

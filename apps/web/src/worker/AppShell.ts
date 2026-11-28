@@ -6,16 +6,9 @@
  * The script and the stylesheet are static assets under `/assets/`, built
  * from this package's source and served before this Worker runs. The
  * stylesheet is the public site's too: `Head.ts` holds what both load.
- *
- * The document says where webhooks are sent, in a `meta` element, because
- * nothing else can tell the dashboard: the API does not know where ingest
- * is served.
  */
 import * as Head from "../Head.ts";
 import type { Reply } from "./Site.ts";
-
-/** The name of the `meta` element that carries the ingest address. */
-export const ingestMeta = "durablehooks-ingest";
 
 /**
  * Scripts and stylesheets from this origin only, Geist from Google Fonts,
@@ -54,11 +47,10 @@ const headers: Readonly<Record<string, string>> = {
     "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
 };
 
-const document = (ingestOrigin: string | null): string => `<!doctype html>
+const document = `<!doctype html>
 <html lang="en">
   <head>
     ${Head.tags}
-    <meta name="${ingestMeta}" content="${Head.escape(ingestOrigin ?? "")}" />
     <title>Durablehooks</title>
   </head>
   <body>
@@ -78,14 +70,11 @@ export interface AppShell {
 }
 
 /**
- * The shell for a stack whose ingest Worker is served at `ingestOrigin`,
- * such as `https://in.example.com`. `null` when that is not known: the
- * dashboard then shows the path webhooks are sent to, without an origin.
+ * The shell. It is the same for every stack: where webhooks are sent, the
+ * dashboard asks the API (`GetAddresses`).
  */
-export const make = (options: {
-  readonly ingestOrigin: string | null;
-}): AppShell => {
-  const body = document(options.ingestOrigin);
+export const make = (): AppShell => {
+  const body = document;
   return {
     respond: ({ method, path }) => {
       if (path !== "/app" && !path.startsWith("/app/")) {

@@ -4,6 +4,10 @@
  * `inputVariants` gives the same look to a plain `input` in a form that is
  * read when it is submitted.
  *
+ * A field being typed in has no ring and no outline: the caret says where
+ * the keyboard is, and the border darkens a step. That is a change from
+ * effectcn's file, which draws a ring.
+ *
  * From effectcn (https://www.effectcn.com), copied in and owned here.
  */
 import type { Html } from "@effect/ui/html";
@@ -16,9 +20,8 @@ import { cn } from "#lib/cn";
 
 const base =
   "block h-8.5 w-full min-w-0 rounded-md border border-input bg-background px-3 text-[13px] text-foreground shadow-sm outline-none " +
-  "transition-[border-color,box-shadow] duration-150 placeholder:text-muted-foreground " +
-  "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/20 " +
-  "aria-invalid:border-destructive aria-invalid:focus-visible:ring-destructive/20 " +
+  "transition-[border-color] duration-150 placeholder:text-muted-foreground " +
+  "focus-visible:border-foreground/45 aria-invalid:border-destructive " +
   "data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50 " +
   "[&[readonly]]:bg-muted [&[readonly]]:text-muted-foreground [&[readonly]]:shadow-none " +
   "[&[type=file]]:cursor-pointer [&[type=file]]:pl-0 [&[type=file]]:leading-8 [&[type=file]]:text-muted-foreground " +
@@ -77,9 +80,9 @@ export const InputGroup = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
   h.div.class(
     cn(
       "flex h-8.5 w-full items-center rounded-md border border-input bg-background shadow-sm",
-      "transition-[border-color,box-shadow] duration-150 focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/20",
+      "transition-[border-color] duration-150 focus-within:border-foreground/45",
       "has-[input[aria-invalid=true]]:border-destructive has-[input[data-disabled]]:opacity-50",
-      "[&>input]:h-full [&>input]:flex-1 [&>input]:border-0 [&>input]:bg-transparent [&>input]:shadow-none [&>input]:focus-visible:ring-0",
+      "[&>input]:h-full [&>input]:flex-1 [&>input]:border-0 [&>input]:bg-transparent [&>input]:shadow-none [&>input]:outline-none",
       options.class,
     ),
   );

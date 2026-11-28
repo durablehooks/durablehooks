@@ -173,10 +173,8 @@ test(
     expect(page.status).toBe(200);
     expect(page.headers["content-type"]).toBe("text/html; charset=utf-8");
     expect(html).toContain('<div id="app"></div>');
-    // With sign-in off the stack is local, so it says where ingest is.
-    expect(html).toContain(
-      `<meta name="durablehooks-ingest" content="${ingestUrl}" />`,
-    );
+    // Where ingest is, the API says, on this origin as on its own.
+    expect((yield* api.addresses.get()).ingest).toBe(ingestUrl);
     expect(script.status).toBe(200);
     expect(script.headers["content-type"]).toContain("javascript");
     expect(styles.headers["content-type"]).toContain("text/css");

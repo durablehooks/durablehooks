@@ -160,7 +160,6 @@ jobs:
       # no repository variable can turn it off on a deployed stack.
       DURABLEHOOKS_AUTH: "true"
       DURABLEHOOKS_SIGNUP_ALLOWLIST: ${{ secrets.DURABLEHOOKS_SIGNUP_ALLOWLIST }}
-      DURABLEHOOKS_API_BASE_URL: ${{ vars.DURABLEHOOKS_API_BASE_URL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -174,9 +173,6 @@ jobs:
             echo "::error::DURABLEHOOKS_SIGNUP_ALLOWLIST is not set in the production environment"
             exit 1
           fi
-      # An unset variable arrives as an empty string, which the API would
-      # take as its address; unset, it uses each request's origin.
+      # No address is passed: the stack gives each Worker the ones it needs.
       - name: Deploy
-        run: |
-          if [ -z "$DURABLEHOOKS_API_BASE_URL" ]; then unset DURABLEHOOKS_API_BASE_URL; fi
-          bun alchemy deploy --stage prod --yes
+        run: bun alchemy deploy --stage prod --yes

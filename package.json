@@ -37,6 +37,7 @@
   },
   "scripts": {
     "verify": "bun fmt --check && bun lint && bun check && bun run test && bun run test:integration && bun run test:harness && bun run test:e2e",
+    "verify:fast": "bun fmt --check && bun lint && bun check && bun run test",
     "test": "bun test",
     "test:integration": "bun test --config=test/integration/bunfig.toml",
     "test:e2e": "bun e2e/run.ts",
