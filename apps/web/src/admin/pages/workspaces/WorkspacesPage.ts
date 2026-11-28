@@ -1,39 +1,187 @@
 /**
- * The Workspaces screen: every workspace, across every tenant. Not built yet;
- * this placeholder holds its place in the navigation and its route
- * (`AdminRoute.Workspaces`, with `name` and `before` in the search), and is
- * replaced by the screen itself.
+ * The Workspaces screen: every workspace, across every tenant, newest
+ * first, narrowed by a fragment of its name. Each row says how big the
+ * workspace is and opens it, which is the way to an environment.
  */
-import { Head } from "@effect/ui";
+import type { WorkspaceSummary } from "@durablehooks/tenancy/domain/WorkspaceSummary";
+import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { cn } from "#lib/cn";
+import * as Format from "#lib/format";
+import { Pager } from "#ui/listing";
 import { Page, PageHeader } from "#ui/page";
-import { State } from "#ui/state";
-import { TableFrame } from "#ui/table";
-import { AdminRoute } from "../../routes.ts";
+import { Loading, State } from "#ui/state";
+import {
+  RowLink,
+  Table,
+  TableBody,
+  TableCell,
+  TableFrame,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "#ui/table";
+import { failureOf, Problem } from "../../components/Problem.ts";
+import { Search } from "../../components/Search.ts";
+import { ListWorkspaces } from "../../queries/ListWorkspaces.ts";
+import { AdminRoute, href, workspaceHref } from "../../routes.ts";
 
 const WorkspacesRoute = AdminRoute.subset(["Workspaces"]);
 
-export const WorkspacesPage = Html.component({
+export const WorkspacesPageMessage = UiSchema.TaggedEnum({
+  SubmittedSearch: { text: Schema.String },
+});
+
+/** "1 member", "3 environments". */
+export const counted = (count: number, one: string, many: string): string =>
+  `${Format.count(count)} ${count === 1 ? one : many}`;
+
+export const WorkspacesPageNoDeps = Html.component({
   name: "WorkspacesPage",
   props: Schema.Struct({ route: WorkspacesRoute, now: Schema.DateTimeUtc }),
   model: Schema.Struct({}),
-  message: Schema.Never,
+  message: WorkspacesPageMessage,
+  queries: {
+    page: {
+      query: ListWorkspaces,
+      args: ({ props }) => ({
+        name: props.route.search.name,
+        before: props.route.search.before,
+      }),
+    },
+  },
 }).make({
   init: () => ({}),
-  update: {},
+  update: {
+    SubmittedSearch: ($, { text }) => {
+      const name = text.trim();
+      return $.run(
+        Router.patchSearch(
+          AdminRoute,
+          $.props.route,
+          { name: name === "" ? undefined : name, before: undefined },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      );
+    },
+  },
   head: () => [Head.title("Workspaces")],
-  view: (h) =>
-    Page(h).children(
+  view: (h) => {
+    const { route, now } = h.props;
+    const { name, before } = route.search;
+
+    const row = (workspace: WorkspaceSummary) =>
+      TableRow(h, { link: true })
+        .key(workspace.id)
+        .children(
+          TableCell(h, { class: "py-2" }).children(
+            h.div.class(cn("min-w-0 leading-snug")).children(
+              RowLink(h, {
+                href: workspaceHref(workspace.id),
+                class: "block truncate font-medium",
+              })
+                .attr("title", workspace.name)
+                .children(workspace.name),
+              // A phone has no room for the columns of counts.
+              h.div
+                .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
+                .children(
+                  `${counted(workspace.memberCount, "member", "members")} · ${counted(workspace.environmentCount, "environment", "environments")}`,
+                ),
+            ),
+          ),
+          TableCell(h, {
+            align: "end",
+            hideBelow: "sm",
+            class: "text-muted-foreground",
+          }).children(Format.count(workspace.memberCount)),
+          TableCell(h, {
+            align: "end",
+            hideBelow: "sm",
+            class: "text-muted-foreground",
+          }).children(Format.count(workspace.environmentCount)),
+          TableCell(h, { align: "end", class: "text-muted-foreground" })
+            .attr("title", Format.moment(workspace.createdAt))
+            .children(Format.ago(now, workspace.createdAt)),
+        );
+
+    return Page(h).children(
       PageHeader(h, {
         title: "Workspaces",
-        description: "Every workspace, with its members and environments.",
+        description:
+          "Every workspace, across every tenant. Open one for its members and environments.",
+      }),
+      Search(h, {
+        label: "Find workspaces by name",
+        placeholder: "Part of a workspace's name",
+        value: name,
+        clear:
+          name === undefined
+            ? null
+            : href(AdminRoute.Workspaces({ search: {} })),
+        onSubmit: (text) => WorkspacesPageMessage.SubmittedSearch({ text }),
       }),
       TableFrame(h).children(
-        State(h, {
-          title: "Not built yet",
-          text: "This screen will list every workspace, its members and its environments, and open an environment to suspend, resume or delete it.",
+        AsyncResult.match(h.queries.page, {
+          onInitial: () => Loading(h),
+          onFailure: (failed) => Problem(h, failureOf(failed)),
+          onSuccess: ({ value: page }) =>
+            page.items.length === 0
+              ? name !== undefined
+                ? State(h, {
+                    title: "No workspace matches",
+                    text: `No workspace's name has "${name}" in it.`,
+                  })
+                : before !== undefined
+                  ? State(h, {
+                      title: "Nothing older",
+                      text: "This is the first workspace there was.",
+                    })
+                  : State(h, {
+                      title: "No workspaces yet",
+                      text: "A workspace is made when someone signs up and logs in for the first time.",
+                    })
+              : [
+                  Table(h).children(
+                    TableHeader(h).children(
+                      h.tr.children(
+                        TableHead(h).children("Workspace"),
+                        TableHead(h, {
+                          align: "end",
+                          hideBelow: "sm",
+                        }).children("Members"),
+                        TableHead(h, {
+                          align: "end",
+                          hideBelow: "sm",
+                        }).children("Environments"),
+                        TableHead(h, { align: "end" }).children("Created"),
+                      ),
+                    ),
+                    TableBody(h).children(page.items.map(row)),
+                  ),
+                  Pager(h, {
+                    newest:
+                      before === undefined
+                        ? null
+                        : href(AdminRoute.Workspaces({ search: { name } })),
+                    older:
+                      page.next === null
+                        ? null
+                        : href(
+                            AdminRoute.Workspaces({
+                              search: { name, before: page.next },
+                            }),
+                          ),
+                  }),
+                ],
         }),
       ),
-    ),
+    );
+  },
 });
+
+export const WorkspacesPage = WorkspacesPageNoDeps.pipe(
+  Component.provide(ListWorkspaces.layer),
+);

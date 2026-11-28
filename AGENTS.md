@@ -189,9 +189,19 @@ the way in, the way out for an account that is not an operator's, or
 `pages/ControlPlane.ts`: the layout (the bar, the tabs, sign-out) and the
 screen the address names. `services/` holds the admin contract's client,
 the three sign-in endpoints the admin origin passes on, and `Failure`;
-`components/` holds `Problem` (a list that could not be read) and
-`ReasonDialog` (the question before a change, with the reason the log
-keeps); `domain/Actions.ts` the operator log in words.
+`components/` holds `Problem` (a list that could not be read, with a
+retry where nothing answered), `ReasonDialog` (the question before a
+change: what will and will not happen, the reason the log keeps, and for
+what cannot be undone a word to type before it can be confirmed),
+`Search` (the field that narrows a list, kept in the address), `Marks`
+(Suspended, Disabled) and `Delivery` (a delivery's status and last
+response, said apart from the dashboard's); `domain/Actions.ts` the
+operator log in words, each action named and never claimed as done, and
+where its target's screen is; `domain/People.ts` "last active", said no
+more precisely than it is known. A list's detail screens are under its
+folder (`workspaces/WorkspacePage.ts`, `people/PersonPage.ts`), an
+environment is `environments/EnvironmentPage.ts`, and `tabOf` in
+`routes.ts` keeps the list's tab current on them.
 
 Inside the site (`src/site`): `pages/` has one component per page, and the
 home page's sections under `pages/home/`; `components/` what pages share;
@@ -629,10 +639,14 @@ As "Add a dashboard screen", in `apps/web/src/admin`:
 3. The component in `admin/pages/`, exported as `XPageNoDeps` and `XPage`.
    A command that changes something names `LogTag` in `invalidates`, as
    every change is in the operator log, and asks first with
-   `ReasonDialog`. A list pages with `Pager` from `#ui/listing` and says
-   why it could not be read with `Problem`.
+   `ReasonDialog`. A list pages with `Pager` from `#ui/listing`, narrows
+   with `Search`, and says why it could not be read with `Problem`. A
+   detail screen keeps in its Model only which question is open, the
+   server's last error for it and what was typed to confirm one; the
+   thing itself stays in the query's result.
 4. Draw it from `pages/ControlPlane.ts`, in the screen switch and, if it
-   has one, in `tabs`.
+   has one, in `tabs`; a screen opened from a list goes under that tab in
+   `tabOf`.
 5. Test it in `apps/web/test/admin`, and add its action names to
    `domain/Actions.ts` if it makes new ones.
 
@@ -808,6 +822,10 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
 - **A form in the dashboard is not controlled.** Its fields are read from
   the `submit` event's `entries`, so a scene test cannot type into one:
   test what a submission does with a `Story` and the form's message.
+- **A view's array of children nests one level only.** A helper that
+  returns an array (several dialogs) put inside another array the view
+  returns fails to type-check far from the cause: spread it
+  (`...dialogs(environment)`).
 - **A count shown beside a label needs a space of its own,** or a screen
   reader hears "Failed40". Give the space as a child, not as CSS.
 - **A Worker that must name another's address is given it by the stack.**

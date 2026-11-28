@@ -30,6 +30,9 @@ const variants = {
   brand: "bg-brand-soft text-brand-soft-foreground hover:bg-brand-soft/85",
   destructive:
     "bg-destructive text-destructive-foreground hover:bg-destructive/85",
+  /** What opens the question before something destructive: red, and quieter than the answer. */
+  "destructive-outline":
+    "border-destructive/40 bg-background text-destructive shadow-sm hover:bg-destructive/10",
   link: "h-auto px-0 text-foreground underline decoration-transparent underline-offset-4 hover:decoration-current active:scale-100",
 } as const;
 

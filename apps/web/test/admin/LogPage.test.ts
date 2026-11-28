@@ -26,17 +26,97 @@ describe("Actions", () => {
     () =>
       Effect.sync(() => {
         expect(Actions.action("environment.suspend")).toEqual({
-          text: "Suspended an environment",
+          text: "Suspend an environment",
           known: true,
         });
         expect(Actions.action("person.disable").text).toBe(
-          "Disabled an account",
+          "Disable an account",
         );
-        expect(Actions.action("operator.sign-in").text).toBe("Signed in");
+        expect(Actions.action("operator.sign-in").text).toBe("Sign in");
         expect(Actions.action("billing.refund")).toEqual({
           text: "billing.refund",
           known: false,
         });
+      }),
+  );
+
+  it.effect(
+    "names each action the server records, and never as done: its outcome says that",
+    () =>
+      Effect.sync(() => {
+        const phrases = Object.fromEntries(
+          [
+            "operator.sign-in",
+            "sign-up.allow",
+            "sign-up.disallow",
+            "person.end-sessions",
+            "person.disable",
+            "person.enable",
+            "api-key.revoke",
+            "environment.suspend",
+            "environment.resume",
+            "environment.delete",
+          ].map((name) => [name, Actions.action(name)]),
+        );
+        expect(phrases).toEqual({
+          "operator.sign-in": { text: "Sign in", known: true },
+          "sign-up.allow": { text: "Allow an address to sign up", known: true },
+          "sign-up.disallow": {
+            text: "Stop an address signing up",
+            known: true,
+          },
+          "person.end-sessions": {
+            text: "End a person's sessions",
+            known: true,
+          },
+          "person.disable": { text: "Disable an account", known: true },
+          "person.enable": { text: "Enable an account", known: true },
+          "api-key.revoke": { text: "Revoke an API key", known: true },
+          "environment.suspend": {
+            text: "Suspend an environment",
+            known: true,
+          },
+          "environment.resume": { text: "Resume an environment", known: true },
+          "environment.delete": { text: "Delete an environment", known: true },
+        });
+        // Nothing in the past tense, which would claim it was done.
+        for (const { text } of Object.values(phrases)) {
+          expect(text).not.toMatch(/^\w+ed\b/);
+        }
+      }),
+  );
+
+  it.effect(
+    "links a person, a workspace or an environment to its screen, and nothing else",
+    () =>
+      Effect.sync(() => {
+        expect(
+          Actions.targetHref({
+            kind: "user",
+            id: "usr_01M8E3EC4TV8ZV9Y0EM9DK4200",
+          }),
+        ).toBe("/people/usr_01M8E3EC4TV8ZV9Y0EM9DK4200");
+        expect(
+          Actions.targetHref({
+            kind: "environment",
+            id: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+            label: "k3v8q2x9",
+          }),
+        ).toBe("/environments/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
+        expect(
+          Actions.targetHref({
+            kind: "workspace",
+            id: "wsp_01M8E3EC4TV8ZV9Y0EM9DK4200",
+          }),
+        ).toBe("/workspaces/wsp_01M8E3EC4TV8ZV9Y0EM9DK4200");
+        expect(Actions.targetHref({ kind: "api-key", id: "key_1" })).toBeNull();
+        expect(
+          Actions.targetHref({ kind: "sign-up-address", id: "a@example.test" }),
+        ).toBeNull();
+        // An identifier that is not one leads nowhere.
+        expect(
+          Actions.targetHref({ kind: "environment", id: "nobody" }),
+        ).toBeNull();
       }),
   );
 
@@ -78,12 +158,16 @@ describe("LogPage", () => {
         });
 
         s.expect(HtmlLocator.role("row")).toHaveCount(4);
-        s.expect(Locator.text("Suspended an environment")).toExist();
+        s.expect(Locator.text("Suspend an environment")).toExist();
         s.expect(Locator.text("k3v8q2x9")).toExist();
-        s.expect(Locator.text("Sending spam to a customer")).toExist();
-        s.expect(Locator.text("Allowed an address to sign up")).toExist();
+        // In its column, and on a line of its own where a phone shows it.
+        s.expect(Locator.text("Sending spam to a customer")).toHaveCount(2);
+        s.expect(Locator.attr("data-slot", "reason")).toHaveText(
+          "Sending spam to a customer",
+        );
+        s.expect(Locator.text("Allow an address to sign up")).toExist();
         s.expect(Locator.text("mara@example.test")).toExist();
-        s.expect(Locator.text("Signed in")).toExist();
+        s.expect(Locator.text("Sign in")).toExist();
         s.expect(Locator.text("operator@example.test")).toHaveCount(3);
         s.expect(Locator.text("Succeeded")).toHaveCount(2);
         s.expect(Locator.text("Failed")).toExist();
@@ -91,6 +175,69 @@ describe("LogPage", () => {
         s.expect(Locator.text("3m ago")).toHaveCount(6);
         // The newest page: no way to newer, and it is kept up to date.
         s.expect(Locator.text("Live")).toExist();
+      }),
+  );
+
+  it.effect(
+    "links what an action was done to, where it has a screen of its own",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("page", {
+          items: [
+            entry(3, {
+              action: ActionName.make("environment.suspend"),
+              target: {
+                kind: "environment",
+                id: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+                label: "k3v8q2x9",
+              },
+              reason: "Spam",
+            }),
+            entry(2, {
+              action: ActionName.make("person.disable"),
+              target: { kind: "user", id: "usr_01M8E3EC4TV8ZV9Y0EM9DK4201" },
+              reason: "Abuse",
+            }),
+            entry(1, {
+              action: ActionName.make("api-key.revoke"),
+              target: { kind: "api-key", id: "key_01M8E3EC4TV8ZV9Y0EM9DK4201" },
+              reason: "Leaked",
+            }),
+          ],
+          next: null,
+        });
+
+        s.expect(
+          HtmlLocator.role("link", { name: "k3v8q2x9" }),
+        ).toHaveAttribute(
+          "href",
+          "/environments/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+        );
+        s.expect(
+          HtmlLocator.role("link", { name: "usr_01M8E3EC4TV8ZV9Y0EM9DK4201" }),
+        ).toHaveAttribute("href", "/people/usr_01M8E3EC4TV8ZV9Y0EM9DK4201");
+        // A key has no screen of its own.
+        s.expect(Locator.text("key_01M8E3EC4TV8ZV9Y0EM9DK4201")).toExist();
+        s.expect(
+          HtmlLocator.role("link", { name: "key_01M8E3EC4TV8ZV9Y0EM9DK4201" }),
+        ).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "never says a refused action happened: a failed sign-in reads as a sign-in that failed",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("page", {
+          items: [entry(1, { outcome: "failed", operatorUserId: null })],
+          next: null,
+        });
+
+        s.expect(Locator.text("Sign in")).toExist();
+        s.expect(Locator.text("Signed in")).toBeAbsent();
+        s.expect(Locator.text("Failed")).toExist();
       }),
   );
 

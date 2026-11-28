@@ -5,24 +5,34 @@
  * a phrase here; one this app does not know yet, from a newer server, is
  * shown as the server named it, so nothing in the log is ever hidden.
  *
+ * A phrase names the action, not its completion ("Suspend an environment",
+ * never "Suspended"): a row's outcome, beside it, says whether it was
+ * done, and a refused sign-in must not read as one that happened.
+ *
  * Pure functions, so a view shows the same row for the same entry.
  */
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type {
   Outcome,
   Target,
 } from "@durablehooks/tenancy/domain/OperatorAction";
+import { UserId } from "@durablehooks/tenancy/domain/UserId";
+import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
+import { Schema } from "effect";
+import { environmentHref, personHref, workspaceHref } from "../routes.ts";
 
+/** Every action the server records, by the name it records it with. */
 const actions: Readonly<Record<string, string>> = {
-  "operator.sign-in": "Signed in",
-  "sign-up.allow": "Allowed an address to sign up",
-  "sign-up.disallow": "Stopped an address signing up",
-  "person.end-sessions": "Signed a person out everywhere",
-  "person.disable": "Disabled an account",
-  "person.enable": "Enabled an account",
-  "api-key.revoke": "Revoked an API key",
-  "environment.suspend": "Suspended an environment",
-  "environment.resume": "Resumed an environment",
-  "environment.delete": "Deleted an environment",
+  "operator.sign-in": "Sign in",
+  "sign-up.allow": "Allow an address to sign up",
+  "sign-up.disallow": "Stop an address signing up",
+  "person.end-sessions": "End a person's sessions",
+  "person.disable": "Disable an account",
+  "person.enable": "Enable an account",
+  "api-key.revoke": "Revoke an API key",
+  "environment.suspend": "Suspend an environment",
+  "environment.resume": "Resume an environment",
+  "environment.delete": "Delete an environment",
 };
 
 /** An action's phrase, and whether it is one this app knows. */
@@ -56,6 +66,29 @@ export const target = (
   kind: kind(target.kind),
   name: target.label ?? target.id,
 });
+
+const isUserId = Schema.is(UserId);
+const isWorkspaceId = Schema.is(WorkspaceId);
+const isEnvironmentId = Schema.is(EnvironmentId);
+
+/**
+ * Where a target's own screen is, for a person, a workspace or an
+ * environment: `null` for anything else, or an identifier that is not one.
+ * An environment's link leads to it even after it was deleted, where its
+ * screen says it is gone.
+ */
+export const targetHref = (target: Target): string | null => {
+  switch (target.kind) {
+    case "user":
+      return isUserId(target.id) ? personHref(target.id) : null;
+    case "workspace":
+      return isWorkspaceId(target.id) ? workspaceHref(target.id) : null;
+    case "environment":
+      return isEnvironmentId(target.id) ? environmentHref(target.id) : null;
+    default:
+      return null;
+  }
+};
 
 /** How an action ended, as a status shows it. */
 export const outcomes: Readonly<

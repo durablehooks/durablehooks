@@ -14,6 +14,12 @@
  * Focus starts on the answer that changes nothing when a reason is
  * optional, so a stray Enter does nothing; on the field when one is
  * required, since there is nothing to do but write it.
+ *
+ * What cannot be undone can ask for one more thing first, `confirmation`:
+ * a word the operator types, the slug of the environment to delete, and
+ * the answer that does it stays disabled until it is typed exactly. What
+ * is typed there is no secret, so the screen keeps it in its Model, which
+ * is how the button knows.
  */
 import type { Html } from "@effect/ui/html";
 import { AlertDialog } from "@effect/ui-kit";
@@ -28,6 +34,7 @@ import {
   AlertDialogViewport,
 } from "#ui/alert-dialog";
 import { Button, buttonVariants } from "#ui/button";
+import { Code } from "#ui/code";
 import { inputVariants } from "#ui/input";
 import { Hint, Label } from "#ui/label";
 
@@ -51,6 +58,8 @@ export const ReasonDialog = <Msg>(
     readonly title: string;
     /** What will happen, and what will not. */
     readonly description: string;
+    /** The same in points, when there is more than a sentence to say. */
+    readonly points?: ReadonlyArray<string> | undefined;
     /** The words of the button that does it: "Stop sign-up". */
     readonly confirm: string;
     /** Whether the reason must be given. The log takes one either way. */
@@ -65,9 +74,24 @@ export const ReasonDialog = <Msg>(
     readonly onSubmit: (reason: string | undefined) => Msg;
     /** The operator said no, pressed Escape, or closed it. */
     readonly onCancel: Msg;
+    /** A word to type before the answer that does it can be given. */
+    readonly confirmation?:
+      | {
+          /** What the field asks for, before what to type: "To confirm, type". */
+          readonly label: string;
+          /** What must be typed, exactly. */
+          readonly expected: string;
+          /** What has been typed so far. */
+          readonly typed: string;
+          readonly onInput: (value: string) => Msg;
+        }
+      | undefined;
   },
 ) => {
   const required = options.reason === "required";
+  const { confirmation } = options;
+  const confirmed =
+    confirmation === undefined || confirmation.typed === confirmation.expected;
   return AlertDialog(h, {
     key: options.key,
     props: { open: options.open },
@@ -116,11 +140,46 @@ export const ReasonDialog = <Msg>(
                     AlertDialogDescription(h, alertDialog).children(
                       options.description,
                     ),
+                    options.points !== undefined &&
+                      h.ul
+                        .attr("data-slot", "consequences")
+                        .class(
+                          cn(
+                            "m-0 flex list-disc flex-col gap-1 pl-4.5 text-sm leading-normal text-muted-foreground marker:text-faint-foreground",
+                          ),
+                        )
+                        .children(
+                          options.points.map((point) =>
+                            h.li.key(point).children(point),
+                          ),
+                        ),
                   ),
                   Label(h).children(
                     required ? "Reason" : "Reason, for the log",
                     required ? alertDialog.initialFocus(field) : field,
                   ),
+                  confirmation !== undefined &&
+                    Label(h).children(
+                      h.span.children(
+                        `${confirmation.label} `,
+                        Code(h).children(confirmation.expected),
+                      ),
+                      h.input
+                        .class(
+                          inputVariants({ class: "font-mono font-normal" }),
+                        )
+                        .attrs({
+                          name: "confirmation",
+                          type: "text",
+                          autocomplete: "off",
+                          spellcheck: "false",
+                          autocapitalize: "off",
+                          required: "",
+                        })
+                        .on("input", ({ value }) =>
+                          confirmation.onInput(value),
+                        ),
+                    ),
                   options.error !== null &&
                     options.error !== undefined &&
                     Hint(h, { tone: "destructive" })
@@ -137,7 +196,7 @@ export const ReasonDialog = <Msg>(
                           ? "destructive"
                           : "default",
                       loading: options.busy === true,
-                      props: { type: "submit" },
+                      props: { type: "submit", disabled: !confirmed },
                     }).children(options.confirm),
                   ),
                 ),

@@ -16,6 +16,7 @@ import { Code } from "#ui/code";
 import { Pager } from "#ui/listing";
 import { Page, PageHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
+import { TextLink } from "#ui/link";
 import { Dot, Live, Status } from "#ui/status";
 import {
   Table,
@@ -56,8 +57,18 @@ export const LogPageNoDeps = Html.component({
       const action = Actions.action(entry.action);
       const target =
         entry.target === null ? null : Actions.target(entry.target);
+      const link =
+        entry.target === null ? null : Actions.targetHref(entry.target);
       const outcome = Actions.outcomes[entry.outcome];
       const when = Format.ago(now, entry.at);
+      const name =
+        target === null
+          ? null
+          : link === null
+            ? Code(h).children(target.name)
+            : TextLink(h, { href: link }).children(
+                Code(h).children(target.name),
+              );
       return TableRow(h)
         .key(entry.id)
         .children(
@@ -75,6 +86,17 @@ export const LogPageNoDeps = Html.component({
                         )
                         .children(action.text),
                 ),
+              // The reason is the point of the log: a phone, with no room
+              // for its column, shows it here, on a line of its own.
+              entry.reason !== null &&
+                h.p
+                  .class(
+                    cn(
+                      "line-clamp-3 text-xs whitespace-normal text-foreground sm:hidden",
+                    ),
+                  )
+                  .attr("data-slot", "reason")
+                  .children(entry.reason),
               h.div
                 .class(cn("truncate text-xs text-muted-foreground"))
                 .attr("title", entry.target?.id)
@@ -85,10 +107,7 @@ export const LogPageNoDeps = Html.component({
                     .class(cn("sm:hidden"))
                     .attr("title", Format.moment(entry.at))
                     .children(target === null ? when : `${when} · `),
-                  target !== null && [
-                    `${target.kind} `,
-                    Code(h).children(target.name),
-                  ],
+                  target !== null && [`${target.kind} `, name],
                 ),
             ),
           ),

@@ -5,6 +5,9 @@
  * query would have had, and sent what a person would do.
  */
 import { describe, expect } from "bun:test";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { UserId } from "@durablehooks/tenancy/domain/UserId";
+import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { it } from "@durablehooks/testing/it";
 import { Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
@@ -217,6 +220,49 @@ describe("ControlPlane", () => {
           "page",
         );
         s.expect(Locator.attr("aria-current", "page")).toHaveCount(1);
+      }),
+  );
+
+  it.effect(
+    "keeps a list's tab current on the screens it opens, and shows them",
+    () =>
+      Effect.gen(function* () {
+        for (const [route, tab, path] of [
+          [
+            AdminRoute.Workspace({
+              params: { workspaceId: WorkspaceId.make("wsp_acme") },
+            }),
+            "Workspaces",
+            "/workspaces/wsp_acme",
+          ],
+          [
+            AdminRoute.Environment({
+              params: {
+                environmentId: EnvironmentId.make(
+                  "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+                ),
+              },
+            }),
+            "Workspaces",
+            "/environments/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+          ],
+          [
+            AdminRoute.Person({ params: { userId: UserId.make("usr_mara") } }),
+            "People",
+            "/people/usr_mara",
+          ],
+        ] as const) {
+          const s = yield* open(route);
+          s.expect(HtmlLocator.role("link", { name: tab })).toHaveAttribute(
+            "aria-current",
+            "page",
+          );
+          s.expect(Locator.attr("aria-current", "page")).toHaveCount(1);
+          // The screen itself is a child, keyed by the address's path.
+          expect(s.get(Locator.tag("main"))).toMatchObject({
+            children: [{ _tag: "Child", key: path, props: { route } }],
+          });
+        }
       }),
   );
 

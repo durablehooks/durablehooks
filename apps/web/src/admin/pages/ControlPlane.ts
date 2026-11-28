@@ -20,11 +20,14 @@ import { TabNav, TabNavLink } from "#ui/nav";
 import { Page } from "#ui/page";
 import { State } from "#ui/state";
 import { SessionTag } from "../queries/tags.ts";
-import { AdminRoute, href, ScreenRoute } from "../routes.ts";
+import { AdminRoute, href, ScreenRoute, tabOf } from "../routes.ts";
 import { SignIn } from "../services/SignIn.ts";
+import { EnvironmentPage } from "./environments/EnvironmentPage.ts";
 import { LogPage } from "./log/LogPage.ts";
 import { PeoplePage } from "./people/PeoplePage.ts";
+import { PersonPage } from "./people/PersonPage.ts";
 import { SignUpPage } from "./signup/SignUpPage.ts";
+import { WorkspacePage } from "./workspaces/WorkspacePage.ts";
 import { WorkspacesPage } from "./workspaces/WorkspacesPage.ts";
 
 export const ControlPlaneMessage = UiSchema.TaggedEnum({
@@ -115,7 +118,8 @@ export const ControlPlaneNoDeps = Html.component({
               ? AdminRoute[tag]({ search: {} })
               : AdminRoute[tag](),
           ),
-          current: route._tag === tag,
+          // A workspace, an environment or a person keeps its list's tab.
+          current: tabOf(route) === tag,
         })
           .key(tag)
           .children(label),
@@ -129,8 +133,14 @@ export const ControlPlaneNoDeps = Html.component({
       switch (route._tag) {
         case "Workspaces":
           return WorkspacesPage(h, { key, props: { route, now } });
+        case "Workspace":
+          return WorkspacePage(h, { key, props: { route, now } });
+        case "Environment":
+          return EnvironmentPage(h, { key, props: { route, now } });
         case "People":
           return PeoplePage(h, { key, props: { route, now } });
+        case "Person":
+          return PersonPage(h, { key, props: { route, now } });
         case "SignUp":
           return SignUpPage(h, { key, props: { now } });
         case "Log":

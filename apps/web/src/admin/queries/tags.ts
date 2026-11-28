@@ -12,3 +12,7 @@ export const SessionTag = Query.Tag("session");
 export const LogTag = Query.Tag("log");
 /** The addresses that may sign up. */
 export const AllowlistTag = Query.Tag("allowlist");
+/** People's accounts, their workspaces and their sessions. */
+export const PeopleTag = Query.Tag("people");
+/** Workspaces, their environments, and an environment's state and keys. */
+export const DirectoryTag = Query.Tag("directory");

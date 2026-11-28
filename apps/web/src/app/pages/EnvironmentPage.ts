@@ -9,6 +9,7 @@
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
+import type { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { Command, Component, Router, UiSchema, type View } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Menu } from "@effect/ui-kit";
@@ -16,6 +17,7 @@ import { Effect, Layer, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { Badge } from "#ui/badge";
+import { Banner } from "#ui/banner";
 import { buttonVariants } from "#ui/button";
 import { Code } from "#ui/code";
 import * as Icons from "#ui/icons";
@@ -406,7 +408,12 @@ export const EnvironmentPageNoDeps = Html.component({
               MenuTrigger(h, menu, { variant: "ghost", class: switcher })
                 .attr("aria-label", `Environment: ${here.environment.name}`)
                 .children(
-                  Dot(h, { tone: "success" }),
+                  Dot(h, {
+                    tone:
+                      here.environment.suspendedAt === null
+                        ? "success"
+                        : "warning",
+                  }),
                   h.span
                     .class(cn("max-w-40 truncate max-sm:max-w-20"))
                     .children(here.environment.name),
@@ -429,7 +436,12 @@ export const EnvironmentPageNoDeps = Html.component({
                       environment.id === environmentId ? "true" : undefined,
                     )
                     .children(
-                      Dot(h, { tone: "success" }),
+                      Dot(h, {
+                        tone:
+                          environment.suspendedAt === null
+                            ? "success"
+                            : "warning",
+                      }),
                       environment.name,
                       Code(h, {
                         class: "ml-auto pl-4 text-faint-foreground",
@@ -590,6 +602,34 @@ export const EnvironmentPageNoDeps = Html.component({
       }
     };
 
+    /**
+     * Said above every screen of an environment an operator suspended: what
+     * it means for the person, and who to ask. Nothing on the screens
+     * under it changes: what the environment holds can still be read.
+     */
+    const suspended = (environment: Environment) =>
+      environment.suspendedAt !== null &&
+      Page(h, { class: "pb-0 max-md:pb-0" }).children(
+        Banner(h, { variant: "warning", class: "mb-0 items-start" })
+          .attr("role", "status")
+          .attr("data-slot", "suspended-banner")
+          .children(
+            Dot(h, { tone: "warning", class: "mt-1.5" }),
+            h.div
+              .class(cn("min-w-0 flex-1"))
+              .children(
+                h.strong
+                  .class(cn("font-medium"))
+                  .children("This environment is suspended"),
+                h.p
+                  .class(cn("mt-0.5 text-muted-foreground"))
+                  .children(
+                    "It is not receiving webhooks or sending deliveries. What it already holds can still be read. Contact support to have it resumed.",
+                  ),
+              ),
+          ),
+      );
+
     return h.div.class(cn("min-h-screen bg-background")).children(
       h.header.children(
         bar,
@@ -629,7 +669,7 @@ export const EnvironmentPageNoDeps = Html.component({
                             .children("Open your environment"),
                         }),
                       )
-                    : screen(),
+                    : [suspended(here.environment), screen()],
               }),
       ),
     );

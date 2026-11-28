@@ -18,13 +18,25 @@
  * an ordinary account, so it is made the way any account is, once: on a
  * stack that outlives runs it is already there.
  *
+ * The second journey is what an operator does about a tenant: they find
+ * its workspace, open an environment and see its deliveries with only the
+ * destination's host; suspend it, which refuses its webhooks with 403 and
+ * tells its tenant in the dashboard; resume it; disable the tenant's
+ * account, which ends their dashboard session; enable it; find each of
+ * these in the log with its reason; and delete the environment, which
+ * cannot be confirmed until its slug is typed, after which its address is
+ * one nobody has (docs/definition.md, "Control plane").
+ *
  * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
  * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
 import { expect } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
+import { Acme } from "../../support/Acme.ts";
 import * as Browser from "../../support/Browser.ts";
 import * as Chrome from "../../support/Chrome.ts";
+import { eventually, holds } from "../../support/Eventually.ts";
+import * as Http from "../../support/Http.ts";
 import {
   fontOrigins,
   inChrome,
@@ -48,6 +60,58 @@ const operatorAccount = Effect.gen(function* () {
   // 422 is the sign-in system's "that account already exists".
   expect([200, 422]).toContain(made.status);
 });
+
+/** Signs the operator in to the control plane, on a page of its own. */
+const operatorPage = (chromePath: string) =>
+  Effect.gen(function* () {
+    const hosted = yield* HostedStack;
+    yield* operatorAccount;
+    const page = yield* Chrome.launch(chromePath);
+    yield* page.navigate(`${hosted.adminUrl}/`);
+    yield* page.says("Sign in to the control plane");
+    yield* submit(page, { email: operatorAddress, password: Owner.password });
+    yield* page.says("Every workspace, across every tenant", "30 seconds");
+    return page;
+  });
+
+/** Follows the link with exactly these words, as a person clicks it. */
+const follow = (page: Chrome.Page, words: string) =>
+  page
+    .evaluate(
+      `(() => { const a = [...document.querySelectorAll("main a")].find((each) => each.textContent.trim() === ${JSON.stringify(words)}); if (!a) throw new Error("no link " + ${JSON.stringify(words)}); a.click(); })()`,
+    )
+    .pipe(Effect.asVoid);
+
+/** Answers the control plane's open question with a reason. */
+const answer = (page: Chrome.Page, reason: string) =>
+  submit(page, { reason }, "[data-slot=reason-form]");
+
+/** Whether the open question's answer can be given. */
+const canConfirm = (page: Chrome.Page) =>
+  page
+    .evaluate(
+      `!document.querySelector("[data-slot=reason-form] button[type=submit]").disabled`,
+    )
+    .pipe(Effect.map((enabled) => enabled === true));
+
+/** Waits until nothing matches the selector any more. */
+const gone = (page: Chrome.Page, selector: string) =>
+  eventually(
+    Effect.flatMap(
+      page.evaluate(
+        `document.querySelector(${JSON.stringify(selector)}) === null`,
+      ),
+      (absent) =>
+        holds(`${selector} to be gone`, absent, (value) => value === true),
+    ),
+    { what: `${selector} to be gone`, within: "15 seconds" },
+  );
+
+const Created = Schema.Struct({ id: Schema.String, name: Schema.String });
+
+/** A webhook posted to an environment's address, and what it was answered. */
+const post = (address: string) =>
+  Http.send("POST", `${address}/stripe`, { json: { type: "invoice.paid" } });
 
 /** Signs in on the control plane's page, and says what the page said. */
 const tryToSignIn = (page: Chrome.Page, email: string, password: string) =>
@@ -94,7 +158,7 @@ inChrome(
       yield* page.click('a[href="/log"]');
       yield* page.says("Everything done in the control plane");
       const newest = yield* page.shows("main tbody tr");
-      expect(newest).toContain("Signed in");
+      expect(newest).toContain("Sign in");
       expect(newest).toContain(operatorAddress);
       expect(newest).toContain("Succeeded");
 
@@ -122,7 +186,7 @@ inChrome(
 
       // Which the log records, with the reason given.
       yield* page.click('a[href="/log"]');
-      yield* page.says("Allowed an address to sign up");
+      yield* page.says("Allow an address to sign up");
       const allowed = yield* page.shows("main tbody tr");
       expect(allowed).toContain(invited);
       expect(allowed).toContain("Starting on Monday");
@@ -143,5 +207,168 @@ inChrome(
       // Signed out, the control plane asks to sign in again.
       yield* press(page, "Sign out");
       yield* page.says("Sign in to the control plane");
+    }),
+);
+
+inChrome(
+  "an operator finds a tenant's environment, suspends and resumes it, disables and enables its owner, and deletes it once its slug is typed",
+  (chromePath) =>
+    Effect.gen(function* () {
+      const hosted = yield* HostedStack;
+      const acme = yield* Acme;
+      // A tenant of its own: disabling it must not touch anyone else's.
+      const tenant = yield* Owner.signUp;
+      const name = `Globex ${yield* Names.word(6)}`;
+      const workspace = Schema.decodeUnknownSync(Created)(
+        Http.json(yield* tenant.api("POST", "/v1/workspaces", { name })),
+      );
+      const environment = Schema.decodeUnknownSync(Owner.Environment)(
+        Http.json(
+          yield* tenant.api(
+            "POST",
+            `/v1/workspaces/${workspace.id}/environments`,
+            { name: "shop" },
+          ),
+        ),
+      );
+      const receiver = yield* Names.receiver("shop");
+      const hook = acme.hook(receiver, "/private/path");
+      const dh = yield* tenant.cli({ environment });
+      yield* dh.write(
+        "durablehooks.config.ts",
+        `export default ${JSON.stringify({
+          destinations: { shop: { url: hook } },
+          connections: [{ source: "stripe", destination: "shop" }],
+        })};\n`,
+      );
+      expect((yield* dh.run("apply")).code).toBe(0);
+      const address = tenant.ingest(environment);
+      expect((yield* post(address)).status).toBe(200);
+      yield* acme.received(receiver, { wait: 1, timeout: 30_000 });
+
+      // The tenant, signed in to their dashboard.
+      const dashboard = yield* Chrome.launch(chromePath);
+      const tenantScreen = `${hosted.webUrl}/app/env/${environment.id}`;
+      yield* dashboard.navigate(tenantScreen);
+      yield* dashboard.says("Sign in to Durablehooks");
+      yield* submit(dashboard, {
+        email: tenant.email,
+        password: Owner.password,
+      });
+      yield* dashboard.says("Deliveries per hour", "30 seconds");
+
+      // The operator finds the workspace by its name, and opens it.
+      const page = yield* operatorPage(chromePath);
+      yield* submit(page, { q: name }, "[data-slot=search-form]");
+      yield* page.says(name);
+      yield* follow(page, name);
+      yield* page.says("In the order they joined");
+      yield* follow(page, "shop");
+
+      // Its delivery, with the destination's host and nothing more of it.
+      yield* page.says("Recent deliveries", "30 seconds");
+      const host = new URL(hook).host;
+      yield* page.says(host);
+      const seen = String(yield* page.evaluate("document.body.innerText"));
+      expect(seen).not.toContain("/private/path");
+      expect(seen).not.toContain("invoice.paid");
+
+      // Suspended, with a reason: its webhooks are refused.
+      yield* press(page, "Suspend");
+      yield* page.says(`Suspend shop?`);
+      yield* answer(page, "Chargeback dispute");
+      yield* page.shows("[data-slot=suspended-banner]");
+      expect((yield* post(address)).status).toBe(403);
+      yield* dashboard.navigate(tenantScreen);
+      yield* dashboard.says("This environment is suspended", "30 seconds");
+
+      // Resumed: a webhook is accepted again, and the tenant is told nothing.
+      yield* press(page, "Resume");
+      yield* page.says("Resume shop?");
+      yield* answer(page, "Dispute settled");
+      yield* gone(page, "[data-slot=suspended-banner]");
+      expect((yield* post(address)).status).toBe(200);
+      yield* dashboard.navigate(tenantScreen);
+      yield* dashboard.says("Deliveries per hour", "30 seconds");
+      expect(
+        String(yield* dashboard.evaluate("document.body.innerText")),
+      ).not.toContain("This environment is suspended");
+
+      // The tenant's account, disabled: their dashboard session ends.
+      yield* page.click('a[href="/people"]');
+      yield* submit(page, { q: tenant.email }, "[data-slot=search-form]");
+      yield* page.says(tenant.email);
+      yield* follow(page, tenant.email);
+      yield* page.says("Sessions");
+      yield* press(page, "Disable");
+      yield* page.says(`Disable ${tenant.email}?`);
+      yield* answer(page, "Suspected account takeover");
+      yield* page.shows("[data-slot=disabled-banner]");
+      yield* dashboard.navigate(tenantScreen);
+      yield* dashboard.says("Sign in to Durablehooks", "30 seconds");
+
+      // Enabled again.
+      yield* press(page, "Enable");
+      yield* page.says(`Enable ${tenant.email}?`);
+      yield* answer(page, "Owner confirmed by phone");
+      yield* gone(page, "[data-slot=disabled-banner]");
+
+      // The log has each of these, with its reason.
+      yield* page.click('a[href="/log"]');
+      yield* page.says("Owner confirmed by phone");
+      const log = String(yield* page.evaluate("document.body.innerText"));
+      for (const words of [
+        "Suspend an environment",
+        "Chargeback dispute",
+        "Resume an environment",
+        "Dispute settled",
+        "Disable an account",
+        "Suspected account takeover",
+        "Enable an account",
+      ]) {
+        expect(log).toContain(words);
+      }
+
+      // Deleted, once its slug is typed exactly.
+      yield* page.navigate(`${hosted.adminUrl}/environments/${environment.id}`);
+      yield* page.says("Recent deliveries", "30 seconds");
+      yield* press(page, "Delete");
+      yield* page.says("Delete shop for good?");
+      yield* page.fill(
+        "[data-slot=reason-form] input[name=reason]",
+        "Asked to by its owner",
+      );
+      yield* page.fill(
+        "[data-slot=reason-form] input[name=confirmation]",
+        environment.slug.slice(1),
+      );
+      expect(yield* canConfirm(page)).toBe(false);
+      yield* page.fill(
+        "[data-slot=reason-form] input[name=confirmation]",
+        environment.slug,
+      );
+      yield* eventually(
+        Effect.flatMap(canConfirm(page), (can) =>
+          holds("the delete to be allowed", can, (value) => value),
+        ),
+        { what: "the delete to be allowed", within: "5 seconds" },
+      );
+      yield* page.click("[data-slot=reason-form] button[type=submit]");
+      yield* page.says("In the order they joined", "30 seconds");
+      expect(yield* page.address).toBe(`/workspaces/${workspace.id}`);
+      const unknown = yield* eventually(
+        Effect.flatMap(post(address), (answered) =>
+          holds(
+            "the address to be unknown",
+            answered,
+            (each) => each.status === 404,
+          ),
+        ),
+        {
+          what: "the deleted environment's address to be unknown",
+          within: "30 seconds",
+        },
+      );
+      expect(unknown.text).toContain("No environment has this address");
     }),
 );
