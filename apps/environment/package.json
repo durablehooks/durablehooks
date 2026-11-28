@@ -13,16 +13,20 @@
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
     "@alchemy.run/drizzle": "catalog:",
+    "@durablehooks/api": "workspace:*",
     "@durablehooks/delivery": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/routing": "workspace:*",
     "@durablehooks/sqlite": "workspace:*",
+    "@durablehooks/tenancy": "workspace:*",
     "@effect/sql-sqlite-do": "catalog:",
     "alchemy": "catalog:",
     "drizzle-orm": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "catalog:"
+    "@cloudflare/workers-types": "catalog:",
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
   }
 }

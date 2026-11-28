@@ -12,6 +12,7 @@
  * the other side decodes it back.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Presence } from "@durablehooks/api/Relay";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import {
   DeliveryDetail,
@@ -57,6 +58,7 @@ export const DispatchJobWire = Schema.toCodecJson(DispatchJob);
 export const RecordAttemptWire = Schema.toCodecJson(RecordAttemptInput);
 export const RoutingDefinitionWire = Schema.toCodecJson(RoutingDefinition);
 export const AppliedRoutingWire = Schema.toCodecJson(AppliedRouting);
+export const PresenceWire = Schema.toCodecJson(Presence);
 
 type Call<Wire extends Schema.Top, E = never> = Effect.Effect<
   Wire["Encoded"],
@@ -126,6 +128,19 @@ export interface EnvironmentRpc {
 
   /** The routing in force. */
   readonly getRouting: () => Call<typeof AppliedRoutingWire>;
+
+  /**
+   * Who is listening through the relay, from the runtime alone: nothing is
+   * read from storage or written to it.
+   *
+   * The relay's upgrade itself is not a call: it arrives at the object's
+   * `fetch`, which Alchemy's stub already has, so it is not declared here.
+   */
+  readonly presence: () => Effect.Effect<
+    (typeof PresenceWire)["Encoded"],
+    never,
+    RuntimeContext
+  >;
 }
 
 /**

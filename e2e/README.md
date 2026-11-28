@@ -288,6 +288,7 @@ be seen from outside are written this way too.
 | `local/routing-changes`     | applies the config file again without a connection; an invalid file; a timeout out of range; the API's refusal                                  |
 | `local/burst`               | a provider sends 50 webhooks, 10 at a time                                                                                                      |
 | `local/cli`                 | `dh` with no flags, mistakes, no stack, `--json`, `--help` everywhere                                                                           |
+| `local/listen`              | connects their machine with `dh listen`; `dh listener` shows it online, then nobody once it is stopped                                          |
 | `local/dashboard`           | watches a webhook arrive and be delivered in the local dashboard, in Chrome: the live list, the request, the overview, connections              |
 | `hosted/first-login`        | an owner's first `dh login`                                                                                                                     |
 | `hosted/sign-in-page`       | approving `dh login` in the dashboard, in Chrome: sign-up, a stranger, Deny, a bad code, signing out, its headers                               |
@@ -298,6 +299,7 @@ be seen from outside are written this way too.
 | `hosted/tenant-isolation`   | two owners: every refusal the same as for a made-up identifier                                                                                  |
 | `hosted/context`            | `dh use`, `--local`, `dh whoami`, `dh logout`, where a change was made                                                                          |
 | `hosted/delivery`           | routing in a hosted environment; a second environment kept apart; private destinations                                                          |
+| `hosted/listen`             | an owner's `dh listen` with their session, seen online and then gone; another environment's key refused                                         |
 
 ## What this suite found
 

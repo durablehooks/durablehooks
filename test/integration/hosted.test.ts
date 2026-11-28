@@ -19,11 +19,14 @@ import { join } from "node:path";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
+import { principalHeader } from "@durablehooks/api/Relay";
 import { local as localEnvironment } from "@durablehooks/kernel/EnvironmentId";
 import { Effect, Schema } from "effect";
+import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import Stack from "../../alchemy.run.ts";
+import * as RelaySocket from "./RelaySocket.ts";
 
 // Ports of their own, so the suite can run while `bun run dev` is up.
 process.env["DURABLEHOOKS_DEV_INGEST_PORT"] ??= "4500";
@@ -665,5 +668,111 @@ test(
       { name: "Owner", email: "owner@example.com", role: "owner" },
     ]);
   }),
+  { timeout: 120_000 },
+);
+
+/** The relay's address for an environment, with a listener's query. */
+const relayUrl = (apiUrl: string, environmentId: string, listener: string) =>
+  `${apiUrl.replace(/^http/, "ws")}/v1/environments/${environmentId}/relay?${RelaySocket.query(listener, "desk")}`;
+
+test(
+  "the relay lets in a session and the environment's own key, and refuses everyone else before the object",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const token = yield* ownerToken;
+    const owner = yield* apiAs(apiUrl, token);
+    const workspace = yield* owner.workspaces.create({
+      payload: { name: "Relay" },
+    });
+    const [mine, other] = yield* Effect.all(
+      ["production", "staging"].map((name) =>
+        owner.environments.create({
+          params: { workspaceId: workspace.id },
+          payload: { name },
+        }),
+      ),
+    );
+    if (mine === undefined || other === undefined) {
+      return yield* Effect.die(new Error("environments were not created"));
+    }
+    const ownKey = yield* owner.keys.issue({
+      params: { environmentId: mine.id },
+      payload: { name: "listen" },
+    });
+    const otherKey = yield* owner.keys.issue({
+      params: { environmentId: other.id },
+      payload: { name: "elsewhere" },
+    });
+    const listener = yield* RelaySocket.newListener.pipe(
+      Effect.provide(SecureRandom.layerWebCrypto),
+    );
+    const url = relayUrl(apiUrl, mine.id, listener);
+    const bearer = (secret: string) => ({ authorization: `Bearer ${secret}` });
+    const presence = owner.relay
+      .presence({ params: { environmentId: mine.id } })
+      .pipe(Effect.map((found) => found.listening));
+
+    // Refused before the object is called, in the API's own shape: the
+    // credential and access are checked before the upgrade is looked at,
+    // so a plain request shows what an upgrade would be told.
+    const plain = (headers: Record<string, string>) =>
+      Effect.promise(async () => {
+        const response = await fetch(
+          `${apiUrl}/v1/environments/${mine.id}/relay`,
+          { headers },
+        );
+        return {
+          status: response.status,
+          body: (await response.json()) as unknown,
+        };
+      });
+    expect(yield* plain({})).toEqual({
+      status: 401,
+      body: { _tag: "Unauthorized", message: "Sign in, or send an API key." },
+    });
+    expect(yield* plain(bearer(otherKey.secret))).toEqual({
+      status: 403,
+      body: {
+        _tag: "Forbidden",
+        message: "You do not have access to this environment.",
+      },
+    });
+    expect(yield* plain(bearer(token))).toMatchObject({ status: 426 });
+    const nobody = yield* RelaySocket.open(url).pipe(Effect.flip);
+    const stranger = yield* RelaySocket.open(url, {
+      headers: bearer(otherKey.secret),
+    }).pipe(Effect.flip);
+    expect(nobody._tag).toBe("NotOpened");
+    expect(stranger._tag).toBe("NotOpened");
+    expect(yield* presence).toBeNull();
+
+    // The environment's own key is welcomed, and is who is listening.
+    const program = yield* RelaySocket.open(url, {
+      headers: bearer(ownKey.secret),
+    });
+    expect((yield* program.nextFrame)._tag).toBe("Welcome");
+    expect(yield* presence).toMatchObject({
+      listener,
+      principal: { _tag: "KeyHolder", keyId: ownKey.key.id },
+      online: true,
+    });
+    yield* program.close();
+
+    // A session is welcomed too, and a principal header the caller sends
+    // is replaced by the one the API Worker sets.
+    const forged = JSON.stringify({
+      _tag: "KeyHolder",
+      keyId: otherKey.key.id,
+      environmentId: mine.id,
+    });
+    const person = yield* RelaySocket.open(url, {
+      headers: { ...bearer(token), [principalHeader]: forged },
+    });
+    expect((yield* person.nextFrame)._tag).toBe("Welcome");
+    expect(yield* presence).toMatchObject({
+      listener,
+      principal: { _tag: "SignedInUser" },
+    });
+  }).pipe(Effect.scoped),
   { timeout: 120_000 },
 );

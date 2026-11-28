@@ -18,6 +18,8 @@
  * API it acted on, so stdout stays exactly the result.
  */
 import { Api, defaultPageSize, defaultWindow } from "@durablehooks/api/Api";
+import * as ListenerId from "@durablehooks/api/ListenerId";
+import { Presence } from "@durablehooks/api/Relay";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import {
   DeliveryDetail,
@@ -50,17 +52,21 @@ import {
 } from "@durablehooks/tenancy/domain/Workspace";
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import {
+  Cause,
   Config,
   Console,
   DateTime,
   Effect,
+  Exit,
   flow,
   Option,
   Predicate,
   Redacted,
+  Runtime,
   Schema,
 } from "effect";
 import { Argument, Command, Flag, Prompt } from "effect/cli";
+import { SecureRandom } from "effect/crypto";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as ActivityFormat from "./ActivityFormat.ts";
@@ -70,6 +76,10 @@ import * as ConfigFile from "./ConfigFile.ts";
 import * as Credentials from "./Credentials.ts";
 import * as DeliveryFormat from "./DeliveryFormat.ts";
 import * as DeviceSignIn from "./DeviceSignIn.ts";
+import * as Listen from "./Listen.ts";
+import * as ListenerFormat from "./ListenerFormat.ts";
+import * as ListenRules from "./ListenRules.ts";
+import * as MachineName from "./MachineName.ts";
 import * as RequestFormat from "./RequestFormat.ts";
 import * as Target from "./Target.ts";
 import * as TenancyFormat from "./TenancyFormat.ts";
@@ -1357,6 +1367,101 @@ const activity = Command.make(
   ),
 );
 
+/**
+ * Set when `dh listen` is stopped by its user (Ctrl-C), which is how it is
+ * meant to end: the run then exits 0, not as an interrupted program.
+ */
+let stoppedByPerson = false;
+
+const listen = Command.make(
+  "listen",
+  {
+    name: Flag.String("name").pipe(
+      Flag.withDescription(
+        "What to call this machine (or DURABLEHOOKS_MACHINE). Defaults to the computer's name",
+      ),
+      Flag.optional,
+    ),
+  },
+  Effect.fn(function* ({ name }) {
+    const where = yield* target;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    // The ordinary call made before each connection: it is where a bad
+    // credential or an environment that is not the caller's fails.
+    const check = api.relay
+      .presence({ params: { environmentId } })
+      .pipe(Effect.asVoid, sessionEnded);
+    const machine = yield* MachineName.current(name);
+    const listener = yield* ListenerId.generate.pipe(
+      Effect.provide(SecureRandom.layerWebCrypto),
+    );
+    const label = yield* describe(environmentId);
+
+    const stop = yield* Listen.run(
+      {
+        apiUrl: where.api.url,
+        environmentId,
+        token: tokenOf(where.credential),
+        listener,
+        machine,
+        report: (event) => {
+          switch (event._tag) {
+            case "Welcomed":
+              return Console.error(
+                event.again
+                  ? "Connected again."
+                  : `Listening to ${label}, at ${where.api.url}, as ${machine}. Press Ctrl-C to stop.`,
+              );
+            case "Lost":
+              return Console.error(
+                `The connection was lost (${
+                  event.ending._tag === "Closed"
+                    ? `closed with ${event.ending.code}`
+                    : event.ending._tag === "Silent"
+                      ? "no answer to the heartbeat"
+                      : event.ending.why
+                }). Connecting again in ${Math.ceil(event.retryInMillis / 1000)}s.`,
+              );
+          }
+        },
+      },
+      check,
+    ).pipe(
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          stoppedByPerson = true;
+        }).pipe(Effect.andThen(Console.error("Stopped listening."))),
+      ),
+    );
+    yield* exitWith(ListenRules.stopMessage(stop));
+  }),
+).pipe(
+  Command.withDescription(
+    "Connect this machine to the environment, and keep it connected until Ctrl-C",
+  ),
+);
+
+const listenerCommand = Command.make(
+  "listener",
+  {},
+  Effect.fn(function* () {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const found = yield* api.relay.presence({ params: { environmentId } });
+
+    if (root.json) {
+      return yield* printJson(Presence, found);
+    }
+    yield* Console.log(ListenerFormat.presence(found));
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Say which machine is listening to the environment with `dh listen`, and whether it is online",
+  ),
+);
+
 /** Prints a message for a failure the user can act on, and exits 1. */
 const exitWith = (message: string) =>
   Console.error(message).pipe(
@@ -1377,6 +1482,8 @@ dh.pipe(
     workspaces,
     environments,
     keys,
+    listen,
+    listenerCommand,
   ]),
   Command.run({ version: "0.0.0" }),
   Effect.catchTags({
@@ -1414,5 +1521,12 @@ dh.pipe(
   }),
   Effect.provide(FetchHttpClient.layer),
   Effect.provide(BunServices.layer),
-  BunRuntime.runMain,
+  BunRuntime.runMain({
+    teardown: (exit, onExit) =>
+      stoppedByPerson &&
+      Exit.isFailure(exit) &&
+      Cause.hasInterruptsOnly(exit.cause)
+        ? onExit(0)
+        : Runtime.defaultTeardown(exit, onExit),
+  }),
 );

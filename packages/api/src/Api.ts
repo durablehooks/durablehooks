@@ -47,6 +47,7 @@ import {
   HttpApiSchema,
   OpenApi,
 } from "effect/http-api";
+import { Presence } from "./Relay.ts";
 
 /** The page size when a client does not ask for one. */
 export const defaultPageSize = 50;
@@ -338,6 +339,32 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
     }),
   ) {}
 
+/**
+ * Who is listening to an environment through the relay. The socket itself,
+ * `GET /v1/environments/:environmentId/relay`, is served beside this API:
+ * its answer is a raw 101 carrying a WebSocket (`Relay.ts`).
+ */
+export class RelayGroup extends HttpApiGroup.make("relay")
+  .add(
+    HttpApiEndpoint.get("presence", "/environments/:environmentId/presence", {
+      params: { environmentId: EnvironmentId },
+      success: Presence,
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "Read which machine is listening to an environment with `dh listen`, and whether it is online",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Relay",
+      description:
+        "A machine running `dh listen`, connected to its environment by a WebSocket.",
+    }),
+  ) {}
+
 // `middleware` covers only the groups added before it, so it comes last.
 export class Api extends HttpApi.make("durablehooks")
   .add(SessionGroup)
@@ -348,5 +375,6 @@ export class Api extends HttpApi.make("durablehooks")
   .add(DeliveriesGroup)
   .add(ActivityGroup)
   .add(RoutingGroup)
+  .add(RelayGroup)
   .middleware(Authentication)
   .annotateMerge(OpenApi.annotations({ title: "Durablehooks API" })) {}

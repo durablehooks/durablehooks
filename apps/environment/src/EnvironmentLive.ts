@@ -38,6 +38,7 @@ import type { RuntimeContext } from "alchemy";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { DeliveryDispatch } from "./DispatchQueueResource.ts";
+import * as RelaySockets from "./RelaySockets.ts";
 import {
   ActivityWire,
   AppliedRoutingWire,
@@ -48,6 +49,7 @@ import {
   DeliveryWire,
   DispatchJobWire,
   Environment,
+  PresenceWire,
   ReceivedWire,
   RecordAttemptWire,
   RequestPageWire,
@@ -89,6 +91,7 @@ const encodeDeliveryDetails = encode(DeliveryDetailsWire);
 const encodeActivity = encode(ActivityWire);
 const encodeJob = encode(DispatchJobWire);
 const encodeRouting = encode(AppliedRoutingWire);
+const encodePresence = encode(PresenceWire);
 
 export default Environment.make(
   Effect.gen(function* () {
@@ -166,7 +169,17 @@ export default Environment.make(
         ),
       );
 
+      // The relay's socket: its own module, beside the typed calls.
+      const relay = yield* RelaySockets.make(state);
+
       return {
+        // The runtime's handlers for the relay socket, which only the runtime
+        // calls. Not type-checked against anything: see `RelaySockets.ts`.
+        fetch: relay.fetch,
+        webSocketMessage: relay.webSocketMessage,
+        webSocketClose: relay.webSocketClose,
+        webSocketError: relay.webSocketError,
+        presence: () => relay.presence.pipe(Effect.flatMap(encodePresence)),
         // The wake-up asked for through `Wakeup`. A failure is rethrown so
         // Cloudflare runs the alarm again, backing off between tries.
         alarm: () =>

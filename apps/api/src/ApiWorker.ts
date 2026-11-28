@@ -6,7 +6,10 @@
  * Every endpoint is behind `Authentication`. Beside them it serves the
  * sign-in system's own endpoints, and `/device`, which sends a person on to
  * the dashboard to approve `dh login`; those are how a caller gets
- * credentials, so they are not behind it. Sign-in is on unless
+ * credentials, so they are not behind it. Also beside them, and
+ * authenticated as the API is, is the relay's upgrade
+ * (`/v1/environments/<id>/relay`), whose answer is the environment object's
+ * raw 101 carrying a WebSocket. Sign-in is on unless
  * `DURABLEHOOKS_AUTH=false`, which `bun run dev` sets: with it off, every
  * request is `Anyone` and may reach any environment, which is right for a
  * stack that only its developer can reach and wrong anywhere else.
@@ -22,6 +25,7 @@ import {
   Unauthorized,
 } from "@durablehooks/api/Api";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
+import * as Relay from "@durablehooks/api/Relay";
 import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
@@ -30,12 +34,12 @@ import * as WorkspaceMembership from "@durablehooks/d1/WorkspaceMembership";
 import { Environment } from "@durablehooks/environment/Environment";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
-import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import {
   failAs,
   type PersistenceError,
 } from "@durablehooks/kernel/PersistenceError";
-import { Access } from "@durablehooks/tenancy/application/Access";
+import { Access, Forbidden } from "@durablehooks/tenancy/application/Access";
 import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
 import { WorkspaceRepository } from "@durablehooks/tenancy/application/WorkspaceRepository";
@@ -45,7 +49,15 @@ import { Anyone, SignedInUser } from "@durablehooks/tenancy/domain/Principal";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { Workspace, WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { RuntimeContext } from "alchemy";
-import { Config, Effect, Layer, Option, Predicate, Redacted } from "effect";
+import {
+  Config,
+  Effect,
+  Layer,
+  Option,
+  Predicate,
+  Redacted,
+  Schema,
+} from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import {
   Etag,
@@ -143,6 +155,24 @@ const bearerToken = (header: string | undefined): Option.Option<string> => {
   return Option.fromNullishOr(match?.[1]);
 };
 
+const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+const encodePrincipalHeader = Schema.encodeSync(Relay.PrincipalHeader);
+
+/**
+ * A refusal outside the `HttpApi` router, in the shape and status the API
+ * gives the same error inside it: the JSON form of the error's Schema.
+ */
+const refusal = <S extends Schema.Top>(
+  schema: S,
+  error: S["Type"],
+  status: number,
+) =>
+  Schema.encodeEffect(Schema.toCodecJson(schema))(error).pipe(
+    Effect.orDie,
+    Effect.flatMap((body) => HttpServerResponse.json(body, { status })),
+    Effect.orDie,
+  );
+
 /**
  * The API Worker by name alone, so another Worker can bind to it without
  * carrying its code: the implementation is the default export, which a
@@ -218,62 +248,65 @@ export default ApiWorker.make(
       Layer.provide([SecureRandom.layerWebCrypto, Digest.layerWebCrypto]),
     );
 
+    /**
+     * Says who the request being handled comes from: an API key's holder, a
+     * signed-in person (a session cookie or a bearer session token), or,
+     * with sign-in off, anyone. `Authentication` and the relay's upgrade
+     * both ask here, so credentials are read one way.
+     */
+    const principals = Effect.gen(function* () {
+      const keys = yield* ApiKeys;
+      return Effect.gen(function* () {
+        if (!signIn) {
+          return new Anyone();
+        }
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const token = bearerToken(request.headers["authorization"]);
+
+        if (Option.isSome(token) && isSecret(token.value)) {
+          const holder = yield* keys
+            .authenticate(Redacted.make(token.value))
+            .pipe(unavailable);
+          if (Option.isNone(holder)) {
+            return yield* new Unauthorized({
+              message: "This API key is not valid.",
+            });
+          }
+          return holder.value;
+        }
+
+        // A session: a cookie from a browser, or a bearer session token.
+        const session = yield* auth.getSession().pipe(
+          Effect.tapError((error) =>
+            Effect.logError("the session could not be read", error),
+          ),
+          Effect.mapError(
+            () =>
+              new ServiceUnavailable({
+                message: "Sign-in could not be reached. Try again.",
+              }),
+          ),
+        );
+        if (session === null) {
+          return yield* new Unauthorized({
+            message: "Sign in, or send an API key.",
+          });
+        }
+        return new SignedInUser({
+          userId: UserId.make(session.user.id),
+        });
+      }).pipe(Effect.provide(RuntimeContext.phantom));
+    });
+
     const AuthenticationLive = Layer.effect(
       Authentication,
-      Effect.gen(function* () {
-        const keys = yield* ApiKeys;
-        return (handler) =>
-          Effect.gen(function* () {
-            if (!signIn) {
-              return yield* Effect.provideService(
-                handler,
-                CurrentPrincipal,
-                new Anyone(),
-              );
-            }
-            const request = yield* HttpServerRequest.HttpServerRequest;
-            const token = bearerToken(request.headers["authorization"]);
-
-            if (Option.isSome(token) && isSecret(token.value)) {
-              const holder = yield* keys
-                .authenticate(Redacted.make(token.value))
-                .pipe(unavailable);
-              if (Option.isNone(holder)) {
-                return yield* new Unauthorized({
-                  message: "This API key is not valid.",
-                });
-              }
-              return yield* Effect.provideService(
-                handler,
-                CurrentPrincipal,
-                holder.value,
-              );
-            }
-
-            // A session: a cookie from a browser, or a bearer session token.
-            const session = yield* auth.getSession().pipe(
-              Effect.tapError((error) =>
-                Effect.logError("the session could not be read", error),
-              ),
-              Effect.mapError(
-                () =>
-                  new ServiceUnavailable({
-                    message: "Sign-in could not be reached. Try again.",
-                  }),
-              ),
-            );
-            if (session === null) {
-              return yield* new Unauthorized({
-                message: "Sign in, or send an API key.",
-              });
-            }
-            return yield* Effect.provideService(
-              handler,
-              CurrentPrincipal,
-              new SignedInUser({ userId: UserId.make(session.user.id) }),
-            );
-          }).pipe(Effect.provide(RuntimeContext.phantom));
-      }),
+      Effect.map(
+        principals,
+        (principal) => (handler) =>
+          Effect.flatMap(principal, (who) =>
+            Effect.provideService(handler, CurrentPrincipal, who),
+          ),
+      ),
     );
 
     /**
@@ -453,6 +486,97 @@ export default ApiWorker.make(
       }),
     );
 
+    const relay = HttpApiBuilder.group(Api, "relay", (handlers) =>
+      Effect.gen(function* () {
+        const environment = yield* reach;
+        return handlers.handle("presence", ({ params }) =>
+          environment(params).pipe(
+            Effect.flatMap((object) => object.presence()),
+            unavailable,
+          ),
+        );
+      }),
+    );
+
+    /**
+     * The relay's socket (docs/relay.md, section 4). Beside the `HttpApi`
+     * router, since its answer is the object's raw 101 carrying the socket,
+     * but authenticated as every endpoint is: the principal is resolved as
+     * `Authentication` resolves it, and access to the environment is
+     * checked before the object is called, so a stranger never wakes one.
+     * The object is told who was let in by a header set here, which
+     * replaces any of that name the caller sent.
+     */
+    const relaySocket = HttpRouter.use((router) =>
+      Effect.gen(function* () {
+        const principal = yield* principals;
+        const access = yield* Access;
+        yield* router.add(
+          "GET",
+          "/v1/environments/:environmentId/relay",
+          Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const { environmentId: param } = yield* HttpRouter.params;
+            const environmentId = decodeEnvironmentId(param);
+            if (Option.isNone(environmentId)) {
+              return yield* HttpServerResponse.json(
+                {
+                  _tag: "BadRequest",
+                  message: "Not an environment's identifier.",
+                },
+                { status: 400 },
+              );
+            }
+            const who = yield* principal;
+            yield* access
+              .toEnvironment(who, environmentId.value)
+              .pipe(unavailable);
+            if (request.headers["upgrade"]?.toLowerCase() !== "websocket") {
+              return yield* HttpServerResponse.json(
+                {
+                  _tag: "UpgradeRequired",
+                  message:
+                    "The relay is a WebSocket: connect with `dh listen`.",
+                },
+                { status: 426 },
+              );
+            }
+            const forwarded = request.modify({
+              headers: {
+                ...request.headers,
+                [Relay.principalHeader]: encodePrincipalHeader(who),
+              },
+            });
+            return yield* EnvironmentClient.make(objects, environmentId.value)
+              .relay(forwarded)
+              .pipe(
+                Effect.tapError((error) =>
+                  Effect.logError(
+                    "the relay could not reach the object",
+                    error,
+                  ),
+                ),
+                Effect.mapError(
+                  () =>
+                    new ServiceUnavailable({
+                      message: "The service could not be reached. Try again.",
+                    }),
+                ),
+              );
+          }).pipe(
+            Effect.withSpan("ApiWorker.relay"),
+            Effect.catchTags({
+              Unauthorized: (error) => refusal(Unauthorized, error, 401),
+              Forbidden: (error) => refusal(Forbidden, error, 403),
+              ServiceUnavailable: (error) =>
+                refusal(ServiceUnavailable, error, 503),
+            }),
+            Effect.provide(RuntimeContext.phantom),
+          ),
+        );
+      }),
+    );
+
     // Better Auth serves its own endpoints: sign-up, sign-in, sign-out, and
     // the device codes `dh login` asks for.
     const signInRoutes = HttpRouter.add("*", `${basePath}/*`, auth.fetch);
@@ -475,9 +599,11 @@ export default ApiWorker.make(
         HttpApiBuilder.layer(Api),
         signInRoutes,
         devicePage,
+        relaySocket,
         RetryAfter,
       ).pipe(
         Layer.provide([
+          relay,
           session,
           workspaces,
           environments,
