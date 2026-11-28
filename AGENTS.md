@@ -5,15 +5,66 @@ Effect 4. Read [docs/definition.md](docs/definition.md) before changing how
 anything is shaped: it records what was decided and why. Setup and commands
 for people are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Before you finish
+## Verifying a change
+
+Check what you changed, not everything. CI runs the whole of
+`bun run verify` on every push to a pull request, split across runners, and
+that run is the one that counts. Running it locally after each edit spends
+minutes on stacks to learn what CI would have said, and the integration
+layer's fixed ports collide with any other checkout running it at the same
+time.
+
+**After each change, the fast checks.** Over the whole workspace they take
+a few seconds, so run all of them:
 
 ```bash
-bun run verify    # fmt --check, lint, check, then the three test layers
+bun run verify:fast   # fmt --check, lint, check, unit tests: CI's Checks job
 ```
 
-All of it must pass. `bun fmt` fixes formatting; `bun lint --fix` fixes what
-it can. The tests come in three layers, each with its own command and its
-own Bun configuration, and none needs a Cloudflare account:
+`bun fmt` fixes formatting; `bun lint --fix` fixes what it can. While
+working inside one package, `bun test <dir or file>` and `bun check <dir>`
+are quicker still.
+
+**Then the slow layers, only where you touched them, one file at a time:**
+
+- `contexts/`, `adapters/`, `packages/kernel`, `packages/testing`, docs:
+  nothing more. The unit tests cover them.
+- `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/api`,
+  `packages/api`, `alchemy.run.ts`: the integration file for that path.
+  `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
+  is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
+  sign-in, workspaces, keys, slugs and `dh login`.
+- What a person sees (`dh`'s output or flags, an HTTP response, the
+  `/device` page): the journey that covers it, in `e2e/journeys/local/` or
+  `e2e/journeys/hosted/`.
+- The end-to-end harness (`e2e/run.ts`, `up.ts`, `down.ts`, `reap.ts`,
+  `e2e/support/`, `e2e/harness/`): `bun run test:harness`, and one journey
+  to see the harness still runs one.
+
+```bash
+bun run test:integration test/integration/deliver.test.ts   # one file, ~15 s
+bun run test:e2e e2e/journeys/local/receive.test.ts         # one journey; seconds with e2e:up running
+```
+
+A new test is run on its own the same way. If another checkout may be
+running the integration layer, give yours free ports:
+`DURABLEHOOKS_DEV_INGEST_PORT=4810 DURABLEHOOKS_DEV_API_PORT=4811`.
+
+**To finish, push and read CI.** Commit, push to the pull request, and wait
+for its checks. When a job fails, read its log
+(`gh run view <run> --log-failed`; a failed end-to-end job also uploads
+every process's log as an artifact), run that one file locally, fix it, and
+push again. The work is done when CI passes, not when the checks you chose
+pass. Run `bun run verify` locally only when asked, or when there is no
+pull request to push to.
+
+**When you brief a subagent,** name the files its slice should be checked
+with, tell it to run `bun run verify:fast` and those files and not
+`verify`, and ask it to report which it ran. The session that pushes reads
+CI.
+
+The tests come in three layers, each with its own command and its own Bun
+configuration, and none needs a Cloudflare account:
 
 - `bun test`: unit tests, the `test/` folders beside the code. Fast, no stack.
 - `bun run test:integration`: `test/integration/`, the stack booted in this
@@ -524,6 +575,9 @@ DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_<name>`.
   never `pkill` by a pattern, and never stop a process you did not start.
 - **The integration test files share ports and a stage.** They pass run one
   after another, which is `bun test`'s default. Do not run them in parallel.
+  The ports (4500, 4501) are the same in every checkout, so two worktrees
+  running the layer at once fail each other; set the port variables when
+  another may be.
 - **The end-to-end tests clean up after themselves, and after runs that
   could not.** Each stack gets a stage `e2e_<random>` and free ports; on any
   ending its process tree is stopped and its files in `.alchemy/` removed.
