@@ -89,7 +89,8 @@ apps/          thin deployables: wiring only, no business rules
                  relay's upgrade
   environment/   the environment Durable Object, the Worker that hosts it,
                  the dispatch queue, and the object's side of the relay's
-                 socket (`RelaySockets.ts`, `RelayListener.ts`)
+                 socket (`RelaySockets.ts`, `ListenerAttachment.ts`,
+                 `PrincipalHeader.ts`)
   dispatcher/    Worker: takes deliveries off the queue and sends them
   cli/           dh, a client of the API contract, and the config file's
                  types. `dh listen` is a dispatcher for one machine
@@ -99,7 +100,9 @@ apps/          thin deployables: wiring only, no business rules
                  library they are drawn with, and the Worker that serves
                  them and passes `/v1` and `/api/auth` on to the API
 contexts/      bounded contexts: pure domain and use cases
-  delivery/      requests, deliveries and attempts
+  delivery/      requests, deliveries and attempts, and the machine a
+                 delivery `via: "listen"` goes to (`Listener.ts`: which
+                 socket is the listener, and whether it is online)
   routing/       which destinations a source's webhooks go to
   tenancy/       workspaces, environments, API keys, and who may reach what
 adapters/      implementations of the contexts' ports
@@ -110,7 +113,7 @@ adapters/      implementations of the contexts' ports
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
   api/           the HttpApi contract, and the relay's wire protocol
-                 (`Relay.ts`)
+                 (`Relay.ts`) and presence (`Presence.ts`)
   testing/       it.effect for bun:test
   docs-kit/      docs from Markdown on Effect UI: compiled to a manifest at
                  build time, rendered with replaceable views. Knows nothing
@@ -230,10 +233,12 @@ tests set. Both the API Worker and the ingest Worker read that switch.
   `/v1/environments/<id>/relay` on the API Worker, beside the `HttpApi`
   router, with the credential every command sends, as a bearer token. The
   API Worker resolves the principal exactly as `Authentication` does (one
-  piece of code, `principals`), checks `Access.toEnvironment`, and passes
-  the upgrade to the object with the principal in a header it sets itself
-  (`Relay.principalHeader`), replacing any the caller sent. A refusal is a
-  plain 401 or 403 and never wakes the object. A socket lives at most an
+  piece of code, `apps/api/src/Principals.ts`), checks
+  `Access.toEnvironment`, and passes the upgrade to the object with the
+  principal in a header it sets itself
+  (`apps/environment/src/PrincipalHeader.ts`, a contract between our own
+  Workers, not the client's), replacing any the caller sent. A refusal is
+  a 401 or 403 with the API's own error body and never wakes the object. A socket lives at most an
   hour, so access is checked again within one.
 - **The CLI's target.** Which API, credential and environment a command
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
@@ -629,7 +634,10 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   in `TransientFailure.ts` and nowhere else; anything it does not recognise
   fails at once. A 503 from the API or ingest carries `Retry-After`, and
   `dh` asks again on a 503 only when the request is safe to repeat
-  (`apps/cli/src/Unavailable.ts`).
+  (`apps/cli/src/Unavailable.ts`). So the API answers 503 only when asking
+  again could help (`apps/api/src/Unavailable.ts`): an object it could not
+  reach, or a `PersistenceError` that `TransientFailure.isUnavailable`
+  finds the control database behind. Any other store failure is a 500.
 - **A custom domain needs its zone in the account being deployed to.**
   `DURABLEHOOKS_DOMAIN` gives each Worker its hostname (the site at the
   domain, `api.`, `in.`). Leave it unset for local work and tests, and for
@@ -663,8 +671,10 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   `alchemy dev` serves that policy: `alchemy.run.ts` refuses
   `DURABLEHOOKS_DEVTOOLS` anywhere else.
 - **The linter reads classes only inside `cn(...)`.** A class passed
-  straight to `.class("...")` would escape the design rules, so that is an
-  error too (`web/classes-through-cn`, in `apps/web/lint/plugin.js`).
+  straight to `.class("...")`, or handed to a component as text
+  (`Card(h, { class: "mt-2" })`), would escape the design rules, so both
+  are errors too (`web/classes-through-cn`, in `apps/web/lint/plugin.js`).
+  Write `{ class: cn("mt-2") }`.
 - **A scene shows a screen's own markup, not a child component's.** A
   `Filter` or a `CopyButton` inside a screen is not drawn in that screen's
   `HtmlScene`: say what the child reported with `s.childEmit(Filter, key,

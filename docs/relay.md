@@ -80,8 +80,14 @@ protocol's version is in the query, not in `Sec-WebSocket-Protocol`: a
 subprotocol the server does not echo fails the handshake in some clients,
 and nothing here needs it.
 
-The Schemas live in `packages/api/src/Relay.ts`, the contract `dh` may
-import. A frame is a text message holding the JSON form of one member
+The frames live in `packages/api/src/Relay.ts`, the contract `dh` may
+import. What they carry about a listener (`ListenerId`, `MachineName`) and
+the rules for its sockets (`Listener.ts`: which is the listener, which are
+retired, when one is aged, when it is online) are the delivery context's,
+in `contexts/delivery/src/domain`, since a delivery `via: "listen"` is
+what a listener is for. Presence (`packages/api/src/Presence.ts`) names the
+principal too, which is tenancy's, so it is defined in the contract that
+joins them. A frame is a text message holding the JSON form of one member
 (`Schema.toCodecJson`), the same way values already cross from a Worker to
 the object.
 
@@ -245,14 +251,15 @@ Nothing is resumed, because nothing is kept on the connection:
 
 How the socket closes tells the machine what to do:
 
-| Close                                                   | The machine                                            |
-| ------------------------------------------------------- | ------------------------------------------------------ |
-| 4001, after `Superseded`                                | Stops, saying which machine took over.                 |
-| 4002, the protocol version is not spoken                | Stops, saying to update `dh`.                          |
-| 4003, the socket reached its age                        | Connects again at once, which checks its access again. |
-| 4004, a newer socket has the same `listener` identifier | Stops. See below.                                      |
-| Anything else, or no close at all                       | Connects again, backing off.                           |
-| The upgrade is refused (401, 403, 404, 426)             | Stops, with the reason.                                |
+| Close                                                       | The machine                                                  |
+| ----------------------------------------------------------- | ------------------------------------------------------------ |
+| 4001, after `Superseded`                                    | Stops, saying which machine took over.                       |
+| 4002, the protocol version is not spoken                    | Stops, saying to update `dh`.                                |
+| 4003, the socket reached its age                            | Connects again at once, which checks its access again.       |
+| 4004, a newer socket has the same `listener` identifier     | Stops. See below.                                            |
+| 1007, a frame from the machine is not one of the protocol's | Stops, saying to update `dh`, rather than send it once more. |
+| Anything else, or no close at all                           | Connects again, backing off.                                 |
+| The upgrade is refused (401, 403, 404, 426)                 | Stops, with the reason.                                      |
 
 4004 is what an old socket gets when the same `dh listen` has connected
 again: by then that process has given the old socket up, and nobody reads
@@ -633,9 +640,10 @@ case" recipe: domain, use case, SQLite, `Environment`, `EnvironmentLive`,
    `receive` queues only what the dispatcher sends; the sweep fails a
    waiting delivery at the hour.
 2. **The socket.** Built. `packages/api/src/Relay.ts`; the object's `fetch`
-   and `webSocket*` handlers (`RelaySockets.ts`, with its rules in
-   `RelayListener.ts`); the heartbeat; the upgrade route in the API Worker,
-   with the credential check taken out of the middleware so both use it;
+   and `webSocket*` handlers (`RelaySockets.ts`, with its rules in the
+   delivery context's `Listener.ts`); the heartbeat; the upgrade route in
+   the API Worker (`RelayUpgrade.ts`), with the credential check taken out
+   of the middleware so both use it (`Principals.ts`);
    `presence` as a call and an endpoint; `dh listen`, which connects, says
    who it is and reconnects; `dh listener`, which shows who is listening.
 3. **Deliveries over it.** Built. `Deliveries.take`, the `Listeners` port,

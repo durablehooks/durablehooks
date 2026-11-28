@@ -12,7 +12,7 @@
  * the other side decodes it back.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Presence } from "@durablehooks/api/Relay";
+import { Presence } from "@durablehooks/api/Presence";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";

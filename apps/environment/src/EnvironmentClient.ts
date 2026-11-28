@@ -209,3 +209,6 @@ export const make = <Stub extends EnvironmentStub>(
       reachable(stub.fetch(request)),
   };
 };
+
+/** One environment, as `make` gives it. */
+export type Client = ReturnType<typeof make>;

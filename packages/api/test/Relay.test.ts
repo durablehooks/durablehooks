@@ -1,15 +1,14 @@
+/**
+ * The relay's frames as text and back, the heartbeat, and the `Connect`
+ * query: the codec `dh` and the environment object share.
+ */
 import { describe, expect, test } from "bun:test";
 import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
-import { ListenerId } from "@durablehooks/api/ListenerId";
-import * as Relay from "@durablehooks/api/Relay";
-import { KeyHolder } from "@durablehooks/tenancy/domain/Principal";
-import { ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
-import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { DateTime, Option, Schema } from "effect";
-import * as RelayListener from "../src/RelayListener.ts";
+import { Option, Schema } from "effect";
+import * as Relay from "../src/Relay.ts";
 
 const deliveryId = DeliveryId.make("dlv_01M8F0TE5CYABT9AWXMDS4RYV2");
 
@@ -80,39 +79,6 @@ describe("Relay frames", () => {
     expect(
       Option.isNone(Schema.decodeUnknownOption(Relay.UpFrame)(Relay.ping)),
     ).toBe(true);
-  });
-
-  test("the principal header and the attachment round-trip", () => {
-    const principal = new KeyHolder({
-      keyId: ApiKeyId.make("key_01M8F0TE5CYABT9AWXMDS4RYV2"),
-      environmentId: EnvironmentId.make("env_01M8F0TE5CYABT9AWXMDS4RYV2"),
-    });
-    const header = Schema.encodeSync(Relay.PrincipalHeader)(principal);
-    expect(Schema.decodeUnknownSync(Relay.PrincipalHeader)(header)).toEqual(
-      principal,
-    );
-
-    const attachment = {
-      listener: ListenerId.make("lsn_01M8F0TE5CYABT9AWXMDS4RYV2"),
-      machine: "desk",
-      principal,
-      connectedAt: DateTime.makeUnsafe("2026-11-28T12:00:00Z"),
-    };
-    const stored = Schema.encodeSync(RelayListener.ListenerAttachmentWire)(
-      attachment,
-    );
-    // Plain data, which the runtime can keep across eviction.
-    expect(JSON.parse(JSON.stringify(stored))).toEqual(stored);
-    expect(
-      Schema.decodeUnknownSync(RelayListener.ListenerAttachmentWire)(stored),
-    ).toEqual(attachment);
-  });
-
-  test("a machine name is 1 to 64 characters", () => {
-    const valid = Schema.is(Relay.MachineName);
-    expect(valid("")).toBe(false);
-    expect(valid("a".repeat(64))).toBe(true);
-    expect(valid("a".repeat(65))).toBe(false);
   });
 
   test("the Connect query takes protocol 1 only", () => {

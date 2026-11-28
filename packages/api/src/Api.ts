@@ -43,7 +43,7 @@ import {
   HttpApiSchema,
   OpenApi,
 } from "effect/http-api";
-import { Presence } from "./Relay.ts";
+import { Presence } from "./Presence.ts";
 
 /** The page size when a client does not ask for one. */
 export const defaultPageSize = 50;
