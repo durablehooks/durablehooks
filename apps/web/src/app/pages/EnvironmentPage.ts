@@ -562,7 +562,7 @@ export const EnvironmentPageNoDeps = Html.component({
         case "Requests":
           return RequestsPage(h, { key, props: { route, now } });
         case "Request":
-          return RequestPage(h, { key, props: { route, ingest } });
+          return RequestPage(h, { key, props: { route, now, ingest } });
         case "Deliveries":
           return DeliveriesPage(h, { key, props: { route, now } });
         case "Connections":

@@ -11,7 +11,8 @@
  * these journeys run on are given two of a second each
  * (`DURABLEHOOKS_RETRY_SECONDS`), so a failing app is tried
  * `attemptsUntilFailed` times, three, and the delivery fails in seconds.
- * Each request says which attempt it is, in `x-durablehooks-attempt`.
+ * Each request says which attempt it is, in `x-durablehooks-attempt`, and
+ * `dh deliveries get` says how many attempts a failed delivery had.
  *
  * How long a destination has to answer is its `timeoutSeconds`, from 1 to
  * 30, and 30 when it does not say (README, "Against a deployed stack"). The timeout
@@ -164,6 +165,11 @@ journey(
     }
     expect(shown).toContain("failed");
     expect(shown).toContain("database is down");
+    expect(shown.split("\n")[0]).toMatch(
+      new RegExp(
+        `failed +500  app \\(.+\\)  after ${attemptsUntilFailed} attempts$`,
+      ),
+    );
     const page = yield* acme.received(receiver);
     expect(page.count).toBe(attemptsUntilFailed);
     expect(

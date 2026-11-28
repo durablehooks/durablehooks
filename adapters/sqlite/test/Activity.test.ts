@@ -11,7 +11,7 @@ import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import { it } from "@durablehooks/testing/it";
-import { DateTime, Effect } from "effect";
+import { DateTime, Duration, Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { receiveInput, TestLayer, testLayerWith } from "./support.ts";
 
@@ -161,6 +161,51 @@ describe("Activity on SQLite", () => {
         expect(day.responseMillis?.median).toBeLessThanOrEqual(50);
         expect(day.responseMillis?.p95).toBeGreaterThan(1500);
       }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "lists destinations most failed first, then most retried, so one being retried is not last",
+    () =>
+      Effect.gen(function* () {
+        const activity = yield* ActivityOverview;
+        yield* TestClock.setTime(noon);
+        const crm = {
+          ...billing,
+          destination: "crm",
+          url: "https://crm.example.com/in",
+        } satisfies DeliveryTarget;
+        // audit is delivered, billing waits for a retry, crm has failed:
+        // in the order of their names, the one being retried would be
+        // after the one with nothing wrong.
+        const toAudit = yield* receive("stripe", audit);
+        yield* settle(toAudit.deliveries[0], 200, 10);
+        const toBilling = yield* receive("stripe", billing);
+        yield* settle(toBilling.deliveries[0], 503, 10);
+        const toCrm = yield* receive("stripe", crm);
+        yield* settle(toCrm.deliveries[0], 500, 10);
+        yield* TestClock.adjust("1 minute");
+        yield* settle(toCrm.deliveries[0], 500, 10);
+        yield* TestClock.adjust("3 minutes");
+        yield* settle(toCrm.deliveries[0], 500, 10);
+
+        const day = yield* activity.over("24h");
+
+        expect(
+          day.destinations.map(({ destination, failed, retried }) => ({
+            destination,
+            failed,
+            retried,
+          })),
+        ).toEqual([
+          { destination: "crm", failed: 1, retried: 2 },
+          { destination: "billing", failed: 0, retried: 1 },
+          { destination: "audit", failed: 0, retried: 0 },
+        ]);
+      }).pipe(
+        Effect.provide(
+          testLayerWith([Duration.seconds(30), Duration.minutes(2)]),
+        ),
+      ),
   );
 
   it.effect("puts each settlement in the step it happened in", () =>

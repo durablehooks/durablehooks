@@ -1,6 +1,13 @@
 /** Values the dashboard's tests share: an environment, a time, some rows. */
 import { Activity } from "@durablehooks/delivery/application/Activity";
+import { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
 import { RequestListItem } from "@durablehooks/delivery/application/Requests";
+import {
+  Attempt,
+  type AttemptOutcome,
+  Responded,
+} from "@durablehooks/delivery/domain/Attempt";
+import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -64,6 +71,58 @@ export const delivery = (
     dueAt: null,
     claimedUntil: null,
     ...overrides,
+  });
+
+/** An answer of `status`, with `body` as what the destination said. */
+export const answered = (status: number, body = ""): AttemptOutcome =>
+  new Responded({
+    status,
+    contentType: "application/json",
+    bodyExcerpt: new TextEncoder().encode(body),
+  });
+
+/** Attempt `number` of delivery `index`, started at `startedAt`. */
+export const attempt = (
+  index: number,
+  number: number,
+  overrides: Partial<Attempt> = {},
+): Attempt =>
+  new Attempt({
+    id: AttemptId.make(`att_${ulid(index).slice(0, -2)}${number}${index % 10}`),
+    deliveryId: deliveryId(index),
+    number,
+    url: "https://api.acme.test/webhooks/clerk",
+    startedAt: DateTime.makeUnsafe("2026-11-27T11:54:00Z"),
+    durationMillis: 184,
+    outcome: answered(503),
+    ...overrides,
+  });
+
+/**
+ * Delivery `index` waiting for a retry: two attempts failed with 503, a
+ * minute apart, and the next is at 12:04:00, four minutes after `now`.
+ */
+export const retrying = (index: number): DeliveryDetail =>
+  new DeliveryDetail({
+    delivery: delivery(index, {
+      status: "pending",
+      completedAt: null,
+      attemptCount: 2,
+      retries: 2,
+      responseStatus: 503,
+      readyAt: DateTime.makeUnsafe("2026-11-27T12:04:00Z"),
+      dueAt: DateTime.makeUnsafe("2026-11-27T12:04:00Z"),
+    }),
+    attempts: [
+      attempt(index, 1, {
+        startedAt: DateTime.makeUnsafe("2026-11-27T11:54:00Z"),
+        durationMillis: 1000,
+      }),
+      attempt(index, 2, {
+        startedAt: DateTime.makeUnsafe("2026-11-27T11:55:01Z"),
+        durationMillis: 1000,
+      }),
+    ],
   });
 
 export const activity = (overrides: Partial<Activity> = {}): Activity =>

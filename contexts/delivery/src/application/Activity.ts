@@ -80,7 +80,7 @@ export class Activity extends Schema.Class<Activity>(
   steps: Schema.Array(ActivityStep),
   /** Busiest first. */
   sources: Schema.Array(SourceActivity),
-  /** Most failures first. */
+  /** Most failures first, then most attempts retried. */
   destinations: Schema.Array(DestinationActivity),
 }) {}
 
@@ -184,7 +184,12 @@ export class ActivityOverview extends Context.Service<
           sources: [...sources.values()].sort(
             (a, b) => b.received - a.received,
           ),
-          destinations: [...byDestination].sort((a, b) => b.failed - a.failed),
+          // A destination whose attempts are being retried is failing too,
+          // a day before its deliveries run out of retries and count as
+          // failed: it comes before the ones with nothing wrong.
+          destinations: [...byDestination].sort(
+            (a, b) => b.failed - a.failed || b.retried - a.retried,
+          ),
         });
       });
 

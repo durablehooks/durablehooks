@@ -8,6 +8,7 @@ import * as Since from "../domain/Since.ts";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
 import { pageSize } from "./ListRequests.ts";
+import { DeliveriesTag } from "./tags.ts";
 
 /**
  * One page of an environment's deliveries, newest first. Read again every
@@ -28,6 +29,7 @@ export class ListDeliveries extends Query.Service<ListDeliveries>()(
     error: Failure.Failure,
     staleTime: "3 seconds",
     refetchInterval: "5 seconds",
+    tags: [DeliveriesTag],
   },
 ) {
   static readonly layer = this.toLayer(

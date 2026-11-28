@@ -99,6 +99,25 @@ export const ago = (now: DateTime.Utc, time: DateTime.Utc): string => {
   return day(time);
 };
 
+/**
+ * A wait, in the unit a person would say it in: `30 s`, `4 min`, `2 h`,
+ * `3 d`. Whole units: a wait is jittered, so a tenth more says nothing.
+ * Never less than a second.
+ */
+export const span = (millis: number): string => {
+  const seconds = Math.max(1, Math.round(millis / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} h`;
+  return `${Math.round(hours / 24)} d`;
+};
+
+/** How long from `from` to `to`, as `span` says it. */
+export const between = (from: DateTime.Utc, to: DateTime.Utc): string =>
+  span(DateTime.toEpochMillis(to) - DateTime.toEpochMillis(from));
+
 /** An identifier cut to fit a table cell: `req_01M8E3EC4T…429G`. */
 export const shortId = (id: string): string =>
   id.length <= 20 ? id : `${id.slice(0, 14)}…${id.slice(-4)}`;

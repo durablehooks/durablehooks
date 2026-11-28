@@ -9,6 +9,7 @@ import { DateTime, Effect, Layer, Schema } from "effect";
 import * as Since from "../domain/Since.ts";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
+import { DeliveriesTag } from "./tags.ts";
 
 /** How many rows a page of a list shows. */
 export const pageSize = 25;
@@ -32,6 +33,7 @@ export class ListRequests extends Query.Service<ListRequests>()(
     error: Failure.Failure,
     staleTime: "3 seconds",
     refetchInterval: "5 seconds",
+    tags: [DeliveriesTag],
   },
 ) {
   static readonly layer = this.toLayer(

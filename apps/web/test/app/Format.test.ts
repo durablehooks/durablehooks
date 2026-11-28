@@ -21,6 +21,18 @@ describe("Format", () => {
     expect(Format.duration(30_000)).toBe("30.0 s");
   });
 
+  test("a wait takes the unit a person would say it in, never under a second", () => {
+    expect(Format.span(200)).toBe("1 s");
+    expect(Format.span(30_400)).toBe("30 s");
+    expect(Format.span(59_600)).toBe("1 min");
+    expect(Format.span(4 * 60_000 + 10_000)).toBe("4 min");
+    expect(Format.span(2 * 3_600_000)).toBe("2 h");
+    expect(Format.span(3 * 86_400_000)).toBe("3 d");
+    expect(
+      Format.between(at("2026-11-27T12:00:00Z"), at("2026-11-27T12:10:00Z")),
+    ).toBe("10 min");
+  });
+
   test("a share is never rounded up to all of it", () => {
     expect(Format.percent(13_904, 13_944)).toBe("99.7%");
     expect(Format.percent(9_999, 10_000)).toBe("99.9%");

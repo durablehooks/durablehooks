@@ -100,10 +100,9 @@ describe("OverviewPage", () => {
       s.expect(Locator.text("Internal Server Error")).toExist();
       s.expect(Locator.text("Timed out after 30.0 s")).toExist();
       s.expect(Locator.text("6m ago")).toHaveCount(2);
-      s.expect(HtmlLocator.role("link", { name: "user-sync" })).toHaveAttribute(
-        "href",
-        `/env/${environmentId}/requests/${requestId(1)}`,
-      );
+      s.expect(
+        Locator.attr("href", `/env/${environmentId}/requests/${requestId(1)}`),
+      ).toHaveText("user-sync");
       s.expect(Locator.text("96.7%")).toExist();
       s.expect(Locator.text("Not routed")).toExist();
       s.expect(HtmlLocator.role("link", { name: "stripe" })).toHaveAttribute(
@@ -149,6 +148,7 @@ describe("DeliveriesPage", () => {
       });
       s.loaded("routing", routing())
         .loaded("day", activity())
+        .loaded("failed", { items: [delivery(1)], next: null })
         .loaded("page", {
           items: [
             delivery(1),
@@ -194,6 +194,7 @@ describe("DeliveriesPage", () => {
       });
       s.loaded("routing", routing())
         .loaded("day", activity())
+        .loaded("failed", { items: [], next: null })
         .loaded("page", { items: [], next: null });
 
       // A scene shows this screen's own markup and not a child's, so the
@@ -245,6 +246,7 @@ describe("RequestPage", () => {
       route: AppRoute.Request({
         params: { ...params, requestId: requestId(1) },
       }),
+      now,
       ingest,
     });
 

@@ -907,11 +907,16 @@ const printEvent = Effect.fnUntraced(function* (
     )(event).pipe(Effect.orDie);
     return yield* Console.log(JSON.stringify(encoded));
   }
-  yield* Console.log(
-    event._tag === "Received"
-      ? RequestFormat.arrivalLine(event.request)
-      : DeliveryFormat.outcomeLine(event.delivery),
-  );
+  switch (event._tag) {
+    case "Received":
+      return yield* Console.log(RequestFormat.arrivalLine(event.request));
+    case "Retrying":
+      return yield* Console.log(
+        DeliveryFormat.retryLine(event.delivery, yield* DateTime.now),
+      );
+    case "Settled":
+      return yield* Console.log(DeliveryFormat.outcomeLine(event.delivery));
+  }
 });
 
 const tail = Command.make(
@@ -954,7 +959,7 @@ const tail = Command.make(
     let seen = Tail.start(firstRequests.items, firstDeliveries.items);
     const { api: where } = yield* target;
     yield* Console.error(
-      `Watching ${yield* describe(environmentId)}, at ${where.url}: each request as it arrives (-->), each delivery as it settles (<--). Press Ctrl-C to stop.`,
+      `Watching ${yield* describe(environmentId)}, at ${where.url}: each request as it arrives (-->), each delivery as it settles and each attempt that will be retried (<--). Press Ctrl-C to stop.`,
     );
 
     while (true) {
@@ -966,7 +971,7 @@ const tail = Command.make(
         [
           deliveriesSince(seen.lastDelivery),
           Effect.forEach(
-            seen.pending,
+            seen.pending.map((watched) => watched.id),
             (deliveryId) =>
               api.deliveries.get({ params: { ...params, deliveryId } }).pipe(
                 Effect.map((detail): Option.Option<Delivery> =>
@@ -994,7 +999,7 @@ const tail = Command.make(
   }, sessionEnded),
 ).pipe(
   Command.withDescription(
-    "Watch the environment: each request as it arrives, and each delivery as it settles, until Ctrl-C",
+    "Watch the environment: each request as it arrives, each attempt that failed and will be retried, and each delivery as it settles, until Ctrl-C",
   ),
 );
 
