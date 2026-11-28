@@ -40,6 +40,17 @@ const devPort = Config.Number("DURABLEHOOKS_DEV_INGEST_PORT").pipe(
   Config.withDefault(4400),
 );
 
+/**
+ * The custom domain this Worker is served on: `in.<domain>`, under the domain
+ * `DURABLEHOOKS_DOMAIN` names. Unset, as it is locally, in the tests and
+ * until the domain's zone is in the account being deployed to, the Worker
+ * has only its `workers.dev` address and Alchemy leaves custom domains alone.
+ */
+const domain = Config.String("DURABLEHOOKS_DOMAIN").pipe(
+  Config.map((apex) => `in.${apex}`),
+  Config.withDefault(undefined),
+);
+
 /** Whether an address must be a slug in the directory. See `IngestAddress`. */
 const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
   Config.withDefault(true),
@@ -64,7 +75,7 @@ const refuse = (
 
 export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
   "Ingest",
-  { main: import.meta.url, dev: { port: devPort } },
+  { main: import.meta.url, dev: { port: devPort }, domain },
   Effect.gen(function* () {
     const environments = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;

@@ -65,6 +65,11 @@ otherwise. The local stack runs with sign-in off.
 A deployed stack requires sign-in, and only addresses on its allowlist can
 create an account.
 
+`DURABLEHOOKS_DOMAIN=example.com bun alchemy deploy` serves the site at
+`example.com`, the API at `api.example.com` and ingest at
+`in.example.com`. The domain's zone must be in the Cloudflare account you
+deploy to. Without it, each Worker has its `workers.dev` address.
+
 ```bash
 bun dh login --api-url https://<your API Worker>   # once: signs in in the browser
 bun dh apply                 # acts on the environment login selected

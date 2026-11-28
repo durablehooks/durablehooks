@@ -66,6 +66,17 @@ const devPort = Config.Number("DURABLEHOOKS_DEV_API_PORT").pipe(
   Config.withDefault(4401),
 );
 
+/**
+ * The custom domain this Worker is served on: `api.<domain>`, under the domain
+ * `DURABLEHOOKS_DOMAIN` names. Unset, as it is locally, in the tests and
+ * until the domain's zone is in the account being deployed to, the Worker
+ * has only its `workers.dev` address and Alchemy leaves custom domains alone.
+ */
+const domain = Config.String("DURABLEHOOKS_DOMAIN").pipe(
+  Config.map((apex) => `api.${apex}`),
+  Config.withDefault(undefined),
+);
+
 /** Whether requests must carry credentials. On unless explicitly turned off. */
 const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
   Config.withDefault(true),
@@ -136,6 +147,7 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
   {
     main: import.meta.url,
     dev: { port: devPort },
+    domain,
     // Better Auth uses Node's crypto for password hashing.
     compatibility: { flags: ["nodejs_compat"] },
   },
