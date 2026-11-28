@@ -227,6 +227,8 @@ journey(
       "workspaces",
       "environments",
       "keys",
+      "listen",
+      "listener",
     ]);
     // Each group's help, at once, gives the group and its subcommands.
     const groupHelp = yield* Effect.forEach(

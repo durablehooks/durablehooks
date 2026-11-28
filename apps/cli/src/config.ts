@@ -14,15 +14,19 @@
  *
  * export default defineConfig({
  *   destinations: {
- *     app: { url: "http://localhost:3000/webhooks/stripe" },
- *     slow: { url: "https://slow.example.com/in", timeoutSeconds: 10 },
+ *     app: { url: "http://localhost:3000/webhooks/stripe", via: "listen" },
+ *     audit: { url: "https://audit.example.com/in", timeoutSeconds: 10 },
  *   },
- *   connections: [{ source: "stripe", destination: "app" }],
+ *   connections: [
+ *     { source: "stripe", destination: "app" },
+ *     { source: "stripe", destination: "audit" },
+ *   ],
  * })
  * ```
  *
  * `dh apply` reads the file, checks it, and makes it the environment's
- * routing.
+ * routing. Here `audit` is sent to from Cloudflare, and `app` by the machine
+ * running `dh listen`, on that machine.
  */
 
 export interface DestinationConfig {
@@ -34,6 +38,17 @@ export interface DestinationConfig {
    * and recorded as timed out.
    */
   readonly timeoutSeconds?: number;
+  /**
+   * `"listen"`: whichever machine is running `dh listen` for the
+   * environment sends to `url` from where it is, so `url` may be an address
+   * on that machine, such as `http://localhost:3000/webhooks`. A webhook
+   * that arrives while no machine is listening waits for one, for up to an
+   * hour.
+   *
+   * Absent: Durablehooks sends to `url` from Cloudflare, so it must be
+   * reachable from the internet.
+   */
+  readonly via?: "listen";
 }
 
 export interface ConnectionConfig<Destination extends string> {

@@ -3,6 +3,7 @@ import { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
 import {
   Attempt,
   Responded,
+  TimedOut,
   Unreachable,
 } from "@durablehooks/delivery/domain/Attempt";
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
@@ -164,5 +165,96 @@ describe("DeliveryFormat", () => {
       "/in/env_X/stripe",
       "  -> audit (https://audit.example.com/in)",
     ]);
+  });
+
+  test("routing marks a destination the machine running dh listen sends to", () => {
+    const applied = new AppliedRouting({
+      version: 2,
+      appliedAt: at,
+      definition: Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: {
+          app: {
+            url: "http://localhost:3000/hooks",
+            timeoutSeconds: 5,
+            via: "listen",
+          },
+          audit: { url: "https://audit.example.com/in" },
+        },
+        connections: [
+          { source: "stripe", destination: "app" },
+          { source: "stripe", destination: "audit" },
+        ],
+      }),
+    });
+
+    expect(DeliveryFormat.routing(applied, "/in/env_X").split("\n")).toEqual([
+      "Routing version 2, applied 2026-11-26T12:00:00.000Z",
+      "",
+      "/in/env_X/stripe",
+      "  -> app (http://localhost:3000/hooks, timeout 5s, via dh listen)",
+      "",
+      "/in/env_X/stripe",
+      "  -> audit (https://audit.example.com/in)",
+    ]);
+  });
+
+  test("a delivery waiting for a machine says so, and when it fails", () => {
+    const text = DeliveryFormat.detail(
+      new DeliveryDetail({
+        delivery: delivery({
+          via: "listen",
+          dueAt: DateTime.addDuration(at, "30 seconds"),
+        }),
+        attempts: [],
+      }),
+    );
+
+    expect(text.split("\n").at(-1)).toBe(
+      "No attempt yet. Waiting for a machine running dh listen; fails at 2026-11-26T13:00:00.000Z if none takes it.",
+    );
+  });
+});
+
+describe("DeliveryFormat.sentLine", () => {
+  const sent = {
+    deliveryId,
+    durationMillis: 12,
+    url: "http://localhost:3000/webhooks",
+  };
+  test("a delivery dh listen sent: identifier, status, time, where, outcome", () => {
+    expect(
+      DeliveryFormat.sentLine({
+        ...sent,
+        status: "delivered",
+        outcome: new Responded({
+          status: 200,
+          contentType: "text/plain",
+          bodyExcerpt: new Uint8Array(),
+        }),
+      }),
+    ).toBe(
+      "dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC  delivered     12ms  http://localhost:3000/webhooks  200  text/plain",
+    );
+    expect(
+      DeliveryFormat.sentLine({
+        ...sent,
+        durationMillis: 0,
+        url: "https://audit.example.com/in",
+        status: "failed",
+        outcome: new Unreachable({ reason: "not this machine" }),
+      }),
+    ).toBe(
+      "dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC  failed         0ms  https://audit.example.com/in  unreachable: not this machine",
+    );
+    expect(
+      DeliveryFormat.sentLine({
+        ...sent,
+        durationMillis: 10001,
+        status: "failed",
+        outcome: new TimedOut({ afterMillis: 10000 }),
+      }),
+    ).toBe(
+      "dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC  failed     10001ms  http://localhost:3000/webhooks  timed out after 10000ms",
+    );
   });
 });

@@ -17,6 +17,7 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
+import * as Alchemy from "alchemy";
 import { Config, Effect, Option } from "effect";
 import {
   Headers,
@@ -25,6 +26,7 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
+import * as DevTools from "../DevTools.ts";
 import * as AppShell from "./AppShell.ts";
 import { isForwarded } from "./Forwarded.ts";
 import * as Links from "../site/Links.ts";
@@ -58,31 +60,17 @@ const domain = apex.pipe(
 );
 
 /**
- * Where the ingest Worker is served, for the dashboard to show. In order:
- * `DURABLEHOOKS_INGEST_URL` when it is set, `in.` under the stack's domain
- * when it has one, and the local ingest port when sign-in is off, which is
- * only ever a stack on someone's own machine. Otherwise it is not known,
- * as for a deploy to `workers.dev` addresses that sets none of these.
+ * The name this Worker is deployed under. On `prod` it is `www`, so its
+ * `workers.dev` address is `www.<account>.workers.dev`, short enough to
+ * type and show until there is a domain. On every other stage Alchemy
+ * derives one from the stack, the stage and the Worker, so stages in one
+ * account never collide. A Worker's props cannot ask for the stage, but
+ * Alchemy evaluates them where the stack provides it, so it is read as an
+ * optional service. Changing the name replaces the Worker.
  */
-const ingestOrigin = Config.all({
-  stated: Config.String("DURABLEHOOKS_INGEST_URL").pipe(Config.option),
-  apex,
-  signIn: Config.Boolean("DURABLEHOOKS_AUTH").pipe(Config.withDefault(true)),
-  devIngestPort: Config.Number("DURABLEHOOKS_DEV_INGEST_PORT").pipe(
-    Config.withDefault(4400),
-  ),
-}).pipe(
-  Config.map(({ stated, apex, signIn, devIngestPort }) =>
-    Option.getOrNull(
-      stated.pipe(
-        Option.orElse(() => Option.map(apex, (name) => `https://in.${name}`)),
-        Option.orElse(() =>
-          signIn
-            ? Option.none()
-            : Option.some(`http://localhost:${devIngestPort}`),
-        ),
-      ),
-    ),
+const named = Effect.serviceOption(Alchemy.Stage).pipe(
+  Effect.map((stage) =>
+    Option.contains(stage, "prod") ? { name: "www" } : {},
   ),
 );
 
@@ -102,9 +90,10 @@ export const toResponse = (
 
 export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
   "Web",
-  {
+  Effect.map(named, (named) => ({
     main: import.meta.url,
     dev: { port: devPort },
+    ...named,
     domain,
     // The built stylesheet and script, from the workspace root.
     // `alchemy.run.ts` builds them before the stack is planned. A path
@@ -122,10 +111,13 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
         packages: ["effect", "alchemy", "@alchemy.run/*", "@distilled.cloud/*"],
       },
     },
-  },
+  })),
   Effect.gen(function* () {
     const api = yield* Cloudflare.Workers.Fetch(ApiWorker);
-    const shell = AppShell.make({ ingestOrigin: yield* ingestOrigin });
+    const shell = AppShell.make({
+      // Matches the bundle `alchemy.run.ts` built with the same switch.
+      devtools: yield* DevTools.enabled,
+    });
     // Rendered by the first request that needs a page, and kept for as
     // long as this isolate lives. Not rendered here, where the Worker is
     // only being set up: a render is work, and belongs to a request.

@@ -82,9 +82,9 @@ export const make = Effect.fn("Dh.make")(function* (options: {
     DURABLEHOOKS_CONFIG_DIR: configDir,
     ...Option.match(options.local.local, {
       onNone: () => ({}),
+      // `dh` finds the local API by its port; where ingest is, it asks.
       onSome: (local) => ({
         DURABLEHOOKS_DEV_API_PORT: String(local.apiPort),
-        DURABLEHOOKS_DEV_INGEST_PORT: String(local.ingestPort),
       }),
     }),
     ...(options.environment === undefined

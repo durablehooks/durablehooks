@@ -118,7 +118,9 @@ export const SelectPositioner = <Msg>(
  * The box with the options. Over the trigger (`data-side="none"`) it only
  * fades and has no `max-height`: the kit measures it to line the selected
  * option up with the trigger's text, and a scale or a cap would throw that
- * off. Next to the trigger it also scales and stops at 20rem.
+ * off. Next to the trigger it also scales and stops at 20rem. Opened from
+ * the keyboard it shows at once, as a menu does: someone moving by keys is
+ * waiting on it, not watching it.
  */
 export const SelectPopup = <Msg>(
   h: Html.H<Msg>,
@@ -131,13 +133,14 @@ export const SelectPopup = <Msg>(
         "relative box-border max-w-[var(--available-width)] min-w-[max(var(--anchor-width),10rem)] overflow-y-auto",
         "rounded-lg border bg-popover p-1 text-foreground shadow-float outline-none",
         "max-h-[min(var(--available-height),20rem)] data-[side=none]:max-h-none",
-        "origin-[var(--transform-origin)] transition-[opacity,scale] duration-150",
+        "origin-[var(--transform-origin)] transition-[opacity,scale] duration-150 ease-out motion-reduce:scale-100!",
         "data-[starting-style]:opacity-0 data-[ending-style]:opacity-0",
         "not-data-[side=none]:data-[starting-style]:scale-95 not-data-[side=none]:data-[ending-style]:scale-95",
         "data-[side=none]:[scrollbar-width:none]",
         "has-[>[data-slot=select-list]]:flex has-[>[data-slot=select-list]]:flex-col",
         "has-[>[data-slot=select-list]]:overflow-hidden has-[>[data-slot=select-list]]:p-0",
         popupSizes[options.size ?? "default"],
+        select.openMethod === "keyboard" && "transition-none",
         options.class,
       ),
     ),

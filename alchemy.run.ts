@@ -9,6 +9,11 @@
  * Worker that serves them is planned. This file runs however the stack is
  * started, so a stack never serves files older than their source, or none.
  *
+ * Where one Worker is served is told to another here too: the API Worker is
+ * given the web Worker's address and the ingest Worker's, from the `url`
+ * Alchemy reports for each (`WebOrigin.ts`, `IngestOrigin.ts`). Clients ask
+ * the API where ingest is; nobody else is told.
+ *
  * The `prod` stage keeps its state in Cloudflare's state store, because it
  * is deployed from CI, whose runners start with an empty `.alchemy/`. That
  * state also holds the secret Better Auth signs sessions with, so a deploy
@@ -16,10 +21,18 @@
  * integration and end-to-end stacks) keeps it on disk and needs no account.
  * The choice is made from the stage, not a variable, so a deploy of `prod`
  * from a laptop finds the same state CI does.
+ *
+ * `prod`'s public Workers have short names (`www`, `api`, `in`), so their
+ * `workers.dev` addresses can be typed and shown until there is a domain.
+ * Each Worker decides its own from the stage. The stage is written `"prod"`
+ * there too: change it here and there together.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import ApiWorkerLive, { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
+import * as IngestOrigin from "@durablehooks/api-worker/IngestOrigin";
+import * as WebOrigin from "@durablehooks/api-worker/WebOrigin";
 import * as Web from "@durablehooks/web/Build";
+import * as DevTools from "@durablehooks/web/DevTools";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import EnvironmentHostLive, {
   EnvironmentHost,
@@ -29,7 +42,7 @@ import WebWorker from "@durablehooks/web/worker/WebWorker";
 import * as Alchemy from "alchemy";
 import { Effect, Layer } from "effect";
 
-/** The stage `.github/workflows/ci.yml` deploys on a merge to `main`. */
+/** The stage `.github/workflows/deploy.yml` deploys on a merge to `main`. */
 const productionStage = "prod";
 
 export default Alchemy.Stack(
@@ -46,13 +59,29 @@ export default Alchemy.Stack(
     ),
   },
   Effect.gen(function* () {
+    // The devtools are for `alchemy dev` only: a stack deployed with them
+    // would serve a dashboard that reaches for a server on the visitor's
+    // own machine, under a looser content security policy.
+    const devtools = yield* DevTools.enabled;
+    if (devtools && !(yield* Alchemy.AlchemyContext).dev) {
+      return yield* Effect.die(
+        "DURABLEHOOKS_DEVTOOLS is for `alchemy dev` only. Unset it to deploy.",
+      );
+    }
     yield* EnvironmentHost;
     const ingest = yield* IngestWorker;
     const api = yield* ApiWorker;
     yield* DispatcherWorker;
     // A web module that does not build stops the stack from starting.
-    yield* Effect.promise(() => Web.build());
+    yield* Effect.promise(() => Web.build({ devtools }));
     const web = yield* WebWorker;
+
+    // Each Worker that must name another's address is given it here, from
+    // what Alchemy reports, so no address is ever written by hand. The web
+    // Worker binds the API Worker, so this one is a cycle, which Alchemy
+    // resolves: both Workers are created, then given each other's.
+    yield* WebOrigin.bind(api, web.url.as<string>());
+    yield* IngestOrigin.bind(api, ingest.url.as<string>());
 
     return {
       ingestUrl: ingest.url.as<string>(),

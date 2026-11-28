@@ -16,7 +16,9 @@
   },
   "scripts": {
     "build": "bun src/Build.ts",
-    "dev": "bun src/Build.ts --watch"
+    "dev": "DURABLEHOOKS_DEVTOOLS=true bun src/Build.ts --watch",
+    "devtools": "bun src/DevToolsServer.ts",
+    "devtools:dispatch": "bun src/DevToolsServer.ts --dispatch"
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
@@ -36,6 +38,8 @@
   "devDependencies": {
     "@cloudflare/workers-types": "catalog:",
     "@durablehooks/testing": "workspace:*",
+    "@effect/platform-node": "catalog:",
+    "@effect/ui-devtools": "catalog:",
     "@types/bun": "catalog:",
     "bun-plugin-tailwind": "0.1.2",
     "tailwindcss": "4.3.5"

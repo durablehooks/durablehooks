@@ -84,10 +84,16 @@ describe("SettingsPage", () => {
         IssueKey,
         SettingsPageMessage.SucceededIssueKey({
           name: "ci",
-          secret: "dh_secret",
+          secret: Redacted.make("dh_secret"),
         }),
       );
-      expect(story.model.issued).toEqual({ name: "ci", secret: "dh_secret" });
+      expect(story.model.issued?.name).toBe("ci");
+      // Redacted in the Model, so the message log never carries it in clear.
+      const secret = story.model.issued?.secret;
+      expect(Redacted.isRedacted(secret)).toBe(true);
+      expect(secret === undefined ? null : Redacted.value(secret)).toBe(
+        "dh_secret",
+      );
       story.send(SettingsPageMessage.ClickedDismissSecret());
       expect(story.model.issued).toBeNull();
     }),
@@ -169,7 +175,7 @@ describe("SettingsPage", () => {
         IssueKey,
         SettingsPageMessage.SucceededIssueKey({
           name: "ci",
-          secret: "dh_secret",
+          secret: Redacted.make("dh_secret"),
         }),
       );
       s.expect(Locator.attr("data-slot", "secret")).toHaveText("dh_secret");

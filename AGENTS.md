@@ -5,15 +5,70 @@ Effect 4. Read [docs/definition.md](docs/definition.md) before changing how
 anything is shaped: it records what was decided and why. Setup and commands
 for people are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Before you finish
+## Verifying a change
+
+Check what you changed, not everything. CI runs the whole of
+`bun run verify` on every push to a pull request, split across runners, and
+that run is the one that counts. Running it locally after each edit spends
+minutes on stacks to learn what CI would have said, and the integration
+layer's fixed ports collide with any other checkout running it at the same
+time.
+
+**After each change, the fast checks.** Over the whole workspace they take
+a few seconds, so run all of them:
 
 ```bash
-bun run verify    # fmt --check, lint, check, then the three test layers
+bun run verify:fast   # fmt --check, lint, check, unit tests: CI's Checks job
 ```
 
-All of it must pass. `bun fmt` fixes formatting; `bun lint --fix` fixes what
-it can. The tests come in three layers, each with its own command and its
-own Bun configuration, and none needs a Cloudflare account:
+`bun fmt` fixes formatting; `bun lint --fix` fixes what it can. While
+working inside one package, `bun test <dir or file>` and `bun check <dir>`
+are quicker still.
+
+**Then the slow layers, only where you touched them, one file at a time:**
+
+- `contexts/`, `adapters/`, `packages/kernel`, `packages/testing`, docs:
+  nothing more. The unit tests cover them.
+- `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/api`,
+  `packages/api`, `alchemy.run.ts`: the integration file for that path.
+  `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
+  is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
+  sign-in, workspaces, keys, slugs and `dh login`.
+- What a person sees (`dh`'s output or flags, an HTTP response, the
+  `/device` page): the journey that covers it, in `e2e/journeys/local/` or
+  `e2e/journeys/hosted/`.
+- A dashboard screen (`apps/web/src/app`, `src/ui`): its tests in
+  `apps/web/test/app`, then the screen itself, running, read through the
+  devtools ("Check a dashboard change running", under Recipes).
+- The end-to-end harness (`e2e/run.ts`, `up.ts`, `down.ts`, `reap.ts`,
+  `e2e/support/`, `e2e/harness/`): `bun run test:harness`, and one journey
+  to see the harness still runs one.
+
+```bash
+bun run test:integration test/integration/deliver.test.ts   # one file, ~15 s
+bun run test:e2e e2e/journeys/local/receive.test.ts         # one journey; seconds with e2e:up running
+```
+
+A new test is run on its own the same way. If another checkout may be
+running the integration layer, give yours free ports:
+`DURABLEHOOKS_DEV_INGEST_PORT=4810 DURABLEHOOKS_DEV_API_PORT=4811`.
+
+**To finish, push and read CI.** Commit, push to the pull request, and wait
+for its checks. When a job fails, read its log
+(`gh run view <run> --log-failed`; a failed end-to-end job also uploads
+every process's log as an artifact), run that one file locally, fix it, and
+push again. The work is done when CI passes, not when the checks you chose
+pass. Run `bun run verify` locally only when asked, or when there is no
+pull request to push to.
+
+**When you brief a subagent,** name the files its slice should be checked
+with, tell it to run `bun run verify:fast` and those files and not
+`verify`, and ask it to report which it ran. The session that pushes reads
+CI. On dashboard work, start the devtools server before the subagent, so
+its MCP client finds it, and tell it to check its screens with them.
+
+The tests come in three layers, each with its own command and its own Bun
+configuration, and none needs a Cloudflare account:
 
 - `bun test`: unit tests, the `test/` folders beside the code. Fast, no stack.
 - `bun run test:integration`: `test/integration/`, the stack booted in this
@@ -30,11 +85,14 @@ own Bun configuration, and none needs a Cloudflare account:
 ```
 apps/          thin deployables: wiring only, no business rules
   ingest/        Worker: the public endpoint senders post to
-  api/           Worker: serves the management API contract and sign-in
+  api/           Worker: serves the management API contract, sign-in, and the
+                 relay's upgrade
   environment/   the environment Durable Object, the Worker that hosts it,
-                 and the dispatch queue
+                 the dispatch queue, and the object's side of the relay's
+                 socket (`RelaySockets.ts`, `RelayListener.ts`)
   dispatcher/    Worker: takes deliveries off the queue and sends them
-  cli/           dh, a client of the API contract, and the config file's types
+  cli/           dh, a client of the API contract, and the config file's
+                 types. `dh listen` is a dispatcher for one machine
   web/           everything a browser opens, on Effect UI: the public site
                  (`/`, `/pricing`), the docs (`/docs`, Markdown in
                  `content/docs/`), the dashboard (`/app`), the component
@@ -47,10 +105,12 @@ contexts/      bounded contexts: pure domain and use cases
 adapters/      implementations of the contexts' ports
   sqlite/        Drizzle on SQLite: Durable Object storage, or a file
   d1/            Drizzle on D1: the control database (directory and keys)
-  http/          sends a delivery over HTTP and reports the outcome
+  http/          sends a delivery over HTTP and reports the outcome, for the
+                 dispatcher and `dh listen` alike
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
-  api/           the HttpApi contract
+  api/           the HttpApi contract, and the relay's wire protocol
+                 (`Relay.ts`)
   testing/       it.effect for bun:test
   docs-kit/      docs from Markdown on Effect UI: compiled to a manifest at
                  build time, rendered with replaceable views. Knows nothing
@@ -58,6 +118,7 @@ packages/      shared primitives and contracts
 alchemy.run.ts the one stack that wires every Worker
 durablehooks.config.ts  the routing this checkout develops against
 t3.json        T3 Code's project file: leaves `repos/` out of the project
+.mcp.json      the Effect UI devtools' MCP server, for agents (`bun run devtools`)
 scripts/       sync-repos.ts
 test/integration/  integration tests: the stack in-process, the typed client
 test/support/  what a stage leaves in `.alchemy/` (`StageFiles.ts`), shared by
@@ -87,6 +148,7 @@ Head.ts    what both documents load: the stylesheet, the font, the icon
 Build.ts   builds the stylesheet, the dashboard's script, and the docs'
            script and search index into `dist/`, and the docs' manifest
            into `generated/` (gitignored)
+DevTools.ts  the switch for Effect UI's devtools, in development only
 ```
 
 Inside the dashboard (`src/app`): `pages/` has one component per screen, in
@@ -111,8 +173,9 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    the environment from the URL and calls its object.
 2. The environment object asks routing where that source goes, and the
    delivery context stores the request with one delivery per destination, in
-   one transaction. Then it puts a message per delivery on the queue and
-   answers the sender.
+   one transaction. Then it puts a message per delivery for the dispatcher
+   on the queue, nudges the machine listening if any delivery is for a
+   machine, and answers the sender.
 3. The dispatcher Worker takes a message, asks the object for the job
    (`claimDelivery`), sends it with `HttpSender`, and reports the outcome
    (`recordAttempt`). The object settles the delivery.
@@ -121,6 +184,15 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    (the `Wakeup` port). When the alarm fires, `Deliveries.sweep` queues what
    is due. A claim holds a delivery for 90 seconds, so a second message for
    it finds nothing to do while the first is being sent.
+5. A delivery whose destination says `via: "listen"` is never queued: a
+   machine running `dh listen` sends it, over the relay's socket
+   (docs/relay.md). The nudge is the `Listeners` port, a `Waiting` frame on
+   the listener's socket. The machine asks with `Take` and is given the
+   oldest one nobody holds (`Deliveries.take`, claimed as `claimDelivery`
+   claims), sends it with `HttpSender` and reports `Outcome`, recorded as
+   the machine's attempt. When one falls due the sweep nudges again, once
+   per sweep, and fails it as `Unreachable` an hour after it was created.
+   An attempt is taken only from the sender a delivery belongs to.
 
 Contexts never import each other. `EnvironmentLive.ts` hosts both and joins
 them: it is the only place that knows routing's answer becomes delivery's
@@ -153,12 +225,21 @@ tests set. Both the API Worker and the ingest Worker read that switch.
   first (`GetViewer`): `Local` when sign-in is off, and otherwise a person
   or nobody, and someone signed out is shown the way in at whatever address
   they opened.
+- **The relay.** `dh listen` upgrades
+  `/v1/environments/<id>/relay` on the API Worker, beside the `HttpApi`
+  router, with the credential every command sends, as a bearer token. The
+  API Worker resolves the principal exactly as `Authentication` does (one
+  piece of code, `principals`), checks `Access.toEnvironment`, and passes
+  the upgrade to the object with the principal in a header it sets itself
+  (`Relay.principalHeader`), replacing any the caller sent. A refusal is a
+  plain 401 or 403 and never wakes the object. A socket lives at most an
+  hour, so access is checked again within one.
 - **The CLI's target.** Which API, credential and environment a command
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
   environment variables and the file `dh` keeps (`Credentials.ts`). Change
   the order there, and in its table of tests, not in a command. Where
-  ingest is, for `dh send`, is decided there too (`Target.ingest`): the API
-  does not say, so a hosted one needs `--ingest-url`.
+  ingest is, `dh` is never told: it asks the API it talks to
+  (`GET /v1/addresses`), as the dashboard does (`GetAddresses`).
 - **Ingest.** The address in `/in/<address>/<source>` is an environment's
   slug, looked up in the directory and cached per isolate. With sign-in off
   it is `local` or an environment identifier, and nothing is looked up.
@@ -183,8 +264,11 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
 - `packages/api` is shared with clients, so it never imports server code.
 - `apps/cli` and what a browser runs of `apps/web` (`src/app`, `src/site`,
   `src/ui`, `src/lib`) import the API contract and domain types, never a
-  Worker or an adapter. The dashboard runs in a browser: it also
-  never imports anything that needs Bun or a Worker.
+  Worker. What a browser runs imports no adapter, and never anything that
+  needs Bun or a Worker. The CLI may import one adapter, `adapters/http`,
+  because `dh listen` is a dispatcher and must classify an outcome exactly
+  as the cloud's does; never the server's storage (`adapters/sqlite`,
+  `adapters/d1`).
 - Inside `apps/web`, the component library (`src/ui`, `src/lib`) imports
   neither the dashboard nor the site, and the dashboard and the site do not
   import each other: a page of the site is rendered without the dashboard's
@@ -240,11 +324,64 @@ you something: do not add a dependency or disable the rule to get past it.
   (`Router.patchSearch`).
 - Never put a secret in a Model or a message as a plain string: read a
   password from the form when it is submitted, as `Schema.Redacted`, and
-  give a component that shows a secret `restore: false`.
+  give a component that shows a secret `restore: false`. The same goes
+  for props, Command arguments and an instance's `key`: the devtools show
+  all of them, and only a `Schema.Redacted` value reaches them as a
+  placeholder.
+- To learn what a running screen holds, or why, ask the devtools (below),
+  not the DOM, a screenshot or a `console.log`.
 - The site's pages are components too, with no Model to speak of and no
   queries: the Worker renders them to HTML (`site/Render.ts`) and a
   browser is sent no script for them. A page says its title, description
   and language in `head`.
+
+### The devtools
+
+Effect UI's devtools record what every instance of the dashboard does: its
+messages, Model, props, query results and Command runs. A person reads
+them in the panel in the corner of `/app`, and an agent reads the same log
+over MCP. Use them whenever you work on the dashboard. A screenshot shows
+what a screen looks like; the devtools show what it holds and why.
+
+- **Running them.** `bun run dev` builds the dashboard with them, and
+  `bun run devtools` runs their server on `127.0.0.1:4774`: `effect-ui` in
+  `.mcp.json`. An MCP client connects when its session starts, so start
+  the server first, or reconnect after. If a person already runs one, use
+  theirs: one server takes every stack's pages, each a session of its own,
+  and a stack you start on other ports reports to it too.
+- **Find the instance.** `list_sessions`, then `find_instances` with a CSS
+  selector (`h1`, `main table`, `[data-slot=secret]`). It gives each
+  match's instance number and path, never its text. Every tool takes the
+  newest connected session unless given one.
+- **Read its state.** `get_state` gives an instance's Model, props, and
+  each query's arguments and result or failure, now or as it was at an
+  entry. `list_instances` gives each one's Command runs and how they
+  ended, failures first.
+- **Explain it.** `list_entries`, narrowed by instance, kind, message
+  `_tag` or field, gives what happened in order; `get_chain` on an entry
+  gives what caused it, the Commands it issued and how each ended;
+  `diff_state` what it changed. The fields beside each entry
+  (`environmentId`, `requestId` and the others in
+  `apps/web/src/DevTools.ts`) are the quickest way to narrow to one thing.
+- **See it as it was.** `show_entry` paints the page as it was at an
+  entry, for a screenshot of a state that has passed. `resume` returns to
+  the live page: always resume, since a paused page takes no input.
+- **Drive it.** `bun run devtools:dispatch` turns on `dispatch`, which
+  sends a screen messages as if the person had acted: decoded with the
+  screen's Schema first (`get_message_schema` gives an example of each),
+  then run through its real `update` and Commands; `wait` lets those
+  finish. Use it to reach a state the browser makes awkward, then read it
+  and look at it. The Commands are real: a message that issues a key
+  issues one, on whatever stack the page is on.
+- **Keep the log readable.** The App's five-second clock is not recorded
+  (`exclude` in `DevTools.ts`). While investigating, `set_recording`
+  stops more, by message, component or subtree, until the tab closes.
+  Give a new identifier field one of the names in `fields` there, or add
+  its name, so its value shows beside its entries.
+
+Never put a secret where the devtools would show it in clear: see the
+rule on `Schema.Redacted` above. The devtools are for development only,
+and nothing of them is deployed (`DevTools.ts` says how).
 
 ### Design
 
@@ -349,6 +486,36 @@ site and the dashboard, and the linter holds every file to them.
    twice: `XPageNoDeps` for tests, and `XPage` with its Layers provided.
 4. Show it from `EnvironmentPage.ts` (inside an environment) or `App.ts`.
 5. Test what it shows and asks for in `apps/web/test/app`.
+6. Check it running, as the next recipe says.
+
+### Check a dashboard change running
+
+The tests in `apps/web/test/app` check a screen with every query result
+given by hand. This checks it against a real stack, before you push.
+
+1. Have `bun run dev` up (or a stack of your own on other ports, if a
+   person's is running in this checkout) and the devtools server running.
+   Open the screen in a browser.
+2. `find_instances` on what you changed, then `get_state`: the Model,
+   props and query results are what the view should be drawing, and no
+   query failed.
+3. `list_instances`: no Command run failed or was interrupted that you did
+   not mean to fail.
+4. Do what a person would: click, type, submit. Then `list_entries` from
+   where you started and `get_chain` on what it sent: each message did
+   what it should, and nothing else ran.
+5. Look at it: a screenshot, in dark as well as light if a colour changed,
+   and at a phone's width if the layout did.
+
+### Turn a dashboard bug into a test
+
+1. Make it happen in the browser, or with `dispatch`.
+2. `list_entries` for the instance gives the messages that led there, in
+   order, and `get_state` at the entry where it went wrong gives the query
+   results it had.
+3. Write a `Story` (or an `HtmlScene`) in `apps/web/test/app` that gives
+   those results and sends those messages, and says what should have
+   happened. See it fail, then fix the screen.
 
 ### Add a page to the public site
 
@@ -477,7 +644,11 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   attribute at all, with one exception: a docs page loads the docs kit's
   script (`/assets/docs.js`) and may fetch its search index, so its policy
   adds `script-src 'self'` and `connect-src 'self'`. Nothing there is
-  inline either.
+  inline either. With the devtools on (`apps/web/src/DevTools.ts`),
+  the dashboard's policy also allows inline stylesheets, for their panel's
+  frame, and connections to their server on `127.0.0.1:4774`. Only
+  `alchemy dev` serves that policy: `alchemy.run.ts` refuses
+  `DURABLEHOOKS_DEVTOOLS` anywhere else.
 - **The linter reads classes only inside `cn(...)`.** A class passed
   straight to `.class("...")` would escape the design rules, so that is an
   error too (`web/classes-through-cn`, in `apps/web/lint/plugin.js`).
@@ -512,7 +683,8 @@ test` writes it in its preload (`apps/web/test/preload.ts`); a script
   starts.** `alchemy.run.ts` runs `apps/web/src/Build.ts` before it plans
   the web Worker, whose static assets are `apps/web/dist`. A running
   `bun run dev` does not build again when the source changes: run
-  `bun run --filter @durablehooks/web dev` beside it, and reload without
+  `bun run --filter @durablehooks/web dev` beside it (it builds with the
+  devtools, as `bun run dev` does), and reload without
   the cache (the local asset server keeps answering "not modified" for a
   file it has served before). The site's pages are part of the Worker, so
   a change to one needs the stack restarted.
@@ -529,15 +701,24 @@ test` writes it in its preload (`apps/web/test/preload.ts`); a script
   test what a submission does with a `Story` and the form's message.
 - **A count shown beside a label needs a space of its own,** or a screen
   reader hears "Failed40". Give the space as a child, not as CSS.
-- **Sign-in on, the stack is not assumed to be local.** The dashboard is
-  told where ingest is by `DURABLEHOOKS_INGEST_URL` or `DURABLEHOOKS_DOMAIN`,
-  and the API where the dashboard is by `DURABLEHOOKS_WEB_URL` or the
-  domain (`apps/api/src/WebOrigin.ts`). Tests that run with sign-in on set
-  what they need.
-- **`dh` finds the local stack by `DURABLEHOOKS_DEV_API_PORT` and
-  `DURABLEHOOKS_DEV_INGEST_PORT`,** the variables the stack is started with.
-  The hosted integration test points them at a stand-in server, and the
-  end-to-end tests at the run's own stack, so `--local` never reaches a
+- **A Worker that must name another's address is given it by the stack.**
+  `alchemy.run.ts` binds the web Worker's `url` into the API Worker
+  (`apps/api/src/WebOrigin.ts`: trusted origin, where `/device` sends
+  people) and the ingest Worker's too (`apps/api/src/IngestOrigin.ts`:
+  what `GET /v1/addresses` answers, the one source clients have for it),
+  as plain-text bindings of the `url` Alchemy reports: the custom domain,
+  else `workers.dev`, else the local server. Its own address a Worker gets
+  from `Cloudflare.Worker.URL`, as Better Auth's base URL does in
+  `apps/api/src/Auth.ts`.
+  Never build an address from the domain or a port, and never read one
+  from a request: the web Worker binds the API Worker, and Alchemy resolves
+  that cycle by pre-creating both. The value is read from the Worker's
+  environment, so it is unknown while the stack is planned; code that
+  needs it must cope with its absence there.
+- **`dh` finds the local stack by `DURABLEHOOKS_DEV_API_PORT`,** the
+  variable the stack is started with; where its ingest is, the local API
+  says. The hosted integration test points it at a stand-in server, and
+  the end-to-end tests at the run's own stack, so `--local` never reaches a
   stack someone else is running.
 - **A `dh` command that changes something says where on stderr.** Stdout is
   only the result, so `--json` output stays exactly the API's encoding. Keep
@@ -545,7 +726,28 @@ test` writes it in its preload (`apps/web/test/preload.ts`); a script
 - **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
   the stack reads it when it is built. A new one must set it too.
 - **An object has one alarm.** Never call `setAlarm` outside the `Wakeup`
-  adapter: a second caller would move the sweep's wake-up.
+  adapter: a second caller would move the sweep's wake-up. The relay sets
+  none: everything it must do later is a pending delivery's `dueAt`, which
+  the sweep already wakes for. Alchemy's `makeCallback` and `scheduleEvent`
+  keep their jobs on the same native alarm, so they are out too.
+- **The object's runtime handlers are not checked by the types.** `fetch`,
+  `alarm` and the `webSocket*` handlers are returned beside the calls of
+  `EnvironmentRpc`, and only those are checked: a misspelt handler, or a
+  frame no case handles, compiles and is never called. Every path you add
+  to one needs a test that reaches it (`test/integration/relay.test.ts`).
+- **`state.getWebSockets` lists sockets that are dead or closing.** A
+  replaced socket stays listed for a while, and a closed laptop's stays
+  open on the server until the network gives up. Pick the listener's
+  socket only through `listener` in `RelaySockets.ts`: presence, the
+  nudge, the takeover and who may `Take` all go through it.
+- **The heartbeat is the runtime's auto-response,** a text `ping` answered
+  `pong` without waking the object. Alchemy's RPC-over-WebSocket transport
+  insists on owning that pair, so it cannot share the environment object
+  with the relay.
+- **An upgrade does not pass through the web Worker.** Its forwarder passes
+  `/v1` on as ordinary requests, and a relay upgrade through it fails with
+  a 500. Give `dh` the API Worker's address (`api.<domain>`), not the
+  site's.
 - **CI deploys `prod` with a token that can do only what the stack does
   today.** A new kind of Cloudflare resource or binding (an R2 bucket, a KV
   namespace, a custom domain) needs its permission added to that token
@@ -564,6 +766,9 @@ DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_<name>`.
   never `pkill` by a pattern, and never stop a process you did not start.
 - **The integration test files share ports and a stage.** They pass run one
   after another, which is `bun test`'s default. Do not run them in parallel.
+  The ports (4500, 4501) are the same in every checkout, so two worktrees
+  running the layer at once fail each other; set the port variables when
+  another may be.
 - **The end-to-end tests clean up after themselves, and after runs that
   could not.** Each stack gets a stage `e2e_<random>` and free ports; on any
   ending its process tree is stopped and its files in `.alchemy/` removed.
@@ -571,6 +776,11 @@ DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_<name>`.
   (or `bun run e2e:reap`) uses to finish the job. `bun run e2e:up` keeps
   the stacks up between runs; stop it with Ctrl-C or `bun run e2e:down`,
   never by killing its processes one by one.
+- **The devtools server keeps a session after its page has gone.** Read
+  tools still answer for a closed tab, and the newest connected session is
+  the default, so pass `session` when two pages are open. The server reads
+  `apps/web/src/DevTools.ts` when it starts: restart it after a change
+  there.
 - **The integration layer removes what its stage left** in `.alchemy/`
   when it ends (`test/integration/preload.ts`), and only what it created.
 
@@ -613,9 +823,10 @@ they match the code that runs. They are gitignored but searchable.
 - `repos/ui/examples/`: runnable apps. `auth` and `routing` are the
   closest to the dashboard.
 
-To move to a newer Effect UI, set the `@effect/ui` entry of the workspace
-catalog to the snapshot of the newest commit of `Effect-TS/ui`, by its full
-hash, and run `bun install`: the reference clone follows.
+To move to a newer Effect UI, set the `@effect/ui`, `@effect/ui-kit` and
+`@effect/ui-devtools` entries of the workspace catalog to the snapshots of
+the newest commit of `Effect-TS/ui`, all by the same full hash, and run
+`bun install`: the reference clone follows.
 
 ### Alchemy
 

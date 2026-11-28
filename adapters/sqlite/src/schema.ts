@@ -122,6 +122,13 @@ export const deliveries = sqliteTable(
      * timeout of their own were all given 30, which the default fills in.
      */
     timeoutSeconds: integer("timeout_seconds").notNull().default(30),
+    /**
+     * Who sends it, fixed when the delivery was created: `dispatch`, the
+     * dispatcher Worker, or `listen`, a machine running `dh listen`.
+     * Deliveries from before there was a choice all went through the
+     * dispatcher, which the default fills in.
+     */
+    via: text("via").notNull().default("dispatch"),
     /** `pending`, `delivered` or `failed`. */
     status: text("status").notNull(),
     /** Milliseconds since the Unix epoch. */
@@ -150,6 +157,11 @@ export const deliveries = sqliteTable(
     index("deliveries_pending_due_at")
       .on(table.dueAt)
       .where(sql`status = 'pending'`),
+    // The pending deliveries waiting for a machine, oldest first: what a
+    // machine that asks for work is given. Only those are in it.
+    index("deliveries_pending_listen_id")
+      .on(table.id)
+      .where(sql`status = 'pending' AND via = 'listen'`),
     // A list narrowed to one state or one destination, newest first.
     index("deliveries_status_id").on(table.status, table.id),
     index("deliveries_destination_id").on(table.destination, table.id),

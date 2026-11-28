@@ -47,6 +47,7 @@ import {
   HttpApiSchema,
   OpenApi,
 } from "effect/http-api";
+import { Presence } from "./Relay.ts";
 
 /** The page size when a client does not ask for one. */
 export const defaultPageSize = 50;
@@ -121,6 +122,36 @@ export class SessionGroup extends HttpApiGroup.make("session")
     OpenApi.annotations({
       title: "Session",
       description: "The caller, as the API sees it.",
+    }),
+  ) {}
+
+/**
+ * Where the parts of this stack are served, for a client to address them.
+ * One answer for the whole stack: every environment's webhooks go to the
+ * same ingest Worker, each under its own address.
+ */
+export class Addresses extends Schema.Class<Addresses>(
+  "@durablehooks/api/Addresses",
+)({
+  /**
+   * The ingest Worker's origin, such as `https://in.example.com`, with no
+   * trailing slash. A sender posts to `<ingest>/in/<address>/<source>`.
+   */
+  ingest: Schema.String,
+}) {}
+
+export class AddressesGroup extends HttpApiGroup.make("addresses")
+  .add(
+    HttpApiEndpoint.get("get", "/addresses", {
+      success: Addresses,
+      error: ServiceUnavailable,
+    }).annotateMerge(summary("Say where this stack's ingest is served")),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Addresses",
+      description: "Where the stack's parts are served.",
     }),
   ) {}
 
@@ -338,9 +369,36 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
     }),
   ) {}
 
+/**
+ * Who is listening to an environment through the relay. The socket itself,
+ * `GET /v1/environments/:environmentId/relay`, is served beside this API:
+ * its answer is a raw 101 carrying a WebSocket (`Relay.ts`).
+ */
+export class RelayGroup extends HttpApiGroup.make("relay")
+  .add(
+    HttpApiEndpoint.get("presence", "/environments/:environmentId/presence", {
+      params: { environmentId: EnvironmentId },
+      success: Presence,
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "Read which machine is listening to an environment with `dh listen`, and whether it is online",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Relay",
+      description:
+        "A machine running `dh listen`, connected to its environment by a WebSocket.",
+    }),
+  ) {}
+
 // `middleware` covers only the groups added before it, so it comes last.
 export class Api extends HttpApi.make("durablehooks")
   .add(SessionGroup)
+  .add(AddressesGroup)
   .add(WorkspacesGroup)
   .add(EnvironmentsGroup)
   .add(KeysGroup)
@@ -348,5 +406,6 @@ export class Api extends HttpApi.make("durablehooks")
   .add(DeliveriesGroup)
   .add(ActivityGroup)
   .add(RoutingGroup)
+  .add(RelayGroup)
   .middleware(Authentication)
   .annotateMerge(OpenApi.annotations({ title: "Durablehooks API" })) {}

@@ -17,10 +17,8 @@
  *   local stack.
  * - Each command that changes something says which environment it acted
  *   on, on stderr.
- *
- * The hosted CLI prints where to send webhooks as a path, `/in/<slug>`,
- * because the API does not say where ingest is served (`dh`'s own source
- * says so). A person needs the whole address; that is an expected failure.
+ * - Where to send webhooks is printed whole, host and all: the API says
+ *   where its ingest is served (docs/definition.md, "Worker addresses").
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
@@ -218,8 +216,4 @@ journey(
     expect(used.stdout).toContain(`${address}/<source>`);
     expect((yield* dh.run("use", "production")).code).toBe(0);
   }),
-  {
-    failing:
-      "it prints `/in/<slug>/stripe` and `send to /in/<slug>/<source>` with no host: the API does not say where ingest is served",
-  },
 );

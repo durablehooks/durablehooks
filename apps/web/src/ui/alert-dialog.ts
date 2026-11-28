@@ -61,7 +61,7 @@ export const AlertDialogPopup = <Msg>(
       cn(
         "pointer-events-auto relative flex max-h-full flex-col gap-4 rounded-lg border bg-popover p-6 text-sm",
         "text-foreground shadow-float outline-none",
-        "transition-[opacity,scale] duration-200 ease-out",
+        "transition-[opacity,scale] duration-200 ease-out motion-reduce:scale-100!",
         "data-[ending-style]:scale-95 data-[ending-style]:opacity-0",
         "data-[starting-style]:scale-95 data-[starting-style]:opacity-0",
         sizes[options.size ?? "default"],

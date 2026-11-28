@@ -21,6 +21,8 @@ process.env["DURABLEHOOKS_DEV_API_PORT"] ??= "4501";
 process.env["DURABLEHOOKS_DEV_WEB_PORT"] ??= "4502";
 // Sign-in off, as `bun run dev` runs it: any environment can be used.
 process.env["DURABLEHOOKS_AUTH"] = "false";
+// Built as a deploy builds it, whatever the shell running the tests says.
+process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: Cloudflare.providers(),
@@ -157,6 +159,7 @@ test(
     );
     const html = yield* page.text;
     const script = yield* HttpClient.get(`${webUrl}/assets/main.js`);
+    const bundle = yield* script.text;
     const styles = yield* HttpClient.get(`${webUrl}/assets/main.css`);
     const missing = yield* HttpClient.get(`${webUrl}/assets/nope.js`);
     const site = yield* HttpClient.get(`${webUrl}/`);
@@ -183,12 +186,13 @@ test(
     expect(page.status).toBe(200);
     expect(page.headers["content-type"]).toBe("text/html; charset=utf-8");
     expect(html).toContain('<div id="app"></div>');
-    // With sign-in off the stack is local, so it says where ingest is.
-    expect(html).toContain(
-      `<meta name="durablehooks-ingest" content="${ingestUrl}" />`,
-    );
+    // Where ingest is, the API says, on this origin as on its own.
+    expect((yield* api.addresses.get()).ingest).toBe(ingestUrl);
     expect(script.status).toBe(200);
     expect(script.headers["content-type"]).toContain("javascript");
+    // Built without the devtools, as every stack but `bun run dev` is.
+    expect(bundle).not.toContain("Effect UI inspector");
+    expect(page.headers["content-security-policy"]).not.toContain("127.0.0.1");
     expect(styles.headers["content-type"]).toContain("text/css");
     expect(missing.status).toBe(404);
     // The site is rendered inside the Worker. Its head is what a bundle

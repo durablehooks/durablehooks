@@ -31,7 +31,7 @@ const popup =
   "transition-[opacity,scale] duration-150 ease-out data-[nested]:min-w-[150px] " +
   "data-[starting-style]:scale-95 data-[starting-style]:opacity-0 " +
   "data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[ending-style]:duration-100 " +
-  "data-[instant]:transition-none";
+  "data-[instant]:transition-none motion-reduce:scale-100!";
 
 const item =
   "relative flex min-h-[30px] cursor-default items-center gap-2 rounded-sm px-2 whitespace-nowrap text-foreground " +
@@ -76,6 +76,7 @@ export const MenuChevron = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
       cn(
         "mr-0.5 ml-1 size-1.5 -translate-y-px rotate-45 border-r-[1.5px] border-b-[1.5px] border-current opacity-60",
         "transition-[rotate,translate] duration-150 group-data-[popup-open]:translate-y-0.5 group-data-[popup-open]:rotate-[225deg]",
+        "motion-reduce:transition-none",
         options.class,
       ),
     );

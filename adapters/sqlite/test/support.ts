@@ -1,7 +1,8 @@
 /**
  * What the adapter's tests run on: every use case, on the real repositories,
- * on a fresh in-memory SQLite database. Only the dispatch queue and the
- * wake-up are stand-ins, and each records what it was given.
+ * on a fresh in-memory SQLite database. Only the dispatch queue, the
+ * listeners and the wake-up are stand-ins, and each records what it was
+ * given.
  */
 import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
@@ -10,6 +11,7 @@ import {
   DispatchQueue,
   DispatchQueueError,
 } from "@durablehooks/delivery/application/DispatchQueue";
+import { Listeners } from "@durablehooks/delivery/application/Listeners";
 import {
   type ReceiveRequestInput,
   Requests,
@@ -58,6 +60,35 @@ const DispatchQueueTest = Layer.effect(
   }),
 );
 
+/**
+ * The listeners of a test: how many nudges were sent, and a switch for
+ * whether a machine is listening to be told. Nobody is, at first.
+ */
+export class TestListeners extends Context.Service<
+  TestListeners,
+  {
+    readonly nudges: Ref.Ref<number>;
+    readonly listening: Ref.Ref<boolean>;
+  }
+>()("@durablehooks/sqlite/test/TestListeners") {
+  static readonly layer = Layer.effect(
+    TestListeners,
+    Effect.all({ nudges: Ref.make(0), listening: Ref.make(false) }),
+  );
+}
+
+const ListenersTest = Layer.effect(
+  Listeners,
+  Effect.gen(function* () {
+    const listeners = yield* TestListeners;
+    return Listeners.of({
+      nudge: Ref.update(listeners.nudges, (count) => count + 1).pipe(
+        Effect.andThen(Ref.get(listeners.listening)),
+      ),
+    });
+  }),
+);
+
 /** The wake-up of a test: the time asked for, kept as the object would. */
 export class TestWakeup extends Context.Service<
   TestWakeup,
@@ -99,8 +130,10 @@ export const TestLayer = Layer.mergeAll(
   ActivityOverview.layer,
 ).pipe(
   Layer.provide(Repositories),
-  Layer.provide(Layer.mergeAll(DispatchQueueTest, WakeupTest)),
-  Layer.provideMerge(Layer.mergeAll(TestQueue.layer, TestWakeup.layer)),
+  Layer.provide(Layer.mergeAll(DispatchQueueTest, ListenersTest, WakeupTest)),
+  Layer.provideMerge(
+    Layer.mergeAll(TestQueue.layer, TestListeners.layer, TestWakeup.layer),
+  ),
   Layer.provideMerge(BunDatabase.layer({ filename: ":memory:" })),
   Layer.provide(SecureRandom.layerWebCrypto),
 );

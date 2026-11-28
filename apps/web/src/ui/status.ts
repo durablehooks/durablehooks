@@ -70,6 +70,11 @@ export const Live = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
     .children(
       h.span
         .attr("aria-hidden", "true")
-        .class(cn("size-1.5 animate-pulse-ring rounded-full bg-success")),
+        .class(
+          cn(
+            "relative size-1.5 rounded-full bg-success",
+            "before:absolute before:inset-0 before:animate-pulse-ring before:rounded-full before:bg-success",
+          ),
+        ),
       "Live",
     );

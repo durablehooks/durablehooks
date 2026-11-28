@@ -6,10 +6,15 @@
  * Nothing is styled here but the page itself. A component's look is in its
  * file under `src/ui/`, in classes.
  */
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @import "./tokens.css";
 
-/* Classes are read from the source beside this folder. */
+/*
+ * Classes are read from the source beside this folder, and from nowhere
+ * else: left to look for itself, Tailwind also reads the vendored
+ * libraries under `repos/`, and writes a rule for every class it finds in
+ * them.
+ */
 @source "../";
 
 /* `dark:` follows the system, unless the root element chooses a mode. */
@@ -156,15 +161,46 @@
   --container-page: 1120px;
   --container-site: 1080px;
 
-  /* A dot that says "this is live". */
+  /*
+   * How things move. Tailwind's own curves are gentle, and its ease-out
+   * barely reads as one, so they are replaced with strong ones. Something
+   * that enters or leaves (a popup, a press) eases out: it answers at once
+   * and settles. Something already on screen that moves from one place to
+   * another (the tab indicator) eases in and out. Nothing eases in: it
+   * starts slowly, which reads as lag, so `ease-in` names nothing.
+   */
+  --ease-in: initial;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  /*
+   * The curve of a transition that names none: the same as `--ease-out`,
+   * written out because a theme variable only reaches the page when a
+   * class uses it. Most transitions here are a colour answering hover.
+   */
+  --default-transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+
+  /*
+   * A loading spinner turns faster than Tailwind's one second: the same
+   * wait feels shorter. Tailwind still provides the `spin` keyframes.
+   */
+  --animate-spin: spin 0.6s linear infinite;
+
+  /*
+   * A dot that says "this is live": a copy of the dot behind it grows to a
+   * 7px ring around it and fades. Only `transform` and `opacity` change,
+   * which the compositor animates without painting each frame, as a
+   * growing `box-shadow` would.
+   */
   --animate-pulse-ring: pulse-ring 2s infinite;
 
   @keyframes pulse-ring {
     0% {
-      box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 50%, transparent);
+      transform: scale(1);
+      opacity: 0.5;
     }
     100% {
-      box-shadow: 0 0 0 7px transparent;
+      transform: scale(3.33);
+      opacity: 0;
     }
   }
 
@@ -333,13 +369,20 @@
     cursor: pointer;
   }
 
+  /*
+   * Less motion means nothing travels, grows or turns, but a fade or a
+   * colour change still says what changed. So every animation stops here
+   * (the live dot, the spinner, the site's movements), and transitions
+   * are left alone: a component whose transition moves something says so
+   * itself with `motion-reduce:` (a popup's scale, the tab indicator's
+   * slide, a button's press), and keeps its fade.
+   */
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
     *::after {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;
-      transition-duration: 0.01ms !important;
     }
   }
 }

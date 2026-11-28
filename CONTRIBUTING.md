@@ -11,6 +11,7 @@ with `npm install --global bun@<that version>`.
 ```bash
 bun install
 bun run verify    # format check, lint, typecheck, all three test layers
+bun run verify:fast  # format check, lint, typecheck, unit tests: seconds
 bun fmt           # format
 bun lint --fix    # lint and apply fixes
 bun check         # typecheck
@@ -126,11 +127,28 @@ selected; `--local` goes to the local stack for one command and
 `DURABLEHOOKS_API_URL` and `DURABLEHOOKS_ENVIRONMENT`) name another API and
 another environment, and `--json` prints the API's own encoding (`dh send
 --json` prints ingest's answer, and `dh tail --json` one event per line).
-`dh send` needs to know where ingest is: the local stack's, unless
-`--ingest-url` (or `DURABLEHOOKS_INGEST_URL`) says otherwise, which a hosted
-API needs, since it does not say.
+`dh send` posts to ingest where the API it talks to says ingest is served,
+local or hosted: there is no address to give.
 
-`bun run dev` runs the stack with sign-in off (`DURABLEHOOKS_AUTH=false`).
+`bun run dev` runs the stack with sign-in off (`DURABLEHOOKS_AUTH=false`),
+and builds the dashboard with Effect UI's devtools: a button in the corner
+of `/app` opens an inspector of what each part of the page holds and what
+each message changed, and Pick finds the part behind an element. For an
+agent to read the same, run their MCP server in another terminal and leave
+it running across restarts of the stack:
+
+```bash
+bun run devtools            # http://127.0.0.1:4774, and /mcp for agents
+bun run devtools:dispatch   # the same, and agents may also act on a screen
+```
+
+`.mcp.json` names it `effect-ui`. With `dispatch`, an agent can send a
+screen the messages a click or a form would, and they run for real against
+the stack the page is on. AGENTS.md says how agents use the devtools. The page works without it, and keeps
+trying to connect until it is up. Nothing of the devtools is deployed:
+`alchemy deploy` refuses `DURABLEHOOKS_DEVTOOLS`, and every other way of
+starting the stack leaves it off.
+
 To run it locally the way it is deployed, start it yourself:
 
 ```bash
@@ -160,6 +178,16 @@ curl -X PUT http://localhost:3000/receivers/app/behavior -d '{"status":500}'
 4500, 4501 and 4502, and the end-to-end tests free ports and stages of
 their own, so both can run while `bun run dev` is up.
 
+A destination with `via: "listen"` is sent by `dh listen`, not the
+dispatcher, even on the local stack. Leave `via` off locally, where the
+dispatcher already reaches `localhost`; to try the relay, add it and run
+`dh listen --local` beside the stack:
+
+```bash
+bun dh listen --local        # stderr says where it listens; stdout a line per delivery
+bun dh listener              # who is listening, and whether they are online
+```
+
 To run a second stack beside one that is already up, give it its own stage
 as well as its own ports, or the two will share state:
 
@@ -170,9 +198,11 @@ DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601 \
 
 ## Deploying
 
-A merge to `main` deploys the `prod` stage to Cloudflare, from the Deploy
-job in `.github/workflows/ci.yml`, once every test job has passed. Running
-the CI workflow by hand on `main` deploys it again. Pull requests deploy
+A merge to `main` deploys the `prod` stage to Cloudflare, from
+`.github/workflows/deploy.yml`, once its tree has passed CI. When the pull
+request was up to date with `main`, its own run tested that tree and the
+deploy starts at once; otherwise the deploy runs CI first. Running the
+Deploy workflow by hand on `main` deploys it again. Pull requests deploy
 nothing: they are tested in local simulators only.
 
 `prod` keeps Alchemy's state, and the secret that signs sessions, in
@@ -185,8 +215,17 @@ state as CI:
 bun alchemy deploy --stage prod
 ```
 
+`prod`'s public Workers are named `www`, `api` and `in`, so until there is
+a domain it is served at `https://www.durablehooks.workers.dev` (the site
+and dashboard), `https://api.durablehooks.workers.dev` (the API, and what
+`dh login --api-url` takes) and `https://in.durablehooks.workers.dev`
+(ingest). Each Worker takes its short name from the stage, so no other
+stage can take `prod`'s, and `prod` can never lose them.
+
 It still needs `DURABLEHOOKS_SIGNUP_ALLOWLIST` in its environment, or it
-closes sign-up.
+closes sign-up. It needs no Worker's address: the stack gives each Worker
+the addresses of the others that Alchemy reports, `workers.dev` ones
+without a domain and the domain's with `DURABLEHOOKS_DOMAIN`.
 
 ### Setting it up, once
 
@@ -211,9 +250,9 @@ closes sign-up.
    `DURABLEHOOKS_SIGNUP_ALLOWLIST`. The deploy fails without the
    allowlist rather than close sign-up.
 4. Require the `CI` check on `main`.
-5. Optionally, once the first deploy has printed the API's address, set it
-   as the environment variable `DURABLEHOOKS_API_BASE_URL`. Unset, the API
-   takes its address from each request.
+
+No Worker's address is set by hand: the stack gives each Worker the ones it
+needs, from what Alchemy reports, its own included.
 
 ## Layout
 

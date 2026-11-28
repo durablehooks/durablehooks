@@ -7,6 +7,11 @@
  * routing where a webhook goes and hands the answer to the delivery context.
  * Neither context knows about the other, so the place that hosts both joins
  * them.
+ *
+ * The relay's socket (`RelaySockets.ts`) is both a port of the delivery
+ * context, `Listeners`, through which it is nudged, and a caller of it, for
+ * `Take` and `Outcome`. So it is built first, and its message handler is
+ * given the use cases once they exist.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Cloudflare";
@@ -16,6 +21,7 @@ import {
   DispatchQueue,
   DispatchQueueError,
 } from "@durablehooks/delivery/application/DispatchQueue";
+import { Listeners } from "@durablehooks/delivery/application/Listeners";
 import {
   IncomingRequest,
   Requests,
@@ -38,6 +44,7 @@ import type { RuntimeContext } from "alchemy";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { DeliveryDispatch } from "./DispatchQueueResource.ts";
+import * as RelaySockets from "./RelaySockets.ts";
 import {
   ActivityWire,
   AppliedRoutingWire,
@@ -48,6 +55,7 @@ import {
   DeliveryWire,
   DispatchJobWire,
   Environment,
+  PresenceWire,
   ReceivedWire,
   RecordAttemptWire,
   RequestPageWire,
@@ -89,6 +97,7 @@ const encodeDeliveryDetails = encode(DeliveryDetailsWire);
 const encodeActivity = encode(ActivityWire);
 const encodeJob = encode(DispatchJobWire);
 const encodeRouting = encode(AppliedRoutingWire);
+const encodePresence = encode(PresenceWire);
 
 export default Environment.make(
   Effect.gen(function* () {
@@ -133,6 +142,16 @@ export default Environment.make(
         }),
       );
 
+      // The relay's socket: its own module, beside the typed calls.
+      const relay = yield* RelaySockets.make(state);
+
+      const ListenersLive = Layer.succeed(
+        Listeners,
+        Listeners.of({
+          nudge: relay.nudge.pipe(Effect.provideContext(runtime)),
+        }),
+      );
+
       const services = yield* Layer.build(
         Layer.mergeAll(
           Requests.layer,
@@ -148,7 +167,9 @@ export default Environment.make(
               StatsRepositorySqlite.layer,
             ),
           ),
-          Layer.provide(Layer.mergeAll(DispatchQueueLive, WakeupLive)),
+          Layer.provide(
+            Layer.mergeAll(DispatchQueueLive, ListenersLive, WakeupLive),
+          ),
           Layer.provide(Layer.succeed(Database, db)),
           Layer.provide(SecureRandom.layerWebCrypto),
         ),
@@ -167,6 +188,19 @@ export default Environment.make(
       );
 
       return {
+        // The runtime's handlers for the relay socket, which only the runtime
+        // calls. Not type-checked against anything: see `RelaySockets.ts`.
+        fetch: relay.fetch,
+        webSocketMessage: (
+          socket: Cloudflare.WebSocket,
+          message: string | ArrayBuffer,
+        ) =>
+          relay
+            .webSocketMessage(socket, message)
+            .pipe(Effect.provideService(Deliveries, deliveries)),
+        webSocketClose: relay.webSocketClose,
+        webSocketError: relay.webSocketError,
+        presence: () => relay.presence.pipe(Effect.flatMap(encodePresence)),
         // The wake-up asked for through `Wakeup`. A failure is rethrown so
         // Cloudflare runs the alarm again, backing off between tries.
         alarm: () =>
@@ -178,19 +212,40 @@ export default Environment.make(
                     count: swept.requeued.length,
                   }),
             ),
+            Effect.tap((swept) =>
+              swept.offered.length === 0
+                ? Effect.void
+                : Effect.logInfo("sweep told the listener of deliveries", {
+                    count: swept.offered.length,
+                  }),
+            ),
+            Effect.tap((swept) =>
+              swept.givenUp.length === 0
+                ? Effect.void
+                : Effect.logInfo("sweep failed deliveries no machine took", {
+                    count: swept.givenUp.length,
+                  }),
+            ),
             Effect.asVoid,
             Effect.orDie,
           ),
         receive: (input: unknown) =>
           Effect.gen(function* () {
             const incoming = yield* decodeIncoming(input);
-            // Where this webhook goes is routing's answer, taken as it
-            // stands now and fixed on the deliveries created for it.
+            // Where this webhook goes, and who sends it there, is routing's
+            // answer, taken as it stands now and fixed on the deliveries
+            // created for it.
             const { definition } = yield* routing.current;
             const source = sourceOf(incoming.path);
             const targets = Option.match(source, {
               onNone: () => [],
-              onSome: (name) => definition.targetsFor(name),
+              onSome: (name) =>
+                definition.targetsFor(name).map((target) => ({
+                  destination: target.destination,
+                  url: target.url,
+                  timeoutSeconds: target.timeoutSeconds,
+                  via: target.via,
+                })),
             });
             const received = yield* requests.receive({
               ...incoming,
@@ -241,7 +296,11 @@ export default Environment.make(
           ),
         recordAttempt: (input: unknown) =>
           decodeAttempt(input).pipe(
-            Effect.flatMap(deliveries.recordAttempt),
+            // Only the dispatcher calls this; a machine reports over the
+            // relay's socket.
+            Effect.flatMap((attempt) =>
+              deliveries.recordAttempt(attempt, "dispatch"),
+            ),
             Effect.flatMap(encodeDelivery),
           ),
         applyRouting: (environmentId: unknown, definition: unknown) =>

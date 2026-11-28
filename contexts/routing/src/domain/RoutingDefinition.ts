@@ -46,12 +46,27 @@ export const TimeoutSeconds = Schema.Number.check(
   ),
 );
 
+/**
+ * Who sends a destination's webhooks:
+ *
+ * - `dispatch`: the dispatcher, from Cloudflare.
+ * - `listen`: whichever machine is running `dh listen` for the environment,
+ *   from where it is. The URL is then an address on that machine.
+ */
+export const Via = Schema.Literals(["dispatch", "listen"]);
+export type Via = typeof Via.Type;
+
 export class Destination extends Schema.Class<Destination>(
   "@durablehooks/routing/Destination",
 )({
   url: DestinationUrl,
   /** Absent: `defaultTimeoutSeconds`. */
   timeoutSeconds: Schema.optionalKey(TimeoutSeconds),
+  /**
+   * Absent: the dispatcher sends it. A file only ever names the exception,
+   * so routing stored before the key existed reads as it did.
+   */
+  via: Schema.optionalKey(Schema.Literal("listen")),
 }) {}
 
 /** Webhooks from `source` are sent to `destination`. */
@@ -63,13 +78,14 @@ export class Connection extends Schema.Class<Connection>(
 }) {}
 
 /**
- * One place a webhook is to be sent: a destination by name, its URL, and
- * how long it is given to answer.
+ * One place a webhook is to be sent: a destination by name, its URL, how
+ * long it is given to answer, and who sends it.
  */
 export interface Target {
   readonly destination: DestinationName;
   readonly url: DestinationUrl;
   readonly timeoutSeconds: number;
+  readonly via: Via;
 }
 
 const RoutingFields = Schema.Struct({
@@ -125,6 +141,7 @@ export class RoutingDefinition extends Schema.Class<RoutingDefinition>(
           destination: connection.destination,
           url: destination.url,
           timeoutSeconds: destination.timeoutSeconds ?? defaultTimeoutSeconds,
+          via: destination.via ?? "dispatch",
         });
       }
     }

@@ -12,6 +12,7 @@ import {
 } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import { it } from "@durablehooks/testing/it";
 import { DateTime, Effect } from "effect";
 import { TestClock } from "effect/testing";
@@ -21,12 +22,14 @@ const billing = {
   destination: "billing",
   url: "http://localhost:3000/webhooks",
   timeoutSeconds: 30,
-};
+  via: "dispatch",
+} satisfies DeliveryTarget;
 const audit = {
   destination: "audit",
   url: "https://audit.example.com/in",
   timeoutSeconds: 5,
-};
+  via: "dispatch",
+} satisfies DeliveryTarget;
 
 const answered = (status: number) =>
   new Responded({
@@ -36,7 +39,7 @@ const answered = (status: number) =>
   });
 
 /** Receives one request from a source for the targets, a second apart. */
-const receive = (source: string, ...targets: ReadonlyArray<typeof billing>) =>
+const receive = (source: string, ...targets: ReadonlyArray<DeliveryTarget>) =>
   Effect.gen(function* () {
     const requests = yield* Requests;
     const received = yield* requests.receive(
@@ -56,12 +59,15 @@ const settle = (
       return yield* Effect.die(new Error("no delivery was created"));
     }
     const deliveries = yield* Deliveries;
-    return yield* deliveries.recordAttempt({
-      deliveryId,
-      startedAt: yield* DateTime.now,
-      durationMillis,
-      outcome,
-    });
+    return yield* deliveries.recordAttempt(
+      {
+        deliveryId,
+        startedAt: yield* DateTime.now,
+        durationMillis,
+        outcome,
+      },
+      "dispatch",
+    );
   });
 
 /** The identifier of one of a received request's deliveries, as text. */

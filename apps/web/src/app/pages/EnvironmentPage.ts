@@ -39,6 +39,7 @@ import { failureOf, Problem } from "../components/Parts.ts";
 import * as Format from "../domain/Format.ts";
 import { Viewer } from "../domain/Viewer.ts";
 import { GetActivity } from "../queries/GetActivity.ts";
+import { GetAddresses } from "../queries/GetAddresses.ts";
 import { find, ListPlaces } from "../queries/ListPlaces.ts";
 import { SessionTag } from "../queries/tags.ts";
 import { AppRoute, EnvironmentRoute, href } from "../routes.ts";
@@ -173,8 +174,6 @@ export const EnvironmentPageNoDeps = Html.component({
     route: EnvironmentRoute,
     viewer: Viewer,
     now: Schema.DateTimeUtc,
-    /** Where the ingest Worker is served, when the page was told. */
-    ingestOrigin: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({
     findError: Schema.NullOr(Schema.String),
@@ -183,6 +182,8 @@ export const EnvironmentPageNoDeps = Html.component({
   message: EnvironmentPageMessage,
   restore: false,
   queries: {
+    // Where ingest is served, which begins every address shown here.
+    addresses: { query: GetAddresses, args: () => ({}) },
     places: {
       query: ListPlaces,
       args: ({ props }) => (props.viewer._tag === "SignedIn" ? {} : undefined),
@@ -229,7 +230,7 @@ export const EnvironmentPageNoDeps = Html.component({
     FailedFind: ($, { message }) => $.evolve({ findError: message }),
   },
   view: (h, model) => {
-    const { route, viewer, now, ingestOrigin } = h.props;
+    const { route, viewer, now } = h.props;
     const { environmentId } = route.params;
     const local = viewer._tag !== "SignedIn";
     const places = AsyncResult.isSuccess(h.queries.places)
@@ -246,7 +247,11 @@ export const EnvironmentPageNoDeps = Html.component({
         ? "local"
         : environmentId
       : (here?.environment.slug ?? environmentId);
-    const ingest = `${ingestOrigin ?? ""}/in/${address}`;
+    // An API that could not say where ingest is leaves the path alone.
+    const origin = AsyncResult.isSuccess(h.queries.addresses)
+      ? h.queries.addresses.value.ingest
+      : "";
+    const ingest = `${origin}/in/${address}`;
 
     type Message = typeof EnvironmentPageMessage.Type;
 
@@ -596,29 +601,36 @@ export const EnvironmentPageNoDeps = Html.component({
         nav,
       ),
       h.main.children(
-        local
-          ? screen()
-          : AsyncResult.match(h.queries.places, {
-              onInitial: () => Page(h).children(Loading(h)),
-              onFailure: (failed) =>
-                Page(h).children(Problem(h, failureOf(failed))),
-              onSuccess: () =>
-                here === undefined
-                  ? Page(h).children(
-                      State(h, {
-                        alert: true,
-                        title: "No such environment",
-                        text: "It does not exist, or you do not have access to it.",
-                        action: h.a
-                          .class(
-                            buttonVariants({ variant: "outline", size: "sm" }),
-                          )
-                          .attr("href", href(AppRoute.Home()))
-                          .children("Open your environment"),
-                      }),
-                    )
-                  : screen(),
-            }),
+        // Every screen shows an address to post to: it waits for the API
+        // to say where ingest is, so none is shown without its host.
+        AsyncResult.isInitial(h.queries.addresses)
+          ? Page(h).children(Loading(h))
+          : local
+            ? screen()
+            : AsyncResult.match(h.queries.places, {
+                onInitial: () => Page(h).children(Loading(h)),
+                onFailure: (failed) =>
+                  Page(h).children(Problem(h, failureOf(failed))),
+                onSuccess: () =>
+                  here === undefined
+                    ? Page(h).children(
+                        State(h, {
+                          alert: true,
+                          title: "No such environment",
+                          text: "It does not exist, or you do not have access to it.",
+                          action: h.a
+                            .class(
+                              buttonVariants({
+                                variant: "outline",
+                                size: "sm",
+                              }),
+                            )
+                            .attr("href", href(AppRoute.Home()))
+                            .children("Open your environment"),
+                        }),
+                      )
+                    : screen(),
+              }),
       ),
     );
   },
@@ -626,6 +638,7 @@ export const EnvironmentPageNoDeps = Html.component({
 
 export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
   Component.provide([
+    GetAddresses.layer,
     ListPlaces.layer,
     GetActivity.layer,
     SignOut.layer,

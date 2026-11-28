@@ -21,7 +21,7 @@ const links = Links.defaults;
 const DocsPage = makeDocsPage(manifest);
 const rendered = await Effect.runPromise(Render.render(links));
 const served = Site.make(rendered);
-const shell = AppShell.make({ ingestOrigin: null });
+const shell = AppShell.make();
 
 describe("the docs", () => {
   test("are every page the navigation names, each at its address", () => {
