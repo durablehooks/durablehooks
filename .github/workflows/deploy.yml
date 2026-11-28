@@ -107,9 +107,6 @@ jobs:
       # deploy sets them again. Sign-in is on by default; it is set here so
       # no repository variable can turn it off on a deployed stack.
       DURABLEHOOKS_AUTH: "true"
-      # `prod` alone has the short names, `www`, `api` and `in`, and the
-      # stack refuses to deploy it without them (see alchemy.run.ts).
-      DURABLEHOOKS_SHORT_NAMES: "true"
       DURABLEHOOKS_SIGNUP_ALLOWLIST: ${{ secrets.DURABLEHOOKS_SIGNUP_ALLOWLIST }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

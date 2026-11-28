@@ -212,16 +212,15 @@ name decides which, so a deploy of `prod` from a laptop reads the same
 state as CI:
 
 ```bash
-DURABLEHOOKS_SHORT_NAMES=true bun alchemy deploy --stage prod
+bun alchemy deploy --stage prod
 ```
 
 `prod`'s public Workers are named `www`, `api` and `in`, so until there is
 a domain it is served at `https://www.durablehooks.workers.dev` (the site
 and dashboard), `https://api.durablehooks.workers.dev` (the API, and what
 `dh login --api-url` takes) and `https://in.durablehooks.workers.dev`
-(ingest). A Worker's props cannot see the stage, so `DURABLEHOOKS_SHORT_NAMES`
-gives them those names, and the stack refuses `prod` without it and every
-other stage with it: either mistake would replace `prod`'s Workers.
+(ingest). Each Worker takes its short name from the stage, so no other
+stage can take `prod`'s, and `prod` can never lose them.
 
 It still needs `DURABLEHOOKS_SIGNUP_ALLOWLIST` in its environment, or it
 closes sign-up. It needs no Worker's address: the stack gives each Worker

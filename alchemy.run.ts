@@ -24,10 +24,8 @@
  *
  * `prod`'s public Workers have short names (`www`, `api`, `in`), so their
  * `workers.dev` addresses can be typed and shown until there is a domain.
- * A Worker's props cannot see the stage, so the switch is a variable,
- * `DURABLEHOOKS_SHORT_NAMES`, and the stage is checked against it here: a
- * deploy of `prod` without it would replace every one of those Workers
- * with a long-named one, and another stage with it would replace `prod`'s.
+ * Each Worker decides its own from the stage. The stage is written `"prod"`
+ * there too: change it here and there together.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import ApiWorkerLive, { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
@@ -42,15 +40,10 @@ import EnvironmentHostLive, {
 import IngestWorker from "@durablehooks/ingest/IngestWorker";
 import WebWorker from "@durablehooks/web/worker/WebWorker";
 import * as Alchemy from "alchemy";
-import { Config, Effect, Layer } from "effect";
+import { Effect, Layer } from "effect";
 
 /** The stage `.github/workflows/deploy.yml` deploys on a merge to `main`. */
 const productionStage = "prod";
-
-/** Whether the public Workers take their short names. See the top. */
-const shortNames = Config.Boolean("DURABLEHOOKS_SHORT_NAMES").pipe(
-  Config.withDefault(false),
-);
 
 export default Alchemy.Stack(
   "Durablehooks",
@@ -73,14 +66,6 @@ export default Alchemy.Stack(
     if (devtools && !(yield* Alchemy.AlchemyContext).dev) {
       return yield* Effect.die(
         "DURABLEHOOKS_DEVTOOLS is for `alchemy dev` only. Unset it to deploy.",
-      );
-    }
-    const stage = yield* Alchemy.Stage;
-    if ((yield* shortNames) !== (stage === productionStage)) {
-      return yield* Effect.die(
-        stage === productionStage
-          ? `Set DURABLEHOOKS_SHORT_NAMES=true to deploy ${productionStage}: its Workers are named www, api and in.`
-          : `DURABLEHOOKS_SHORT_NAMES is for ${productionStage} only: those names are its Workers'.`,
       );
     }
     yield* EnvironmentHost;
