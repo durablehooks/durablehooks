@@ -5,7 +5,9 @@
  * takes them as its props.
  *
  * Sign-in and sign-up are the dashboard's, which this origin serves under
- * `/app`. Until there is a docs site, the docs are the repository's README.
+ * `/app`. The docs are this origin's too, under `/docs` (`Docs.ts`). The
+ * API has no reference page yet, and the docs are for people using the
+ * product, not running it, so those two links are the repository's README.
  */
 import { Schema } from "effect";
 
@@ -49,10 +51,10 @@ export const make = (
   pricing: "/pricing",
   signIn: "/app/sign-in",
   signUp: "/app/sign-up",
-  docs: `${repo}#readme`,
+  docs: "/docs",
   github: repo,
   licence: `${repo}/blob/main/LICENSE`,
-  cli: `${repo}#readme`,
+  cli: "/docs/cli",
   config: `${repo}/blob/main/durablehooks.config.ts`,
   apiReference: `${repo}#readme`,
   deployGuide: `${repo}#readme`,

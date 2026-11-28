@@ -1,0 +1,130 @@
+/**
+ * The docs, joined to the site. The pages are Markdown in
+ * `content/docs/`; the kit (`@durablehooks/docs-kit`) compiles them at
+ * build time and lays them out. This module says the two things only this
+ * site knows: which pages there are and in what order (`site`), and how
+ * the kit's views are drawn with this site's components (`views`).
+ *
+ * It is read twice. `Build.ts` reads `site` to compile the manifest, so
+ * this module must not import the manifest itself (`DocsManifest.ts`
+ * does): a fresh checkout has none until the build has run.
+ *
+ * The colours the kit asks for (`--docs-*`) are set in `styles/tokens.css`.
+ */
+import type { SiteDefinition } from "@durablehooks/docs-kit/Site";
+import { CodeTitle, Tokens } from "@durablehooks/docs-kit/views/Code";
+import { CopyButton } from "@durablehooks/docs-kit/views/CopyButton";
+import type { DocsViews } from "@durablehooks/docs-kit/views/DocsLayout";
+import { searchOpenAttributes } from "@durablehooks/docs-kit/views/Search";
+import { cn } from "#lib/cn";
+import { Code, CodeBlock, Kbd } from "#ui/code";
+import * as Icons from "#ui/icons";
+import { InputIcon } from "#ui/input";
+import { Table, TableFrame, TableHead } from "#ui/table";
+
+/** The navigation: every page, in reading order, under its group. */
+export const site = {
+  title: "Durablehooks docs",
+  description:
+    "Durablehooks receives webhooks from the services you use, stores each one, and delivers it to your apps.",
+  basePath: "/docs",
+  navigation: [
+    { title: "Get started", pages: ["index", "quickstart"] },
+    {
+      title: "Using Durablehooks",
+      pages: [
+        "receiving",
+        "routing",
+        "deliveries",
+        "inspecting",
+        "environments",
+        "api-keys",
+      ],
+    },
+    { title: "Reference", pages: ["cli", "config-file"] },
+  ],
+} as const satisfies typeof SiteDefinition.Encoded;
+
+/** The address of `llms.txt`, beside the pages. */
+export const llmsTxtPath = `${site.basePath}/llms.txt`;
+
+const alignments = {
+  None: undefined,
+  Left: undefined,
+  Center: "text-center",
+  Right: "text-right",
+} as const;
+
+/**
+ * The kit's views that this site draws with its own components: code as
+ * the dashboard shows it, tables in the dashboard's frame, and the search
+ * control as the dashboard's search field. The rest keep the kit's look,
+ * which is drawn from the same tokens.
+ */
+export const views: Partial<DocsViews<never>> = {
+  prose: {
+    InlineCode: (h, { value }) =>
+      // Kept whole: a name like `x-durablehooks-delivery-id` broken at a
+      // hyphen reads as two.
+      Code(h, {
+        class: "rounded-sm border bg-muted px-1 py-px whitespace-nowrap",
+      }).children(value),
+    Table: (h, _table, headerRow, bodyRows) =>
+      TableFrame(h, { class: "mt-5 overflow-x-auto first:mt-0" }).children(
+        Table(h, { class: "text-sm" }).children(
+          h.thead.children(headerRow),
+          h.tbody.children(bodyRows),
+        ),
+      ),
+    TableRow: (h, _row, cells) =>
+      h.tr.class(cn("border-b last:border-b-0")).children(cells),
+    TableCell: (h, _cell, content, alignment, isHeader) =>
+      isHeader
+        ? TableHead(h, { class: alignments[alignment] })
+            .attr("scope", "col")
+            .children(content)
+        : // A docs table says something in each cell, so a cell wraps
+          // where a list screen's would be cut.
+          h.td
+            .class(
+              cn(
+                // The first column names something (a flag, a status), and
+                // is kept on one line; a narrow window scrolls the table.
+                "px-3 py-2.5 align-top first:pl-4 first:whitespace-nowrap",
+                alignments[alignment],
+              ),
+            )
+            .children(content),
+  },
+  Code: (h, { code }) =>
+    h.div
+      .attrs({ "data-language": code.language ?? "text", "data-docs-code": "" })
+      .class(
+        cn(
+          "relative mt-5 overflow-hidden rounded-lg border bg-muted first:mt-0",
+        ),
+      )
+      .children(
+        code.title !== null && CodeTitle(h).children(code.title),
+        CopyButton(h),
+        CodeBlock(h, { class: "max-h-none text-foreground" })
+          .attr("tabindex", "0")
+          .children(h.code.children(Tokens(h, code.tokens))),
+      ),
+  // Drawn as the dashboard's search field (`InputGroup`), as a button
+  // that opens the search: no ring, a darker border under the pointer.
+  SearchButton: (h, { class: className }) =>
+    h.button
+      .attrs(searchOpenAttributes)
+      .class(
+        cn(
+          "flex h-8 w-full cursor-pointer items-center rounded-md border border-input bg-background pr-1.5 text-muted-foreground transition-colors duration-150 hover:border-ring hover:text-foreground",
+          className,
+        ),
+      )
+      .children(
+        InputIcon(h).children(Icons.Search(h)),
+        h.span.class(cn("flex-1 pl-2 text-left")).children("Search"),
+        Kbd(h).attr("aria-hidden", "true").children("/"),
+      ),
+};

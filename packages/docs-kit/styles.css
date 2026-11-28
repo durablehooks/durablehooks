@@ -1,0 +1,151 @@
+/*
+ * What the kit adds to a host's Tailwind stylesheet. Import it after the
+ * host's own theme, so a reset of the colour namespace there does not
+ * remove the colours here:
+ *
+ *   @import "tailwindcss";
+ *   ...the host's @theme...
+ *   @import "@durablehooks/docs-kit/styles.css";
+ *
+ * It makes three things known to Tailwind: where the kit's classes are
+ * written (`@source`), the colours its views name, each read from a
+ * variable the host sets, and the few rules no utility says in a word.
+ *
+ * The host sets, for light and dark alike:
+ *
+ *   --docs-syntax-keyword, -string, -comment, -number, -constant,
+ *     -function, -type, -property, -variable, -operator, -punctuation
+ *   --docs-callout-note, -tip, -warning, -danger
+ *   --docs-header-height   how tall its sticky header is (0 without one)
+ *
+ * A syntax colour the host leaves unset is the text's own colour.
+ */
+
+@source "./src";
+
+@theme inline {
+  --color-docs-syntax-keyword: var(--docs-syntax-keyword, currentColor);
+  --color-docs-syntax-string: var(--docs-syntax-string, currentColor);
+  --color-docs-syntax-comment: var(--docs-syntax-comment, currentColor);
+  --color-docs-syntax-number: var(--docs-syntax-number, currentColor);
+  --color-docs-syntax-constant: var(--docs-syntax-constant, currentColor);
+  --color-docs-syntax-function: var(--docs-syntax-function, currentColor);
+  --color-docs-syntax-type: var(--docs-syntax-type, currentColor);
+  --color-docs-syntax-property: var(--docs-syntax-property, currentColor);
+  --color-docs-syntax-variable: var(--docs-syntax-variable, currentColor);
+  --color-docs-syntax-operator: var(--docs-syntax-operator, currentColor);
+  --color-docs-syntax-punctuation: var(--docs-syntax-punctuation, currentColor);
+  --color-docs-callout-note: var(--docs-callout-note, currentColor);
+  --color-docs-callout-tip: var(--docs-callout-tip, currentColor);
+  --color-docs-callout-warning: var(--docs-callout-warning, currentColor);
+  --color-docs-callout-danger: var(--docs-callout-danger, currentColor);
+}
+
+/* A heading scrolled to stops below the host's sticky header, with room. */
+@utility docs-anchor {
+  scroll-margin-top: calc(var(--docs-header-height, 0px) + 1.5rem);
+}
+
+/* A side column that stays in view below the header, and scrolls when long. */
+@utility docs-sticky {
+  position: sticky;
+  top: var(--docs-header-height, 0px);
+  max-height: calc(100vh - var(--docs-header-height, 0px));
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/*
+ * Numbered steps: a line down the left, and a number on it before each
+ * `###` heading. The number is generated content, and says "Step 1:" to a
+ * screen reader through the alternative text after the `/`; a browser that
+ * cannot read that keeps the first declaration, the bare number.
+ */
+@utility docs-steps {
+  counter-reset: docs-step;
+  margin-left: 0.75rem;
+  padding-left: 1.75rem;
+  border-left-width: 1px;
+
+  & > h3 {
+    counter-increment: docs-step;
+    position: relative;
+  }
+
+  & > h3::before {
+    content: counter(docs-step);
+    content: counter(docs-step) / "Step " counter(docs-step) ": ";
+    position: absolute;
+    top: 0;
+    left: calc(-1.75rem - 0.75rem - 0.5px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 9999px;
+    @apply border bg-background font-mono text-xs font-medium text-muted-foreground;
+  }
+}
+
+/*
+ * What the docs script changes, drawn from the attributes it sets, so the
+ * script never writes a class or a style.
+ */
+
+/* The search dialog: the page dims behind it, and it eases in. */
+@utility docs-dialog {
+  &::backdrop {
+    background: color-mix(in oklab, black 40%, transparent);
+  }
+  &[open] {
+    animation: docs-dialog-in 120ms ease-out;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    &[open] {
+      animation: none;
+    }
+  }
+}
+
+@keyframes docs-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* A result: the one chosen with the arrows looks like the one under the pointer. */
+@utility docs-result {
+  &:hover,
+  [aria-selected="true"] > & {
+    @apply bg-accent;
+  }
+  & mark {
+    @apply bg-transparent font-medium text-foreground underline underline-offset-2;
+  }
+}
+
+/* The entry of "On this page" whose section is being read. */
+@utility docs-outline-link {
+  &[aria-current="location"] {
+    @apply border-foreground text-foreground;
+  }
+}
+
+/*
+ * A code block's copy button. Where there is a pointer that hovers, it
+ * shows while the pointer is over the block or the button has the focus,
+ * so it does not sit over the code the rest of the time; on a touch screen
+ * it always shows.
+ */
+@utility docs-copy {
+  @media (hover: hover) {
+    opacity: 0;
+    transition: opacity 120ms;
+    [data-docs-code]:hover &,
+    &:focus-visible {
+      opacity: 1;
+    }
+  }
+}

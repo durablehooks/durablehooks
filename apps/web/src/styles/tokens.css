@@ -56,10 +56,13 @@
   /* A chart's ordinary bar, and the lines behind the bars. */
   --chart: #b4b4b4;
   --chart-grid: #efefef;
-  /* The parts of a JSON body. */
+  /* The parts of a JSON body, and of code in the docs. */
   --code-key: #171717;
   --code-string: #0a6e2c;
   --code-number: #0068d6;
+  --code-keyword: #c41562;
+  --code-function: #7928ca;
+  --code-type: #a35200;
   /* Receiving and sending, on the public site: each a gradient and an ink. */
   --inbound-from: #3291ff;
   --inbound-to: #7928ca;
@@ -139,6 +142,9 @@
     --code-key: #ededed;
     --code-string: #62c073;
     --code-number: #52a8ff;
+    --code-keyword: #f75f8f;
+    --code-function: #bf7af0;
+    --code-type: #ffb224;
     --inbound: #8ea6ff;
     --outbound: #ff8f4d;
     --shadow-sm: 0 1px 2px
@@ -178,6 +184,9 @@
   --code-key: #ededed;
   --code-string: #62c073;
   --code-number: #52a8ff;
+  --code-keyword: #f75f8f;
+  --code-function: #bf7af0;
+  --code-type: #ffb224;
   --inbound: #8ea6ff;
   --outbound: #ff8f4d;
   --shadow-sm: 0 1px 2px
@@ -185,4 +194,31 @@
   --shadow-float:
     0 1px 2px color-mix(in oklab, var(--shadow-color) 40%, transparent),
     0 8px 24px color-mix(in oklab, var(--shadow-color) 50%, transparent);
+}
+
+/*
+ * What the docs kit (`@durablehooks/docs-kit`) asks its host for, given
+ * from the tokens above. Each names a token, so each follows dark mode
+ * with it and needs no value of its own there.
+ */
+:root {
+  --docs-syntax-keyword: var(--code-keyword);
+  --docs-syntax-string: var(--code-string);
+  --docs-syntax-comment: var(--faint-foreground);
+  --docs-syntax-number: var(--code-number);
+  --docs-syntax-constant: var(--code-number);
+  --docs-syntax-function: var(--code-function);
+  --docs-syntax-type: var(--code-type);
+  --docs-syntax-property: var(--code-key);
+  --docs-syntax-variable: var(--code-number);
+  --docs-syntax-operator: var(--muted-foreground);
+  --docs-syntax-punctuation: var(--faint-foreground);
+
+  --docs-callout-note: var(--link);
+  --docs-callout-tip: var(--success);
+  --docs-callout-warning: var(--warning);
+  --docs-callout-danger: var(--destructive);
+
+  /* The site's header, `h-13`, which stays at the top as a page scrolls. */
+  --docs-header-height: 3.25rem;
 }
