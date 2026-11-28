@@ -100,7 +100,8 @@ export const ChartSegment = <Msg>(
   h.i
     .class(
       cn(
-        "block transition-[filter] duration-150 first:rounded-t-xs",
+        "block first:rounded-t-xs",
+        // Lit at once, with no transition: the pointer crosses many bars, and a filter repaints as it eases.
         "group-hover/bar:brightness-[0.82] dark:group-hover/bar:brightness-[1.35]",
         tones[options.tone],
         options.class,
