@@ -148,8 +148,8 @@ tests set. Both the API Worker and the ingest Worker read that switch.
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
   environment variables and the file `dh` keeps (`Credentials.ts`). Change
   the order there, and in its table of tests, not in a command. Where
-  ingest is, for `dh send`, is decided there too (`Target.ingest`): the API
-  does not say, so a hosted one needs `--ingest-url`.
+  ingest is, `dh` is never told: it asks the API it talks to
+  (`GET /v1/addresses`), as the dashboard does (`GetAddresses`).
 - **Ingest.** The address in `/in/<address>/<source>` is an environment's
   slug, looked up in the directory and cached per isolate. With sign-in off
   it is `local` or an environment identifier, and nothing is looked up.
@@ -480,15 +480,24 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   test what a submission does with a `Story` and the form's message.
 - **A count shown beside a label needs a space of its own,** or a screen
   reader hears "Failed40". Give the space as a child, not as CSS.
-- **Sign-in on, the stack is not assumed to be local.** The dashboard is
-  told where ingest is by `DURABLEHOOKS_INGEST_URL` or `DURABLEHOOKS_DOMAIN`,
-  and the API where the dashboard is by `DURABLEHOOKS_WEB_URL` or the
-  domain (`apps/api/src/WebOrigin.ts`). Tests that run with sign-in on set
-  what they need.
-- **`dh` finds the local stack by `DURABLEHOOKS_DEV_API_PORT` and
-  `DURABLEHOOKS_DEV_INGEST_PORT`,** the variables the stack is started with.
-  The hosted integration test points them at a stand-in server, and the
-  end-to-end tests at the run's own stack, so `--local` never reaches a
+- **A Worker that must name another's address is given it by the stack.**
+  `alchemy.run.ts` binds the web Worker's `url` into the API Worker
+  (`apps/api/src/WebOrigin.ts`: trusted origin, where `/device` sends
+  people) and the ingest Worker's too (`apps/api/src/IngestOrigin.ts`:
+  what `GET /v1/addresses` answers, the one source clients have for it),
+  as plain-text bindings of the `url` Alchemy reports: the custom domain,
+  else `workers.dev`, else the local server. Its own address a Worker gets
+  from `Cloudflare.Worker.URL`, as Better Auth's base URL does in
+  `apps/api/src/Auth.ts`.
+  Never build an address from the domain or a port, and never read one
+  from a request: the web Worker binds the API Worker, and Alchemy resolves
+  that cycle by pre-creating both. The value is read from the Worker's
+  environment, so it is unknown while the stack is planned; code that
+  needs it must cope with its absence there.
+- **`dh` finds the local stack by `DURABLEHOOKS_DEV_API_PORT`,** the
+  variable the stack is started with; where its ingest is, the local API
+  says. The hosted integration test points it at a stand-in server, and
+  the end-to-end tests at the run's own stack, so `--local` never reaches a
   stack someone else is running.
 - **A `dh` command that changes something says where on stderr.** Stdout is
   only the result, so `--json` output stays exactly the API's encoding. Keep

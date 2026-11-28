@@ -436,7 +436,7 @@ const temporaryConfig = Effect.acquireRelease(
 test(
   "dh login signs in through the browser, and plain commands act on what it selected",
   Effect.gen(function* () {
-    const { apiUrl } = yield* stack;
+    const { apiUrl, ingestUrl } = yield* stack;
     const configDir = yield* temporaryConfig;
     const page = yield* newcomerBrowser;
     const localUrl = `http://localhost:${localStack.port}`;
@@ -489,7 +489,10 @@ test(
     ]);
     expect(stored.current).toBe(apiUrl);
     expect(session.environment).toBe(production?.id);
-    expect(loggedIn.stdout).toContain(`/in/${production?.slug}/<source>`);
+    // The address to post to is whole: the API said where ingest is.
+    expect(loggedIn.stdout).toContain(
+      `${ingestUrl}/in/${production?.slug}/<source>`,
+    );
 
     // A plain command, with no flags and no variables, acts there.
     const who = yield* dh(configDir, "whoami", "--json");
@@ -615,6 +618,33 @@ test(
       "connect-src 'self'",
     );
     expect(yield* page.text).toContain('<div id="app"></div>');
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "with sign-in on and no address set, the API says where ingest is, to those who may ask",
+  Effect.gen(function* () {
+    const { apiUrl, webUrl, ingestUrl } = yield* stack;
+    const token = yield* ownerToken;
+    const owner = yield* apiAs(apiUrl, token);
+    // The dashboard asks the same question on its own origin.
+    const throughWeb = yield* apiAs(webUrl, token);
+
+    const told = yield* owner.addresses.get();
+    const toldThroughWeb = yield* throughWeb.addresses.get();
+    const nobody = yield* (yield* apiAs(apiUrl)).addresses
+      .get()
+      .pipe(Effect.flip);
+
+    // The stack is not assumed to be local: the address is the one Alchemy
+    // gave the ingest Worker, which the stack passed on to the API Worker.
+    expect(told.ingest).toBe(ingestUrl);
+    expect(toldThroughWeb.ingest).toBe(ingestUrl);
+    expect(nobody._tag).toBe("Unauthorized");
+    // The document names no address: there is one source for it.
+    const page = yield* HttpClient.get(`${webUrl}/app`);
+    expect(yield* page.text).not.toContain("durablehooks-ingest");
   }),
   { timeout: 120_000 },
 );

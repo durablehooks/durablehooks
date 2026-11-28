@@ -1,45 +1,41 @@
 import { describe, expect } from "bun:test";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import { it } from "@durablehooks/testing/it";
-import { ConfigProvider, Effect } from "effect";
+import { Effect, Option } from "effect";
 import * as WebOrigin from "../src/WebOrigin.ts";
 
-const originWith = (settings: Record<string, string>) =>
-  Effect.gen(function* () {
-    return yield* WebOrigin.webOrigin;
-  }).pipe(
-    Effect.provideService(
-      ConfigProvider.ConfigProvider,
-      ConfigProvider.fromUnknown(settings),
-    ),
+const originIn = (env: Record<string, unknown>) =>
+  WebOrigin.webOrigin.pipe(
+    Effect.provideService(Cloudflare.Workers.WorkerEnvironment, env),
   );
 
 describe("WebOrigin", () => {
-  it.effect("is the local web port when nothing says otherwise", () =>
-    Effect.gen(function* () {
-      expect(yield* originWith({})).toBe("http://localhost:4402");
-      expect(yield* originWith({ DURABLEHOOKS_DEV_WEB_PORT: "4602" })).toBe(
-        "http://localhost:4602",
-      );
-    }),
-  );
-
-  it.effect("is the stack's domain when it has one", () =>
+  it.effect("is what the stack bound, without a slash", () =>
     Effect.gen(function* () {
       expect(
-        yield* originWith({ DURABLEHOOKS_DOMAIN: "hooks.example.com" }),
-      ).toBe("https://hooks.example.com");
-    }),
-  );
-
-  it.effect("is the stated address before anything else, without a slash", () =>
-    Effect.gen(function* () {
-      expect(
-        yield* originWith({
-          DURABLEHOOKS_WEB_URL: "https://web.example.workers.dev/",
-          DURABLEHOOKS_DOMAIN: "hooks.example.com",
+        yield* originIn({
+          [WebOrigin.bindingName]: "https://web.example.workers.dev/",
         }),
-      ).toBe("https://web.example.workers.dev");
+      ).toEqual(Option.some("https://web.example.workers.dev"));
+      expect(
+        yield* originIn({ [WebOrigin.bindingName]: "http://localhost:4502" }),
+      ).toEqual(Option.some("http://localhost:4502"));
     }),
+  );
+
+  it.effect(
+    "is unknown while the stack is planned, whatever the shell says",
+    () =>
+      Effect.gen(function* () {
+        expect(yield* originIn({})).toEqual(Option.none());
+        // A variable of the old name, or the domain, is not an origin.
+        expect(
+          yield* originIn({
+            DURABLEHOOKS_WEB_URL: "https://elsewhere.example",
+            DURABLEHOOKS_DOMAIN: "hooks.example.com",
+          }),
+        ).toEqual(Option.none());
+      }),
   );
 
   it.effect("sends a device code on to the dashboard, code and all", () =>

@@ -201,9 +201,6 @@ const startOnce = (options: Options) =>
         DURABLEHOOKS_DEV_INGEST_PORT: String(ingestPort),
         DURABLEHOOKS_DEV_API_PORT: String(apiPort),
         DURABLEHOOKS_DEV_WEB_PORT: String(webPort),
-        // With sign-in on, a stack is not assumed to be local, so it is
-        // told where its ingest is, for the dashboard to show.
-        DURABLEHOOKS_INGEST_URL: `http://localhost:${ingestPort}`,
         DURABLEHOOKS_SIGNUP_ALLOWLIST: allowlist.join(","),
         ...options.env,
       }),

@@ -37,8 +37,6 @@ export const AppNoDeps = Html.component({
     route: AppRoute,
     /** The time when the page was opened. Later times arrive as ticks. */
     startedAt: Schema.DateTimeUtc,
-    /** Where the ingest Worker is served, when the page was told. */
-    ingestOrigin: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({ route: AppRoute, now: Schema.DateTimeUtc }),
   message: AppMessage,
@@ -66,8 +64,6 @@ export const AppNoDeps = Html.component({
     HtmlHead.lang("en"),
   ],
   view: (h, { route, now }) => {
-    const { ingestOrigin } = h.props;
-
     const message = (title: string, text: string, link?: string) =>
       Centered(h).children(
         CenteredMark(h),
@@ -137,7 +133,7 @@ export const AppNoDeps = Html.component({
               // One shell per environment: its menus and its find box start
               // over in another, and stay as they are from tab to tab.
               key: route.params.environmentId,
-              props: { route, viewer, now, ingestOrigin },
+              props: { route, viewer, now },
             });
         }
       },

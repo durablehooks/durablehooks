@@ -5,31 +5,48 @@
  * one. And `dh login` sends a person to the API's `/device`, which sends
  * them on to the dashboard's page for approving a code.
  *
- * In order: `DURABLEHOOKS_WEB_URL` when it is set, the stack's own domain
- * when it has one, and otherwise the local web port. A deploy to
- * `workers.dev` addresses has no domain, so it must set
- * `DURABLEHOOKS_WEB_URL` to the web Worker's address, or `dh login` sends
- * people to this machine.
+ * Nobody states it. The stack gives the API Worker the web Worker's `url` as
+ * Alchemy reports it (its custom domain when it has one, else its
+ * `workers.dev` address, and the local server's under `alchemy dev`), as a
+ * plain-text binding: `bind`, called from `alchemy.run.ts`. It is bound
+ * there rather than in this Worker's own code because the web Worker binds
+ * this one: neither Worker imports the other, and Alchemy resolves the cycle
+ * between the two bindings when it plans the stack.
+ *
+ * It is read from the Worker's environment, not through `Config`, so a
+ * variable of the same name in the shell that deploys is never bound in its
+ * place. While the stack is planned the environment is empty and the origin
+ * is unknown; a running Worker always has it. One that did not would trust
+ * no origin and send nobody anywhere.
  */
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
-import { Config, Option } from "effect";
+import type { Output } from "alchemy";
+import { Effect, Option } from "effect";
 
-export const webOrigin = Config.all({
-  stated: Config.String("DURABLEHOOKS_WEB_URL").pipe(Config.option),
-  apex: Config.String("DURABLEHOOKS_DOMAIN").pipe(Config.option),
-  devWebPort: Config.Number("DURABLEHOOKS_DEV_WEB_PORT").pipe(
-    Config.withDefault(4402),
-  ),
-}).pipe(
-  Config.map(({ stated, apex, devWebPort }) =>
-    stated.pipe(
-      Option.orElse(() => Option.map(apex, (name) => `https://${name}`)),
-      Option.getOrElse(() => `http://localhost:${devWebPort}`),
-      // An origin has no path: a trailing slash would make it match nothing.
-      (origin) => origin.replace(/\/+$/, ""),
-    ),
-  ),
-);
+/** The name the web origin is bound to the API Worker under. */
+export const bindingName = "DURABLEHOOKS_WEB_ORIGIN";
+
+/**
+ * Gives the API Worker the web Worker's address. Called by the stack, where
+ * both Workers are in hand; it only records a binding for the deploy.
+ */
+export const bind = (api: Cloudflare.Worker, webUrl: Output<string>) =>
+  api.bind`WebOrigin`({
+    bindings: [{ type: "plain_text", name: bindingName, text: webUrl }],
+  });
+
+/** An address as an origin: an origin has no path, so no trailing slash. */
+export const toOrigin = (url: string): string => url.replace(/\/+$/, "");
+
+/** The web origin this Worker was given, once it is running. */
+export const webOrigin = Effect.gen(function* () {
+  const env = yield* Cloudflare.Workers.WorkerEnvironment;
+  const value: unknown = env[bindingName];
+  return typeof value === "string" && value !== ""
+    ? Option.some(toOrigin(value))
+    : Option.none<string>();
+});
 
 /**
  * Where a request for the API's `/device` is sent: the dashboard's page for

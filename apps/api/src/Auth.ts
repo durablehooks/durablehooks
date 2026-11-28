@@ -17,9 +17,16 @@
  * own.
  *
  * The dashboard is served from the web Worker's origin, which passes sign-in
- * requests on to this one. So that origin is trusted here by name, and the
- * session cookie it gets is its own. Sessions last 30 days and each day of use extends them, so a
+ * requests on to this one. So that origin, which the stack gives this Worker
+ * (`WebOrigin.ts`), is trusted here by name, and the session cookie it gets
+ * is its own. Sessions last 30 days and each day of use extends them, so a
  * terminal that is used stays signed in.
+ *
+ * Better Auth's base URL is this Worker's own address, as Alchemy binds it
+ * (`Cloudflare.Worker.URL`), never one taken from a request. Left unset,
+ * Better Auth would trust each request's own origin as well, and decide
+ * whether cookies are `Secure` from `NODE_ENV` rather than from the
+ * address it is served at.
  *
  * Better Auth's statements go through `RetryingD1`, as ours do, so a
  * statement that met a busy database is sent again. One that still cannot
@@ -30,10 +37,12 @@
 import { BetterAuth } from "@alchemy.run/better-auth";
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import { Database } from "@alchemy.run/better-auth/Database";
+import * as Cloudflare from "@alchemy.run/cloudflare";
 import type * as runtime from "@cloudflare/workers-types";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as RetryingD1 from "@durablehooks/d1/RetryingD1";
+import { RuntimeContext } from "alchemy";
 import { APIError } from "better-auth/api";
 import { bearer, deviceAuthorization, organization } from "better-auth/plugins";
 import { Config, Context, Effect, Layer, Option } from "effect";
@@ -57,16 +66,26 @@ const allowlist = Config.String("DURABLEHOOKS_SIGNUP_ALLOWLIST").pipe(
 
 const make = Effect.gen(function* () {
   const allowed = yield* allowlist;
-  // The address clients reach the API at. Unset, Better Auth uses the
-  // origin of each request, which is right locally.
-  const baseURL = yield* Config.String("DURABLEHOOKS_API_BASE_URL").pipe(
-    Config.option,
+  // This Worker's own address, which Alchemy binds into it (`Worker.URL`):
+  // its custom domain, else `workers.dev`, else the local server. Read
+  // once, where the Worker is built; while the stack is planned there is
+  // none, and nothing signs anyone in then.
+  const self = yield* (yield* Cloudflare.Worker.URL).pipe(
+    Effect.provide(RuntimeContext.phantom),
   );
 
   return yield* BetterAuth({
     basePath,
-    baseURL: Option.getOrUndefined(baseURL),
-    trustedOrigins: [yield* webOrigin],
+    // A fixed address, never one inferred from a request: Better Auth
+    // trusts its own origin, decides from its scheme whether cookies are
+    // `Secure`, and gives `dh login` the API's `/device` from it. Requests
+    // the web Worker forwards keep the web origin as their own, which is
+    // trusted below by name, and their cookies are set for the host the
+    // browser asked.
+    baseURL: typeof self === "string" && self !== "" ? self : undefined,
+    // Exactly the web Worker's origin, as the stack bound it: nothing a
+    // request carries can add to it.
+    trustedOrigins: Option.toArray(yield* webOrigin),
     emailAndPassword: { enabled: true },
     session: {
       expiresIn: 60 * 60 * 24 * 30,

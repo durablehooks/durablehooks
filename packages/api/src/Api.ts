@@ -124,6 +124,36 @@ export class SessionGroup extends HttpApiGroup.make("session")
     }),
   ) {}
 
+/**
+ * Where the parts of this stack are served, for a client to address them.
+ * One answer for the whole stack: every environment's webhooks go to the
+ * same ingest Worker, each under its own address.
+ */
+export class Addresses extends Schema.Class<Addresses>(
+  "@durablehooks/api/Addresses",
+)({
+  /**
+   * The ingest Worker's origin, such as `https://in.example.com`, with no
+   * trailing slash. A sender posts to `<ingest>/in/<address>/<source>`.
+   */
+  ingest: Schema.String,
+}) {}
+
+export class AddressesGroup extends HttpApiGroup.make("addresses")
+  .add(
+    HttpApiEndpoint.get("get", "/addresses", {
+      success: Addresses,
+      error: ServiceUnavailable,
+    }).annotateMerge(summary("Say where this stack's ingest is served")),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Addresses",
+      description: "Where the stack's parts are served.",
+    }),
+  ) {}
+
 export class WorkspacesGroup extends HttpApiGroup.make("workspaces")
   .add(
     HttpApiEndpoint.get("list", "/workspaces", {
@@ -341,6 +371,7 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
 // `middleware` covers only the groups added before it, so it comes last.
 export class Api extends HttpApi.make("durablehooks")
   .add(SessionGroup)
+  .add(AddressesGroup)
   .add(WorkspacesGroup)
   .add(EnvironmentsGroup)
   .add(KeysGroup)

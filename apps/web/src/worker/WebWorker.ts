@@ -57,35 +57,6 @@ const domain = apex.pipe(
   ),
 );
 
-/**
- * Where the ingest Worker is served, for the dashboard to show. In order:
- * `DURABLEHOOKS_INGEST_URL` when it is set, `in.` under the stack's domain
- * when it has one, and the local ingest port when sign-in is off, which is
- * only ever a stack on someone's own machine. Otherwise it is not known,
- * as for a deploy to `workers.dev` addresses that sets none of these.
- */
-const ingestOrigin = Config.all({
-  stated: Config.String("DURABLEHOOKS_INGEST_URL").pipe(Config.option),
-  apex,
-  signIn: Config.Boolean("DURABLEHOOKS_AUTH").pipe(Config.withDefault(true)),
-  devIngestPort: Config.Number("DURABLEHOOKS_DEV_INGEST_PORT").pipe(
-    Config.withDefault(4400),
-  ),
-}).pipe(
-  Config.map(({ stated, apex, signIn, devIngestPort }) =>
-    Option.getOrNull(
-      stated.pipe(
-        Option.orElse(() => Option.map(apex, (name) => `https://in.${name}`)),
-        Option.orElse(() =>
-          signIn
-            ? Option.none()
-            : Option.some(`http://localhost:${devIngestPort}`),
-        ),
-      ),
-    ),
-  ),
-);
-
 /** A reply from `Site` or `AppShell` as an HTTP response. */
 export const toResponse = (
   reply: Site.Reply,
@@ -125,7 +96,7 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
   },
   Effect.gen(function* () {
     const api = yield* Cloudflare.Workers.Fetch(ApiWorker);
-    const shell = AppShell.make({ ingestOrigin: yield* ingestOrigin });
+    const shell = AppShell.make();
     // Rendered by the first request that needs a page, and kept for as
     // long as this isolate lives. Not rendered here, where the Worker is
     // only being set up: a render is work, and belongs to a request.

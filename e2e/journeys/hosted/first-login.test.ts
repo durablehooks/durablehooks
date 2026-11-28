@@ -5,7 +5,8 @@
  * "First login"): `dh login` prints an address with a code, the person
  * creates their account on that page and approves, and the first login
  * creates a workspace, Personal, with an environment, production, and
- * selects it. After that, commands need no flags.
+ * selects it. After that, commands need no flags. It says where to send
+ * webhooks, host and all (docs/definition.md, "Worker addresses").
  *
  * The person at the page is the fast browser here; `sign-in-page.test.ts`
  * does the same in Chrome.
@@ -65,12 +66,11 @@ journey(
       "Created the workspace Personal and its environment production.",
     );
     const sendTo = /send to\s+(\S*\/in\/[^/\s]+)\/<source>/.exec(said)?.[1];
-    expect(sendTo).toMatch(/^\/in\/[a-z0-9]+$/);
+    expect(sendTo?.slice(0, hosted.ingestUrl.length)).toBe(hosted.ingestUrl);
+    expect(sendTo?.slice(hosted.ingestUrl.length)).toMatch(/^\/in\/[a-z0-9]+$/);
 
     // A provider sends to the address it printed, on the ingest Worker.
-    const emitted = yield* acme.emitStripe({
-      to: `${hosted.ingestUrl}${sendTo}/stripe`,
-    });
+    const emitted = yield* acme.emitStripe({ to: `${sendTo}/stripe` });
     const [answer] = emitted.answers;
     expect(answer).toMatchObject({ status: 200 });
     const accepted = yield* Schema.decodeUnknownEffect(Accepted)(

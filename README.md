@@ -91,7 +91,7 @@ deploy to. Without it, each Worker has its `workers.dev` address.
 bun dh login --api-url https://<your API Worker>   # once: signs in in the browser
 bun dh apply                 # acts on the environment login selected
 bun dh tail                  # watches it
-bun dh send stripe --ingest-url https://<your ingest Worker>
+bun dh send stripe           # posts to where the API says ingest is
 bun dh keys create ci        # prints the key's secret, once
 bun dh --local requests list # the local stack, for one command
 bun dh use local             # the local stack until `bun dh use <environment>`
@@ -104,9 +104,9 @@ with an environment, production, and selects it; `dh use` chooses another.
 After that, commands need no flags, and each one that changes something
 says which environment it acted on. `dh logout` ends the session.
 
-The API does not yet say where its ingest Worker is, so `dh send` is told
-with `--ingest-url` or `DURABLEHOOKS_INGEST_URL`. Given either, `dh apply`
-and `dh routing` print whole addresses too.
+The API says where its ingest Worker is served, so `dh send` needs no
+address of ingest's, and `dh apply`, `dh routing` and `dh use` print whole
+addresses to post to.
 
 A program needs only a key: with `DURABLEHOOKS_API_KEY` set, every command
 acts in that key's environment.

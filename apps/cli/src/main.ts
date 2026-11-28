@@ -19,8 +19,8 @@
  *
  * `dh send` and `dh tail` are the loop of trying it out: send a webhook to
  * the environment, and watch it arrive and be delivered. `dh send` posts to
- * ingest, not the API, so it needs to know where ingest is: the local
- * stack's, or `--ingest-url`.
+ * ingest, not the API, at the address the API says ingest is served at
+ * (`GET /v1/addresses`), so there is no address of ingest's to give.
  */
 import { Api, defaultPageSize, defaultWindow } from "@durablehooks/api/Api";
 import { Activity } from "@durablehooks/delivery/application/Activity";
@@ -70,7 +70,12 @@ import {
   Schema,
 } from "effect";
 import { Argument, Command, Flag, Prompt } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  type HttpClientError,
+  HttpClientRequest,
+} from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as ActivityFormat from "./ActivityFormat.ts";
 import * as Ago from "./Ago.ts";
@@ -87,21 +92,15 @@ import * as TenancyFormat from "./TenancyFormat.ts";
 import * as Unavailable from "./Unavailable.ts";
 
 /**
- * Where `alchemy dev` serves the API and ingest Workers. The CLI reads the
- * same variables the stack does, so a stack moved to other ports is still
- * the local one.
+ * Where `alchemy dev` serves the API Worker. The CLI reads the variable the
+ * stack does, so a stack moved to another port is still the local one.
+ * Where the local ingest is, the local API says, as a hosted one does.
  */
 const localStack = Effect.gen(function* () {
   const api = yield* Config.Number("DURABLEHOOKS_DEV_API_PORT").pipe(
     Config.withDefault(4401),
   );
-  const ingest = yield* Config.Number("DURABLEHOOKS_DEV_INGEST_PORT").pipe(
-    Config.withDefault(4400),
-  );
-  return {
-    apiUrl: `http://localhost:${api}`,
-    ingestUrl: `http://localhost:${ingest}`,
-  };
+  return { apiUrl: `http://localhost:${api}` };
 }).pipe(Effect.orDie);
 
 const dh = Command.make("dh").pipe(
@@ -133,13 +132,6 @@ const dh = Command.make("dh").pipe(
         "An API key to send (or DURABLEHOOKS_API_KEY). Without one, the session from `dh login` is used",
       ),
       Flag.withFallbackConfig(Config.Redacted("DURABLEHOOKS_API_KEY")),
-      Flag.optional,
-    ),
-    ingestUrl: Flag.String("ingest-url").pipe(
-      Flag.withDescription(
-        "Base URL of the ingest Worker (or DURABLEHOOKS_INGEST_URL), where `dh send` posts. Defaults to the local stack's when commands go to it",
-      ),
-      Flag.withFallbackConfig(Config.String("DURABLEHOOKS_INGEST_URL")),
       Flag.optional,
     ),
     json: Flag.Boolean("json").pipe(
@@ -531,46 +523,45 @@ const deliveries = Command.make("deliveries").pipe(
 );
 
 /**
- * Where ingest is served for this API, when that is known: see
- * `Target.ingest`.
+ * Where the API says ingest is served: the origin every address a sender
+ * posts to begins with. Only the API knows; `dh` is never told it otherwise.
  */
-const ingestHostFor = Effect.fnUntraced(function* (where: Target.Api) {
-  const root = yield* dh;
-  const local = yield* localStack;
-  return Target.ingest(root.ingestUrl, where, local.ingestUrl);
-});
+const ingestOf = (api: ApiClient) =>
+  api.addresses.get().pipe(Effect.map((addresses) => addresses.ingest));
 
 /**
- * Where a sender posts to for an environment, before the source name.
- *
- * The address is the environment's slug where there is a directory to read
- * it from. On a stack with sign-in off there is none, and the address is
- * `local` or the identifier itself. The API does not say where ingest is
- * served, so without `--ingest-url` the host is only known for the local
- * stack, and the path alone is given.
+ * An environment's address in `/in/<address>/<source>`: its slug where there
+ * is a directory to read it from. On a stack with sign-in off there is none,
+ * and the address is `local` or the identifier itself.
+ */
+const addressOf = (api: ApiClient, environmentId: EnvironmentId) =>
+  api.environments.get({ params: { environmentId } }).pipe(
+    Effect.map((environment): string => environment.slug),
+    Effect.catch(() =>
+      Effect.succeed(
+        environmentId === localEnvironment ? "local" : environmentId,
+      ),
+    ),
+  );
+
+/**
+ * Where a sender posts to for an environment, before the source name, for a
+ * command that shows it beside its own result. That result is already had,
+ * so an API that cannot say where ingest is served leaves the path alone
+ * rather than failing the command.
  */
 const ingestBaseOn = Effect.fnUntraced(function* (
   api: ApiClient,
-  where: Target.Api,
   environmentId: EnvironmentId,
 ) {
-  const address = yield* api.environments
-    .get({ params: { environmentId } })
-    .pipe(
-      Effect.map((environment): string => environment.slug),
-      Effect.catch(() =>
-        Effect.succeed(
-          environmentId === localEnvironment ? "local" : environmentId,
-        ),
-      ),
-    );
-  const host = yield* ingestHostFor(where);
-  return `${Option.getOrElse(host, () => "")}/in/${address}`;
+  const origin = yield* ingestOf(api).pipe(
+    Effect.catch(() => Effect.succeed("")),
+  );
+  return `${origin}/in/${yield* addressOf(api, environmentId)}`;
 });
 
 const ingestBase = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
-  const { api } = yield* target;
-  return yield* ingestBaseOn(yield* client, api, environmentId);
+  return yield* ingestBaseOn(yield* client, environmentId);
 });
 
 const apply = Command.make(
@@ -626,9 +617,9 @@ const routing = Command.make(
   }, sessionEnded),
 ).pipe(Command.withDescription("Show the environment's routing"));
 
-/** Where ingest is for a hosted API is not known. */
-class IngestUnknown extends Schema.TaggedError<IngestUnknown>()(
-  "IngestUnknown",
+/** Nothing answered where the API says ingest is served. */
+class IngestUnreachable extends Schema.TaggedError<IngestUnreachable>()(
+  "IngestUnreachable",
   { message: Schema.String },
 ) {}
 
@@ -695,19 +686,14 @@ const send = Command.make(
     const root = yield* dh;
     const where = yield* target;
     const environmentId = yield* environmentOf(where);
-    const host = yield* ingestHostFor(where.api);
-    if (Option.isNone(host)) {
-      return yield* new IngestUnknown({
-        message: `Where is ingest for ${where.api.url}? The API does not say yet.\nGive its address as --ingest-url https://... (or DURABLEHOOKS_INGEST_URL).`,
-      });
-    }
     const headers = yield* Effect.fromResult(Send.headers(header));
     const body = yield* bodyOf(
       Send.bodySource(Option.getOrUndefined(data)),
       source,
     );
-    const base = yield* ingestBaseOn(yield* client, where.api, environmentId);
-    const url = `${base}/${source}`;
+    const api = yield* client;
+    const origin = yield* ingestOf(api);
+    const url = `${origin}/in/${yield* addressOf(api, environmentId)}/${source}`;
 
     const { "content-type": _, ...rest } = headers;
     const request = HttpClientRequest.post(url).pipe(
@@ -717,7 +703,25 @@ const send = Command.make(
     const http = yield* HttpClient.HttpClient;
     // Ingest answers 503 only when it did not store the request, so sending
     // it again cannot store it twice.
-    const response = yield* Unavailable.whileUnavailable(http.execute(request));
+    const response = yield* Unavailable.whileUnavailable(
+      http.execute(request),
+    ).pipe(
+      Effect.catchTag("HttpClientError", (error) =>
+        error.reason._tag === "TransportError"
+          ? Effect.fail<HttpClientError.HttpClientError | IngestUnreachable>(
+              new IngestUnreachable({
+                message: `Nothing answered at ${origin}, where ${where.api.url} says ingest is served.${
+                  where.api.local
+                    ? "\nStart the local stack with `bun run dev`."
+                    : ""
+                }`,
+              }),
+            )
+          : Effect.fail<HttpClientError.HttpClientError | IngestUnreachable>(
+              error,
+            ),
+      ),
+    );
     yield* Console.error(`Sent to ${url}.`);
     const answer = yield* response.json.pipe(
       Effect.catch(() => Effect.succeed(undefined)),
@@ -1087,11 +1091,7 @@ const login = Command.make(
         "",
         TenancyFormat.inUse({
           ...picked.value,
-          ingest: yield* ingestBaseOn(
-            signedIn,
-            where,
-            picked.value.environment.id,
-          ),
+          ingest: yield* ingestBaseOn(signedIn, picked.value.environment.id),
         }),
         "",
         `Commands now act on ${picked.value.environment.name}. \`dh use\` changes that; --local or \`dh use local\` goes to the local stack.`,
@@ -1249,7 +1249,7 @@ const use = Command.make(
         "",
         TenancyFormat.inUse({
           ...picked,
-          ingest: yield* ingestBaseOn(api, where, picked.environment.id),
+          ingest: yield* ingestBaseOn(api, picked.environment.id),
         }),
       ].join("\n"),
     );
@@ -1676,7 +1676,7 @@ dh.pipe(
     SelectionUnclear: (error) => exitWith(error.message),
     WorkspaceUnclear: (error) => exitWith(error.message),
     SendUsage: (error) => exitWith(error.message),
-    IngestUnknown: (error) => exitWith(error.message),
+    IngestUnreachable: (error) => exitWith(error.message),
     IngestRefused: (error) => exitWith(error.message),
     HttpClientError: (error) =>
       Effect.flatMap(localStack, (local) => {
@@ -1685,7 +1685,7 @@ dh.pipe(
         }
         const origin = new URL(error.reason.request.url).origin;
         return exitWith(
-          origin === local.apiUrl || origin === local.ingestUrl
+          origin === local.apiUrl
             ? `Nothing answered at ${origin}.\nStart the local stack with \`bun run dev\`, or name a running one with --api-url.`
             : `Nothing answered at ${origin}.\nCheck the address, or add --local to use the local stack.`,
         );
