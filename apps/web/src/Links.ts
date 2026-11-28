@@ -9,7 +9,7 @@
  */
 
 /** The public repository, as its git remote names it. */
-export const repository = "https://github.com/KaiSpencer/durablehooks";
+export const repository = "https://github.com/durablehooks/durablehooks";
 
 export interface Links {
   readonly home: string;
