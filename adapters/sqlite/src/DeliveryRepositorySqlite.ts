@@ -9,6 +9,7 @@ import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import {
   Delivery,
   DeliveryStatus,
+  DeliveryVia,
   TimeoutSeconds,
 } from "@durablehooks/delivery/domain/Delivery";
 import {
@@ -48,6 +49,7 @@ const DeliveryRow = Schema.Struct({
   destination: Schema.NonEmptyString,
   url: Schema.NonEmptyString,
   timeoutSeconds: TimeoutSeconds,
+  via: DeliveryVia,
   status: DeliveryStatus,
   createdAt: Schema.DateTimeUtcFromMillis,
   completedAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
@@ -102,6 +104,7 @@ export const deliveryRow = (
   destination: delivery.destination,
   url: delivery.url,
   timeoutSeconds: delivery.timeoutSeconds,
+  via: delivery.via,
   status: delivery.status,
   createdAt: DateTime.toEpochMillis(delivery.createdAt),
   completedAt: millisOrNull(delivery.completedAt),

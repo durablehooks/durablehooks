@@ -1,0 +1,2 @@
+ALTER TABLE `deliveries` ADD `via` text DEFAULT 'dispatch' NOT NULL;--> statement-breakpoint
+CREATE INDEX `deliveries_pending_listen_id` ON `deliveries` (`id`) WHERE status = 'pending' AND via = 'listen';

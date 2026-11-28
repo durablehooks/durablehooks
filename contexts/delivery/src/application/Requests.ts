@@ -143,7 +143,8 @@ export class Requests extends Context.Service<
   {
     /**
      * Stores an incoming webhook with a delivery for each of its targets,
-     * then hands the deliveries to the dispatch queue.
+     * then hands the dispatcher's deliveries to the dispatch queue. A
+     * delivery a machine sends is only stored: it waits for a machine.
      *
      * It succeeds once the webhook is stored. If the queue then refuses the
      * deliveries, they stay `pending`: the webhook is safe, it has not been
@@ -217,14 +218,18 @@ export class Requests extends Context.Service<
         ];
         yield* repository.add(request, deliveries, events);
 
-        const [first] = deliveries;
-        if (first !== undefined) {
+        // Only the dispatcher's go on the queue. A machine's delivery waits,
+        // pending, for a machine to ask for it.
+        const dispatched = deliveries.filter(
+          (delivery) => delivery.isDispatched,
+        );
+        if (dispatched.length > 0) {
           // The webhook is stored: from here on the sender must get a
           // success. A queue failure leaves the deliveries pending, and the
           // sweep queues them again when they fall due.
           yield* queue
             .enqueue(
-              deliveries.map((delivery) => ({
+              dispatched.map((delivery) => ({
                 environmentId: delivery.environmentId,
                 deliveryId: delivery.id,
               })),
@@ -237,6 +242,10 @@ export class Requests extends Context.Service<
                 ),
               ),
             );
+        }
+
+        const [first] = deliveries;
+        if (first !== undefined) {
           // All of them were created together, so they fall due together.
           if (first.dueAt !== null) {
             yield* wakeup.noLaterThan(first.dueAt);

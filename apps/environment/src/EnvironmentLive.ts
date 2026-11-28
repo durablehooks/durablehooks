@@ -178,19 +178,33 @@ export default Environment.make(
                     count: swept.requeued.length,
                   }),
             ),
+            Effect.tap((swept) =>
+              swept.givenUp.length === 0
+                ? Effect.void
+                : Effect.logInfo("sweep failed deliveries no machine took", {
+                    count: swept.givenUp.length,
+                  }),
+            ),
             Effect.asVoid,
             Effect.orDie,
           ),
         receive: (input: unknown) =>
           Effect.gen(function* () {
             const incoming = yield* decodeIncoming(input);
-            // Where this webhook goes is routing's answer, taken as it
-            // stands now and fixed on the deliveries created for it.
+            // Where this webhook goes, and who sends it there, is routing's
+            // answer, taken as it stands now and fixed on the deliveries
+            // created for it.
             const { definition } = yield* routing.current;
             const source = sourceOf(incoming.path);
             const targets = Option.match(source, {
               onNone: () => [],
-              onSome: (name) => definition.targetsFor(name),
+              onSome: (name) =>
+                definition.targetsFor(name).map((target) => ({
+                  destination: target.destination,
+                  url: target.url,
+                  timeoutSeconds: target.timeoutSeconds,
+                  via: target.via,
+                })),
             });
             const received = yield* requests.receive({
               ...incoming,

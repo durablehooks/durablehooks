@@ -72,10 +72,17 @@ const newEnvironment = EnvironmentId.generate.pipe(
   Effect.provide(SecureRandom.layerWebCrypto),
 );
 
-const routingTo = (destinations: Record<string, string>) =>
+/** A destination's URL, or its URL and who sends to it. */
+type DestinationSpec =
+  string | { readonly url: string; readonly via: "listen" };
+
+const routingTo = (destinations: Record<string, DestinationSpec>) =>
   Schema.decodeUnknownSync(RoutingDefinition)({
     destinations: Object.fromEntries(
-      Object.entries(destinations).map(([name, url]) => [name, { url }]),
+      Object.entries(destinations).map(([name, spec]) => [
+        name,
+        typeof spec === "string" ? { url: spec } : spec,
+      ]),
     ),
     connections: Object.keys(destinations).map((name) => ({
       source: "stripe",
@@ -84,7 +91,9 @@ const routingTo = (destinations: Record<string, string>) =>
   });
 
 /** Sets an environment up with routing, and returns what a test needs. */
-const setUp = (destinations: (base: string) => Record<string, string>) =>
+const setUp = (
+  destinations: (base: string) => Record<string, DestinationSpec>,
+) =>
   Effect.gen(function* () {
     const { ingestUrl, apiUrl } = yield* stack;
     const environmentId = yield* newEnvironment;
@@ -191,6 +200,41 @@ test(
     expect(byDestination["gone"]?.attempts[0]?.outcome._tag).toBe(
       "Unreachable",
     );
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "a destination sent via listen is stored and waits, and is never sent from the cloud",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/ok`,
+      mine: { url: `${base}/mine`, via: "listen" },
+    }));
+
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [appId, mineId] = received.deliveries;
+    if (appId === undefined || mineId === undefined) {
+      throw new Error("a delivery was not created");
+    }
+    const app = yield* settled(appId);
+    const mine = yield* api.deliveries.get({
+      params: { environmentId, deliveryId: mineId },
+    });
+
+    expect(app.delivery.status).toBe("delivered");
+    expect(app.delivery.via).toBe("dispatch");
+    expect(mine.delivery.status).toBe("pending");
+    expect(mine.delivery.via).toBe("listen");
+    expect(mine.attempts).toEqual([]);
+    // The dispatcher's delivery has been sent, so a message for the other
+    // would have been taken by now if one had been queued.
+    expect(
+      seen.filter(
+        (request) => request.headers["x-durablehooks-delivery-id"] === mineId,
+      ),
+    ).toEqual([]);
+    expect(seen.filter((request) => request.path === "/mine")).toEqual([]);
   }),
   { timeout: 120_000 },
 );

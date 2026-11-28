@@ -1,7 +1,10 @@
 /** How deliveries and routing are shown in a terminal. */
 import type { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
 import type { Attempt } from "@durablehooks/delivery/domain/Attempt";
-import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import {
+  type Delivery,
+  maxWaitForMachine,
+} from "@durablehooks/delivery/domain/Delivery";
 import type { AppliedRouting } from "@durablehooks/routing/application/Routing";
 import { DateTime } from "effect";
 import { bodyText } from "./RequestFormat.ts";
@@ -35,7 +38,9 @@ export const detail = ({ delivery, attempts }: DeliveryDetail): string => {
       "",
       delivery.dueAt === null
         ? "No attempt yet."
-        : `No attempt yet. Queued again at ${DateTime.formatIso(delivery.dueAt)} if it is still pending.`,
+        : delivery.via === "listen"
+          ? `No attempt yet. Waiting for a machine running dh listen; fails at ${DateTime.formatIso(DateTime.addDuration(delivery.createdAt, maxWaitForMachine))} if none takes it.`
+          : `No attempt yet. Queued again at ${DateTime.formatIso(delivery.dueAt)} if it is still pending.`,
     );
   }
   for (const attempt of attempts) {
@@ -53,6 +58,8 @@ export const detail = ({ delivery, attempts }: DeliveryDetail): string => {
 /**
  * The routing in force: its version, then one line per connection. A
  * destination given its own timeout says so; one without has the default.
+ * One sent by the machine running `dh listen` says that too, since its URL
+ * is then an address on that machine.
  */
 export const routing = (
   applied: AppliedRouting,
@@ -76,10 +83,11 @@ export const routing = (
       destination?.timeoutSeconds === undefined
         ? ""
         : `, timeout ${destination.timeoutSeconds}s`;
+    const via = destination?.via === "listen" ? ", via dh listen" : "";
     lines.push(
       "",
       `${ingestPath}/${connection.source}`,
-      `  -> ${connection.destination} (${destination?.url ?? "?"}${timeout})`,
+      `  -> ${connection.destination} (${destination?.url ?? "?"}${timeout}${via})`,
     );
   }
   return lines.join("\n");

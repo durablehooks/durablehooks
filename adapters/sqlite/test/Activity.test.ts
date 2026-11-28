@@ -8,6 +8,7 @@ import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { Requests } from "@durablehooks/delivery/application/Requests";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import { it } from "@durablehooks/testing/it";
 import { DateTime, Effect } from "effect";
 import { TestClock } from "effect/testing";
@@ -17,14 +18,16 @@ const billing = {
   destination: "billing",
   url: "http://localhost:3000/webhooks",
   timeoutSeconds: 30,
-};
+  via: "dispatch",
+} satisfies DeliveryTarget;
 const audit = {
   destination: "audit",
   url: "https://audit.example.com/in",
   timeoutSeconds: 5,
-};
+  via: "dispatch",
+} satisfies DeliveryTarget;
 
-const receive = (source: string, ...targets: ReadonlyArray<typeof billing>) =>
+const receive = (source: string, ...targets: ReadonlyArray<DeliveryTarget>) =>
   Effect.flatMap(Requests, (requests) =>
     requests.receive(receiveInput({ path: `/${source}`, source, targets })),
   );

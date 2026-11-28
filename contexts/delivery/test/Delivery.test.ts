@@ -8,6 +8,7 @@ import {
   claimLease,
   Delivery,
   maxRequeueDelay,
+  maxWaitForMachine,
   requeueAfter,
 } from "../src/domain/Delivery.ts";
 import { DeliveryId } from "../src/domain/DeliveryId.ts";
@@ -26,6 +27,22 @@ const delivery = Delivery.create({
     destination: "billing",
     url: "https://example.com/hooks",
     timeoutSeconds: 30,
+    via: "dispatch",
+  },
+  at: createdAt,
+});
+
+/** The same delivery, for a machine running `dh listen` to send. */
+const forMachine = Delivery.create({
+  id: delivery.id,
+  environmentId: delivery.environmentId,
+  requestId: delivery.requestId,
+  source: "stripe",
+  target: {
+    destination: "app",
+    url: "http://localhost:3000/hooks",
+    timeoutSeconds: 30,
+    via: "listen",
   },
   at: createdAt,
 });
@@ -109,5 +126,59 @@ describe("Delivery", () => {
       expect(settled.isClaimable(later("1 day"))).toBe(false);
       expect(settled.isDue(later("1 day"))).toBe(false);
     }
+  });
+
+  test("a delivery keeps who sends it, and one built without saying is the dispatcher's", () => {
+    const { via: _via, ...fields } = delivery;
+
+    expect(delivery.via).toBe("dispatch");
+    expect(forMachine.via).toBe("listen");
+    expect(new Delivery(fields).via).toBe("dispatch");
+  });
+
+  test("when due, the dispatcher's delivery goes on the queue again", () => {
+    expect(delivery.whenDue(later(requeueAfter))).toEqual({ _tag: "Requeue" });
+    expect(delivery.whenDue(later("3 hours"))).toEqual({ _tag: "Requeue" });
+  });
+
+  test("when due, a machine's delivery waits for a machine until its hour is up", () => {
+    const until = later(maxWaitForMachine);
+
+    expect(Duration.toMinutes(maxWaitForMachine)).toBe(60);
+    for (const age of [
+      requeueAfter,
+      Duration.minutes(30),
+      Duration.minutes(59),
+    ]) {
+      expect(forMachine.whenDue(later(age))).toEqual({
+        _tag: "WaitForMachine",
+        until,
+      });
+    }
+
+    const waiting = forMachine.waitingForMachine(until);
+    expect(waiting.dueAt).toEqual(until);
+    expect(waiting.isPending).toBe(true);
+    expect(waiting.isDue(later("59 minutes"))).toBe(false);
+    expect(waiting.isDue(until)).toBe(true);
+  });
+
+  test("when due an hour or more after it was created, a machine's delivery is given up", () => {
+    expect(forMachine.whenDue(later(maxWaitForMachine))).toEqual({
+      _tag: "GiveUp",
+    });
+    expect(forMachine.whenDue(later("2 hours"))).toEqual({ _tag: "GiveUp" });
+  });
+
+  test("a machine's claim keeps the sweep away until it lapses, even past the hour", () => {
+    const claimedAt = later(Duration.seconds(59 * 60 + 30));
+    const claimed = forMachine
+      .waitingForMachine(later(maxWaitForMachine))
+      .claimed(claimedAt);
+    const lapsesAt = DateTime.addDuration(claimedAt, claimLease);
+
+    expect(claimed.isDue(later(maxWaitForMachine))).toBe(false);
+    expect(claimed.isDue(lapsesAt)).toBe(true);
+    expect(claimed.whenDue(lapsesAt)).toEqual({ _tag: "GiveUp" });
   });
 });

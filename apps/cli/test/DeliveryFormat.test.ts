@@ -151,4 +151,51 @@ describe("DeliveryFormat", () => {
       "  -> audit (https://audit.example.com/in)",
     ]);
   });
+
+  test("routing marks a destination the machine running dh listen sends to", () => {
+    const applied = new AppliedRouting({
+      version: 2,
+      appliedAt: at,
+      definition: Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: {
+          app: {
+            url: "http://localhost:3000/hooks",
+            timeoutSeconds: 5,
+            via: "listen",
+          },
+          audit: { url: "https://audit.example.com/in" },
+        },
+        connections: [
+          { source: "stripe", destination: "app" },
+          { source: "stripe", destination: "audit" },
+        ],
+      }),
+    });
+
+    expect(DeliveryFormat.routing(applied, "/in/env_X").split("\n")).toEqual([
+      "Routing version 2, applied 2026-11-26T12:00:00.000Z",
+      "",
+      "/in/env_X/stripe",
+      "  -> app (http://localhost:3000/hooks, timeout 5s, via dh listen)",
+      "",
+      "/in/env_X/stripe",
+      "  -> audit (https://audit.example.com/in)",
+    ]);
+  });
+
+  test("a delivery waiting for a machine says so, and when it fails", () => {
+    const text = DeliveryFormat.detail(
+      new DeliveryDetail({
+        delivery: delivery({
+          via: "listen",
+          dueAt: DateTime.addDuration(at, "30 seconds"),
+        }),
+        attempts: [],
+      }),
+    );
+
+    expect(text.split("\n").at(-1)).toBe(
+      "No attempt yet. Waiting for a machine running dh listen; fails at 2026-11-26T13:00:00.000Z if none takes it.",
+    );
+  });
 });

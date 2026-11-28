@@ -7,6 +7,7 @@ import {
   Deliveries,
   DeliveryNotFound,
 } from "@durablehooks/delivery/application/Deliveries";
+import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
 import { Requests } from "@durablehooks/delivery/application/Requests";
 import {
   type AttemptOutcome,
@@ -16,7 +17,10 @@ import {
 } from "@durablehooks/delivery/domain/Attempt";
 import {
   claimLease,
+  type DeliveryTarget,
   maxRequeueDelay,
+  maxWaitForMachine,
+  noMachineListening,
   requeueAfter,
 } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
@@ -38,12 +42,21 @@ const billing = {
   destination: "billing",
   url: "http://localhost:3000/webhooks",
   timeoutSeconds: 30,
-};
+  via: "dispatch",
+} satisfies DeliveryTarget;
 const audit = {
   destination: "audit",
   url: "https://audit.example.com/in",
   timeoutSeconds: 5,
-};
+  via: "dispatch",
+} satisfies DeliveryTarget;
+/** A destination on the machine running `dh listen`. */
+const mine = {
+  destination: "mine",
+  url: "http://localhost:3000/mine",
+  timeoutSeconds: 30,
+  via: "listen",
+} satisfies DeliveryTarget;
 
 const ok = new Responded({
   status: 200,
@@ -52,7 +65,7 @@ const ok = new Responded({
 });
 
 /** Receives one request for the targets and returns its first delivery. */
-const receiveFor = (...targets: ReadonlyArray<typeof billing>) =>
+const receiveFor = (...targets: ReadonlyArray<DeliveryTarget>) =>
   Effect.gen(function* () {
     const requests = yield* Requests;
     const received = yield* requests.receive(receiveInput({ targets }));
@@ -484,6 +497,7 @@ describe("The sweep for deliveries left pending", () => {
           destination: `d${index}`,
           url: billing.url,
           timeoutSeconds: 30,
+          via: "dispatch" as const,
         }));
         yield* requests.receive(receiveInput({ targets }));
         yield* TestClock.adjust(requeueAfter);
@@ -521,5 +535,167 @@ describe("The sweep for deliveries left pending", () => {
         nextDueAt: after(Duration.times(requeueAfter, 2)),
       });
     }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+describe("Deliveries a machine sends", () => {
+  it.effect(
+    "are stored pending and never queued, beside the dispatcher's in the same request",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const queue = yield* TestQueue;
+        yield* TestClock.setTime(start);
+
+        const { received } = yield* receiveFor(mine, billing);
+        const mineId = received.deliveries[0]!;
+        const billingId = received.deliveries[1]!;
+        const forMachine = yield* deliveries.get(mineId);
+        const forDispatcher = yield* deliveries.get(billingId);
+
+        expect(forMachine.delivery.via).toBe("listen");
+        expect(forMachine.delivery.status).toBe("pending");
+        expect(forDispatcher.delivery.via).toBe("dispatch");
+        expect(yield* Ref.get(queue.messages)).toEqual([
+          { environmentId, deliveryId: billingId },
+        ]);
+        // The sweep must still come by, for the machine's delivery.
+        expect(yield* wakeAt).toBe(after(requeueAfter));
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("cannot be claimed by the dispatcher", () =>
+    Effect.gen(function* () {
+      const deliveries = yield* Deliveries;
+      const { deliveryId } = yield* receiveFor(mine);
+
+      const claimed = yield* deliveries.claim(deliveryId);
+      const stored = yield* deliveries.get(deliveryId);
+
+      expect(Option.isNone(claimed)).toBe(true);
+      expect(stored.delivery.claimedUntil).toBeNull();
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "when due with no machine, wait until the hour is up, and the change log says so",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* Database;
+        const deliveries = yield* Deliveries;
+        const queue = yield* TestQueue;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(mine);
+
+        yield* TestClock.adjust(requeueAfter);
+        const swept = yield* deliveries.sweep;
+        const stored = yield* deliveries.get(deliveryId);
+        const log = yield* db
+          .select()
+          .from(changeLog)
+          .orderBy(asc(changeLog.seq));
+
+        expect(swept.requeued).toEqual([]);
+        expect(swept.waiting).toEqual([deliveryId]);
+        expect(swept.givenUp).toEqual([]);
+        expect(yield* Ref.get(queue.messages)).toEqual([]);
+        expect(stored.delivery.status).toBe("pending");
+        expect(
+          stored.delivery.dueAt && DateTime.formatIso(stored.delivery.dueAt),
+        ).toBe(after(maxWaitForMachine));
+        expect(swept.nextWakeAt && DateTime.formatIso(swept.nextWakeAt)).toBe(
+          after(maxWaitForMachine),
+        );
+        expect(log.map((row) => [row.kind, row.subjectId]).at(-1)).toEqual([
+          "DeliveryWaitingForMachine",
+          deliveryId,
+        ]);
+        expect(log.at(-1)?.payload).toMatchObject({
+          until: after(maxWaitForMachine),
+        });
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "fail as unreachable once they have waited an hour, with one attempt",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* Database;
+        const deliveries = yield* Deliveries;
+        const activity = yield* ActivityOverview;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(mine);
+        yield* TestClock.adjust(requeueAfter);
+        yield* deliveries.sweep;
+
+        yield* TestClock.setTime(start + Duration.toMillis(maxWaitForMachine));
+        const swept = yield* deliveries.sweep;
+        const detail = yield* deliveries.get(deliveryId);
+        const log = yield* db
+          .select()
+          .from(changeLog)
+          .orderBy(asc(changeLog.seq));
+        const day = yield* activity.over("24h");
+
+        expect(swept.givenUp).toEqual([deliveryId]);
+        expect(swept.nextWakeAt).toBeNull();
+        expect(detail.delivery.status).toBe("failed");
+        expect(detail.delivery.attemptCount).toBe(1);
+        expect(detail.delivery.lastOutcome).toBe("Unreachable");
+        expect(detail.delivery.dueAt).toBeNull();
+        expect(detail.attempts).toHaveLength(1);
+        expect(detail.attempts[0]?.number).toBe(1);
+        expect(detail.attempts[0]?.durationMillis).toBe(0);
+        expect(DateTime.formatIso(detail.attempts[0]!.startedAt)).toBe(
+          after(maxWaitForMachine),
+        );
+        expect(detail.attempts[0]?.outcome).toEqual(
+          new Unreachable({ reason: noMachineListening }),
+        );
+        expect(log.at(-1)?.kind).toBe("AttemptRecorded");
+        expect(log.at(-1)?.payload).toMatchObject({
+          succeeded: false,
+          deliveryStatus: "failed",
+        });
+        expect(day.failed).toBe(1);
+        expect(day.pending).toBe(0);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "leave the dispatcher's deliveries to the queue, whether it is up or down",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const queue = yield* TestQueue;
+        yield* TestClock.setTime(start);
+        const { received } = yield* receiveFor(mine, billing);
+        const mineId = received.deliveries[0]!;
+        const billingId = received.deliveries[1]!;
+        yield* Ref.set(queue.messages, []);
+        yield* Ref.set(queue.broken, true);
+        yield* TestClock.adjust(requeueAfter);
+
+        const down = yield* deliveries.sweep;
+        const billingWhileDown = yield* deliveries.get(billingId);
+        yield* Ref.set(queue.broken, false);
+        yield* TestClock.adjust(requeueAfter);
+        const up = yield* deliveries.sweep;
+
+        expect(down.waiting).toEqual([mineId]);
+        expect(down.requeued).toEqual([]);
+        expect(down.nextWakeAt && DateTime.formatIso(down.nextWakeAt)).toBe(
+          after(Duration.times(requeueAfter, 2)),
+        );
+        expect(
+          billingWhileDown.delivery.dueAt &&
+            DateTime.formatIso(billingWhileDown.delivery.dueAt),
+        ).toBe(after(requeueAfter));
+        expect(up.requeued).toEqual([billingId]);
+        expect(up.waiting).toEqual([]);
+        expect(yield* Ref.get(queue.messages)).toEqual([
+          { environmentId, deliveryId: billingId },
+        ]);
+      }).pipe(Effect.provide(TestLayer)),
   );
 });

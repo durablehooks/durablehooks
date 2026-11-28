@@ -89,6 +89,34 @@ export class DeliveryRequeued extends Schema.TaggedClass<DeliveryRequeued>()(
   }
 }
 
+/**
+ * A delivery a machine sends fell due while no machine could take it, so
+ * it waits for one until `until`, and is given up then if it is still
+ * pending.
+ */
+export class DeliveryWaitingForMachine extends Schema.TaggedClass<DeliveryWaitingForMachine>()(
+  "DeliveryWaitingForMachine",
+  {
+    deliveryId: DeliveryId,
+    environmentId: EnvironmentId,
+    occurredAt: Schema.DateTimeUtc,
+    until: Schema.DateTimeUtc,
+  },
+) {
+  static of(
+    delivery: Delivery,
+    until: DateTime.Utc,
+    occurredAt: DateTime.Utc,
+  ): DeliveryWaitingForMachine {
+    return new DeliveryWaitingForMachine({
+      deliveryId: delivery.id,
+      environmentId: delivery.environmentId,
+      occurredAt,
+      until,
+    });
+  }
+}
+
 /** A delivery was tried, and this is how it left the delivery. */
 export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
   "AttemptRecorded",
@@ -126,6 +154,7 @@ export const DeliveryEvent = Schema.Union([
   RequestReceived,
   DeliveryCreated,
   DeliveryRequeued,
+  DeliveryWaitingForMachine,
   AttemptRecorded,
 ]);
 export type DeliveryEvent = typeof DeliveryEvent.Type;

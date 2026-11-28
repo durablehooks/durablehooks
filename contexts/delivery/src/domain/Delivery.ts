@@ -3,12 +3,12 @@
  * request connected to three destinations has three deliveries, and each
  * succeeds or fails on its own.
  *
- * It remembers the URL it was created for, and how long its destination
- * was given to answer. Routing may change afterwards; what a delivery was
- * meant to do does not.
+ * It remembers the URL it was created for, how long its destination was
+ * given to answer, and who sends it. Routing may change afterwards; what a
+ * delivery was meant to do does not.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { DateTime, Duration, Schema } from "effect";
+import { DateTime, Duration, Effect, Schema } from "effect";
 import {
   type Attempt,
   OutcomeKind,
@@ -39,12 +39,24 @@ export const TimeoutSeconds = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: 30 }),
 );
 
+/**
+ * Who sends a delivery:
+ *
+ * - `dispatch`: the dispatcher Worker, told of it by the dispatch queue.
+ * - `listen`: a machine running `dh listen`, which asks the environment for
+ *   it over its socket. Such a delivery is never put on the queue, and
+ *   waits for a machine for up to `maxWaitForMachine`.
+ */
+export const DeliveryVia = Schema.Literals(["dispatch", "listen"]);
+export type DeliveryVia = typeof DeliveryVia.Type;
+
 /** Where a delivery is to go, as the delivery context needs to know it. */
 export const DeliveryTarget = Schema.Struct({
   /** The destination's name, for people. */
   destination: Schema.NonEmptyString,
   url: Schema.NonEmptyString,
   timeoutSeconds: TimeoutSeconds,
+  via: DeliveryVia,
 });
 export type DeliveryTarget = typeof DeliveryTarget.Type;
 
@@ -65,6 +77,30 @@ export const maxRequeueDelay = Duration.minutes(15);
  */
 export const claimLease = Duration.seconds(90);
 
+/**
+ * How long a delivery that goes `via: "listen"` waits for a machine to take
+ * it, from when it was created. The common gap is seconds: `dh listen`
+ * restarted, a laptop waking. A delivery nobody has taken by then fails, so
+ * a weekend of webhooks does not pour into a laptop on Monday, and the
+ * sweep is not left carrying deliveries nobody will take.
+ */
+export const maxWaitForMachine = Duration.hours(1);
+
+/** The reason recorded on the attempt of a delivery no machine took. */
+export const noMachineListening = "No machine was listening.";
+
+/**
+ * What the sweep is to do with a pending delivery that has fallen due.
+ *
+ * - `Requeue`: put it on the dispatch queue again.
+ * - `WaitForMachine`: nobody can take it yet. Leave it alone until `until`.
+ * - `GiveUp`: no machine took it in time. Fail it as `Unreachable`.
+ */
+export type WhenDue =
+  | { readonly _tag: "Requeue" }
+  | { readonly _tag: "WaitForMachine"; readonly until: DateTime.Utc }
+  | { readonly _tag: "GiveUp" };
+
 export class Delivery extends Schema.Class<Delivery>(
   "@durablehooks/delivery/Delivery",
 )({
@@ -81,6 +117,14 @@ export class Delivery extends Schema.Class<Delivery>(
   url: Schema.NonEmptyString,
   /** How long the destination was given to answer when this was created. */
   timeoutSeconds: TimeoutSeconds,
+  /**
+   * Who sends it, fixed when it was created. Every delivery made before
+   * there was a choice went through the dispatcher, which the constructor
+   * fills in when it is not given.
+   */
+  via: DeliveryVia.pipe(
+    Schema.withConstructorDefault(Effect.succeed("dispatch" as const)),
+  ),
   status: DeliveryStatus,
   createdAt: Schema.DateTimeUtc,
   /** When the delivery stopped being pending. */
@@ -121,6 +165,7 @@ export class Delivery extends Schema.Class<Delivery>(
       destination: input.target.destination,
       url: input.target.url,
       timeoutSeconds: input.target.timeoutSeconds,
+      via: input.target.via,
       status: "pending",
       createdAt: input.at,
       completedAt: null,
@@ -135,6 +180,11 @@ export class Delivery extends Schema.Class<Delivery>(
 
   get isPending(): boolean {
     return this.status === "pending";
+  }
+
+  /** Whether the dispatcher Worker sends it, as opposed to a machine. */
+  get isDispatched(): boolean {
+    return this.via === "dispatch";
   }
 
   /** Whether a dispatcher may take the delivery now. */
@@ -153,6 +203,31 @@ export class Delivery extends Schema.Class<Delivery>(
       this.dueAt !== null &&
       DateTime.isLessThanOrEqualTo(this.dueAt, now)
     );
+  }
+
+  /**
+   * What the sweep is to do with the delivery, now that it is due. One the
+   * dispatcher sends goes on the queue again. One a machine sends waits
+   * for a machine until `maxWaitForMachine` after it was created, and is
+   * then given up.
+   */
+  whenDue(now: DateTime.Utc): WhenDue {
+    if (this.isDispatched) {
+      return { _tag: "Requeue" };
+    }
+    const until = DateTime.addDuration(this.createdAt, maxWaitForMachine);
+    if (DateTime.isLessThanOrEqualTo(until, now)) {
+      return { _tag: "GiveUp" };
+    }
+    // No machine can take it yet, and nothing the sweep does would change
+    // that, so it is not due again until it is to be given up. A machine
+    // that connects asks for it without regard to `dueAt`.
+    return { _tag: "WaitForMachine", until };
+  }
+
+  /** The delivery left to wait for a machine, not due again until `until`. */
+  waitingForMachine(until: DateTime.Utc): Delivery {
+    return new Delivery({ ...this, dueAt: until });
   }
 
   /**
