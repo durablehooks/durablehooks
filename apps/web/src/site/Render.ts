@@ -21,7 +21,7 @@ import { HtmlServer } from "@effect/ui/html";
 import { Effect } from "effect";
 import * as Head from "../Head.ts";
 import { llmsTxtPath } from "./Docs.ts";
-import { manifest as docs } from "./DocsManifest.ts";
+import * as DocsManifest from "./DocsManifest.ts";
 import type { Links } from "./Links.ts";
 import { makeDocsPage } from "./pages/DocsPage.ts";
 import { HomePage } from "./pages/HomePage.ts";
@@ -87,9 +87,10 @@ const finished =
  */
 export const render = (
   links: Links,
-  manifest: DocsKit.Manifest = docs,
+  given?: DocsKit.Manifest,
 ): Effect.Effect<Rendered> =>
   Effect.gen(function* () {
+    const manifest = given ?? (yield* DocsManifest.load);
     const home = yield* HtmlServer.renderToHtml(
       HomePage,
       { links },

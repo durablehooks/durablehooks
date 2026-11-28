@@ -672,9 +672,13 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   (`ReviewCode`, never stale); do not poll it.
 - **The docs' manifest is generated, not committed.** `Build.ts` writes
   `apps/web/generated/docs-manifest.json`, and `src/generated.d.ts` types
-  it as `unknown`, so a checkout typechecks before its first build. `bun
-test` writes it in its preload (`apps/web/test/preload.ts`); a script
-  that imports the site some other way must run `buildDocs()` first.
+  it as `unknown`, so a checkout typechecks before its first build. It is
+  imported only when the pages are rendered (`DocsManifest.load`), never
+  when a module loads: `alchemy.run.ts` imports the web Worker before it
+  has run the build, so an import at the top of a file stops a fresh
+  checkout's first deploy. `bun test` writes it in its preload
+  (`apps/web/test/preload.ts`); a script that renders the site some other
+  way must run `buildDocs()` first.
 - **The docs kit's stylesheet comes last in `main.css`.** It adds colours
   to the theme, and Tailwind's palette reset above it would remove them if
   it came after. Its classes are linted against `packages/docs-kit/host.css`,

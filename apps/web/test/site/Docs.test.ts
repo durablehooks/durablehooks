@@ -10,7 +10,7 @@ import { Locator } from "@effect/ui/testing";
 import { Effect } from "effect";
 import { docsSearchIndex } from "../../src/Build.ts";
 import { site } from "../../src/site/Docs.ts";
-import { manifest } from "../../src/site/DocsManifest.ts";
+import * as DocsManifest from "../../src/site/DocsManifest.ts";
 import * as Links from "../../src/site/Links.ts";
 import { makeDocsPage } from "../../src/site/pages/DocsPage.ts";
 import * as Render from "../../src/site/Render.ts";
@@ -18,6 +18,7 @@ import * as AppShell from "../../src/worker/AppShell.ts";
 import * as Site from "../../src/worker/Site.ts";
 
 const links = Links.defaults;
+const manifest = await Effect.runPromise(DocsManifest.load);
 const DocsPage = makeDocsPage(manifest);
 const rendered = await Effect.runPromise(Render.render(links));
 const served = Site.make(rendered);
