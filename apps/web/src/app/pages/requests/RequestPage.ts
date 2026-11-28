@@ -24,11 +24,17 @@ import { Code, CodeBlock, Method, syntax } from "#ui/code";
 import { Fact, Facts, Key, KeyValues, Value } from "#ui/list";
 import { Page, PageHeader } from "#ui/page";
 import { Loading, Note, State } from "#ui/state";
-import { Dot, type Tone } from "#ui/status";
+import { Dot } from "#ui/status";
 import { TabsIndicator, TabsList, TabsPanel, TabsTab } from "#ui/tabs";
 import { Timeline, TimelineItem, TimelineNote } from "#ui/timeline";
 import { CopyButton } from "../../components/CopyButton.ts";
-import { DeliverySummary, failureOf, Problem } from "../../components/Parts.ts";
+import {
+  DeliverySummary,
+  failureOf,
+  Problem,
+  statusTones,
+} from "../../components/Parts.ts";
+import { why } from "../../domain/Attempts.ts";
 import * as Curl from "../../domain/Curl.ts";
 import * as Format from "../../domain/Format.ts";
 import * as Json from "../../domain/Json.ts";
@@ -44,32 +50,6 @@ export const RequestPageMessage = UiSchema.TaggedEnum({
 });
 
 const isPane = Schema.is(Pane);
-
-const tones: Readonly<Record<DeliveryDetail["delivery"]["status"], Tone>> = {
-  delivered: "success",
-  failed: "destructive",
-  pending: "warning",
-};
-
-/** What a destination's answer says about why an attempt failed. */
-const why = (attempt: Attempt): string | null => {
-  switch (attempt.outcome._tag) {
-    case "Responded": {
-      if (attempt.outcome.status >= 200 && attempt.outcome.status < 300) {
-        return null;
-      }
-      const said = Json.text(attempt.outcome.bodyExcerpt)?.trim() ?? "";
-      const reason = Format.reason(attempt.outcome.status);
-      // The first line of what the destination said is usually the error.
-      const line = said.split("\n")[0]?.slice(0, 160) ?? "";
-      return [reason, line].filter((part) => part !== "").join(" · ") || null;
-    }
-    case "Unreachable":
-      return attempt.outcome.reason;
-    case "TimedOut":
-      return `No answer after ${Format.duration(attempt.outcome.afterMillis)}`;
-  }
-};
 
 export const RequestPageNoDeps = Html.component({
   name: "RequestPage",
@@ -112,7 +92,7 @@ export const RequestPageNoDeps = Html.component({
             .class(cn("text-muted-foreground"))
             .children(Format.duration(attempt.durationMillis)),
           h.span.class(cn("flex-1")),
-          Code(h, { class: "text-faint-foreground" })
+          Code(h, { class: cn("text-faint-foreground") })
             .attr("title", Format.moment(attempt.startedAt))
             .children(Format.clock(attempt.startedAt)),
           explained !== null && TimelineNote(h).children(explained),
@@ -126,7 +106,7 @@ export const RequestPageNoDeps = Html.component({
           h.div
             .class(cn("flex items-center gap-2"))
             .children(
-              Dot(h, { tone: tones[delivery.status] }),
+              Dot(h, { tone: statusTones[delivery.status] }),
               h.b.class(cn("font-medium")).children(delivery.destination),
               h.span.class(cn("flex-1")),
               h.span
@@ -142,7 +122,9 @@ export const RequestPageNoDeps = Html.component({
                 ),
             ),
           Code(h, {
-            class: "mt-0.5 mb-2.5 ml-4 block truncate text-muted-foreground",
+            class: cn(
+              "mt-0.5 mb-2.5 ml-4 block truncate text-muted-foreground",
+            ),
           })
             .attr("title", delivery.url)
             .children(delivery.url),
@@ -229,8 +211,8 @@ export const RequestPageNoDeps = Html.component({
                   .children(String(count)),
               ],
             );
-          return tabs.root(Card(h, { class: "overflow-hidden" })).children(
-            CardHeader(h, { class: "py-0 pr-3 pl-1" }).children(
+          return tabs.root(Card(h, { class: cn("overflow-hidden") })).children(
+            CardHeader(h, { class: cn("py-0 pr-3 pl-1") }).children(
               TabsList(h, tabs, {
                 class: cn("gap-0 data-[orientation=horizontal]:border-b-0"),
               }).children(
@@ -288,7 +270,7 @@ export const RequestPageNoDeps = Html.component({
           return [
             PageHeader(h, {
               title: [
-                Method(h, { class: "text-sm" }).children(request.method),
+                Method(h, { class: cn("text-sm") }).children(request.method),
                 path,
               ],
               beside:
@@ -327,7 +309,7 @@ export const RequestPageNoDeps = Html.component({
                 cn("grid grid-cols-11 items-start gap-4 max-md:grid-cols-1"),
               )
               .children(
-                Card(h, { class: "col-span-5 max-md:col-span-1" }).children(
+                Card(h, { class: cn("col-span-5 max-md:col-span-1") }).children(
                   CardHeader(h).children(CardTitle(h).children("Deliveries")),
                   AsyncResult.match(h.queries.deliveries, {
                     onInitial: () => Loading(h),

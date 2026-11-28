@@ -63,7 +63,7 @@ export const ConnectionsPageNoDeps = Html.component({
 
     /** A file or a command, named in a sentence. */
     const named = (text: string) =>
-      Code(h, { class: "font-medium text-foreground" }).children(text);
+      Code(h, { class: cn("font-medium text-foreground") }).children(text);
 
     const banner = (applied: AppliedRouting) =>
       Banner(h).children(

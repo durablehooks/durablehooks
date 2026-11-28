@@ -30,6 +30,7 @@ import * as Since from "../../domain/Since.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
 import { AppRoute, href } from "../../routes.ts";
+import { cn } from "#lib/cn";
 
 const RequestsRoute = AppRoute.subset(["Requests"]);
 
@@ -146,15 +147,15 @@ export const RequestsPageNoDeps = Html.component({
           ),
           TableCell(h, {
             hideBelow: "md",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(Code(h).children(Format.shortId(item.id))),
           TableCell(h).children(DeliverySummary(h, item.deliveries)),
           TableCell(h, {
             align: "end",
             hideBelow: "sm",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(Format.bytes(item.bodySize)),
-          TableCell(h, { align: "end", class: "text-muted-foreground" })
+          TableCell(h, { align: "end", class: cn("text-muted-foreground") })
             .attr("title", Format.moment(item.receivedAt))
             .children(Format.ago(now, item.receivedAt)),
         );

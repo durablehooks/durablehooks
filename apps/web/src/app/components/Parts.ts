@@ -15,9 +15,11 @@ import { Code } from "#ui/code";
 import { State } from "#ui/state";
 import { Dot, DotRow, Status, type Tone } from "#ui/status";
 import * as Format from "../domain/Format.ts";
+import { AppRoute, href } from "../routes.ts";
 import type { Failure } from "../services/Failure.ts";
 
-const tones: Readonly<Record<Delivery["status"], Tone>> = {
+/** The colour of a delivery's state, wherever a dot shows it. */
+export const statusTones: Readonly<Record<Delivery["status"], Tone>> = {
   delivered: "success",
   failed: "destructive",
   pending: "warning",
@@ -31,7 +33,7 @@ const labels: Readonly<Record<Delivery["status"], string>> = {
 
 /** A delivery's state, as a dot and a word. */
 export const DeliveryStatus = <M>(h: Html.H<M>, status: Delivery["status"]) =>
-  Status(h).children(Dot(h, { tone: tones[status] }), labels[status]);
+  Status(h).children(Dot(h, { tone: statusTones[status] }), labels[status]);
 
 /**
  * Where a request's deliveries stand: a dot for each, and the count that
@@ -40,7 +42,7 @@ export const DeliveryStatus = <M>(h: Html.H<M>, status: Delivery["status"]) =>
 export const DeliverySummary = <M>(h: Html.H<M>, counts: DeliveryCounts) => {
   const total = counts.pending + counts.delivered + counts.failed;
   if (total === 0) {
-    return Status(h, { class: "text-faint-foreground" }).children(
+    return Status(h, { class: cn("text-faint-foreground") }).children(
       Dot(h, { tone: "none" }),
       "Not routed",
     );
@@ -62,7 +64,7 @@ export const DeliverySummary = <M>(h: Html.H<M>, counts: DeliveryCounts) => {
       dots
         .slice(0, 8)
         .map((each, index) =>
-          Dot(h, { tone: tones[each], size: "sm" }).key(String(index)),
+          Dot(h, { tone: statusTones[each], size: "sm" }).key(String(index)),
         ),
     ),
     `${count} of ${total} ${status}`,
@@ -133,10 +135,13 @@ export const Problem = <M>(h: Html.H<M>, failure: Failure | undefined) =>
       failure?.message ?? "Something went wrong. Reload the page to try again.",
     action:
       failure?.reason === "signed-out"
-        ? // A full reload asks again who is signed in, and shows the way in.
+        ? // A full load asks again who is signed in, and shows the way in.
+          // The router leaves a link with a `target` to the browser, so
+          // this one loads the page afresh instead of being followed in
+          // place, where the answer from before would still stand.
           h.a
             .class(buttonVariants({ variant: "outline", size: "sm" }))
-            .attr("href", globalThis.location?.href ?? "")
+            .attrs({ href: href(AppRoute.Home()), target: "_top" })
             .children("Sign in again")
         : undefined,
   });

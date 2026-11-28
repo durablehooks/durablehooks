@@ -44,7 +44,7 @@ export const PictureButton = <M>(
     buttonVariants({
       variant: options.primary === true ? "default" : "outline",
       size: "sm",
-      class: "pointer-events-none h-6 px-2",
+      class: cn("pointer-events-none h-6 px-2"),
     }),
   );
 

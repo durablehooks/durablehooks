@@ -95,11 +95,14 @@ export const Filter = Html.component({
             ),
           )
           .children(
-            SelectTrigger(h, select, { size: "sm", class: "min-w-0 gap-1.5" })
+            SelectTrigger(h, select, {
+              size: "sm",
+              class: cn("min-w-0 gap-1.5"),
+            })
               .attr("aria-label", label)
               .children(
                 h.span.class(cn("text-muted-foreground")).children(label),
-                SelectValue(h, select, { class: "font-medium" }),
+                SelectValue(h, select, { class: cn("font-medium") }),
                 SelectIcon(h, select),
               ),
             SelectPositioner(h, select).children(

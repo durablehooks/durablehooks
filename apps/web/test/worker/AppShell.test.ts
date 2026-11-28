@@ -80,9 +80,14 @@ describe("the dashboard's document", () => {
     );
   });
 
-  it("is the only document on this origin that may run a script", () => {
+  it("is the only document that may run its own script, beside the docs' one", () => {
     expect(Site.contentSecurityPolicy).toContain("script-src 'none'");
     expect(Site.contentSecurityPolicy).not.toContain("style-src-attr");
+    // The one exception: a docs page runs the docs kit's script, from this
+    // origin, and nothing inline.
+    expect(Site.docsContentSecurityPolicy).toContain("script-src 'self'");
+    expect(Site.docsContentSecurityPolicy).not.toContain("unsafe-inline");
+    expect(Site.docsContentSecurityPolicy).not.toContain("style-src-attr");
   });
 
   it("names no address of its own: the dashboard asks the API", () => {

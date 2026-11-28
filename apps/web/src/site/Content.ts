@@ -107,6 +107,21 @@ export const nav: ReadonlyArray<NavItem> = [
   { label: "GitHub", link: "github", optional: true },
 ];
 
+/** A link drawn as a button or a link: what it says, and where it leads. */
+export interface Action {
+  readonly label: string;
+  readonly link: LinkName;
+}
+
+/** The header's two ways in, after its links. */
+export const headerActions = {
+  signIn: { label: "Sign in", link: "signIn" },
+  signUp: { label: "Get started", link: "signUp" },
+} as const satisfies Record<string, Action>;
+
+/** The footer's line, after the mark. */
+export const footerTagline = "Webhooks on Durable Objects.";
+
 /** The footer's links, after its tagline. */
 export const footerLinks: ReadonlyArray<NavItem> = [
   { label: "Pricing", link: "pricing" },
@@ -114,6 +129,256 @@ export const footerLinks: ReadonlyArray<NavItem> = [
   { label: "GitHub", link: "github" },
   { label: "Apache-2.0", link: "licence" },
 ];
+
+// ---- Home page ----
+
+/** What Durablehooks is, in one line: under the headline, and the page's description. */
+export const tagline =
+  "Open-source webhook infrastructure on Cloudflare, for the webhooks you receive and the ones you send your customers.";
+
+/** The home page's title and description, for a browser and a search engine. */
+export const homeHead = {
+  title: "Durablehooks: receive and send webhooks, reliably",
+  description: tagline,
+} as const;
+
+/** The invitation to start, on the hero, the closing band and the Free plan. */
+export const startFree: Action = { label: "Start for free", link: "signUp" };
+
+/** What starting costs, under each invitation to start. */
+export const startFreeNote = "Free to start. No credit card required.";
+
+/**
+ * The top of the home page. The headline's two verbs are each filled with
+ * their direction's gradient.
+ */
+export const hero = {
+  headline: {
+    receive: "Receive",
+    between: " and ",
+    send: "send",
+    after: " webhooks, reliably",
+  },
+  lede: tagline,
+  start: startFree,
+  docs: { label: "Read docs", link: "docs" } satisfies Action,
+  note: startFreeNote,
+} as const;
+
+/** The heading over the row of providers' logos. */
+export const providersHeading = "Works with every provider";
+
+/** The heading before the places a sent webhook can be delivered to. */
+export const destinationsHeading = "Deliver to";
+
+/** One of a customer's endpoints, in the portal's picture. */
+export interface PortalEndpoint {
+  readonly ok: boolean;
+  readonly url: string;
+  readonly events: string;
+  /** Whether `events` is a pattern, drawn as code. */
+  readonly mono: boolean;
+}
+
+/** One of a customer's recent deliveries, in the portal's picture. */
+export interface PortalDelivery {
+  readonly ok: boolean;
+  readonly event: string;
+  readonly result: string;
+  /** The button beside a failed one. */
+  readonly replay?: string;
+}
+
+/**
+ * The portal a product embeds for its customers, and the picture of one in
+ * someone's app: their endpoints, and their recent deliveries with a failed
+ * one to replay.
+ */
+export const portal = {
+  title: "A portal for your customers",
+  body: "Embed it in your app. Customers add endpoints, choose events, read logs and replay failures themselves.",
+  ticks: [
+    "Embed it, or send a link",
+    "Your logo, colours and domain",
+    "Fewer tickets about missing webhooks",
+  ],
+  picture: {
+    label:
+      "A customer's webhook settings in your app: their endpoints and recent deliveries, with a failed one to replay",
+    crumbs: { host: "yourapp.com", section: "Settings", page: "Webhooks" },
+    endpoints: {
+      heading: "Endpoints",
+      add: "Add endpoint",
+      rows: [
+        {
+          ok: true,
+          url: "https://hooks.globex.com/yourapp",
+          events: "invoice.*",
+          mono: true,
+        },
+        {
+          ok: false,
+          url: "https://ops.globex.com/events",
+          events: "all events",
+          mono: false,
+        },
+      ] satisfies ReadonlyArray<PortalEndpoint>,
+    },
+    deliveries: {
+      heading: "Recent deliveries",
+      rows: [
+        { ok: true, event: "invoice.paid", result: "200 · 2s ago" },
+        { ok: false, event: "user.created", result: "503", replay: "Replay" },
+      ] satisfies ReadonlyArray<PortalDelivery>,
+    },
+  },
+} as const;
+
+/**
+ * One piece of a code sample: plain text, or text drawn as a string, a
+ * number or punctuation, or a run of a command's output, drawn fainter.
+ */
+export type CodePart =
+  | string
+  | { readonly _: "string"; readonly text: string }
+  | { readonly _: "number"; readonly text: string }
+  | { readonly _: "punctuation"; readonly text: string }
+  | { readonly _: "output"; readonly parts: ReadonlyArray<CodePart> };
+
+export interface ToolCard {
+  readonly icon: IconName;
+  readonly title: string;
+  readonly body: string;
+  readonly more: Action;
+  readonly code: ReadonlyArray<CodePart>;
+}
+
+const str = (value: string): CodePart => ({ _: "string", text: value });
+const punctuation = (value: string): CodePart => ({
+  _: "punctuation",
+  text: value,
+});
+const output = (...parts: ReadonlyArray<CodePart>): CodePart => ({
+  _: "output",
+  parts,
+});
+
+/** "Tools for the way you work": each card, and what using it looks like. */
+export const tools = {
+  heading: "Tools for the way you work",
+  lede: "Test locally, keep routing in your repo, send from your code.",
+  cards: [
+    {
+      icon: "Terminal",
+      title: "CLI",
+      body: "Forward live webhooks to localhost.",
+      more: { label: "Install the CLI", link: "cli" },
+      code: [
+        punctuation("$"),
+        " dh listen 3000\n",
+        output(
+          "stripe  invoice.paid  ",
+          str("200"),
+          "  41 ms\ngithub  push          ",
+          str("200"),
+          "  18 ms",
+        ),
+      ],
+    },
+    {
+      icon: "FileCode",
+      title: "Config as code",
+      body: "Routing in one TypeScript file, applied from CI.",
+      more: { label: "See the config", link: "config" },
+      // Broken after each source, so the longest line fits the card.
+      code: [
+        "connections: [\n  { source: ",
+        str('"stripe"'),
+        ",\n    destination: ",
+        str('"api"'),
+        " },\n  { source: ",
+        str('"github"'),
+        ",\n    destination: ",
+        str('"deploy"'),
+        " },\n]",
+      ],
+    },
+    {
+      icon: "Braces",
+      title: "API",
+      body: "Send an event with one request.",
+      more: { label: "API reference", link: "apiReference" },
+      code: [
+        punctuation("POST"),
+        " /api/events\n",
+        output(
+          '{ "type": ',
+          str('"invoice.paid"'),
+          ',\n  "customer": ',
+          str('"acme"'),
+          ',\n  "data": { "amount": ',
+          { _: "number", text: "4900" },
+          " } }",
+        ),
+      ],
+    },
+  ] satisfies ReadonlyArray<ToolCard>,
+} as const;
+
+/** One reason Durablehooks is safe to depend on, under its brand's logo. */
+export interface Reason {
+  readonly brand: BrandKey;
+  readonly title: string;
+  readonly body: string;
+  readonly items: ReadonlyArray<string>;
+}
+
+/** "Ready for real traffic": what it is built on, and that it is open source. */
+export const production = {
+  heading: "Ready for real traffic",
+  lede: "Built on Cloudflare Workers and Durable Objects.",
+  reasons: [
+    {
+      brand: "cloudflare",
+      title: "Dependable at the edge",
+      body: "Every webhook is written to durable storage before it is acknowledged.",
+      items: [
+        "Accepts webhooks while your app is down",
+        "Isolated storage for every environment",
+        "At-least-once delivery",
+      ],
+    },
+    {
+      brand: "github",
+      title: "Open source",
+      body: "Apache-2.0. Use our cloud, or deploy to your own Cloudflare account.",
+      items: [
+        "Self-host with one command",
+        "The same dashboard, API and CLI",
+        "No lock-in",
+      ],
+    },
+  ] satisfies ReadonlyArray<Reason>,
+} as const;
+
+/** The last band of the home page: one more invitation to start. */
+export const closing = {
+  heading: "Get your first webhook through in minutes",
+  note: startFreeNote,
+  start: startFree,
+  pricing: { label: "View pricing", link: "pricing" } satisfies Action,
+} as const;
+
+// ---- Not found ----
+
+/** The page for any address the site does not have. */
+export const notFound = {
+  title: "Page not found · Durablehooks",
+  kicker: "404",
+  heading: "Page not found",
+  description: "There is no page at this address.",
+  home: { label: "Back to home", link: "home" } satisfies Action,
+} as const;
 
 /** "Works with every provider". */
 export const providers: ReadonlyArray<BrandKey> = [
@@ -525,7 +790,7 @@ export const plans: ReadonlyArray<Plan> = [
       "Retries and replay",
       "Local forwarding",
     ],
-    action: { label: "Start for free", link: "signUp" },
+    action: startFree,
   },
   {
     name: "Team",

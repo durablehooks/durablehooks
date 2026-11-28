@@ -7,7 +7,7 @@ import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
 import { Mark } from "#ui/logo";
-import { nav } from "../Content.ts";
+import { headerActions, nav } from "../Content.ts";
 import type { LinkName, Links } from "../Links.ts";
 
 const link =
@@ -60,12 +60,12 @@ export const SiteHeader = <M>(
         ),
       h.span.class(cn("flex-1")),
       h.a
-        .attr("href", links.signIn)
+        .attr("href", links[headerActions.signIn.link])
         .class(cn(link, "max-sm:hidden"))
-        .children("Sign in"),
+        .children(headerActions.signIn.label),
       h.a
-        .attr("href", links.signUp)
-        .class(buttonVariants({ class: "h-7.5 px-3" }))
-        .children("Get started"),
+        .attr("href", links[headerActions.signUp.link])
+        .class(buttonVariants({ class: cn("h-7.5 px-3") }))
+        .children(headerActions.signUp.label),
     );
 };

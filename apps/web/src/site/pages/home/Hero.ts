@@ -5,6 +5,7 @@
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
+import { hero } from "../../Content.ts";
 import { Actions, Wrap } from "../../components/Layout.ts";
 import type { Links } from "../../Links.ts";
 import { Diagram } from "./Diagram.ts";
@@ -23,7 +24,7 @@ export const Hero = <M>(h: Html.H<M>, options: { readonly links: Links }) =>
       h.div
         .attr("aria-hidden", "true")
         .class(cn("dot-grid pointer-events-none absolute inset-0")),
-      Wrap(h, { class: "relative flex flex-col items-center" }).children(
+      Wrap(h, { class: cn("relative flex flex-col items-center") }).children(
         h.h1
           .class(
             cn(
@@ -33,12 +34,12 @@ export const Hero = <M>(h: Html.H<M>, options: { readonly links: Links }) =>
           .children(
             h.span
               .class(cn(gradient, "from-inbound-from to-inbound-to"))
-              .children("Receive"),
-            " and ",
+              .children(hero.headline.receive),
+            hero.headline.between,
             h.span
               .class(cn(gradient, "from-outbound-from to-outbound-to"))
-              .children("send"),
-            " webhooks, reliably",
+              .children(hero.headline.send),
+            hero.headline.after,
           ),
         h.p
           .class(
@@ -46,33 +47,31 @@ export const Hero = <M>(h: Html.H<M>, options: { readonly links: Links }) =>
               "mb-6.5 max-w-lg text-lg leading-normal text-balance text-muted-foreground",
             ),
           )
-          .children(
-            "Open-source webhook infrastructure on Cloudflare, for the webhooks you receive and the ones you send your customers.",
-          ),
+          .children(hero.lede),
         Actions(h).children(
           h.a
-            .attr("href", options.links.signUp)
+            .attr("href", options.links[hero.start.link])
             .class(
               buttonVariants({
                 size: "lg",
-                class: "text-base shadow-spectrum",
+                class: cn("text-base shadow-spectrum"),
               }),
             )
-            .children("Start for free"),
+            .children(hero.start.label),
           h.a
-            .attr("href", options.links.docs)
+            .attr("href", options.links[hero.docs.link])
             .class(
               buttonVariants({
                 variant: "outline",
                 size: "lg",
-                class: "text-base",
+                class: cn("text-base"),
               }),
             )
-            .children("Read docs"),
+            .children(hero.docs.label),
         ),
         h.div
           .class(cn("mt-3.5 text-xs text-faint-foreground"))
-          .children("Free to start. No credit card required."),
+          .children(hero.note),
         Diagram(h),
       ),
     );

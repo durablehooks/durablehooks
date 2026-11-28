@@ -30,6 +30,7 @@ import * as DevTools from "../DevTools.ts";
 import * as AppShell from "./AppShell.ts";
 import { isForwarded } from "./Forwarded.ts";
 import * as Links from "../site/Links.ts";
+import * as Security from "./Security.ts";
 import * as Site from "./Site.ts";
 
 /**
@@ -87,6 +88,21 @@ export const toResponse = (
           ? {}
           : { contentType: reply.headers["content-type"] }),
       });
+
+/**
+ * The answer when a request could not be passed on to the API Worker. It
+ * carries `Retry-After`, as the API's and ingest's own 503s do: `dh` asks
+ * again only when it is told how long to wait.
+ */
+export const unavailable: Site.Reply = {
+  status: 503,
+  headers: {
+    ...Security.base,
+    "retry-after": "1",
+    "cache-control": "no-store",
+  },
+  body: null,
+};
 
 export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
   "Web",
@@ -174,10 +190,7 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
         Effect.catch((error) =>
           Effect.as(
             Effect.logError("a request could not be passed to the API", error),
-            HttpServerResponse.empty({
-              status: 503,
-              headers: { "retry-after": "1", "cache-control": "no-store" },
-            }),
+            toResponse(unavailable),
           ),
         ),
       ),

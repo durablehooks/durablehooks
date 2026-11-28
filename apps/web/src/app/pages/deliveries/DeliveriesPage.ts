@@ -165,11 +165,13 @@ export const DeliveriesPageNoDeps = Html.component({
               )
               .children(DeliveryStatus(h, delivery.status)),
           ),
-          TableCell(h, { class: "font-medium" }).children(delivery.destination),
+          TableCell(h, { class: cn("font-medium") }).children(
+            delivery.destination,
+          ),
           TableCell(h, { hideBelow: "sm" }).children(
             delivery.source !== null && Badge(h).children(delivery.source),
             " ",
-            Code(h, { class: "text-muted-foreground" }).children(
+            Code(h, { class: cn("text-muted-foreground") }).children(
               Format.shortId(delivery.requestId),
             ),
           ),
@@ -177,18 +179,18 @@ export const DeliveriesPageNoDeps = Html.component({
           TableCell(h, {
             align: "end",
             hideBelow: "md",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(String(delivery.attemptCount)),
           TableCell(h, {
             align: "end",
             hideBelow: "md",
-            class: "text-muted-foreground",
+            class: cn("text-muted-foreground"),
           }).children(
             delivery.lastDurationMillis === null
               ? "—"
               : Format.duration(delivery.lastDurationMillis),
           ),
-          TableCell(h, { align: "end", class: "text-muted-foreground" })
+          TableCell(h, { align: "end", class: cn("text-muted-foreground") })
             .attr("title", Format.moment(delivery.createdAt))
             .children(Format.ago(now, delivery.createdAt)),
         );

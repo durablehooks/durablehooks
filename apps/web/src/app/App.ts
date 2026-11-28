@@ -75,7 +75,7 @@ export const AppNoDeps = Html.component({
               buttonVariants({
                 variant: "outline",
                 size: "lg",
-                class: "w-full",
+                class: cn("w-full"),
               }),
             )
             .attr("href", href(AppRoute.Home()))

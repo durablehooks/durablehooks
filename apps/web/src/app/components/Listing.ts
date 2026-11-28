@@ -36,7 +36,7 @@ export const Pager = <M>(
           .class(cn(page, "cursor-not-allowed opacity-50"))
           .children(label)
       : h.a.class(page).attr("href", href).children(label);
-  return CardFooter(h, { class: "rounded-none" }).children(
+  return CardFooter(h, { class: cn("rounded-none") }).children(
     h.span.children("Newest first"),
     h.span.class(cn("flex-1")),
     link("Newest", options.newest),

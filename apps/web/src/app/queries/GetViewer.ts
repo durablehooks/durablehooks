@@ -1,3 +1,8 @@
+/**
+ * Who is looking: the first thing the dashboard asks, since it decides
+ * whether there is anything to show but the way in. Tagged with the
+ * session, so signing in or out asks again.
+ */
 import { Query } from "@effect/ui";
 import { Effect, Layer, Option } from "effect";
 import { Viewer } from "../domain/Viewer.ts";

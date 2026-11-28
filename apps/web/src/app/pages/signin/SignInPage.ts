@@ -23,6 +23,7 @@ import {
 } from "#ui/centered";
 import { inputVariants } from "#ui/input";
 import { Hint, Label } from "#ui/label";
+import { field } from "../../domain/Form.ts";
 import { SessionTag } from "../../queries/tags.ts";
 import { SignIn, type SignInRefused } from "../../services/SignIn.ts";
 
@@ -132,7 +133,7 @@ export const SignInPageNoDeps = Html.component({
         .children(
           label,
           h.input
-            .class(inputVariants({ size: "lg", class: "font-normal" }))
+            .class(inputVariants({ size: "lg", class: cn("font-normal") }))
             .attrs({ name, required: "", ...attrs }),
         );
 
@@ -154,15 +155,15 @@ export const SignInPageNoDeps = Html.component({
         // the other.
         .key(mode)
         .class(cn("flex flex-col gap-3 text-left"))
-        .on("submit", ({ entries }) => {
-          const value = (field: string) =>
-            entries.find(([name]) => name === field)?.[1] ?? "";
-          return SignInPageMessage.SubmittedForm({
-            name: value("name"),
-            email: value("email"),
-            password: Redacted.make(value("password")),
-          });
-        })
+        .on("submit", ({ entries }) =>
+          SignInPageMessage.SubmittedForm({
+            name: field(entries, "name"),
+            email: field(entries, "email"),
+            // Redacted the moment it is read, so no message carries it in
+            // clear.
+            password: Redacted.make(field(entries, "password")),
+          }),
+        )
         .children(
           signingUp &&
             input("name", "Name", { type: "text", autocomplete: "name" }),
@@ -182,7 +183,7 @@ export const SignInPageNoDeps = Html.component({
               .children(model.error),
           Button(h, {
             size: "lg",
-            class: "mt-1 w-full",
+            class: cn("mt-1 w-full"),
             loading: busy,
             props: { type: "submit" },
           }).children(

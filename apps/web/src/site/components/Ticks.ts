@@ -23,7 +23,7 @@ export const Ticks = <M>(
           .key(item)
           .class(cn("flex items-baseline gap-2"))
           .children(
-            Dot(h, { tone: "success", class: "relative -top-px" }),
+            Dot(h, { tone: "success", class: cn("relative -top-px") }),
             item,
           ),
       ),
