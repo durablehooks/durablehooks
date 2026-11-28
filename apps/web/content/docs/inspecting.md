@@ -28,8 +28,12 @@ size, its headers, and its body (JSON laid out, text as text, and other
 bytes noted by their size). Under **Deliveries** is each delivery with its
 attempts.
 
+**Replay** at the top sends the request's deliveries again, and **Replay**
+beside a delivery sends that one: see [Deliveries](/docs/deliveries#replay).
+
 **Copy as cURL** copies a `curl` command that sends the same request to your
-ingest address again: a way to send it once more while you work on your app.
+ingest address again, as a new request: a way to send it once more while you
+work on your app.
 
 ## Finding a request by id
 

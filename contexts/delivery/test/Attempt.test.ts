@@ -24,6 +24,7 @@ const attempt = (fields: { number?: number; durationMillis?: number }) =>
     id: AttemptId.make("att_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
     deliveryId: DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
     number: fields.number ?? 1,
+    url: "https://example.com/hooks",
     startedAt: DateTime.makeUnsafe("2026-11-26T12:00:00Z"),
     durationMillis: fields.durationMillis ?? 12,
     outcome: answered(200),

@@ -23,7 +23,11 @@ const table = (rows: ReadonlyArray<ReadonlyArray<string>>): Array<string> => {
   );
 };
 
-/** The counts of a window, then its sources and destinations. */
+/**
+ * The counts of a window, then its sources and destinations. Retried
+ * attempts are counted beside failures: a destination that is down shows
+ * there long before its deliveries run out of retries and fail.
+ */
 export const summary = (activity: Activity): string => {
   const span = windows[activity.window];
   const lines = [
@@ -37,6 +41,11 @@ export const summary = (activity: Activity): string => {
       ],
       ["delivered", count(activity.delivered)],
       ["failed", count(activity.failed)],
+      [
+        "retried",
+        count(activity.retried),
+        "(attempts that failed, to be tried again)",
+      ],
       ["pending", count(activity.pending), "(now)"],
     ]),
     // Outside the table: its one long cell would push the notes beside the
@@ -57,6 +66,7 @@ export const summary = (activity: Activity): string => {
           `${count(source.received)} received`,
           `${count(source.delivered)} delivered`,
           `${count(source.failed)} failed`,
+          `${count(source.retried)} retried`,
         ]),
       ),
     );
@@ -70,6 +80,7 @@ export const summary = (activity: Activity): string => {
           destination.destination,
           `${count(destination.delivered)} delivered`,
           `${count(destination.failed)} failed`,
+          `${count(destination.retried)} retried`,
         ]),
       ),
     );

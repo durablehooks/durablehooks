@@ -1,8 +1,8 @@
 /**
- * The use cases that read deliveries back: a page of them, one with its
- * attempts, and those a request was given. They change nothing, so they
+ * The use cases that read deliveries back: a page of them, how many are in
+ * a state now, one with its attempts, and those a request was given. They change nothing, so they
  * stand apart from those that hand deliveries out and settle them
- * (`Deliveries`) and from the sweep (`Sweep`).
+ * (`Deliveries`), from the sweep (`Sweep`) and from replays (`Replays`).
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, Effect, Layer, Option } from "effect";
@@ -11,6 +11,11 @@ import {
   floor as firstDeliveryIdAt,
 } from "../domain/DeliveryId.ts";
 import type { RequestId } from "../domain/RequestId.ts";
+import {
+  type CountDeliveriesQuery,
+  countCap,
+  type DeliveryCount,
+} from "./DeliveryCount.ts";
 import { DeliveryDetail } from "./DeliveryDetail.ts";
 import { DeliveryNotFound } from "./DeliveryNotFound.ts";
 import type { DeliveryPage, ListDeliveriesQuery } from "./DeliveryPage.ts";
@@ -24,6 +29,14 @@ export class DeliveryReads extends Context.Service<
       query: ListDeliveriesQuery,
     ) => Effect.Effect<DeliveryPage, PersistenceError>;
 
+    /**
+     * How many deliveries the query names are in its state now, counted
+     * up to `countCap`.
+     */
+    readonly count: (
+      query: CountDeliveriesQuery,
+    ) => Effect.Effect<DeliveryCount, PersistenceError>;
+
     /** One delivery with its attempts. */
     readonly get: (
       id: DeliveryId,
@@ -31,8 +44,8 @@ export class DeliveryReads extends Context.Service<
 
     /**
      * Every delivery a request was given, each with its attempts, in the
-     * order they were created. Empty for a request routing sent nowhere,
-     * and for one that does not exist.
+     * order they were created. Empty for a request routing sent nowhere
+     * that no replay has since given one, and for one that does not exist.
      */
     readonly ofRequest: (
       id: RequestId,
@@ -64,6 +77,26 @@ export class DeliveryReads extends Context.Service<
         };
       });
 
+      const count = Effect.fn("DeliveryReads.count")(function* (
+        query: CountDeliveriesQuery,
+      ) {
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.delivery.status": query.status,
+        });
+        // One more than the cap says whether there are more.
+        const counted = yield* deliveries.count({
+          limit: countCap + 1,
+          // Identifiers sort by time, so "since" is a bound on them.
+          notBefore: query.since ? firstDeliveryIdAt(query.since) : undefined,
+          status: query.status,
+          destination: query.destination,
+        });
+        return {
+          count: Math.min(counted, countCap),
+          more: counted > countCap,
+        };
+      });
+
       const get = Effect.fn("DeliveryReads.get")(function* (id: DeliveryId) {
         yield* Effect.annotateCurrentSpan({ "durablehooks.delivery.id": id });
         const found = yield* deliveries.findById(id);
@@ -79,7 +112,8 @@ export class DeliveryReads extends Context.Service<
       ) {
         yield* Effect.annotateCurrentSpan({ "durablehooks.request.id": id });
         const owed = yield* deliveries.ofRequest(id);
-        // One per destination the request was routed to: a handful.
+        // One per destination the request was routed or replayed to: a
+        // handful.
         return yield* Effect.forEach(owed, (delivery) =>
           Effect.map(
             deliveries.attemptsOf(delivery.id),
@@ -88,7 +122,7 @@ export class DeliveryReads extends Context.Service<
         );
       });
 
-      return DeliveryReads.of({ list, get, ofRequest });
+      return DeliveryReads.of({ list, count, get, ofRequest });
     }),
   );
 }

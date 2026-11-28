@@ -1,18 +1,22 @@
 /**
  * The overview's counts, run for real against SQLite in memory: kept as
- * requests arrive and deliveries settle, and read back over a window.
+ * requests arrive, attempts are recorded and deliveries settle, and read
+ * back over a window.
  */
-import { describe, expect } from "bun:test";
-import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { Requests } from "@durablehooks/delivery/application/Requests";
+import { describe, expect } from "bun:test";
+import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import { it } from "@durablehooks/testing/it";
-import { DateTime, Effect } from "effect";
+import { DateTime, Duration, Effect } from "effect";
 import { TestClock } from "effect/testing";
-import { receiveInput, TestLayer } from "./support.ts";
+import { receiveInput, TestLayer, testLayerWith } from "./support.ts";
+
+/** Every failed attempt fails its delivery: nothing is retried. */
+const NoRetries = testLayerWith([]);
 
 const billing = {
   destination: "billing",
@@ -42,6 +46,8 @@ const settle = (
       return yield* Effect.die(new Error("no delivery was created"));
     }
     const deliveries = yield* Deliveries;
+    // As a dispatcher does: it reports only what it claimed.
+    yield* deliveries.claim(deliveryId);
     return yield* deliveries.recordAttempt(
       {
         deliveryId,
@@ -70,6 +76,7 @@ describe("Activity on SQLite", () => {
       expect(day.received).toBe(0);
       expect(day.delivered).toBe(0);
       expect(day.failed).toBe(0);
+      expect(day.retried).toBe(0);
       expect(day.pending).toBe(0);
       expect(day.responseMillis).toBeNull();
       expect(day.steps).toHaveLength(24);
@@ -80,6 +87,7 @@ describe("Activity on SQLite", () => {
 
   it.effect("counts what was received, delivered, failed and is pending", () =>
     Effect.gen(function* () {
+      // With retries off, so a failed attempt fails its delivery.
       const activity = yield* ActivityOverview;
       yield* TestClock.setTime(noon);
       const first = yield* receive("stripe", billing, audit);
@@ -95,24 +103,114 @@ describe("Activity on SQLite", () => {
       expect(day.received).toBe(4);
       expect(day.delivered).toBe(2);
       expect(day.failed).toBe(1);
+      expect(day.retried).toBe(0);
       expect(day.pending).toBe(1);
       expect(day.sources).toEqual([
-        { source: "stripe", received: 2, delivered: 2, failed: 1 },
-        { source: "clerk", received: 1, delivered: 0, failed: 0 },
-        { source: "linear", received: 1, delivered: 0, failed: 0 },
+        { source: "stripe", received: 2, delivered: 2, failed: 1, retried: 0 },
+        { source: "clerk", received: 1, delivered: 0, failed: 0, retried: 0 },
+        { source: "linear", received: 1, delivered: 0, failed: 0, retried: 0 },
       ]);
       expect(day.destinations).toEqual([
-        { destination: "billing", delivered: 1, failed: 1 },
-        { destination: "audit", delivered: 1, failed: 0 },
+        { destination: "billing", delivered: 1, failed: 1, retried: 0 },
+        { destination: "audit", delivered: 1, failed: 0, retried: 0 },
       ]);
       // All three attempts took between 100 and 150 ms.
       expect(day.responseMillis?.median).toBeGreaterThan(100);
       expect(day.responseMillis?.p95).toBeLessThanOrEqual(150);
-    }).pipe(Effect.provide(TestLayer)),
+    }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "an attempt that leaves its delivery to be retried counts as retried, and every attempt's duration counts",
+    () =>
+      Effect.gen(function* () {
+        const activity = yield* ActivityOverview;
+        yield* TestClock.setTime(noon);
+        const received = yield* receive("stripe", billing);
+        const deliveryId = received.deliveries[0];
+        // Past each wait and its jitter, so each claim finds it ready.
+        yield* settle(deliveryId, 500, 20);
+        yield* TestClock.adjust("1 minute");
+        yield* settle(deliveryId, 503, 30);
+        yield* TestClock.adjust("3 minutes");
+        yield* settle(deliveryId, 200, 2000);
+
+        const day = yield* activity.over("24h");
+
+        expect(day.retried).toBe(2);
+        expect(day.delivered).toBe(1);
+        expect(day.failed).toBe(0);
+        expect(day.pending).toBe(0);
+        expect(day.sources).toEqual([
+          {
+            source: "stripe",
+            received: 1,
+            delivered: 1,
+            failed: 0,
+            retried: 2,
+          },
+        ]);
+        expect(day.destinations).toEqual([
+          { destination: "billing", delivered: 1, failed: 0, retried: 2 },
+        ]);
+        expect(day.steps.find((step) => step.retried > 0)).toMatchObject({
+          retried: 2,
+          delivered: 1,
+        });
+        // Three attempts: two quick, one of two seconds.
+        expect(day.responseMillis?.median).toBeLessThanOrEqual(50);
+        expect(day.responseMillis?.p95).toBeGreaterThan(1500);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "lists destinations most failed first, then most retried, so one being retried is not last",
+    () =>
+      Effect.gen(function* () {
+        const activity = yield* ActivityOverview;
+        yield* TestClock.setTime(noon);
+        const crm = {
+          ...billing,
+          destination: "crm",
+          url: "https://crm.example.com/in",
+        } satisfies DeliveryTarget;
+        // audit is delivered, billing waits for a retry, crm has failed:
+        // in the order of their names, the one being retried would be
+        // after the one with nothing wrong.
+        const toAudit = yield* receive("stripe", audit);
+        yield* settle(toAudit.deliveries[0], 200, 10);
+        const toBilling = yield* receive("stripe", billing);
+        yield* settle(toBilling.deliveries[0], 503, 10);
+        const toCrm = yield* receive("stripe", crm);
+        yield* settle(toCrm.deliveries[0], 500, 10);
+        yield* TestClock.adjust("1 minute");
+        yield* settle(toCrm.deliveries[0], 500, 10);
+        yield* TestClock.adjust("3 minutes");
+        yield* settle(toCrm.deliveries[0], 500, 10);
+
+        const day = yield* activity.over("24h");
+
+        expect(
+          day.destinations.map(({ destination, failed, retried }) => ({
+            destination,
+            failed,
+            retried,
+          })),
+        ).toEqual([
+          { destination: "crm", failed: 1, retried: 2 },
+          { destination: "billing", failed: 0, retried: 1 },
+          { destination: "audit", failed: 0, retried: 0 },
+        ]);
+      }).pipe(
+        Effect.provide(
+          testLayerWith([Duration.seconds(30), Duration.minutes(2)]),
+        ),
+      ),
   );
 
   it.effect("puts each settlement in the step it happened in", () =>
     Effect.gen(function* () {
+      // With retries off, so the 500 fails its delivery at once.
       const activity = yield* ActivityOverview;
       yield* TestClock.setTime(noon);
       const early = yield* receive("stripe", billing);
@@ -140,7 +238,7 @@ describe("Activity on SQLite", () => {
       expect(day.steps.at(-1)?.at).toEqual(
         DateTime.makeUnsafe("2026-11-26T14:00:00.000Z"),
       );
-    }).pipe(Effect.provide(TestLayer)),
+    }).pipe(Effect.provide(NoRetries)),
   );
 
   it.effect("leaves out what happened before the window", () =>
@@ -193,7 +291,7 @@ describe("Activity on SQLite", () => {
       const day = yield* activity.over("24h");
 
       expect(day.sources).toEqual([
-        { source: null, received: 1, delivered: 0, failed: 0 },
+        { source: null, received: 1, delivered: 0, failed: 0, retried: 0 },
       ]);
     }).pipe(Effect.provide(TestLayer)),
   );

@@ -304,6 +304,14 @@ export default ApiWorker.make(
             onEnvironment(params, (object) =>
               object.requestDeliveries(params.requestId),
             ),
+          )
+          .handle("replay", ({ params, payload }) =>
+            onEnvironment(params, (object) =>
+              object.replayRequest(
+                params.requestId,
+                payload.destination ?? null,
+              ),
+            ),
           );
       }),
     );
@@ -320,10 +328,21 @@ export default ApiWorker.make(
               }),
             ),
           )
+          .handle("count", ({ params, query }) =>
+            onEnvironment(params, (object) => object.countDeliveries(query)),
+          )
           .handle("get", ({ params }) =>
             onEnvironment(params, (object) =>
               object.getDelivery(params.deliveryId),
             ),
+          )
+          .handle("replay", ({ params }) =>
+            onEnvironment(params, (object) =>
+              object.replayDelivery(params.deliveryId),
+            ),
+          )
+          .handle("replayMatching", ({ params, payload }) =>
+            onEnvironment(params, (object) => object.replayDeliveries(payload)),
           );
       }),
     );

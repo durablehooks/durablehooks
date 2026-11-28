@@ -4,11 +4,12 @@
  * due.
  *
  * Every pending delivery has a `dueAt`. When it passes and the delivery is
- * still pending, its message was lost, its dispatcher stopped, or no
- * machine has taken it: the sweep puts a dispatcher's back on the queue,
- * nudges the machine listening for a machine's, and gives up on a machine's
- * that has waited `maxWaitForMachine`. The host runs it when a wake-up
- * asked for through `Wakeup` arrives.
+ * still pending, its message was lost, its dispatcher stopped, no machine
+ * has taken it, or its wait for a retry is over: the sweep puts a
+ * dispatcher's on the queue, nudges the machine listening for a machine's,
+ * and gives up on a machine's that has waited `maxWaitForMachine`. A retry
+ * is nothing more than a pending delivery that fell due. The host runs it
+ * when a wake-up asked for through `Wakeup` arrives.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -26,6 +27,7 @@ import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { DispatchQueue } from "./DispatchQueue.ts";
 import { Listeners } from "./Listeners.ts";
 import { queueDeliveries } from "./queueDeliveries.ts";
+import { RetryPolicy } from "./RetryPolicy.ts";
 import { settle } from "./settle.ts";
 import { Wakeup } from "./Wakeup.ts";
 
@@ -91,6 +93,7 @@ export class Sweep extends Context.Service<
       const queue = yield* DispatchQueue;
       const listeners = yield* Listeners;
       const wakeup = yield* Wakeup;
+      const policy = yield* RetryPolicy;
       const random = yield* SecureRandom.SecureRandom;
 
       /** Asks to be woken for the next due delivery, no earlier than `from`. */
@@ -135,11 +138,15 @@ export class Sweep extends Context.Service<
         if (action._tag !== "GiveUp") {
           return false;
         }
-        yield* settle(deliveries, found.value, {
-          startedAt: now,
-          durationMillis: 0,
-          outcome: new Unreachable({ reason: action.reason }),
-        }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+        yield* settle(
+          { repository: deliveries, wakeup, waits: policy.waits },
+          found.value,
+          {
+            startedAt: now,
+            durationMillis: 0,
+            outcome: new Unreachable({ reason: action.reason }),
+          },
+        ).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
         return true;
       });
 
@@ -160,6 +167,9 @@ export class Sweep extends Context.Service<
           ? yield* listeners.nudge
           : false;
 
+        // A dispatcher's delivery waiting for a retry has `dueAt` equal to
+        // `readyAt`, and nothing moves `dueAt` earlier, so one that is due
+        // is ready: queued now, it can be claimed when its message arrives.
         const toRequeue: Array<Delivery> = [];
         const waitingFor: Array<Change> = [];
         const offeredTo: Array<Change> = [];

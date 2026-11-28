@@ -12,32 +12,48 @@
  * A delivery is sent at least once, not exactly once. A message can be lost
  * between the environment and a dispatcher, and a dispatcher can stop after
  * sending and before reporting. Both leave the delivery pending, and the
- * sweep (`Sweep`) calls on its sender again once it falls due. Reading
- * deliveries back is `DeliveryReads`.
+ * sweep (`Sweep`) calls on its sender again once it falls due.
+ *
+ * A failed attempt at one the dispatcher sends is retried on the waits of
+ * `RetryPolicy`: `recordAttempt` leaves it pending, ready and due at the end
+ * of the wait, and asks to be woken then. The sweep queues it like any other
+ * pending delivery that fell due; nothing else about a retry is special.
+ * One a machine sends is never retried.
+ *
+ * A delivery is handed out to go where its destination points then, which
+ * `Destinations` says: a destination given a new URL or timeout in routing
+ * reaches the deliveries still owed to it, and their next attempts record
+ * the new URL. Reading deliveries back is `DeliveryReads`; replaying them
+ * by hand is `Replays`.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
 import type { Delivery, DeliveryVia } from "../domain/Delivery.ts";
+import { DeliveryRetargeted } from "../domain/DeliveryEvent.ts";
 import type { DeliveryId } from "../domain/DeliveryId.ts";
 import { forwardedHeaders } from "../domain/ForwardedHeaders.ts";
 import { DeliveryNotFound } from "./DeliveryNotFound.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
+import { Destinations } from "./Destinations.ts";
 import { DispatchJob } from "./DispatchJob.ts";
 import type { RecordAttemptInput } from "./RecordAttemptInput.ts";
 import { RequestRepository } from "./RequestRepository.ts";
+import { RetryPolicy } from "./RetryPolicy.ts";
 import { settle } from "./settle.ts";
+import { Wakeup } from "./Wakeup.ts";
 
 export class Deliveries extends Context.Service<
   Deliveries,
   {
     /**
-     * The job for a delivery that is pending and that no other dispatcher
-     * holds, or `None` when there is nothing to send: the delivery is done,
-     * is being sent by someone else, is a machine's to send, or does not
-     * exist. The caller has the
+     * The job for a delivery that is pending, ready, and that no other
+     * dispatcher holds, or `None` when there is nothing to send: the
+     * delivery is done, is waiting for a retry, is being sent by someone
+     * else, is a machine's to send, or does not exist. The caller has the
      * delivery to itself for `claimLease`. A dispatcher that gets `None` has
-     * nothing to do, which makes a message delivered twice harmless.
+     * nothing to do, which makes a message delivered twice harmless, and
+     * keeps a retry from being sent early.
      */
     readonly claim: (
       id: DeliveryId,
@@ -54,10 +70,13 @@ export class Deliveries extends Context.Service<
 
     /**
      * Records an attempt and settles the delivery: delivered if the attempt
-     * succeeded, failed if not. `by` is who reports it, and only the sender
-     * the delivery belongs to is listened to: an attempt from the other, or
-     * for a delivery that is no longer pending, is ignored, and the
-     * delivery is returned as it is.
+     * succeeded; if not, pending until its next attempt when the schedule
+     * has one left for it, failed otherwise. `by` is who reports it, and
+     * only the sender the delivery belongs to is listened to: an attempt
+     * from the other, or for a delivery that is no longer pending, is
+     * ignored, and the delivery is returned as it is. So is a report for a
+     * delivery nobody has claimed since its last attempt or its replay: a
+     * late copy of a report already recorded.
      */
     readonly recordAttempt: (
       input: RecordAttemptInput,
@@ -70,23 +89,55 @@ export class Deliveries extends Context.Service<
     Effect.gen(function* () {
       const deliveries = yield* DeliveryRepository;
       const requests = yield* RequestRepository;
+      const destinations = yield* Destinations;
+      const wakeup = yield* Wakeup;
+      const policy = yield* RetryPolicy;
       const random = yield* SecureRandom.SecureRandom;
+
+      /**
+       * The delivery as it is to be sent now: bound where its destination
+       * points in routing, if that has changed, with the event that says
+       * so. Left as it is if routing no longer has the destination, or has
+       * it sent by someone else: who sends a delivery never changes, and
+       * routing changed afterwards affects new webhooks only.
+       */
+      const retarget = Effect.fnUntraced(function* (
+        delivery: Delivery,
+        now: DateTime.Utc,
+      ) {
+        const current = yield* destinations.find(delivery.destination);
+        if (
+          Option.isNone(current) ||
+          current.value.via !== delivery.via ||
+          (current.value.url === delivery.url &&
+            current.value.timeoutSeconds === delivery.timeoutSeconds)
+        ) {
+          return { delivery, events: [] };
+        }
+        const retargeted = delivery.retargeted(current.value);
+        return {
+          delivery: retargeted,
+          events: [DeliveryRetargeted.of(delivery, retargeted, now)],
+        };
+      });
 
       /**
        * Claims a delivery its sender may take now, and builds the job: the
        * one way a delivery is handed out, by `claim` and `take` alike.
        */
       const handOut = Effect.fnUntraced(function* (
-        delivery: Delivery,
+        found: Delivery,
         now: DateTime.Utc,
       ) {
-        const request = yield* requests.findById(delivery.requestId);
+        const request = yield* requests.findById(found.requestId);
         if (Option.isNone(request)) {
           return Option.none<DispatchJob>();
         }
+        const { delivery, events } = yield* retarget(found, now);
         // Nothing waits on anything outside the environment between the
         // caller's check and this write, so no other claim can come between.
-        yield* deliveries.save([delivery.claimed(now)], []);
+        // The new destination, if any, is stored in the same write.
+        yield* deliveries.save([delivery.claimed(now)], events);
         return Option.some(
           new DispatchJob({
             deliveryId: delivery.id,
@@ -97,6 +148,8 @@ export class Deliveries extends Context.Service<
             headers: forwardedHeaders(request.value.headers, {
               requestId: request.value.id,
               deliveryId: delivery.id,
+              // The number `settle` gives the attempt this job comes to.
+              attempt: delivery.attemptCount + 1,
             }),
             body: request.value.body,
           }),
@@ -152,10 +205,22 @@ export class Deliveries extends Context.Service<
         if (!delivery.isPending || delivery.via !== by) {
           return delivery;
         }
+        // A sender reports only what it claimed, and an attempt or a replay
+        // ends the claim. Between attempts a delivery is pending and
+        // unclaimed, so a late copy of a report already recorded would
+        // otherwise count as another attempt. A machine's delivery is
+        // pending after its attempt only once it is replayed, and the same
+        // holds for it then. A claim that has lapsed is not ended: a
+        // machine may report after reconnecting, when it has (docs/relay.md).
+        if (delivery.claimedUntil === null) {
+          return delivery;
+        }
 
-        const settled = yield* settle(deliveries, delivery, input).pipe(
-          Effect.provideService(SecureRandom.SecureRandom, random),
-        );
+        const settled = yield* settle(
+          { repository: deliveries, wakeup, waits: policy.waits },
+          delivery,
+          input,
+        ).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
         yield* Effect.annotateCurrentSpan({
           "durablehooks.delivery.status": settled.status,
         });

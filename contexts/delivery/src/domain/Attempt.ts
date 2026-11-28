@@ -69,6 +69,11 @@ export class Attempt extends Schema.Class<Attempt>(
   deliveryId: DeliveryId,
   /** 1 for a delivery's first attempt, 2 for its second, and so on. */
   number: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  /**
+   * Where it was sent: the delivery's URL when it was made. `null` for
+   * attempts recorded before this was kept.
+   */
+  url: Schema.NullOr(Schema.String),
   startedAt: Schema.DateTimeUtc,
   durationMillis: DurationMillis,
   outcome: AttemptOutcome,

@@ -2,12 +2,17 @@
  * A developer's app is down, slow, or not there, and a webhook is routed to
  * it.
  *
- * The documented promise (README, "What works today"): each webhook is sent
- * once to every connected destination, and the attempt is recorded with its
- * status, timing and the start of the response. Retries are not built yet
- * (README, "Status"; docs/definition.md, milestone 4), so a failed attempt
- * is the delivery's last: it ends `failed`, with exactly one attempt that
- * says why, in words a person can act on.
+ * The documented promise: each webhook is sent to every connected
+ * destination, and every attempt is recorded with its status, timing and
+ * the start of the response. A failed attempt is tried again on a schedule
+ * of waits, and a delivery whose last attempt fails ends `failed`, every
+ * attempt saying why, in words a person can act on. Every outcome that is
+ * not a 2xx is retried. The waits are hours apart when deployed; the stacks
+ * these journeys run on are given two of a second each
+ * (`DURABLEHOOKS_RETRY_SECONDS`), so a failing app is tried
+ * `attemptsUntilFailed` times, three, and the delivery fails in seconds.
+ * Each request says which attempt it is, in `x-durablehooks-attempt`, and
+ * `dh deliveries get` says how many attempts a failed delivery had.
  *
  * How long a destination has to answer is its `timeoutSeconds`, from 1 to
  * 30, and 30 when it does not say (README, "Against a deployed stack"). The timeout
@@ -17,19 +22,16 @@
  * dispatcher takes no other batch, so deliveries to other destinations are
  * late (e2e/README.md, "What this suite found"). That is an expected
  * failure here too.
- *
- * "A failed delivery is tried again" is milestone 4. It is here as an
- * expected failure, so the gap is executable.
  */
 import { expect } from "bun:test";
 import { type Duration, Effect, Schema } from "effect";
-import * as Accepted from "../../support/Accepted.ts";
 import type { Behavior } from "../../acme/Wire.ts";
+import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import { gap, journey } from "../../support/Journey.ts";
-import { OpenStack } from "../../support/LocalStack.ts";
+import { attemptsUntilFailed, OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 import * as Ports from "../../support/Ports.ts";
 
@@ -129,8 +131,14 @@ const scripted = (purpose: string, behavior: Behavior) =>
     return { receiver, url: acme.hook(receiver) };
   });
 
+/** Every attempt's number, first to last: 1 to `attemptsUntilFailed`. */
+const everyAttempt = Array.from(
+  { length: attemptsUntilFailed },
+  (_, index) => index + 1,
+);
+
 journey(
-  "an app that answers 500 gets one attempt, recorded with the status and what the app said",
+  "an app that answers 500 is tried until the schedule runs out, every attempt recorded with the status and what the app said",
   Effect.gen(function* () {
     const acme = yield* Acme;
     const { receiver, url } = yield* scripted("down", {
@@ -142,40 +150,51 @@ journey(
       status: "failed",
       responseStatus: 500,
     });
-    expect(detail.attempts).toHaveLength(1);
-    expect(detail.attempts[0]?.outcome).toMatchObject({
-      _tag: "Responded",
-      status: 500,
-    });
+    expect(detail.attempts.map((attempt) => attempt.number)).toEqual(
+      everyAttempt,
+    );
+    for (const attempt of detail.attempts) {
+      expect(attempt.outcome).toMatchObject({ _tag: "Responded", status: 500 });
+    }
     expect(shown).toContain("failed");
     expect(shown).toContain("database is down");
-    expect((yield* acme.received(receiver)).count).toBe(1);
+    expect(shown.split("\n")[0]).toMatch(
+      new RegExp(
+        `failed +500  app \\(.+\\)  after ${attemptsUntilFailed} attempts$`,
+      ),
+    );
+    const page = yield* acme.received(receiver);
+    expect(page.count).toBe(attemptsUntilFailed);
+    expect(
+      page.requests.map((request) => request.headers["x-durablehooks-attempt"]),
+    ).toEqual(everyAttempt.map(String));
   }),
   { concurrent: true },
 );
 
 journey(
-  "an app slower than its destination's timeout gets one attempt, recorded as timed out after that timeout",
+  "an app slower than its destination's timeout is tried until the schedule runs out, each attempt timed out after that timeout",
   Effect.gen(function* () {
     const acme = yield* Acme;
     // Answers after three seconds; the destination is given one.
     const { receiver, url } = yield* scripted("slow", { delayMs: 3_000 });
-    const { detail, shown, dh } = yield* deliverTo(
-      { url, timeoutSeconds: 1 },
-      "20 seconds",
-    );
+    const { detail, shown, dh } = yield* deliverTo({ url, timeoutSeconds: 1 });
     expect(detail.delivery).toMatchObject({
       status: "failed",
       responseStatus: null,
     });
-    expect(detail.attempts).toHaveLength(1);
-    expect(detail.attempts[0]?.outcome).toMatchObject({
-      _tag: "TimedOut",
-      afterMillis: 1_000,
-    });
-    expect(detail.attempts[0]?.durationMillis).toBeLessThan(3_000);
+    expect(detail.attempts.map((attempt) => attempt.number)).toEqual(
+      everyAttempt,
+    );
+    for (const attempt of detail.attempts) {
+      expect(attempt.outcome).toMatchObject({
+        _tag: "TimedOut",
+        afterMillis: 1_000,
+      });
+      expect(attempt.durationMillis).toBeLessThan(3_000);
+    }
     expect(shown).toContain("timed out after 1000ms");
-    expect((yield* acme.received(receiver)).count).toBe(1);
+    expect((yield* acme.received(receiver)).count).toBe(attemptsUntilFailed);
 
     // The routing says so, in words and in its JSON.
     expect((yield* dh.run("routing")).stdout).toContain(
@@ -242,7 +261,7 @@ journey(
 );
 
 journey(
-  "an app that drops the connection gets one attempt, recorded as unreachable",
+  "an app that drops the connection is tried until the schedule runs out, each attempt recorded as unreachable",
   Effect.gen(function* () {
     const acme = yield* Acme;
     const { receiver, url } = yield* scripted("drops", { drop: true });
@@ -251,17 +270,18 @@ journey(
       status: "failed",
       responseStatus: null,
     });
-    expect(detail.attempts).toHaveLength(1);
-    expect(detail.attempts[0]?.outcome._tag).toBe("Unreachable");
+    expect(detail.attempts.map((attempt) => attempt.outcome._tag)).toEqual(
+      everyAttempt.map(() => "Unreachable"),
+    );
     expect(shown).toContain(`unreachable`);
     expect(shown).toContain(url);
-    expect((yield* acme.received(receiver)).count).toBe(1);
+    expect((yield* acme.received(receiver)).count).toBe(attemptsUntilFailed);
   }),
   { concurrent: true },
 );
 
 journey(
-  "a destination on a closed port gets one attempt, recorded as unreachable",
+  "a destination on a closed port is tried until the schedule runs out, each attempt recorded as unreachable",
   Effect.gen(function* () {
     const url = `http://localhost:${yield* Ports.free}/hooks/nobody`;
     const { detail, shown } = yield* deliverTo(url);
@@ -269,8 +289,9 @@ journey(
       status: "failed",
       responseStatus: null,
     });
-    expect(detail.attempts).toHaveLength(1);
-    expect(detail.attempts[0]?.outcome._tag).toBe("Unreachable");
+    expect(detail.attempts.map((attempt) => attempt.outcome._tag)).toEqual(
+      everyAttempt.map(() => "Unreachable"),
+    );
     expect(shown).toContain("unreachable");
     expect(shown).toContain(url);
   }),
@@ -310,51 +331,37 @@ journey(
   "a failed delivery is tried again, and delivered when the app recovers",
   Effect.gen(function* () {
     const acme = yield* Acme;
-    const open = yield* OpenStack;
     // Fails once, then answers 200.
     const { receiver, url } = yield* scripted("flaky", { failFirst: 1 });
-    const environment = yield* Names.environment;
-    const dh = yield* Dh.make({ local: open, environment });
-    yield* dh.write(
-      "durablehooks.config.ts",
-      `export default ${JSON.stringify({
-        destinations: { app: { url } },
-        connections: [{ source: "orders", destination: "app" }],
-      })};\n`,
-    );
-    expect((yield* dh.run("apply")).code).toBe(0);
-    const emitted = yield* acme.emit({
-      to: `${open.ingestUrl}/in/${environment}/orders`,
-      json: { order: 1002 },
+    const { detail, shown } = yield* deliverTo(url);
+
+    expect(detail.delivery).toMatchObject({
+      status: "delivered",
+      responseStatus: 200,
     });
-    const { deliveries } = yield* Accepted.of(emitted);
-    const Scheduled = Schema.Struct({
-      delivery: Schema.Struct({
-        status: Schema.String,
-        dueAt: Schema.NullOr(Schema.String),
-      }),
-      attempts: Schema.Array(Schema.Unknown),
-    });
-    const afterFirst = yield* eventually(
-      Effect.flatMap(
-        dh.json(Scheduled, "deliveries", "get", deliveries[0] ?? ""),
-        (found) =>
-          holds("the first attempt", found, (d) => d.attempts.length > 0),
-      ),
-      { what: "the first attempt to be recorded", within: "20 seconds" },
-    );
-    // Still to be delivered, and when it will be tried again.
-    yield* gap(() => {
-      expect(afterFirst.delivery.status).toBe("pending");
-      expect(afterFirst.delivery.dueAt).not.toBeNull();
-    });
-    const page = yield* acme.received(receiver, { wait: 2, timeout: 90_000 });
+    expect(
+      detail.attempts.map((attempt) => [
+        attempt.number,
+        attempt.outcome.status ?? null,
+      ]),
+    ).toEqual([
+      [1, 500],
+      [2, 200],
+    ]);
+    expect(shown).toContain("delivered");
+    const page = yield* acme.received(receiver);
     expect(page.count).toBe(2);
+    expect(
+      page.requests.map((request) => request.headers["x-durablehooks-attempt"]),
+    ).toEqual(["1", "2"]);
+    // The same delivery both times: a destination tells a retry by this.
+    expect(
+      new Set(
+        page.requests.map(
+          (request) => request.headers["x-durablehooks-delivery-id"],
+        ),
+      ).size,
+    ).toBe(1);
   }),
-  {
-    concurrent: true,
-    timeout: 120_000,
-    failing:
-      "no retries yet (milestone 4): after one failed attempt the delivery is `failed` with no time to try again, and the app is never sent it again",
-  },
+  { concurrent: true },
 );

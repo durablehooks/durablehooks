@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { Option, Schema } from "effect";
-import { SourceName, sourceOf } from "../src/domain/Names.ts";
+import { DestinationName, SourceName, sourceOf } from "../src/domain/Names.ts";
 import {
   defaultTimeoutSeconds,
   RoutingDefinition,
@@ -42,6 +42,33 @@ describe("RoutingDefinition", () => {
         via: "dispatch",
       },
     ] as never);
+  });
+
+  test("a destination by name reads as a target does, connected or not", () => {
+    const listening = decode({
+      destinations: {
+        mine: { url: "http://localhost:3000/mine", via: "listen" },
+      },
+      connections: [],
+    });
+
+    expect(definition.target(DestinationName.make("audit"))).toEqual({
+      destination: "audit",
+      url: "https://audit.example.com/in",
+      timeoutSeconds: 5,
+      via: "dispatch",
+    } as never);
+    expect(listening.target(DestinationName.make("mine"))).toEqual({
+      destination: "mine",
+      url: "http://localhost:3000/mine",
+      timeoutSeconds: defaultTimeoutSeconds,
+      via: "listen",
+    } as never);
+    expect(definition.target(DestinationName.make("gone"))).toBeUndefined();
+    // Not one of its own keys, though every object has it.
+    expect(definition.target(DestinationName.make("constructor"))).toBe(
+      undefined,
+    );
   });
 
   test("a source with no connection goes nowhere", () => {

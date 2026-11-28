@@ -29,7 +29,13 @@ import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
 import { failAs } from "./failAs.ts";
-import { attempts, changeLog, deliveries, deliveryStats } from "./schema.ts";
+import {
+  attempts,
+  changeLog,
+  deliveries,
+  deliveryStats,
+  requests,
+} from "./schema.ts";
 import * as StatsRows from "./StatsRows.ts";
 
 const OutcomeJson = Schema.toCodecJson(AttemptOutcome);
@@ -46,7 +52,9 @@ const DeliveryRow = Schema.Struct({
   status: DeliveryStatus,
   createdAt: Schema.DateTimeUtcFromMillis,
   completedAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
+  readyAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
   attemptCount: Schema.Int,
+  retries: Schema.Int,
   lastOutcome: Schema.NullOr(OutcomeKind),
   lastDurationMillis: Schema.NullOr(Schema.Int),
   responseStatus: Schema.NullOr(Schema.Int),
@@ -58,6 +66,7 @@ const AttemptRow = Schema.Struct({
   id: AttemptId,
   deliveryId: DeliveryId,
   number: Schema.Int,
+  url: Schema.NullOr(Schema.String),
   startedAt: Schema.DateTimeUtcFromMillis,
   durationMillis: Schema.Int,
   outcome: OutcomeJson,
@@ -86,6 +95,13 @@ const encodeEvent = Schema.encodeEffect(Schema.toCodecJson(DeliveryEvent));
 const millisOrNull = (time: DateTime.Utc | null): number | null =>
   time === null ? null : DateTime.toEpochMillis(time);
 
+/**
+ * A delivery from its decoded row. One stored before retries has no
+ * `ready_at`: it was ready when it was created.
+ */
+const toDelivery = (row: typeof DeliveryRow.Type): Delivery =>
+  new Delivery({ ...row, readyAt: row.readyAt ?? row.createdAt });
+
 /** A delivery as a row of `deliveries`. */
 export const deliveryRow = (
   delivery: Delivery,
@@ -101,7 +117,9 @@ export const deliveryRow = (
   status: delivery.status,
   createdAt: DateTime.toEpochMillis(delivery.createdAt),
   completedAt: millisOrNull(delivery.completedAt),
+  readyAt: DateTime.toEpochMillis(delivery.readyAt),
   attemptCount: delivery.attemptCount,
+  retries: delivery.retries,
   lastOutcome: delivery.lastOutcome,
   lastDurationMillis: delivery.lastDurationMillis,
   responseStatus: delivery.responseStatus,
@@ -109,13 +127,22 @@ export const deliveryRow = (
   claimedUntil: millisOrNull(delivery.claimedUntil),
 });
 
-/** The columns of a delivery that change after it is created. */
+/**
+ * The columns of a delivery that may change after it is created. `url` and
+ * `timeoutSeconds` are among them: a delivery is handed out to go where its
+ * destination points then, and keeps it. Each attempt records the URL it
+ * went to.
+ */
 const changes = (delivery: Delivery) => {
   const row = deliveryRow(delivery);
   return {
+    url: row.url,
+    timeoutSeconds: row.timeoutSeconds,
     status: row.status,
     completedAt: row.completedAt,
+    readyAt: row.readyAt,
     attemptCount: row.attemptCount,
+    retries: row.retries,
     lastOutcome: row.lastOutcome,
     lastDurationMillis: row.lastDurationMillis,
     responseStatus: row.responseStatus,
@@ -130,7 +157,9 @@ const changes = (delivery: Delivery) => {
  * The pending deliveries for a machine are few, so the partial index of them
  * (`deliveries_pending_listen_id`) is what this must read, walking it in
  * `id` order and stepping over the few a machine holds or that have waited
- * out `maxWaitForMachine` (the sweep gives those up). Without statistics,
+ * out `maxWaitForMachine` since they were last ready (the sweep gives those
+ * up). `ready_at` is `NULL` on deliveries from before retries, which were
+ * ready when they were created. Without statistics,
  * which nothing ever gathers in an environment's database, SQLite's planner
  * prefers `deliveries_status_id` instead, and walks every pending delivery.
  * So the index is named with `INDEXED BY`: SQLite then uses it or refuses
@@ -143,7 +172,7 @@ export const oldestForMachineQuery = (
   now: DateTime.Utc,
 ) => {
   const nowMillis = DateTime.toEpochMillis(now);
-  const createdAfter = DateTime.toEpochMillis(
+  const readyAfter = DateTime.toEpochMillis(
     DateTime.subtractDuration(now, maxWaitForMachine),
   );
   return db
@@ -156,7 +185,7 @@ export const oldestForMachineQuery = (
           SELECT id FROM deliveries INDEXED BY deliveries_pending_listen_id
           WHERE status = 'pending' AND via = 'listen'
             AND (claimed_until IS NULL OR claimed_until <= ${nowMillis})
-            AND created_at > ${createdAfter}
+            AND coalesce(ready_at, created_at) > ${readyAfter}
           ORDER BY id
           LIMIT 1
         )`,
@@ -207,6 +236,45 @@ export const nextDueStatement = sql`
   WHERE status = 'pending'
 `;
 
+/**
+ * The query behind `count`, exported so a test can read its plan.
+ *
+ * It counts the rows of a subquery that stops at `limit`, so it reads no
+ * more than that many matches however many there are: `count(*)` over the
+ * state itself would read every one. The subquery walks
+ * `deliveries_status_id` from the newest down, named with `INDEXED BY` so
+ * the planner, which has no statistics in an environment's database, never
+ * walks the whole table for a destination instead. The state is written
+ * into the SQL, not bound, as `pending` is everywhere else: one of three
+ * known words, picked here, never the caller's text.
+ */
+export const countQuery = (query: {
+  readonly limit: number;
+  readonly notBefore: DeliveryId | undefined;
+  readonly status: DeliveryStatus;
+  readonly destination: string | undefined;
+}) => {
+  const status = {
+    pending: sql`status = 'pending'`,
+    delivered: sql`status = 'delivered'`,
+    failed: sql`status = 'failed'`,
+  }[query.status];
+  const notBefore =
+    query.notBefore === undefined ? sql`` : sql` AND id >= ${query.notBefore}`;
+  const destination =
+    query.destination === undefined
+      ? sql``
+      : sql` AND destination = ${query.destination}`;
+  return sql<{ count: number }>`
+    SELECT count(*) AS count FROM (
+      SELECT 1 FROM deliveries INDEXED BY deliveries_status_id
+      WHERE ${status}${notBefore}${destination}
+      ORDER BY id DESC
+      LIMIT ${query.limit}
+    )
+  `;
+};
+
 export const layer = Layer.effect(
   DeliveryRepository,
   Effect.gen(function* () {
@@ -223,7 +291,7 @@ export const layer = Layer.effect(
       const [row] = yield* decodeDeliveryRows(rows);
       return row === undefined
         ? Option.none<Delivery>()
-        : Option.some(new Delivery(row));
+        : Option.some(toDelivery(row));
     }, failAs("DeliveryRepository.findById"));
 
     const attemptsOf = Effect.fn("DeliveryRepository.attemptsOf")(function* (
@@ -263,8 +331,18 @@ export const layer = Layer.effect(
         .orderBy(desc(deliveries.id))
         .limit(query.limit);
       const decoded = yield* decodeDeliveryRows(rows);
-      return decoded.map((row) => new Delivery(row));
+      return decoded.map(toDelivery);
     }, failAs("DeliveryRepository.list"));
+
+    const countIn = Effect.fn("DeliveryRepository.count")(function* (query: {
+      readonly limit: number;
+      readonly notBefore: DeliveryId | undefined;
+      readonly status: DeliveryStatus;
+      readonly destination: string | undefined;
+    }) {
+      const rows = yield* db.all<{ count: number }>(countQuery(query));
+      return yield* decodeCount(rows[0]?.count ?? 0);
+    }, failAs("DeliveryRepository.count"));
 
     const ofRequest = Effect.fn("DeliveryRepository.ofRequest")(function* (
       id: RequestId,
@@ -275,7 +353,7 @@ export const layer = Layer.effect(
         .where(eq(deliveries.requestId, id))
         .orderBy(asc(deliveries.id));
       const decoded = yield* decodeDeliveryRows(rows);
-      return decoded.map((row) => new Delivery(row));
+      return decoded.map(toDelivery);
     }, failAs("DeliveryRepository.ofRequest"));
 
     const countsByRequest = Effect.fn("DeliveryRepository.countsByRequest")(
@@ -324,7 +402,7 @@ export const layer = Layer.effect(
     }) {
       const rows = yield* dueQuery(db, query);
       const decoded = yield* decodeDeliveryRows(rows);
-      return decoded.map((row) => new Delivery(row));
+      return decoded.map(toDelivery);
     }, failAs("DeliveryRepository.due"));
 
     const oldestForMachine = Effect.fn("DeliveryRepository.oldestForMachine")(
@@ -333,7 +411,7 @@ export const layer = Layer.effect(
         const [row] = yield* decodeDeliveryRows(rows);
         return row === undefined
           ? Option.none<Delivery>()
-          : Option.some(new Delivery(row));
+          : Option.some(toDelivery(row));
       },
       failAs("DeliveryRepository.oldestForMachine"),
     );
@@ -398,6 +476,10 @@ export const layer = Layer.effect(
                     eq(deliveries.id, read.id),
                     eq(deliveries.status, read.status),
                     eq(deliveries.attemptCount, read.attemptCount),
+                    eq(deliveries.retries, read.retries),
+                    // Stored as `NULL` on deliveries from before retries,
+                    // which read as their `created_at`.
+                    sql`coalesce(${deliveries.readyAt}, ${deliveries.createdAt}) = ${DateTime.toEpochMillis(read.readyAt)}`,
                     sql`${deliveries.dueAt} IS ${millisOrNull(read.dueAt)}`,
                     sql`${deliveries.claimedUntil} IS ${millisOrNull(read.claimedUntil)}`,
                   ),
@@ -417,10 +499,50 @@ export const layer = Layer.effect(
       failAs("DeliveryRepository.saveIfUnchanged"),
     );
 
+    const replay = Effect.fn("DeliveryRepository.replay")(function* (input: {
+      readonly reopened: ReadonlyArray<Delivery>;
+      readonly created: ReadonlyArray<Delivery>;
+      readonly events: ReadonlyArray<DeliveryEvent>;
+    }) {
+      const logRows = yield* ChangeLog.rows(input.events, {
+        encode: encodeEvent,
+        subjectId,
+      });
+      // How many each request is given, so its count is added to once.
+      const added = new Map<RequestId, number>();
+      for (const delivery of input.created) {
+        added.set(delivery.requestId, (added.get(delivery.requestId) ?? 0) + 1);
+      }
+
+      yield* db.transaction((tx) =>
+        Effect.gen(function* () {
+          for (const delivery of input.reopened) {
+            yield* tx
+              .update(deliveries)
+              .set(changes(delivery))
+              .where(eq(deliveries.id, delivery.id));
+          }
+          if (input.created.length > 0) {
+            yield* tx.insert(deliveries).values(input.created.map(deliveryRow));
+          }
+          for (const [requestId, count] of added) {
+            yield* tx
+              .update(requests)
+              .set({ deliveryCount: sql`${requests.deliveryCount} + ${count}` })
+              .where(eq(requests.id, requestId));
+          }
+          if (logRows.length > 0) {
+            yield* tx.insert(changeLog).values(logRows);
+          }
+        }),
+      );
+    }, failAs("DeliveryRepository.replay"));
+
     const recordAttempt = Effect.fn("DeliveryRepository.recordAttempt")(
       function* (
         delivery: Delivery,
         attempt: Attempt,
+        at: DateTime.Utc,
         events: ReadonlyArray<DeliveryEvent>,
       ) {
         const outcome = yield* encodeOutcome(attempt.outcome);
@@ -435,6 +557,7 @@ export const layer = Layer.effect(
               id: attempt.id,
               deliveryId: attempt.deliveryId,
               number: attempt.number,
+              url: attempt.url,
               startedAt: DateTime.toEpochMillis(attempt.startedAt),
               durationMillis: attempt.durationMillis,
               outcome,
@@ -443,17 +566,15 @@ export const layer = Layer.effect(
               .update(deliveries)
               .set(changes(delivery))
               .where(eq(deliveries.id, delivery.id));
-            if (delivery.completedAt !== null) {
-              const counted = StatsRows.deliverySettled(
-                delivery,
-                attempt.durationMillis,
-                delivery.completedAt,
-              );
-              yield* tx
-                .insert(deliveryStats)
-                .values(counted.values)
-                .onConflictDoUpdate(counted.onConflict);
-            }
+            const counted = StatsRows.attemptRecorded(
+              delivery,
+              attempt.durationMillis,
+              at,
+            );
+            yield* tx
+              .insert(deliveryStats)
+              .values(counted.values)
+              .onConflictDoUpdate(counted.onConflict);
             if (logRows.length > 0) {
               yield* tx.insert(changeLog).values(logRows);
             }
@@ -468,6 +589,7 @@ export const layer = Layer.effect(
       attemptsOf,
       list,
       ofRequest,
+      count: countIn,
       countsByRequest,
       pendingCount,
       due,
@@ -475,6 +597,7 @@ export const layer = Layer.effect(
       nextDue,
       save,
       saveIfUnchanged,
+      replay,
       recordAttempt,
     });
   }),

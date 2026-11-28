@@ -23,6 +23,7 @@ import type { ConfigFileError } from "./ConfigFile.ts";
 import type { CredentialsUnreadable } from "./Credentials.ts";
 import type { SignInError } from "./DeviceSignIn.ts";
 import { localStack, type SessionEnded } from "./Dh.ts";
+import type { ReplayUsage } from "./Replay.ts";
 import type { IngestRefused, IngestUnreachable, SendUsage } from "./Send.ts";
 import type { SelectionUnclear, WorkspaceUnclear } from "./Selection.ts";
 import * as Target from "./Target.ts";
@@ -50,6 +51,7 @@ export type Failure =
   | WorkspaceUnclear
   | CredentialsUnreadable
   | SendUsage
+  | ReplayUsage
   | IngestUnreachable
   | IngestRefused
   | HttpClientError.HttpClientError
@@ -98,6 +100,7 @@ export const handled = <A, R>(
       WorkspaceUnclear: (error) => exitWith(error.message),
       CredentialsUnreadable: (error) => exitWith(error.message),
       SendUsage: (error) => exitWith(error.message),
+      ReplayUsage: (error) => exitWith(error.message),
       IngestUnreachable: (error) => exitWith(error.message),
       IngestRefused: (error) => exitWith(error.message),
       HttpClientError: nothingAnswered,

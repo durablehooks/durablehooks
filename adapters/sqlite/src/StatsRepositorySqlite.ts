@@ -48,12 +48,18 @@ const decodeSteps = Schema.decodeUnknownEffect(
       at: Schema.DateTimeUtcFromMillis,
       delivered: Count,
       failed: Count,
+      retried: Count,
     }),
   ),
 );
 const decodeBySource = Schema.decodeUnknownEffect(
   Schema.Array(
-    Schema.Struct({ source: SourceKey, delivered: Count, failed: Count }),
+    Schema.Struct({
+      source: SourceKey,
+      delivered: Count,
+      failed: Count,
+      retried: Count,
+    }),
   ),
 );
 const decodeByDestination = Schema.decodeUnknownEffect(
@@ -62,6 +68,7 @@ const decodeByDestination = Schema.decodeUnknownEffect(
       destination: Schema.String,
       delivered: Count,
       failed: Count,
+      retried: Count,
     }),
   ),
 );
@@ -88,6 +95,7 @@ export const layer = Layer.effect(
     const settled = {
       delivered: total(deliveryStats.delivered),
       failed: total(deliveryStats.failed),
+      retried: total(deliveryStats.retried),
     };
 
     const receivedBySource = Effect.fn("StatsRepository.receivedBySource")(

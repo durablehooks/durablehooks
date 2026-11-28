@@ -17,8 +17,9 @@ export class DispatchJob extends Schema.Class<DispatchJob>(
 )({
   deliveryId: DeliveryId,
   requestId: RequestId,
+  /** Where to send it: its destination's URL as routing has it now. */
   url: Schema.NonEmptyString,
-  /** How long the destination has to answer: the delivery's own. */
+  /** How long the destination has to answer, as routing has it now. */
   timeoutSeconds: TimeoutSeconds,
   method: HttpMethod,
   /** The headers to send, already filtered and with ours added. */

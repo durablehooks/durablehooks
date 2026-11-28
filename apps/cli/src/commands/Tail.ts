@@ -1,13 +1,14 @@
 /**
  * `dh tail`: watches the environment until Ctrl-C, printing each request as
- * it arrives and each delivery as it settles. It asks the list endpoints
+ * it arrives, each attempt that failed and will be retried, and each
+ * delivery as it settles. It asks the list endpoints
  * again every `--interval`; what is new each time is decided in `Tail.ts`.
  */
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { maxPageSize } from "@durablehooks/delivery/application/PageSize";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
-import { Console, Duration, Effect, Option, Schema } from "effect";
+import { Console, DateTime, Duration, Effect, Option, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import * as DeliveryFormat from "../DeliveryFormat.ts";
 import {
@@ -31,15 +32,29 @@ const Interval = Schema.Int.check(
 
 const encodeEvent = Schema.encodeSync(Schema.toCodecJson(Tail.TailEvent));
 
-const printEvent = (event: Tail.TailEvent, json: boolean) =>
-  Console.log(
+/** The line a person reads for an event, as of `now`. */
+const lineOf = (event: Tail.TailEvent, now: DateTime.Utc): string => {
+  switch (event._tag) {
+    case "Received":
+      return RequestFormat.arrivalLine(event.request);
+    case "Retrying":
+      return DeliveryFormat.retryLine(event.delivery, now);
+    case "Settled":
+      return DeliveryFormat.outcomeLine(event.delivery);
+  }
+};
+
+const printEvent = Effect.fnUntraced(function* (
+  event: Tail.TailEvent,
+  json: boolean,
+) {
+  yield* Console.log(
     json
       ? // One event per line, so a script can read them as they come.
         JSON.stringify(encodeEvent(event))
-      : event._tag === "Received"
-        ? RequestFormat.arrivalLine(event.request)
-        : DeliveryFormat.outcomeLine(event.delivery),
+      : lineOf(event, yield* DateTime.now),
   );
+});
 
 export const tail = Command.make(
   "tail",
@@ -95,7 +110,7 @@ export const tail = Command.make(
       let seen = Tail.start(firstRequests.items, firstDeliveries.items);
       const { api: where } = yield* target;
       yield* Console.error(
-        `Watching ${yield* describe(environmentId)}, at ${where.url}: each request as it arrives (-->), each delivery as it settles (<--). Press Ctrl-C to stop.`,
+        `Watching ${yield* describe(environmentId)}, at ${where.url}: each request as it arrives (-->), each delivery as it settles and each attempt that will be retried (<--). Press Ctrl-C to stop.`,
       );
 
       while (true) {
@@ -129,6 +144,6 @@ export const tail = Command.make(
   ),
 ).pipe(
   Command.withDescription(
-    "Watch the environment: each request as it arrives, and each delivery as it settles, until Ctrl-C",
+    "Watch the environment: each request as it arrives, each attempt that failed and will be retried, and each delivery as it settles, until Ctrl-C",
   ),
 );

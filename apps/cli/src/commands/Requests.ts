@@ -1,7 +1,8 @@
 /**
  * `dh requests`: webhooks as the environment received them. `list` pages
- * through them newest first, `get` shows one with its headers and body, and
- * `deliveries` what the routing made of one.
+ * through them newest first, `get` shows one with its headers and body,
+ * `deliveries` what the routing made of one, and `replay` sends one again
+ * to where routing sends its source now.
  */
 import { RequestsGroup } from "@durablehooks/api/Api";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
@@ -9,8 +10,16 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Effect, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import * as DeliveryFormat from "../DeliveryFormat.ts";
-import { answerOf, client, environment, sessionEnded, show } from "../Dh.ts";
+import {
+  actedOnEnvironment,
+  answerOf,
+  client,
+  environment,
+  sessionEnded,
+  show,
+} from "../Dh.ts";
 import * as Paging from "../Paging.ts";
+import * as Replay from "../Replay.ts";
 import * as RequestFormat from "../RequestFormat.ts";
 
 const { endpoints } = RequestsGroup;
@@ -94,7 +103,36 @@ const deliveries = Command.make(
   ),
 );
 
+const replay = Command.make(
+  "replay",
+  {
+    id: requestIdArgument("The request to replay, such as req_01..."),
+    destination: Flag.String("destination").pipe(
+      Flag.withDescription(
+        "Replay it only to this destination, of those routing sends its source to",
+      ),
+      Flag.optional,
+    ),
+  },
+  Effect.fn(function* ({ id, destination }) {
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const replayed = yield* api.requests.replay({
+      params: { environmentId, requestId: id },
+      payload: { destination: Option.getOrUndefined(destination) },
+    });
+    yield* actedOnEnvironment(environmentId);
+    yield* show(answerOf(endpoints.replay), replayed, (all) =>
+      Replay.requestReplayed(all, destination),
+    );
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Replay a request to where routing sends its source now: each delivery is attempted again, and one is created for a destination it has none for",
+  ),
+);
+
 export const requests = Command.make("requests").pipe(
   Command.withDescription("Webhooks as they were received"),
-  Command.withSubcommands([list, get, deliveries]),
+  Command.withSubcommands([list, get, deliveries, replay]),
 );

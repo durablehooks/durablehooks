@@ -1,27 +1,40 @@
 /**
  * What the adapter's tests run on: every use case, on the real repositories,
  * on a fresh in-memory SQLite database. Only the dispatch queue, the
- * listeners and the wake-up are stand-ins, and each records what it was
- * given.
+ * listeners, the wake-up and where destinations point now are stand-ins,
+ * and each records what it was given or is set by the test.
  */
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
+import { Replays } from "@durablehooks/delivery/application/Replays";
+import { Destinations } from "@durablehooks/delivery/application/Destinations";
 import {
   type DispatchMessage,
   DispatchQueue,
   DispatchQueueError,
 } from "@durablehooks/delivery/application/DispatchQueue";
 import { Listeners } from "@durablehooks/delivery/application/Listeners";
+import { RetryPolicy } from "@durablehooks/delivery/application/RetryPolicy";
 import {
   type ReceiveRequestInput,
   Requests,
 } from "@durablehooks/delivery/application/Requests";
 import { Sweep } from "@durablehooks/delivery/application/Sweep";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
+import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
+import { defaultWaits } from "@durablehooks/delivery/domain/RetrySchedule";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Routing } from "@durablehooks/routing/application/Routing";
-import { Context, DateTime, Effect, Layer, Option, Ref } from "effect";
+import {
+  Context,
+  DateTime,
+  type Duration,
+  Effect,
+  Layer,
+  Option,
+  Ref,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 import * as BunDatabase from "../src/BunDatabase.ts";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
@@ -125,6 +138,37 @@ const WakeupTest = Layer.effect(
   }),
 );
 
+/**
+ * Where each destination points now, as routing would say: keyed by name.
+ * Empty at first, as if routing had none of them: a delivery then keeps
+ * what it was created with.
+ */
+export class TestDestinations extends Context.Service<
+  TestDestinations,
+  { readonly current: Ref.Ref<ReadonlyMap<string, DeliveryTarget>> }
+>()("@durablehooks/sqlite/test/TestDestinations") {
+  static readonly layer = Layer.effect(
+    TestDestinations,
+    Effect.map(
+      Ref.make<ReadonlyMap<string, DeliveryTarget>>(new Map()),
+      (current) => ({ current }),
+    ),
+  );
+}
+
+const DestinationsTest = Layer.effect(
+  Destinations,
+  Effect.gen(function* () {
+    const destinations = yield* TestDestinations;
+    return Destinations.of({
+      find: (name) =>
+        Effect.map(Ref.get(destinations.current), (current) =>
+          Option.fromNullishOr(current.get(name)),
+        ),
+    });
+  }),
+);
+
 const Repositories = Layer.mergeAll(
   RequestRepositorySqlite.layer,
   DeliveryRepositorySqlite.layer,
@@ -132,23 +176,44 @@ const Repositories = Layer.mergeAll(
   StatsRepositorySqlite.layer,
 );
 
-/** A fresh, migrated, in-memory database and every use case on top of it. */
-export const TestLayer = Layer.mergeAll(
-  Requests.layer,
-  Deliveries.layer,
-  DeliveryReads.layer,
-  Sweep.layer,
-  Routing.layer,
-  ActivityOverview.layer,
-).pipe(
-  Layer.provide(Repositories),
-  Layer.provide(Layer.mergeAll(DispatchQueueTest, ListenersTest, WakeupTest)),
-  Layer.provideMerge(
-    Layer.mergeAll(TestQueue.layer, TestListeners.layer, TestWakeup.layer),
-  ),
-  Layer.provideMerge(BunDatabase.layer({ filename: ":memory:" })),
-  Layer.provide(SecureRandom.layerWebCrypto),
-);
+/**
+ * A fresh, migrated, in-memory database and every use case on top of it,
+ * retrying on these waits.
+ */
+export const testLayerWith = (waits: ReadonlyArray<Duration.Duration>) =>
+  Layer.mergeAll(
+    Requests.layer,
+    Deliveries.layer,
+    DeliveryReads.layer,
+    Replays.layer,
+    Sweep.layer,
+    Routing.layer,
+    ActivityOverview.layer,
+  ).pipe(
+    Layer.provide(Repositories),
+    Layer.provide(
+      Layer.mergeAll(
+        DispatchQueueTest,
+        ListenersTest,
+        WakeupTest,
+        DestinationsTest,
+        RetryPolicy.layerWith(waits),
+      ),
+    ),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        TestQueue.layer,
+        TestListeners.layer,
+        TestWakeup.layer,
+        TestDestinations.layer,
+      ),
+    ),
+    Layer.provideMerge(BunDatabase.layer({ filename: ":memory:" })),
+    Layer.provide(SecureRandom.layerWebCrypto),
+  );
+
+/** The test layer on the default retry schedule. */
+export const TestLayer = testLayerWith(defaultWaits);
 
 export const environmentId = EnvironmentId.make(
   "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",

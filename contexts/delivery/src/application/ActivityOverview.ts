@@ -70,6 +70,7 @@ export class ActivityOverview extends Context.Service<
             at,
             delivered: row?.delivered ?? 0,
             failed: row?.failed ?? 0,
+            retried: row?.retried ?? 0,
           });
         }
 
@@ -80,6 +81,7 @@ export class ActivityOverview extends Context.Service<
             received: 0,
             delivered: 0,
             failed: 0,
+            retried: 0,
           };
         for (const row of received) {
           sources.set(row.source, {
@@ -92,6 +94,7 @@ export class ActivityOverview extends Context.Service<
             ...sourceNamed(row.source),
             delivered: row.delivered,
             failed: row.failed,
+            retried: row.retried,
           });
         }
 
@@ -109,6 +112,7 @@ export class ActivityOverview extends Context.Service<
           receivedBefore: sum(receivedBefore.map((row) => row.received)),
           delivered: sum(steps.map((step) => step.delivered)),
           failed: sum(steps.map((step) => step.failed)),
+          retried: sum(steps.map((step) => step.retried)),
           pending,
           responseMillis:
             median === null || p95 === null ? null : { median, p95 },
@@ -116,7 +120,12 @@ export class ActivityOverview extends Context.Service<
           sources: [...sources.values()].sort(
             (a, b) => b.received - a.received,
           ),
-          destinations: [...byDestination].sort((a, b) => b.failed - a.failed),
+          // A destination whose attempts are being retried is failing too,
+          // a day before its deliveries run out of retries and count as
+          // failed: it comes before the ones with nothing wrong.
+          destinations: [...byDestination].sort(
+            (a, b) => b.failed - a.failed || b.retried - a.retried,
+          ),
         });
       });
 

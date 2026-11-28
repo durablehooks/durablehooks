@@ -47,7 +47,9 @@ const delivery = (
     status,
     createdAt: at(n),
     completedAt: status === "pending" ? null : at(completedSecond ?? n),
+    readyAt: at(n),
     attemptCount: status === "pending" ? 0 : 1,
+    retries: 0,
     lastOutcome: status === "delivered" ? "Responded" : null,
     lastDurationMillis: status === "delivered" ? 12 : null,
     responseStatus: status === "delivered" ? 200 : null,
@@ -55,12 +57,29 @@ const delivery = (
     claimedUntil: null,
   });
 
+/** Delivery `n` waiting for a retry, after `attempts` attempts. */
+const retrying = (n: number, attempts: number) =>
+  new Delivery({
+    ...delivery(n, "pending"),
+    attemptCount: attempts,
+    retries: attempts,
+    lastOutcome: "Responded",
+    responseStatus: 503,
+    readyAt: at(n + 30),
+    dueAt: at(n + 30),
+  });
+
 const shown = (events: ReadonlyArray<Tail.TailEvent>) =>
-  events.map((event) =>
-    event._tag === "Received"
-      ? `received ${event.request.id}`
-      : `${event.delivery.status} ${event.delivery.id}`,
-  );
+  events.map((event) => {
+    switch (event._tag) {
+      case "Received":
+        return `received ${event.request.id}`;
+      case "Retrying":
+        return `retrying ${event.delivery.id} after ${event.delivery.attemptCount}`;
+      case "Settled":
+        return `${event.delivery.status} ${event.delivery.id}`;
+    }
+  });
 
 describe("Tail.start", () => {
   test("starts after the newest of each, and waits for nothing", () => {
@@ -148,13 +167,17 @@ describe("Tail.observe", () => {
   test("a delivery seen pending is shown once it settles, and only then", () => {
     const first = Tail.observe(empty, [request(1)], [delivery(1, "pending")]);
     expect(shown(first.events)).toEqual([`received ${requestId(1)}`]);
-    expect(first.seen.pending).toEqual([deliveryId(1)]);
+    expect(first.seen.pending).toEqual([
+      { id: deliveryId(1), attemptCount: 0 },
+    ]);
     expect(first.seen.lastDelivery).toBe(deliveryId(1));
 
     // Still pending: nothing to show, still waiting.
     const second = Tail.observe(first.seen, [], [delivery(1, "pending")]);
     expect(second.events).toEqual([]);
-    expect(second.seen.pending).toEqual([deliveryId(1)]);
+    expect(second.seen.pending).toEqual([
+      { id: deliveryId(1), attemptCount: 0 },
+    ]);
 
     const third = Tail.observe(second.seen, [], [delivery(1, "delivered")]);
     expect(shown(third.events)).toEqual([`delivered ${deliveryId(1)}`]);
@@ -199,8 +222,54 @@ describe("Tail.observe", () => {
       [delivery(3, "pending"), delivery(4, "pending")],
     );
     expect(events).toEqual([]);
-    expect(after.pending).toEqual([deliveryId(4)]);
+    expect(after.pending).toEqual([{ id: deliveryId(4), attemptCount: 0 }]);
     expect(after.lastDelivery).toBe(deliveryId(4));
+  });
+
+  test("each failed attempt a watched delivery has is shown, until it settles", () => {
+    const first = Tail.observe(empty, [request(1)], [delivery(1, "pending")]);
+    const once = Tail.observe(first.seen, [], [retrying(1, 1)]);
+    expect(shown(once.events)).toEqual([`retrying ${deliveryId(1)} after 1`]);
+    expect(once.seen.pending).toEqual([{ id: deliveryId(1), attemptCount: 1 }]);
+
+    // Looked at again while it waits: nothing new.
+    expect(Tail.observe(once.seen, [], [retrying(1, 1)]).events).toEqual([]);
+
+    // Two attempts failed between two looks: one line, with both counted.
+    const twice = Tail.observe(once.seen, [], [retrying(1, 3)]);
+    expect(shown(twice.events)).toEqual([`retrying ${deliveryId(1)} after 3`]);
+
+    const failed = Tail.observe(twice.seen, [], [delivery(1, "failed")]);
+    expect(shown(failed.events)).toEqual([`failed ${deliveryId(1)}`]);
+    expect(failed.seen.pending).toEqual([]);
+  });
+
+  test("a delivery first seen already retrying is shown retrying, after its request", () => {
+    const { events } = Tail.observe(empty, [request(1)], [retrying(1, 1)]);
+    expect(shown(events)).toEqual([
+      `received ${requestId(1)}`,
+      `retrying ${deliveryId(1)} after 1`,
+    ]);
+  });
+
+  test("a retrying event can be printed, and read back", () => {
+    const { events } = Tail.observe(empty, [], [retrying(1, 2)]);
+    const codec = Schema.toCodecJson(Tail.TailEvent);
+    const printed = events.map((event) => Schema.encodeSync(codec)(event));
+    expect(printed).toMatchObject([
+      {
+        _tag: "Retrying",
+        delivery: {
+          id: deliveryId(1),
+          status: "pending",
+          attemptCount: 2,
+          responseStatus: 503,
+        },
+      },
+    ]);
+    expect(
+      printed.map((each) => Schema.decodeUnknownSync(codec)(each)),
+    ).toEqual([...events]);
   });
 });
 
@@ -208,7 +277,10 @@ describe("Tail.toFollow", () => {
   const waiting = (count: number): Tail.Seen => ({
     lastRequest: null,
     lastDelivery: null,
-    pending: Array.from({ length: count }, (_, n) => deliveryId(n + 1)),
+    pending: Array.from({ length: count }, (_, n) => ({
+      id: deliveryId(n + 1),
+      attemptCount: 0,
+    })),
   });
 
   test("asks about at most a few each look, and the rest the next", () => {
@@ -229,7 +301,7 @@ describe("Tail.toFollow", () => {
   test("asks about all of them when there are few", () => {
     const { ask, seen } = Tail.toFollow(waiting(3));
     expect(ask).toEqual([deliveryId(1), deliveryId(2), deliveryId(3)]);
-    expect(seen.pending).toEqual(ask);
+    expect(seen.pending.map((watched) => watched.id)).toEqual([...ask]);
   });
 
   test("a delivery still pending keeps its place; a settled one goes", () => {
@@ -239,7 +311,10 @@ describe("Tail.toFollow", () => {
       [],
       [delivery(2, "delivered"), delivery(1, "pending")],
     );
-    expect(after.seen.pending).toEqual([deliveryId(1), deliveryId(3)]);
+    expect(after.seen.pending).toEqual([
+      { id: deliveryId(1), attemptCount: 0 },
+      { id: deliveryId(3), attemptCount: 0 },
+    ]);
   });
 });
 
@@ -253,11 +328,12 @@ describe("Tail.observe follows at most maxFollowed", () => {
       (_, n) => new Delivery({ ...delivery(1, "pending"), id: idAt(n) }),
     );
     const { seen } = Tail.observe(Tail.start([], []), [], many);
-    expect(seen.pending).toHaveLength(Tail.maxFollowed);
-    expect(seen.pending).not.toContain(idAt(0));
-    expect(seen.pending).not.toContain(idAt(1));
-    expect(seen.pending).toContain(idAt(2));
-    expect(seen.pending).toContain(idAt(count - 1));
+    const followed = seen.pending.map((watched) => watched.id);
+    expect(followed).toHaveLength(Tail.maxFollowed);
+    expect(followed).not.toContain(idAt(0));
+    expect(followed).not.toContain(idAt(1));
+    expect(followed).toContain(idAt(2));
+    expect(followed).toContain(idAt(count - 1));
   });
 });
 

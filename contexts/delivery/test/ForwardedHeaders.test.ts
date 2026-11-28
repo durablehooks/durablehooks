@@ -5,6 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { DeliveryId } from "../src/domain/DeliveryId.ts";
 import {
+  attemptHeader,
   deliveryIdHeader,
   forwardedHeaders,
   requestIdHeader,
@@ -14,6 +15,7 @@ import { RequestId } from "../src/domain/RequestId.ts";
 const ids = {
   requestId: RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
   deliveryId: DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+  attempt: 2,
 };
 
 describe("forwardedHeaders", () => {
@@ -54,20 +56,22 @@ describe("forwardedHeaders", () => {
     );
 
     expect(Object.keys(headers).sort()).toEqual(
-      [requestIdHeader, deliveryIdHeader].sort(),
+      [requestIdHeader, deliveryIdHeader, attemptHeader].sort(),
     );
   });
 
-  test("names the request and the delivery, over anything the sender said", () => {
+  test("names the request, the delivery and the attempt, over anything the sender said", () => {
     const headers = forwardedHeaders(
       {
         [requestIdHeader]: "req_forged",
         [deliveryIdHeader]: "dlv_forged",
+        [attemptHeader]: "99",
       },
       ids,
     );
 
     expect(headers[requestIdHeader]).toBe(ids.requestId);
     expect(headers[deliveryIdHeader]).toBe(ids.deliveryId);
+    expect(headers[attemptHeader]).toBe("2");
   });
 });

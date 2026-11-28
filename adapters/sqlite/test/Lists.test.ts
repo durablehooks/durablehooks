@@ -2,10 +2,10 @@
  * The lists the dashboard and `dh` read, narrowed by source, state and
  * time, run for real against SQLite in memory.
  */
-import { describe, expect } from "bun:test";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
-import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
 import { Requests } from "@durablehooks/delivery/application/Requests";
+import { describe, expect } from "bun:test";
+import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
 import {
   type AttemptOutcome,
   Responded,
@@ -17,7 +17,13 @@ import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import { it } from "@durablehooks/testing/it";
 import { DateTime, Effect } from "effect";
 import { TestClock } from "effect/testing";
-import { receiveInput, TestLayer } from "./support.ts";
+import { receiveInput, testLayerWith } from "./support.ts";
+
+/**
+ * Retries off: these tests are about lists, and want a failed attempt to
+ * fail its delivery at once.
+ */
+const TestLayer = testLayerWith([]);
 
 const billing = {
   destination: "billing",
@@ -60,6 +66,8 @@ const settle = (
       return yield* Effect.die(new Error("no delivery was created"));
     }
     const deliveries = yield* Deliveries;
+    // As a dispatcher does: it reports only what it claimed.
+    yield* deliveries.claim(deliveryId);
     return yield* deliveries.recordAttempt(
       {
         deliveryId,

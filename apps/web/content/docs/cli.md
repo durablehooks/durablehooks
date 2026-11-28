@@ -113,6 +113,22 @@ dh activity --window 24h                # counts over 1h, 24h or 7d
 `dh tail` ends on Ctrl-C with exit code 0. A list shows up to 100 with `--limit`, and the next page with `--before` and
 the last id shown. `--since` takes `90m`, `24h`, `7d` and the like.
 
+`dh tail` prints a line for each attempt that failed and will be retried,
+with the time of the next one, and a line when the delivery settles.
+
+## Replaying
+
+```bash
+dh deliveries replay dlv_01...          # one delivery, whatever became of it
+dh deliveries replay --failed           # every failed delivery
+dh deliveries replay --failed --destination app --since 24h
+dh requests replay req_01...            # to every destination its source goes to now
+dh requests replay req_01... --destination app
+```
+
+A replay is another attempt of the same delivery. See
+[Deliveries](/docs/deliveries#replay).
+
 ## Workspaces, environments and keys
 
 ```bash

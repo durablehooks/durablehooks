@@ -33,7 +33,9 @@ const delivery = (overrides: Partial<Delivery> = {}) => {
     status: "pending",
     createdAt: at,
     completedAt: settled ? at : null,
+    readyAt: at,
     attemptCount: settled ? 1 : 0,
+    retries: 0,
     lastOutcome: null,
     lastDurationMillis: null,
     responseStatus: null,
@@ -48,6 +50,7 @@ const attempt = (outcome: Attempt["outcome"]) =>
     id: AttemptId.make("att_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
     deliveryId,
     number: 1,
+    url: "http://localhost:3000/hooks",
     startedAt: at,
     durationMillis: 42,
     outcome,
@@ -112,6 +115,108 @@ describe("DeliveryFormat", () => {
     );
 
     expect(text).toContain("unreachable: connection refused");
+  });
+
+  test("a delivery waiting for a retry says so, and when its next attempt is", () => {
+    const next = DateTime.makeUnsafe("2026-11-26T12:00:31Z");
+    const waiting = delivery({
+      attemptCount: 1,
+      retries: 1,
+      responseStatus: 503,
+      readyAt: next,
+      dueAt: next,
+    });
+    expect(DeliveryFormat.summaryLine(waiting)).toBe(
+      "dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC  2026-11-26T12:00:00.000Z  pending    503  app (http://localhost:3000/hooks)  retrying: next attempt at 2026-11-26T12:00:31.000Z",
+    );
+    const text = DeliveryFormat.detail(
+      new DeliveryDetail({
+        delivery: waiting,
+        attempts: [
+          attempt(
+            new Responded({
+              status: 503,
+              contentType: null,
+              bodyExcerpt: new Uint8Array(),
+            }),
+          ),
+        ],
+      }),
+    );
+    expect(text.split("\n").at(-1)).toBe(
+      "attempt 2  2026-11-26T12:00:31.000Z  to come: a retry, after attempt 1 failed",
+    );
+  });
+
+  test("a replayed delivery owed its next attempt says so under its attempts", () => {
+    const text = DeliveryFormat.detail(
+      new DeliveryDetail({
+        delivery: delivery({ attemptCount: 1, retries: 0 }),
+        attempts: [attempt(new Unreachable({ reason: "refused" }))],
+      }),
+    );
+    expect(
+      DeliveryFormat.summaryLine(delivery({ attemptCount: 1 })),
+    ).not.toContain("retrying");
+    expect(text.split("\n").at(-1)).toBe(
+      "attempt 2  to come, now: the delivery was replayed",
+    );
+  });
+
+  test("a failed delivery says how many attempts it had", () => {
+    expect(
+      DeliveryFormat.summaryLine(
+        delivery({ status: "failed", attemptCount: 10, responseStatus: 500 }),
+      ),
+    ).toEndWith("app (http://localhost:3000/hooks)  after 10 attempts");
+    expect(
+      DeliveryFormat.summaryLine(
+        delivery({ status: "failed", attemptCount: 1 }),
+      ),
+    ).toEndWith("  after 1 attempt");
+  });
+
+  test("an attempt sent before its destination's URL changed says where it went", () => {
+    const text = DeliveryFormat.detail(
+      new DeliveryDetail({
+        delivery: delivery({ status: "failed" }),
+        attempts: [
+          new Attempt({
+            ...attempt(new Unreachable({ reason: "refused" })),
+            url: "http://localhost:4000/old",
+          }),
+        ],
+      }),
+    );
+    expect(text).toContain(
+      "unreachable: refused  sent to http://localhost:4000/old",
+    );
+    // One that went where the delivery goes now does not repeat it.
+    expect(
+      DeliveryFormat.detail(
+        new DeliveryDetail({
+          delivery: delivery({ status: "failed" }),
+          attempts: [attempt(new Unreachable({ reason: "refused" }))],
+        }),
+      ),
+    ).not.toContain("sent to");
+  });
+
+  test("a retry line says when tail saw it, the outcome, and when the next attempt is", () => {
+    expect(
+      DeliveryFormat.retryLine(
+        delivery({
+          attemptCount: 2,
+          retries: 2,
+          responseStatus: 503,
+          readyAt: DateTime.makeUnsafe("2026-11-26T12:02:00Z"),
+          dueAt: DateTime.makeUnsafe("2026-11-26T12:02:00Z"),
+        }),
+        DateTime.makeUnsafe("2026-11-26T12:00:05Z"),
+      ),
+    ).toBe(
+      "2026-11-26T12:00:05.000Z  <--  dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC  retrying   503  app (http://localhost:3000/hooks)  for req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  attempt 2 failed, next at 2026-11-26T12:02:00.000Z",
+    );
   });
 
   test("a delivery with no attempt yet says so", () => {

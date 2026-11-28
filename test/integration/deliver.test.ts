@@ -2,7 +2,11 @@
  * Delivery, end to end, on the stack run locally: routing is applied through
  * the API, a webhook goes in through ingest, crosses the queue, is sent by
  * the dispatcher to a real HTTP server in this process, and the attempt is
- * read back through the API.
+ * read back through the API. A failed attempt is retried, on waits of a
+ * second set for these tests, through the object's alarm and the queue.
+ * A delivery or a request replayed through the API is sent again the same
+ * way, and a destination given a new URL reaches a delivery waiting for
+ * its retry.
  */
 import {
   afterAll as afterAllBun,
@@ -11,12 +15,19 @@ import {
 } from "bun:test";
 import * as Test from "@alchemy.run/test/Bun";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
-import { DateTime, Effect, Schema } from "effect";
+import { DateTime, Effect, Schedule, Schema } from "effect";
 import * as Stack from "./Stack.ts";
 
 // Sign-in off, as `bun run dev` runs it: any environment can be used.
 process.env["DURABLEHOOKS_AUTH"] = "false";
+// Two retries a second apart, so a failing destination is tried three
+// times and fails in seconds, not a day.
+process.env["DURABLEHOOKS_RETRY_SECONDS"] = "1,1";
+
+/** How many times a destination that never succeeds is tried. */
+const attemptsUntilFailed = 3;
 
 const { test, stack } = Stack.make();
 const { timeout } = Stack;
@@ -31,6 +42,15 @@ interface Seen {
 
 let destination: ReturnType<typeof Bun.serve>;
 const seen: Array<Seen> = [];
+/** The deliveries `/flaky` has already refused once. */
+const refusedOnce = new Set<string>();
+/** The keys of `/until-fixed/<key>` that now answer 200. */
+const fixed = new Set<string>();
+/** Lets `/held` answer: until then it keeps the attempt waiting. */
+let release: () => void = () => {};
+const held = new Promise<void>((resolve) => {
+  release = resolve;
+});
 
 beforeAllBun(() => {
   destination = Bun.serve({
@@ -43,9 +63,30 @@ beforeAllBun(() => {
         headers: Object.fromEntries(request.headers),
         body: new Uint8Array(await request.arrayBuffer()),
       });
-      return url.pathname === "/broken"
-        ? new Response("not today", { status: 500 })
-        : new Response("thanks");
+      if (url.pathname === "/broken") {
+        return new Response("not today", { status: 500 });
+      }
+      // Fails until the test says it is fixed.
+      if (url.pathname.startsWith("/until-fixed/")) {
+        const key = url.pathname.slice("/until-fixed/".length);
+        return fixed.has(key)
+          ? new Response("fixed")
+          : new Response("still broken", { status: 500 });
+      }
+      // Fails, once the test lets it answer.
+      if (url.pathname === "/held") {
+        await held;
+        return new Response("moved away", { status: 503 });
+      }
+      // Fails each delivery's first attempt, and answers every other.
+      if (url.pathname === "/flaky") {
+        const id = request.headers.get("x-durablehooks-delivery-id") ?? "";
+        if (!refusedOnce.has(id)) {
+          refusedOnce.add(id);
+          return new Response("try again", { status: 503 });
+        }
+      }
+      return new Response("thanks");
     },
   });
 });
@@ -91,7 +132,20 @@ const setUp = (
     const settled = (deliveryId: DeliveryId) =>
       Stack.settled(api, environmentId, deliveryId);
 
-    return { api, environmentId, post, settled };
+    /** Waits for the destination server to have been sent this delivery. */
+    const arrived = (deliveryId: DeliveryId) =>
+      Effect.suspend(() =>
+        seen.some(
+          (request) =>
+            request.headers["x-durablehooks-delivery-id"] === deliveryId,
+        )
+          ? Effect.void
+          : Effect.fail("not yet" as const),
+      ).pipe(
+        Effect.retry({ schedule: Schedule.spaced("50 millis"), times: 400 }),
+      );
+
+    return { api, environmentId, post, settled, arrived };
   });
 
 test(
@@ -127,6 +181,7 @@ test(
     expect(arrived[0]?.headers["stripe-signature"]).toBe("t=1,v1=abc");
     expect(arrived[0]?.headers["content-type"]).toBe("application/json");
     expect(arrived[0]?.headers["x-durablehooks-request-id"]).toBe(received.id);
+    expect(arrived[0]?.headers["x-durablehooks-attempt"]).toBe("1");
   }),
   timeout,
 );
@@ -151,12 +206,64 @@ test(
 
     expect(received.deliveries).toHaveLength(3);
     expect(byDestination["app"]?.delivery.status).toBe("delivered");
+    expect(byDestination["app"]?.attempts).toHaveLength(1);
     expect(byDestination["broken"]?.delivery.status).toBe("failed");
     expect(byDestination["broken"]?.delivery.responseStatus).toBe(500);
-    expect(byDestination["gone"]?.delivery.status).toBe("failed");
-    expect(byDestination["gone"]?.attempts[0]?.outcome._tag).toBe(
-      "Unreachable",
+    expect(byDestination["broken"]?.delivery.attemptCount).toBe(
+      attemptsUntilFailed,
     );
+    expect(
+      byDestination["broken"]?.attempts.map((attempt) => attempt.number),
+    ).toEqual([1, 2, 3]);
+    expect(byDestination["gone"]?.delivery.status).toBe("failed");
+    expect(
+      byDestination["gone"]?.attempts.map((attempt) => attempt.outcome._tag),
+    ).toEqual(["Unreachable", "Unreachable", "Unreachable"]);
+    // Each attempt reached the destination, numbered.
+    const brokenId = byDestination["broken"]?.delivery.id;
+    expect(
+      seen
+        .filter(
+          (request) =>
+            request.headers["x-durablehooks-delivery-id"] === brokenId,
+        )
+        .map((request) => request.headers["x-durablehooks-attempt"]),
+    ).toEqual(["1", "2", "3"]);
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "a destination that fails once and then answers is delivered on its retry",
+  Effect.gen(function* () {
+    const { post, settled } = yield* setUp((base) => ({
+      app: `${base}/flaky`,
+    }));
+
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    const detail = yield* settled(deliveryId);
+
+    expect(detail.delivery.status).toBe("delivered");
+    expect(detail.delivery.attemptCount).toBe(2);
+    expect(detail.delivery.retries).toBe(1);
+    expect(
+      detail.attempts.map((attempt) => [
+        attempt.number,
+        attempt.outcome._tag === "Responded" ? attempt.outcome.status : null,
+        attempt.url,
+      ]),
+    ).toEqual([
+      [1, 503, detail.delivery.url],
+      [2, 200, detail.delivery.url],
+    ]);
+    const arrived = seen.filter(
+      (request) => request.headers["x-durablehooks-delivery-id"] === deliveryId,
+    );
+    expect(
+      arrived.map((request) => request.headers["x-durablehooks-attempt"]),
+    ).toEqual(["1", "2"]);
   }),
   timeout,
 );
@@ -296,23 +403,215 @@ test(
       ]),
     ).toEqual([
       ["app", "delivered", 1, "Responded"],
-      ["crm", "failed", 1, "Responded"],
+      ["crm", "failed", attemptsUntilFailed, "Responded"],
     ]);
     expect(failed.items.map((item) => item.destination)).toEqual(["crm"]);
     expect(toApp.items.map((item) => item.status)).toEqual(["delivered"]);
     expect(hour.received).toBe(2);
     expect(hour.delivered).toBe(1);
     expect(hour.failed).toBe(1);
+    expect(hour.retried).toBe(attemptsUntilFailed - 1);
     expect(hour.pending).toBe(0);
     expect(hour.responseMillis).not.toBeNull();
     expect(hour.steps).toHaveLength(12);
     expect(hour.sources).toEqual([
-      { source: "linear", received: 1, delivered: 0, failed: 0 },
-      { source: "stripe", received: 1, delivered: 1, failed: 1 },
+      { source: "linear", received: 1, delivered: 0, failed: 0, retried: 0 },
+      { source: "stripe", received: 1, delivered: 1, failed: 1, retried: 2 },
     ]);
     expect(hour.destinations).toEqual([
-      { destination: "crm", delivered: 0, failed: 1 },
-      { destination: "app", delivered: 1, failed: 0 },
+      { destination: "crm", delivered: 0, failed: 1, retried: 2 },
+      { destination: "app", delivered: 1, failed: 0, retried: 0 },
+    ]);
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "a failed delivery replayed once its destination answers is delivered, as one more attempt of the same delivery",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/until-fixed/replay-one`,
+    }));
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    const failed = yield* settled(deliveryId);
+    expect(failed.delivery.status).toBe("failed");
+
+    fixed.add("replay-one");
+    const replayed = yield* api.deliveries.replay({
+      params: { environmentId, deliveryId },
+    });
+    const delivered = yield* settled(deliveryId);
+
+    expect(replayed.id).toBe(deliveryId);
+    expect(replayed.status).toBe("pending");
+    expect(delivered.delivery.status).toBe("delivered");
+    expect(delivered.delivery.attemptCount).toBe(attemptsUntilFailed + 1);
+    expect(delivered.attempts.map((attempt) => attempt.number)).toEqual([
+      1, 2, 3, 4,
+    ]);
+    expect(
+      seen
+        .filter(
+          (request) =>
+            request.headers["x-durablehooks-delivery-id"] === deliveryId,
+        )
+        .map((request) => request.headers["x-durablehooks-attempt"]),
+    ).toEqual(["1", "2", "3", "4"]);
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "the count of failed deliveries is of those failed now: one once retries run out, none once it is replayed and delivered",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/until-fixed/count-failed`,
+    }));
+    const failedNow = api.deliveries.count({
+      params: { environmentId },
+      query: { status: "failed" },
+    });
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    yield* settled(deliveryId);
+    const failed = yield* failedNow;
+    const toApp = yield* api.deliveries.count({
+      params: { environmentId },
+      query: { status: "failed", destination: "app" },
+    });
+    const toNowhere = yield* api.deliveries.count({
+      params: { environmentId },
+      query: { status: "failed", destination: "nowhere" },
+    });
+
+    fixed.add("count-failed");
+    yield* api.deliveries.replay({ params: { environmentId, deliveryId } });
+    yield* settled(deliveryId);
+    const afterReplay = yield* failedNow;
+    const delivered = yield* api.deliveries.count({
+      params: { environmentId },
+      query: { status: "delivered" },
+    });
+
+    expect(failed).toEqual({ count: 1, more: false });
+    expect(toApp).toEqual({ count: 1, more: false });
+    expect(toNowhere).toEqual({ count: 0, more: false });
+    expect(afterReplay).toEqual({ count: 0, more: false });
+    expect(delivered).toEqual({ count: 1, more: false });
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "the failed deliveries are replayed in bulk: the ids come back, and no cursor when none is left",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/until-fixed/replay-bulk`,
+      ok: `${base}/ok`,
+    }));
+    const first = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const second = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const all = [...first.deliveries, ...second.deliveries];
+    const details = yield* Effect.forEach(all, settled, {
+      concurrency: "unbounded",
+    });
+    const failed = details
+      .filter((detail) => detail.delivery.status === "failed")
+      .map((detail) => detail.delivery.id);
+    expect(failed).toHaveLength(2);
+
+    fixed.add("replay-bulk");
+    const batch = yield* api.deliveries.replayMatching({
+      params: { environmentId },
+      payload: { status: "failed", destination: "app" },
+    });
+    const after = yield* Effect.forEach(batch.replayed, settled, {
+      concurrency: "unbounded",
+    });
+
+    expect([...batch.replayed].sort()).toEqual([...failed].sort());
+    expect(batch.next).toBeNull();
+    expect(after.map((detail) => detail.delivery.status)).toEqual([
+      "delivered",
+      "delivered",
+    ]);
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "a request routing sent nowhere, replayed once routing connects its source, is given its delivery",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/ok`,
+    }));
+    const received = yield* post("/github", new TextEncoder().encode("{}"));
+    expect(received.deliveries).toEqual([]);
+    const requestId = RequestId.make(received.id);
+    const nothing = yield* api.requests.replay({
+      params: { environmentId, requestId },
+      payload: {},
+    });
+
+    yield* api.routing.apply({
+      params: { environmentId },
+      payload: Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: {
+          app: { url: `http://localhost:${destination.port}/ok` },
+        },
+        connections: [{ source: "github", destination: "app" }],
+      }),
+    });
+    const replayed = yield* api.requests.replay({
+      params: { environmentId, requestId },
+      payload: {},
+    });
+    const [created] = replayed;
+    if (created === undefined) throw new Error("no delivery was created");
+    const delivered = yield* settled(created.id);
+    const sentNowhere = yield* api.requests.list({
+      params: { environmentId },
+      query: { deliveries: "none" },
+    });
+
+    expect(nothing).toEqual([]);
+    expect(created.destination).toBe("app");
+    expect(created.requestId).toBe(requestId);
+    expect(delivered.delivery.status).toBe("delivered");
+    expect(sentNowhere.items).toEqual([]);
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "a destination given a new URL reaches a delivery waiting for its retry, and the attempt says where it went",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled, arrived } = yield* setUp(
+      (base) => ({ app: `${base}/held` }),
+    );
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+
+    // The first attempt is at the destination, and fails only once routing
+    // has moved it, so its retry is handed out after the change.
+    yield* arrived(deliveryId);
+    const moved = `http://localhost:${destination.port}/moved`;
+    yield* api.routing.apply({
+      params: { environmentId },
+      payload: routingTo({ app: moved }),
+    });
+    release();
+    const detail = yield* settled(deliveryId);
+
+    expect(detail.delivery.status).toBe("delivered");
+    expect(detail.delivery.url).toBe(moved);
+    expect(detail.attempts.map((attempt) => attempt.url)).toEqual([
+      `http://localhost:${destination.port}/held`,
+      moved,
     ]);
   }),
   timeout,

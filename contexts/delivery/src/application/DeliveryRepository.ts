@@ -1,7 +1,8 @@
 /**
  * The port through which use cases read deliveries, find work for a sender,
  * keep their schedule and record attempts.
- * Deliveries are created with their request, through `RequestRepository`.
+ * Deliveries are created with their request, through `RequestRepository`,
+ * and later only by a replay of the request, through `replay` here.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, type Effect, type Option } from "effect";
@@ -36,6 +37,17 @@ export class DeliveryRepository extends Context.Service<
       readonly destination: string | undefined;
     }) => Effect.Effect<ReadonlyArray<Delivery>, PersistenceError>;
 
+    /**
+     * How many deliveries are in `status` now, narrowed as `list` is, but
+     * no more than `limit`: the count stops there, never reading on.
+     */
+    readonly count: (query: {
+      readonly limit: number;
+      readonly notBefore: DeliveryId | undefined;
+      readonly status: DeliveryStatus;
+      readonly destination: string | undefined;
+    }) => Effect.Effect<number, PersistenceError>;
+
     /** Every delivery a request was given, in the order they were created. */
     readonly ofRequest: (
       id: RequestId,
@@ -66,8 +78,11 @@ export class DeliveryRepository extends Context.Service<
 
     /**
      * The oldest delivery a machine may take at `now` (`Delivery.isTakeable`):
-     * pending, `via: "listen"`, held by nobody, and younger than
-     * `maxWaitForMachine`, whatever its `dueAt`. `None` if there is none.
+     * pending, `via: "listen"`, held by nobody, and ready less than
+     * `maxWaitForMachine` ago, whatever its `dueAt`. `None` if there is
+     * none. A machine's delivery is never retried, so it is ready from the
+     * moment it is pending (created, or replayed), and its `readyAt` is
+     * only where its hour starts.
      */
     readonly oldestForMachine: (
       now: DateTime.Utc,
@@ -108,12 +123,28 @@ export class DeliveryRepository extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<DeliveryId>, PersistenceError>;
 
     /**
+     * Stores what a replay did, with the events that record it: deliveries
+     * it reopened, as they now are, and deliveries it created for requests
+     * that did not have one to that destination. Each created delivery is
+     * counted on its request, so a request routing had sent nowhere is no
+     * longer among those with no delivery. Either all of it is stored or
+     * none of it is.
+     */
+    readonly replay: (input: {
+      readonly reopened: ReadonlyArray<Delivery>;
+      readonly created: ReadonlyArray<Delivery>;
+      readonly events: ReadonlyArray<DeliveryEvent>;
+    }) => Effect.Effect<void, PersistenceError>;
+
+    /**
      * Stores an attempt, the delivery as the attempt left it, and the events
-     * that record both. Either all of it is stored or none of it is.
+     * that record both, and counts the attempt at `at`, when it was
+     * recorded. Either all of it is stored or none of it is.
      */
     readonly recordAttempt: (
       delivery: Delivery,
       attempt: Attempt,
+      at: DateTime.Utc,
       events: ReadonlyArray<DeliveryEvent>,
     ) => Effect.Effect<void, PersistenceError>;
   }

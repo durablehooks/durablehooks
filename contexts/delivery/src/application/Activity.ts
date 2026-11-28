@@ -7,12 +7,16 @@
 import { Schema } from "effect";
 import * as Stats from "../domain/Stats.ts";
 
-/** One bar of the chart: what settled in one step of the window. */
+/**
+ * One bar of the chart: what settled in one step of the window, and how
+ * many attempts failed and were scheduled to be tried again.
+ */
 export const ActivityStep = Schema.Struct({
   /** When the step starts. */
   at: Schema.DateTimeUtc,
   delivered: Schema.Int,
   failed: Schema.Int,
+  retried: Schema.Int,
 });
 export type ActivityStep = typeof ActivityStep.Type;
 
@@ -22,6 +26,7 @@ export const SourceActivity = Schema.Struct({
   received: Schema.Int,
   delivered: Schema.Int,
   failed: Schema.Int,
+  retried: Schema.Int,
 });
 export type SourceActivity = typeof SourceActivity.Type;
 
@@ -29,6 +34,7 @@ export const DestinationActivity = Schema.Struct({
   destination: Schema.String,
   delivered: Schema.Int,
   failed: Schema.Int,
+  retried: Schema.Int,
 });
 export type DestinationActivity = typeof DestinationActivity.Type;
 
@@ -50,6 +56,11 @@ export class Activity extends Schema.Class<Activity>(
   delivered: Schema.Int,
   /** Deliveries settled in the window as failed. */
   failed: Schema.Int,
+  /**
+   * Attempts in the window that failed and left their delivery pending, to
+   * be tried again. A delivery retried three times counts three.
+   */
+  retried: Schema.Int,
   /** Deliveries pending now, whenever they were created. */
   pending: Schema.Int,
   /**
@@ -65,6 +76,6 @@ export class Activity extends Schema.Class<Activity>(
   steps: Schema.Array(ActivityStep),
   /** Busiest first. */
   sources: Schema.Array(SourceActivity),
-  /** Most failures first. */
+  /** Most failures first, then most attempts retried. */
   destinations: Schema.Array(DestinationActivity),
 }) {}

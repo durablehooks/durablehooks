@@ -11,8 +11,13 @@
  *   request it was stored as and its deliveries; `--json` prints ingest's
  *   own answer, and where it was sent goes to stderr.
  * - `dh tail` says on stderr what it is watching, then prints each request
- *   as it arrives (`-->`) and each delivery as it settles (`<--`), until
- *   Ctrl-C. With `--json`, one event per line.
+ *   as it arrives (`-->`), each attempt that failed and will be retried and
+ *   each delivery as it settles (`<--`), until Ctrl-C. With `--json`, one
+ *   event per line: `Received`, `Retrying` or `Settled`.
+ *
+ * The stacks these journeys run on retry twice, a second apart
+ * (`DURABLEHOOKS_RETRY_SECONDS`), so an app that answers 500 is tried
+ * `attemptsUntilFailed` times, three, and the delivery fails in seconds.
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
@@ -20,7 +25,7 @@ import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
 import { journey } from "../../support/Journey.ts";
-import { OpenStack } from "../../support/LocalStack.ts";
+import { attemptsUntilFailed, OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 
 /** `dh send --json`: what ingest answered. */
@@ -32,12 +37,13 @@ const TailLine = Schema.fromJsonString(
       request: Schema.Struct({ id: Schema.String, path: Schema.String }),
     }),
     Schema.Struct({
-      _tag: Schema.Literal("Settled"),
+      _tag: Schema.Literals(["Retrying", "Settled"]),
       delivery: Schema.Struct({
         id: Schema.String,
         requestId: Schema.String,
         status: Schema.String,
         responseStatus: Schema.NullOr(Schema.Number),
+        attemptCount: Schema.Number,
       }),
     }),
   ]),
@@ -158,6 +164,43 @@ journey(
 );
 
 journey(
+  "dh tail prints each attempt at a failing delivery that will be retried, before the line it fails with",
+  Effect.gen(function* () {
+    const { acme, receiver, dh } = yield* routed;
+    yield* acme.script(receiver, { status: 500 });
+    const tail = yield* tailing(dh);
+
+    const answer = yield* dh.json(Accepted.Accepted, "send", "stripe");
+    const [deliveryId = ""] = answer.deliveries;
+    yield* tail.line(
+      new RegExp(
+        `<--  ${deliveryId}  failed     500  app \\(.+\\)  for ${answer.id}$`,
+      ),
+      "45 seconds",
+    );
+
+    // One line for each attempt but the last, with when the next is, and
+    // all of them before the delivery's last line.
+    const lines = (yield* tail.outputOf("stdout"))
+      .split("\n")
+      .filter((line) => line.includes(deliveryId));
+    const retried = Array.from(
+      { length: attemptsUntilFailed - 1 },
+      (_, index) =>
+        new RegExp(
+          `<--  ${deliveryId}  retrying   500  app \\(.+\\)  for ${answer.id}  attempt ${index + 1} failed, next at \\d{4}-`,
+        ),
+    );
+    expect(lines).toHaveLength(attemptsUntilFailed);
+    retried.forEach((pattern, index) => {
+      expect(lines[index]).toMatch(pattern);
+    });
+    expect(lines.at(-1)).toContain("failed     500");
+  }),
+  { timeout: 90_000 },
+);
+
+journey(
   "dh tail --json prints one event per line, a failed delivery among them",
   Effect.gen(function* () {
     const { acme, receiver, dh } = yield* routed;
@@ -166,7 +209,7 @@ journey(
 
     const answer = yield* dh.json(Accepted.Accepted, "send", "stripe");
     const [deliveryId = ""] = answer.deliveries;
-    yield* tail.line(new RegExp(`"Settled".*"${deliveryId}"`), "30 seconds");
+    yield* tail.line(new RegExp(`"Settled".*"${deliveryId}"`), "45 seconds");
 
     const lines = (yield* tail.outputOf("stdout"))
       .split("\n")
@@ -174,9 +217,20 @@ journey(
     const events = yield* Effect.forEach(lines, (line) =>
       Schema.decodeUnknownEffect(TailLine)(line),
     );
-    // Decoding keeps only the fields named above, so they compare whole.
+    // Decoding keeps only the fields named above, so they compare whole:
+    // the request, each attempt that was retried, then the outcome.
     expect(events).toEqual([
       { _tag: "Received", request: { id: answer.id, path: "/stripe" } },
+      ...Array.from({ length: attemptsUntilFailed - 1 }, (_, index) => ({
+        _tag: "Retrying" as const,
+        delivery: {
+          id: deliveryId,
+          requestId: answer.id,
+          status: "pending",
+          responseStatus: 500,
+          attemptCount: index + 1,
+        },
+      })),
       {
         _tag: "Settled",
         delivery: {
@@ -184,6 +238,7 @@ journey(
           requestId: answer.id,
           status: "failed",
           responseStatus: 500,
+          attemptCount: attemptsUntilFailed,
         },
       },
     ]);

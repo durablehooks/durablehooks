@@ -3,7 +3,14 @@
  * person, a time, some rows.
  */
 import { Activity } from "@durablehooks/delivery/application/Activity";
+import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { RequestListItem } from "@durablehooks/delivery/application/RequestPage";
+import {
+  Attempt,
+  type AttemptOutcome,
+  Responded,
+} from "@durablehooks/delivery/domain/Attempt";
+import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -48,7 +55,8 @@ export const request = (
 
 /**
  * A failed delivery, unless told otherwise. One told it is pending is
- * pending as a delivery is: due a look, and with no attempt yet.
+ * pending as a delivery is: with no attempt yet, and due a look when it is
+ * ready, or half a minute after it was made.
  */
 export const delivery = (
   index: number,
@@ -65,7 +73,9 @@ export const delivery = (
     status: "failed",
     createdAt: DateTime.makeUnsafe("2026-11-27T11:54:00Z"),
     completedAt: DateTime.makeUnsafe("2026-11-27T11:54:01Z"),
+    readyAt: DateTime.makeUnsafe("2026-11-27T11:54:00Z"),
     attemptCount: 1,
+    retries: 0,
     lastOutcome: "Responded",
     lastDurationMillis: 212,
     responseStatus: 500,
@@ -75,10 +85,63 @@ export const delivery = (
       ? {
           completedAt: null,
           attemptCount: 0,
-          dueAt: DateTime.makeUnsafe("2026-11-27T11:54:30Z"),
+          dueAt:
+            overrides.readyAt ?? DateTime.makeUnsafe("2026-11-27T11:54:30Z"),
         }
       : {}),
     ...overrides,
+  });
+
+/** An answer of `status`, with `body` as what the destination said. */
+export const answered = (status: number, body = ""): AttemptOutcome =>
+  new Responded({
+    status,
+    contentType: "application/json",
+    bodyExcerpt: new TextEncoder().encode(body),
+  });
+
+/** Attempt `number` of delivery `index`, started at `startedAt`. */
+export const attempt = (
+  index: number,
+  number: number,
+  overrides: Partial<Attempt> = {},
+): Attempt =>
+  new Attempt({
+    id: AttemptId.make(`att_${ulid(index).slice(0, -2)}${number}${index % 10}`),
+    deliveryId: deliveryId(index),
+    number,
+    url: "https://api.acme.test/webhooks/clerk",
+    startedAt: DateTime.makeUnsafe("2026-11-27T11:54:00Z"),
+    durationMillis: 184,
+    outcome: answered(503),
+    ...overrides,
+  });
+
+/**
+ * Delivery `index` waiting for a retry: two attempts failed with 503, a
+ * minute apart, and the next is at 12:04:00, four minutes after `now`.
+ */
+export const retrying = (index: number): DeliveryDetail =>
+  new DeliveryDetail({
+    delivery: delivery(index, {
+      status: "pending",
+      completedAt: null,
+      attemptCount: 2,
+      retries: 2,
+      responseStatus: 503,
+      readyAt: DateTime.makeUnsafe("2026-11-27T12:04:00Z"),
+      dueAt: DateTime.makeUnsafe("2026-11-27T12:04:00Z"),
+    }),
+    attempts: [
+      attempt(index, 1, {
+        startedAt: DateTime.makeUnsafe("2026-11-27T11:54:00Z"),
+        durationMillis: 1000,
+      }),
+      attempt(index, 2, {
+        startedAt: DateTime.makeUnsafe("2026-11-27T11:55:01Z"),
+        durationMillis: 1000,
+      }),
+    ],
   });
 
 export const activity = (overrides: Partial<Activity> = {}): Activity =>
@@ -91,6 +154,7 @@ export const activity = (overrides: Partial<Activity> = {}): Activity =>
     receivedBefore: 11_547,
     delivered: 13_904,
     failed: 40,
+    retried: 0,
     pending: 3,
     responseMillis: { median: 142, p95: 611 },
     steps: [
@@ -98,22 +162,36 @@ export const activity = (overrides: Partial<Activity> = {}): Activity =>
         at: DateTime.makeUnsafe("2026-11-27T11:00:00Z"),
         delivered: 600,
         failed: 14,
+        retried: 0,
       },
       {
         at: DateTime.makeUnsafe("2026-11-27T12:00:00Z"),
         delivered: 300,
         failed: 0,
+        retried: 0,
       },
     ],
     sources: [
-      { source: "stripe", received: 8214, delivered: 9000, failed: 0 },
-      { source: "clerk", received: 1112, delivered: 1075, failed: 37 },
-      { source: "linear", received: 3, delivered: 0, failed: 0 },
+      {
+        source: "stripe",
+        received: 8214,
+        delivered: 9000,
+        failed: 0,
+        retried: 0,
+      },
+      {
+        source: "clerk",
+        received: 1112,
+        delivered: 1075,
+        failed: 37,
+        retried: 0,
+      },
+      { source: "linear", received: 3, delivered: 0, failed: 0, retried: 0 },
     ],
     destinations: [
-      { destination: "user-sync", delivered: 1075, failed: 37 },
-      { destination: "crm-import", delivered: 400, failed: 3 },
-      { destination: "billing-api", delivered: 8000, failed: 0 },
+      { destination: "user-sync", delivered: 1075, failed: 37, retried: 0 },
+      { destination: "crm-import", delivered: 400, failed: 3, retried: 0 },
+      { destination: "billing-api", delivered: 8000, failed: 0, retried: 0 },
     ],
     ...overrides,
   });

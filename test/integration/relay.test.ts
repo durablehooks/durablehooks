@@ -11,6 +11,8 @@
  * relay's), `webSocketMessage` (a `ping` the auto-response does not match,
  * `Take`, `Outcome`, a frame that is not one), `webSocketClose` (a clean
  * close, one with no code, a cut) and `alarm` (a delivery that falls due).
+ * A delivery for the machine replayed through the API is offered to it
+ * again over the same socket.
  * The object's own refusals of a request with no principal header, or one
  * that is not an upgrade, cannot be reached: only the API Worker calls its
  * `fetch`, and it checks both first.
@@ -144,7 +146,7 @@ const setUpRouted = (options: { readonly alsoDispatched?: boolean } = {}) =>
       expect((yield* socket.nextFrame)._tag).toBe("Welcome");
       return socket;
     });
-    return { ...base, post, detail, settled, listen };
+    return { ...base, api, post, detail, settled, listen };
   });
 
 /** Sends `Take` and returns the answer, which must be a `Job`. */
@@ -654,5 +656,50 @@ test(
     expect(refused.body).toContain("the API's own address");
     expect(yield* presence).toBeNull();
   }),
+  timeout,
+);
+
+test(
+  "a delivery for the machine replayed through the API is offered to it again, as its second attempt",
+  Effect.gen(function* () {
+    const { api, environmentId, post, detail, listen } = yield* setUpRouted();
+    const socket = yield* listen;
+    const received = yield* post(new TextEncoder().encode("{}"));
+    const deliveryId = received.deliveries[0]!;
+    expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+    yield* takeJob(socket);
+    yield* socket.send(
+      encodeUp(
+        new Outcome({
+          deliveryId,
+          durationMillis: 7,
+          outcome: new Responded({
+            status: 500,
+            contentType: null,
+            bodyExcerpt: new Uint8Array(),
+          }),
+        }),
+      ),
+    );
+    expect(yield* socket.nextFrame).toMatchObject({
+      _tag: "Settled",
+      status: "failed",
+    });
+
+    const replayed = yield* api.deliveries.replay({
+      params: { environmentId, deliveryId },
+    });
+    expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+    const job = yield* takeJob(socket);
+    yield* socket.send(outcomeFor(deliveryId));
+    const settled = yield* socket.nextFrame;
+    const after = yield* detail(deliveryId);
+
+    expect(replayed.status).toBe("pending");
+    expect(job.deliveryId).toBe(deliveryId);
+    expect(job.headers["x-durablehooks-attempt"]).toBe("2");
+    expect(settled).toMatchObject({ _tag: "Settled", status: "delivered" });
+    expect(after.attempts.map((attempt) => attempt.number)).toEqual([1, 2]);
+  }).pipe(Effect.scoped),
   timeout,
 );

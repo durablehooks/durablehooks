@@ -1,7 +1,8 @@
 /**
- * Puts deliveries on the dispatch queue, for the two use cases that do:
- * `Requests.receive`, for the deliveries a webhook was just given, and the
- * sweep, for the ones nobody came for.
+ * Puts deliveries on the dispatch queue, for the two places that do:
+ * `Announce`, for the deliveries a webhook was just given or a replay just
+ * reopened, and the sweep, for the ones nobody came for and the retries
+ * that fell due.
  *
  * Neither may fail because the queue did. A delivery that was not queued
  * is still pending and falls due, and the sweep queues it then; so a

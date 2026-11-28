@@ -25,10 +25,8 @@ import {
   ReceivedRequestSummary,
 } from "../domain/ReceivedRequest.ts";
 import * as RequestId from "../domain/RequestId.ts";
+import * as Announce from "./Announce.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
-import { DispatchQueue } from "./DispatchQueue.ts";
-import { Listeners } from "./Listeners.ts";
-import { queueDeliveries } from "./queueDeliveries.ts";
 import { RequestNotFound } from "./RequestNotFound.ts";
 import {
   type ListRequestsQuery,
@@ -36,7 +34,6 @@ import {
   type RequestPage,
 } from "./RequestPage.ts";
 import { RequestRepository } from "./RequestRepository.ts";
-import { Wakeup } from "./Wakeup.ts";
 
 /** One incoming webhook, as an entry point read it off the wire. */
 export const IncomingRequest = Schema.Struct({
@@ -118,9 +115,7 @@ export class Requests extends Context.Service<
     Effect.gen(function* () {
       const repository = yield* RequestRepository;
       const deliveryRepository = yield* DeliveryRepository;
-      const queue = yield* DispatchQueue;
-      const listeners = yield* Listeners;
-      const wakeup = yield* Wakeup;
+      const announce = yield* Announce.make;
       const random = yield* SecureRandom.SecureRandom;
       const withRandom = Effect.provideService(
         SecureRandom.SecureRandom,
@@ -167,37 +162,9 @@ export class Requests extends Context.Service<
         ];
         yield* repository.add(request, deliveries, events);
 
-        // Only the dispatcher's go on the queue. A machine's delivery waits,
-        // pending, for a machine to ask for it, which it is nudged to below.
-        const dispatched = deliveries.filter(
-          (delivery) => delivery.isDispatched,
-        );
         // The webhook is stored: from here on the sender must get a
-        // success. A queue failure leaves the deliveries pending, and the
-        // sweep queues them again when they fall due.
-        yield* queueDeliveries(
-          queue,
-          dispatched,
-          "deliveries not queued: left to the sweep",
-        );
-
-        if (deliveries.some((delivery) => !delivery.isDispatched)) {
-          // The webhook is stored, so nothing here may fail the receive;
-          // whether a machine heard is the sweep's concern, not this one's.
-          yield* listeners.nudge.pipe(
-            Effect.catchCause((cause) =>
-              Effect.logError("could not nudge the listener", cause),
-            ),
-          );
-        }
-
-        const [first] = deliveries;
-        if (first !== undefined) {
-          // All of them were created together, so they fall due together.
-          if (first.dueAt !== null) {
-            yield* wakeup.noLaterThan(first.dueAt);
-          }
-        }
+        // success, so nothing that tells the senders may fail it.
+        yield* announce(deliveries);
 
         return new Received({
           request: request.summary,

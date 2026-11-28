@@ -3,8 +3,9 @@
  * week reads a few hundred small rows and never the requests themselves.
  *
  * Time is cut into slots of five minutes. Each slot counts the requests
- * received in it and the deliveries settled in it, and sorts how long
- * attempts took into a fixed set of duration buckets. A percentile is then
+ * received in it, the deliveries settled in it and the attempts in it that
+ * left theirs to be retried, and sorts how long every attempt recorded in
+ * it took into a fixed set of duration buckets. A percentile is then
  * read off the buckets: accurate to the width of one bucket, which is what
  * an overview needs, and it never requires the attempts themselves.
  */

@@ -11,7 +11,36 @@ import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting
 import { DateTime } from "effect";
 import { bodyText } from "./RequestFormat.ts";
 
-/** One line per delivery: identifier, time, status, response, where to. */
+/**
+ * Whether a delivery is waiting for a retry: pending, with a failed attempt
+ * behind it that the schedule answered with a wait. A replay starts the
+ * schedule again, so one replayed and not yet attempted is merely pending.
+ */
+export const isRetrying = (
+  delivery: Pick<Delivery, "status" | "retries">,
+): boolean => delivery.status === "pending" && delivery.retries > 0;
+
+const attemptsText = (count: number): string =>
+  `${count} ${count === 1 ? "attempt" : "attempts"}`;
+
+/**
+ * What a delivery's status leaves out: when the next attempt is, for one
+ * waiting for a retry, and how many attempts it had, for one that failed.
+ */
+const statusNote = (delivery: Delivery): string | null => {
+  if (isRetrying(delivery)) {
+    return `retrying: next attempt at ${DateTime.formatIso(delivery.readyAt)}`;
+  }
+  if (delivery.status === "failed") {
+    return `after ${attemptsText(delivery.attemptCount)}`;
+  }
+  return null;
+};
+
+/**
+ * One line per delivery: identifier, time, status, response, where to,
+ * and what the status leaves out.
+ */
 export const summaryLine = (delivery: Delivery): string =>
   [
     delivery.id,
@@ -19,6 +48,28 @@ export const summaryLine = (delivery: Delivery): string =>
     delivery.status.padEnd(9),
     String(delivery.responseStatus ?? "-").padEnd(3),
     `${delivery.destination} (${delivery.url})`,
+    statusNote(delivery),
+  ]
+    .filter((part) => part !== null)
+    .join("  ");
+
+/**
+ * An attempt that failed and will be tried again, as `dh tail` shows it:
+ * when tail saw it, `<--`, `retrying` and the outcome, where it went, the
+ * request it carried, and when the next attempt is. The delivery says what
+ * came of its last attempt and when its next is, not when the last was
+ * made, so the time at the front is `seenAt`.
+ */
+export const retryLine = (delivery: Delivery, seenAt: DateTime.Utc): string =>
+  [
+    DateTime.formatIso(seenAt),
+    "<--",
+    delivery.id,
+    "retrying ",
+    String(delivery.responseStatus ?? "-").padEnd(3),
+    `${delivery.destination} (${delivery.url})`,
+    `for ${delivery.requestId}`,
+    `attempt ${delivery.attemptCount} failed, next at ${DateTime.formatIso(delivery.readyAt)}`,
   ].join("  ");
 
 /**
@@ -66,7 +117,12 @@ export const sentLine = (sent: {
     outcomeText(sent.outcome),
   ].join("  ");
 
-/** A delivery in full: its line, its request, then each attempt. */
+/**
+ * A delivery in full: its line, its request, then each attempt, and the
+ * one to come while it is pending. An attempt sent somewhere other than
+ * where the delivery goes now says where: its destination has been given
+ * a new URL since.
+ */
 export const detail = ({ delivery, attempts }: DeliveryDetail): string => {
   const lines = [summaryLine(delivery), `request  ${delivery.requestId}`];
   if (attempts.length === 0) {
@@ -80,13 +136,26 @@ export const detail = ({ delivery, attempts }: DeliveryDetail): string => {
     );
   }
   for (const attempt of attempts) {
+    const elsewhere =
+      attempt.url !== null && attempt.url !== delivery.url
+        ? `  sent to ${attempt.url}`
+        : "";
     lines.push(
       "",
-      `attempt ${attempt.number}  ${DateTime.formatIso(attempt.startedAt)}  ${attempt.durationMillis}ms  ${outcomeText(attempt.outcome)}`,
+      `attempt ${attempt.number}  ${DateTime.formatIso(attempt.startedAt)}  ${attempt.durationMillis}ms  ${outcomeText(attempt.outcome)}${elsewhere}`,
     );
     if (attempt.outcome._tag === "Responded") {
       lines.push(bodyText(attempt.outcome.bodyExcerpt));
     }
+  }
+  const last = attempts.at(-1);
+  if (delivery.status === "pending" && last !== undefined) {
+    lines.push(
+      "",
+      isRetrying(delivery)
+        ? `attempt ${last.number + 1}  ${DateTime.formatIso(delivery.readyAt)}  to come: a retry, after attempt ${last.number} failed`
+        : `attempt ${last.number + 1}  to come, now: the delivery was replayed`,
+    );
   }
   return lines.join("\n");
 };

@@ -66,6 +66,7 @@ describe("Attempts", () => {
       id: AttemptId.make("att_01M8E3EC4TV8ZV9Y0EM9DK4210"),
       deliveryId: deliveryId(1),
       number: 1,
+      url: "https://api.acme.test/webhooks/clerk",
       startedAt: DateTime.makeUnsafe("2026-11-27T08:55:09Z"),
       durationMillis: 184,
       outcome,

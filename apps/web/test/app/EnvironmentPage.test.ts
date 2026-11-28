@@ -2,6 +2,10 @@
  * The chrome of an environment: the screen that finds the environment and
  * draws the tabs, and the bar across its top, which switches workspaces
  * and environments, finds a request by its identifier and signs out.
+ *
+ * The count beside the Deliveries tab is of what is failed now, so a
+ * failed delivery replayed and delivered leaves it, and the tab agrees
+ * with the failed list it leads to.
  */
 import { describe, expect } from "bun:test";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
@@ -21,7 +25,6 @@ import { EnvironmentPageNoDeps } from "../../src/app/pages/EnvironmentPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
 import {
-  activity,
   deliveryId,
   environment,
   environmentId,
@@ -51,31 +54,45 @@ describe("EnvironmentPage", () => {
       now,
     });
 
-  it.effect("counts the day's failures beside the Deliveries tab", () =>
+  const none = { count: 0, more: false };
+
+  it.effect("counts the deliveries failed now beside the Deliveries tab", () =>
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("addresses", addresses)
         .loaded("places", places)
-        .loaded("day", activity({ failed: 40 }));
+        .loaded("failed", { count: 40, more: false });
 
       // The count has a space of its own, so a screen reader does not
       // hear "Deliveries40 failed".
       s.expect(
         HtmlLocator.role("link", { name: "Deliveries 40 failed" }),
-      ).toExist();
+      ).toHaveAttribute("href", `/env/${environmentId}/deliveries`);
       s.expect(HtmlLocator.role("link", { name: "Overview" })).toHaveAttribute(
         "aria-current",
         "page",
       );
+
+      // Past the count's cap, it does not claim a number it does not know.
+      s.loaded("failed", { count: 100, more: true });
+      s.expect(
+        HtmlLocator.role("link", { name: "Deliveries 100+ failed" }),
+      ).toExist();
+
+      // Replayed and delivered, they are no longer failed.
+      s.loaded("failed", none);
+      s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toExist();
+      s.expect(Locator.text("failed")).toBeAbsent();
     }),
   );
 
-  it.effect("names no count when nothing failed", () =>
+  it.effect("names no count before it is read, or when nothing failed", () =>
     Effect.gen(function* () {
       const s = yield* open();
-      s.loaded("addresses", addresses)
-        .loaded("places", places)
-        .loaded("day", activity({ failed: 0 }));
+      s.loaded("addresses", addresses).loaded("places", places);
+      s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toExist();
+
+      s.loaded("failed", none);
 
       s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toExist();
       s.expect(Locator.text("failed")).toBeAbsent();
@@ -87,7 +104,7 @@ describe("EnvironmentPage", () => {
       const s = yield* open();
       s.loaded("addresses", addresses)
         .loaded("places", [places[1]!])
-        .loaded("day", activity());
+        .loaded("failed", none);
 
       s.expect(HtmlLocator.role("alert")).toHaveText(/No such environment/);
       s.expect(
@@ -104,7 +121,7 @@ describe("EnvironmentPage", () => {
           "places",
           new Failure({ reason: "forbidden", message: "Not yours." }),
         )
-        .loaded("day", activity());
+        .loaded("failed", none);
 
       s.expect(HtmlLocator.role("alert")).toHaveText(/You do not have access/);
     }),
@@ -113,7 +130,7 @@ describe("EnvironmentPage", () => {
   it.effect("with sign-in off, looks nothing up", () =>
     Effect.gen(function* () {
       const s = yield* open(Viewer.Local());
-      s.loaded("addresses", addresses).loaded("day", activity());
+      s.loaded("addresses", addresses).loaded("failed", none);
 
       s.expect(Locator.text("No such environment")).toBeAbsent();
       s.expect(Locator.text("Loading…")).toBeAbsent();
