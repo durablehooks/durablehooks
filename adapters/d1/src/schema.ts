@@ -1,6 +1,6 @@
 /**
  * The tables of the control database that Durablehooks owns: the directory
- * of environments, and their API keys.
+ * of environments, their API keys, and the operator log.
  *
  * The same database holds the sign-in system's tables (users, sessions,
  * organizations, members). Those are created and changed by that system and
@@ -61,4 +61,31 @@ export const apiKeys = sqliteTable(
   ],
 );
 
-export const relations = defineRelations({ environments, apiKeys });
+/**
+ * The operator log: what operators did in the control plane. A row is
+ * written before the action and updated once it ends, so it is never
+ * missing; it names what was acted on and never holds a tenant's data.
+ * Listed newest first by its primary key, whose ULID sorts by time.
+ */
+export const operatorLog = sqliteTable("operator_log", {
+  /** `opa_<ULID>`. */
+  id: text("id").primaryKey(),
+  /** Milliseconds since the Unix epoch. */
+  at: integer("at").notNull(),
+  /** Null only for a sign-in that did not succeed. */
+  operatorUserId: text("operator_user_id"),
+  operatorEmail: text("operator_email").notNull(),
+  action: text("action").notNull(),
+  targetKind: text("target_kind"),
+  targetId: text("target_id"),
+  reason: text("reason"),
+  /** `started`, `succeeded`, `failed` or `interrupted`. */
+  outcome: text("outcome").notNull(),
+  endedAt: integer("ended_at"),
+});
+
+export const relations = defineRelations({
+  environments,
+  apiKeys,
+  operatorLog,
+});

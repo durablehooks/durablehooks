@@ -10,9 +10,16 @@
  * started, so a stack never serves files older than their source, or none.
  *
  * Where one Worker is served is told to another here too: the API Worker is
- * given the web Worker's address and the ingest Worker's, from the `url`
- * Alchemy reports for each (`WebOrigin.ts`, `IngestOrigin.ts`). Clients ask
- * the API where ingest is; nobody else is told.
+ * given the web Worker's address, the admin Worker's and the ingest
+ * Worker's, from the `url` Alchemy reports for each (`WebOrigin.ts`,
+ * `AdminOrigin.ts`, `IngestOrigin.ts`). Clients ask the API where ingest
+ * is; nobody else is told.
+ *
+ * The admin Worker is the control plane, for whoever runs the hosted
+ * service, on an origin of its own. It binds the API Worker for sign-in
+ * and the control database for its log, and nothing tenants reach binds
+ * it. Who its operators are is `DURABLEHOOKS_OPERATORS`, read where it is
+ * built.
  *
  * The `prod` stage keeps its state in Cloudflare's state store, because it
  * is deployed from CI, whose runners start with an empty `.alchemy/`. That
@@ -22,12 +29,14 @@
  * The choice is made from the stage, not a variable, so a deploy of `prod`
  * from a laptop finds the same state CI does.
  *
- * `prod`'s public Workers have short names (`www`, `api`, `in`), so their
- * `workers.dev` addresses can be typed and shown until there is a domain.
- * Each Worker decides its own from the stage. The stage is written `"prod"`
- * there too: change it here and there together.
+ * `prod`'s Workers that are reached have short names (`www`, `api`, `in`,
+ * `admin`), so their `workers.dev` addresses can be typed and shown until
+ * there is a domain. Each Worker decides its own from the stage. The stage
+ * is written `"prod"` there too: change it here and there together.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import AdminWorker from "@durablehooks/admin/AdminWorker";
+import * as AdminOrigin from "@durablehooks/api-worker/AdminOrigin";
 import ApiWorkerLive, { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
 import * as IngestOrigin from "@durablehooks/api-worker/IngestOrigin";
 import * as WebOrigin from "@durablehooks/api-worker/WebOrigin";
@@ -75,18 +84,21 @@ export default Alchemy.Stack(
     // A web module that does not build stops the stack from starting.
     yield* Effect.promise(() => Web.build({ devtools }));
     const web = yield* WebWorker;
+    const admin = yield* AdminWorker;
 
     // Each Worker that must name another's address is given it here, from
     // what Alchemy reports, so no address is ever written by hand. The web
-    // Worker binds the API Worker, so this one is a cycle, which Alchemy
-    // resolves: both Workers are created, then given each other's.
+    // and admin Workers bind the API Worker, so these are cycles, which
+    // Alchemy resolves: the Workers are created, then given each other's.
     yield* WebOrigin.bind(api, web.url.as<string>());
+    yield* AdminOrigin.bind(api, admin.url.as<string>());
     yield* IngestOrigin.bind(api, ingest.url.as<string>());
 
     return {
       ingestUrl: ingest.url.as<string>(),
       apiUrl: api.url.as<string>(),
       webUrl: web.url.as<string>(),
+      adminUrl: admin.url.as<string>(),
     };
   }).pipe(Effect.provide(ApiWorkerLive), Effect.provide(EnvironmentHostLive)),
 );

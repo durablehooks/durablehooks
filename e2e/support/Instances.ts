@@ -65,6 +65,7 @@ const StackRecord = Schema.Struct({
   apiPort: Schema.Int,
   ingestPort: Schema.Int,
   webPort: Schema.Int,
+  adminPort: Schema.Int,
   logFile: Schema.String,
   pid: Schema.Int,
 });
@@ -112,6 +113,7 @@ const record = (stack: LocalStack.Stack) => {
     apiPort: local.apiPort,
     ingestPort: local.ingestPort,
     webPort: local.webPort,
+    adminPort: local.adminPort,
     logFile: local.logFile,
     pid: local.pid,
   };

@@ -71,6 +71,11 @@ Cloudflare account is needed.
 | API       | http://localhost:4401     |
 | Site      | http://localhost:4402     |
 | Dashboard | http://localhost:4402/app |
+| Admin     | http://localhost:4403     |
+
+The admin Worker is the control plane, for whoever runs the hosted
+service. `bun run dev` runs with sign-in off, so it has no operators and
+refuses every request; it serves no pages yet, only its API under `/v1`.
 
 The site and the dashboard are one package, `apps/web`. Its stylesheet and
 the dashboard's script are built each time the stack starts. While you work
@@ -173,10 +178,11 @@ To see a failed delivery, script the receiver to fail:
 curl -X PUT http://localhost:3000/receivers/app/behavior -d '{"status":500}'
 ```
 
-`DURABLEHOOKS_DEV_INGEST_PORT`, `DURABLEHOOKS_DEV_API_PORT` and
-`DURABLEHOOKS_DEV_WEB_PORT` change the ports. The integration tests use
-4500, 4501 and 4502, and the end-to-end tests free ports and stages of
-their own, so both can run while `bun run dev` is up.
+`DURABLEHOOKS_DEV_INGEST_PORT`, `DURABLEHOOKS_DEV_API_PORT`,
+`DURABLEHOOKS_DEV_WEB_PORT` and `DURABLEHOOKS_DEV_ADMIN_PORT` change the
+ports. The integration tests use 4500 to 4503, and the end-to-end tests
+free ports and stages of their own, so both can run while `bun run dev` is
+up.
 
 A destination with `via: "listen"` is sent by `dh listen`, not the
 dispatcher, even on the local stack. Leave `via` off locally, where the
@@ -193,7 +199,8 @@ as well as its own ports, or the two will share state:
 
 ```bash
 DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601 \
-  DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_second
+  DURABLEHOOKS_DEV_WEB_PORT=4602 DURABLEHOOKS_DEV_ADMIN_PORT=4603 \
+  bun alchemy dev --stage dev_second
 ```
 
 ## Deploying
@@ -215,17 +222,26 @@ state as CI:
 bun alchemy deploy --stage prod
 ```
 
-`prod`'s public Workers are named `www`, `api` and `in`, so until there is
-a domain it is served at `https://www.durablehooks.workers.dev` (the site
-and dashboard), `https://api.durablehooks.workers.dev` (the API, and what
-`dh login --api-url` takes) and `https://in.durablehooks.workers.dev`
-(ingest). Each Worker takes its short name from the stage, so no other
-stage can take `prod`'s, and `prod` can never lose them.
+`prod`'s Workers are named `www`, `api`, `in` and `admin`, so until there
+is a domain it is served at `https://www.durablehooks.workers.dev` (the
+site and dashboard), `https://api.durablehooks.workers.dev` (the API, and
+what `dh login --api-url` takes), `https://in.durablehooks.workers.dev`
+(ingest) and `https://admin.durablehooks.workers.dev` (the control plane).
+With `DURABLEHOOKS_DOMAIN` the control plane is `admin.<domain>`. Each
+Worker takes its short name from the stage, so no other stage can take
+`prod`'s, and `prod` can never lose them.
 
 It still needs `DURABLEHOOKS_SIGNUP_ALLOWLIST` in its environment, or it
-closes sign-up. It needs no Worker's address: the stack gives each Worker
-the addresses of the others that Alchemy reports, `workers.dev` ones
-without a domain and the domain's with `DURABLEHOOKS_DOMAIN`.
+closes sign-up. `DURABLEHOOKS_OPERATORS` says who may sign in to the
+control plane: addresses separated by commas, compared without regard to
+case, each the address of an ordinary account. Unset, nobody is an
+operator and the control plane refuses everyone. Removing an address and
+deploying again ends that operator's access with their next request. Like
+the allowlist, it is never written in a committed file.
+
+The deploy needs no Worker's address: the stack gives each Worker the
+addresses of the others that Alchemy reports, `workers.dev` ones without a
+domain and the domain's with `DURABLEHOOKS_DOMAIN`.
 
 ### Setting it up, once
 
@@ -248,7 +264,8 @@ without a domain and the domain's with `DURABLEHOOKS_DOMAIN`.
    that only `main` may deploy from, and give it the secrets
    `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and
    `DURABLEHOOKS_SIGNUP_ALLOWLIST`. The deploy fails without the
-   allowlist rather than close sign-up.
+   allowlist rather than close sign-up. Add `DURABLEHOOKS_OPERATORS` to
+   let anyone into the control plane; the deploy does not need it.
 4. Require the `CI` check on `main`.
 
 No Worker's address is set by hand: the stack gives each Worker the ones it

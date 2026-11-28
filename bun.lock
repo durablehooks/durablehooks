@@ -7,6 +7,7 @@
       "devDependencies": {
         "@alchemy.run/cloudflare": "catalog:",
         "@alchemy.run/test": "catalog:",
+        "@durablehooks/admin": "workspace:*",
         "@durablehooks/api": "workspace:*",
         "@durablehooks/api-worker": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
@@ -75,6 +76,25 @@
         "@durablehooks/testing": "workspace:*",
         "@types/bun": "catalog:",
         "drizzle-kit": "catalog:",
+      },
+    },
+    "apps/admin": {
+      "name": "@durablehooks/admin",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alchemy.run/cloudflare": "catalog:",
+        "@durablehooks/api": "workspace:*",
+        "@durablehooks/api-worker": "workspace:*",
+        "@durablehooks/d1": "workspace:*",
+        "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/tenancy": "workspace:*",
+        "alchemy": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@cloudflare/workers-types": "catalog:",
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
       },
     },
     "apps/api": {
@@ -372,6 +392,8 @@
     "@distilled.cloud/iceberg": ["@distilled.cloud/iceberg@1.0.0-rc.20", "", { "dependencies": { "@distilled.cloud/core": "1.0.0-rc.20" }, "peerDependencies": { "effect": "^4.1.2" } }, "sha512-m0JErahIw1Z+/EDYJRqDA0A8iW9Xv5xHGFeUqSn/ne8VdZX1GAqX4uxesAFQV0ZdoW2yPh4zoKj3JLWphYTtbw=="],
 
     "@distilled.cloud/s3": ["@distilled.cloud/s3@1.0.0-rc.20", "", { "dependencies": { "@distilled.cloud/aws4signer": "1.0.0-rc.20", "@distilled.cloud/core": "1.0.0-rc.20" }, "peerDependencies": { "effect": "^4.1.2" } }, "sha512-MqJlG+CVCgkIX7iPDo8hb4YlcEELYTlJFLg2Whp8TjBPieViNiiRAJR/5TtDApa38dzrTsMc69ul965Myagrdg=="],
+
+    "@durablehooks/admin": ["@durablehooks/admin@workspace:apps/admin"],
 
     "@durablehooks/api": ["@durablehooks/api@workspace:packages/api"],
 

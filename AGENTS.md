@@ -30,10 +30,12 @@ are quicker still.
 - `contexts/`, `adapters/`, `packages/kernel`, `packages/testing`, docs:
   nothing more. The unit tests cover them.
 - `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/api`,
-  `packages/api`, `alchemy.run.ts`: the integration file for that path.
+  `apps/admin`, `packages/api`, `alchemy.run.ts`: the integration file for
+  that path.
   `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
   is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
-  sign-in, workspaces, keys, slugs and `dh login`.
+  sign-in, workspaces, keys, slugs and `dh login`; `admin.test.ts` is the
+  control plane.
 - What a person sees (`dh`'s output or flags, an HTTP response, the
   `/device` page): the journey that covers it, in `e2e/journeys/local/` or
   `e2e/journeys/hosted/`.
@@ -51,7 +53,8 @@ bun run test:e2e e2e/journeys/local/receive.test.ts         # one journey; secon
 
 A new test is run on its own the same way. If another checkout may be
 running the integration layer, give yours free ports:
-`DURABLEHOOKS_DEV_INGEST_PORT=4810 DURABLEHOOKS_DEV_API_PORT=4811`.
+`DURABLEHOOKS_DEV_INGEST_PORT=4810 DURABLEHOOKS_DEV_API_PORT=4811
+DURABLEHOOKS_DEV_WEB_PORT=4812 DURABLEHOOKS_DEV_ADMIN_PORT=4813`.
 
 **To finish, push and read CI.** Commit, push to the pull request, and wait
 for its checks. When a job fails, read its log
@@ -91,6 +94,9 @@ apps/          thin deployables: wiring only, no business rules
                  the dispatch queue, and the object's side of the relay's
                  socket (`RelaySockets.ts`, `RelayListener.ts`)
   dispatcher/    Worker: takes deliveries off the queue and sends them
+  admin/         Worker: the control plane, for whoever runs the hosted
+                 service, on its own origin: the admin API, operators'
+                 sign-in, the operator log
   cli/           dh, a client of the API contract, and the config file's
                  types. `dh listen` is a dispatcher for one machine
   web/           everything a browser opens, on Effect UI: the public site
@@ -100,16 +106,18 @@ apps/          thin deployables: wiring only, no business rules
 contexts/      bounded contexts: pure domain and use cases
   delivery/      requests, deliveries and attempts
   routing/       which destinations a source's webhooks go to
-  tenancy/       workspaces, environments, API keys, and who may reach what
+  tenancy/       workspaces, environments, API keys, who may reach what,
+                 and the operators and their log
 adapters/      implementations of the contexts' ports
   sqlite/        Drizzle on SQLite: Durable Object storage, or a file
-  d1/            Drizzle on D1: the control database (directory and keys)
+  d1/            Drizzle on D1: the control database (directory, keys and
+                 the operator log)
   http/          sends a delivery over HTTP and reports the outcome, for the
                  dispatcher and `dh listen` alike
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
-  api/           the HttpApi contract, and the relay's wire protocol
-                 (`Relay.ts`)
+  api/           the HttpApi contract, the control plane's own contract
+                 (`AdminApi.ts`), and the relay's wire protocol (`Relay.ts`)
   testing/       it.effect for bun:test
 alchemy.run.ts the one stack that wires every Worker
 durablehooks.config.ts  the routing this checkout develops against
@@ -192,7 +200,7 @@ input.
 ### Who may do what
 
 Sign-in is on unless `DURABLEHOOKS_AUTH=false`, which `bun run dev` and most
-tests set. Both the API Worker and the ingest Worker read that switch.
+tests set. The API, ingest and admin Workers all read that switch.
 
 - **The API.** Every endpoint is behind the `Authentication` middleware in
   `packages/api`, which gives the handler a `Principal`: `Anyone` (sign-in
@@ -234,11 +242,30 @@ tests set. Both the API Worker and the ingest Worker read that switch.
 - **Ingest.** The address in `/in/<address>/<source>` is an environment's
   slug, looked up in the directory and cached per isolate. With sign-in off
   it is `local` or an environment identifier, and nothing is looked up.
+- **The control plane.** Whoever runs the hosted service works in the
+  admin Worker (`apps/admin`), on an origin of its own, and only there:
+  its API (`packages/api/src/AdminApi.ts`) is a separate `HttpApi` that
+  the public API Worker never serves, under paths the web Worker's
+  forwarder passes on only to the API Worker, which does not have them.
+  An operator is an ordinary account whose address is on
+  `DURABLEHOOKS_OPERATORS` (`contexts/tenancy/src/application/Operators.ts`),
+  deployment configuration only, checked on every request; nothing stored
+  makes anyone one. Operators sign in on the admin origin, so its cookie is
+  its own: it passes exactly sign-in, sign-out and the session on to the
+  API Worker (`apps/admin/src/SignIn.ts`), answers a sign-in for any other
+  address as a wrong password without passing it on, and resolves the
+  caller by asking the API Worker for the session the `Cookie` header
+  carries, never an `Authorization` header, so `dh`'s bearer token does not
+  work there. A request that changes something must carry its own origin
+  (`SameOrigin.ts`). Everything an operator does goes through
+  `OperatorLog.record`, which writes the action before doing it; sign-ins
+  are recorded too. With sign-in off it refuses everything.
 - **The control database** is one D1 database. Better Auth owns its tables
   (users, sessions, organizations, members, device codes) and migrates them
-  when the stack deploys. Ours (`environments`, `api_keys`) are in `adapters/d1`. A
-  workspace is a Better Auth organization: it is created through Better
-  Auth, and membership is read from its `member` table.
+  when the stack deploys. Ours (`environments`, `api_keys`, `operator_log`)
+  are in `adapters/d1`. A workspace is a Better Auth organization: it is
+  created through Better Auth, and membership is read from its `member`
+  table. The admin Worker binds it too, for the operator log.
 
 ### Dependency rules
 
@@ -655,7 +682,9 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
 - **A Worker that must name another's address is given it by the stack.**
   `alchemy.run.ts` binds the web Worker's `url` into the API Worker
   (`apps/api/src/WebOrigin.ts`: trusted origin, where `/device` sends
-  people) and the ingest Worker's too (`apps/api/src/IngestOrigin.ts`:
+  people), the admin Worker's (`apps/api/src/AdminOrigin.ts`: trusted
+  origin for operators' sign-in) and the ingest Worker's too
+  (`apps/api/src/IngestOrigin.ts`:
   what `GET /v1/addresses` answers, the one source clients have for it),
   as plain-text bindings of the `url` Alchemy reports: the custom domain,
   else `workers.dev`, else the local server. Its own address a Worker gets
@@ -674,6 +703,15 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
 - **A `dh` command that changes something says where on stderr.** Stdout is
   only the result, so `--json` output stays exactly the API's encoding. Keep
   it that way in a new command.
+- **The admin API's paths must be none of the public API's.** The web
+  Worker passes every `/v1` path on to the API Worker, and the tests check
+  that the public API and the web origin answer the admin API's paths as
+  any unknown one. A control-plane endpoint named like a public one
+  (`/v1/workspaces`) would be answered by the public API instead.
+- **An operator's action goes through `OperatorLog.record`,** never
+  straight to a repository. It writes the action before running it, and a
+  failure to write stops the action. D1 cannot make the two one write, so
+  a row that stays `started` means the end could not be recorded.
 - **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
   the stack reads it when it is built. A new one must set it too.
 - **An object has one alarm.** Never call `setAlarm` outside the `Wakeup`
@@ -711,13 +749,14 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   and the environments' SQLite files. If a dev stack is already running in
   this checkout (check who holds port 4400 before starting one), give yours
   its own: `DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601
-DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_<name>`.
+DURABLEHOOKS_DEV_WEB_PORT=4602 DURABLEHOOKS_DEV_ADMIN_PORT=4603
+bun alchemy dev --stage dev_<name>`.
 - **Stop a dev stack by its own process tree.** Other projects on the same
   machine may be running `alchemy dev` too, and so may a person in this one:
   never `pkill` by a pattern, and never stop a process you did not start.
 - **The integration test files share ports and a stage.** They pass run one
   after another, which is `bun test`'s default. Do not run them in parallel.
-  The ports (4500, 4501) are the same in every checkout, so two worktrees
+  The ports (4500 to 4503) are the same in every checkout, so two worktrees
   running the layer at once fail each other; set the port variables when
   another may be.
 - **The end-to-end tests clean up after themselves, and after runs that

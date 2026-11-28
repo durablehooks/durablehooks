@@ -108,6 +108,9 @@ jobs:
       # no repository variable can turn it off on a deployed stack.
       DURABLEHOOKS_AUTH: "true"
       DURABLEHOOKS_SIGNUP_ALLOWLIST: ${{ secrets.DURABLEHOOKS_SIGNUP_ALLOWLIST }}
+      # Who may sign in to the control plane, the admin Worker. Unlike the
+      # allowlist it may be unset: then nobody is an operator, which is safe.
+      DURABLEHOOKS_OPERATORS: ${{ secrets.DURABLEHOOKS_OPERATORS }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup

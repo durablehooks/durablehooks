@@ -19,8 +19,10 @@
  * The dashboard is served from the web Worker's origin, which passes sign-in
  * requests on to this one. So that origin, which the stack gives this Worker
  * (`WebOrigin.ts`), is trusted here by name, and the session cookie it gets
- * is its own. Sessions last 30 days and each day of use extends them, so a
- * terminal that is used stays signed in.
+ * is its own. The control plane's admin Worker passes on its operators'
+ * sign-in the same way, from its own origin (`AdminOrigin.ts`), which is
+ * trusted by name too. Sessions last 30 days and each day of use extends
+ * them, so a terminal that is used stays signed in.
  *
  * Better Auth's base URL is this Worker's own address, as Alchemy binds it
  * (`Cloudflare.Worker.URL`), never one taken from a request. Left unset,
@@ -46,6 +48,7 @@ import { RuntimeContext } from "alchemy";
 import { APIError } from "better-auth/api";
 import { bearer, deviceAuthorization, organization } from "better-auth/plugins";
 import { Config, Context, Effect, Layer, Option } from "effect";
+import { adminOrigin } from "./AdminOrigin.ts";
 import { webOrigin } from "./WebOrigin.ts";
 
 /** Where Better Auth's own endpoints are served. */
@@ -83,9 +86,12 @@ const make = Effect.gen(function* () {
     // trusted below by name, and their cookies are set for the host the
     // browser asked.
     baseURL: typeof self === "string" && self !== "" ? self : undefined,
-    // Exactly the web Worker's origin, as the stack bound it: nothing a
-    // request carries can add to it.
-    trustedOrigins: Option.toArray(yield* webOrigin),
+    // Exactly the web Worker's origin and the admin Worker's, as the stack
+    // bound them: nothing a request carries can add to either.
+    trustedOrigins: [
+      ...Option.toArray(yield* webOrigin),
+      ...Option.toArray(yield* adminOrigin),
+    ],
     emailAndPassword: { enabled: true },
     session: {
       expiresIn: 60 * 60 * 24 * 30,

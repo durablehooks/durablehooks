@@ -1,0 +1,448 @@
+/**
+ * The admin Worker: the control plane for whoever runs the hosted service,
+ * on an origin of its own.
+ *
+ * It is kept apart from everything tenants reach. Its API (`AdminApi`) is
+ * served here and nowhere else: the public API Worker does not have it, and
+ * the web Worker's forwarder cannot reach it. It binds the control database
+ * itself, for the operator log.
+ *
+ * - **Who may.** An operator is a person whose account's address is on
+ *   `DURABLEHOOKS_OPERATORS` (`Operators`). The caller is resolved on every
+ *   request by asking the API Worker, over its service binding, for the
+ *   session the request's `Cookie` header carries, and nothing else of the
+ *   request: an `Authorization` header is never passed on, so a bearer
+ *   session token (what `dh login` keeps) does not work here. The list is
+ *   checked each time, so an address removed from it and redeployed loses
+ *   access with its next request.
+ * - **Signing in.** Operators sign in with their ordinary account, here, so
+ *   the session cookie is this origin's alone. Three of the sign-in
+ *   system's endpoints are passed on to the API Worker under this Worker's
+ *   own address, as the web Worker passes requests on (`SignIn.ts`); a
+ *   sign-in for an address not on the list is answered as a wrong password
+ *   and never passed on. Each operator's sign-in is in the operator log.
+ * - **Other sites.** A request that can change something must carry this
+ *   Worker's own origin (`SameOrigin.ts`).
+ * - **Sign-in off.** With `DURABLEHOOKS_AUTH=false` there are no accounts,
+ *   so there are no operators, and every request is refused.
+ *
+ * Any other path answers 404: this Worker serves no pages yet.
+ */
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import {
+  AdminApi,
+  CurrentOperator,
+  defaultLogPageSize,
+  OperatorAuthentication,
+} from "@durablehooks/api/AdminApi";
+import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
+import { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
+import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
+import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
+import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepositoryD1";
+import { Forbidden } from "@durablehooks/tenancy/application/Access";
+import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
+import { Operators } from "@durablehooks/tenancy/application/Operators";
+import { UserId } from "@durablehooks/tenancy/domain/UserId";
+import { RuntimeContext, Stage } from "alchemy";
+import { Config, Effect, Layer, Option, Schema } from "effect";
+import { SecureRandom } from "effect/crypto";
+import {
+  Etag,
+  Headers,
+  HttpClientRequest,
+  HttpClientResponse,
+  HttpPlatform,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
+import { HttpApiBuilder } from "effect/http-api";
+import * as SameOrigin from "./SameOrigin.ts";
+import * as SignIn from "./SignIn.ts";
+
+/**
+ * The port this Worker is served on locally: 4403, unless
+ * `DURABLEHOOKS_DEV_ADMIN_PORT` says otherwise.
+ */
+const devPort = Config.Number("DURABLEHOOKS_DEV_ADMIN_PORT").pipe(
+  Config.withDefault(4403),
+);
+
+/**
+ * The custom domain this Worker is served on: `admin.<domain>`, under the
+ * domain `DURABLEHOOKS_DOMAIN` names. Unset, the Worker has only its
+ * `workers.dev` address and Alchemy leaves custom domains alone.
+ */
+const domain = Config.String("DURABLEHOOKS_DOMAIN").pipe(
+  Config.map((apex) => `admin.${apex}`),
+  Config.withDefault(undefined),
+);
+
+/**
+ * The name this Worker is deployed under: `admin` on `prod`, as the other
+ * Workers are `www`, `api` and `in` there, and Alchemy's own on every other
+ * stage. Read as an optional service, since a Worker's props cannot ask
+ * for the stage. Changing the name replaces the Worker.
+ */
+const named = Effect.serviceOption(Stage).pipe(
+  Effect.map((stage) =>
+    Option.contains(stage, "prod") ? { name: "admin" } : {},
+  ),
+);
+
+/** Whether the stack has accounts at all. On unless explicitly turned off. */
+const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
+  Config.withDefault(true),
+);
+
+/**
+ * The operators' addresses, separated by commas. Deployment configuration
+ * only, never written in the repository. Unset, nobody is an operator.
+ */
+const operatorList = Config.String("DURABLEHOOKS_OPERATORS").pipe(
+  Config.withDefault(""),
+);
+
+const decodeSession = Schema.decodeUnknownOption(
+  Schema.fromJsonString(SignIn.Session),
+);
+const decodeSignedIn = Schema.decodeUnknownOption(
+  Schema.fromJsonString(SignIn.SignedIn),
+);
+
+/** A refusal in the shape the API gives the same error. */
+const refusal = <S extends Schema.Top>(
+  schema: S,
+  error: S["Type"],
+  status: number,
+) =>
+  Schema.encodeEffect(Schema.toCodecJson(schema))(error).pipe(
+    Effect.orDie,
+    Effect.flatMap((body) =>
+      HttpServerResponse.json(body, {
+        status,
+        headers: { "cache-control": "no-store" },
+      }),
+    ),
+    Effect.orDie,
+  );
+
+const signInOff = new Forbidden({
+  message:
+    "This stack runs with sign-in off, so it has no accounts and no operators. The control plane needs sign-in on.",
+});
+
+const crossSite = new Forbidden({
+  message:
+    "A request that changes something must come from the control plane's own origin.",
+});
+
+const unreachable = new ServiceUnavailable({
+  message: "Sign-in could not be reached. Try again.",
+});
+
+/** Every 503 this Worker answers says when to try again. */
+const RetryAfter = HttpRouter.middleware(
+  (app) =>
+    Effect.map(app, (response) =>
+      response.status === 503 && response.headers["retry-after"] === undefined
+        ? HttpServerResponse.setHeader(response, "retry-after", "1")
+        : response,
+    ),
+  { global: true },
+);
+
+export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
+  "Admin",
+  Effect.map(named, (named) => ({
+    main: import.meta.url,
+    dev: { port: devPort },
+    ...named,
+    domain,
+  })),
+  Effect.gen(function* () {
+    const api = yield* Cloudflare.Workers.Fetch(ApiWorker);
+    const signIn = yield* signInRequired;
+    const operators = Operators.fromList(yield* operatorList);
+    const db = yield* ControlDatabaseResource.bind;
+    // This Worker's own address, which Alchemy binds into it, as `Auth.ts`
+    // reads the API Worker's. While the stack is planned there is none.
+    const bound = yield* (yield* Cloudflare.Worker.URL).pipe(
+      Effect.provide(RuntimeContext.phantom),
+    );
+    const self =
+      typeof bound === "string" && bound !== ""
+        ? Option.some(SameOrigin.toOrigin(bound))
+        : Option.none<string>();
+
+    const operatorLog = yield* Effect.gen(function* () {
+      return yield* OperatorLog;
+    }).pipe(
+      Effect.provide(
+        OperatorLog.layer.pipe(
+          Layer.provide(OperatorLogRepositoryD1.layer),
+          Layer.provide(Layer.succeed(ControlDatabase, db)),
+          Layer.provide(SecureRandom.layerWebCrypto),
+        ),
+      ),
+    );
+
+    /**
+     * Sends a request on to the API Worker, under this Worker's own
+     * address, which a service binding ignores for routing. Only `headers`
+     * go with it.
+     */
+    const upstream = (
+      method: "GET" | "POST",
+      pathAndQuery: string,
+      headers: Record<string, string>,
+      body?: Uint8Array,
+    ) =>
+      Effect.gen(function* () {
+        const origin = yield* Option.match(self, {
+          onNone: () => Effect.fail(unreachable),
+          onSome: Effect.succeed,
+        });
+        const request = HttpClientRequest.make(method)(
+          `${origin}${pathAndQuery}`,
+        ).pipe(HttpClientRequest.setHeaders(headers));
+        return yield* api(
+          body === undefined
+            ? request
+            : HttpClientRequest.bodyUint8Array(
+                request,
+                body,
+                headers["content-type"] ?? "application/json",
+              ),
+        );
+      });
+
+    /** A response from the API Worker, as this Worker's own. */
+    const relay = (
+      response: HttpClientResponse.HttpClientResponse,
+      body: Uint8Array,
+    ) =>
+      // Cookies are carried apart from the other headers, so that two
+      // `Set-Cookie` headers are not joined into one.
+      HttpServerResponse.uint8Array(body, {
+        status: response.status,
+        headers: Headers.remove(
+          Headers.remove(response.headers, "set-cookie"),
+          "content-length",
+        ),
+        cookies: response.cookies,
+      });
+
+    /** The request's headers to pass on: never its `Authorization`. */
+    const passedOn = (request: HttpServerRequest.HttpServerRequest) =>
+      Object.fromEntries(
+        Object.entries(request.headers).filter(
+          ([name]) => name.toLowerCase() !== "authorization",
+        ),
+      );
+
+    /**
+     * The operator a request comes from, from its session cookie alone.
+     * Signed out is `Unauthorized`; signed in as anyone else `Forbidden`.
+     */
+    const caller = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const cookie = request.headers["cookie"];
+      if (cookie === undefined || cookie === "") {
+        return yield* new Unauthorized({ message: "Sign in." });
+      }
+      const response = yield* upstream("GET", SignIn.sessionPath, {
+        cookie,
+      }).pipe(
+        Effect.tapError((error) =>
+          Effect.logError("the session could not be read", error),
+        ),
+        Effect.mapError(() => unreachable),
+      );
+      if (response.status !== 200) {
+        yield* Effect.logError(
+          `the session could not be read: ${response.status}`,
+        );
+        return yield* unreachable;
+      }
+      const text = yield* response.text.pipe(
+        Effect.mapError(() => unreachable),
+      );
+      const session = decodeSession(text);
+      if (Option.isNone(session)) {
+        return yield* unreachable;
+      }
+      if (session.value === null) {
+        return yield* new Unauthorized({ message: "Sign in." });
+      }
+      const operator = operators.recognise({
+        userId: UserId.make(session.value.user.id),
+        email: session.value.user.email,
+      });
+      if (Option.isNone(operator)) {
+        return yield* new Forbidden({
+          message: "This account is not an operator.",
+        });
+      }
+      return operator.value;
+    }).pipe(Effect.provide(RuntimeContext.phantom));
+
+    const AuthenticationLive = Layer.succeed(
+      OperatorAuthentication,
+      (handler) =>
+        Effect.flatMap(caller, (who) =>
+          Effect.provideService(handler, CurrentOperator, who),
+        ),
+    );
+
+    const operator = HttpApiBuilder.group(AdminApi, "operator", (handlers) =>
+      handlers.handle("whoami", () =>
+        Effect.gen(function* () {
+          return yield* CurrentOperator;
+        }),
+      ),
+    );
+
+    const log = HttpApiBuilder.group(AdminApi, "log", (handlers) =>
+      handlers.handle("list", ({ query }) =>
+        operatorLog
+          .list({
+            limit: query.limit ?? defaultLogPageSize,
+            before: query.before,
+          })
+          .pipe(
+            Effect.tapError((error) =>
+              Effect.logError("the operator log could not be read", error),
+            ),
+            Effect.mapError(
+              () =>
+                new ServiceUnavailable({
+                  message: "The service could not be reached. Try again.",
+                }),
+            ),
+          ),
+      ),
+    );
+
+    /** Signs an operator in, and records it; anyone else is turned away. */
+    const signInRoute = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const body = new Uint8Array(yield* request.arrayBuffer);
+      const email = SignIn.emailOf(new TextDecoder().decode(body));
+      if (Option.isNone(email) || !operators.isOperator(email.value)) {
+        return yield* HttpServerResponse.json(SignIn.wrongPassword.body, {
+          status: SignIn.wrongPassword.status,
+        });
+      }
+      const { response, answer } = yield* operatorLog.signIn(
+        email.value,
+        Effect.gen(function* () {
+          const response = yield* upstream(
+            "POST",
+            new URL(request.url, "http://admin").pathname,
+            passedOn(request),
+            body,
+          );
+          const answer = new Uint8Array(yield* response.arrayBuffer);
+          return { response, answer };
+        }),
+        ({ response, answer }) =>
+          response.status === 200
+            ? Option.map(
+                decodeSignedIn(new TextDecoder().decode(answer)),
+                (signedIn) => UserId.make(signedIn.user.id),
+              )
+            : Option.none(),
+      );
+      return relay(response, answer);
+    });
+
+    /** Sign-out and reading the session, passed on as they are. */
+    const passOn = (method: "GET" | "POST") =>
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const url = new URL(request.url, "http://admin");
+        const body =
+          method === "POST"
+            ? new Uint8Array(yield* request.arrayBuffer)
+            : undefined;
+        const response = yield* upstream(
+          method,
+          `${url.pathname}${url.search}`,
+          passedOn(request),
+          body,
+        );
+        return relay(response, new Uint8Array(yield* response.arrayBuffer));
+      });
+
+    /** A failure to reach the API Worker or the log is a 503. */
+    const orUnavailable = <E, R>(
+      handler: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+    ) =>
+      handler.pipe(
+        Effect.catch((error) =>
+          Effect.andThen(
+            Effect.logError("a sign-in request could not be passed on", error),
+            refusal(ServiceUnavailable, unreachable, 503),
+          ),
+        ),
+      );
+
+    const signInRoutes = Layer.mergeAll(
+      HttpRouter.add(
+        "POST",
+        `${SignIn.basePath}/sign-in/email`,
+        orUnavailable(signInRoute),
+      ),
+      HttpRouter.add(
+        "POST",
+        `${SignIn.basePath}/sign-out`,
+        orUnavailable(passOn("POST")),
+      ),
+      HttpRouter.add("GET", SignIn.sessionPath, orUnavailable(passOn("GET"))),
+    );
+
+    /**
+     * Before any route: with sign-in off every request is refused, and a
+     * request that changes something must come from this origin.
+     */
+    const Guard = HttpRouter.middleware(
+      (app) =>
+        Effect.gen(function* () {
+          if (!signIn) {
+            return yield* refusal(Forbidden, signInOff, 403);
+          }
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          if (
+            !SameOrigin.allowed({
+              method: request.method,
+              origin: request.headers["origin"],
+              self: Option.getOrUndefined(self),
+            })
+          ) {
+            return yield* refusal(Forbidden, crossSite, 403);
+          }
+          return yield* app;
+        }),
+      { global: true },
+    );
+
+    return {
+      fetch: Layer.mergeAll(
+        HttpApiBuilder.layer(AdminApi),
+        signInRoutes,
+        Guard,
+        RetryAfter,
+      ).pipe(
+        Layer.provide([operator, log]),
+        Layer.provide(AuthenticationLive),
+        Layer.provide([HttpPlatform.layer, Etag.layer]),
+        HttpRouter.toHttpEffect,
+      ),
+    };
+  }).pipe(
+    Effect.provide(Cloudflare.Workers.FetchBinding),
+    Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
+  ),
+) {}

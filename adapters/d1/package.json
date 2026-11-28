@@ -2,7 +2,7 @@
   "name": "@durablehooks/d1",
   "version": "0.0.0",
   "private": true,
-  "description": "The control database on Cloudflare D1: the directory of environments and their API keys, on Drizzle.",
+  "description": "The control database on Cloudflare D1: the directory of environments, their API keys and the operator log, on Drizzle.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,

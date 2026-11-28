@@ -7,6 +7,8 @@
 import { Access } from "@durablehooks/tenancy/application/Access";
 import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
+import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
+import { OperatorLogRepository } from "@durablehooks/tenancy/application/OperatorLogRepository";
 import { WorkspaceRepository } from "@durablehooks/tenancy/application/WorkspaceRepository";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
 import { Member } from "@durablehooks/tenancy/domain/Member";
@@ -21,6 +23,7 @@ import { Digest, SecureRandom } from "effect/crypto";
 import * as ApiKeyRepositoryD1 from "../src/ApiKeyRepositoryD1.ts";
 import { ControlDatabase } from "../src/ControlDatabase.ts";
 import * as EnvironmentRepositoryD1 from "../src/EnvironmentRepositoryD1.ts";
+import * as OperatorLogRepositoryD1 from "../src/OperatorLogRepositoryD1.ts";
 import { relations } from "../src/schema.ts";
 
 const migrationsFolder = new URL("../migrations", import.meta.url).pathname;
@@ -98,6 +101,28 @@ export const TestLayer = Layer.mergeAll(
   Layer.provideMerge(TestDatabase),
   Layer.provide([SecureRandom.layerWebCrypto, Digest.layerWebCrypto]),
 );
+
+/**
+ * The operator log on the real repository, on its own database. `repository`
+ * may change what the real one does, to make a write fail.
+ */
+export const operatorLogLayer = (
+  repository: (
+    real: OperatorLogRepository["Service"],
+  ) => OperatorLogRepository["Service"] = (real) => real,
+) =>
+  OperatorLog.layer.pipe(
+    Layer.provide(
+      Layer.effect(
+        OperatorLogRepository,
+        Effect.gen(function* () {
+          return repository(yield* OperatorLogRepository);
+        }),
+      ).pipe(Layer.provide(OperatorLogRepositoryD1.layer)),
+    ),
+    Layer.provideMerge(TestDatabase),
+    Layer.provide(SecureRandom.layerWebCrypto),
+  );
 
 export const mara = new SignedInUser({ userId: UserId.make("user_mara") });
 export const tomas = new SignedInUser({ userId: UserId.make("user_tomas") });

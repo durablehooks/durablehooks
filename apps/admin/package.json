@@ -1,0 +1,28 @@
+{
+  "name": "@durablehooks/admin",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The admin Worker: the control plane for whoever runs the hosted service, on its own origin.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@durablehooks/api": "workspace:*",
+    "@durablehooks/api-worker": "workspace:*",
+    "@durablehooks/d1": "workspace:*",
+    "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/tenancy": "workspace:*",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

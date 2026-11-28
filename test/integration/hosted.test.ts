@@ -40,6 +40,7 @@ import * as RelaySocket from "./RelaySocket.ts";
 process.env["DURABLEHOOKS_DEV_INGEST_PORT"] ??= "4500";
 process.env["DURABLEHOOKS_DEV_API_PORT"] ??= "4501";
 process.env["DURABLEHOOKS_DEV_WEB_PORT"] ??= "4502";
+process.env["DURABLEHOOKS_DEV_ADMIN_PORT"] ??= "4503";
 process.env["DURABLEHOOKS_AUTH"] = "true";
 // Built as a deploy builds it, whatever the shell running the tests says.
 process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
@@ -47,6 +48,9 @@ process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
 // workspace yet, whatever the other tests have given the owner.
 process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] =
   "Owner@Example.com, Newcomer@Example.com";
+// The control plane is built as it is deployed, with an operator. Nobody
+// here signs in to it: `admin.test.ts` does.
+process.env["DURABLEHOOKS_OPERATORS"] = "operator@example.test";
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: Cloudflare.providers(),

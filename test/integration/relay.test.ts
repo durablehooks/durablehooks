@@ -45,6 +45,7 @@ import * as RelaySocket from "./RelaySocket.ts";
 process.env["DURABLEHOOKS_DEV_INGEST_PORT"] ??= "4500";
 process.env["DURABLEHOOKS_DEV_API_PORT"] ??= "4501";
 process.env["DURABLEHOOKS_DEV_WEB_PORT"] ??= "4502";
+process.env["DURABLEHOOKS_DEV_ADMIN_PORT"] ??= "4503";
 // Sign-in off, as `bun run dev` runs it: anyone may listen anywhere.
 process.env["DURABLEHOOKS_AUTH"] = "false";
 
