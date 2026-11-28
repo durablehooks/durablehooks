@@ -11,6 +11,7 @@ with `npm install --global bun@<that version>`.
 ```bash
 bun install
 bun run verify    # format check, lint, typecheck, all three test layers
+bun run verify:fast  # format check, lint, typecheck, unit tests: seconds
 bun fmt           # format
 bun lint --fix    # lint and apply fixes
 bun check         # typecheck
