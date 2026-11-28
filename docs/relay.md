@@ -322,8 +322,10 @@ guarantee.
 What the delivery context learns:
 
 - **A delivery knows how it is sent**: `via`, `"dispatch"` or `"listen"`,
-  fixed when it is created, as its URL and timeout are. A new column with a
-  default, and a partial index over pending deliveries by `via`.
+  fixed when it is created. (Its URL and timeout were fixed too when this
+  was written; since retries they follow the destination in routing, and
+  `via` alone is fixed.) A new column with a default, and a partial index
+  over pending deliveries by `via`.
 - **`Requests.receive` and `Deliveries.sweep` hand a delivery to the right
   sender.** Deliveries for the dispatcher go on the queue as now. For the
   rest there is a second port beside `DispatchQueue`, `Listeners`, with one
@@ -358,8 +360,10 @@ time.".
 
 - **Why wait at all:** the common gap is seconds long. `dh listen` is
   restarted, a laptop wakes, a deploy drops the socket. A webhook sent in
-  that gap should arrive. The link is also built before replay, so until
-  then waiting is the only way to get a webhook that came early.
+  that gap should arrive. The link was also built before replay, when
+  waiting was the only way to get a webhook that came early. Now a
+  delivery that was given up can be replayed, and waits an hour again
+  from its replay.
 - **Why stop:** a provider that posts all weekend should not flood
   `localhost` on Monday morning, and pending deliveries that nobody will
   ever take should not pile up in the sweep.
@@ -401,9 +405,8 @@ people write against gain it too (`apps/cli/src/config.ts`). It is the
 "add something to the config file" recipe, and nothing else changes: a
 stored definition without the key reads as it did.
 
-Every destination still has a `url`, so a delivery still remembers the URL
-it was created for and every screen that shows a destination still has one
-to show.
+Every destination still has a `url`, so a delivery still has a URL to go
+to and every screen that shows a destination still has one to show.
 
 **The machine decides where it will send.** The URL comes from the
 environment's routing, which anyone with access to the environment can

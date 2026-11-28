@@ -173,6 +173,12 @@ To see a failed delivery, script the receiver to fail:
 curl -X PUT http://localhost:3000/receivers/app/behavior -d '{"status":500}'
 ```
 
+It is retried after 30 seconds, then at longer waits, for about a day.
+`DURABLEHOOKS_RETRY_SECONDS` replaces the waits for a stack, as whole
+seconds separated by commas: `DURABLEHOOKS_RETRY_SECONDS=2,5 bun run dev`
+tries three times in seven seconds, and an empty value turns retries off.
+The integration and end-to-end tests run on `1,1`.
+
 `DURABLEHOOKS_DEV_INGEST_PORT`, `DURABLEHOOKS_DEV_API_PORT` and
 `DURABLEHOOKS_DEV_WEB_PORT` change the ports. The integration tests use
 4500, 4501 and 4502, and the end-to-end tests free ports and stages of
