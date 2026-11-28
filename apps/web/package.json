@@ -17,7 +17,8 @@
   "scripts": {
     "build": "bun src/Build.ts",
     "dev": "DURABLEHOOKS_DEVTOOLS=true bun src/Build.ts --watch",
-    "devtools": "bun --bun effect-ui-devtools"
+    "devtools": "bun src/DevToolsServer.ts",
+    "devtools:dispatch": "bun src/DevToolsServer.ts --dispatch"
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",

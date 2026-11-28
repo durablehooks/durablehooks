@@ -49,6 +49,7 @@
     "e2e:reap": "bun e2e/reap.ts",
     "dev": "DURABLEHOOKS_AUTH=false DURABLEHOOKS_DEVTOOLS=true alchemy dev",
     "devtools": "bun run --filter @durablehooks/web devtools",
+    "devtools:dispatch": "bun run --filter @durablehooks/web devtools:dispatch",
     "build": "bun run --filter @durablehooks/web build",
     "repos:sync": "bun scripts/sync-repos.ts",
     "prepare": "bun scripts/sync-repos.ts"

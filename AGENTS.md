@@ -37,6 +37,9 @@ are quicker still.
 - What a person sees (`dh`'s output or flags, an HTTP response, the
   `/device` page): the journey that covers it, in `e2e/journeys/local/` or
   `e2e/journeys/hosted/`.
+- A dashboard screen (`apps/web/src/app`, `src/ui`): its tests in
+  `apps/web/test/app`, then the screen itself, running, read through the
+  devtools ("Check a dashboard change running", under Recipes).
 - The end-to-end harness (`e2e/run.ts`, `up.ts`, `down.ts`, `reap.ts`,
   `e2e/support/`, `e2e/harness/`): `bun run test:harness`, and one journey
   to see the harness still runs one.
@@ -61,7 +64,8 @@ pull request to push to.
 **When you brief a subagent,** name the files its slice should be checked
 with, tell it to run `bun run verify:fast` and those files and not
 `verify`, and ask it to report which it ran. The session that pushes reads
-CI.
+CI. On dashboard work, start the devtools server before the subagent, so
+its MCP client finds it, and tell it to check its screens with them.
 
 The tests come in three layers, each with its own command and its own Bun
 configuration, and none needs a Cloudflare account:
@@ -312,19 +316,60 @@ you something: do not add a dependency or disable the rule to get past it.
   for props, Command arguments and an instance's `key`: the devtools show
   all of them, and only a `Schema.Redacted` value reaches them as a
   placeholder.
-- To see what a running screen holds, use the devtools rather than
-  reading the DOM. `bun run dev` builds the dashboard with them, and
-  `bun run devtools` runs their MCP server, `effect-ui` in `.mcp.json`
-  (start it before your session, or reconnect to it after). With a page
-  open, `list_sessions`, then `find_instances` with a CSS selector, then
-  `get_state` gives the instance behind an element, with its Model, props
-  and query results; `list_entries` and `get_chain` say what a message
-  did. `dispatch` is off. Everything is in
-  `repos/ui/packages/ui-devtools/README.md`.
+- To learn what a running screen holds, or why, ask the devtools (below),
+  not the DOM, a screenshot or a `console.log`.
 - The site's pages are components too, with no Model to speak of and no
   queries: the Worker renders them to HTML (`site/Render.ts`) and a
   browser is sent no script for them. A page says its title, description
   and language in `head`.
+
+### The devtools
+
+Effect UI's devtools record what every instance of the dashboard does: its
+messages, Model, props, query results and Command runs. A person reads
+them in the panel in the corner of `/app`, and an agent reads the same log
+over MCP. Use them whenever you work on the dashboard. A screenshot shows
+what a screen looks like; the devtools show what it holds and why.
+
+- **Running them.** `bun run dev` builds the dashboard with them, and
+  `bun run devtools` runs their server on `127.0.0.1:4774`: `effect-ui` in
+  `.mcp.json`. An MCP client connects when its session starts, so start
+  the server first, or reconnect after. If a person already runs one, use
+  theirs: one server takes every stack's pages, each a session of its own,
+  and a stack you start on other ports reports to it too.
+- **Find the instance.** `list_sessions`, then `find_instances` with a CSS
+  selector (`h1`, `main table`, `[data-slot=secret]`). It gives each
+  match's instance number and path, never its text. Every tool takes the
+  newest connected session unless given one.
+- **Read its state.** `get_state` gives an instance's Model, props, and
+  each query's arguments and result or failure, now or as it was at an
+  entry. `list_instances` gives each one's Command runs and how they
+  ended, failures first.
+- **Explain it.** `list_entries`, narrowed by instance, kind, message
+  `_tag` or field, gives what happened in order; `get_chain` on an entry
+  gives what caused it, the Commands it issued and how each ended;
+  `diff_state` what it changed. The fields beside each entry
+  (`environmentId`, `requestId` and the others in
+  `apps/web/src/DevTools.ts`) are the quickest way to narrow to one thing.
+- **See it as it was.** `show_entry` paints the page as it was at an
+  entry, for a screenshot of a state that has passed. `resume` returns to
+  the live page: always resume, since a paused page takes no input.
+- **Drive it.** `bun run devtools:dispatch` turns on `dispatch`, which
+  sends a screen messages as if the person had acted: decoded with the
+  screen's Schema first (`get_message_schema` gives an example of each),
+  then run through its real `update` and Commands; `wait` lets those
+  finish. Use it to reach a state the browser makes awkward, then read it
+  and look at it. The Commands are real: a message that issues a key
+  issues one, on whatever stack the page is on.
+- **Keep the log readable.** The App's five-second clock is not recorded
+  (`exclude` in `DevTools.ts`). While investigating, `set_recording`
+  stops more, by message, component or subtree, until the tab closes.
+  Give a new identifier field one of the names in `fields` there, or add
+  its name, so its value shows beside its entries.
+
+Never put a secret where the devtools would show it in clear: see the
+rule on `Schema.Redacted` above. The devtools are for development only,
+and nothing of them is deployed (`DevTools.ts` says how).
 
 ### Design
 
@@ -429,6 +474,36 @@ site and the dashboard, and the linter holds every file to them.
    twice: `XPageNoDeps` for tests, and `XPage` with its Layers provided.
 4. Show it from `EnvironmentPage.ts` (inside an environment) or `App.ts`.
 5. Test what it shows and asks for in `apps/web/test/app`.
+6. Check it running, as the next recipe says.
+
+### Check a dashboard change running
+
+The tests in `apps/web/test/app` check a screen with every query result
+given by hand. This checks it against a real stack, before you push.
+
+1. Have `bun run dev` up (or a stack of your own on other ports, if a
+   person's is running in this checkout) and the devtools server running.
+   Open the screen in a browser.
+2. `find_instances` on what you changed, then `get_state`: the Model,
+   props and query results are what the view should be drawing, and no
+   query failed.
+3. `list_instances`: no Command run failed or was interrupted that you did
+   not mean to fail.
+4. Do what a person would: click, type, submit. Then `list_entries` from
+   where you started and `get_chain` on what it sent: each message did
+   what it should, and nothing else ran.
+5. Look at it: a screenshot, in dark as well as light if a colour changed,
+   and at a phone's width if the layout did.
+
+### Turn a dashboard bug into a test
+
+1. Make it happen in the browser, or with `dispatch`.
+2. `list_entries` for the instance gives the messages that led there, in
+   order, and `get_state` at the entry where it went wrong gives the query
+   results it had.
+3. Write a `Story` (or an `HtmlScene`) in `apps/web/test/app` that gives
+   those results and sends those messages, and says what should have
+   happened. See it fail, then fix the screen.
 
 ### Add a page to the public site
 
@@ -652,6 +727,11 @@ DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_<name>`.
   (or `bun run e2e:reap`) uses to finish the job. `bun run e2e:up` keeps
   the stacks up between runs; stop it with Ctrl-C or `bun run e2e:down`,
   never by killing its processes one by one.
+- **The devtools server keeps a session after its page has gone.** Read
+  tools still answer for a closed tab, and the newest connected session is
+  the default, so pass `session` when two pages are open. The server reads
+  `apps/web/src/DevTools.ts` when it starts: restart it after a change
+  there.
 - **The integration layer removes what its stage left** in `.alchemy/`
   when it ends (`test/integration/preload.ts`), and only what it created.
 

@@ -138,10 +138,13 @@ agent to read the same, run their MCP server in another terminal and leave
 it running across restarts of the stack:
 
 ```bash
-bun run devtools   # http://127.0.0.1:4774, and /mcp for agents
+bun run devtools            # http://127.0.0.1:4774, and /mcp for agents
+bun run devtools:dispatch   # the same, and agents may also act on a screen
 ```
 
-`.mcp.json` names it `effect-ui`. The page works without it, and keeps
+`.mcp.json` names it `effect-ui`. With `dispatch`, an agent can send a
+screen the messages a click or a form would, and they run for real against
+the stack the page is on. AGENTS.md says how agents use the devtools. The page works without it, and keeps
 trying to connect until it is up. Nothing of the devtools is deployed:
 `alchemy deploy` refuses `DURABLEHOOKS_DEVTOOLS`, and every other way of
 starting the stack leaves it off.
