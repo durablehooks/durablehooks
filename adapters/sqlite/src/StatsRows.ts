@@ -46,15 +46,21 @@ export const requestReceived = (request: ReceivedRequest) => ({
 });
 
 /**
- * One delivery settled by an attempt of this length, counted in the slot it
- * settled in.
+ * One attempt recorded, counted in the slot it was recorded in: its
+ * duration always, and what it left the delivery as. Delivered or failed if
+ * it settled the delivery, retried if it left it pending for another.
  */
-export const deliverySettled = (
+export const attemptRecorded = (
   delivery: Delivery,
   durationMillis: number,
   at: DateTime.Utc,
 ) => {
-  const outcome = delivery.status === "delivered" ? "delivered" : "failed";
+  const outcome =
+    delivery.status === "delivered"
+      ? "delivered"
+      : delivery.status === "failed"
+        ? "failed"
+        : "retried";
   const duration =
     durationColumns[Stats.durationBucket(durationMillis)] ?? "d15";
   return {

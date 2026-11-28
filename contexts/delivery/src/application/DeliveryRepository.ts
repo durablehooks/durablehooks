@@ -70,7 +70,9 @@ export class DeliveryRepository extends Context.Service<
 
     /**
      * The oldest pending delivery that goes `via: "listen"` and that nobody
-     * holds at `now`, whatever its `dueAt`. `None` if there is none.
+     * holds at `now`, whatever its `dueAt`. `None` if there is none. Its
+     * `readyAt` is not read: a machine's delivery is never retried, so it
+     * is ready from the moment it is created.
      */
     readonly oldestForMachine: (
       now: DateTime.Utc,
@@ -93,11 +95,13 @@ export class DeliveryRepository extends Context.Service<
 
     /**
      * Stores an attempt, the delivery as the attempt left it, and the events
-     * that record both. Either all of it is stored or none of it is.
+     * that record both, and counts the attempt at `at`, when it was
+     * recorded. Either all of it is stored or none of it is.
      */
     readonly recordAttempt: (
       delivery: Delivery,
       attempt: Attempt,
+      at: DateTime.Utc,
       events: ReadonlyArray<DeliveryEvent>,
     ) => Effect.Effect<void, PersistenceError>;
   }

@@ -14,14 +14,23 @@ const activity = (overrides: Partial<Activity> = {}) =>
     receivedBefore: 11_547,
     delivered: 13_904,
     failed: 37,
+    retried: 0,
     pending: 3,
     responseMillis: { median: 142, p95: 611 },
     steps: [],
     sources: [
-      { source: "stripe", received: 8214, delivered: 9000, failed: 0 },
-      { source: null, received: 2, delivered: 0, failed: 0 },
+      {
+        source: "stripe",
+        received: 8214,
+        delivered: 9000,
+        failed: 0,
+        retried: 0,
+      },
+      { source: null, received: 2, delivered: 0, failed: 0, retried: 0 },
     ],
-    destinations: [{ destination: "user-sync", delivered: 1075, failed: 37 }],
+    destinations: [
+      { destination: "user-sync", delivered: 1075, failed: 37, retried: 0 },
+    ],
     ...overrides,
   });
 

@@ -157,6 +157,13 @@ export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
     succeeded: Schema.Boolean,
     responseStatus: Schema.NullOr(Schema.Int),
     deliveryStatus: DeliveryStatus,
+    /**
+     * When the next attempt is to be made, if the delivery stays pending
+     * for a retry. `null` when this attempt settled it. Missing from
+     * events recorded before retries, so optional: the log is never
+     * rewritten.
+     */
+    nextAttemptAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtc)),
   },
 ) {
   static of(
@@ -173,6 +180,7 @@ export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
       succeeded: succeeded(attempt.outcome),
       responseStatus: responseStatus(attempt.outcome),
       deliveryStatus: delivery.status,
+      nextAttemptAt: delivery.nextAttemptAt,
     });
   }
 }

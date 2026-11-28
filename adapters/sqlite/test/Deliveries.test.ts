@@ -1,6 +1,6 @@
 /**
  * Deliveries, run for real against SQLite in memory: created with their
- * request, claimed by a dispatcher, settled by an attempt.
+ * request, claimed by a dispatcher, retried after a failed attempt, settled.
  */
 import { describe, expect } from "bun:test";
 import {
@@ -29,7 +29,7 @@ import {
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { it } from "@durablehooks/testing/it";
 import { asc } from "drizzle-orm";
-import { DateTime, Duration, Effect, Option, Ref } from "effect";
+import { DateTime, Duration, Effect, Option, Random, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/Database.ts";
 import { changeLog } from "../src/schema.ts";
@@ -40,6 +40,7 @@ import {
   TestListeners,
   TestQueue,
   TestWakeup,
+  testLayerWith,
 } from "./support.ts";
 
 const billing = {
@@ -80,7 +81,26 @@ const receiveFor = (...targets: ReadonlyArray<DeliveryTarget>) =>
     return { received, deliveryId };
   });
 
+/**
+ * Reports an attempt as its sender would. A dispatcher reports only what it
+ * claimed, so for one this claims the delivery first (which does nothing if
+ * it is held, done, or a machine's).
+ */
 const attempt = (
+  deliveryId: DeliveryId,
+  outcome: AttemptOutcome,
+  by: DeliveryVia = "dispatch",
+) =>
+  Effect.gen(function* () {
+    const deliveries = yield* Deliveries;
+    if (by === "dispatch") {
+      yield* deliveries.claim(deliveryId);
+    }
+    return yield* report(deliveryId, outcome, by);
+  });
+
+/** Reports an attempt with no claim before it, as a late copy would be. */
+const report = (
   deliveryId: DeliveryId,
   outcome: AttemptOutcome,
   by: DeliveryVia = "dispatch",
@@ -204,6 +224,7 @@ describe("Deliveries on SQLite", () => {
           "stripe-signature": "t=1,v1=abc",
           "x-durablehooks-request-id": received.request.id,
           "x-durablehooks-delivery-id": job.deliveryId,
+          "x-durablehooks-attempt": "1",
         });
       }).pipe(Effect.provide(TestLayer)),
   );
@@ -245,31 +266,40 @@ describe("Deliveries on SQLite", () => {
     }).pipe(Effect.provide(TestLayer)),
   );
 
-  it.effect("anything else settles it as failed, and says why", () =>
-    Effect.gen(function* () {
-      const deliveries = yield* Deliveries;
-      const outcomes: ReadonlyArray<AttemptOutcome> = [
-        new Responded({
-          status: 500,
-          contentType: null,
-          bodyExcerpt: new Uint8Array(),
-        }),
-        new Unreachable({ reason: "connection refused" }),
-        new TimedOut({ afterMillis: 30_000 }),
-      ];
+  it.effect(
+    "anything else leaves it pending for a retry, and says why; with no retry left it fails",
+    () =>
+      Effect.gen(function* () {
+        const outcomes: ReadonlyArray<AttemptOutcome> = [
+          new Responded({
+            status: 500,
+            contentType: null,
+            bodyExcerpt: new Uint8Array(),
+          }),
+          new Unreachable({ reason: "connection refused" }),
+          new TimedOut({ afterMillis: 30_000 }),
+        ];
 
-      for (const outcome of outcomes) {
-        const { deliveryId } = yield* receiveFor(billing);
-        const settled = yield* attempt(deliveryId, outcome);
-        const detail = yield* deliveries.get(deliveryId);
+        for (const [layer, status] of [
+          [TestLayer, "pending"],
+          [testLayerWith([]), "failed"],
+        ] as const) {
+          for (const outcome of outcomes) {
+            yield* Effect.gen(function* () {
+              const deliveries = yield* Deliveries;
+              const { deliveryId } = yield* receiveFor(billing);
+              const settled = yield* attempt(deliveryId, outcome);
+              const detail = yield* deliveries.get(deliveryId);
 
-        expect(settled.status).toBe("failed");
-        expect(detail.attempts[0]?.outcome).toEqual(outcome);
-        expect(settled.responseStatus).toBe(
-          outcome._tag === "Responded" ? 500 : null,
-        );
-      }
-    }).pipe(Effect.provide(TestLayer)),
+              expect(settled.status).toBe(status);
+              expect(detail.attempts[0]?.outcome).toEqual(outcome);
+              expect(settled.responseStatus).toBe(
+                outcome._tag === "Responded" ? 500 : null,
+              );
+            }).pipe(Effect.provide(layer));
+          }
+        }
+      }),
   );
 
   it.effect(
@@ -328,6 +358,7 @@ describe("Deliveries on SQLite", () => {
         succeeded: true,
         responseStatus: 200,
         deliveryStatus: "delivered",
+        nextAttemptAt: null,
       });
     }).pipe(Effect.provide(TestLayer)),
   );
@@ -822,6 +853,7 @@ describe("A machine takes its deliveries", () => {
         "stripe-signature": "t=1,v1=abc",
         "x-durablehooks-request-id": received.request.id,
         "x-durablehooks-delivery-id": taken.deliveryId,
+        "x-durablehooks-attempt": "1",
       });
       // The same request to send, but for its own delivery and URL.
       const request = (job: DispatchJob) => ({
@@ -1000,5 +1032,223 @@ describe("The machine listening is nudged", () => {
         );
         expect(detail.delivery.status).toBe("failed");
       }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+const serverError = new Responded({
+  status: 503,
+  contentType: null,
+  bodyExcerpt: new Uint8Array(),
+});
+
+/** Every jitter drawn is `draw`: a wait of 30 s with 0.5 is 31.5 s. */
+const drawing =
+  (draw: number) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.provideService(effect, Random.Random, {
+      nextDoubleUnsafe: () => draw,
+      nextIntUnsafe: () => 0,
+    });
+
+describe("A failed delivery is retried", () => {
+  it.effect(
+    "it stays pending, ready at the end of the first wait, and the environment asks to be woken then",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* Database;
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(billing);
+
+        const retried = yield* attempt(deliveryId, serverError);
+        const detail = yield* deliveries.get(deliveryId);
+        const log = yield* db
+          .select()
+          .from(changeLog)
+          .orderBy(asc(changeLog.seq));
+
+        expect(retried.status).toBe("pending");
+        expect(retried.completedAt).toBeNull();
+        expect(retried.retries).toBe(1);
+        expect(DateTime.formatIso(detail.delivery.readyAt)).toBe(
+          after("30 seconds"),
+        );
+        expect(
+          detail.delivery.dueAt && DateTime.formatIso(detail.delivery.dueAt),
+        ).toBe(after("30 seconds"));
+        expect(detail.delivery.claimedUntil).toBeNull();
+        expect(detail.delivery.attemptCount).toBe(1);
+        expect(detail.delivery.responseStatus).toBe(503);
+        expect(detail.attempts.map((each) => each.url)).toEqual([billing.url]);
+        expect(yield* wakeAt).toBe(after("30 seconds"));
+        expect(log.at(-1)?.payload).toMatchObject({
+          succeeded: false,
+          deliveryStatus: "pending",
+          nextAttemptAt: after("30 seconds"),
+        });
+      }).pipe(drawing(0), Effect.provide(TestLayer)),
+  );
+
+  it.effect("each wait is lengthened by the jitter drawn, up to a tenth", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(start);
+      const { deliveryId } = yield* receiveFor(billing);
+
+      const retried = yield* attempt(deliveryId, serverError).pipe(
+        drawing(0.5),
+      );
+      const { deliveryId: other } = yield* receiveFor(billing);
+      const real = yield* attempt(other, serverError);
+
+      expect(DateTime.formatIso(retried.readyAt)).toBe(after("31500 millis"));
+      // With the real `Random`: somewhere in the tenth after the wait.
+      const wait = DateTime.distance(DateTime.makeUnsafe(start), real.readyAt);
+      expect(Duration.toMillis(wait)).toBeGreaterThanOrEqual(30_000);
+      expect(Duration.toMillis(wait)).toBeLessThan(33_000);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "before it is ready no message sends it; at its time the sweep queues it, and attempt 2 is handed out saying so",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const queue = yield* TestQueue;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(billing);
+        yield* attempt(deliveryId, serverError);
+        yield* Ref.set(queue.messages, []);
+
+        // A duplicate of the first message, arriving during the wait.
+        const early = yield* deliveries.claim(deliveryId);
+        yield* TestClock.adjust("29 seconds");
+        const sweptEarly = yield* deliveries.sweep;
+        const stillEarly = yield* deliveries.claim(deliveryId);
+        yield* TestClock.adjust("1 second");
+        const swept = yield* deliveries.sweep;
+        const job = yield* deliveries.claim(deliveryId);
+
+        expect(Option.isNone(early)).toBe(true);
+        expect(sweptEarly.requeued).toEqual([]);
+        expect(Option.isNone(stillEarly)).toBe(true);
+        expect(swept.requeued).toEqual([deliveryId]);
+        expect(yield* Ref.get(queue.messages)).toEqual([
+          { environmentId, deliveryId },
+        ]);
+        expect(Option.getOrThrow(job).headers["x-durablehooks-attempt"]).toBe(
+          "2",
+        );
+
+        const delivered = yield* report(deliveryId, ok);
+        const detail = yield* deliveries.get(deliveryId);
+        expect(delivered.status).toBe("delivered");
+        expect(delivered.attemptCount).toBe(2);
+        expect(detail.attempts.map((each) => each.number)).toEqual([1, 2]);
+      }).pipe(drawing(0), Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "when the schedule runs out the delivery fails, with every attempt recorded",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const wakeup = yield* TestWakeup;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(billing);
+
+        let current = yield* attempt(deliveryId, serverError);
+        const readyTimes: Array<string> = [];
+        while (current.isPending) {
+          readyTimes.push(DateTime.formatIso(current.readyAt));
+          const wake = Option.getOrThrow(yield* Ref.get(wakeup.at));
+          yield* TestClock.setTime(DateTime.toEpochMillis(wake));
+          yield* Ref.set(wakeup.at, Option.none());
+          yield* deliveries.sweep;
+          current = yield* attempt(deliveryId, serverError);
+        }
+        const detail = yield* deliveries.get(deliveryId);
+
+        expect(readyTimes).toEqual([after("1 second"), after("3 seconds")]);
+        expect(current.status).toBe("failed");
+        expect(current.attemptCount).toBe(3);
+        expect(current.retries).toBe(2);
+        expect(current.dueAt).toBeNull();
+        expect(detail.attempts.map((each) => each.number)).toEqual([1, 2, 3]);
+        // The wake-up left from the last requeue finds nothing to do.
+        yield* TestClock.setTime(
+          DateTime.toEpochMillis(Option.getOrThrow(yield* Ref.get(wakeup.at))),
+        );
+        const last = yield* deliveries.sweep;
+        expect(last.requeued).toEqual([]);
+        expect(last.nextWakeAt).toBeNull();
+      }).pipe(
+        drawing(0),
+        Effect.provide(
+          testLayerWith([Duration.seconds(1), Duration.seconds(2)]),
+        ),
+      ),
+  );
+
+  it.effect(
+    "a retry whose message is lost is queued again 30 seconds after it was ready, however old the delivery",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(billing);
+        yield* TestClock.adjust("3 hours");
+        yield* attempt(deliveryId, serverError);
+        const readyAt = DateTime.toEpochMillis(
+          (yield* deliveries.get(deliveryId)).delivery.readyAt,
+        );
+
+        yield* TestClock.setTime(readyAt);
+        yield* deliveries.sweep;
+        // That message is lost: nobody claims it.
+        const requeuedAt = (yield* deliveries.get(deliveryId)).delivery.dueAt;
+        yield* TestClock.setTime(readyAt + 30_000);
+        const again = yield* deliveries.sweep;
+
+        expect(requeuedAt && DateTime.toEpochMillis(requeuedAt) - readyAt).toBe(
+          30_000,
+        );
+        expect(again.requeued).toEqual([deliveryId]);
+      }).pipe(drawing(0), Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "a late copy of a report already recorded is ignored while the delivery waits",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        const { deliveryId } = yield* receiveFor(billing);
+        yield* attempt(deliveryId, serverError);
+
+        const copy = yield* report(deliveryId, serverError);
+        const detail = yield* deliveries.get(deliveryId);
+
+        expect(copy.attemptCount).toBe(1);
+        expect(copy.retries).toBe(1);
+        expect(detail.attempts).toHaveLength(1);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("a machine's delivery is not: one failed attempt fails it", () =>
+    Effect.gen(function* () {
+      const deliveries = yield* Deliveries;
+      yield* TestClock.setTime(start);
+      const { deliveryId } = yield* receiveFor(mine);
+      yield* deliveries.take;
+      // As a machine reporting after it reconnected, its claim long gone.
+      yield* TestClock.adjust("10 minutes");
+
+      const failed = yield* attempt(deliveryId, serverError, "listen");
+
+      expect(failed.status).toBe("failed");
+      expect(failed.retries).toBe(0);
+      expect(failed.attemptCount).toBe(1);
+      expect(Option.isNone(yield* deliveries.take)).toBe(true);
+    }).pipe(Effect.provide(TestLayer)),
   );
 });

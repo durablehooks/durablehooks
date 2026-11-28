@@ -111,6 +111,19 @@ export interface Options {
 
 const password = "correct horse battery staple";
 
+/**
+ * The retry schedule every stack this starts is given: the waits before each
+ * retry, in seconds (`DURABLEHOOKS_RETRY_SECONDS`). A second each, so a
+ * journey sees a failing destination through to `failed` in seconds.
+ */
+const retrySeconds = "1,1";
+
+/**
+ * How many times a stack this starts tries a destination that never
+ * succeeds: the first attempt and one per wait of `retrySeconds`.
+ */
+export const attemptsUntilFailed = retrySeconds.split(",").length + 1;
+
 const StackOutput = Schema.fromJsonString(
   Schema.Struct({
     ingestUrl: Schema.String,
@@ -202,6 +215,9 @@ const startOnce = (options: Options) =>
         DURABLEHOOKS_DEV_API_PORT: String(apiPort),
         DURABLEHOOKS_DEV_WEB_PORT: String(webPort),
         DURABLEHOOKS_SIGNUP_ALLOWLIST: allowlist.join(","),
+        // Two retries a second apart, so a failing destination is tried
+        // three times and settles in seconds, not a day.
+        DURABLEHOOKS_RETRY_SECONDS: retrySeconds,
         ...options.env,
       }),
       marker: `--stage ${stage}`,

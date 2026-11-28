@@ -53,7 +53,9 @@ const DeliveryRow = Schema.Struct({
   status: DeliveryStatus,
   createdAt: Schema.DateTimeUtcFromMillis,
   completedAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
+  readyAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
   attemptCount: Schema.Int,
+  retries: Schema.Int,
   lastOutcome: Schema.NullOr(OutcomeKind),
   lastDurationMillis: Schema.NullOr(Schema.Int),
   responseStatus: Schema.NullOr(Schema.Int),
@@ -65,6 +67,7 @@ const AttemptRow = Schema.Struct({
   id: AttemptId,
   deliveryId: DeliveryId,
   number: Schema.Int,
+  url: Schema.NullOr(Schema.String),
   startedAt: Schema.DateTimeUtcFromMillis,
   durationMillis: Schema.Int,
   outcome: OutcomeJson,
@@ -93,6 +96,13 @@ const encodeEvent = Schema.encodeEffect(Schema.toCodecJson(DeliveryEvent));
 const millisOrNull = (time: DateTime.Utc | null): number | null =>
   time === null ? null : DateTime.toEpochMillis(time);
 
+/**
+ * A delivery from its decoded row. One stored before retries has no
+ * `ready_at`: it was ready when it was created.
+ */
+const toDelivery = (row: typeof DeliveryRow.Type): Delivery =>
+  new Delivery({ ...row, readyAt: row.readyAt ?? row.createdAt });
+
 /** A delivery as a row of `deliveries`. */
 export const deliveryRow = (
   delivery: Delivery,
@@ -108,7 +118,9 @@ export const deliveryRow = (
   status: delivery.status,
   createdAt: DateTime.toEpochMillis(delivery.createdAt),
   completedAt: millisOrNull(delivery.completedAt),
+  readyAt: DateTime.toEpochMillis(delivery.readyAt),
   attemptCount: delivery.attemptCount,
+  retries: delivery.retries,
   lastOutcome: delivery.lastOutcome,
   lastDurationMillis: delivery.lastDurationMillis,
   responseStatus: delivery.responseStatus,
@@ -116,13 +128,22 @@ export const deliveryRow = (
   claimedUntil: millisOrNull(delivery.claimedUntil),
 });
 
-/** The columns of a delivery that change after it is created. */
+/**
+ * The columns of a delivery that may change after it is created. `url` and
+ * `timeoutSeconds` are written too, so a delivery whose destination is
+ * given a new address or timeout keeps the change; each attempt records the
+ * URL it went to.
+ */
 const changes = (delivery: Delivery) => {
   const row = deliveryRow(delivery);
   return {
+    url: row.url,
+    timeoutSeconds: row.timeoutSeconds,
     status: row.status,
     completedAt: row.completedAt,
+    readyAt: row.readyAt,
     attemptCount: row.attemptCount,
+    retries: row.retries,
     lastOutcome: row.lastOutcome,
     lastDurationMillis: row.lastDurationMillis,
     responseStatus: row.responseStatus,
@@ -181,7 +202,7 @@ export const layer = Layer.effect(
       const [row] = yield* decodeDeliveryRows(rows);
       return row === undefined
         ? Option.none<Delivery>()
-        : Option.some(new Delivery(row));
+        : Option.some(toDelivery(row));
     }, failAs("DeliveryRepository.findById"));
 
     const attemptsOf = Effect.fn("DeliveryRepository.attemptsOf")(function* (
@@ -225,7 +246,7 @@ export const layer = Layer.effect(
         .orderBy(desc(deliveries.id))
         .limit(query.limit);
       const decoded = yield* decodeDeliveryRows(rows);
-      return decoded.map((row) => new Delivery(row));
+      return decoded.map(toDelivery);
     }, failAs("DeliveryRepository.list"));
 
     const ofRequest = Effect.fn("DeliveryRepository.ofRequest")(function* (
@@ -237,7 +258,7 @@ export const layer = Layer.effect(
         .where(eq(deliveries.requestId, id))
         .orderBy(asc(deliveries.id));
       const decoded = yield* decodeDeliveryRows(rows);
-      return decoded.map((row) => new Delivery(row));
+      return decoded.map(toDelivery);
     }, failAs("DeliveryRepository.ofRequest"));
 
     const countsByRequest = Effect.fn("DeliveryRepository.countsByRequest")(
@@ -299,7 +320,7 @@ export const layer = Layer.effect(
         .orderBy(asc(deliveries.dueAt))
         .limit(query.limit);
       const decoded = yield* decodeDeliveryRows(rows);
-      return decoded.map((row) => new Delivery(row));
+      return decoded.map(toDelivery);
     }, failAs("DeliveryRepository.due"));
 
     const oldestForMachine = Effect.fn("DeliveryRepository.oldestForMachine")(
@@ -308,7 +329,7 @@ export const layer = Layer.effect(
         const [row] = yield* decodeDeliveryRows(rows);
         return row === undefined
           ? Option.none<Delivery>()
-          : Option.some(new Delivery(row));
+          : Option.some(toDelivery(row));
       },
       failAs("DeliveryRepository.oldestForMachine"),
     );
@@ -352,6 +373,7 @@ export const layer = Layer.effect(
       function* (
         delivery: Delivery,
         attempt: Attempt,
+        at: DateTime.Utc,
         events: ReadonlyArray<DeliveryEvent>,
       ) {
         const outcome = yield* encodeOutcome(attempt.outcome);
@@ -366,6 +388,7 @@ export const layer = Layer.effect(
               id: attempt.id,
               deliveryId: attempt.deliveryId,
               number: attempt.number,
+              url: attempt.url,
               startedAt: DateTime.toEpochMillis(attempt.startedAt),
               durationMillis: attempt.durationMillis,
               outcome,
@@ -374,17 +397,15 @@ export const layer = Layer.effect(
               .update(deliveries)
               .set(changes(delivery))
               .where(eq(deliveries.id, delivery.id));
-            if (delivery.completedAt !== null) {
-              const counted = StatsRows.deliverySettled(
-                delivery,
-                attempt.durationMillis,
-                delivery.completedAt,
-              );
-              yield* tx
-                .insert(deliveryStats)
-                .values(counted.values)
-                .onConflictDoUpdate(counted.onConflict);
-            }
+            const counted = StatsRows.attemptRecorded(
+              delivery,
+              attempt.durationMillis,
+              at,
+            );
+            yield* tx
+              .insert(deliveryStats)
+              .values(counted.values)
+              .onConflictDoUpdate(counted.onConflict);
             if (logRows.length > 0) {
               yield* tx.insert(changeLog).values(logRows);
             }

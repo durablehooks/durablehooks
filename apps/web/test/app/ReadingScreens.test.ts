@@ -231,6 +231,7 @@ describe("RequestPage", () => {
       id: AttemptId.make(`att_01M8E3EC4TV8ZV9Y0EM9DK42${number}0`),
       deliveryId: deliveryId(1),
       number,
+      url: "https://api.acme.test/webhooks/clerk",
       startedAt: DateTime.makeUnsafe("2026-11-27T08:55:09Z"),
       durationMillis: 184,
       outcome: new Responded({

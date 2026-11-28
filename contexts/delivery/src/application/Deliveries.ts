@@ -14,9 +14,23 @@
  * between the environment and a dispatcher, and a dispatcher can stop after
  * sending and before reporting. Both leave the delivery pending, and `sweep`
  * queues a pending delivery again once it falls due.
+ *
+ * A failed attempt at one the dispatcher sends is retried on the waits of
+ * `RetryPolicy`: `recordAttempt` leaves it pending, ready and due at the end
+ * of the wait, and asks to be woken then. The sweep queues it like any other
+ * pending delivery that fell due; nothing else about a retry is special.
+ * One a machine sends is never retried.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
+import {
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  Random,
+  Schema,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 import { Attempt, AttemptOutcome, Unreachable } from "../domain/Attempt.ts";
 import * as AttemptId from "../domain/AttemptId.ts";
@@ -45,6 +59,7 @@ import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { DispatchQueue } from "./DispatchQueue.ts";
 import { Listeners } from "./Listeners.ts";
 import { RequestRepository } from "./RequestRepository.ts";
+import { RetryPolicy } from "./RetryPolicy.ts";
 import { Wakeup } from "./Wakeup.ts";
 
 /** Everything needed to send one delivery: the HTTP request to make. */
@@ -159,10 +174,13 @@ export class Deliveries extends Context.Service<
 
     /**
      * Records an attempt and settles the delivery: delivered if the attempt
-     * succeeded, failed if not. `by` is who reports it, and only the sender
-     * the delivery belongs to is listened to: an attempt from the other, or
-     * for a delivery that is no longer pending, is ignored, and the
-     * delivery is returned as it is.
+     * succeeded; if not, pending until its next attempt when the schedule
+     * has one left for it, failed otherwise. `by` is who reports it, and
+     * only the sender the delivery belongs to is listened to: an attempt
+     * from the other, or for a delivery that is no longer pending, is
+     * ignored, and the delivery is returned as it is. So is a dispatcher's
+     * report for a delivery nobody has claimed since its last attempt: a
+     * late copy of a report already recorded.
      */
     readonly recordAttempt: (
       input: RecordAttemptInput,
@@ -218,6 +236,7 @@ export class Deliveries extends Context.Service<
       const listeners = yield* Listeners;
       const wakeup = yield* Wakeup;
       const random = yield* SecureRandom.SecureRandom;
+      const policy = yield* RetryPolicy;
 
       const find = Effect.fnUntraced(function* (id: DeliveryId) {
         const found = yield* deliveries.findById(id);
@@ -252,6 +271,7 @@ export class Deliveries extends Context.Service<
             headers: forwardedHeaders(request.value.headers, {
               requestId: request.value.id,
               deliveryId: delivery.id,
+              attempt: delivery.attemptCount + 1,
             }),
             body: request.value.body,
           }),
@@ -298,9 +318,9 @@ export class Deliveries extends Context.Service<
       });
 
       /**
-       * Records an attempt and settles the delivery with it. The one path
-       * every attempt takes, so whatever counts attempts and settled
-       * deliveries sees each the same way.
+       * Records an attempt and settles the delivery with it, or schedules
+       * its retry. The one path every attempt takes, so whatever counts
+       * attempts and settled deliveries sees each the same way.
        */
       const settle = Effect.fnUntraced(function* (
         delivery: Delivery,
@@ -313,15 +333,26 @@ export class Deliveries extends Context.Service<
           ),
           deliveryId: delivery.id,
           number: previous.length + 1,
+          url: delivery.url,
           startedAt: input.startedAt,
           durationMillis: input.durationMillis,
           outcome: input.outcome,
         });
         const now = yield* DateTime.now;
-        const settled = delivery.afterAttempt(attempt, now);
-        yield* deliveries.recordAttempt(settled, attempt, [
+        // `Random` is the fiber's, so a test can fix the jitter.
+        const draw = yield* Random.next;
+        const settled = delivery.afterAttempt(attempt, now, {
+          waits: policy.waits,
+          draw,
+        });
+        yield* deliveries.recordAttempt(settled, attempt, now, [
           AttemptRecorded.of(settled, attempt, now),
         ]);
+        if (settled.isPending) {
+          // Its retry is due at `readyAt`, which is its `dueAt`: the sweep
+          // then queues it, as it does any pending delivery that fell due.
+          yield* wakeup.noLaterThan(settled.readyAt);
+        }
         return settled;
       });
 
@@ -376,6 +407,9 @@ export class Deliveries extends Context.Service<
           ? yield* listeners.nudge
           : false;
 
+        // A dispatcher's delivery waiting for a retry has `dueAt` equal to
+        // `readyAt`, and nothing moves `dueAt` earlier, so one that is due
+        // is ready: queued now, it can be claimed when its message arrives.
         const toRequeue: Array<Delivery> = [];
         const forMachine: Array<Delivery> = [];
         const machineEvents: Array<
@@ -467,6 +501,15 @@ export class Deliveries extends Context.Service<
         // The sender that never had the delivery cannot have sent it: such a
         // report is a bug or a forgery, and changes nothing.
         if (!delivery.isPending || delivery.via !== by) {
+          return delivery;
+        }
+        // A dispatcher reports only what it claimed, and an attempt ends the
+        // claim. Between attempts a delivery is pending and unclaimed, so a
+        // late copy of a report already recorded would otherwise count as
+        // another attempt. Not for a machine's: it is never retried, so it
+        // is not pending after its attempt, and a machine may report after
+        // reconnecting, when its claim has lapsed (docs/relay.md).
+        if (by === "dispatch" && delivery.claimedUntil === null) {
           return delivery;
         }
 

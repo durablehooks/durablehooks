@@ -134,8 +134,15 @@ export const deliveries = sqliteTable(
     /** Milliseconds since the Unix epoch. */
     createdAt: integer("created_at").notNull(),
     completedAt: integer("completed_at"),
+    /**
+     * When the next attempt may be made: milliseconds since the Unix epoch.
+     * `NULL` on deliveries from before retries, which read as `created_at`.
+     */
+    readyAt: integer("ready_at"),
     /** How many attempts have been recorded. */
     attemptCount: integer("attempt_count").notNull().default(0),
+    /** Automatic retries scheduled since the delivery was last opened. */
+    retries: integer("retries").notNull().default(0),
     /** Copied from the last attempt: `Responded`, `Unreachable`, `TimedOut`. */
     lastOutcome: text("last_outcome"),
     /** Copied from the last attempt so a list can show it. */
@@ -178,6 +185,8 @@ export const attempts = sqliteTable(
     deliveryId: text("delivery_id").notNull(),
     /** 1 for a delivery's first attempt. */
     number: integer("number").notNull(),
+    /** Where it was sent. `NULL` on attempts from before this was kept. */
+    url: text("url"),
     /** Milliseconds since the Unix epoch. */
     startedAt: integer("started_at").notNull(),
     durationMillis: integer("duration_millis").notNull(),
@@ -208,8 +217,9 @@ const bucket = (name: string) => integer(name).notNull().default(0);
 
 /**
  * How many deliveries settled in each five-minute slot, by source and
- * destination, and how long their attempts took. A row is added to in the
- * same transaction as the attempt it counts.
+ * destination, how many attempts left theirs to be retried, and how long
+ * every attempt took. A row is added to in the same transaction as the
+ * attempt it counts.
  */
 export const deliveryStats = sqliteTable(
   "delivery_stats",
@@ -221,6 +231,8 @@ export const deliveryStats = sqliteTable(
     destination: text("destination").notNull(),
     delivered: integer("delivered").notNull().default(0),
     failed: integer("failed").notNull().default(0),
+    /** Attempts that failed and left their delivery pending for a retry. */
+    retried: integer("retried").notNull().default(0),
     // One column per duration bucket, so a slot is added to with one
     // statement and a window is summed by the database.
     d00: bucket("d00"),

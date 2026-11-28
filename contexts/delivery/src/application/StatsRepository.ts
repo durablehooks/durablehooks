@@ -28,9 +28,9 @@ export class StatsRepository extends Context.Service<
     >;
 
     /**
-     * Deliveries settled in the range, in steps of `stepMillis` counted
-     * from `range.from`. A step in which nothing settled is not in the
-     * answer.
+     * Deliveries settled in the range, and attempts that left theirs to be
+     * retried, in steps of `stepMillis` counted from `range.from`. A step
+     * in which no attempt was recorded is not in the answer.
      */
     readonly settledByStep: (
       range: Range,
@@ -40,32 +40,39 @@ export class StatsRepository extends Context.Service<
         readonly at: number;
         readonly delivered: number;
         readonly failed: number;
-      }>,
-      PersistenceError
-    >;
-
-    /** Deliveries settled in the range, by source. `""` is "no source". */
-    readonly settledBySource: (range: Range) => Effect.Effect<
-      ReadonlyArray<{
-        readonly source: string;
-        readonly delivered: number;
-        readonly failed: number;
-      }>,
-      PersistenceError
-    >;
-
-    /** Deliveries settled in the range, by destination. */
-    readonly settledByDestination: (range: Range) => Effect.Effect<
-      ReadonlyArray<{
-        readonly destination: string;
-        readonly delivered: number;
-        readonly failed: number;
+        readonly retried: number;
       }>,
       PersistenceError
     >;
 
     /**
-     * How many attempts made in the range fell in each duration bucket of
+     * Deliveries settled, and attempts retried, in the range, by source.
+     * `""` is "no source".
+     */
+    readonly settledBySource: (range: Range) => Effect.Effect<
+      ReadonlyArray<{
+        readonly source: string;
+        readonly delivered: number;
+        readonly failed: number;
+        readonly retried: number;
+      }>,
+      PersistenceError
+    >;
+
+    /** Deliveries settled, and attempts retried, in the range, by destination. */
+    readonly settledByDestination: (range: Range) => Effect.Effect<
+      ReadonlyArray<{
+        readonly destination: string;
+        readonly delivered: number;
+        readonly failed: number;
+        readonly retried: number;
+      }>,
+      PersistenceError
+    >;
+
+    /**
+     * How many attempts recorded in the range, whether or not they settled
+     * their delivery, fell in each duration bucket of
      * `Stats.durationEdges`, first bucket first.
      */
     readonly durations: (

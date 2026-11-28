@@ -12,14 +12,24 @@ import {
   DispatchQueueError,
 } from "@durablehooks/delivery/application/DispatchQueue";
 import { Listeners } from "@durablehooks/delivery/application/Listeners";
+import { RetryPolicy } from "@durablehooks/delivery/application/RetryPolicy";
 import {
   type ReceiveRequestInput,
   Requests,
 } from "@durablehooks/delivery/application/Requests";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
+import { defaultWaits } from "@durablehooks/delivery/domain/RetrySchedule";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Routing } from "@durablehooks/routing/application/Routing";
-import { Context, DateTime, Effect, Layer, Option, Ref } from "effect";
+import {
+  Context,
+  DateTime,
+  type Duration,
+  Effect,
+  Layer,
+  Option,
+  Ref,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 import * as BunDatabase from "../src/BunDatabase.ts";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
@@ -122,21 +132,35 @@ const Repositories = Layer.mergeAll(
   StatsRepositorySqlite.layer,
 );
 
-/** A fresh, migrated, in-memory database and every use case on top of it. */
-export const TestLayer = Layer.mergeAll(
-  Requests.layer,
-  Deliveries.layer,
-  Routing.layer,
-  ActivityOverview.layer,
-).pipe(
-  Layer.provide(Repositories),
-  Layer.provide(Layer.mergeAll(DispatchQueueTest, ListenersTest, WakeupTest)),
-  Layer.provideMerge(
-    Layer.mergeAll(TestQueue.layer, TestListeners.layer, TestWakeup.layer),
-  ),
-  Layer.provideMerge(BunDatabase.layer({ filename: ":memory:" })),
-  Layer.provide(SecureRandom.layerWebCrypto),
-);
+/**
+ * A fresh, migrated, in-memory database and every use case on top of it,
+ * retrying on these waits.
+ */
+export const testLayerWith = (waits: ReadonlyArray<Duration.Duration>) =>
+  Layer.mergeAll(
+    Requests.layer,
+    Deliveries.layer,
+    Routing.layer,
+    ActivityOverview.layer,
+  ).pipe(
+    Layer.provide(Repositories),
+    Layer.provide(
+      Layer.mergeAll(
+        DispatchQueueTest,
+        ListenersTest,
+        WakeupTest,
+        RetryPolicy.layerWith(waits),
+      ),
+    ),
+    Layer.provideMerge(
+      Layer.mergeAll(TestQueue.layer, TestListeners.layer, TestWakeup.layer),
+    ),
+    Layer.provideMerge(BunDatabase.layer({ filename: ":memory:" })),
+    Layer.provide(SecureRandom.layerWebCrypto),
+  );
+
+/** The test layer on the default retry schedule. */
+export const TestLayer = testLayerWith(defaultWaits);
 
 export const environmentId = EnvironmentId.make(
   "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",

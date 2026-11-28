@@ -2,7 +2,8 @@
  * Delivery, end to end, on the stack run locally: routing is applied through
  * the API, a webhook goes in through ingest, crosses the queue, is sent by
  * the dispatcher to a real HTTP server in this process, and the attempt is
- * read back through the API.
+ * read back through the API. A failed attempt is retried, on waits of a
+ * second set for these tests, through the object's alarm and the queue.
  */
 import {
   afterAll as afterAllBun,
@@ -30,6 +31,12 @@ process.env["DURABLEHOOKS_DEV_WEB_PORT"] ??= "4502";
 process.env["DURABLEHOOKS_AUTH"] = "false";
 // Built as a deploy builds it, whatever the shell running the tests says.
 process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
+// Two retries a second apart, so a failing destination is tried three
+// times and fails in seconds, not a day.
+process.env["DURABLEHOOKS_RETRY_SECONDS"] = "1,1";
+
+/** How many times a destination that never succeeds is tried. */
+const attemptsUntilFailed = 3;
 
 const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: Cloudflare.providers(),
@@ -49,6 +56,8 @@ interface Seen {
 
 let destination: ReturnType<typeof Bun.serve>;
 const seen: Array<Seen> = [];
+/** The deliveries `/flaky` has already refused once. */
+const refusedOnce = new Set<string>();
 
 beforeAllBun(() => {
   destination = Bun.serve({
@@ -61,9 +70,18 @@ beforeAllBun(() => {
         headers: Object.fromEntries(request.headers),
         body: new Uint8Array(await request.arrayBuffer()),
       });
-      return url.pathname === "/broken"
-        ? new Response("not today", { status: 500 })
-        : new Response("thanks");
+      if (url.pathname === "/broken") {
+        return new Response("not today", { status: 500 });
+      }
+      // Fails each delivery's first attempt, and answers every other.
+      if (url.pathname === "/flaky") {
+        const id = request.headers.get("x-durablehooks-delivery-id") ?? "";
+        if (!refusedOnce.has(id)) {
+          refusedOnce.add(id);
+          return new Response("try again", { status: 503 });
+        }
+      }
+      return new Response("thanks");
     },
   });
 });
@@ -172,6 +190,7 @@ test(
     expect(arrived[0]?.headers["stripe-signature"]).toBe("t=1,v1=abc");
     expect(arrived[0]?.headers["content-type"]).toBe("application/json");
     expect(arrived[0]?.headers["x-durablehooks-request-id"]).toBe(received.id);
+    expect(arrived[0]?.headers["x-durablehooks-attempt"]).toBe("1");
   }),
   { timeout: 120_000 },
 );
@@ -196,12 +215,64 @@ test(
 
     expect(received.deliveries).toHaveLength(3);
     expect(byDestination["app"]?.delivery.status).toBe("delivered");
+    expect(byDestination["app"]?.attempts).toHaveLength(1);
     expect(byDestination["broken"]?.delivery.status).toBe("failed");
     expect(byDestination["broken"]?.delivery.responseStatus).toBe(500);
-    expect(byDestination["gone"]?.delivery.status).toBe("failed");
-    expect(byDestination["gone"]?.attempts[0]?.outcome._tag).toBe(
-      "Unreachable",
+    expect(byDestination["broken"]?.delivery.attemptCount).toBe(
+      attemptsUntilFailed,
     );
+    expect(
+      byDestination["broken"]?.attempts.map((attempt) => attempt.number),
+    ).toEqual([1, 2, 3]);
+    expect(byDestination["gone"]?.delivery.status).toBe("failed");
+    expect(
+      byDestination["gone"]?.attempts.map((attempt) => attempt.outcome._tag),
+    ).toEqual(["Unreachable", "Unreachable", "Unreachable"]);
+    // Each attempt reached the destination, numbered.
+    const brokenId = byDestination["broken"]?.delivery.id;
+    expect(
+      seen
+        .filter(
+          (request) =>
+            request.headers["x-durablehooks-delivery-id"] === brokenId,
+        )
+        .map((request) => request.headers["x-durablehooks-attempt"]),
+    ).toEqual(["1", "2", "3"]);
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "a destination that fails once and then answers is delivered on its retry",
+  Effect.gen(function* () {
+    const { post, settled } = yield* setUp((base) => ({
+      app: `${base}/flaky`,
+    }));
+
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    const detail = yield* settled(deliveryId);
+
+    expect(detail.delivery.status).toBe("delivered");
+    expect(detail.delivery.attemptCount).toBe(2);
+    expect(detail.delivery.retries).toBe(1);
+    expect(
+      detail.attempts.map((attempt) => [
+        attempt.number,
+        attempt.outcome._tag === "Responded" ? attempt.outcome.status : null,
+        attempt.url,
+      ]),
+    ).toEqual([
+      [1, 503, detail.delivery.url],
+      [2, 200, detail.delivery.url],
+    ]);
+    const arrived = seen.filter(
+      (request) => request.headers["x-durablehooks-delivery-id"] === deliveryId,
+    );
+    expect(
+      arrived.map((request) => request.headers["x-durablehooks-attempt"]),
+    ).toEqual(["1", "2"]);
   }),
   { timeout: 120_000 },
 );
@@ -341,23 +412,24 @@ test(
       ]),
     ).toEqual([
       ["app", "delivered", 1, "Responded"],
-      ["crm", "failed", 1, "Responded"],
+      ["crm", "failed", attemptsUntilFailed, "Responded"],
     ]);
     expect(failed.items.map((item) => item.destination)).toEqual(["crm"]);
     expect(toApp.items.map((item) => item.status)).toEqual(["delivered"]);
     expect(hour.received).toBe(2);
     expect(hour.delivered).toBe(1);
     expect(hour.failed).toBe(1);
+    expect(hour.retried).toBe(attemptsUntilFailed - 1);
     expect(hour.pending).toBe(0);
     expect(hour.responseMillis).not.toBeNull();
     expect(hour.steps).toHaveLength(12);
     expect(hour.sources).toEqual([
-      { source: "linear", received: 1, delivered: 0, failed: 0 },
-      { source: "stripe", received: 1, delivered: 1, failed: 1 },
+      { source: "linear", received: 1, delivered: 0, failed: 0, retried: 0 },
+      { source: "stripe", received: 1, delivered: 1, failed: 1, retried: 2 },
     ]);
     expect(hour.destinations).toEqual([
-      { destination: "crm", delivered: 0, failed: 1 },
-      { destination: "app", delivered: 1, failed: 0 },
+      { destination: "crm", delivered: 0, failed: 1, retried: 2 },
+      { destination: "app", delivered: 1, failed: 0, retried: 0 },
     ]);
   }),
   { timeout: 120_000 },

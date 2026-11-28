@@ -12,6 +12,11 @@
  * context, `Listeners`, through which it is nudged, and a caller of it, for
  * `Take` and `Outcome`. So it is built first, and its message handler is
  * given the use cases once they exist.
+ *
+ * The retry schedule is the default unless the deployment sets
+ * `DURABLEHOOKS_RETRY_SECONDS`: whole seconds, one wait per retry, separated
+ * by commas (`30,120,600`). Empty means no retries. The tests set it to
+ * waits of a second or two.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Cloudflare";
@@ -26,9 +31,11 @@ import {
   IncomingRequest,
   Requests,
 } from "@durablehooks/delivery/application/Requests";
+import { RetryPolicy } from "@durablehooks/delivery/application/RetryPolicy";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import * as RetrySchedule from "@durablehooks/delivery/domain/RetrySchedule";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Routing } from "@durablehooks/routing/application/Routing";
@@ -41,7 +48,15 @@ import * as RoutingRepositorySqlite from "@durablehooks/sqlite/RoutingRepository
 import * as StatsRepositorySqlite from "@durablehooks/sqlite/StatsRepositorySqlite";
 import { relations } from "@durablehooks/sqlite/schema";
 import type { RuntimeContext } from "alchemy";
-import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
+import {
+  Config,
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  Schema,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 import { DeliveryDispatch } from "./DispatchQueueResource.ts";
 import * as RelaySockets from "./RelaySockets.ts";
@@ -99,6 +114,15 @@ const encodeJob = encode(DispatchJobWire);
 const encodeRouting = encode(AppliedRoutingWire);
 const encodePresence = encode(PresenceWire);
 
+/**
+ * The deployment's retry schedule, if it sets one. Read in the outer
+ * Effect, where Alchemy binds what is read to the deployed Worker.
+ */
+const retrySeconds = Config.schema(
+  RetrySchedule.WaitsFromString,
+  "DURABLEHOOKS_RETRY_SECONDS",
+).pipe(Config.option);
+
 export default Environment.make(
   Effect.gen(function* () {
     // Read while the Worker is deployed, and embedded in its bundle.
@@ -107,6 +131,12 @@ export default Environment.make(
     );
     const dispatch = yield* Cloudflare.Queues.WriteQueue(DeliveryDispatch);
     const state = yield* Cloudflare.DurableObjectState;
+    // A setting that is not a list of whole seconds is a broken deployment.
+    const RetryPolicyLive = Option.match(yield* Effect.orDie(retrySeconds), {
+      onNone: () => RetryPolicy.layer,
+      onSome: (seconds) =>
+        RetryPolicy.layerWith(RetrySchedule.fromSeconds(seconds)),
+    });
 
     return Effect.gen(function* () {
       // Runs when an instance wakes, before it answers any call: pending
@@ -168,7 +198,12 @@ export default Environment.make(
             ),
           ),
           Layer.provide(
-            Layer.mergeAll(DispatchQueueLive, ListenersLive, WakeupLive),
+            Layer.mergeAll(
+              DispatchQueueLive,
+              ListenersLive,
+              WakeupLive,
+              RetryPolicyLive,
+            ),
           ),
           Layer.provide(Layer.succeed(Database, db)),
           Layer.provide(SecureRandom.layerWebCrypto),
