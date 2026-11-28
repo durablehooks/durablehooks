@@ -10,8 +10,13 @@ import {
   Delivery,
   DeliveryStatus,
   DeliveryVia,
+  maxWaitForMachine,
   TimeoutSeconds,
 } from "@durablehooks/delivery/domain/Delivery";
+import {
+  type DeliveryCounts,
+  noDeliveries,
+} from "@durablehooks/delivery/domain/DeliveryCounts";
 import {
   DeliveryEvent,
   subjectId,
@@ -19,19 +24,7 @@ import {
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  gte,
-  inArray,
-  lt,
-  lte,
-  min,
-  sql,
-} from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
@@ -163,19 +156,26 @@ const changes = (delivery: Delivery) => {
  *
  * The pending deliveries for a machine are few, so the partial index of them
  * (`deliveries_pending_listen_id`) is what this must read, walking it in
- * `id` order and stepping over the few a machine holds. Without statistics,
+ * `id` order and stepping over the few a machine holds or that have waited
+ * out `maxWaitForMachine` since they were last ready (the sweep gives those
+ * up). `ready_at` is `NULL` on deliveries from before retries, which were
+ * ready when they were created. Without statistics,
  * which nothing ever gathers in an environment's database, SQLite's planner
  * prefers `deliveries_status_id` instead, and walks every pending delivery.
  * So the index is named with `INDEXED BY`: SQLite then uses it or refuses
  * the statement, and never quietly reads another. The condition is written
- * into the SQL, because SQLite uses a partial index only when it can see
- * that the query implies the index's own.
+ * into the SQL as well, because SQLite uses a partial index only when it
+ * can see that the query implies the index's own.
  */
 export const oldestForMachineQuery = (
   db: Database["Service"],
   now: DateTime.Utc,
-) =>
-  db
+) => {
+  const nowMillis = DateTime.toEpochMillis(now);
+  const readyAfter = DateTime.toEpochMillis(
+    DateTime.subtractDuration(now, maxWaitForMachine),
+  );
+  return db
     .select()
     .from(deliveries)
     .where(
@@ -184,13 +184,57 @@ export const oldestForMachineQuery = (
         sql`(
           SELECT id FROM deliveries INDEXED BY deliveries_pending_listen_id
           WHERE status = 'pending' AND via = 'listen'
-            AND (claimed_until IS NULL OR claimed_until <= ${DateTime.toEpochMillis(now)})
+            AND (claimed_until IS NULL OR claimed_until <= ${nowMillis})
+            AND coalesce(ready_at, created_at) > ${readyAfter}
           ORDER BY id
           LIMIT 1
         )`,
       ),
     )
     .limit(1);
+};
+
+/**
+ * The query behind `due`, exported so a test can read its plan.
+ *
+ * Only pending deliveries are in `deliveries_pending_due_at`, so the sweep
+ * reads a few rows however many an environment has settled. As with
+ * `oldestForMachineQuery`, writing the index's condition out is not enough
+ * on its own: with no statistics SQLite prefers `deliveries_status_request_id`,
+ * which begins with `status` too, and sorts every pending delivery to find
+ * the earliest. So the index is named with `INDEXED BY`, and read in
+ * `due_at` order up to the limit.
+ */
+export const dueQuery = (
+  db: Database["Service"],
+  query: { readonly now: DateTime.Utc; readonly limit: number },
+) =>
+  db
+    .select()
+    .from(deliveries)
+    .where(
+      inArray(
+        deliveries.id,
+        sql`(
+          SELECT id FROM deliveries INDEXED BY deliveries_pending_due_at
+          WHERE status = 'pending'
+            AND due_at <= ${DateTime.toEpochMillis(query.now)}
+          ORDER BY due_at
+          LIMIT ${query.limit}
+        )`,
+      ),
+    )
+    .orderBy(asc(deliveries.dueAt), asc(deliveries.id));
+
+/**
+ * The statement behind `nextDue`, exported so a test can read its plan: the
+ * first entry of `deliveries_pending_due_at`, named for the reason
+ * `dueQuery` gives.
+ */
+export const nextDueStatement = sql`
+  SELECT min(due_at) AS dueAt FROM deliveries INDEXED BY deliveries_pending_due_at
+  WHERE status = 'pending'
+`;
 
 /**
  * The query behind `count`, exported so a test can read its plan.
@@ -262,10 +306,6 @@ export const layer = Layer.effect(
       return decoded.map((row) => new Attempt(row));
     }, failAs("DeliveryRepository.attemptsOf"));
 
-    // Written into the query, not bound as a parameter: SQLite uses the
-    // index of pending deliveries only when it can see the condition.
-    const pending = sql`${deliveries.status} = 'pending'`;
-
     const list = Effect.fn("DeliveryRepository.list")(function* (query: {
       readonly limit: number;
       readonly before: DeliveryId | undefined;
@@ -318,10 +358,7 @@ export const layer = Layer.effect(
 
     const countsByRequest = Effect.fn("DeliveryRepository.countsByRequest")(
       function* (ids: ReadonlyArray<RequestId>) {
-        const counts = new Map<
-          RequestId,
-          { pending: number; delivered: number; failed: number }
-        >();
+        const counts = new Map<RequestId, DeliveryCounts>();
         if (ids.length === 0) {
           return counts;
         }
@@ -335,13 +372,10 @@ export const layer = Layer.effect(
           .where(inArray(deliveries.requestId, [...ids]))
           .groupBy(deliveries.requestId, deliveries.status);
         for (const row of yield* decodeCounts(rows)) {
-          const entry = counts.get(row.requestId) ?? {
-            pending: 0,
-            delivered: 0,
-            failed: 0,
-          };
-          entry[row.status] = row.count;
-          counts.set(row.requestId, entry);
+          counts.set(row.requestId, {
+            ...(counts.get(row.requestId) ?? noDeliveries),
+            [row.status]: row.count,
+          });
         }
         return counts;
       },
@@ -352,7 +386,10 @@ export const layer = Layer.effect(
       const rows = yield* db
         .select({ count: count() })
         .from(deliveries)
-        .where(pending);
+        // Any index that begins with `status` counts these without reading
+        // a row, so which one SQLite picks does not matter here, unlike for
+        // `due` and `nextDue`.
+        .where(eq(deliveries.status, "pending"));
       return yield* decodeCount(rows[0]?.count ?? 0);
     }).pipe(
       failAs("DeliveryRepository.pendingCount"),
@@ -363,17 +400,7 @@ export const layer = Layer.effect(
       readonly now: DateTime.Utc;
       readonly limit: number;
     }) {
-      const rows = yield* db
-        .select()
-        .from(deliveries)
-        .where(
-          and(
-            pending,
-            lte(deliveries.dueAt, DateTime.toEpochMillis(query.now)),
-          ),
-        )
-        .orderBy(asc(deliveries.dueAt))
-        .limit(query.limit);
+      const rows = yield* dueQuery(db, query);
       const decoded = yield* decodeDeliveryRows(rows);
       return decoded.map(toDelivery);
     }, failAs("DeliveryRepository.due"));
@@ -390,10 +417,7 @@ export const layer = Layer.effect(
     );
 
     const nextDue = Effect.gen(function* () {
-      const rows = yield* db
-        .select({ dueAt: min(deliveries.dueAt) })
-        .from(deliveries)
-        .where(pending);
+      const rows = yield* db.all<{ dueAt: unknown }>(nextDueStatement);
       return Option.fromNullishOr(yield* decodeMillis(rows[0]?.dueAt ?? null));
     }).pipe(
       failAs("DeliveryRepository.nextDue"),
@@ -423,6 +447,57 @@ export const layer = Layer.effect(
         }),
       );
     }, failAs("DeliveryRepository.save"));
+
+    const saveIfUnchanged = Effect.fn("DeliveryRepository.saveIfUnchanged")(
+      function* (
+        changed: ReadonlyArray<{
+          readonly read: Delivery;
+          readonly next: Delivery;
+          readonly event: DeliveryEvent;
+        }>,
+      ) {
+        const withLog = yield* Effect.forEach(changed, (change) =>
+          Effect.map(
+            ChangeLog.rows([change.event], { encode: encodeEvent, subjectId }),
+            (logRows) => ({ ...change, logRows }),
+          ),
+        );
+
+        return yield* db.transaction((tx) =>
+          Effect.gen(function* () {
+            const stored: Array<DeliveryId> = [];
+            for (const { read, next, logRows } of withLog) {
+              // `IS` compares as `=` does, and also matches null to null.
+              const updated = yield* tx
+                .update(deliveries)
+                .set(changes(next))
+                .where(
+                  and(
+                    eq(deliveries.id, read.id),
+                    eq(deliveries.status, read.status),
+                    eq(deliveries.attemptCount, read.attemptCount),
+                    eq(deliveries.retries, read.retries),
+                    // Stored as `NULL` on deliveries from before retries,
+                    // which read as their `created_at`.
+                    sql`coalesce(${deliveries.readyAt}, ${deliveries.createdAt}) = ${DateTime.toEpochMillis(read.readyAt)}`,
+                    sql`${deliveries.dueAt} IS ${millisOrNull(read.dueAt)}`,
+                    sql`${deliveries.claimedUntil} IS ${millisOrNull(read.claimedUntil)}`,
+                  ),
+                )
+                .returning({ id: deliveries.id });
+              if (updated.length > 0) {
+                stored.push(read.id);
+                if (logRows.length > 0) {
+                  yield* tx.insert(changeLog).values(logRows);
+                }
+              }
+            }
+            return stored;
+          }),
+        );
+      },
+      failAs("DeliveryRepository.saveIfUnchanged"),
+    );
 
     const replay = Effect.fn("DeliveryRepository.replay")(function* (input: {
       readonly reopened: ReadonlyArray<Delivery>;
@@ -521,6 +596,7 @@ export const layer = Layer.effect(
       oldestForMachine,
       nextDue,
       save,
+      saveIfUnchanged,
       replay,
       recordAttempt,
     });

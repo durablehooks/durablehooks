@@ -28,7 +28,8 @@ export class CopyText extends Command.Service<CopyText>()(
   "clipboard/CopyText",
   { args: { text: Copied }, success: CopyButtonMessage },
 ) {
-  static readonly layer = this.toLayer(
+  /** The copy, on whatever clipboard it is given: a test gives its own. */
+  static readonly layerNoDeps = this.toLayer(
     Effect.gen(function* () {
       const clipboard = yield* Clipboard;
       return ({ text }) =>
@@ -39,11 +40,13 @@ export class CopyText extends Command.Service<CopyText>()(
           (copied) => CopyButtonMessage.CompletedCopyText({ copied }),
         );
     }),
-  ).pipe(Layer.provide(Clipboard.layer));
+  );
+
+  static readonly layer = this.layerNoDeps.pipe(Layer.provide(Clipboard.layer));
 }
 
 /** How long the button says "Copied". A new copy starts the wait again. */
-const WaitBeforeReset = Command.make(
+export const WaitBeforeReset = Command.make(
   "clipboard/WaitBeforeReset",
   { mode: "switch" },
   () =>

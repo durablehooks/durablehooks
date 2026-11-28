@@ -1,7 +1,10 @@
-/** Values the dashboard's tests share: an environment, a time, some rows. */
+/**
+ * Values the dashboard's tests share: an environment and its workspace, a
+ * person, a time, some rows.
+ */
 import { Activity } from "@durablehooks/delivery/application/Activity";
-import { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
-import { RequestListItem } from "@durablehooks/delivery/application/Requests";
+import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
+import { RequestListItem } from "@durablehooks/delivery/application/RequestPage";
 import {
   Attempt,
   type AttemptOutcome,
@@ -12,9 +15,12 @@ import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { Environment } from "@durablehooks/tenancy/domain/Environment";
+import { Workspace } from "@durablehooks/tenancy/domain/Workspace";
 import { DateTime, Schema } from "effect";
+import { Viewer } from "../../src/app/domain/Viewer.ts";
 
 export const environmentId = EnvironmentId.make(
   "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
@@ -47,6 +53,11 @@ export const request = (
     ...overrides,
   });
 
+/**
+ * A failed delivery, unless told otherwise. One told it is pending is
+ * pending as a delivery is: with no attempt yet, and due a look when it is
+ * ready, or half a minute after it was made.
+ */
 export const delivery = (
   index: number,
   overrides: Partial<Delivery> = {},
@@ -70,6 +81,14 @@ export const delivery = (
     responseStatus: 500,
     dueAt: null,
     claimedUntil: null,
+    ...(overrides.status === "pending"
+      ? {
+          completedAt: null,
+          attemptCount: 0,
+          dueAt:
+            overrides.readyAt ?? DateTime.makeUnsafe("2026-11-27T11:54:30Z"),
+        }
+      : {}),
     ...overrides,
   });
 
@@ -205,3 +224,33 @@ export const routing = (
     appliedAt: DateTime.makeUnsafe("2026-11-27T11:48:00Z"),
     definition: Schema.decodeUnknownSync(RoutingDefinition)(definition),
   });
+
+/** A workspace, as the API sends one. */
+export const workspace = (id = "ws_1", name = "Acme"): Workspace =>
+  Schema.decodeUnknownSync(Schema.toCodecJson(Workspace))({ id, name });
+
+/** An environment of a workspace, as the API sends one. */
+export const environment = (
+  overrides: {
+    readonly id?: string;
+    readonly workspaceId?: string;
+    readonly slug?: string;
+    readonly name?: string;
+  } = {},
+): Environment =>
+  Schema.decodeUnknownSync(Schema.toCodecJson(Environment))({
+    id: environmentId,
+    workspaceId: "ws_1",
+    slug: "p561ts4k0erc",
+    name: "production",
+    createdAt: "2026-11-03T09:00:00.000Z",
+    ...overrides,
+  });
+
+export const person = {
+  id: "user_1",
+  name: "Mara Lind",
+  email: "mara@acme.test",
+};
+
+export const signedIn: Viewer = Viewer.SignedIn({ person });

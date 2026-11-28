@@ -5,18 +5,21 @@
  */
 import { afterAll, describe, expect } from "bun:test";
 import { DeliveryRepository } from "@durablehooks/delivery/application/DeliveryRepository";
+import { RequestRepository } from "@durablehooks/delivery/application/RequestRepository";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { it } from "@durablehooks/testing/it";
 import { SqliteClient } from "@effect/sql-sqlite-bun";
 import * as BunDrizzle from "drizzle-orm/effect-sqlite-bun";
 import { migrate } from "drizzle-orm/effect-sqlite-bun/migrator";
-import { sql as drizzleSql } from "drizzle-orm";
+import { type SQL, sql as drizzleSql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option } from "effect";
 import { cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "../src/Database.ts";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
+import * as RequestRepositorySqlite from "../src/RequestRepositorySqlite.ts";
 import { migrationsFolder } from "../src/migrations.ts";
 import { relations } from "../src/schema.ts";
 
@@ -33,13 +36,44 @@ const migrationsBefore = (name: string) => {
 };
 
 const before = migrationsBefore("_delivery_timeout");
+const beforeReads = migrationsBefore("_dashboard_reads");
 const beforeVia = migrationsBefore("_delivery_via");
 const beforeRetries = migrationsBefore("_retries");
 afterAll(() => {
   rmSync(before, { recursive: true, force: true });
+  rmSync(beforeReads, { recursive: true, force: true });
   rmSync(beforeVia, { recursive: true, force: true });
   rmSync(beforeRetries, { recursive: true, force: true });
 });
+
+/**
+ * 2000 deliveries, a third of them settled, one in a hundred for a machine;
+ * the pending ones fall due latest first, so `id` order is not `due_at`
+ * order.
+ */
+const manyDeliveries = Effect.gen(function* () {
+  const sql = yield* SqliteClient.SqliteClient;
+  yield* sql`
+    WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+    INSERT INTO deliveries
+      (id, environment_id, request_id, destination, url, via, status, created_at,
+       completed_at, attempt_count, due_at)
+    SELECT printf('dlv_%05d', i), 'env', 'req', 'app', 'http://x',
+           CASE WHEN i % 100 = 0 THEN 'listen' ELSE 'dispatch' END,
+           CASE WHEN i % 3 = 0 THEN 'delivered' ELSE 'pending' END, i,
+           CASE WHEN i % 3 = 0 THEN i ELSE NULL END,
+           CASE WHEN i % 3 = 0 THEN 1 ELSE 0 END,
+           CASE WHEN i % 3 = 0 THEN NULL ELSE 3000 - i END
+    FROM n
+  `;
+});
+
+/** The plan SQLite makes for a statement, one line per step. */
+const planOf = (db: Database["Service"], statement: SQL) =>
+  Effect.map(
+    db.all<{ detail: string }>(drizzleSql`EXPLAIN QUERY PLAN ${statement}`),
+    (rows) => rows.map((row) => row.detail),
+  );
 
 const deliveryId = DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
 
@@ -133,10 +167,10 @@ describe("Migrations", () => {
         const sql = yield* SqliteClient.SqliteClient;
         yield* sql`
           INSERT INTO deliveries
-            (id, environment_id, request_id, destination, url, status, created_at, due_at, attempt_count)
+            (id, environment_id, request_id, destination, url, status, created_at, completed_at, due_at, attempt_count)
           VALUES
             (${deliveryId}, 'env_01JDK3V8Q2Z5X7W9B4N6M0R1TC', 'req_01JDK3V8Q2Z5X7W9B4N6M0R1TC',
-             'app', 'http://localhost:3000/hooks', 'failed', 1764158400000, NULL, 1)
+             'app', 'http://localhost:3000/hooks', 'failed', 1764158400000, 1764158401012, NULL, 1)
         `;
         yield* sql`
           INSERT INTO attempts
@@ -244,6 +278,199 @@ describe("Migrations", () => {
         expect(details.join("\n")).not.toMatch(/SCAN deliveries$/m);
         // The oldest pending one for a machine.
         expect(found.map((row) => row.id)).toEqual(["dlv_00100"]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "the sweep reads the index of pending deliveries by due time, with no statistics gathered",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        yield* manyDeliveries;
+
+        // Due at 1000 (the newest pending one) up to 1004.
+        const query = DeliveryRepositorySqlite.dueQuery(db, {
+          now: DateTime.makeUnsafe(1004),
+          limit: 3,
+        });
+        const plan = yield* planOf(db, query.getSQL());
+        const found = yield* query;
+
+        expect(plan).toContain(
+          "SEARCH deliveries USING INDEX deliveries_pending_due_at (due_at<?)",
+        );
+        expect(plan.join("\n")).not.toContain("deliveries_status_request_id");
+        expect(plan.join("\n")).not.toMatch(/SCAN deliveries$/m);
+        // The longest overdue first, settled ones (1998) left out.
+        expect(found.map((row) => [row.id, row.dueAt])).toEqual([
+          ["dlv_02000", 1000],
+          ["dlv_01999", 1001],
+          ["dlv_01997", 1003],
+        ]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "the next due time is read off the index of pending deliveries, with no statistics gathered",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        yield* manyDeliveries;
+
+        const plan = yield* planOf(
+          db,
+          DeliveryRepositorySqlite.nextDueStatement,
+        );
+        const next = yield* Effect.gen(function* () {
+          const repository = yield* DeliveryRepository;
+          return yield* repository.nextDue;
+        }).pipe(
+          Effect.provide(
+            DeliveryRepositorySqlite.layer.pipe(
+              Layer.provide(Layer.succeed(Database, db)),
+            ),
+          ),
+        );
+
+        expect(plan).toEqual([
+          "SEARCH deliveries USING COVERING INDEX deliveries_pending_due_at",
+        ]);
+        expect(next.pipe(Option.map(DateTime.toEpochMillis))).toEqual(
+          Option.some(1000),
+        );
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "deliveries and requests stored before the dashboard's reads are counted and listed as if they had been made after",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder: beforeReads });
+        const sql = yield* SqliteClient.SqliteClient;
+        // Slot 1764158400000 (12:00), and a second request in the next one.
+        yield* sql`
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, headers, body_size, body)
+          VALUES
+            ('req_01JDK3V8Q2Z5X7W9B4N6M0R1TA', 'env_01JDK3V8Q2Z5X7W9B4N6M0R1TC',
+             1764158400000, 'POST', '/stripe', '', '{}', 0, x''),
+            ('req_01JDK3V8Q2Z5X7W9B4N6M0R1TB', 'env_01JDK3V8Q2Z5X7W9B4N6M0R1TC',
+             1764158700000, 'POST', '/nowhere', '', '{}', 0, x'')
+        `;
+        yield* sql`
+          INSERT INTO deliveries
+            (id, environment_id, request_id, destination, url, timeout_seconds,
+             status, created_at, completed_at, response_status, due_at)
+          VALUES
+            ('dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TA', 'env_01JDK3V8Q2Z5X7W9B4N6M0R1TC',
+             'req_01JDK3V8Q2Z5X7W9B4N6M0R1TA', 'billing', 'http://x', 30,
+             'delivered', 1764158400000, 1764158401000, 200, NULL),
+            ('dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TB', 'env_01JDK3V8Q2Z5X7W9B4N6M0R1TC',
+             'req_01JDK3V8Q2Z5X7W9B4N6M0R1TA', 'audit', 'http://x', 5,
+             'failed', 1764158400000, 1764158405000, NULL, NULL),
+            ('dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC', 'env_01JDK3V8Q2Z5X7W9B4N6M0R1TC',
+             'req_01JDK3V8Q2Z5X7W9B4N6M0R1TA', 'app', 'http://x', 30,
+             'pending', 1764158400000, NULL, NULL, 1764158430000)
+        `;
+        yield* sql`
+          INSERT INTO attempts
+            (id, delivery_id, number, started_at, duration_millis, outcome)
+          VALUES
+            ('att_01JDK3V8Q2Z5X7W9B4N6M0R1TA', 'dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TA', 1,
+             1764158400500, 120,
+             '{"_tag":"Responded","status":200,"contentType":null,"bodyExcerpt":""}'),
+            ('att_01JDK3V8Q2Z5X7W9B4N6M0R1TB', 'dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TB', 1,
+             1764158400000, 5000, '{"_tag":"TimedOut","afterMillis":5000}')
+        `;
+
+        yield* migrate(db, { migrationsFolder });
+        const requests = yield* sql<{ id: string; deliveryCount: number }>`
+          SELECT id, delivery_count AS deliveryCount FROM requests ORDER BY id
+        `;
+        const requestStats = yield* sql`
+          SELECT slot, source, received FROM request_stats ORDER BY slot
+        `;
+        const deliveryStats = yield* sql`
+          SELECT slot, source, destination, delivered, failed
+          FROM delivery_stats ORDER BY destination
+        `;
+        const read = yield* Effect.gen(function* () {
+          const repository = yield* DeliveryRepository;
+          const requestRepository = yield* RequestRepository;
+          return {
+            deliveries: yield* repository.ofRequest(
+              RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TA"),
+            ),
+            failed: yield* requestRepository.list({
+              limit: 10,
+              before: undefined,
+              notBefore: undefined,
+              source: undefined,
+              deliveries: "failed",
+            }),
+            unrouted: yield* requestRepository.list({
+              limit: 10,
+              before: undefined,
+              notBefore: undefined,
+              source: undefined,
+              deliveries: "none",
+            }),
+          };
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              DeliveryRepositorySqlite.layer,
+              RequestRepositorySqlite.layer,
+            ).pipe(Layer.provide(Layer.succeed(Database, db))),
+          ),
+        );
+
+        expect(requests).toEqual([
+          { id: "req_01JDK3V8Q2Z5X7W9B4N6M0R1TA", deliveryCount: 3 },
+          { id: "req_01JDK3V8Q2Z5X7W9B4N6M0R1TB", deliveryCount: 0 },
+        ]);
+        expect(
+          read.deliveries.map((delivery) => [
+            delivery.destination,
+            delivery.attemptCount,
+            delivery.lastOutcome,
+            delivery.lastDurationMillis,
+          ]),
+        ).toEqual([
+          ["billing", 1, "Responded", 120],
+          ["audit", 1, "TimedOut", 5000],
+          ["app", 0, null, null],
+        ]);
+        expect(read.failed.map((request): string => request.id)).toEqual([
+          "req_01JDK3V8Q2Z5X7W9B4N6M0R1TA",
+        ]);
+        expect(read.unrouted.map((request): string => request.id)).toEqual([
+          "req_01JDK3V8Q2Z5X7W9B4N6M0R1TB",
+        ]);
+        // Counted without a source: none was recorded before.
+        expect(requestStats).toEqual([
+          { slot: 1764158400000, source: "", received: 1 },
+          { slot: 1764158700000, source: "", received: 1 },
+        ]);
+        expect(deliveryStats).toEqual([
+          {
+            slot: 1764158400000,
+            source: "",
+            destination: "audit",
+            delivered: 0,
+            failed: 1,
+          },
+          {
+            slot: 1764158400000,
+            source: "",
+            destination: "billing",
+            delivered: 1,
+            failed: 0,
+          },
+        ]);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 });

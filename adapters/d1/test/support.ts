@@ -2,7 +2,9 @@
  * What this package's tests run on: the tenancy use cases, on the real
  * repositories, on a fresh in-memory SQLite database with the committed
  * migrations applied. Only workspaces are a stand-in, because they belong to
- * the sign-in system: here they are a list in memory.
+ * the sign-in system: here they are a list in memory. The real reads of the
+ * sign-in system's tables are tested on their own, in
+ * `WorkspaceMembership.test.ts`.
  */
 import { Access } from "@durablehooks/tenancy/application/Access";
 import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
@@ -25,7 +27,8 @@ import { relations } from "../src/schema.ts";
 
 const migrationsFolder = new URL("../migrations", import.meta.url).pathname;
 
-const TestDatabase = Layer.effect(
+/** A fresh control database with our migrations applied, and nothing in it. */
+export const TestDatabase = Layer.effect(
   ControlDatabase,
   Effect.gen(function* () {
     const db = yield* BunDrizzle.makeWithDefaults({ relations });

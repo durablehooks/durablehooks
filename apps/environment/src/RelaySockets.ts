@@ -7,9 +7,10 @@
  * Sockets are accepted with the hibernation API, so the object may be
  * evicted while one stays open. Nothing about a socket is kept in memory:
  * who it is lives in its tag and attachment, and when it last pinged in the
- * runtime. Every decision is made by the pure rules of `RelayListener.ts`
- * from what the runtime says now, through `listener`, the one place that
- * picks the listener's socket. Presence, an arrival's takeover, the nudge
+ * runtime. Every decision is made by the delivery context's rules for a
+ * listener (`@durablehooks/delivery/domain/Listener`) from what the runtime
+ * says now, through `listener`, the one place that picks the listener's
+ * socket. Presence, an arrival's takeover, the nudge
  * (`Waiting`) and who may `Take` all go through it.
  *
  * Deliveries travel on it as a dispatcher's do (docs/relay.md, section 2):
@@ -25,12 +26,19 @@
  * again. A socket that reached its age is closed when `listener` comes
  * across it.
  *
+ * A frame that is not one of the protocol's is not ignored: the socket is
+ * closed with 1007 and a reason, so a `dh` that speaks something else is
+ * told, instead of waiting for answers that never come.
+ *
  * The handlers are not checked by the types: `make` in `EnvironmentLive`
  * checks what it returns only against `EnvironmentRpc`, so a misspelt
  * handler compiles and is never called. `fetch`, `webSocketMessage` (each
- * frame, and a `ping` the auto-response misses) and `webSocketClose` are
- * each reached by a test in `test/integration/relay.test.ts`;
+ * frame, one that is not one, and a `ping` the auto-response misses) and
+ * `webSocketClose` (a close, one with no code, a cut) are each reached by a
+ * test in `test/integration/relay.test.ts`, as is the object's `alarm`;
  * `webSocketError` only logs, and no test can make the runtime call it.
+ * The two refusals at the top of `fetch` are for a caller other than the
+ * API Worker, which checks both first, so no test reaches them.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
@@ -45,30 +53,26 @@ import {
   type Outcome,
   ping,
   pong,
-  Presence,
-  principalHeader,
-  PrincipalHeader,
   protocolVersion,
   Settled,
-  socketLifetimeSeconds,
   Superseded,
   UpFrame,
   Waiting,
   Welcome,
 } from "@durablehooks/api/Relay";
+import { Presence } from "@durablehooks/api/Presence";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
+import * as Listener from "@durablehooks/delivery/domain/Listener";
 import type { RuntimeContext } from "alchemy";
 import { DateTime, Duration, Effect, Option, Schema } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import {
-  arrival,
-  type Candidate,
+  type ListenerAttachment,
   ListenerAttachmentWire,
   listenerTag,
   listening,
-  type Retirement,
-  select,
-} from "./RelayListener.ts";
+} from "./ListenerAttachment.ts";
+import { principalHeader, PrincipalHeader } from "./PrincipalHeader.ts";
 
 /** The `readyState` of an open WebSocket, in workerd as in the standard. */
 const OPEN = 1;
@@ -96,7 +100,7 @@ const refuse = (status: number, text: string) =>
   HttpServerResponse.text(text, { status });
 
 /** The close codes a retired socket is given. */
-const codeOf = (as: Retirement): number => {
+const codeOf = (as: Listener.Retirement): number => {
   switch (as._tag) {
     case "Aged":
       return CloseCode.aged;
@@ -126,7 +130,7 @@ export const make = Effect.fn("RelaySockets.make")(function* (
 
   const retire = Effect.fn("RelaySockets.retire")(function* (
     socket: Cloudflare.WebSocket,
-    as: Retirement,
+    as: Listener.Retirement,
   ) {
     yield* Effect.annotateCurrentSpan("durablehooks.relay.retired", as._tag);
     if (as._tag === "Superseded") {
@@ -140,7 +144,7 @@ export const make = Effect.fn("RelaySockets.make")(function* (
     const sockets = yield* state.getWebSockets(listenerTag);
     return yield* Effect.forEach(sockets, (socket) =>
       Effect.gen(function* (): Effect.fn.Return<
-        Candidate<Cloudflare.WebSocket>,
+        Listener.Candidate<Cloudflare.WebSocket, ListenerAttachment>,
         never,
         RuntimeContext
       > {
@@ -150,8 +154,8 @@ export const make = Effect.fn("RelaySockets.make")(function* (
         return {
           socket,
           open: socket.ws.readyState === OPEN,
-          // Unreadable is not a listener: `select` closes it with 4003.
-          attachment: yield* Effect.option(
+          // Unreadable is not a listener: `select` retires it as aged.
+          connection: yield* Effect.option(
             socket.getAttachment(ListenerAttachmentWire),
           ),
           lastPing: Option.map(Option.fromNullishOr(lastPing), (date) =>
@@ -169,7 +173,7 @@ export const make = Effect.fn("RelaySockets.make")(function* (
    */
   const listener = Effect.gen(function* () {
     const now = yield* DateTime.now;
-    const selection = select(yield* candidates, now);
+    const selection = Listener.select(yield* candidates, now);
     for (const { socket, as } of selection.retire) {
       yield* retire(socket, as);
     }
@@ -213,7 +217,7 @@ export const make = Effect.fn("RelaySockets.make")(function* (
     // hand the same socket to a handler and to `getWebSockets` as two
     // objects. A listener's identifier and when it connected name one
     // socket.
-    const current = found.listener.value.attachment.value;
+    const current = found.listener.value.connection.value;
     return (
       Option.isSome(mine) &&
       mine.value.listener === current.listener &&
@@ -262,7 +266,7 @@ export const make = Effect.fn("RelaySockets.make")(function* (
     reported: Outcome,
   ) {
     const deliveries = yield* Deliveries;
-    const durationMillis = Math.max(0, reported.durationMillis);
+    const { durationMillis } = reported;
     const startedAt = DateTime.subtractDuration(
       yield* DateTime.now,
       Duration.millis(durationMillis),
@@ -349,7 +353,10 @@ export const make = Effect.fn("RelaySockets.make")(function* (
 
     // One listener per environment (section 5).
     const current = yield* listener;
-    const displaced = arrival(current.listener, { listener: id, machine });
+    const displaced = Listener.arrival(current.listener, {
+      listener: id,
+      machine,
+    });
     if (Option.isSome(displaced)) {
       yield* retire(displaced.value.socket, displaced.value.as);
     }
@@ -371,7 +378,7 @@ export const make = Effect.fn("RelaySockets.make")(function* (
       socket,
       new Welcome({
         heartbeatSeconds,
-        reconnectWithinSeconds: socketLifetimeSeconds,
+        reconnectWithinSeconds: Listener.socketLifetimeSeconds,
       }),
     );
     return response;
@@ -394,7 +401,19 @@ export const make = Effect.fn("RelaySockets.make")(function* (
       }
       const frame = decodeUp(text);
       if (Option.isNone(frame)) {
-        return yield* Effect.logWarning("relay: a frame that is not one");
+        // Both sides speak this protocol's version (`Connect` checked it),
+        // so the machine and this object disagree about a frame: a bug in
+        // one of them. Closed, its `dh` hears why instead of waiting for an
+        // answer, and stops, saying to update it (`ListenRules`).
+        // Its text is not logged: a frame can carry a webhook's response.
+        yield* Effect.logWarning("relay: a frame that is not one", {
+          length: text.length,
+        });
+        return yield* close(
+          socket,
+          CloseCode.unreadable,
+          `Not a frame of relay protocol ${protocolVersion}. Update dh.`,
+        );
       }
       switch (frame.value._tag) {
         case "Take":

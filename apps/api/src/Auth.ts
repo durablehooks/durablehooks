@@ -42,6 +42,10 @@ import type * as runtime from "@cloudflare/workers-types";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as RetryingD1 from "@durablehooks/d1/RetryingD1";
+import {
+  SignupAllowlist,
+  SignupPolicy,
+} from "@durablehooks/tenancy/domain/SignupPolicy";
 import { RuntimeContext } from "alchemy";
 import { APIError } from "better-auth/api";
 import { bearer, deviceAuthorization, organization } from "better-auth/plugins";
@@ -51,18 +55,10 @@ import { webOrigin } from "./WebOrigin.ts";
 /** Where Better Auth's own endpoints are served. */
 export const basePath = "/api/auth";
 
-const allowlist = Config.String("DURABLEHOOKS_SIGNUP_ALLOWLIST").pipe(
-  Config.withDefault(""),
-  Config.map(
-    (text) =>
-      new Set(
-        text
-          .split(",")
-          .map((address) => address.trim().toLowerCase())
-          .filter((address) => address !== ""),
-      ),
-  ),
-);
+const allowlist = Config.schema(
+  SignupAllowlist,
+  "DURABLEHOOKS_SIGNUP_ALLOWLIST",
+).pipe(Config.withDefault(SignupPolicy.closed));
 
 const make = Effect.gen(function* () {
   const allowed = yield* allowlist;
@@ -118,7 +114,7 @@ const make = Effect.gen(function* () {
       user: {
         create: {
           before: (user) => {
-            if (!allowed.has(user.email.toLowerCase())) {
+            if (!allowed.allows(user.email)) {
               throw new APIError("FORBIDDEN", {
                 message: "Sign-up is closed.",
               });

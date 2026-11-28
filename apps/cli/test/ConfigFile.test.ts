@@ -84,6 +84,20 @@ describe("ConfigFile", () => {
     }),
   );
 
+  it.live("says when the file fails as it is loaded, and why", () =>
+    Effect.gen(function* () {
+      const error = yield* ConfigFile.load(fixture("throws.config.ts")).pipe(
+        Effect.flip,
+      );
+
+      expect(error._tag).toBe("ConfigFileError");
+      expect(error.path).toEndWith("fixtures/throws.config.ts");
+      expect(error.message).toBe(
+        "It could not be loaded: Error: the config could not be built",
+      );
+    }),
+  );
+
   it.live("says when there is no such file", () =>
     Effect.gen(function* () {
       const error = yield* ConfigFile.load(fixture("missing.config.ts")).pipe(

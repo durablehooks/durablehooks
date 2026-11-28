@@ -22,18 +22,21 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Cloudflare";
-import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
+import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
+import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
 import { Destinations } from "@durablehooks/delivery/application/Destinations";
 import {
   DispatchQueue,
   DispatchQueueError,
 } from "@durablehooks/delivery/application/DispatchQueue";
 import { Listeners } from "@durablehooks/delivery/application/Listeners";
+import { Replays } from "@durablehooks/delivery/application/Replays";
 import {
   IncomingRequest,
   Requests,
 } from "@durablehooks/delivery/application/Requests";
+import { Sweep } from "@durablehooks/delivery/application/Sweep";
 import { RetryPolicy } from "@durablehooks/delivery/application/RetryPolicy";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
@@ -245,6 +248,9 @@ export default Environment.make(
         Layer.mergeAll(
           Requests.layer,
           Deliveries.layer,
+          DeliveryReads.layer,
+          Replays.layer,
+          Sweep.layer,
           ActivityOverview.layer,
         ).pipe(
           // Routing is one of the services, and the delivery context's
@@ -273,12 +279,50 @@ export default Environment.make(
       );
       const requests = Context.get(services, Requests);
       const deliveries = Context.get(services, Deliveries);
+      const deliveryReads = Context.get(services, DeliveryReads);
+      const replays = Context.get(services, Replays);
+      const sweep = Context.get(services, Sweep);
       const routing = Context.get(services, Routing);
       const activity = Context.get(services, ActivityOverview);
 
+      // The wake-up asked for through `Wakeup`, which the runtime calls as
+      // `alarm`: one sweep, and a line for each kind of thing it did. A
+      // failure is a defect, rethrown so Cloudflare runs the alarm again,
+      // backing off between tries.
+      const alarm = Effect.fn("Environment.alarm")(function* () {
+        const swept = yield* sweep.run.pipe(Effect.orDie);
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.sweep.requeued": swept.requeued.length,
+          "durablehooks.sweep.offered": swept.offered.length,
+          "durablehooks.sweep.given_up": swept.givenUp.length,
+        });
+        if (swept.requeued.length > 0) {
+          yield* Effect.logInfo("sweep queued pending deliveries again", {
+            count: swept.requeued.length,
+          });
+        }
+        if (swept.offered.length > 0) {
+          yield* Effect.logInfo("sweep told the listener of deliveries", {
+            count: swept.offered.length,
+          });
+        }
+        if (swept.givenUp.length > 0) {
+          yield* Effect.logInfo("sweep failed deliveries no machine took", {
+            count: swept.givenUp.length,
+          });
+        }
+      });
+
+      // One line each time an instance starts: in a log, a line between two
+      // calls means the object was evicted in between, which is how the
+      // integration tests know that an eviction they waited for happened.
+      yield* Effect.logInfo(
+        `environment object started: ${state.id.toString()}`,
+      );
+
       // An alarm that was lost, or never set because the instance stopped
       // between storing a delivery and asking, is set again here.
-      yield* deliveries.scheduleSweep.pipe(
+      yield* sweep.schedule.pipe(
         Effect.catch((error) =>
           Effect.logError("could not schedule the sweep on start", error),
         ),
@@ -298,34 +342,7 @@ export default Environment.make(
         webSocketClose: relay.webSocketClose,
         webSocketError: relay.webSocketError,
         presence: () => relay.presence.pipe(Effect.flatMap(encodePresence)),
-        // The wake-up asked for through `Wakeup`. A failure is rethrown so
-        // Cloudflare runs the alarm again, backing off between tries.
-        alarm: () =>
-          deliveries.sweep.pipe(
-            Effect.tap((swept) =>
-              swept.requeued.length === 0
-                ? Effect.void
-                : Effect.logInfo("sweep queued pending deliveries again", {
-                    count: swept.requeued.length,
-                  }),
-            ),
-            Effect.tap((swept) =>
-              swept.offered.length === 0
-                ? Effect.void
-                : Effect.logInfo("sweep told the listener of deliveries", {
-                    count: swept.offered.length,
-                  }),
-            ),
-            Effect.tap((swept) =>
-              swept.givenUp.length === 0
-                ? Effect.void
-                : Effect.logInfo("sweep failed deliveries no machine took", {
-                    count: swept.givenUp.length,
-                  }),
-            ),
-            Effect.asVoid,
-            Effect.orDie,
-          ),
+        alarm,
         receive: (input: unknown) =>
           Effect.gen(function* () {
             const incoming = yield* decodeIncoming(input);
@@ -353,7 +370,7 @@ export default Environment.make(
           ),
         requestDeliveries: (id: unknown) =>
           decodeRequestId(id).pipe(
-            Effect.flatMap(deliveries.ofRequest),
+            Effect.flatMap(deliveryReads.ofRequest),
             Effect.flatMap(encodeDeliveryDetails),
           ),
         activity: (window: unknown) =>
@@ -363,17 +380,17 @@ export default Environment.make(
           ),
         listDeliveries: (query: unknown) =>
           decodeDeliveriesQuery(query).pipe(
-            Effect.flatMap(deliveries.list),
+            Effect.flatMap(deliveryReads.list),
             Effect.flatMap(encodeDeliveryPage),
           ),
         countDeliveries: (query: unknown) =>
           decodeCountQuery(query).pipe(
-            Effect.flatMap(deliveries.count),
+            Effect.flatMap(deliveryReads.count),
             Effect.flatMap(encodeDeliveryCount),
           ),
         getDelivery: (id: unknown) =>
           decodeDeliveryId(id).pipe(
-            Effect.flatMap(deliveries.get),
+            Effect.flatMap(deliveryReads.get),
             Effect.flatMap(encodeDeliveryDetail),
           ),
         claimDelivery: (id: unknown) =>
@@ -397,12 +414,12 @@ export default Environment.make(
           ),
         replayDelivery: (id: unknown) =>
           decodeDeliveryId(id).pipe(
-            Effect.flatMap(deliveries.replay),
+            Effect.flatMap(replays.replay),
             Effect.flatMap(encodeDelivery),
           ),
         replayDeliveries: (query: unknown) =>
           decodeReplayQuery(query).pipe(
-            Effect.flatMap(deliveries.replayMatching),
+            Effect.flatMap(replays.replayMatching),
             Effect.flatMap(encodeReplayed),
           ),
         replayRequest: (id: unknown, destination: unknown) =>
@@ -416,7 +433,7 @@ export default Environment.make(
             const targets = targetsOf(definition, request.source).filter(
               (target) => only === null || target.destination === only,
             );
-            const replayed = yield* deliveries.replayRequest({
+            const replayed = yield* replays.replayRequest({
               id: requestId,
               targets,
             });

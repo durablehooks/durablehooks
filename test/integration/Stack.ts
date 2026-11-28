@@ -1,0 +1,154 @@
+/**
+ * What every integration test file sets up the same way: the stack
+ * deployed in this process before the file's tests and destroyed after
+ * them, and the few calls the tests make on it in common.
+ *
+ * Each file sets `DURABLEHOOKS_AUTH` itself, before calling `make`: the
+ * stack reads it when it is deployed, and which way it is set is what the
+ * file is about. The ports are chosen in `preload.ts`, once per run.
+ *
+ * The environment object's console is captured from before the deploy
+ * (`objectLog`), so a test can see what the object said: that an instance
+ * started, which is how an eviction is told apart from a socket that was
+ * merely quiet.
+ */
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Test from "@alchemy.run/test/Bun";
+import { captureResourceLog } from "@alchemy.run/test/Core";
+import { Api } from "@durablehooks/api/Api";
+import type { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
+import { Effect, Schedule, Schema } from "effect";
+import { SecureRandom } from "effect/crypto";
+import { HttpClient, HttpClientRequest } from "effect/http";
+import { HttpApiClient } from "effect/http-api";
+import Durablehooks from "../../alchemy.run.ts";
+import * as StageFiles from "../support/StageFiles.ts";
+
+/** The logical id of the Worker that hosts the environment objects. */
+const objectHost = "EnvironmentHost";
+
+/**
+ * The file's test API, and the stack: its three addresses and what the
+ * environment object has logged so far.
+ */
+export const make = () => {
+  // Built as a deploy builds it, whatever the shell running the tests says.
+  process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
+  const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
+    providers: Cloudflare.providers(),
+    dev: true,
+  });
+  const stack = beforeAll(
+    Effect.gen(function* () {
+      const objectLog = yield* captureResourceLog(objectHost);
+      const urls = yield* deploy(Durablehooks);
+      return { ...urls, objectLog };
+    }),
+  );
+  afterAll(destroy(Durablehooks));
+  return { test, stack };
+};
+
+/** Every test takes this long at most. */
+export const timeout = { timeout: 120_000 };
+
+/** Runs an effect that needs randomness, with the platform's. */
+export const random = <A, E>(
+  effect: Effect.Effect<A, E, SecureRandom.SecureRandom>,
+) => Effect.provide(effect, SecureRandom.layerWebCrypto);
+
+/** A new environment, so a test's object, and its data, are its own. */
+export const newEnvironment = random(EnvironmentId.generate);
+
+/** The API's typed client, at an address. */
+export const client = (baseUrl: string) => HttpApiClient.make(Api, { baseUrl });
+
+/** What ingest answers a webhook it stored. */
+const Accepted = Schema.Struct({
+  id: RequestId,
+  deliveries: Schema.Array(DeliveryId),
+});
+const decodeAccepted = Schema.decodeUnknownEffect(Accepted);
+
+/**
+ * Posts a webhook to ingest, at `/in/<address><path>`, as a provider would
+ * (a Stripe-like signature header and a JSON body unless told otherwise),
+ * and reads what ingest answered. Anything but a stored webhook is a
+ * defect: a test that means to be refused calls ingest itself.
+ */
+export const post = (
+  ingestUrl: string,
+  address: string,
+  path: string,
+  options: {
+    readonly body?: Uint8Array;
+    readonly contentType?: string;
+    readonly headers?: Record<string, string>;
+  } = {},
+) =>
+  HttpClient.execute(
+    HttpClientRequest.post(`${ingestUrl}/in/${address}${path}`).pipe(
+      HttpClientRequest.setHeaders(
+        options.headers ?? { "stripe-signature": "t=1,v1=abc" },
+      ),
+      HttpClientRequest.bodyUint8Array(
+        options.body ?? new TextEncoder().encode("{}"),
+        options.contentType ?? "application/json",
+      ),
+    ),
+  ).pipe(
+    Effect.flatMap((response) => response.json),
+    Effect.flatMap(decodeAccepted),
+    Effect.orDie,
+  );
+
+/** Waits for a delivery to stop being pending, for up to 20 seconds. */
+export const settled = (
+  api: Effect.Success<ReturnType<typeof client>>,
+  environmentId: EnvironmentId.EnvironmentId,
+  deliveryId: DeliveryId,
+) =>
+  api.deliveries.get({ params: { environmentId, deliveryId } }).pipe(
+    Effect.flatMap((detail): Effect.Effect<DeliveryDetail, "pending"> =>
+      detail.delivery.status === "pending"
+        ? Effect.fail("pending")
+        : Effect.succeed(detail),
+    ),
+    Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 }),
+  );
+
+/** What the object logs each time an instance of it starts, before its id. */
+const startedLine = "environment object started: ";
+
+/**
+ * The identifiers the environment's object may have in this stage. The
+ * object knows only its own identifier, which workerd derives from the
+ * name it is addressed by (the environment's) and the namespace's unique
+ * key, `<host Worker's name>-Environment`, as it derives the file name it
+ * stores the object in (`StageFiles.durableObjectFile`). The host Worker's
+ * name is random, so it is read from the stage's state.
+ */
+const objectIdsOf = (environmentId: EnvironmentId.EnvironmentId) =>
+  [
+    ...StageFiles.remember(Test.defaultStage(), StageFiles.noNames()).workers,
+  ].map((worker) =>
+    StageFiles.durableObjectFile(`${worker}-Environment`, environmentId),
+  );
+
+/**
+ * How many instances of an environment's object have started so far, by
+ * the object's log: each start after the first is an eviction survived.
+ */
+export const startsOf = (
+  objectLog: Effect.Effect<string>,
+  environmentId: EnvironmentId.EnvironmentId,
+) =>
+  Effect.map(objectLog, (log) => {
+    const lines = objectIdsOf(environmentId).map((id) => `${startedLine}${id}`);
+    return log
+      .split("\n")
+      .filter((line) => lines.some((started) => line.includes(started))).length;
+  });

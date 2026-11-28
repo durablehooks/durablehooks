@@ -14,6 +14,12 @@
  * It lives in `$DURABLEHOOKS_CONFIG_DIR`, else `$XDG_CONFIG_HOME/durablehooks`,
  * else `~/.config/durablehooks`. An API key is never stored here: a key is
  * given per command, by flag or environment variable.
+ *
+ * A file that is there and cannot be read (damaged, or written by a newer
+ * `dh` in a shape this one does not know) is read as nothing stored, so
+ * commands still work, signed out. But it is never written over: `modify`
+ * refuses, so signing in with an old `dh` cannot destroy a newer one's
+ * sessions, and the person is told where the file is.
  */
 import { homedir } from "node:os";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -61,14 +67,38 @@ const file = Effect.gen(function* () {
   return path.join(yield* directory, "credentials.json");
 });
 
-/** Everything stored. A file that is missing or unreadable is nothing. */
-export const load = Effect.gen(function* () {
+/** The file is there, and what it holds cannot be read. */
+export class CredentialsUnreadable extends Schema.TaggedError<CredentialsUnreadable>()(
+  "CredentialsUnreadable",
+  { path: Schema.String, message: Schema.String },
+) {}
+
+/** What the file holds: nothing when there is no file. */
+const read = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
-  return yield* fs.readFileString(yield* file).pipe(
-    Effect.flatMap(decode),
-    Effect.catch(() => Effect.succeed(empty)),
+  const path = yield* file;
+  const unreadable = new CredentialsUnreadable({
+    path,
+    message: `${path} could not be read, so it was left as it is. A newer dh may have written it, or it is damaged: update dh, or move the file away and sign in again.`,
+  });
+  const text = yield* fs.readFileString(path).pipe(
+    Effect.map(Option.some),
+    Effect.catchTag("PlatformError", (error) =>
+      error.reason._tag === "NotFound"
+        ? Effect.succeed(Option.none<string>())
+        : Effect.fail(unreadable),
+    ),
   );
+  if (Option.isNone(text)) {
+    return empty;
+  }
+  return yield* decode(text.value).pipe(Effect.mapError(() => unreadable));
 });
+
+/** Everything stored. A file that is missing or unreadable is nothing. */
+export const load = read.pipe(
+  Effect.catchTag("CredentialsUnreadable", () => Effect.succeed(empty)),
+);
 
 const store = Effect.fnUntraced(function* (stored: Stored) {
   const fs = yield* FileSystem.FileSystem;
@@ -79,10 +109,13 @@ const store = Effect.fnUntraced(function* (stored: Stored) {
   yield* fs.chmod(target, 0o600);
 }, Effect.orDie);
 
-/** Changes what is stored, and gives the result. */
+/**
+ * Changes what is stored, and gives the result. Fails, writing nothing,
+ * when the file is there and cannot be read.
+ */
 export const modify = (change: (stored: Stored) => Stored) =>
   Effect.gen(function* () {
-    const next = change(yield* load);
+    const next = change(yield* read);
     yield* store(next);
     return next;
   });

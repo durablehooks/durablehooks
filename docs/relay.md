@@ -80,8 +80,14 @@ protocol's version is in the query, not in `Sec-WebSocket-Protocol`: a
 subprotocol the server does not echo fails the handshake in some clients,
 and nothing here needs it.
 
-The Schemas live in `packages/api/src/Relay.ts`, the contract `dh` may
-import. A frame is a text message holding the JSON form of one member
+The frames live in `packages/api/src/Relay.ts`, the contract `dh` may
+import. What they carry about a listener (`ListenerId`, `MachineName`) and
+the rules for its sockets (`Listener.ts`: which is the listener, which are
+retired, when one is aged, when it is online) are the delivery context's,
+in `contexts/delivery/src/domain`, since a delivery `via: "listen"` is
+what a listener is for. Presence (`packages/api/src/Presence.ts`) names the
+principal too, which is tenancy's, so it is defined in the contract that
+joins them. A frame is a text message holding the JSON form of one member
 (`Schema.toCodecJson`), the same way values already cross from a Worker to
 the object.
 
@@ -245,14 +251,15 @@ Nothing is resumed, because nothing is kept on the connection:
 
 How the socket closes tells the machine what to do:
 
-| Close                                                   | The machine                                            |
-| ------------------------------------------------------- | ------------------------------------------------------ |
-| 4001, after `Superseded`                                | Stops, saying which machine took over.                 |
-| 4002, the protocol version is not spoken                | Stops, saying to update `dh`.                          |
-| 4003, the socket reached its age                        | Connects again at once, which checks its access again. |
-| 4004, a newer socket has the same `listener` identifier | Stops. See below.                                      |
-| Anything else, or no close at all                       | Connects again, backing off.                           |
-| The upgrade is refused (401, 403, 404, 426)             | Stops, with the reason.                                |
+| Close                                                       | The machine                                                  |
+| ----------------------------------------------------------- | ------------------------------------------------------------ |
+| 4001, after `Superseded`                                    | Stops, saying which machine took over.                       |
+| 4002, the protocol version is not spoken                    | Stops, saying to update `dh`.                                |
+| 4003, the socket reached its age                            | Connects again at once, which checks its access again.       |
+| 4004, a newer socket has the same `listener` identifier     | Stops. See below.                                            |
+| 1007, a frame from the machine is not one of the protocol's | Stops, saying to update `dh`, rather than send it once more. |
+| Anything else, or no close at all                           | Connects again, backing off.                                 |
+| The upgrade is refused (401, 403, 404, 426)                 | Stops, with the reason.                                      |
 
 4004 is what an old socket gets when the same `dh listen` has connected
 again: by then that process has given the old socket up, and nobody reads
@@ -284,11 +291,13 @@ authenticated by its session cookie, and the upgrade route must then check
 `Origin`: a cookie alone would let any page open the socket. **[untested]**
 
 The dashboard reaches the API through the web Worker, which passes `/v1`
-on to the API Worker. An upgrade does not survive that hop today: tried by
-hand, the handshake through the web Worker answered 500, because the
+on to the API Worker. An upgrade does not survive that hop today: the
 forwarder sends the request again with an HTTP client and streams the body
-back. For the dashboard's socket the web Worker must pass an upgrade
-through as a raw fetch on its service binding. `dh` is unaffected: it is
+back, so the handshake through it answered 500. It now refuses an upgrade
+with a 400 that says to use the API's own address
+(`test/integration/relay.test.ts` checks it). For the dashboard's socket the
+web Worker must pass an upgrade through as a raw fetch on its service
+binding. `dh` is unaffected: it is
 given the API Worker's own address.
 
 This is designed here so the endpoint, the framing and the tags are right
@@ -326,8 +335,8 @@ What the delivery context learns:
   was written; since retries they follow the destination in routing, and
   `via` alone is fixed.) A new column with a default, and a partial index
   over pending deliveries by `via`.
-- **`Requests.receive` and `Deliveries.sweep` hand a delivery to the right
-  sender.** Deliveries for the dispatcher go on the queue as now. For the
+- **`Requests.receive` and the sweep (`Sweep.run`) hand a delivery to the
+  right sender.** Deliveries for the dispatcher go on the queue as now. For the
   rest there is a second port beside `DispatchQueue`, `Listeners`, with one
   method, `nudge`, which the environment object implements by sending
   `Waiting` to the listener's socket, if there is one.
@@ -352,11 +361,12 @@ ruled out, and it spends an object's time waiting on a laptop.
 ### While no machine is connected
 
 The delivery is created pending and stays so. A machine that connects is
-given it, oldest first. If none has taken it an hour after it was created,
-the object settles it as failed, with one attempt whose outcome is
-`Unreachable`: "No machine was listening.", or, when one was connected and
-did not get to it, "A machine was listening, and did not take it in
-time.".
+given it, oldest first. If none has taken it an hour after it was created
+(or, once replayed, an hour after its replay), the object settles it as
+failed, with one attempt whose outcome is `Unreachable`: "No machine was
+listening.", or, when one was connected and did not get to it, "A machine
+was listening, and did not take it in time.". A machine that asks after
+that hour, before the sweep has come for it, is not given it.
 
 - **Why wait at all:** the common gap is seconds long. `dh listen` is
   restarted, a laptop wakes, a deploy drops the socket. A webhook sent in
@@ -636,9 +646,10 @@ case" recipe: domain, use case, SQLite, `Environment`, `EnvironmentLive`,
    `receive` queues only what the dispatcher sends; the sweep fails a
    waiting delivery at the hour.
 2. **The socket.** Built. `packages/api/src/Relay.ts`; the object's `fetch`
-   and `webSocket*` handlers (`RelaySockets.ts`, with its rules in
-   `RelayListener.ts`); the heartbeat; the upgrade route in the API Worker,
-   with the credential check taken out of the middleware so both use it;
+   and `webSocket*` handlers (`RelaySockets.ts`, with its rules in the
+   delivery context's `Listener.ts`); the heartbeat; the upgrade route in
+   the API Worker (`RelayUpgrade.ts`), with the credential check taken out
+   of the middleware so both use it (`Principals.ts`);
    `presence` as a call and an endpoint; `dh listen`, which connects, says
    who it is and reconnects; `dh listener`, which shows who is listening.
 3. **Deliveries over it.** Built. `Deliveries.take`, the `Listeners` port,

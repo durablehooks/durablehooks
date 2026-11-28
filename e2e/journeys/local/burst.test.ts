@@ -11,16 +11,13 @@
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import { journey } from "../../support/Journey.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
-
-const Accepted = Schema.fromJsonString(
-  Schema.Struct({ id: Schema.String, deliveries: Schema.Array(Schema.String) }),
-);
 
 const Page = Schema.Struct({
   items: Schema.Array(
@@ -59,9 +56,7 @@ journey(
     expect(
       emitted.answers.map((answer) => "status" in answer && answer.status),
     ).toEqual(Array.from({ length: count }, () => 200));
-    const accepted = yield* Effect.forEach(emitted.answers, (answer) =>
-      Schema.decodeUnknownEffect(Accepted)("body" in answer ? answer.body : ""),
-    );
+    const accepted = yield* Effect.forEach(emitted.answers, Accepted.ofAnswer);
     const requestIds = accepted.map((one) => one.id);
     const deliveryIds = accepted.flatMap((one) => one.deliveries);
     expect(new Set(requestIds).size).toBe(count);

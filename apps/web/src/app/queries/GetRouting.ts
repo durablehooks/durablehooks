@@ -1,5 +1,9 @@
+/**
+ * The routing an environment last had applied, for Connections, and for
+ * the choices of a list's source and destination filters.
+ */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { Query } from "@effect/ui";
 import { Effect, Layer } from "effect";
 import { DashboardApi } from "../services/DashboardApi.ts";

@@ -29,8 +29,9 @@ import * as Owner from "../../support/Owner.ts";
 
 const owner = Owner.once();
 
+/** `dh whoami --json`: the API's principal, and where commands go. */
 const WhoAmI = Schema.Struct({
-  _tag: Schema.String,
+  principal: Schema.Struct({ _tag: Schema.String }),
   apiUrl: Schema.String,
   environmentId: Schema.NullOr(Schema.String),
 });
@@ -51,7 +52,7 @@ journey(
       );
       const who = yield* dh.json(WhoAmI, "whoami");
       expect(who).toEqual({
-        _tag: "SignedInUser",
+        principal: { _tag: "SignedInUser" },
         apiUrl: hosted.apiUrl,
         environmentId: chosen.id,
       });
@@ -97,7 +98,10 @@ journey(
     const dh = yield* cli();
 
     const once = yield* dh.json(WhoAmI, "--local", "whoami");
-    expect(once).toMatchObject({ _tag: "Anyone", apiUrl: open.apiUrl });
+    expect(once).toMatchObject({
+      principal: { _tag: "Anyone" },
+      apiUrl: open.apiUrl,
+    });
     expect((yield* dh.json(WhoAmI, "whoami")).apiUrl).toBe(hosted.apiUrl);
 
     const toLocal = yield* dh.run("use", "local");
@@ -109,14 +113,14 @@ journey(
       `Your session for ${hosted.apiUrl} is kept`,
     );
     expect(yield* dh.json(WhoAmI, "whoami")).toMatchObject({
-      _tag: "Anyone",
+      principal: { _tag: "Anyone" },
       apiUrl: open.apiUrl,
     });
 
     const back = yield* dh.run("use", "production");
     expect(back.code).toBe(0);
     expect(yield* dh.json(WhoAmI, "whoami")).toMatchObject({
-      _tag: "SignedInUser",
+      principal: { _tag: "SignedInUser" },
       apiUrl: hosted.apiUrl,
       environmentId: production.id,
     });

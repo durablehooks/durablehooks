@@ -1,8 +1,12 @@
+/**
+ * Which socket is an environment's listener, what happens to the others,
+ * and whether the listener is online: the relay's rules, in tables.
+ */
 import { describe, expect, test } from "bun:test";
-import { ListenerId } from "@durablehooks/api/ListenerId";
-import { Anyone } from "@durablehooks/tenancy/domain/Principal";
-import { DateTime, Duration, Option } from "effect";
-import * as RelayListener from "../src/RelayListener.ts";
+import { DateTime, Duration, Option, Schema } from "effect";
+import * as Listener from "../src/domain/Listener.ts";
+import { ListenerId } from "../src/domain/ListenerId.ts";
+import { MachineName } from "../src/domain/MachineName.ts";
 
 const first = ListenerId.make("lsn_01M8F0TE5CYABT9AWXMDS4RYV2");
 const second = ListenerId.make("lsn_01M8F0TT4NB72V0026GQP679MB");
@@ -19,16 +23,15 @@ const socket = (
     readonly readable?: boolean;
     readonly pinged?: number;
   } = {},
-): RelayListener.Candidate<string> => ({
+): Listener.Candidate<string> => ({
   socket: name,
   open: options.open ?? true,
-  attachment:
+  connection:
     options.readable === false
       ? Option.none()
       : Option.some({
           listener: options.listener ?? first,
           machine: `machine ${name}`,
-          principal: new Anyone(),
           connectedAt: ago(options.connected ?? 1),
         }),
   lastPing:
@@ -37,7 +40,7 @@ const socket = (
       : Option.some(ago(options.pinged)),
 });
 
-const summary = (selection: RelayListener.Selection<string>) => ({
+const summary = (selection: Listener.Selection<string>) => ({
   listener: Option.getOrNull(Option.map(selection.listener, (l) => l.socket)),
   retire: selection.retire.map(({ socket, as }) =>
     as._tag === "Superseded"
@@ -46,11 +49,11 @@ const summary = (selection: RelayListener.Selection<string>) => ({
   ),
 });
 
-describe("RelayListener.select", () => {
+describe("Listener.select", () => {
   const cases: ReadonlyArray<
     readonly [
       string,
-      ReadonlyArray<RelayListener.Candidate<string>>,
+      ReadonlyArray<Listener.Candidate<string>>,
       ReturnType<typeof summary>,
     ]
   > = [
@@ -74,7 +77,7 @@ describe("RelayListener.select", () => {
       { listener: "a", retire: [] },
     ],
     [
-      "a socket an hour old is closed with 4003, not used",
+      "a socket an hour old is retired as aged, not used",
       [socket("a", { connected: 60 })],
       { listener: null, retire: ["a: Aged"] },
     ],
@@ -84,7 +87,7 @@ describe("RelayListener.select", () => {
       { listener: "a", retire: [] },
     ],
     [
-      "an unreadable socket is closed with 4003",
+      "an unreadable socket is retired as aged",
       [socket("a", { readable: false })],
       { listener: null, retire: ["a: Aged"] },
     ],
@@ -104,24 +107,24 @@ describe("RelayListener.select", () => {
   ];
   for (const [name, candidates, expected] of cases) {
     test(name, () => {
-      expect(summary(RelayListener.select(candidates, now))).toEqual(expected);
+      expect(summary(Listener.select(candidates, now))).toEqual(expected);
     });
   }
 });
 
-describe("RelayListener.arrival", () => {
-  const current = (candidate: RelayListener.Candidate<string>) =>
-    RelayListener.select([candidate], now).listener;
+describe("Listener.arrival", () => {
+  const current = (candidate: Listener.Candidate<string>) =>
+    Listener.select([candidate], now).listener;
 
   test("nobody listening: nothing is displaced", () => {
     expect(
-      RelayListener.arrival(Option.none(), { listener: first, machine: "m" }),
+      Listener.arrival(Option.none(), { listener: first, machine: "m" }),
     ).toEqual(Option.none());
   });
 
   test("the same listener reconnecting replaces its old socket quietly", () => {
     expect(
-      RelayListener.arrival(current(socket("a")), {
+      Listener.arrival(current(socket("a")), {
         listener: first,
         machine: "laptop",
       }),
@@ -130,7 +133,7 @@ describe("RelayListener.arrival", () => {
 
   test("another listener takes over, naming its machine", () => {
     expect(
-      RelayListener.arrival(current(socket("a")), {
+      Listener.arrival(current(socket("a")), {
         listener: second,
         machine: "desk",
       }),
@@ -140,12 +143,15 @@ describe("RelayListener.arrival", () => {
   });
 });
 
-describe("RelayListener.listening", () => {
-  const presence = (candidate: RelayListener.Candidate<string>) => {
-    const listener = RelayListener.select([candidate], now).listener;
+describe("Listener presence", () => {
+  const presence = (candidate: Listener.Candidate<string>) => {
+    const listener = Listener.select([candidate], now).listener;
     if (Option.isNone(listener)) throw new Error("no listener");
-    const found = RelayListener.listening(listener.value, now);
-    return { heardAt: DateTime.formatIso(found.heardAt), online: found.online };
+    const heard = Listener.heardAt(listener.value);
+    return {
+      heardAt: DateTime.formatIso(heard),
+      online: Listener.isOnline(heard, now),
+    };
   };
 
   test("heard from when it connected, if it never pinged", () => {
@@ -169,5 +175,14 @@ describe("RelayListener.listening", () => {
     expect(presence(socket("a", { connected: 10, pinged: 1.2 })).online).toBe(
       true,
     );
+  });
+});
+
+describe("MachineName", () => {
+  test("is 1 to 64 characters", () => {
+    const valid = Schema.is(MachineName);
+    expect(valid("")).toBe(false);
+    expect(valid("a".repeat(64))).toBe(true);
+    expect(valid("a".repeat(65))).toBe(false);
   });
 });

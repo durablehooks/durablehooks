@@ -68,14 +68,14 @@ export const PricingPage = Html.component({
               ),
             h.p.class(cn("mt-1.5 text-muted-foreground")).children(each.blurb),
           ),
-          Ticks(h, { items: each.features, class: "flex-1" }),
+          Ticks(h, { items: each.features, class: cn("flex-1") }),
           h.a
             .attr("href", links[each.action.link])
             .class(
               buttonVariants({
                 variant: each.featured ? "default" : "outline",
                 size: "lg",
-                class: "text-base",
+                class: cn("text-base"),
               }),
             )
             .children(each.action.label),

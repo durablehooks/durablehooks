@@ -19,6 +19,7 @@
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "catalog:"
+    "@cloudflare/workers-types": "catalog:",
+    "@durablehooks/testing": "workspace:*"
   }
 }

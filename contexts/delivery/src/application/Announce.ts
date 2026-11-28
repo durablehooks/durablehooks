@@ -13,6 +13,7 @@ import { DateTime, Effect } from "effect";
 import type { Delivery } from "../domain/Delivery.ts";
 import { DispatchQueue } from "./DispatchQueue.ts";
 import { Listeners } from "./Listeners.ts";
+import { queueDeliveries } from "./queueDeliveries.ts";
 import { Wakeup } from "./Wakeup.ts";
 
 export const make = Effect.gen(function* () {
@@ -23,21 +24,11 @@ export const make = Effect.gen(function* () {
   return Effect.fnUntraced(function* (owed: ReadonlyArray<Delivery>) {
     // Only the dispatcher's go on the queue. A machine's delivery waits,
     // pending, for a machine to ask for it, which it is nudged to below.
-    const dispatched = owed.filter((delivery) => delivery.isDispatched);
-    if (dispatched.length > 0) {
-      yield* queue
-        .enqueue(
-          dispatched.map((delivery) => ({
-            environmentId: delivery.environmentId,
-            deliveryId: delivery.id,
-          })),
-        )
-        .pipe(
-          Effect.catch((error) =>
-            Effect.logError("deliveries not queued: left to the sweep", error),
-          ),
-        );
-    }
+    yield* queueDeliveries(
+      queue,
+      owed.filter((delivery) => delivery.isDispatched),
+      "deliveries not queued: left to the sweep",
+    );
 
     if (owed.some((delivery) => !delivery.isDispatched)) {
       // Whether a machine heard is the sweep's concern, not this one's.

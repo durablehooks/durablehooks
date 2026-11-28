@@ -7,7 +7,7 @@
  * sends its source now, or one delivery of it. Either is another attempt
  * at the same delivery, never a copy.
  */
-import type { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
+import type { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import type { Attempt } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
@@ -45,6 +45,7 @@ import {
   Problem,
   stateTones,
 } from "../../components/Parts.ts";
+import { why } from "../../domain/Attempts.ts";
 import * as Curl from "../../domain/Curl.ts";
 import * as DeliveryState from "../../domain/DeliveryState.ts";
 import * as Format from "../../domain/Format.ts";
@@ -137,26 +138,6 @@ export class ReplayDelivery extends Command.Service<ReplayDelivery>()(
   ).pipe(Layer.provide(DashboardApi.layer));
 }
 
-/** What a destination's answer says about why an attempt failed. */
-const why = (attempt: Attempt): string | null => {
-  switch (attempt.outcome._tag) {
-    case "Responded": {
-      if (attempt.outcome.status >= 200 && attempt.outcome.status < 300) {
-        return null;
-      }
-      const said = Json.text(attempt.outcome.bodyExcerpt)?.trim() ?? "";
-      const reason = Format.reason(attempt.outcome.status);
-      // The first line of what the destination said is usually the error.
-      const line = said.split("\n")[0]?.slice(0, 160) ?? "";
-      return [reason, line].filter((part) => part !== "").join(" · ") || null;
-    }
-    case "Unreachable":
-      return attempt.outcome.reason;
-    case "TimedOut":
-      return `No answer after ${Format.duration(attempt.outcome.afterMillis)}`;
-  }
-};
-
 export const RequestPageNoDeps = Html.component({
   name: "RequestPage",
   props: Schema.Struct({
@@ -247,12 +228,12 @@ export const RequestPageNoDeps = Html.component({
             .class(cn("text-muted-foreground"))
             .children(Format.duration(attempt.durationMillis)),
           h.span.class(cn("flex-1")),
-          Code(h, { class: "text-faint-foreground" })
+          Code(h, { class: cn("text-faint-foreground") })
             .attr("title", Format.moment(attempt.startedAt))
             .children(Format.clock(attempt.startedAt)),
           // Sent before its destination was given the URL it has now.
           elsewhere !== null &&
-            TimelineNote(h, { class: "truncate" }).children(
+            TimelineNote(h, { class: cn("truncate") }).children(
               "Sent to ",
               Code(h).attr("title", elsewhere).children(elsewhere),
             ),
@@ -275,7 +256,7 @@ export const RequestPageNoDeps = Html.component({
             ),
           h.span.class(cn("flex-1")),
           state._tag === "Retrying" &&
-            Code(h, { class: "text-faint-foreground" })
+            Code(h, { class: cn("text-faint-foreground") })
               .attr("title", Format.moment(state.nextAttemptAt))
               .children(Format.clock(state.nextAttemptAt)),
         );
@@ -317,7 +298,7 @@ export const RequestPageNoDeps = Html.component({
             Button(h, {
               variant: "ghost",
               size: "sm",
-              class: "-my-1 -mr-1.5",
+              class: cn("-my-1 -mr-1.5"),
               loading: replaying,
               onPress: RequestPageMessage.ClickedReplayDelivery({
                 deliveryId: delivery.id,
@@ -330,7 +311,9 @@ export const RequestPageNoDeps = Html.component({
               .children(Icons.Replay(h), "Replay"),
           ),
           Code(h, {
-            class: "mt-0.5 mb-2.5 ml-4 block truncate text-muted-foreground",
+            class: cn(
+              "mt-0.5 mb-2.5 ml-4 block truncate text-muted-foreground",
+            ),
           })
             .attr("title", delivery.url)
             .children(delivery.url),
@@ -347,7 +330,7 @@ export const RequestPageNoDeps = Html.component({
                   upcomingLine(state, last.number + 1),
               ),
           failure !== null &&
-            Hint(h, { tone: "destructive", class: "mt-2 ml-4" })
+            Hint(h, { tone: "destructive", class: cn("mt-2 ml-4") })
               .attr("role", "alert")
               .children(failure),
         );
@@ -429,8 +412,8 @@ export const RequestPageNoDeps = Html.component({
                   .children(String(count)),
               ],
             );
-          return tabs.root(Card(h, { class: "overflow-hidden" })).children(
-            CardHeader(h, { class: "py-0 pr-3 pl-1" }).children(
+          return tabs.root(Card(h, { class: cn("overflow-hidden") })).children(
+            CardHeader(h, { class: cn("py-0 pr-3 pl-1") }).children(
               TabsList(h, tabs, {
                 class: cn("gap-0 data-[orientation=horizontal]:border-b-0"),
               }).children(
@@ -489,7 +472,7 @@ export const RequestPageNoDeps = Html.component({
           return [
             PageHeader(h, {
               title: [
-                Method(h, { class: "text-sm" }).children(request.method),
+                Method(h, { class: cn("text-sm") }).children(request.method),
                 path,
               ],
               beside:
@@ -515,7 +498,7 @@ export const RequestPageNoDeps = Html.component({
               ],
             }),
             model.replayError !== null &&
-              Hint(h, { tone: "destructive", class: "-mt-2 mb-3" })
+              Hint(h, { tone: "destructive", class: cn("-mt-2 mb-3") })
                 .attr("role", "alert")
                 .children(model.replayError),
             model.replayedNowhere &&
@@ -551,7 +534,7 @@ export const RequestPageNoDeps = Html.component({
                 cn("grid grid-cols-11 items-start gap-4 max-md:grid-cols-1"),
               )
               .children(
-                Card(h, { class: "col-span-5 max-md:col-span-1" }).children(
+                Card(h, { class: cn("col-span-5 max-md:col-span-1") }).children(
                   CardHeader(h).children(CardTitle(h).children("Deliveries")),
                   AsyncResult.match(h.queries.deliveries, {
                     onInitial: () => Loading(h),

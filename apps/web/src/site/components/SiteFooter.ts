@@ -6,7 +6,7 @@ import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import * as Icons from "#ui/icons";
 import { markVariants } from "#ui/logo";
-import { footerLinks } from "../Content.ts";
+import { footerLinks, footerTagline } from "../Content.ts";
 import type { Links } from "../Links.ts";
 import { Wrap } from "./Layout.ts";
 
@@ -24,9 +24,9 @@ export const SiteFooter = <M>(
     }).children(
       h.span
         .attr("aria-hidden", "true")
-        .class(markVariants({ class: "size-5 rounded-sm" }))
+        .class(markVariants({ class: cn("size-5 rounded-sm") }))
         .children(Icons.Hook(h, 12)),
-      h.span.children("Webhooks on Durable Objects."),
+      h.span.children(footerTagline),
       h.span.class(cn("flex-1")),
       footerLinks.map((item) =>
         h.a

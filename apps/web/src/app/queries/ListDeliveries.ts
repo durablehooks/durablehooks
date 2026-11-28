@@ -1,4 +1,8 @@
-import { DeliveryPage } from "@durablehooks/delivery/application/Deliveries";
+/**
+ * A page of an environment's deliveries, narrowed as the address says, for
+ * the Deliveries screen and Overview's list of what failed.
+ */
+import { DeliveryPage } from "@durablehooks/delivery/application/DeliveryPage";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";

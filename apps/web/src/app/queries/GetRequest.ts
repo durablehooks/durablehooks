@@ -1,9 +1,13 @@
-import { DeliveryDetail } from "@durablehooks/delivery/application/Deliveries";
+/**
+ * One request, for its own screen: what arrived, which never changes, and
+ * its deliveries, which do until each is settled.
+ */
+import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Query } from "@effect/ui";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
@@ -30,10 +34,29 @@ export class GetRequest extends Query.Service<GetRequest>()(
   ).pipe(Layer.provide(DashboardApi.layer));
 }
 
+type Deliveries = AsyncResult.AsyncResult<
+  ReadonlyArray<DeliveryDetail>,
+  Failure.Failure
+>;
+
+/** Every delivery is settled: nothing more will change. */
+const settled = (result: Deliveries): boolean =>
+  AsyncResult.isSuccess(result) &&
+  result.value.every(({ delivery }) => delivery.status !== "pending");
+
+/** The API answered, and said no: signed out, forbidden or not found. */
+const refused = (result: Deliveries): boolean =>
+  Option.match(AsyncResult.error(result), {
+    onNone: () => false,
+    onSome: (failure) => failure.reason !== "unreachable",
+  });
+
 /**
  * The deliveries a request was given, each with its attempts. Read again
  * every few seconds for as long as one of them is still pending, which a
- * delivery waiting for a retry is.
+ * delivery waiting for a retry is, and not once a read was refused or
+ * found nothing: asking again would only be refused again. A read that
+ * could not reach the API is tried again.
  */
 export class GetRequestDeliveries extends Query.Service<GetRequestDeliveries>()(
   "requests/GetRequestDeliveries",
@@ -43,10 +66,7 @@ export class GetRequestDeliveries extends Query.Service<GetRequestDeliveries>()(
     error: Failure.Failure,
     staleTime: "2 seconds",
     refetchInterval: (result) =>
-      AsyncResult.isSuccess(result) &&
-      result.value.every(({ delivery }) => delivery.status !== "pending")
-        ? undefined
-        : "3 seconds",
+      settled(result) || refused(result) ? undefined : "3 seconds",
     tags: [DeliveriesTag],
   },
 ) {

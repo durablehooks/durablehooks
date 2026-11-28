@@ -15,10 +15,10 @@ import {
   PageTitle,
   Wrap,
 } from "../components/Layout.ts";
+import { notFound } from "../Content.ts";
 import { SiteFrame } from "../components/SiteFrame.ts";
 import { Links } from "../Links.ts";
-
-const description = "There is no page at this address.";
+import { cn } from "#lib/cn";
 
 export const NotFoundPage = Html.component({
   name: "NotFoundPage",
@@ -29,24 +29,24 @@ export const NotFoundPage = Html.component({
   init: () => ({}),
   update: ($) => $.model,
   head: () => [
-    Head.title("Page not found · Durablehooks"),
+    Head.title(notFound.title),
     HtmlHead.lang("en"),
-    HtmlHead.meta({ name: "description", content: description }),
+    HtmlHead.meta({ name: "description", content: notFound.description }),
   ],
   view: (h) => {
     const { links } = h.props;
     return SiteFrame(h, {
       links,
       children: Wrap(h).children(
-        PageHead(h, { class: "pb-30" }).children(
-          Kicker(h).children("404"),
-          PageTitle(h).children("Page not found"),
-          Lede(h).children(description),
-          Actions(h, { class: "mt-6" }).children(
+        PageHead(h, { class: cn("pb-30") }).children(
+          Kicker(h).children(notFound.kicker),
+          PageTitle(h).children(notFound.heading),
+          Lede(h).children(notFound.description),
+          Actions(h, { class: cn("mt-6") }).children(
             h.a
-              .attr("href", links.home)
-              .class(buttonVariants({ size: "lg", class: "text-base" }))
-              .children("Back to home"),
+              .attr("href", links[notFound.home.link])
+              .class(buttonVariants({ size: "lg", class: cn("text-base") }))
+              .children(notFound.home.label),
           ),
         ),
       ),

@@ -34,7 +34,12 @@ export const HomePageMessage = UiSchema.TaggedEnum({
   FailedSetUp: { message: Schema.String },
 });
 
-/** Makes somewhere to work for an account that has nowhere yet. */
+/**
+ * Makes somewhere to work for an account that has nowhere yet. It looks
+ * again before it makes anything, since the list it was started from may
+ * be old by now: another tab, or `dh login`, may have made the place
+ * already, and a second "production" is not what anyone asked for.
+ */
 export class SetUpFirstEnvironment extends Command.Service<SetUpFirstEnvironment>()(
   "places/SetUpFirstEnvironment",
   {
@@ -57,6 +62,12 @@ export class SetUpFirstEnvironment extends Command.Service<SetUpFirstEnvironment
             workspaces.find((each) => each.id === workspaceId) ??
             workspaces[0] ??
             (yield* api.workspaces.create({ payload: { name: personal } }));
+          const [existing] = yield* api.environments.list({
+            params: { workspaceId: workspace.id },
+          });
+          if (existing !== undefined) {
+            return existing.id;
+          }
           const environment = yield* api.environments.create({
             params: { workspaceId: workspace.id },
             payload: { name: production },
@@ -85,7 +96,15 @@ const open = (environmentId: EnvironmentId.EnvironmentId) =>
 export const HomePageNoDeps = Html.component({
   name: "HomePage",
   props: Schema.Struct({ viewer: Viewer }),
-  model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
+  model: Schema.Struct({
+    error: Schema.NullOr(Schema.String),
+    /**
+     * Whether somewhere to work is being made. The list of places changes
+     * while it is (the set-up reads it again when it is done), and a
+     * change seen then must not start a second set-up.
+     */
+    settingUp: Schema.Boolean,
+  }),
   message: HomePageMessage,
   restore: false,
   queries: {
@@ -98,12 +117,16 @@ export const HomePageNoDeps = Html.component({
 }).make({
   init: ($) =>
     $.props.viewer._tag === "Local"
-      ? $.set({ error: null }).run(open(EnvironmentId.local))
-      : { error: null },
+      ? $.set({ error: null, settingUp: false }).run(open(EnvironmentId.local))
+      : { error: null, settingUp: false },
   update: {
     ChangedPlaces: ($) => {
       const { places } = $.queries;
-      if (!AsyncResult.isSuccess(places) || places.waiting) {
+      if (
+        $.model.settingUp ||
+        !AsyncResult.isSuccess(places) ||
+        places.waiting
+      ) {
         return $.model;
       }
       for (const place of places.value) {
@@ -112,14 +135,15 @@ export const HomePageNoDeps = Html.component({
           return $.run(open(first.id));
         }
       }
-      return $.run(
+      return $.evolve({ settingUp: true }).run(
         SetUpFirstEnvironment.make({
           workspaceId: places.value[0]?.workspace.id,
         }),
       );
     },
     SucceededSetUp: ($, { environmentId }) => $.run(open(environmentId)),
-    FailedSetUp: ($, { message }) => $.evolve({ error: message }),
+    FailedSetUp: ($, { message }) =>
+      $.evolve({ error: message, settingUp: false }),
   },
   head: () => [Head.title("Opening")],
   view: (h, model) => {

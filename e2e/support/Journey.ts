@@ -13,10 +13,14 @@
  * are kept. They are not printed: a dozen failures would bury the errors.
  *
  * `failing` marks an expected failure: a journey whose expectations are
- * right and which the product does not meet yet. It passes while one of its
- * `expect`s fails, and prints the reason; it fails if it passes (the product
- * has caught up: remove the mark) and if it fails any other way (a timeout,
- * a crash, a harness error), so a broken test cannot hide behind the mark.
+ * right and which the product does not meet yet. The expectation the
+ * product does not meet is wrapped in `gap`, and only that one may fail: the
+ * journey passes while a `gap` fails, and prints the reason. It fails if it
+ * passes (the product has caught up: remove the mark and the `gap`), and if
+ * it fails any other way (another `expect`, such as a step that sets the
+ * journey up, a timeout, a crash, a harness error), so a broken test cannot
+ * hide behind the mark. A `gap` that fails in a journey not marked
+ * `failing` fails it like any other `expect`.
  */
 import { beforeAll, test } from "bun:test";
 import { writeFileSync } from "node:fs";
@@ -34,7 +38,7 @@ export interface Options {
   readonly skip?: string | undefined;
   /**
    * What the product does instead, in one line, when it does not do what
-   * the journey expects. See the module comment.
+   * the journey expects at its `gap`. See the module comment.
    */
   readonly failing?: string;
   /**
@@ -57,6 +61,30 @@ const isAssertion = (error: unknown): boolean =>
   error instanceof Error &&
   error.message.replace(colour, "").startsWith("expect(");
 
+/** A `gap`'s expectation, which failed. */
+export class KnownGap extends Error {
+  constructor(failed: Error) {
+    super(
+      `A known gap failed. If the journey is not marked \`failing\`, the product has gone back on it:\n${failed.message}`,
+    );
+  }
+}
+
+/**
+ * The expectation a journey marked `failing` is waiting for the product to
+ * meet: the one place its failure is the expected one.
+ *
+ *   yield* gap(() => expect(refused.text).toContain("ap"));
+ */
+export const gap = (expectation: () => void): Effect.Effect<void> =>
+  Effect.sync(() => {
+    try {
+      expectation();
+    } catch (error) {
+      throw isAssertion(error) ? new KnownGap(error as Error) : error;
+    }
+  });
+
 /** Turns a journey into its expected failure. */
 const expectFailure =
   (name: string, reason: string) =>
@@ -69,7 +97,7 @@ const expectFailure =
           ),
         ),
       onFailure: (cause) =>
-        isAssertion(Cause.squash(cause))
+        Cause.squash(cause) instanceof KnownGap
           ? Console.warn(`Expected failure: ${name}\n  ${reason}`)
           : Effect.failCause(cause),
     });

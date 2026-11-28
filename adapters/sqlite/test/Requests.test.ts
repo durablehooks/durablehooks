@@ -5,9 +5,9 @@
 import { describe, expect } from "bun:test";
 import {
   PayloadTooLarge,
-  RequestNotFound,
   Requests,
 } from "@durablehooks/delivery/application/Requests";
+import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { maxBodyBytes } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { it } from "@durablehooks/testing/it";

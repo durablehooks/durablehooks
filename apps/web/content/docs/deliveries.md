@@ -34,11 +34,15 @@ An attempt is recorded as **Responded** (with the status and the start of
 the body your app answered with), **Unreachable** (no answer could be had),
 or **Timed out** (no answer within the destination's time).
 
+A redirect is not followed. A `3xx` is your app's answer like any other, so
+the attempt fails, and is retried as any failed attempt is: give the
+destination the URL that answers itself.
+
 ## What your app receives
 
 Each delivery is sent to the destination's URL with the webhook's method,
 its headers, and its body exactly as it arrived, so your app can check the
-provider's signature. Two headers are added:
+provider's signature. Three headers are added:
 
 | Header                       | Value                                            |
 | ---------------------------- | ------------------------------------------------ |

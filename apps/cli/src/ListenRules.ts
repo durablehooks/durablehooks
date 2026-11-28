@@ -9,10 +9,14 @@
  *   starts at 1 second and doubles to 30, jittered, and starts over once a
  *   connection has been welcomed.
  * - It stops on 4001 or after `Superseded` (another machine took over), on
- *   4002 (this `dh` is too old), and on 4004 read on the socket it is using
- *   (another process has its listener identifier). Restarting would take
- *   the environment back and forth for ever.
- *
+ *   4002 (this `dh` is too old), on 4004 read on the socket it is using
+ *   (another process has its listener identifier), and on 1007 or 1008 (the
+ *   object could not read a frame this `dh` sent, so it is out of step with
+ *   the protocol). Restarting would take the environment back and forth for
+ *   ever, or send the same unreadable frame again.
+ * - Before each connection the API is asked first (`Listen.ts`). A failure
+ *   that may pass, such as a 503 or nothing answering, is waited out on the
+ *   same backoff as a dropped socket (`isPassing`); any other stops it.
  *
  * Deliveries over the socket are kept in `Hands`, which outlives every
  * connection: `onFrame` hands their frames (`Waiting`, `Job`, `Nothing`,
@@ -40,10 +44,10 @@ import {
   type Up,
   type Waiting,
 } from "@durablehooks/api/Relay";
-import type { DispatchJob } from "@durablehooks/delivery/application/Deliveries";
+import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import type { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import { Option } from "effect";
+import { Option, Predicate } from "effect";
 
 /** What one connection has learnt so far. */
 export interface Connection {
@@ -60,11 +64,11 @@ export const fresh: Connection = {
 
 /** What to do about a frame from the object. */
 export type Step =
-  /** Start the heartbeat at this pace. The next slice also sends `Take`. */
+  /** Start the heartbeat at this pace, and start taking deliveries. */
   | { readonly _tag: "Welcomed"; readonly heartbeatSeconds: number }
   /** Another machine is the listener; the close that follows stops `dh`. */
   | { readonly _tag: "Superseded"; readonly machine: string }
-  /** A frame about deliveries, for the next slice to act on. */
+  /** A frame about deliveries, for `onDelivery`. */
   | { readonly _tag: "Deliveries"; readonly frame: DeliveryFrame };
 
 /** The frames about deliveries. */
@@ -107,11 +111,23 @@ export type Ending =
 export type Stop =
   | { readonly _tag: "Superseded"; readonly machine: Option.Option<string> }
   | { readonly _tag: "Outdated" }
-  | { readonly _tag: "Duplicate" };
+  | { readonly _tag: "Duplicate" }
+  /** The object could not read a frame this `dh` sent. */
+  | { readonly _tag: "Unreadable"; readonly code: number };
 
 export type Next =
   | { readonly _tag: "Stop"; readonly stop: Stop }
   | { readonly _tag: "Reconnect"; readonly at: "once" | "backoff" };
+
+/**
+ * The standard closes for a frame that could not be read (RFC 6455: 1007,
+ * data not as the protocol says; 1008, a policy broken). The object gives
+ * the first to a socket that sends what `Up` does not decode.
+ */
+const unreadable: ReadonlySet<number> = new Set([
+  CloseCode.unreadable,
+  CloseCode.violation,
+]);
 
 export const after = (connection: Connection, ending: Ending): Next => {
   if (
@@ -125,6 +141,9 @@ export const after = (connection: Connection, ending: Ending): Next => {
   }
   if (ending._tag !== "Closed") {
     return { _tag: "Reconnect", at: "backoff" };
+  }
+  if (unreadable.has(ending.code)) {
+    return { _tag: "Stop", stop: { _tag: "Unreadable", code: ending.code } };
   }
   switch (ending.code) {
     case CloseCode.unsupported:
@@ -147,8 +166,31 @@ export const stopMessage = (stop: Stop): string => {
       return "This environment speaks a newer relay protocol than this dh. Update dh, then run `dh listen` again.";
     case "Duplicate":
       return "Another dh listen is using this one's identifier, so this one has stopped.";
+    case "Unreadable":
+      return `The environment could not read what this dh sent (closed with ${stop.code}), so it has stopped. Update dh, then run \`dh listen\` again.`;
   }
 };
+
+/**
+ * How many connections in a row have failed, once one has ended: the count
+ * starts over when that one was welcomed, so the next wait is the shortest.
+ */
+export const failuresAfter = (
+  failures: number,
+  connection: Connection,
+): number => (connection.welcomed ? 0 : failures);
+
+/**
+ * Whether a failure of the check made before a connection may pass if it is
+ * asked again later: the API answered 503, or nothing answered. Any other
+ * failure (a refused credential, an environment that is not the caller's)
+ * is the command's, and stops it.
+ */
+export const isPassing = (error: unknown): boolean =>
+  Predicate.isTagged(error, "ServiceUnavailable") ||
+  (Predicate.isTagged(error, "HttpClientError") &&
+    Predicate.hasProperty(error, "reason") &&
+    Predicate.isTagged(error.reason, "TransportError"));
 
 export const backoffBaseMillis = 1_000;
 export const backoffMaxMillis = 30_000;

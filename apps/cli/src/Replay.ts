@@ -1,6 +1,7 @@
 /**
  * `dh deliveries replay` and `dh requests replay`: what a call asked for,
- * and what is said about what was replayed.
+ * and what is said about what was replayed. The commands themselves are in
+ * `commands/Deliveries.ts` and `commands/Requests.ts`.
  *
  * `dh deliveries replay` is one command with two forms, so it reads as one
  * verb in help: a delivery named by its identifier, or every failed one
@@ -19,22 +20,25 @@ export class ReplayUsage extends Schema.TaggedError<ReplayUsage>()(
   { message: Schema.String },
 ) {}
 
-/** What `dh deliveries replay` is to do. */
-export type DeliveriesReplay =
+/**
+ * What `dh deliveries replay` is to do. `Since` is however `--since` was
+ * read: this module only checks that it was given with `--failed`.
+ */
+export type DeliveriesReplay<Since> =
   | { readonly _tag: "One"; readonly id: DeliveryId }
   | {
       readonly _tag: "Failed";
       readonly destination: Option.Option<string>;
-      readonly since: Option.Option<string>;
+      readonly since: Option.Option<Since>;
     };
 
 /** Which form of `dh deliveries replay` its arguments and flags name. */
-export const choose = (input: {
+export const choose = <Since>(input: {
   readonly id: Option.Option<DeliveryId>;
   readonly failed: boolean;
   readonly destination: Option.Option<string>;
-  readonly since: Option.Option<string>;
-}): Result.Result<DeliveriesReplay, ReplayUsage> => {
+  readonly since: Option.Option<Since>;
+}): Result.Result<DeliveriesReplay<Since>, ReplayUsage> => {
   if (Option.isSome(input.id)) {
     if (
       input.failed ||

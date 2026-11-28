@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Activity } from "@durablehooks/delivery/application/Activity";
-import { DateTime, Duration } from "effect";
+import { DateTime } from "effect";
 import * as ActivityFormat from "../src/ActivityFormat.ts";
-import * as Ago from "../src/Ago.ts";
 
 const activity = (overrides: Partial<Activity> = {}) =>
   new Activity({
@@ -92,14 +91,5 @@ describe("ActivityFormat", () => {
     expect(text).toContain("response   -");
     expect(text).not.toContain("Sources");
     expect(text).not.toContain("Destinations");
-  });
-});
-
-describe("Ago", () => {
-  test("reads a number and a unit as a length of time", () => {
-    expect(Ago.toDuration("90m")).toEqual(Duration.minutes(90));
-    expect(Ago.toDuration("24h")).toEqual(Duration.hours(24));
-    expect(Ago.toDuration("7d")).toEqual(Duration.days(7));
-    expect(Ago.toDuration("30s")).toEqual(Duration.seconds(30));
   });
 });

@@ -12,28 +12,34 @@
  * the other side decodes it back.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Presence } from "@durablehooks/api/Relay";
+import { Presence } from "@durablehooks/api/Presence";
 import { Activity } from "@durablehooks/delivery/application/Activity";
+import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
+import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
 import {
   CountDeliveriesQuery,
   DeliveryCount,
-  DeliveryDetail,
-  DeliveryNotFound,
+} from "@durablehooks/delivery/application/DeliveryCount";
+import {
   DeliveryPage,
-  DispatchJob,
   ListDeliveriesQuery,
-  RecordAttemptInput,
+} from "@durablehooks/delivery/application/DeliveryPage";
+import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
+import { RecordAttemptInput } from "@durablehooks/delivery/application/RecordAttemptInput";
+import {
   ReplayDeliveriesQuery,
   ReplayedBatch,
-} from "@durablehooks/delivery/application/Deliveries";
+} from "@durablehooks/delivery/application/ReplayedBatch";
 import {
   type IncomingRequest,
-  ListRequestsQuery,
   PayloadTooLarge,
   Received,
-  RequestNotFound,
-  RequestPage,
 } from "@durablehooks/delivery/application/Requests";
+import {
+  ListRequestsQuery,
+  RequestPage,
+} from "@durablehooks/delivery/application/RequestPage";
+import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
@@ -41,7 +47,7 @@ import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import type { RuntimeContext } from "alchemy";
 import { type Effect, Schema } from "effect";

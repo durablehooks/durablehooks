@@ -23,7 +23,7 @@ import { Effect, Schema } from "effect";
 import * as Browser from "../../support/Browser.ts";
 import * as Dh from "../../support/Dh.ts";
 import * as Http from "../../support/Http.ts";
-import { journey } from "../../support/Journey.ts";
+import { gap, journey } from "../../support/Journey.ts";
 import { HostedStack, OpenStack } from "../../support/LocalStack.ts";
 import * as Owner from "../../support/Owner.ts";
 
@@ -75,6 +75,12 @@ journey(
     // Plain commands still go to the local stack.
     const who = yield* dh.run("whoami");
     expect(who.stdout).toContain("(the local stack)");
+    // With no address given and none remembered, it asks for one.
+    const unknown = yield* dh.run("login", "--no-browser");
+    expect(unknown.code).toBe(1);
+    expect(unknown.stderr).toContain(
+      "Which API? Give its address once, as --api-url",
+    );
   }),
 );
 
@@ -204,7 +210,7 @@ journey(
         json: { email, redirectTo: "/device" },
       },
     );
-    expect(asked.status).toBe(200);
+    yield* gap(() => expect(asked.status).toBe(200));
   }),
   {
     failing:

@@ -10,9 +10,7 @@ for people are in [CONTRIBUTING.md](CONTRIBUTING.md).
 Check what you changed, not everything. CI runs the whole of
 `bun run verify` on every push to a pull request, split across runners, and
 that run is the one that counts. Running it locally after each edit spends
-minutes on stacks to learn what CI would have said, and the integration
-layer's fixed ports collide with any other checkout running it at the same
-time.
+minutes on stacks to learn what CI would have said.
 
 **After each change, the fast checks.** Over the whole workspace they take
 a few seconds, so run all of them:
@@ -49,9 +47,10 @@ bun run test:integration test/integration/deliver.test.ts   # one file, ~15 s
 bun run test:e2e e2e/journeys/local/receive.test.ts         # one journey; seconds with e2e:up running
 ```
 
-A new test is run on its own the same way. If another checkout may be
-running the integration layer, give yours free ports:
-`DURABLEHOOKS_DEV_INGEST_PORT=4810 DURABLEHOOKS_DEV_API_PORT=4811`.
+A new test is run on its own the same way. Each integration run picks free
+ports for itself (`test/integration/preload.ts`) unless the
+`DURABLEHOOKS_DEV_*_PORT` variables say otherwise, so it does not collide
+with `bun run dev` or another checkout.
 
 **To finish, push and read CI.** Commit, push to the pull request, and wait
 for its checks. When a job fails, read its log
@@ -89,7 +88,8 @@ apps/          thin deployables: wiring only, no business rules
                  relay's upgrade
   environment/   the environment Durable Object, the Worker that hosts it,
                  the dispatch queue, and the object's side of the relay's
-                 socket (`RelaySockets.ts`, `RelayListener.ts`)
+                 socket (`RelaySockets.ts`, `ListenerAttachment.ts`,
+                 `PrincipalHeader.ts`)
   dispatcher/    Worker: takes deliveries off the queue and sends them
   cli/           dh, a client of the API contract, and the config file's
                  types. `dh listen` is a dispatcher for one machine
@@ -99,7 +99,9 @@ apps/          thin deployables: wiring only, no business rules
                  library they are drawn with, and the Worker that serves
                  them and passes `/v1` and `/api/auth` on to the API
 contexts/      bounded contexts: pure domain and use cases
-  delivery/      requests, deliveries and attempts
+  delivery/      requests, deliveries and attempts, and the machine a
+                 delivery `via: "listen"` goes to (`Listener.ts`: which
+                 socket is the listener, and whether it is online)
   routing/       which destinations a source's webhooks go to
   tenancy/       workspaces, environments, API keys, and who may reach what
 adapters/      implementations of the contexts' ports
@@ -110,7 +112,7 @@ adapters/      implementations of the contexts' ports
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
   api/           the HttpApi contract, and the relay's wire protocol
-                 (`Relay.ts`)
+                 (`Relay.ts`) and presence (`Presence.ts`)
   testing/       it.effect for bun:test
   docs-kit/      docs from Markdown on Effect UI: compiled to a manifest at
                  build time, rendered with replaceable views. Knows nothing
@@ -189,21 +191,27 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
 5. A pending delivery that falls due is queued again, whether its message
    was lost or its retry's wait is over. Every pending delivery has a
    `dueAt`, and the object keeps its one alarm on the earliest of them
-   (the `Wakeup` port). When the alarm fires, `Deliveries.sweep` queues what
-   is due. A claim holds a delivery for 90 seconds, so a second message for
-   it finds nothing to do while the first is being sent.
+   (the `Wakeup` port). When the alarm fires, `Sweep.run` queues what is
+   due. A claim holds a delivery for 90 seconds, so a second message for
+   it finds nothing to do while the first is being sent. The queue is a
+   call outside the object, and claims and attempts land while it is
+   waited on, so the sweep stores a requeue only over a delivery still as
+   it read it (`saveIfUnchanged`: the same status, claim, `dueAt`,
+   `readyAt`, attempts and retries). A claim, an attempt, or a retry
+   scheduled meanwhile is kept.
 6. A delivery whose destination says `via: "listen"` is never queued: a
    machine running `dh listen` sends it, over the relay's socket
    (docs/relay.md). The nudge is the `Listeners` port, a `Waiting` frame on
    the listener's socket. The machine asks with `Take` and is given the
-   oldest one nobody holds (`Deliveries.take`, claimed as `claimDelivery`
-   claims), sends it with `HttpSender` and reports `Outcome`, recorded as
-   the machine's attempt. When one falls due the sweep nudges again, once
-   per sweep, and fails it as `Unreachable` an hour after it was last
-   ready. It is never retried: its one attempt settles it. An attempt is
-   taken only from the sender a delivery belongs to, and only for a
+   oldest one nobody holds and ready less than an hour ago
+   (`Deliveries.take`, claimed as `claimDelivery` claims), sends it with
+   `HttpSender` and reports `Outcome`, recorded as the machine's attempt.
+   When one falls due the sweep nudges again, once per sweep, and fails it
+   as `Unreachable` an hour after it was last ready (created, or
+   replayed). It is never retried: its one attempt settles it. An attempt
+   is taken only from the sender a delivery belongs to, and only for a
    delivery claimed since its last attempt.
-7. A replay (`Deliveries.replay`, `replayMatching`, `replayRequest`) reopens
+7. A replay (`Replays.replay`, `replayMatching`, `replayRequest`) reopens
    a delivery by hand, whatever its status: pending, ready now, at the
    start of its retry schedule, and told to its sender as a new one is
    (`Announce.ts`). A delivery is one per request and destination, for
@@ -247,10 +255,12 @@ tests set. Both the API Worker and the ingest Worker read that switch.
   `/v1/environments/<id>/relay` on the API Worker, beside the `HttpApi`
   router, with the credential every command sends, as a bearer token. The
   API Worker resolves the principal exactly as `Authentication` does (one
-  piece of code, `principals`), checks `Access.toEnvironment`, and passes
-  the upgrade to the object with the principal in a header it sets itself
-  (`Relay.principalHeader`), replacing any the caller sent. A refusal is a
-  plain 401 or 403 and never wakes the object. A socket lives at most an
+  piece of code, `apps/api/src/Principals.ts`), checks
+  `Access.toEnvironment`, and passes the upgrade to the object with the
+  principal in a header it sets itself
+  (`apps/environment/src/PrincipalHeader.ts`, a contract between our own
+  Workers, not the client's), replacing any the caller sent. A refusal is
+  a 401 or 403 with the API's own error body and never wakes the object. A socket lives at most an
   hour, so access is checked again within one.
 - **The CLI's target.** Which API, credential and environment a command
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
@@ -628,9 +638,15 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   registered.** A webhook sent before `alchemy dev` prints `Done` is
   delivered by the sweep 30 seconds later, not at once. Tests are safe:
   `deploy` returns after the consumer is registered.
-- **SQLite uses a partial index only when it can see the condition.** The
-  sweep's queries write `status = 'pending'` into the SQL. Bound as a
-  parameter, the same condition scans the table.
+- **SQLite uses a partial index only when it can see the condition, and
+  even then may not.** The sweep's queries and a machine's `take` write
+  `status = 'pending'` into the SQL: bound as a parameter, the condition
+  cannot match the index. And with no statistics, which nothing gathers in
+  an environment's database, the planner prefers any other index that
+  begins with `status`, so those queries also name their index with
+  `INDEXED BY` (`adapters/sqlite/src/DeliveryRepositorySqlite.ts`), and
+  `Migrations.test.ts` checks each one's plan. A new index that begins with
+  `status` can change the plan of a query that does not name its own.
 - **D1 has no transactions and no `db.batch` in this Drizzle build.** Every
   method of a control-database repository is one statement. Do not call
   `db.transaction` there: it dies at runtime.
@@ -640,7 +656,10 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   in `TransientFailure.ts` and nowhere else; anything it does not recognise
   fails at once. A 503 from the API or ingest carries `Retry-After`, and
   `dh` asks again on a 503 only when the request is safe to repeat
-  (`apps/cli/src/Unavailable.ts`).
+  (`apps/cli/src/Unavailable.ts`). So the API answers 503 only when asking
+  again could help (`apps/api/src/Unavailable.ts`): an object it could not
+  reach, or a `PersistenceError` that `TransientFailure.isUnavailable`
+  finds the control database behind. Any other store failure is a 500.
 - **A custom domain needs its zone in the account being deployed to.**
   `DURABLEHOOKS_DOMAIN` gives each Worker its hostname (the site at the
   domain, `api.`, `in.`). Leave it unset for local work and tests, and for
@@ -674,8 +693,10 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   `alchemy dev` serves that policy: `alchemy.run.ts` refuses
   `DURABLEHOOKS_DEVTOOLS` anywhere else.
 - **The linter reads classes only inside `cn(...)`.** A class passed
-  straight to `.class("...")` would escape the design rules, so that is an
-  error too (`web/classes-through-cn`, in `apps/web/lint/plugin.js`).
+  straight to `.class("...")`, or handed to a component as text
+  (`Card(h, { class: "mt-2" })`), would escape the design rules, so both
+  are errors too (`web/classes-through-cn`, in `apps/web/lint/plugin.js`).
+  Write `{ class: cn("mt-2") }`.
 - **A scene shows a screen's own markup, not a child component's.** A
   `Filter` or a `CopyButton` inside a screen is not drawn in that screen's
   `HtmlScene`: say what the child reported with `s.childEmit(Filter, key,
@@ -790,9 +811,9 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   insists on owning that pair, so it cannot share the environment object
   with the relay.
 - **An upgrade does not pass through the web Worker.** Its forwarder passes
-  `/v1` on as ordinary requests, and a relay upgrade through it fails with
-  a 500. Give `dh` the API Worker's address (`api.<domain>`), not the
-  site's.
+  `/v1` on as ordinary requests, so it refuses a relay upgrade with a 400
+  (`upgradeRefused`). Give `dh` the API Worker's address (`api.<domain>`),
+  not the site's.
 - **CI deploys `prod` with a token that can do only what the stack does
   today.** A new kind of Cloudflare resource or binding (an R2 bucket, a KV
   namespace, a custom domain) needs its permission added to that token
@@ -811,9 +832,9 @@ DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_<name>`.
   never `pkill` by a pattern, and never stop a process you did not start.
 - **The integration test files share ports and a stage.** They pass run one
   after another, which is `bun test`'s default. Do not run them in parallel.
-  The ports (4500, 4501) are the same in every checkout, so two worktrees
-  running the layer at once fail each other; set the port variables when
-  another may be.
+  The ports are free ones the run picks in `test/integration/preload.ts`,
+  once, so two checkouts running the layer at once do not meet. Setup they
+  all share is in `test/integration/Stack.ts`.
 - **The end-to-end tests clean up after themselves, and after runs that
   could not.** Each stack gets a stage `e2e_<random>` and free ports; on any
   ending its process tree is stopped and its files in `.alchemy/` removed.

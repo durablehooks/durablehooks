@@ -75,6 +75,15 @@ describe("the docs", () => {
     expect(titles.size).toBe(manifest.pages.length);
   });
 
+  test("a page is its Markdown, code included, as text", () => {
+    const body = rendered.pages.get("/docs/deliveries") ?? "";
+    const text = body.replace(/<[^>]+>/g, "");
+
+    expect(body).toContain("<pre");
+    expect(text).toContain("x-durablehooks-delivery-id");
+    expect(text).toContain("dh deliveries list");
+  });
+
   test("llms.txt lists every page", () => {
     const text = rendered.texts.get("/docs/llms.txt") ?? "";
     for (const page of manifest.pages) {

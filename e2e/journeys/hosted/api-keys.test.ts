@@ -19,7 +19,7 @@ import { Effect, Schema } from "effect";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
 import * as Http from "../../support/Http.ts";
-import { journey } from "../../support/Journey.ts";
+import { gap, journey } from "../../support/Journey.ts";
 import { HostedStack, OpenStack } from "../../support/LocalStack.ts";
 import * as Owner from "../../support/Owner.ts";
 
@@ -103,20 +103,27 @@ journey(
     });
     expect(sent.answers).toMatchObject([{ status: 200 }]);
 
+    // `dh whoami --json`: the API's principal, and where commands go.
     const who = yield* program.json(
       Schema.Struct({
-        _tag: Schema.String,
-        keyId: Schema.String,
-        environmentId: Schema.String,
+        principal: Schema.Struct({
+          _tag: Schema.String,
+          keyId: Schema.String,
+          environmentId: Schema.String,
+        }),
         apiUrl: Schema.String,
+        environmentId: Schema.String,
       }),
       "whoami",
     );
     expect(who).toEqual({
-      _tag: "KeyHolder",
-      keyId: issued.key.id,
-      environmentId: place.id,
+      principal: {
+        _tag: "KeyHolder",
+        keyId: issued.key.id,
+        environmentId: place.id,
+      },
       apiUrl: hosted.apiUrl,
+      environmentId: place.id,
     });
     const page = yield* program.json(Page, "requests", "list");
     expect(page.items).toHaveLength(1);
@@ -141,7 +148,9 @@ journey(
     expect(Object.keys(exports)).toContain("DURABLEHOOKS_API_KEY");
     const program = yield* Dh.make({ local: yield* OpenStack, env: exports });
     const who = yield* program.run("whoami", "--json");
-    expect(who.stdout).toContain(`"apiUrl": "${hosted.apiUrl}"`);
+    yield* gap(() =>
+      expect(who.stdout).toContain(`"apiUrl": "${hosted.apiUrl}"`),
+    );
   }),
   {
     failing:

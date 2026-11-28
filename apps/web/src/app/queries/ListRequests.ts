@@ -1,7 +1,9 @@
-import {
-  DeliveriesFilter,
-  RequestPage,
-} from "@durablehooks/delivery/application/Requests";
+/**
+ * A page of an environment's requests, narrowed as the address says, for
+ * the Requests screen. It also sets the page size every list shares.
+ */
+import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
+import { RequestPage } from "@durablehooks/delivery/application/RequestPage";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Query } from "@effect/ui";

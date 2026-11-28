@@ -1,3 +1,8 @@
+/**
+ * How activity is counted: the slot a moment falls in, the bucket a duration
+ * goes in, the percentiles read back off the buckets, and the span of each
+ * window.
+ */
 import { describe, expect, test } from "bun:test";
 import { DateTime, Duration } from "effect";
 import * as Stats from "../src/domain/Stats.ts";

@@ -2,9 +2,10 @@
  * The lists the dashboard and `dh` read, narrowed by source, state and
  * time, run for real against SQLite in memory.
  */
-import { describe, expect } from "bun:test";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { Requests } from "@durablehooks/delivery/application/Requests";
+import { describe, expect } from "bun:test";
+import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
 import {
   type AttemptOutcome,
   Responded,
@@ -216,14 +217,14 @@ describe("Lists on SQLite", () => {
   it.effect("lists only what arrived since a moment", () =>
     Effect.gen(function* () {
       const requests = yield* Requests;
-      const deliveries = yield* Deliveries;
+      const reads = yield* DeliveryReads;
       yield* receive("stripe", billing);
       yield* TestClock.adjust("1 hour");
       const since = yield* DateTime.now;
       const recent = yield* receive("stripe", billing);
 
       const requestPage = yield* requests.list({ limit: 10, since });
-      const deliveryPage = yield* deliveries.list({ limit: 10, since });
+      const deliveryPage = yield* reads.list({ limit: 10, since });
 
       expect(requestPage.items.map((item) => item.id)).toEqual([
         recent.request.id,
@@ -236,7 +237,7 @@ describe("Lists on SQLite", () => {
 
   it.effect("lists deliveries by state and by destination", () =>
     Effect.gen(function* () {
-      const deliveries = yield* Deliveries;
+      const reads = yield* DeliveryReads;
       const first = yield* receive("stripe", billing, audit);
       const second = yield* receive("stripe", billing, audit);
       yield* settle(first.deliveries[0], answered(200));
@@ -247,7 +248,7 @@ describe("Lists on SQLite", () => {
         readonly status?: "pending" | "delivered" | "failed";
         readonly destination?: string;
       }) =>
-        Effect.map(deliveries.list({ limit: 10, ...query }), (page) =>
+        Effect.map(reads.list({ limit: 10, ...query }), (page) =>
           page.items.map((item): string => item.id),
         );
 
@@ -266,12 +267,45 @@ describe("Lists on SQLite", () => {
     }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect(
+    "pages deliveries narrowed to one state without gaps or repeats",
+    () =>
+      Effect.gen(function* () {
+        const reads = yield* DeliveryReads;
+        const failed: Array<string> = [];
+        for (let index = 0; index < 5; index++) {
+          const received = yield* receive("stripe", billing, audit);
+          // One failed and one still pending each: only the failed are listed.
+          yield* settle(received.deliveries[0], answered(500));
+          failed.push(nth(received, 0));
+        }
+        const newestFirst = [...failed].reverse();
+
+        const page = (before: DeliveryId | null | undefined) =>
+          reads.list({
+            limit: 2,
+            status: "failed",
+            before: before ?? undefined,
+          });
+        const first = yield* page(undefined);
+        const second = yield* page(first.next);
+        const third = yield* page(second.next);
+        const ids = (items: ReadonlyArray<{ readonly id: string }>) =>
+          items.map((item) => item.id);
+
+        expect(ids(first.items)).toEqual(newestFirst.slice(0, 2));
+        expect(ids(second.items)).toEqual(newestFirst.slice(2, 4));
+        expect(ids(third.items)).toEqual(newestFirst.slice(4));
+        expect(third.next).toBeNull();
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("a settled delivery keeps what its last attempt found", () =>
     Effect.gen(function* () {
       const received = yield* receive("stripe", billing);
 
-      const pending = yield* Effect.flatMap(Deliveries, (deliveries) =>
-        deliveries.list({ limit: 1 }),
+      const pending = yield* Effect.flatMap(DeliveryReads, (reads) =>
+        reads.list({ limit: 1 }),
       );
       const settled = yield* settle(
         received.deliveries[0],
@@ -291,12 +325,12 @@ describe("Lists on SQLite", () => {
 
   it.effect("reads a request's deliveries with their attempts", () =>
     Effect.gen(function* () {
-      const deliveries = yield* Deliveries;
+      const reads = yield* DeliveryReads;
       const received = yield* receive("stripe", billing, audit);
       yield* receive("stripe", billing);
       yield* settle(received.deliveries[1], answered(204), 61);
 
-      const owed = yield* deliveries.ofRequest(received.request.id);
+      const owed = yield* reads.ofRequest(received.request.id);
 
       expect(owed.map((each): string => each.delivery.id)).toEqual([
         ...received.deliveries,
@@ -314,12 +348,12 @@ describe("Lists on SQLite", () => {
 
   it.effect("a request sent nowhere has no deliveries to read", () =>
     Effect.gen(function* () {
-      const deliveries = yield* Deliveries;
+      const reads = yield* DeliveryReads;
       const received = yield* receive("linear");
 
-      expect(yield* deliveries.ofRequest(received.request.id)).toEqual([]);
+      expect(yield* reads.ofRequest(received.request.id)).toEqual([]);
       expect(
-        yield* deliveries.ofRequest(
+        yield* reads.ofRequest(
           RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
         ),
       ).toEqual([]);

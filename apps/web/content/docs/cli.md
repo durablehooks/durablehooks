@@ -20,8 +20,22 @@ dh logout                          # end the session
 ```
 
 `dh login` shows a code and opens the dashboard, where you sign in and
-approve it. A session lasts 30 days from the last day it was used. A
-program uses an [API key](/docs/api-keys) instead.
+approve it. Ctrl-C stops it waiting, stores nothing, and exits with 0. A
+session lasts 30 days from the last day it was used. A program uses an
+[API key](/docs/api-keys) instead.
+
+Sessions are kept in `credentials.json`, in `$DURABLEHOOKS_CONFIG_DIR`, else
+`$XDG_CONFIG_HOME/durablehooks`, else `~/.config/durablehooks`. A file `dh`
+cannot read, such as one a newer `dh` wrote, is never written over: commands
+work as if signed out, and signing in fails, saying where the file is.
+
+With `--json`, each prints one object:
+
+| Command     | Prints                                                                                                                                     |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `dh whoami` | `principal`, who the API takes you for, as the API answers it; `apiUrl`, where commands go; `environmentId`, or `null` when none is chosen |
+| `dh login`  | `apiUrl`; `signedIn`, `false` when the API has sign-in off; `email`; `environment`, the one selected, or `null`                            |
+| `dh logout` | `apiUrl`, or `null` with no session; `signedOut`; `endedOnApi`, whether the API ended the session too                                      |
 
 ## Choosing where commands go
 
@@ -35,8 +49,12 @@ dh use staging          # by name, slug or identifier
 | `--api-url`           | `DURABLEHOOKS_API_URL`     | The API. Defaults to the one `dh login` signed in to.            |
 | `-e`, `--environment` | `DURABLEHOOKS_ENVIRONMENT` | The environment. Defaults to a key's own, else the one selected. |
 | `--api-key`           | `DURABLEHOOKS_API_KEY`     | An API key to use instead of your session.                       |
-| `--ingest-url`        | `DURABLEHOOKS_INGEST_URL`  | The ingest address `dh send` posts to.                           |
+| `--local`             |                            | Go to the stack running on this machine, for one command.        |
 | `--json`              |                            | Print the result as JSON.                                        |
+
+`dh use local` goes to the stack on this machine until `dh use` names an
+environment again, keeping your session to go back to. `localhost`,
+`127.0.0.1` and `[::1]` on its port are all that same stack.
 
 ## Routing
 
@@ -69,15 +87,15 @@ dh send github -d @push.json   # -d - reads standard input
 
 `dh send` posts to the environment's ingest address as a provider would.
 With no `-d`, the body is a small JSON test event. The body is sent as
-`application/json` unless a `-H` sets `content-type`. The API does not tell
-`dh` where ingest is, so give the address with `--ingest-url` or
-`DURABLEHOOKS_INGEST_URL`.
+`application/json` unless a `-H` sets `content-type`. `dh` asks the API
+where its ingest is, so there is no address to give.
 
 ## Watching and reading
 
 ```bash
 dh tail                                 # each request and delivery, until Ctrl-C
 dh tail --json                          # one event per line, for a script
+dh tail --interval 5000                 # look every 5 s (default 1000 ms, at least 100)
 
 dh requests list                        # newest first, 50 at a time
 dh requests list --source stripe --since 24h
@@ -92,7 +110,7 @@ dh deliveries get dlv_01...
 dh activity --window 24h                # counts over 1h, 24h or 7d
 ```
 
-A list shows up to 100 with `--limit`, and the next page with `--before` and
+`dh tail` ends on Ctrl-C with exit code 0. A list shows up to 100 with `--limit`, and the next page with `--before` and
 the last id shown. `--since` takes `90m`, `24h`, `7d` and the like.
 
 `dh tail` prints a line for each attempt that failed and will be retried,

@@ -4,7 +4,7 @@
  * what a list shows when it could not be read. The look of each is the
  * component library's; what they say is the dashboard's.
  */
-import type { DeliveryCounts } from "@durablehooks/delivery/application/Requests";
+import type { DeliveryCounts } from "@durablehooks/delivery/domain/DeliveryCounts";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { Html } from "@effect/ui/html";
 import { type DateTime, Option } from "effect";
@@ -16,25 +16,27 @@ import { State } from "#ui/state";
 import { Dot, DotRow, Status, type Tone } from "#ui/status";
 import * as DeliveryState from "../domain/DeliveryState.ts";
 import * as Format from "../domain/Format.ts";
+import { AppRoute, href } from "../routes.ts";
 import type { Failure } from "../services/Failure.ts";
 
-const tones: Readonly<Record<Delivery["status"], Tone>> = {
+/** The colour of a delivery's state, wherever a dot shows it. */
+export const statusTones: Readonly<Record<Delivery["status"], Tone>> = {
   delivered: "success",
   failed: "destructive",
   pending: "warning",
 };
 
 /**
- * The dot of each state. Retrying is still pending, and has the same open
- * ring: the words beside it say the rest.
+ * The dot of each state, from the status it is read off. Retrying is still
+ * pending, and has the same open ring: the words beside it say the rest.
  */
 export const stateTones: Readonly<
   Record<DeliveryState.DeliveryState["_tag"], Tone>
 > = {
-  Delivered: "success",
-  Failed: "destructive",
-  Retrying: "warning",
-  Pending: "warning",
+  Delivered: statusTones.delivered,
+  Failed: statusTones.failed,
+  Retrying: statusTones.pending,
+  Pending: statusTones.pending,
 };
 
 /**
@@ -65,7 +67,7 @@ export const DeliveryStatus = <M>(
 export const DeliverySummary = <M>(h: Html.H<M>, counts: DeliveryCounts) => {
   const total = counts.pending + counts.delivered + counts.failed;
   if (total === 0) {
-    return Status(h, { class: "text-faint-foreground" }).children(
+    return Status(h, { class: cn("text-faint-foreground") }).children(
       Dot(h, { tone: "none" }),
       "Not routed",
     );
@@ -87,7 +89,7 @@ export const DeliverySummary = <M>(h: Html.H<M>, counts: DeliveryCounts) => {
       dots
         .slice(0, 8)
         .map((each, index) =>
-          Dot(h, { tone: tones[each], size: "sm" }).key(String(index)),
+          Dot(h, { tone: statusTones[each], size: "sm" }).key(String(index)),
         ),
     ),
     `${count} of ${total} ${status}`,
@@ -158,10 +160,13 @@ export const Problem = <M>(h: Html.H<M>, failure: Failure | undefined) =>
       failure?.message ?? "Something went wrong. Reload the page to try again.",
     action:
       failure?.reason === "signed-out"
-        ? // A full reload asks again who is signed in, and shows the way in.
+        ? // A full load asks again who is signed in, and shows the way in.
+          // The router leaves a link with a `target` to the browser, so
+          // this one loads the page afresh instead of being followed in
+          // place, where the answer from before would still stand.
           h.a
             .class(buttonVariants({ variant: "outline", size: "sm" }))
-            .attr("href", globalThis.location?.href ?? "")
+            .attrs({ href: href(AppRoute.Home()), target: "_top" })
             .children("Sign in again")
         : undefined,
   });

@@ -67,11 +67,11 @@ export const views: Partial<DocsViews<never>> = {
       // Kept whole: a name like `x-durablehooks-delivery-id` broken at a
       // hyphen reads as two.
       Code(h, {
-        class: "rounded-sm border bg-muted px-1 py-px whitespace-nowrap",
+        class: cn("rounded-sm border bg-muted px-1 py-px whitespace-nowrap"),
       }).children(value),
     Table: (h, _table, headerRow, bodyRows) =>
-      TableFrame(h, { class: "mt-5 overflow-x-auto first:mt-0" }).children(
-        Table(h, { class: "text-sm" }).children(
+      TableFrame(h, { class: cn("mt-5 overflow-x-auto first:mt-0") }).children(
+        Table(h, { class: cn("text-sm") }).children(
           h.thead.children(headerRow),
           h.tbody.children(bodyRows),
         ),
@@ -107,7 +107,7 @@ export const views: Partial<DocsViews<never>> = {
       .children(
         code.title !== null && CodeTitle(h).children(code.title),
         CopyButton(h),
-        CodeBlock(h, { class: "max-h-none text-foreground" })
+        CodeBlock(h, { class: cn("max-h-none text-foreground") })
           .attr("tabindex", "0")
           .children(h.code.children(Tokens(h, code.tokens))),
       ),

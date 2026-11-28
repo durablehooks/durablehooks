@@ -18,6 +18,7 @@ import { SkipLink } from "../components/SiteFrame.ts";
 import { SiteHeader } from "../components/SiteHeader.ts";
 import { views } from "../Docs.ts";
 import { Links } from "../Links.ts";
+import { cn } from "#lib/cn";
 
 /** The page at an address, or a defect: `Render.ts` asks only for pages it has. */
 const pageOf = (manifest: Manifest.Manifest, path: string) => {
@@ -60,7 +61,7 @@ export const makeDocsPage = (manifest: Manifest.Manifest) =>
         header: [SkipLink(h), SiteHeader(h, { links, current: "docs" })],
         // Lined up with the docs' columns, which run wider than a page of
         // the site's.
-        footer: SiteFooter(h, { links, class: "max-w-7xl px-5" }),
+        footer: SiteFooter(h, { links, class: cn("max-w-7xl px-5") }),
         views,
         search: { index: docsSearchIndex },
       });

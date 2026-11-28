@@ -2,7 +2,7 @@
  * The Connections screen: where each source's webhooks are sent. It is
  * read-only: routing is applied from a config file with `dh apply`.
  */
-import type { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { Component, Head } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Schema } from "effect";
@@ -63,7 +63,7 @@ export const ConnectionsPageNoDeps = Html.component({
 
     /** A file or a command, named in a sentence. */
     const named = (text: string) =>
-      Code(h, { class: "font-medium text-foreground" }).children(text);
+      Code(h, { class: cn("font-medium text-foreground") }).children(text);
 
     const banner = (applied: AppliedRouting) =>
       Banner(h).children(

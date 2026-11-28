@@ -17,6 +17,7 @@
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
@@ -39,9 +40,6 @@ const Presence = Schema.Struct({
 
 const Issued = Schema.Struct({ secret: Schema.String });
 
-const Accepted = Schema.fromJsonString(
-  Schema.Struct({ id: Schema.String, deliveries: Schema.Array(Schema.String) }),
-);
 const DeliveryDetail = Schema.Struct({
   delivery: Schema.Struct({ status: Schema.String, via: Schema.String }),
   attempts: Schema.Array(Schema.Unknown),
@@ -140,10 +138,7 @@ journey(
 
     const send = Effect.gen(function* () {
       const emitted = yield* acme.emitStripe({ to: `${ingest(place)}/stripe` });
-      const [answer] = emitted.answers;
-      const accepted = yield* Schema.decodeUnknownEffect(Accepted)(
-        answer !== undefined && "body" in answer ? answer.body : "",
-      );
+      const accepted = yield* Accepted.of(emitted);
       const [deliveryId] = accepted.deliveries;
       if (deliveryId === undefined) {
         return yield* Effect.die(new Error("no delivery was created"));

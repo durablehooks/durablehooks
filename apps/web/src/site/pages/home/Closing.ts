@@ -5,6 +5,7 @@
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
+import { closing } from "../../Content.ts";
 import { Actions, Band, Wrap } from "../../components/Layout.ts";
 import type { Links } from "../../Links.ts";
 
@@ -26,33 +27,35 @@ export const Closing = <M>(h: Html.H<M>, options: { readonly links: Links }) =>
                   "mb-1.5 text-3xl font-semibold tracking-tight text-balance text-spectrum-foreground max-md:text-2xl",
                 ),
               )
-              .children("Get your first webhook through in minutes"),
+              .children(closing.heading),
             h.p
               .class(cn("text-md text-spectrum-foreground/90"))
-              .children("Free to start. No credit card required."),
+              .children(closing.note),
           ),
           Actions(h).children(
             h.a
-              .attr("href", options.links.signUp)
+              .attr("href", options.links[closing.start.link])
               .class(
                 buttonVariants({
                   size: "lg",
-                  class:
+                  class: cn(
                     "bg-spectrum-foreground text-base text-spectrum-contrast hover:bg-spectrum-foreground/90",
+                  ),
                 }),
               )
-              .children("Start for free"),
+              .children(closing.start.label),
             h.a
-              .attr("href", options.links.pricing)
+              .attr("href", options.links[closing.pricing.link])
               .class(
                 buttonVariants({
                   variant: "outline",
                   size: "lg",
-                  class:
+                  class: cn(
                     "border-spectrum-foreground/45 bg-spectrum-foreground/15 text-base text-spectrum-foreground shadow-none hover:bg-spectrum-foreground/25 hover:text-spectrum-foreground",
+                  ),
                 }),
               )
-              .children("View pricing"),
+              .children(closing.pricing.label),
           ),
         ),
     ),

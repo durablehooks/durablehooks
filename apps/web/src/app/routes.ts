@@ -7,7 +7,7 @@
  * page) is in the address's search, so a link to a list shows the same
  * list, and the back button undoes a filter.
  */
-import { DeliveriesFilter } from "@durablehooks/delivery/application/Requests";
+import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";

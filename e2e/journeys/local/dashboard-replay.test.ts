@@ -22,6 +22,7 @@
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
+import * as Accepted from "../../support/Accepted.ts";
 import type { Behavior } from "../../acme/Wire.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Chrome from "../../support/Chrome.ts";
@@ -31,10 +32,8 @@ import { inChrome, press } from "../../support/InChrome.ts";
 import { attemptsUntilFailed, OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 
-/** What ingest answers a webhook with. */
-const Accepted = Schema.fromJsonString(
-  Schema.Struct({ id: Schema.String, deliveries: Schema.Array(Schema.String) }),
-);
+/** What ingest answers a webhook with, as its body's text. */
+const AcceptedText = Schema.fromJsonString(Accepted.Accepted);
 
 /** `GET /v1/environments/:id/deliveries/:id`: only what is looked at. */
 const DeliveryDetail = Schema.fromJsonString(
@@ -99,7 +98,7 @@ const setUp = (source: string, destination: string, behavior: Behavior) =>
         { json: { type: "invoice.paid" } },
       );
       expect(sent.status).toBe(200);
-      return yield* Schema.decodeUnknownEffect(Accepted)(sent.text);
+      return yield* Schema.decodeUnknownEffect(AcceptedText)(sent.text);
     });
 
     /** Waits until the API says the delivery is `status`. */

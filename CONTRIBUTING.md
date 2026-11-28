@@ -159,8 +159,10 @@ bun dh login --api-url http://localhost:4401
 `dh login` opens the sign-in page in your browser, where you create the
 account the first time and approve the code the terminal shows.
 
-The allowlist is addresses separated by commas. It is deployment
-configuration: never write a real address into a file that is committed.
+The allowlist is addresses separated by commas, compared without case. An
+entry that is not an address is an error where the API Worker reads the
+list, rather than being skipped. It is deployment configuration: never write a real address
+into a file that is committed.
 
 Any well-formed environment identifier works: an environment's database is
 created the first time it is used. Local data is kept in `.alchemy/` and
@@ -180,9 +182,9 @@ tries three times in seven seconds, and an empty value turns retries off.
 The integration and end-to-end tests run on `1,1`.
 
 `DURABLEHOOKS_DEV_INGEST_PORT`, `DURABLEHOOKS_DEV_API_PORT` and
-`DURABLEHOOKS_DEV_WEB_PORT` change the ports. The integration tests use
-4500, 4501 and 4502, and the end-to-end tests free ports and stages of
-their own, so both can run while `bun run dev` is up.
+`DURABLEHOOKS_DEV_WEB_PORT` change the ports. The integration and
+end-to-end tests pick free ports of their own, and the end-to-end tests
+stages of their own too, so both can run while `bun run dev` is up.
 
 A destination with `via: "listen"` is sent by `dh listen`, not the
 dispatcher, even on the local stack. Leave `via` off locally, where the

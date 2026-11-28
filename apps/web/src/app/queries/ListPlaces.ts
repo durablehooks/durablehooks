@@ -1,3 +1,8 @@
+/**
+ * The workspaces a person is in and the environments of each: what the
+ * top bar's switchers list, and where the dashboard opens. With `find`,
+ * which picks one environment's place out of them.
+ */
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { Workspace } from "@durablehooks/tenancy/domain/Workspace";
 import { Query } from "@effect/ui";
