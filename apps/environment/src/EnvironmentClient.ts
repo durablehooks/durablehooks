@@ -2,6 +2,9 @@
  * How another Worker talks to one environment: the object's calls, with
  * arguments encoded and results decoded back into domain values.
  *
+ * It is the one way to reach an environment's object, because it is the one
+ * place that looks the object up in the EU jurisdiction (`Jurisdiction.ts`).
+ *
  * **Example** (Calling an environment from a Worker)
  *
  * ```ts
@@ -48,6 +51,7 @@ import {
   RequestWire,
   RoutingDefinitionWire,
 } from "./Environment.ts";
+import * as Jurisdiction from "./Jurisdiction.ts";
 
 // Both sides encode and decode with the same Schemas, from the same build.
 // If a value does not decode or encode, the two sides disagree: a defect.
@@ -102,9 +106,15 @@ export interface EnvironmentStub extends EnvironmentRpc {
   >;
 }
 
-/** The namespace a Worker gets from `yield* Environment.from(EnvironmentHost)`. */
+/**
+ * The namespace a Worker gets from `yield* Environment.from(EnvironmentHost)`.
+ * Only its jurisdiction is used: the unrestricted namespace gives the same
+ * name a different object, one that holds none of the environment's data.
+ */
 export interface EnvironmentNamespace<Stub extends EnvironmentStub> {
-  readonly getByName: (name: string) => Stub;
+  readonly jurisdiction: (jurisdiction: typeof Jurisdiction.jurisdiction) => {
+    readonly getByName: (name: string) => Stub;
+  };
 }
 
 export const make = <Stub extends EnvironmentStub>(
@@ -112,8 +122,12 @@ export const make = <Stub extends EnvironmentStub>(
   environmentId: EnvironmentId,
 ) => {
   // The object's name is the environment's identifier, so the same
-  // environment always reaches the same instance.
-  const stub = namespace.getByName(environmentId);
+  // environment always reaches the same instance. This is the only lookup:
+  // every object lives in the EU jurisdiction, and a lookup outside it
+  // would reach another object of the same name.
+  const stub = namespace
+    .jurisdiction(Jurisdiction.jurisdiction)
+    .getByName(environmentId);
 
   // A call that fails in transit fails with Alchemy's `RpcCallError`, which
   // the object's declared errors do not mention. Name it here, so callers

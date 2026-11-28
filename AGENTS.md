@@ -588,6 +588,12 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
 - **A failed call to an object fails with Alchemy's `RpcCallError`,** which
   the declared types do not mention. `EnvironmentClient` renames it
   `EnvironmentUnreachable`, so it is visible in the types.
+- **An object is reached only through `EnvironmentClient.make`.** It looks
+  the object up in the EU jurisdiction (`apps/environment/src/Jurisdiction.ts`),
+  where every environment's data is. The unrestricted namespace gives the
+  same name a different, empty object, and nothing fails: never call
+  `getByName` on it yourself. Local workerd has no jurisdictions, so a
+  lookup that skips it still works in `alchemy dev` and every test.
 - **`Schema.Record` with a branded or checked key drops entries whose key
   does not match.** It does not fail. Where a bad key must be an error, key
   the record by `Schema.String` and check the keys in a filter, as

@@ -243,7 +243,9 @@ without a domain and the domain's with `DURABLEHOOKS_DOMAIN`.
    use the OAuth sign-in a laptop does: there is no browser, and with `CI`
    set Alchemy reads `CLOUDFLARE_API_TOKEN` instead. Secrets Store is read
    because the state store keeps its own credentials there, and CI reads
-   them on every deploy.
+   them on every deploy. The database and the queue are in the EU
+   jurisdiction, and D1 and Queues (edit) cover making them there: there
+   is no separate permission for a jurisdiction.
 3. In the repository's settings, make an environment named `production`
    that only `main` may deploy from, and give it the secrets
    `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and

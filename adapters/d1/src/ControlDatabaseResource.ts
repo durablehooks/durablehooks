@@ -17,7 +17,17 @@ import { relations } from "./schema.ts";
  */
 const migrations = "adapters/d1/migrations";
 
-export const Control = Cloudflare.D1.Database("Control", { migrations });
+/**
+ * Stored in the EU, as the environment objects and the dispatch queue are
+ * (`apps/environment/src/Jurisdiction.ts`, which an adapter cannot import).
+ * Changing it replaces the database: a new, empty one.
+ */
+const jurisdiction = "eu";
+
+export const Control = Cloudflare.D1.Database("Control", {
+  migrations,
+  jurisdiction,
+});
 
 /**
  * Binds the database to the Worker being constructed and gives its Drizzle
