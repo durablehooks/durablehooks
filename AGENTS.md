@@ -53,6 +53,7 @@ packages/      shared primitives and contracts
   testing/       it.effect for bun:test
 alchemy.run.ts the one stack that wires every Worker
 durablehooks.config.ts  the routing this checkout develops against
+t3.json        T3 Code's project file: leaves `repos/` out of the project
 scripts/       sync-repos.ts
 test/integration/  integration tests: the stack in-process, the typed client
 test/support/  what a stage leaves in `.alchemy/` (`StageFiles.ts`), shared by
@@ -146,7 +147,9 @@ tests set. Both the API Worker and the ingest Worker read that switch.
 - **The CLI's target.** Which API, credential and environment a command
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
   environment variables and the file `dh` keeps (`Credentials.ts`). Change
-  the order there, and in its table of tests, not in a command.
+  the order there, and in its table of tests, not in a command. Where
+  ingest is, for `dh send`, is decided there too (`Target.ingest`): the API
+  does not say, so a hosted one needs `--ingest-url`.
 - **Ingest.** The address in `/in/<address>/<source>` is an environment's
   slug, looked up in the directory and cached per isolate. With sign-in off
   it is `local` or an environment identifier, and nothing is looked up.
@@ -494,6 +497,14 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   the stack reads it when it is built. A new one must set it too.
 - **An object has one alarm.** Never call `setAlarm` outside the `Wakeup`
   adapter: a second caller would move the sweep's wake-up.
+- **CI deploys `prod` with a token that can do only what the stack does
+  today.** A new kind of Cloudflare resource or binding (an R2 bucket, a KV
+  namespace, a custom domain) needs its permission added to that token
+  before the merge, or the deploy after it fails with a 403, possibly
+  after applying the rest. No test catches this: the tests run in local
+  simulators, and pull requests never see the token. The permissions are
+  listed in CONTRIBUTING.md, under "Deploying"; update that list in the
+  same change, and say in the pull request that the token needs it.
 - **Two `alchemy dev` processes must not share a stage.** They share state
   and the environments' SQLite files. If a dev stack is already running in
   this checkout (check who holds port 4400 before starting one), give yours
@@ -517,13 +528,20 @@ DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_<name>`.
 ## Vendored repositories
 
 `repos/` holds the source of the libraries this project builds on, as
-reference material. `bun install` clones them (or run `bun run repos:sync`),
-each at exactly what the workspace catalog pins (a release tag, or for
-Effect UI the commit its snapshot was built from), so they match the code
-that runs. They are gitignored but searchable.
+reference material. `bun install` puts them there (or run
+`bun run repos:sync`), each at exactly what the workspace catalog pins (a
+release tag, or for Effect UI the commit its snapshot was built from), so
+they match the code that runs. They are gitignored but searchable.
 
 - Treat `repos/` as read-only. Do not edit it, and do not import from it:
   code imports from the normal package dependencies.
+- Each tag or commit is fetched once per machine, into
+  `~/.cache/durablehooks/repos/`, and copied into each checkout without
+  `.git`. The copies are plain
+  folders, not nested repositories, on purpose: T3 Code would give a nested
+  repository a worktree of its own in every thread and initialise its
+  submodules (Alchemy's are 1.6 GB). `t3.json` also tells it to leave
+  `repos/` alone. Do not turn them back into clones.
 - Prefer patterns, examples and APIs from the vendored source over memory,
   generated guesses or web search results. Both libraries move fast, and
   memory of them is often out of date.

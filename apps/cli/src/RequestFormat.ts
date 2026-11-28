@@ -19,6 +19,21 @@ export const summaryLine = (summary: ReceivedRequestSummary): string =>
     summary.contentType ?? "-",
   ].join("  ");
 
+/**
+ * A request as `dh tail` shows it arriving: when, `-->`, then what a list
+ * shows of it. The arrows read like a conversation, in then out.
+ */
+export const arrivalLine = (summary: ReceivedRequestSummary): string =>
+  [
+    DateTime.formatIso(summary.receivedAt),
+    "-->",
+    summary.id,
+    summary.method.padEnd(7),
+    summary.query === "" ? summary.path : `${summary.path}?${summary.query}`,
+    `${summary.bodySize}B`,
+    summary.contentType ?? "-",
+  ].join("  ");
+
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 /**

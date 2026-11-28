@@ -1,0 +1,205 @@
+import { describe, expect, test } from "bun:test";
+import { RequestListItem } from "@durablehooks/delivery/application/Requests";
+import { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRequest";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { DateTime, Schema } from "effect";
+import * as Tail from "../src/Tail.ts";
+
+const environmentId = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
+const at = (second: number) =>
+  DateTime.makeUnsafe(`2026-11-28T12:00:${String(second).padStart(2, "0")}Z`);
+
+/** Identifiers that sort in the order of `n`. */
+const requestId = (n: number) =>
+  RequestId.make(`req_01JDK3V8Q2Z5X7W9B4N6M0R1${String(n).padStart(2, "0")}`);
+const deliveryId = (n: number) =>
+  DeliveryId.make(`dlv_01JDK3V8Q2Z5X7W9B4N6M0R1${String(n).padStart(2, "0")}`);
+
+const request = (n: number) =>
+  new ReceivedRequestSummary({
+    id: requestId(n),
+    environmentId,
+    receivedAt: at(n),
+    method: "POST",
+    path: "/stripe",
+    query: "",
+    source: "stripe",
+    contentType: "application/json",
+    bodySize: 2,
+  });
+
+const delivery = (
+  n: number,
+  status: Delivery["status"],
+  completedSecond?: number,
+) =>
+  new Delivery({
+    id: deliveryId(n),
+    environmentId,
+    requestId: requestId(n),
+    source: "stripe",
+    destination: "app",
+    url: "http://localhost:3000/hooks/app",
+    timeoutSeconds: 30,
+    status,
+    createdAt: at(n),
+    completedAt: status === "pending" ? null : at(completedSecond ?? n),
+    attemptCount: status === "pending" ? 0 : 1,
+    lastOutcome: status === "delivered" ? "Responded" : null,
+    lastDurationMillis: status === "delivered" ? 12 : null,
+    responseStatus: status === "delivered" ? 200 : null,
+    dueAt: null,
+    claimedUntil: null,
+  });
+
+const shown = (events: ReadonlyArray<Tail.TailEvent>) =>
+  events.map((event) =>
+    event._tag === "Received"
+      ? `received ${event.request.id}`
+      : `${event.delivery.status} ${event.delivery.id}`,
+  );
+
+describe("Tail.start", () => {
+  test("starts after the newest of each, and waits for nothing", () => {
+    expect(
+      Tail.start([request(3), request(2)], [delivery(3, "pending")]),
+    ).toEqual({
+      lastRequest: requestId(3),
+      lastDelivery: deliveryId(3),
+      pending: [],
+    });
+  });
+
+  test("in an empty environment, everything that comes is new", () => {
+    expect(Tail.start([], [])).toEqual({
+      lastRequest: null,
+      lastDelivery: null,
+      pending: [],
+    });
+  });
+});
+
+describe("Tail.newer", () => {
+  test("keeps what comes after the mark, and knows it reached it", () => {
+    const page = [request(5), request(4), request(3)];
+    const { fresh, reachedMark } = Tail.newer(page, requestId(3));
+    expect(fresh.map((r) => r.id)).toEqual([requestId(5), requestId(4)]);
+    expect(reachedMark).toBe(true);
+  });
+
+  test("a page of only new items may have more behind it", () => {
+    expect(Tail.newer([request(5), request(4)], requestId(3)).reachedMark).toBe(
+      false,
+    );
+  });
+
+  test("with no mark, every item is new", () => {
+    const { fresh, reachedMark } = Tail.newer([request(1)], null);
+    expect(fresh).toHaveLength(1);
+    expect(reachedMark).toBe(false);
+  });
+});
+
+describe("Tail.observe", () => {
+  const empty = Tail.start([], []);
+
+  test("shows new requests oldest first, and moves past them", () => {
+    const { seen, events } = Tail.observe(empty, [request(2), request(1)], []);
+    expect(shown(events)).toEqual([
+      `received ${requestId(1)}`,
+      `received ${requestId(2)}`,
+    ]);
+    expect(seen.lastRequest).toBe(requestId(2));
+    // The same page again shows nothing.
+    expect(Tail.observe(seen, [request(2), request(1)], []).events).toEqual([]);
+  });
+
+  test("a list's item is shown as the request alone, and can be printed", () => {
+    // What the API lists: the request, and where its deliveries stood.
+    const listed = new RequestListItem({
+      ...request(4),
+      deliveries: { pending: 1, delivered: 0, failed: 0 },
+    });
+    const { events } = Tail.observe(Tail.start([], []), [listed], []);
+
+    const [printed] = events.map((event) =>
+      Schema.encodeSync(Schema.toCodecJson(Tail.TailEvent))(event),
+    );
+    expect(printed).toMatchObject({
+      _tag: "Received",
+      request: { id: requestId(4), path: "/stripe" },
+    });
+    expect(printed).not.toHaveProperty("request.deliveries");
+  });
+
+  test("shows nothing from before it started", () => {
+    const seen = Tail.start([request(5)], [delivery(5, "pending")]);
+    const { events } = Tail.observe(
+      seen,
+      [request(5), request(4)],
+      [delivery(5, "delivered"), delivery(4, "failed")],
+    );
+    expect(events).toEqual([]);
+  });
+
+  test("a delivery seen pending is shown once it settles, and only then", () => {
+    const first = Tail.observe(empty, [request(1)], [delivery(1, "pending")]);
+    expect(shown(first.events)).toEqual([`received ${requestId(1)}`]);
+    expect(first.seen.pending).toEqual([deliveryId(1)]);
+    expect(first.seen.lastDelivery).toBe(deliveryId(1));
+
+    // Still pending: nothing to show, still waiting.
+    const second = Tail.observe(first.seen, [], [delivery(1, "pending")]);
+    expect(second.events).toEqual([]);
+    expect(second.seen.pending).toEqual([deliveryId(1)]);
+
+    const third = Tail.observe(second.seen, [], [delivery(1, "delivered")]);
+    expect(shown(third.events)).toEqual([`delivered ${deliveryId(1)}`]);
+    expect(third.seen.pending).toEqual([]);
+
+    // Seen again, it is not shown again.
+    expect(
+      Tail.observe(third.seen, [], [delivery(1, "delivered")]).events,
+    ).toEqual([]);
+  });
+
+  test("a delivery already settled when first seen is shown at once", () => {
+    const { seen, events } = Tail.observe(
+      empty,
+      [request(1)],
+      [delivery(1, "failed")],
+    );
+    expect(shown(events)).toEqual([
+      `received ${requestId(1)}`,
+      `failed ${deliveryId(1)}`,
+    ]);
+    expect(seen.pending).toEqual([]);
+  });
+
+  test("outcomes are shown in the order they came", () => {
+    const { events } = Tail.observe(
+      empty,
+      [],
+      [delivery(1, "delivered", 30), delivery(2, "failed", 10)],
+    );
+    expect(shown(events)).toEqual([
+      `failed ${deliveryId(2)}`,
+      `delivered ${deliveryId(1)}`,
+    ]);
+  });
+
+  test("a delivery from before it started is not followed", () => {
+    const seen = Tail.start([], [delivery(3, "pending")]);
+    const { seen: after, events } = Tail.observe(
+      seen,
+      [],
+      [delivery(3, "pending"), delivery(4, "pending")],
+    );
+    expect(events).toEqual([]);
+    expect(after.pending).toEqual([deliveryId(4)]);
+    expect(after.lastDelivery).toBe(deliveryId(4));
+  });
+});

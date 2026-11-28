@@ -61,6 +61,20 @@ describe("DeliveryFormat", () => {
     expect(DeliveryFormat.summaryLine(delivery())).toContain("pending    -  ");
   });
 
+  test("an outcome line has the time it settled, an arrow out, and its request", () => {
+    expect(
+      DeliveryFormat.outcomeLine(
+        delivery({
+          status: "failed",
+          responseStatus: 500,
+          completedAt: DateTime.makeUnsafe("2026-11-26T12:00:01Z"),
+        }),
+      ),
+    ).toBe(
+      "2026-11-26T12:00:01.000Z  <--  dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC  failed     500  app (http://localhost:3000/hooks)  for req_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+    );
+  });
+
   test("the detail shows each attempt and the start of the response", () => {
     const text = DeliveryFormat.detail(
       new DeliveryDetail({

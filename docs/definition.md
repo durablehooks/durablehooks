@@ -203,11 +203,11 @@ Each ends in something that runs.
   request may do everything, and any well-formed environment identifier
   creates an environment on first use. A stack must never be deployed that
   way.
-- **Stack state is on one machine.** Alchemy's record of what is deployed,
-  and the secret that signs sessions, live in `.alchemy/` in the checkout
-  that deployed. Losing it orphans the deployed resources and signs
-  everyone out. A remote state store has to come before anyone relies on a
-  deployment.
+- **Only `prod` is deployed, and only from `main`.** A merge deploys it once
+  the tests pass, with its state in Cloudflare's state store. There is no
+  staging stage and no preview per pull request, so a fault the local
+  simulators cannot show (a binding, a migration path, D1 or the queue
+  behaving as they do on Cloudflare) is first seen in `prod`.
 - **Sign-in is not atomic on D1.** Better Auth writes a sign-up's user and
   its session as separate statements, so a sign-up whose session could not
   be written answers 503 and leaves the account made: trying again says it
@@ -261,6 +261,15 @@ Each ends in something that runs.
 - **No telemetry exporter is wired.** Use cases and adapters are named spans,
   and a delivery carries `traceparent` to its destination, but traces are not
   exported anywhere yet.
+- **The API does not say where its ingest is.** `dh send` and the
+  addresses `dh apply` and `dh routing` print know the local stack's ingest,
+  and a hosted one's only from `--ingest-url` (or
+  `DURABLEHOOKS_INGEST_URL`). The API should give the ingest base URL, so a
+  signed-in `dh` needs nothing more.
+- **`dh tail` asks rather than listens.** It polls the list endpoints, once
+  a second by default, and follows each delivery it saw pending with a call
+  of its own until it settles. A stream from the environment's object (the
+  same one milestone 5's dashboard needs) would replace both.
 - **A destination can be any URL,** including private addresses. That is
   right for local development and must be restricted before hosting.
 

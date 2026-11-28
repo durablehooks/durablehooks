@@ -42,19 +42,30 @@ bun run dev                  # the stack: ingest on 4400, API on 4401,
 bun e2e/acme.ts              # in a second terminal: something to deliver to
 ```
 
-In a third terminal, say where webhooks go, send one, and see what happened:
+In a third terminal, say where webhooks go and watch what happens:
 
 ```bash
 bun dh apply                 # reads durablehooks.config.ts, prints the URL to send to
-
-curl -X POST http://localhost:4400/in/local/stripe \
-  -H 'content-type: application/json' \
-  -d '{"type":"payment_intent.succeeded"}'
-
-bun dh deliveries list
-bun dh requests list
-curl http://localhost:3000/receivers/app/received   # what the app was sent
+bun dh tail                  # each request as it arrives, each delivery as it settles
 ```
+
+And in a fourth, send some:
+
+```bash
+bun dh send stripe           # a small JSON test event
+bun dh send stripe -d '{"type":"payment_intent.succeeded"}' -H 'stripe-signature: t=1,v1=abc'
+bun dh send github -d @push.json   # a body from a file; -d - reads standard input
+```
+
+`dh tail` prints a line for each:
+
+```text
+2026-11-28T11:25:49.294Z  -->  req_01M8GYEZ...  POST     /stripe  82B  application/json
+2026-11-28T11:25:50.343Z  <--  dlv_01M8GYEZ...  delivered  200  app (http://localhost:3000/hooks/app)  for req_01M8GYEZ...
+```
+
+`bun dh requests get <id>` and `bun dh deliveries get <id>` show one in
+full: headers, body, and every attempt.
 
 Acme (`e2e/acme.ts`) stands in for the outside world: it receives
 deliveries at `/hooks/<name>`, and sends webhooks as Stripe or GitHub would.
@@ -62,7 +73,9 @@ It prints how to drive it with `curl` when it starts; see
 [e2e/README.md](e2e/README.md).
 
 `dh` talks to the local stack and its local environment unless told
-otherwise. The local stack runs with sign-in off.
+otherwise. The local stack runs with sign-in off. `dh send` posts to the
+ingest address like any sender, so `curl` to the URL `dh apply` printed
+works as well.
 
 ### Against a deployed stack
 
@@ -77,6 +90,8 @@ deploy to. Without it, each Worker has its `workers.dev` address.
 ```bash
 bun dh login --api-url https://<your API Worker>   # once: signs in in the browser
 bun dh apply                 # acts on the environment login selected
+bun dh tail                  # watches it
+bun dh send stripe --ingest-url https://<your ingest Worker>
 bun dh keys create ci        # prints the key's secret, once
 bun dh --local requests list # the local stack, for one command
 bun dh use local             # the local stack until `bun dh use <environment>`
@@ -88,6 +103,10 @@ address it prints anywhere. The first login creates a workspace, Personal,
 with an environment, production, and selects it; `dh use` chooses another.
 After that, commands need no flags, and each one that changes something
 says which environment it acted on. `dh logout` ends the session.
+
+The API does not yet say where its ingest Worker is, so `dh send` is told
+with `--ingest-url` or `DURABLEHOOKS_INGEST_URL`. Given either, `dh apply`
+and `dh routing` print whole addresses too.
 
 A program needs only a key: with `DURABLEHOOKS_API_KEY` set, every command
 acts in that key's environment.
