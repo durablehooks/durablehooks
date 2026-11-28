@@ -51,6 +51,18 @@ const domain = Config.String("DURABLEHOOKS_DOMAIN").pipe(
   Config.withDefault(undefined),
 );
 
+/**
+ * The name this Worker is deployed under, `in`, when the stack is given
+ * short names (`DURABLEHOOKS_SHORT_NAMES`, which only `prod` may set): its
+ * `workers.dev` address is then `in.<account>.workers.dev`. Otherwise
+ * Alchemy derives a name from the stack, the stage and the Worker, and two
+ * stages in one account never collide. Changing it replaces the Worker.
+ */
+const name = Config.Boolean("DURABLEHOOKS_SHORT_NAMES").pipe(
+  Config.withDefault(false),
+  Config.map((short) => (short ? "in" : undefined)),
+);
+
 /** Whether an address must be a slug in the directory. See `IngestAddress`. */
 const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
   Config.withDefault(true),
@@ -75,7 +87,7 @@ const refuse = (
 
 export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
   "Ingest",
-  { main: import.meta.url, dev: { port: devPort }, domain },
+  { main: import.meta.url, dev: { port: devPort }, name, domain },
   Effect.gen(function* () {
     const environments = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;

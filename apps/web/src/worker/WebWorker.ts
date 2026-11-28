@@ -58,6 +58,18 @@ const domain = apex.pipe(
   ),
 );
 
+/**
+ * The name this Worker is deployed under, `www`, when the stack is given
+ * short names (`DURABLEHOOKS_SHORT_NAMES`, which only `prod` may set): its
+ * `workers.dev` address is then `www.<account>.workers.dev`. Otherwise
+ * Alchemy derives a name from the stack, the stage and the Worker, and two
+ * stages in one account never collide. Changing it replaces the Worker.
+ */
+const name = Config.Boolean("DURABLEHOOKS_SHORT_NAMES").pipe(
+  Config.withDefault(false),
+  Config.map((short) => (short ? "www" : undefined)),
+);
+
 /** A reply from `Site` or `AppShell` as an HTTP response. */
 export const toResponse = (
   reply: Site.Reply,
@@ -77,6 +89,7 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
   {
     main: import.meta.url,
     dev: { port: devPort },
+    name,
     domain,
     // The built stylesheet and script, from the workspace root.
     // `alchemy.run.ts` builds them before the stack is planned. A path

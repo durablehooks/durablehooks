@@ -96,6 +96,18 @@ const domain = Config.String("DURABLEHOOKS_DOMAIN").pipe(
   Config.withDefault(undefined),
 );
 
+/**
+ * The name this Worker is deployed under, `api`, when the stack is given
+ * short names (`DURABLEHOOKS_SHORT_NAMES`, which only `prod` may set): its
+ * `workers.dev` address is then `api.<account>.workers.dev`. Otherwise
+ * Alchemy derives a name from the stack, the stage and the Worker, and two
+ * stages in one account never collide. Changing it replaces the Worker.
+ */
+const name = Config.Boolean("DURABLEHOOKS_SHORT_NAMES").pipe(
+  Config.withDefault(false),
+  Config.map((short) => (short ? "api" : undefined)),
+);
+
 /** Whether requests must carry credentials. On unless explicitly turned off. */
 const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
   Config.withDefault(true),
@@ -195,6 +207,7 @@ export default ApiWorker.make(
   {
     main: import.meta.url,
     dev: { port: devPort },
+    name,
     domain,
     // Better Auth uses Node's crypto for password hashing.
     compatibility: { flags: ["nodejs_compat"] },
