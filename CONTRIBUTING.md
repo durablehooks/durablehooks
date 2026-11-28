@@ -143,6 +143,53 @@ DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601 \
   DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_second
 ```
 
+## Deploying
+
+A merge to `main` deploys the `prod` stage to Cloudflare, from the Deploy
+job in `.github/workflows/ci.yml`, once every test job has passed. Running
+the CI workflow by hand on `main` deploys it again. Pull requests deploy
+nothing: they are tested in local simulators only.
+
+`prod` keeps Alchemy's state, and the secret that signs sessions, in
+Cloudflare's state store: a Worker in the account, shared by every stage
+that uses it. Every other stage keeps its state in `.alchemy/`. The stage
+name decides which, so a deploy of `prod` from a laptop reads the same
+state as CI:
+
+```bash
+bun alchemy deploy --stage prod
+```
+
+It still needs `DURABLEHOOKS_SIGNUP_ALLOWLIST` in its environment, or it
+closes sign-up.
+
+### Setting it up, once
+
+1. Provision the state store, signed in to the account with Alchemy. A
+   deploy in CI refuses to create it. Name the backend: the command has no
+   stage, and without one the stack's choice is local state:
+
+   ```bash
+   bun alchemy state bootstrap --backend cloudflare
+   ```
+
+2. Make an account API token for CI in the Cloudflare dashboard (Manage
+   Account, Account API Tokens, a custom token) on the one account, with
+   Workers Scripts, D1 and Queues (edit) and Secrets Store (read). CI cannot
+   use the OAuth sign-in a laptop does: there is no browser, and with `CI`
+   set Alchemy reads `CLOUDFLARE_API_TOKEN` instead. Secrets Store is read
+   because the state store keeps its own credentials there, and CI reads
+   them on every deploy.
+3. In the repository's settings, make an environment named `production`
+   that only `main` may deploy from, and give it the secrets
+   `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and
+   `DURABLEHOOKS_SIGNUP_ALLOWLIST`. The deploy fails without the
+   allowlist rather than close sign-up.
+4. Require the `CI` check on `main`.
+5. Optionally, once the first deploy has printed the API's address, set it
+   as the environment variable `DURABLEHOOKS_API_BASE_URL`. Unset, the API
+   takes its address from each request.
+
 ## Layout
 
 See [AGENTS.md](AGENTS.md) for where things go and the dependency rules, and
