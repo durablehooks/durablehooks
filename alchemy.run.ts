@@ -16,10 +16,10 @@
  * is; nobody else is told.
  *
  * The admin Worker is the control plane, for whoever runs the hosted
- * service, on an origin of its own. It binds the API Worker for sign-in
- * and the control database for its log, and nothing tenants reach binds
- * it. Who its operators are is `DURABLEHOOKS_OPERATORS`, read where it is
- * built.
+ * service, on an origin of its own. It binds the API Worker for sign-in,
+ * the control database for its log and its use cases, and the environment
+ * objects to read their counts, and nothing tenants reach binds it. Who
+ * its operators are is `DURABLEHOOKS_OPERATORS`, read where it is built.
  *
  * The `prod` stage keeps its state in Cloudflare's state store, because it
  * is deployed from CI, whose runners start with an empty `.alchemy/`. That

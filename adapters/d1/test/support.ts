@@ -9,33 +9,108 @@ import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
 import { OperatorLogRepository } from "@durablehooks/tenancy/application/OperatorLogRepository";
+import { Operators } from "@durablehooks/tenancy/application/Operators";
+import { People } from "@durablehooks/tenancy/application/People";
+import { SignInPolicy } from "@durablehooks/tenancy/application/SignInPolicy";
+import { SignUpAllowlist } from "@durablehooks/tenancy/application/SignUpAllowlist";
+import { TenantDirectory } from "@durablehooks/tenancy/application/TenantDirectory";
 import { WorkspaceRepository } from "@durablehooks/tenancy/application/WorkspaceRepository";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
 import { Member } from "@durablehooks/tenancy/domain/Member";
 import { SignedInUser } from "@durablehooks/tenancy/domain/Principal";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
+import { Operator } from "@durablehooks/tenancy/domain/Operator";
 import { Workspace, WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { SqliteClient } from "@effect/sql-sqlite-bun";
 import * as BunDrizzle from "drizzle-orm/effect-sqlite-bun";
 import { migrate } from "drizzle-orm/effect-sqlite-bun/migrator";
+import { type SQL, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Ref } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as ApiKeyRepositoryD1 from "../src/ApiKeyRepositoryD1.ts";
 import { ControlDatabase } from "../src/ControlDatabase.ts";
 import * as EnvironmentRepositoryD1 from "../src/EnvironmentRepositoryD1.ts";
 import * as OperatorLogRepositoryD1 from "../src/OperatorLogRepositoryD1.ts";
+import * as PeopleRepositoryD1 from "../src/PeopleRepositoryD1.ts";
+import * as SignUpAllowlistRepositoryD1 from "../src/SignUpAllowlistRepositoryD1.ts";
+import * as WorkspaceDirectoryRepositoryD1 from "../src/WorkspaceDirectoryRepositoryD1.ts";
 import { relations } from "../src/schema.ts";
 
 const migrationsFolder = new URL("../migrations", import.meta.url).pathname;
+
+/**
+ * Better Auth's tables that this package reads, as its migrate step creates
+ * them on SQLite (copied from a local stack's database). They are never in
+ * our migrations, so the tests make them here.
+ */
+const authTables = [
+  `create table "user" ("id" text not null primary key, "name" text not null, "email" text not null unique, "emailVerified" integer not null, "image" text, "createdAt" date not null, "updatedAt" date not null)`,
+  `create table "session" ("id" text not null primary key, "expiresAt" date not null, "token" text not null unique, "createdAt" date not null, "updatedAt" date not null, "ipAddress" text, "userAgent" text, "userId" text not null references "user" ("id") on delete cascade, "activeOrganizationId" text)`,
+  `create table "organization" ("id" text not null primary key, "name" text not null, "slug" text not null unique, "logo" text, "createdAt" date not null, "metadata" text)`,
+  `create table "member" ("id" text not null primary key, "organizationId" text not null references "organization" ("id") on delete cascade, "userId" text not null references "user" ("id") on delete cascade, "role" text not null, "createdAt" date not null)`,
+];
 
 const TestDatabase = Layer.effect(
   ControlDatabase,
   Effect.gen(function* () {
     const db = yield* BunDrizzle.makeWithDefaults({ relations });
     yield* migrate(db, { migrationsFolder }).pipe(Effect.orDie);
+    for (const statement of authTables) {
+      yield* db.run(sql.raw(statement)).pipe(Effect.orDie);
+    }
     return db;
   }),
 ).pipe(Layer.provide(SqliteClient.layer({ filename: ":memory:" })));
+
+/** Runs one statement against the test's database. */
+const run = (statement: SQL) =>
+  Effect.gen(function* () {
+    const db = yield* ControlDatabase;
+    yield* db.run(statement);
+  }).pipe(Effect.orDie);
+
+/** A date as Better Auth writes one on SQLite. */
+const stored = (millis: number) => new Date(millis).toISOString();
+
+/** The sign-in system's rows, as Better Auth would have written them. */
+export const signInSystem = {
+  user: (input: {
+    readonly id: string;
+    readonly email: string;
+    readonly name?: string;
+    readonly at: number;
+  }) =>
+    run(
+      sql`insert into "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") values (${input.id}, ${input.name ?? input.id}, ${input.email}, 0, ${stored(input.at)}, ${stored(input.at)})`,
+    ),
+  session: (input: {
+    readonly id: string;
+    readonly userId: string;
+    readonly at: number;
+    readonly updatedAt?: number;
+    readonly userAgent?: string;
+  }) =>
+    run(
+      sql`insert into "session" ("id", "expiresAt", "token", "createdAt", "updatedAt", "userAgent", "userId") values (${input.id}, ${stored(input.at + 30 * 86_400_000)}, ${`token-${input.id}`}, ${stored(input.at)}, ${stored(input.updatedAt ?? input.at)}, ${input.userAgent ?? ""}, ${input.userId})`,
+    ),
+  organization: (input: {
+    readonly id: string;
+    readonly name: string;
+    readonly at: number;
+  }) =>
+    run(
+      sql`insert into "organization" ("id", "name", "slug", "createdAt") values (${input.id}, ${input.name}, ${`slug-${input.id}`}, ${stored(input.at)})`,
+    ),
+  member: (input: {
+    readonly organizationId: string;
+    readonly userId: string;
+    readonly role: string;
+    readonly at: number;
+  }) =>
+    run(
+      sql`insert into "member" ("id", "organizationId", "userId", "role", "createdAt") values (${`member-${input.organizationId}-${input.userId}`}, ${input.organizationId}, ${input.userId}, ${input.role}, ${stored(input.at)})`,
+    ),
+};
 
 const WorkspacesInMemory = Layer.effect(
   WorkspaceRepository,
@@ -126,3 +201,38 @@ export const operatorLogLayer = (
 
 export const mara = new SignedInUser({ userId: UserId.make("user_mara") });
 export const tomas = new SignedInUser({ userId: UserId.make("user_tomas") });
+
+/** The operators' list, and the deployment's sign-up list, in these tests. */
+export const operatorsList = "operator@example.test";
+export const configuredAllowlist = "listed@example.test, operator@example.test";
+
+export const operator = new Operator({
+  userId: UserId.make("user_operator"),
+  email: "operator@example.test",
+});
+
+/**
+ * The control plane's use cases, and what the sign-in system asks, on the
+ * real repositories and the real operator log, on one database.
+ */
+export const controlPlaneLayer = Layer.mergeAll(
+  SignUpAllowlist.layer(configuredAllowlist),
+  SignInPolicy.layer(configuredAllowlist),
+  People.layer,
+  TenantDirectory.layer,
+).pipe(
+  Layer.provideMerge(OperatorLog.layer),
+  Layer.provide(Operators.layer(operatorsList)),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      SignUpAllowlistRepositoryD1.layer,
+      PeopleRepositoryD1.layer,
+      WorkspaceDirectoryRepositoryD1.layer,
+      OperatorLogRepositoryD1.layer,
+      EnvironmentRepositoryD1.layer,
+      ApiKeyRepositoryD1.layer,
+    ),
+  ),
+  Layer.provideMerge(TestDatabase),
+  Layer.provide(SecureRandom.layerWebCrypto),
+);

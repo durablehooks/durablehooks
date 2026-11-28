@@ -10,16 +10,61 @@
  * web Worker answer them as they answer any path they do not have.
  *
  * Every endpoint is behind `OperatorAuthentication`, which gives the handler
- * the operator calling. What an operator is shown is the directory and the
- * operator log: never a tenant's webhook bodies or headers.
+ * the operator calling. What an operator is shown is who may sign up, the
+ * people with accounts, the directory and the operator log.
+ *
+ * **Never a tenant's webhooks.** This is the owner's decision, not a
+ * default. Of an environment's data an operator sees only what the
+ * Schemas below list: identifiers, times, a source's name, a delivery's
+ * status, how many attempts, the last attempt's response status, duration
+ * and kind of failure, and of a destination only the host of its URL. No
+ * body, no header, no path or query of a URL (a chat webhook's URL carries
+ * its secret in the path). The public API's types are not passed through:
+ * the admin Worker builds these from them, so a field added there does not
+ * appear here.
  */
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import {
+  DeliveryStatus,
+  DeliveryVia,
+} from "@durablehooks/delivery/domain/Delivery";
+import { OutcomeKind } from "@durablehooks/delivery/domain/Attempt";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Window } from "@durablehooks/delivery/domain/Stats";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
+import { ApiKeyNotFound } from "@durablehooks/tenancy/application/ApiKeys";
 import {
   maxPageSize,
   OperatorLogPage,
 } from "@durablehooks/tenancy/application/OperatorLog";
+import {
+  OperatorAccount,
+  PersonNotFound,
+  PersonPage,
+  SessionsEnded,
+} from "@durablehooks/tenancy/application/People";
+import { AllowedAddressNotFound } from "@durablehooks/tenancy/application/SignUpAllowlist";
+import {
+  EnvironmentNotFound,
+  EnvironmentRecord,
+  WorkspaceDetail,
+  WorkspaceNotFound,
+  WorkspacePage,
+} from "@durablehooks/tenancy/application/TenantDirectory";
+import {
+  AllowedAddress,
+  EmailAddress,
+} from "@durablehooks/tenancy/domain/AllowedAddress";
+import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { Operator } from "@durablehooks/tenancy/domain/Operator";
-import { OperatorActionId } from "@durablehooks/tenancy/domain/OperatorAction";
+import {
+  OperatorActionId,
+  Reason,
+} from "@durablehooks/tenancy/domain/OperatorAction";
+import { Person, PersonDetail } from "@durablehooks/tenancy/domain/Person";
+import { UserId } from "@durablehooks/tenancy/domain/UserId";
+import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Context, Schema } from "effect";
 import {
   HttpApi,
@@ -33,6 +78,15 @@ import { ServiceUnavailable, Unauthorized } from "./Api.ts";
 
 /** The page size of the operator log when a caller does not ask for one. */
 export const defaultLogPageSize = 50;
+
+/** The page size of people and workspaces when a caller does not ask. */
+export const defaultDirectoryPageSize = 50;
+
+/** How many of an environment's newest deliveries an operator is shown. */
+export const recentDeliveries = 20;
+
+/** The window an environment's counts cover when a caller does not ask. */
+export const defaultWindow: typeof Window.Type = "24h";
 
 /** A page size as it arrives in a query string. */
 const PageSize = Schema.FiniteFromString.check(
@@ -64,6 +118,88 @@ export class OperatorAuthentication extends HttpApiMiddleware.Service<
 }) {}
 
 const summary = (text: string) => OpenApi.annotations({ summary: text });
+
+/**
+ * One of an environment's deliveries, as an operator may see it. Of where it
+ * went, only the host: the path and query of a URL can be credentials.
+ */
+export class OperatorDelivery extends Schema.Class<OperatorDelivery>(
+  "@durablehooks/api/OperatorDelivery",
+)({
+  id: DeliveryId,
+  requestId: RequestId,
+  /** The source its request came in on, or `null` for none. */
+  source: Schema.NullOr(Schema.String),
+  /** The host (and port) of the destination's URL; `null` if it has none. */
+  destinationHost: Schema.NullOr(Schema.String),
+  via: DeliveryVia,
+  status: DeliveryStatus,
+  createdAt: Schema.DateTimeUtc,
+  completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  attemptCount: Schema.Int,
+  /** The kind of the last attempt's outcome: the kind of failure, if any. */
+  lastOutcome: Schema.NullOr(OutcomeKind),
+  lastDurationMillis: Schema.NullOr(Schema.Int),
+  /** The status the destination answered the last attempt with. */
+  responseStatus: Schema.NullOr(Schema.Int),
+}) {}
+
+/** What one source received and had delivered over the window. */
+export const OperatorSourceActivity = Schema.Struct({
+  source: Schema.NullOr(Schema.String),
+  received: Schema.Int,
+  delivered: Schema.Int,
+  failed: Schema.Int,
+});
+
+/** An environment's counts over a window, without its destinations' names. */
+export class OperatorActivity extends Schema.Class<OperatorActivity>(
+  "@durablehooks/api/OperatorActivity",
+)({
+  window: Window,
+  from: Schema.DateTimeUtc,
+  until: Schema.DateTimeUtc,
+  received: Schema.Int,
+  delivered: Schema.Int,
+  failed: Schema.Int,
+  /** Pending now, whenever they were created. */
+  pending: Schema.Int,
+  responseMillis: Schema.NullOr(
+    Schema.Struct({ median: Schema.Int, p95: Schema.Int }),
+  ),
+  /** Busiest first. */
+  sources: Schema.Array(OperatorSourceActivity),
+}) {}
+
+/** Whether a machine is listening through the relay: not which, nor whose. */
+export class OperatorPresence extends Schema.Class<OperatorPresence>(
+  "@durablehooks/api/OperatorPresence",
+)({
+  listening: Schema.Boolean,
+  /** Heard from recently. `false` when nobody is listening. */
+  online: Schema.Boolean,
+  connectedAt: Schema.NullOr(Schema.DateTimeUtc),
+  heardAt: Schema.NullOr(Schema.DateTimeUtc),
+}) {}
+
+/** One environment, as an operator sees it: the directory and its object. */
+export class OperatorEnvironment extends Schema.Class<OperatorEnvironment>(
+  "@durablehooks/api/OperatorEnvironment",
+)({
+  record: EnvironmentRecord,
+  activity: OperatorActivity,
+  /** Newest first, at most `recentDeliveries`. */
+  deliveries: Schema.Array(OperatorDelivery),
+  presence: OperatorPresence,
+}) {}
+
+/** What a change to an account needs: why. */
+const Because = Schema.Struct({ reason: Reason });
+
+/** Why, if the operator wants to say. */
+const PerhapsBecause = Schema.Struct({ reason: Schema.optional(Reason) });
+
+const unavailable = [ServiceUnavailable] as const;
 
 export class OperatorGroup extends HttpApiGroup.make("operator")
   .add(
@@ -101,10 +237,178 @@ export class LogGroup extends HttpApiGroup.make("log")
     }),
   ) {}
 
+export class SignUpGroup extends HttpApiGroup.make("signUp")
+  .add(
+    HttpApiEndpoint.get("list", "/sign-up/addresses", {
+      success: Schema.Array(AllowedAddress),
+      error: unavailable,
+    }).annotateMerge(
+      summary(
+        "List the addresses that may sign up: the deployment's, which only a deploy changes, and those operators added",
+      ),
+    ),
+    HttpApiEndpoint.post("allow", "/sign-up/addresses", {
+      payload: Schema.Struct({
+        email: EmailAddress,
+        reason: Schema.optional(Reason),
+      }),
+      success: AllowedAddress,
+      error: unavailable,
+    }).annotateMerge(summary("Let an address sign up")),
+    HttpApiEndpoint.post("disallow", "/sign-up/addresses/remove", {
+      payload: Schema.Struct({
+        email: EmailAddress,
+        reason: Schema.optional(Reason),
+      }),
+      success: HttpApiSchema.NoContent,
+      error: [
+        AllowedAddressNotFound.pipe(HttpApiSchema.status(404)),
+        ...unavailable,
+      ],
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary: "Stop an address an operator added from signing up",
+        description:
+          "It stops new sign-ups only: an account already made with the address is untouched. To stop that person, disable their account. An address on the deployment's list cannot be removed here.",
+      }),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Sign-up",
+      description: "Who may create an account.",
+    }),
+  ) {}
+
+export class PeopleGroup extends HttpApiGroup.make("people")
+  .add(
+    HttpApiEndpoint.get("list", "/people", {
+      query: {
+        limit: Schema.optional(PageSize),
+        before: Schema.optional(UserId),
+        /** A fragment of the address, matched without regard to case. */
+        email: Schema.optional(Schema.String),
+      },
+      success: PersonPage,
+      error: unavailable,
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary: "List people with accounts, newest first",
+        description:
+          "Last active is when the newest session was last brought up to date, which the sign-in system does at most once a day.",
+      }),
+    ),
+    HttpApiEndpoint.get("get", "/people/:userId", {
+      params: { userId: UserId },
+      success: PersonDetail,
+      error: [PersonNotFound.pipe(HttpApiSchema.status(404)), ...unavailable],
+    }).annotateMerge(
+      summary("Show a person, their workspaces and their sessions"),
+    ),
+    HttpApiEndpoint.post("endSessions", "/people/:userId/end-sessions", {
+      params: { userId: UserId },
+      payload: PerhapsBecause,
+      success: SessionsEnded,
+      error: [PersonNotFound.pipe(HttpApiSchema.status(404)), ...unavailable],
+    }).annotateMerge(
+      summary("Sign a person out everywhere; they can sign in again"),
+    ),
+    HttpApiEndpoint.post("disable", "/people/:userId/disable", {
+      params: { userId: UserId },
+      payload: Because,
+      success: Person,
+      error: [
+        PersonNotFound.pipe(HttpApiSchema.status(404)),
+        OperatorAccount.pipe(HttpApiSchema.status(409)),
+        ...unavailable,
+      ],
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary: "Disable an account and sign it out everywhere",
+        description:
+          "The account cannot sign in until it is enabled. Its API keys are untouched: keys belong to environments, not people, and work until revoked. An operator's account cannot be disabled here.",
+      }),
+    ),
+    HttpApiEndpoint.post("enable", "/people/:userId/enable", {
+      params: { userId: UserId },
+      payload: Because,
+      success: Person,
+      error: [PersonNotFound.pipe(HttpApiSchema.status(404)), ...unavailable],
+    }).annotateMerge(summary("Let a disabled account sign in again")),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "People",
+      description: "Accounts, across every tenant.",
+    }),
+  ) {}
+
+export class DirectoryGroup extends HttpApiGroup.make("directory")
+  .add(
+    HttpApiEndpoint.get("workspaces", "/directory/workspaces", {
+      query: {
+        limit: Schema.optional(PageSize),
+        before: Schema.optional(WorkspaceId),
+        /** A fragment of the name, matched without regard to case. */
+        name: Schema.optional(Schema.String),
+      },
+      success: WorkspacePage,
+      error: unavailable,
+    }).annotateMerge(summary("List every workspace, newest first")),
+    HttpApiEndpoint.get("workspace", "/directory/workspaces/:workspaceId", {
+      params: { workspaceId: WorkspaceId },
+      success: WorkspaceDetail,
+      error: [
+        WorkspaceNotFound.pipe(HttpApiSchema.status(404)),
+        ...unavailable,
+      ],
+    }).annotateMerge(
+      summary("Show a workspace, its members and its environments"),
+    ),
+    HttpApiEndpoint.get(
+      "environment",
+      "/directory/environments/:environmentId",
+      {
+        params: { environmentId: EnvironmentId },
+        query: { window: Schema.optional(Window) },
+        success: OperatorEnvironment,
+        error: [
+          EnvironmentNotFound.pipe(HttpApiSchema.status(404)),
+          ...unavailable,
+        ],
+      },
+    ).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "Show an environment: its record, keys, counts, newest deliveries and whether a machine is listening",
+        description:
+          "Never a webhook's body or headers, and of a destination only its URL's host.",
+      }),
+    ),
+    HttpApiEndpoint.post("revokeKey", "/directory/keys/:keyId/revoke", {
+      params: { keyId: ApiKeyId },
+      payload: Because,
+      success: ApiKey,
+      error: [ApiKeyNotFound.pipe(HttpApiSchema.status(404)), ...unavailable],
+    }).annotateMerge(summary("Revoke any API key, at once and for good")),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Directory",
+      description: "Workspaces, environments and keys, across every tenant.",
+    }),
+  ) {}
+
 // `middleware` covers only the groups added before it, so it comes last.
 export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(OperatorGroup)
   .add(LogGroup)
+  .add(SignUpGroup)
+  .add(PeopleGroup)
+  .add(DirectoryGroup)
   .middleware(OperatorAuthentication)
   .annotateMerge(
     OpenApi.annotations({ title: "Durablehooks control plane" }),

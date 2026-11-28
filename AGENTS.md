@@ -35,7 +35,9 @@ are quicker still.
   `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
   is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
   sign-in, workspaces, keys, slugs and `dh login`; `admin.test.ts` is the
-  control plane.
+  control plane's door (operators, their sign-in, the log), and
+  `admin-tenants.test.ts` its work across tenants (sign-up, people, the
+  directory, and what an operator is never shown).
 - What a person sees (`dh`'s output or flags, an HTTP response, the
   `/device` page): the journey that covers it, in `e2e/journeys/local/` or
   `e2e/journeys/hosted/`.
@@ -96,7 +98,9 @@ apps/          thin deployables: wiring only, no business rules
   dispatcher/    Worker: takes deliveries off the queue and sends them
   admin/         Worker: the control plane, for whoever runs the hosted
                  service, on its own origin: the admin API, operators'
-                 sign-in, the operator log
+                 sign-in, the operator log, and the narrowing of an
+                 environment's data to what an operator may see
+                 (`OperatorView.ts`)
   cli/           dh, a client of the API contract, and the config file's
                  types. `dh listen` is a dispatcher for one machine
   web/           everything a browser opens, on Effect UI: the public site
@@ -107,11 +111,12 @@ contexts/      bounded contexts: pure domain and use cases
   delivery/      requests, deliveries and attempts
   routing/       which destinations a source's webhooks go to
   tenancy/       workspaces, environments, API keys, who may reach what,
-                 and the operators and their log
+                 who may sign up and sign in, and the operators, their
+                 use cases across tenants and their log
 adapters/      implementations of the contexts' ports
   sqlite/        Drizzle on SQLite: Durable Object storage, or a file
-  d1/            Drizzle on D1: the control database (directory, keys and
-                 the operator log)
+  d1/            Drizzle on D1: the control database (directory, keys,
+                 the operator log, sign-up and disabled accounts)
   http/          sends a delivery over HTTP and reports the outcome, for the
                  dispatcher and `dh listen` alike
 packages/      shared primitives and contracts
@@ -259,13 +264,34 @@ tests set. The API, ingest and admin Workers all read that switch.
   work there. A request that changes something must carry its own origin
   (`SameOrigin.ts`). Everything an operator does goes through
   `OperatorLog.record`, which writes the action before doing it; sign-ins
-  are recorded too. With sign-in off it refuses everything.
+  are recorded too. With sign-in off it refuses everything. Its use cases
+  are in `contexts/tenancy` (`SignUpAllowlist`, `People`,
+  `TenantDirectory`), each taking the `Operator`, so none can run without
+  one; reads are not logged, changes are, with a dotted action name
+  (`person.disable`) and a target. An environment's own data it gets from
+  the object, as the API Worker does, and copies into the admin contract's
+  own Schemas field by field (`apps/admin/src/OperatorView.ts`): an operator
+  is never shown a webhook's body or headers, nor any of a destination's URL
+  but its host. Never pass a public API type through to `AdminApi`.
+- **Who may sign up, and who may sign in.** Better Auth asks
+  `SignInPolicy` (`contexts/tenancy`) from two hooks in
+  `apps/api/src/Auth.ts`. Sign-up: an address on
+  `DURABLEHOOKS_SIGNUP_ALLOWLIST`, or one an operator added
+  (`sign_up_allowlist`). A new session: any account an operator has not
+  disabled (`disabled_accounts`). Disabling writes that row, then deletes
+  the account's sessions; with no session cached in a cookie, nothing else
+  is checked per request. A database that cannot answer is a 503 from the
+  hook, never a yes.
 - **The control database** is one D1 database. Better Auth owns its tables
   (users, sessions, organizations, members, device codes) and migrates them
-  when the stack deploys. Ours (`environments`, `api_keys`, `operator_log`)
-  are in `adapters/d1`. A workspace is a Better Auth organization: it is
-  created through Better Auth, and membership is read from its `member`
-  table. The admin Worker binds it too, for the operator log.
+  when the stack deploys. Ours (`environments`, `api_keys`, `operator_log`,
+  `sign_up_allowlist`, `disabled_accounts`) are in `adapters/d1`. A
+  workspace is a Better Auth organization: it is created through Better
+  Auth, and membership is read from its `member` table. The admin Worker
+  binds it too, for the operator log and its use cases, and reads Better
+  Auth's `user`, `session`, `organization` and `member` tables through
+  `authTables.ts`; it deletes `session` rows to sign a person out, and
+  never reads a session's token.
 
 ### Dependency rules
 
@@ -712,6 +738,17 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   straight to a repository. It writes the action before running it, and a
   failure to write stops the action. D1 cannot make the two one write, so
   a row that stays `started` means the end could not be recorded.
+- **A Better Auth hook runs outside any fiber.** `databaseHooks` are
+  promises, called from inside Better Auth's handler, so an Effect asked
+  there is run with `Effect.runPromise`. A statement on the control
+  database needs nothing from the request but a scope (Alchemy's D1 client
+  is built once per scope), so `Auth.ts` runs each question in
+  `Effect.scoped` and turns any failure into a thrown `APIError` 503:
+  any other error there becomes a 500, or on sign-up a 422.
+- **Better Auth writes its dates as ISO text on SQLite.** Declare them as
+  `text` in `authTables.ts` and decode them with `StoredDate`; they sort
+  correctly as text. `adapters/d1/test/support.ts` creates Better Auth's
+  tables as it does on SQLite, for the tests: never in our migrations.
 - **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
   the stack reads it when it is built. A new one must set it too.
 - **An object has one alarm.** Never call `setAlarm` outside the `Wakeup`

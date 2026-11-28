@@ -1,11 +1,25 @@
 /**
  * Sign-in, by Better Auth on the control database.
  *
- * Accounts are email and password. Sign-up is closed: only an address on
- * the allowlist can create an account, and the allowlist is deployment
- * configuration (`DURABLEHOOKS_SIGNUP_ALLOWLIST`, addresses separated by
- * commas), so no address is ever written in this repository. With the
- * variable unset, nobody can sign up.
+ * Accounts are email and password. Sign-up is closed: only an allowed
+ * address can create an account. An address is allowed if it is on the
+ * deployment's list (`DURABLEHOOKS_SIGNUP_ALLOWLIST`, addresses separated
+ * by commas, so no address is ever written in this repository), which is
+ * how the first person gets in, or if an operator added it in the control
+ * plane, which needs no deploy. With the variable unset and nobody added,
+ * nobody can sign up.
+ *
+ * An account an operator disabled is refused a new session, whatever
+ * signs it in: a password, or `dh login`'s device flow, which both make
+ * their session through Better Auth's `session.create.before` hook. The
+ * control plane ends the sessions it already had, so nothing has to check
+ * on every request. Better Auth keeps no session in a cookie here (it
+ * caches one only when told to, or when it has no database), so a deleted
+ * session stops working with the next request.
+ *
+ * Both questions are `SignInPolicy`'s, asked of the control database from
+ * inside Better Auth's hooks. A database that cannot answer is a 503, the
+ * way a store that cannot answer is reported below: never an open door.
  *
  * A workspace is a Better Auth organization. The bearer plugin lets a client
  * without cookies, such as the CLI, send its session token in the
@@ -42,33 +56,86 @@ import { Database } from "@alchemy.run/better-auth/Database";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type * as runtime from "@cloudflare/workers-types";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
+import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
+import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
 import * as RetryingD1 from "@durablehooks/d1/RetryingD1";
+import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
+import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import { SignInPolicy } from "@durablehooks/tenancy/application/SignInPolicy";
+import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { RuntimeContext } from "alchemy";
 import { APIError } from "better-auth/api";
 import { bearer, deviceAuthorization, organization } from "better-auth/plugins";
-import { Config, Context, Effect, Layer, Option } from "effect";
+import { Config, Context, Effect, Exit, Layer, Option } from "effect";
 import { adminOrigin } from "./AdminOrigin.ts";
 import { webOrigin } from "./WebOrigin.ts";
 
 /** Where Better Auth's own endpoints are served. */
 export const basePath = "/api/auth";
 
+/** The deployment's sign-up list, addresses separated by commas. */
 const allowlist = Config.String("DURABLEHOOKS_SIGNUP_ALLOWLIST").pipe(
   Config.withDefault(""),
-  Config.map(
-    (text) =>
-      new Set(
-        text
-          .split(",")
-          .map((address) => address.trim().toLowerCase())
-          .filter((address) => address !== ""),
-      ),
-  ),
 );
 
+const signUpClosed = () =>
+  new APIError("FORBIDDEN", { message: "Sign-up is closed." });
+
+const accountDisabled = () =>
+  new APIError("FORBIDDEN", {
+    code: "ACCOUNT_DISABLED",
+    message: "This account is disabled.",
+  });
+
+const unavailable = (cause: unknown) =>
+  new APIError(
+    "SERVICE_UNAVAILABLE",
+    {
+      code: "SERVICE_UNAVAILABLE",
+      message: "Sign-in could not be reached. Try again.",
+      cause,
+    },
+    { "retry-after": "1" },
+  );
+
+/**
+ * Asks the policy from inside a Better Auth hook, which is a promise outside
+ * any fiber: the query runs in a scope of its own, which is all a statement
+ * on the control database needs. Yes or no, or thrown as a 503.
+ */
+const ask = async (
+  question: Effect.Effect<boolean, PersistenceError>,
+): Promise<boolean> => {
+  const exit = await Effect.runPromise(
+    question.pipe(
+      Effect.scoped,
+      Effect.tapCause((cause) =>
+        Effect.logError("the sign-in policy could not be read", cause),
+      ),
+      Effect.exit,
+    ),
+  );
+  if (Exit.isFailure(exit)) {
+    throw unavailable(exit.cause);
+  }
+  return exit.value;
+};
+
 const make = Effect.gen(function* () {
-  const allowed = yield* allowlist;
+  const db = yield* ControlDatabaseResource.bind;
+  const policy = yield* Effect.provide(
+    Effect.gen(function* () {
+      return yield* SignInPolicy;
+    }),
+    SignInPolicy.layer(yield* allowlist).pipe(
+      Layer.provide([
+        SignUpAllowlistRepositoryD1.layer,
+        PeopleRepositoryD1.layer,
+      ]),
+      Layer.provide(Layer.succeed(ControlDatabase, db)),
+    ),
+  );
   // This Worker's own address, which Alchemy binds into it (`Worker.URL`):
   // its custom domain, else `workers.dev`, else the local server. Read
   // once, where the Worker is built; while the stack is planned there is
@@ -115,13 +182,25 @@ const make = Effect.gen(function* () {
     databaseHooks: {
       user: {
         create: {
-          before: (user) => {
-            if (!allowed.has(user.email.toLowerCase())) {
-              throw new APIError("FORBIDDEN", {
-                message: "Sign-up is closed.",
-              });
+          before: async (user) => {
+            if (!(await ask(policy.mayCreateAccount(user.email)))) {
+              throw signUpClosed();
             }
-            return Promise.resolve({ data: user });
+            return { data: user };
+          },
+        },
+      },
+      // Every way of signing in makes its session through here: the
+      // password, and the device flow's token.
+      session: {
+        create: {
+          before: async (session) => {
+            if (
+              !(await ask(policy.mayStartSession(UserId.make(session.userId))))
+            ) {
+              throw accountDisabled();
+            }
+            return { data: session };
           },
         },
       },

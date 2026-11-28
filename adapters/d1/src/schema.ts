@@ -1,11 +1,12 @@
 /**
  * The tables of the control database that Durablehooks owns: the directory
- * of environments, their API keys, and the operator log.
+ * of environments, their API keys, the operator log, the addresses operators
+ * allowed to sign up, and the accounts they disabled.
  *
  * The same database holds the sign-in system's tables (users, sessions,
  * organizations, members). Those are created and changed by that system and
  * are not declared here, so `drizzle-kit` never writes a migration for them:
- * see `authTables.ts` for the two this package reads.
+ * see `authTables.ts` for the ones this package reads.
  *
  * Change this file, then run `bun run generate` in this package and commit
  * the new migration with it. Migrations are applied when the stack is
@@ -84,8 +85,37 @@ export const operatorLog = sqliteTable("operator_log", {
   endedAt: integer("ended_at"),
 });
 
+/**
+ * The addresses operators allowed to sign up, beside the deployment's own
+ * list (`DURABLEHOOKS_SIGNUP_ALLOWLIST`), which is not stored. The sign-in
+ * system reads it before it makes an account.
+ */
+export const signUpAllowlist = sqliteTable("sign_up_allowlist", {
+  /** In lower case, as addresses are compared. */
+  email: text("email").primaryKey(),
+  /** Milliseconds since the Unix epoch. */
+  addedAt: integer("added_at").notNull(),
+  addedByUserId: text("added_by_user_id").notNull(),
+  addedByEmail: text("added_by_email").notNull(),
+});
+
+/**
+ * The accounts operators disabled. The sign-in system refuses a new session
+ * to any account here; why it was disabled is in the operator log.
+ */
+export const disabledAccounts = sqliteTable("disabled_accounts", {
+  /** The sign-in system's user identifier. */
+  userId: text("user_id").primaryKey(),
+  /** Milliseconds since the Unix epoch. */
+  disabledAt: integer("disabled_at").notNull(),
+  disabledByUserId: text("disabled_by_user_id").notNull(),
+  disabledByEmail: text("disabled_by_email").notNull(),
+});
+
 export const relations = defineRelations({
   environments,
   apiKeys,
   operatorLog,
+  signUpAllowlist,
+  disabledAccounts,
 });

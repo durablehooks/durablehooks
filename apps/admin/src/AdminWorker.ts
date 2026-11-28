@@ -5,7 +5,11 @@
  * It is kept apart from everything tenants reach. Its API (`AdminApi`) is
  * served here and nowhere else: the public API Worker does not have it, and
  * the web Worker's forwarder cannot reach it. It binds the control database
- * itself, for the operator log.
+ * itself, for the operator log and the control plane's use cases
+ * (`SignUpAllowlist`, `People`, `TenantDirectory`), and the environment
+ * objects, to ask one for its counts, newest deliveries and listener. What
+ * those answer is narrowed to what an operator may see (`OperatorView.ts`)
+ * before it leaves here: never a webhook's body or headers.
  *
  * - **Who may.** An operator is a person whose account's address is on
  *   `DURABLEHOOKS_OPERATORS` (`Operators`). The caller is resolved on every
@@ -32,20 +36,37 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   AdminApi,
   CurrentOperator,
+  defaultDirectoryPageSize,
   defaultLogPageSize,
+  defaultWindow,
   OperatorAuthentication,
+  OperatorEnvironment,
+  recentDeliveries,
 } from "@durablehooks/api/AdminApi";
 import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
 import { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
+import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
+import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
 import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepositoryD1";
+import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
+import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
+import * as WorkspaceDirectoryRepositoryD1 from "@durablehooks/d1/WorkspaceDirectoryRepositoryD1";
+import { Environment } from "@durablehooks/environment/Environment";
+import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
+import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
+import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
 import { Operators } from "@durablehooks/tenancy/application/Operators";
+import { People } from "@durablehooks/tenancy/application/People";
+import { SignUpAllowlist } from "@durablehooks/tenancy/application/SignUpAllowlist";
+import { TenantDirectory } from "@durablehooks/tenancy/application/TenantDirectory";
+import type { Operator } from "@durablehooks/tenancy/domain/Operator";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { RuntimeContext, Stage } from "alchemy";
-import { Config, Effect, Layer, Option, Schema } from "effect";
+import { Config, Effect, Layer, Option, Predicate, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import {
   Etag,
@@ -58,6 +79,7 @@ import {
   HttpServerResponse,
 } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
+import * as OperatorView from "./OperatorView.ts";
 import * as SameOrigin from "./SameOrigin.ts";
 import * as SignIn from "./SignIn.ts";
 
@@ -103,6 +125,51 @@ const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
 const operatorList = Config.String("DURABLEHOOKS_OPERATORS").pipe(
   Config.withDefault(""),
 );
+
+/**
+ * The deployment's sign-up list, as the API Worker reads it: shown beside
+ * the addresses operators added, and never changed from here.
+ */
+const signUpList = Config.String("DURABLEHOOKS_SIGNUP_ALLOWLIST").pipe(
+  Config.withDefault(""),
+);
+
+type Unavailable = PersistenceError | EnvironmentClient.EnvironmentUnreachable;
+
+const isUnavailable = (error: unknown): error is Unavailable =>
+  Predicate.isTagged(error, "PersistenceError") ||
+  Predicate.isTagged(error, "EnvironmentUnreachable");
+
+/**
+ * Reports a store that could not answer (the control database, an
+ * environment's object) as `ServiceUnavailable`, and leaves every other
+ * error as it is.
+ */
+const storesUnavailable = <A, E, R>(
+  call: Effect.Effect<A, E, R>,
+): Effect.Effect<A, Exclude<E, Unavailable> | ServiceUnavailable, R> =>
+  call.pipe(
+    Effect.tapError((error) =>
+      isUnavailable(error)
+        ? Effect.logError("a store was unavailable", error)
+        : Effect.void,
+    ),
+    Effect.mapError((error) =>
+      isUnavailable(error)
+        ? new ServiceUnavailable({
+            message: "The service could not be reached. Try again.",
+          })
+        : (error as Exclude<E, Unavailable>),
+    ),
+  );
+
+/** Runs a use case as the operator the request comes from. */
+const asOperator = <A, E, R>(
+  useCase: (operator: Operator) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    return yield* useCase(yield* CurrentOperator);
+  }).pipe(storesUnavailable);
 
 const decodeSession = Schema.decodeUnknownOption(
   Schema.fromJsonString(SignIn.Session),
@@ -163,6 +230,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
   })),
   Effect.gen(function* () {
     const api = yield* Cloudflare.Workers.Fetch(ApiWorker);
+    const objects = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;
     const operators = Operators.fromList(yield* operatorList);
     const db = yield* ControlDatabaseResource.bind;
@@ -176,17 +244,39 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         ? Option.some(SameOrigin.toOrigin(bound))
         : Option.none<string>();
 
-    const operatorLog = yield* Effect.gen(function* () {
-      return yield* OperatorLog;
-    }).pipe(
-      Effect.provide(
-        OperatorLog.layer.pipe(
-          Layer.provide(OperatorLogRepositoryD1.layer),
-          Layer.provide(Layer.succeed(ControlDatabase, db)),
-          Layer.provide(SecureRandom.layerWebCrypto),
+    // The control plane's use cases, all writing to the one operator log.
+    const { operatorLog, signUpAllowlist, people, directory } =
+      yield* Effect.gen(function* () {
+        return {
+          operatorLog: yield* OperatorLog,
+          signUpAllowlist: yield* SignUpAllowlist,
+          people: yield* People,
+          directory: yield* TenantDirectory,
+        };
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            SignUpAllowlist.layer(yield* signUpList),
+            People.layer,
+            TenantDirectory.layer,
+          ).pipe(
+            Layer.provideMerge(OperatorLog.layer),
+            Layer.provide(Layer.succeed(Operators, operators)),
+            Layer.provide(
+              Layer.mergeAll(
+                OperatorLogRepositoryD1.layer,
+                SignUpAllowlistRepositoryD1.layer,
+                PeopleRepositoryD1.layer,
+                WorkspaceDirectoryRepositoryD1.layer,
+                EnvironmentRepositoryD1.layer,
+                ApiKeyRepositoryD1.layer,
+              ),
+            ),
+            Layer.provide(Layer.succeed(ControlDatabase, db)),
+            Layer.provide(SecureRandom.layerWebCrypto),
+          ),
         ),
-      ),
-    );
+      );
 
     /**
      * Sends a request on to the API Worker, under this Worker's own
@@ -325,6 +415,117 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       ),
     );
 
+    const signUp = HttpApiBuilder.group(AdminApi, "signUp", (handlers) =>
+      handlers
+        .handle("list", () =>
+          asOperator((operator) => signUpAllowlist.list(operator)),
+        )
+        .handle("allow", ({ payload }) =>
+          asOperator((operator) => signUpAllowlist.allow(operator, payload)),
+        )
+        .handle("disallow", ({ payload }) =>
+          asOperator((operator) => signUpAllowlist.disallow(operator, payload)),
+        ),
+    );
+
+    const peopleGroup = HttpApiBuilder.group(AdminApi, "people", (handlers) =>
+      handlers
+        .handle("list", ({ query }) =>
+          asOperator((operator) =>
+            people.list(operator, {
+              limit: query.limit ?? defaultDirectoryPageSize,
+              before: query.before,
+              email: query.email,
+            }),
+          ),
+        )
+        .handle("get", ({ params }) =>
+          asOperator((operator) => people.get(operator, params.userId)),
+        )
+        .handle("endSessions", ({ params, payload }) =>
+          asOperator((operator) =>
+            people.endSessions(operator, {
+              userId: params.userId,
+              reason: payload.reason,
+            }),
+          ),
+        )
+        .handle("disable", ({ params, payload }) =>
+          asOperator((operator) =>
+            people.disable(operator, {
+              userId: params.userId,
+              reason: payload.reason,
+            }),
+          ),
+        )
+        .handle("enable", ({ params, payload }) =>
+          asOperator((operator) =>
+            people.enable(operator, {
+              userId: params.userId,
+              reason: payload.reason,
+            }),
+          ),
+        ),
+    );
+
+    const directoryGroup = HttpApiBuilder.group(
+      AdminApi,
+      "directory",
+      (handlers) =>
+        handlers
+          .handle("workspaces", ({ query }) =>
+            asOperator((operator) =>
+              directory.listWorkspaces(operator, {
+                limit: query.limit ?? defaultDirectoryPageSize,
+                before: query.before,
+                name: query.name,
+              }),
+            ),
+          )
+          .handle("workspace", ({ params }) =>
+            asOperator((operator) =>
+              directory.getWorkspace(operator, params.workspaceId),
+            ),
+          )
+          .handle("environment", ({ params, query }) =>
+            asOperator((operator) =>
+              Effect.gen(function* () {
+                // The directory first: an environment it does not have is
+                // a 404, and its object is never woken.
+                const record = yield* directory.getEnvironment(
+                  operator,
+                  params.environmentId,
+                );
+                const object = EnvironmentClient.make(
+                  objects,
+                  params.environmentId,
+                );
+                const activity = yield* object.activity(
+                  query.window ?? defaultWindow,
+                );
+                const page = yield* object.listDeliveries({
+                  limit: recentDeliveries,
+                });
+                const presence = yield* object.presence();
+                return new OperatorEnvironment({
+                  record,
+                  activity: OperatorView.activity(activity),
+                  deliveries: page.items.map(OperatorView.delivery),
+                  presence: OperatorView.presence(presence),
+                });
+              }),
+            ),
+          )
+          .handle("revokeKey", ({ params, payload }) =>
+            asOperator((operator) =>
+              directory.revokeKey(operator, {
+                keyId: params.keyId,
+                reason: payload.reason,
+              }),
+            ),
+          ),
+    );
+
     /** Signs an operator in, and records it; anyone else is turned away. */
     const signInRoute = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
@@ -435,7 +636,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         Guard,
         RetryAfter,
       ).pipe(
-        Layer.provide([operator, log]),
+        Layer.provide([operator, log, signUp, peopleGroup, directoryGroup]),
         Layer.provide(AuthenticationLive),
         Layer.provide([HttpPlatform.layer, Etag.layer]),
         HttpRouter.toHttpEffect,

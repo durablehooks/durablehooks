@@ -231,8 +231,10 @@ With `DURABLEHOOKS_DOMAIN` the control plane is `admin.<domain>`. Each
 Worker takes its short name from the stage, so no other stage can take
 `prod`'s, and `prod` can never lose them.
 
-It still needs `DURABLEHOOKS_SIGNUP_ALLOWLIST` in its environment, or it
-closes sign-up. `DURABLEHOOKS_OPERATORS` says who may sign in to the
+It still needs `DURABLEHOOKS_SIGNUP_ALLOWLIST` in its environment, or only
+an address an operator adds in the control plane can sign up, and the first
+operator cannot. Once someone is in, operators let others in from the
+control plane, without a deploy. `DURABLEHOOKS_OPERATORS` says who may sign in to the
 control plane: addresses separated by commas, compared without regard to
 case, each the address of an ordinary account. Unset, nobody is an
 operator and the control plane refuses everyone. Removing an address and
