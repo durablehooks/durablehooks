@@ -44,10 +44,17 @@ export const TargetKind = Schema.String.check(
 );
 export type TargetKind = typeof TargetKind.Type;
 
-/** What an action was done to: a kind and that thing's identifier. */
+/**
+ * What an action was done to: a kind and that thing's identifier, and what
+ * it was called then, where the identifier alone would not say once the
+ * thing is gone (a deleted environment's slug).
+ */
 export const Target = Schema.Struct({
   kind: TargetKind,
   id: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+  label: Schema.optionalKey(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+  ),
 });
 export type Target = typeof Target.Type;
 

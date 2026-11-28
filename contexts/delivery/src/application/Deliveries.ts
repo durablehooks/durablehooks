@@ -10,6 +10,12 @@
  * `via: "listen"`, by a machine running `dh listen`, which is nudged
  * through `Listeners` and asks with `take`. The two never send each other's.
  *
+ * A paused environment (`PauseRepository`) hands nothing out: `claim` and
+ * `take` answer as they do when there is nothing to send, and the sweep
+ * does nothing and asks to be woken for nothing, until `resume` sets the
+ * wake-up again. What it holds can still be read, and an attempt already
+ * under way is still recorded.
+ *
  * A delivery is sent at least once, not exactly once. A message can be lost
  * between the environment and a dispatcher, and a dispatcher can stop after
  * sending and before reporting. Both leave the delivery pending, and `sweep`
@@ -44,6 +50,7 @@ import { RequestId } from "../domain/RequestId.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { DispatchQueue } from "./DispatchQueue.ts";
 import { Listeners } from "./Listeners.ts";
+import { PauseRepository } from "./PauseRepository.ts";
 import { RequestRepository } from "./RequestRepository.ts";
 import { Wakeup } from "./Wakeup.ts";
 
@@ -189,6 +196,26 @@ export class Deliveries extends Context.Service<
      */
     readonly scheduleSweep: Effect.Effect<void, PersistenceError>;
 
+    /**
+     * Pauses the environment, unless it is paused already, and answers
+     * since when it is paused. Whatever wake-up was set is taken back.
+     */
+    readonly pause: Effect.Effect<DateTime.Utc, PersistenceError>;
+
+    /**
+     * Ends a pause, and asks to be woken for whatever fell due during it,
+     * so it goes out; the machine listening is nudged at once if a delivery
+     * is waiting for one. Resuming an environment that is not paused only
+     * does the same, which is harmless.
+     */
+    readonly resume: Effect.Effect<void, PersistenceError>;
+
+    /** Since when the environment is paused, or `None`. */
+    readonly pausedSince: Effect.Effect<
+      Option.Option<DateTime.Utc>,
+      PersistenceError
+    >;
+
     /** One page of deliveries, newest first. */
     readonly list: (
       query: ListDeliveriesQuery,
@@ -217,7 +244,11 @@ export class Deliveries extends Context.Service<
       const queue = yield* DispatchQueue;
       const listeners = yield* Listeners;
       const wakeup = yield* Wakeup;
+      const pauses = yield* PauseRepository;
       const random = yield* SecureRandom.SecureRandom;
+
+      /** Whether the environment is paused: then nothing is handed out. */
+      const paused = Effect.map(pauses.pausedSince, Option.isSome);
 
       const find = Effect.fnUntraced(function* (id: DeliveryId) {
         const found = yield* deliveries.findById(id);
@@ -260,6 +291,9 @@ export class Deliveries extends Context.Service<
 
       const claim = Effect.fn("Deliveries.claim")(function* (id: DeliveryId) {
         yield* Effect.annotateCurrentSpan({ "durablehooks.delivery.id": id });
+        if (yield* paused) {
+          return Option.none<DispatchJob>();
+        }
         const now = yield* DateTime.now;
         const found = yield* deliveries.findById(id);
         // A machine's delivery is never the dispatcher's to send, so a
@@ -275,6 +309,9 @@ export class Deliveries extends Context.Service<
       });
 
       const take = Effect.gen(function* () {
+        if (yield* paused) {
+          return Option.none<DispatchJob>();
+        }
         const now = yield* DateTime.now;
         const found = yield* deliveries.oldestForMachine(now);
         if (Option.isNone(found)) {
@@ -362,6 +399,18 @@ export class Deliveries extends Context.Service<
       });
 
       const sweep = Effect.gen(function* () {
+        if (yield* paused) {
+          // Nothing is queued, nobody is nudged, nothing is failed, and no
+          // wake-up is kept: `resume` asks for one again.
+          yield* wakeup.cancel;
+          return new Swept({
+            requeued: [],
+            waiting: [],
+            offered: [],
+            givenUp: [],
+            nextWakeAt: null,
+          });
+        }
         const now = yield* DateTime.now;
         const due = yield* deliveries.due({ now, limit: sweepBatchSize });
         yield* Effect.annotateCurrentSpan({
@@ -452,8 +501,30 @@ export class Deliveries extends Context.Service<
       }).pipe(Effect.withSpan("Deliveries.sweep"));
 
       const scheduleSweep = Effect.gen(function* () {
+        if (yield* paused) {
+          return;
+        }
         yield* wakeForNextDue(yield* DateTime.now);
       }).pipe(Effect.withSpan("Deliveries.scheduleSweep"));
+
+      const pause = Effect.gen(function* () {
+        const since = yield* pauses.pause(yield* DateTime.now);
+        yield* wakeup.cancel;
+        return since;
+      }).pipe(Effect.withSpan("Deliveries.pause"));
+
+      const resume = Effect.gen(function* () {
+        yield* pauses.resume;
+        const now = yield* DateTime.now;
+        // A machine that asked while paused was told there was nothing, and
+        // waits to be nudged: tell it now, rather than when the sweep next
+        // comes round to its deliveries.
+        if (Option.isSome(yield* deliveries.oldestForMachine(now))) {
+          yield* listeners.nudge;
+        }
+        // What fell due while paused is due now, so this wakes at once.
+        yield* wakeForNextDue(now);
+      }).pipe(Effect.withSpan("Deliveries.resume"));
 
       const recordAttempt = Effect.fn("Deliveries.recordAttempt")(function* (
         input: RecordAttemptInput,
@@ -524,6 +595,9 @@ export class Deliveries extends Context.Service<
         recordAttempt,
         sweep,
         scheduleSweep,
+        pause,
+        resume,
+        pausedSince: pauses.pausedSince,
         list,
         get,
         ofRequest,

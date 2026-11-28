@@ -30,5 +30,10 @@ export class ApiKeyRepository extends Context.Service<
 
     /** Stores a key as it now is: its last use and its revocation. */
     readonly save: (key: ApiKey) => Effect.Effect<void, PersistenceError>;
+
+    /** Removes every key of an environment, revoked or not. */
+    readonly removeByEnvironment: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<void, PersistenceError>;
   }
 >()("@durablehooks/tenancy/application/ApiKeyRepository") {}

@@ -40,6 +40,7 @@ import {
   DeliveryWire,
   DispatchJobWire,
   type EnvironmentRpc,
+  PausedSinceWire,
   PresenceWire,
   ReceivedWire,
   RecordAttemptWire,
@@ -47,6 +48,7 @@ import {
   RequestsQueryWire,
   RequestWire,
   RoutingDefinitionWire,
+  SinceWire,
 } from "./Environment.ts";
 
 // Both sides encode and decode with the same Schemas, from the same build.
@@ -75,6 +77,8 @@ const decodeRouting = decode(AppliedRoutingWire);
 const encodeAttempt = encode(RecordAttemptWire);
 const encodeDefinition = encode(RoutingDefinitionWire);
 const decodePresence = decode(PresenceWire);
+const decodeSince = decode(SinceWire);
+const decodePausedSince = decode(PausedSinceWire);
 
 /**
  * The call never got an answer from the environment object: the object could
@@ -189,6 +193,25 @@ export const make = <Stub extends EnvironmentStub>(
     /** Who is listening through the relay, or nobody. */
     presence: () =>
       reachable(stub.presence()).pipe(Effect.flatMap(decodePresence)),
+
+    /** Pauses the environment; answers since when it is paused. */
+    pause: () => reachable(stub.pause()).pipe(Effect.flatMap(decodeSince)),
+
+    /** Ends a pause, and has what is owed sent. */
+    resume: () => reachable(stub.resume()),
+
+    /** Since when the environment is paused, or `None`. */
+    pausedSince: () =>
+      reachable(stub.pausedSince()).pipe(
+        Effect.flatMap(decodePausedSince),
+        Effect.map(Option.fromNullishOr),
+      ),
+
+    /**
+     * Empties the object for good and leaves it refusing every call.
+     * Purging a purged object succeeds.
+     */
+    purge: () => reachable(stub.purge()),
 
     /**
      * Passes a relay upgrade to the object and gives back its answer: the

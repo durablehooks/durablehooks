@@ -11,7 +11,10 @@
  *
  * Every endpoint is behind `OperatorAuthentication`, which gives the handler
  * the operator calling. What an operator is shown is who may sign up, the
- * people with accounts, the directory and the operator log.
+ * people with accounts, the directory and the operator log. What an
+ * operator can change is who may sign up, people's sessions and accounts,
+ * keys, and whether an environment is suspended or exists at all; each
+ * change is in the operator log.
  *
  * **Never a tenant's webhooks.** This is the owner's decision, not a
  * default. Of an environment's data an operator sees only what the
@@ -48,6 +51,7 @@ import { AllowedAddressNotFound } from "@durablehooks/tenancy/application/SignUp
 import {
   EnvironmentNotFound,
   EnvironmentRecord,
+  EnvironmentSlugMismatch,
   WorkspaceDetail,
   WorkspaceNotFound,
   WorkspacePage,
@@ -57,6 +61,7 @@ import {
   EmailAddress,
 } from "@durablehooks/tenancy/domain/AllowedAddress";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
+import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { Operator } from "@durablehooks/tenancy/domain/Operator";
 import {
   OperatorActionId,
@@ -186,6 +191,15 @@ export class OperatorPresence extends Schema.Class<OperatorPresence>(
 export class OperatorEnvironment extends Schema.Class<OperatorEnvironment>(
   "@durablehooks/api/OperatorEnvironment",
 )({
+  /**
+   * Whether it is suspended, as its object says: the object enforces it,
+   * so this is the truth. `record.environment.suspendedAt` is the
+   * directory's copy, written after the object; it differs only when a
+   * suspend or resume failed part-way, which running it again puts right.
+   */
+  suspended: Schema.Boolean,
+  /** Since when it is suspended, as its object says; `null` when it is not. */
+  suspendedAt: Schema.NullOr(Schema.DateTimeUtc),
   record: EnvironmentRecord,
   activity: OperatorActivity,
   /** Newest first, at most `recentDeliveries`. */
@@ -385,6 +399,70 @@ export class DirectoryGroup extends HttpApiGroup.make("directory")
           "Show an environment: its record, keys, counts, newest deliveries and whether a machine is listening",
         description:
           "Never a webhook's body or headers, and of a destination only its URL's host.",
+      }),
+    ),
+    HttpApiEndpoint.post(
+      "suspendEnvironment",
+      "/directory/environments/:environmentId/suspend",
+      {
+        params: { environmentId: EnvironmentId },
+        payload: Because,
+        success: OperatorEnvironment,
+        error: [
+          EnvironmentNotFound.pipe(HttpApiSchema.status(404)),
+          ...unavailable,
+        ],
+      },
+    ).annotateMerge(
+      OpenApi.annotations({
+        summary: "Suspend an environment: it accepts and sends nothing",
+        description:
+          "Webhooks to its address are answered 403 and not stored, and nothing is sent, to a destination or to a machine listening. Its tenants can still read it and apply routing. Suspending one already suspended keeps the time it was first suspended.",
+      }),
+    ),
+    HttpApiEndpoint.post(
+      "resumeEnvironment",
+      "/directory/environments/:environmentId/resume",
+      {
+        params: { environmentId: EnvironmentId },
+        payload: Because,
+        success: OperatorEnvironment,
+        error: [
+          EnvironmentNotFound.pipe(HttpApiSchema.status(404)),
+          ...unavailable,
+        ],
+      },
+    ).annotateMerge(
+      OpenApi.annotations({
+        summary: "Resume a suspended environment",
+        description:
+          "It accepts webhooks again, and what was pending is sent. A delivery for a machine that is more than an hour old is failed, as it would have been.",
+      }),
+    ),
+    HttpApiEndpoint.post(
+      "deleteEnvironment",
+      "/directory/environments/:environmentId/delete",
+      {
+        params: { environmentId: EnvironmentId },
+        payload: Schema.Struct({
+          /**
+           * The environment's slug, as a check that it is the one meant.
+           * Required while its record exists.
+           */
+          slug: Schema.optional(EnvironmentSlug),
+          reason: Reason,
+        }),
+        success: HttpApiSchema.NoContent,
+        error: [
+          EnvironmentSlugMismatch.pipe(HttpApiSchema.status(409)),
+          ...unavailable,
+        ],
+      },
+    ).annotateMerge(
+      OpenApi.annotations({
+        summary: "Delete an environment and all of its webhook data, for good",
+        description:
+          "Its keys and its record go first, so the API and ingest no longer know it, then everything its object holds. Refused with 409 unless `slug` is the environment's. An environment whose record is already gone is purged again and the answer is 204, so a delete that stopped part-way is finished by sending it again; without a record there is no slug to check, and none is needed.",
       }),
     ),
     HttpApiEndpoint.post("revokeKey", "/directory/keys/:keyId/revoke", {

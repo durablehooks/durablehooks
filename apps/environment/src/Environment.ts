@@ -10,6 +10,10 @@
  * and class instances do not survive it. So every result, and every argument
  * that is more than strings and bytes, is the JSON form of its Schema, and
  * the other side decodes it back.
+ *
+ * An environment that was deleted keeps an object that holds nothing but a
+ * marker saying so (`EnvironmentLive.ts`), and every call to it fails with
+ * `EnvironmentGone`, forever.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Presence } from "@durablehooks/api/Relay";
@@ -23,6 +27,7 @@ import {
   RecordAttemptInput,
 } from "@durablehooks/delivery/application/Deliveries";
 import {
+  EnvironmentPaused,
   type IncomingRequest,
   ListRequestsQuery,
   PayloadTooLarge,
@@ -59,10 +64,24 @@ export const RecordAttemptWire = Schema.toCodecJson(RecordAttemptInput);
 export const RoutingDefinitionWire = Schema.toCodecJson(RoutingDefinition);
 export const AppliedRoutingWire = Schema.toCodecJson(AppliedRouting);
 export const PresenceWire = Schema.toCodecJson(Presence);
+export const PausedSinceWire = Schema.toCodecJson(
+  Schema.NullOr(Schema.DateTimeUtc),
+);
+export const SinceWire = Schema.toCodecJson(Schema.DateTimeUtc);
+
+/**
+ * The environment was deleted: its object holds none of its data, accepts
+ * nothing and answers nothing, and never will again. A caller answers as it
+ * would for an environment that never existed.
+ */
+export class EnvironmentGone extends Schema.TaggedError<EnvironmentGone>()(
+  "EnvironmentGone",
+  {},
+) {}
 
 type Call<Wire extends Schema.Top, E = never> = Effect.Effect<
   Wire["Encoded"],
-  E | PersistenceError,
+  E | EnvironmentGone | PersistenceError,
   RuntimeContext
 >;
 
@@ -73,7 +92,7 @@ export interface EnvironmentRpc {
    */
   readonly receive: (
     input: IncomingRequest,
-  ) => Call<typeof ReceivedWire, PayloadTooLarge>;
+  ) => Call<typeof ReceivedWire, PayloadTooLarge | EnvironmentPaused>;
 
   /** One page of requests, newest first. */
   readonly listRequests: (
@@ -111,7 +130,7 @@ export interface EnvironmentRpc {
     id: DeliveryId,
   ) => Effect.Effect<
     (typeof DispatchJobWire)["Encoded"] | null,
-    PersistenceError,
+    EnvironmentGone | PersistenceError,
     RuntimeContext
   >;
 
@@ -138,9 +157,36 @@ export interface EnvironmentRpc {
    */
   readonly presence: () => Effect.Effect<
     (typeof PresenceWire)["Encoded"],
-    never,
+    EnvironmentGone,
     RuntimeContext
   >;
+
+  /**
+   * Pauses the environment, for an operator's suspension: it accepts no
+   * webhook and sends nothing until it is resumed, and reads still work.
+   * Answers since when it is paused; pausing twice keeps the first time.
+   */
+  readonly pause: () => Call<typeof SinceWire>;
+
+  /** Ends a pause, and sets the wake-up again so what is owed goes out. */
+  readonly resume: () => Effect.Effect<
+    void,
+    EnvironmentGone | PersistenceError,
+    RuntimeContext
+  >;
+
+  /** Since when the environment is paused, or `null`. */
+  readonly pausedSince: () => Call<typeof PausedSinceWire>;
+
+  /**
+   * Deletes everything the environment holds, for good: closes the relay's
+   * socket, takes back the alarm, empties storage and leaves only the
+   * marker that it is gone. From then on every call fails with
+   * `EnvironmentGone`. Purging a purged object succeeds and changes
+   * nothing, so a delete that stopped part-way is finished by running it
+   * again.
+   */
+  readonly purge: () => Effect.Effect<void, PersistenceError, RuntimeContext>;
 }
 
 /**
@@ -154,6 +200,8 @@ export class Environment extends Cloudflare.DurableObject<
 >()("Environment", {
   errors: [
     PayloadTooLarge,
+    EnvironmentPaused,
+    EnvironmentGone,
     RequestNotFound,
     DeliveryNotFound,
     PersistenceError,

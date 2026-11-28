@@ -27,6 +27,7 @@ import * as RequestId from "../domain/RequestId.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { DispatchQueue } from "./DispatchQueue.ts";
 import { Listeners } from "./Listeners.ts";
+import { PauseRepository } from "./PauseRepository.ts";
 import { RequestRepository } from "./RequestRepository.ts";
 import { Wakeup } from "./Wakeup.ts";
 
@@ -130,6 +131,17 @@ export class PayloadTooLarge extends Schema.TaggedError<PayloadTooLarge>()(
   },
 ) {}
 
+/**
+ * The environment is paused: it accepts no webhook until it is resumed.
+ * Nothing was stored, so a sender that tries again later is not refused
+ * then. It carries nothing: it crosses from the environment's object to
+ * ingest as plain data, and nobody refused needs to know since when.
+ */
+export class EnvironmentPaused extends Schema.TaggedError<EnvironmentPaused>()(
+  "EnvironmentPaused",
+  {},
+) {}
+
 export class RequestNotFound extends Schema.TaggedError<RequestNotFound>()(
   "RequestNotFound",
   {
@@ -147,14 +159,18 @@ export class Requests extends Context.Service<
      * then hands the dispatcher's deliveries to the dispatch queue, and
      * nudges the machine listening if any delivery is a machine's to send.
      *
-     * It succeeds once the webhook is stored. If the queue then refuses the
+     * A paused environment refuses it with `EnvironmentPaused`, and stores
+     * nothing. It succeeds once the webhook is stored. If the queue then refuses the
      * deliveries, they stay `pending`: the webhook is safe, it has not been
      * sent on yet, and `Deliveries.sweep` queues them again. A nudge that
      * goes nowhere is the same: the delivery waits, and the sweep nudges.
      */
     readonly receive: (
       input: ReceiveRequestInput,
-    ) => Effect.Effect<Received, PayloadTooLarge | PersistenceError>;
+    ) => Effect.Effect<
+      Received,
+      PayloadTooLarge | EnvironmentPaused | PersistenceError
+    >;
 
     /** One page of requests, newest first. */
     readonly list: (
@@ -175,6 +191,7 @@ export class Requests extends Context.Service<
       const queue = yield* DispatchQueue;
       const listeners = yield* Listeners;
       const wakeup = yield* Wakeup;
+      const pause = yield* PauseRepository;
       const random = yield* SecureRandom.SecureRandom;
       const withRandom = Effect.provideService(
         SecureRandom.SecureRandom,
@@ -184,6 +201,10 @@ export class Requests extends Context.Service<
       const receive = Effect.fn("Requests.receive")(function* (
         input: ReceiveRequestInput,
       ) {
+        const paused = yield* pause.pausedSince;
+        if (Option.isSome(paused)) {
+          return yield* new EnvironmentPaused({});
+        }
         const size = input.body.byteLength;
         if (size > maxBodyBytes) {
           return yield* new PayloadTooLarge({ size, limit: maxBodyBytes });

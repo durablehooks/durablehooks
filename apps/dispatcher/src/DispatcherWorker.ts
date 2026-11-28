@@ -9,7 +9,9 @@
  *
  * A message can arrive more than once. That is safe: an environment only
  * hands out a job for a delivery that is still pending, so a repeat finds
- * nothing to send.
+ * nothing to send. A paused environment hands out nothing either, and a
+ * deleted one refuses: both messages are acknowledged and dropped, and the
+ * paused environment's sweep queues the delivery again once it is resumed.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { DispatchMessage } from "@durablehooks/delivery/application/DispatchQueue";
@@ -45,7 +47,14 @@ export default class DispatcherWorker extends Cloudflare.Worker<DispatcherWorker
         message.environmentId,
       );
 
-      const job = yield* environment.claimDelivery(message.deliveryId);
+      // A deleted environment has nothing to send, now or ever.
+      const job = yield* environment
+        .claimDelivery(message.deliveryId)
+        .pipe(
+          Effect.catchTag("EnvironmentGone", () =>
+            Effect.succeed(Option.none()),
+          ),
+        );
       if (Option.isNone(job)) {
         return;
       }

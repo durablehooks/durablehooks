@@ -95,7 +95,14 @@ export const layer = Layer.effect(
         .where(eq(apiKeys.id, key.id));
     }, failAs("ApiKeyRepository.save"));
 
+    const removeByEnvironment = Effect.fn(
+      "ApiKeyRepository.removeByEnvironment",
+    )(function* (environmentId: EnvironmentId) {
+      yield* db.delete(apiKeys).where(eq(apiKeys.environmentId, environmentId));
+    }, failAs("ApiKeyRepository.removeByEnvironment"));
+
     return ApiKeyRepository.of({
+      removeByEnvironment,
       add,
       findBySecretHash,
       findById,

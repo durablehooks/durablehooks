@@ -19,7 +19,11 @@ export class Forbidden extends Schema.TaggedError<Forbidden>()("Forbidden", {
   message: Schema.String,
 }) {}
 
-const noEnvironment = new Forbidden({
+/**
+ * The refusal for an environment the caller may not reach, which is also
+ * how one that does not exist is answered: the two are never told apart.
+ */
+export const noEnvironment = new Forbidden({
   message: "You do not have access to this environment.",
 });
 const noWorkspace = new Forbidden({

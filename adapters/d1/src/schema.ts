@@ -33,6 +33,13 @@ export const environments = sqliteTable(
     name: text("name").notNull(),
     /** Milliseconds since the Unix epoch. */
     createdAt: integer("created_at").notNull(),
+    /**
+     * When an operator suspended it, in milliseconds since the Unix epoch;
+     * `NULL` when it is not suspended. A copy, for the directory and for
+     * tenants to see: the environment's object holds the truth and is
+     * written first.
+     */
+    suspendedAt: integer("suspended_at"),
   },
   (table) => [
     uniqueIndex("environments_slug").on(table.slug),
@@ -79,6 +86,8 @@ export const operatorLog = sqliteTable("operator_log", {
   action: text("action").notNull(),
   targetKind: text("target_kind"),
   targetId: text("target_id"),
+  /** What the target was called then, such as a deleted environment's slug. */
+  targetLabel: text("target_label"),
   reason: text("reason"),
   /** `started`, `succeeded`, `failed` or `interrupted`. */
   outcome: text("outcome").notNull(),

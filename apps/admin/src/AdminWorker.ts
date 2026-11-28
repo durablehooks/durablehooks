@@ -9,7 +9,9 @@
  * (`SignUpAllowlist`, `People`, `TenantDirectory`), and the environment
  * objects, to ask one for its counts, newest deliveries and listener. What
  * those answer is narrowed to what an operator may see (`OperatorView.ts`)
- * before it leaves here: never a webhook's body or headers.
+ * before it leaves here: never a webhook's body or headers. Through the same
+ * binding it suspends, resumes and purges an environment's object, as
+ * `TenantDirectory`'s `EnvironmentStore`.
  *
  * - **Who may.** An operator is a person whose account's address is on
  *   `DURABLEHOOKS_OPERATORS` (`Operators`). The caller is resolved on every
@@ -53,16 +55,24 @@ import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepository
 import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
 import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
 import * as WorkspaceDirectoryRepositoryD1 from "@durablehooks/d1/WorkspaceDirectoryRepositoryD1";
-import { Environment } from "@durablehooks/environment/Environment";
+import {
+  Environment,
+  type EnvironmentGone,
+} from "@durablehooks/environment/Environment";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
-import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
+import { EnvironmentStore } from "@durablehooks/tenancy/application/EnvironmentStore";
 import { Operators } from "@durablehooks/tenancy/application/Operators";
 import { People } from "@durablehooks/tenancy/application/People";
 import { SignUpAllowlist } from "@durablehooks/tenancy/application/SignUpAllowlist";
-import { TenantDirectory } from "@durablehooks/tenancy/application/TenantDirectory";
+import {
+  EnvironmentNotFound,
+  type EnvironmentRecord,
+  TenantDirectory,
+} from "@durablehooks/tenancy/application/TenantDirectory";
 import type { Operator } from "@durablehooks/tenancy/domain/Operator";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { RuntimeContext, Stage } from "alchemy";
@@ -244,6 +254,58 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         ? Option.some(SameOrigin.toOrigin(bound))
         : Option.none<string>();
 
+    /**
+     * The environment objects, as the directory's `EnvironmentStore`. An
+     * object that cannot be reached is a store that could not answer. One
+     * that says it is gone while its record exists breaks the order a
+     * delete keeps (the record goes before the object is purged): a defect.
+     */
+    const store = (operation: string) =>
+      Effect.mapError(
+        (error: EnvironmentClient.EnvironmentUnreachable | PersistenceError) =>
+          error._tag === "PersistenceError"
+            ? error
+            : new PersistenceError({
+                operation: `EnvironmentStore.${operation}`,
+                cause: error,
+              }),
+      );
+    const goneWithARecord = <A, E, R>(
+      call: Effect.Effect<A, E | EnvironmentGone, R>,
+    ): Effect.Effect<A, Exclude<E, EnvironmentGone>, R> =>
+      call.pipe(
+        Effect.catchIf(
+          (error): error is EnvironmentGone =>
+            Predicate.isTagged(error, "EnvironmentGone"),
+          (error) => Effect.die(error),
+        ),
+      ) as Effect.Effect<A, Exclude<E, EnvironmentGone>, R>;
+    const EnvironmentStoreLive = Layer.succeed(
+      EnvironmentStore,
+      EnvironmentStore.of({
+        suspend: (id) =>
+          EnvironmentClient.make(objects, id)
+            .pause()
+            .pipe(
+              goneWithARecord,
+              store("suspend"),
+              Effect.provide(RuntimeContext.phantom),
+            ),
+        resume: (id) =>
+          EnvironmentClient.make(objects, id)
+            .resume()
+            .pipe(
+              goneWithARecord,
+              store("resume"),
+              Effect.provide(RuntimeContext.phantom),
+            ),
+        purge: (id) =>
+          EnvironmentClient.make(objects, id)
+            .purge()
+            .pipe(store("purge"), Effect.provide(RuntimeContext.phantom)),
+      }),
+    );
+
     // The control plane's use cases, all writing to the one operator log.
     const { operatorLog, signUpAllowlist, people, directory } =
       yield* Effect.gen(function* () {
@@ -264,6 +326,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
             Layer.provide(Layer.succeed(Operators, operators)),
             Layer.provide(
               Layer.mergeAll(
+                EnvironmentStoreLive,
                 OperatorLogRepositoryD1.layer,
                 SignUpAllowlistRepositoryD1.layer,
                 PeopleRepositoryD1.layer,
@@ -468,6 +531,42 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         ),
     );
 
+    /**
+     * One environment as an operator sees it: its record, and from its
+     * object whether it is suspended, its counts, newest deliveries and
+     * listener, narrowed by `OperatorView`. An object that says it is gone
+     * was deleted since its record was read.
+     */
+    const operatorView = (
+      record: EnvironmentRecord,
+      window: typeof defaultWindow | undefined = undefined,
+    ) =>
+      Effect.gen(function* () {
+        const object = EnvironmentClient.make(objects, record.environment.id);
+        const suspendedAt = yield* object.pausedSince();
+        const activity = yield* object.activity(window ?? defaultWindow);
+        const page = yield* object.listDeliveries({
+          limit: recentDeliveries,
+        });
+        const presence = yield* object.presence();
+        return new OperatorEnvironment({
+          suspended: Option.isSome(suspendedAt),
+          suspendedAt: Option.getOrNull(suspendedAt),
+          record,
+          activity: OperatorView.activity(activity),
+          deliveries: page.items.map(OperatorView.delivery),
+          presence: OperatorView.presence(presence),
+        });
+      }).pipe(
+        Effect.catchTag("EnvironmentGone", () =>
+          Effect.fail(
+            new EnvironmentNotFound({
+              environmentId: record.environment.id,
+            }),
+          ),
+        ),
+      );
+
     const directoryGroup = HttpApiBuilder.group(
       AdminApi,
       "directory",
@@ -496,23 +595,36 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
                   operator,
                   params.environmentId,
                 );
-                const object = EnvironmentClient.make(
-                  objects,
-                  params.environmentId,
-                );
-                const activity = yield* object.activity(
-                  query.window ?? defaultWindow,
-                );
-                const page = yield* object.listDeliveries({
-                  limit: recentDeliveries,
-                });
-                const presence = yield* object.presence();
-                return new OperatorEnvironment({
-                  record,
-                  activity: OperatorView.activity(activity),
-                  deliveries: page.items.map(OperatorView.delivery),
-                  presence: OperatorView.presence(presence),
-                });
+                return yield* operatorView(record, query.window);
+              }),
+            ),
+          )
+          .handle("suspendEnvironment", ({ params, payload }) =>
+            asOperator((operator) =>
+              directory
+                .suspendEnvironment(operator, {
+                  environmentId: params.environmentId,
+                  reason: payload.reason,
+                })
+                .pipe(Effect.flatMap((record) => operatorView(record))),
+            ),
+          )
+          .handle("resumeEnvironment", ({ params, payload }) =>
+            asOperator((operator) =>
+              directory
+                .resumeEnvironment(operator, {
+                  environmentId: params.environmentId,
+                  reason: payload.reason,
+                })
+                .pipe(Effect.flatMap((record) => operatorView(record))),
+            ),
+          )
+          .handle("deleteEnvironment", ({ params, payload }) =>
+            asOperator((operator) =>
+              directory.deleteEnvironment(operator, {
+                environmentId: params.environmentId,
+                slug: payload.slug,
+                reason: payload.reason,
               }),
             ),
           )

@@ -79,6 +79,7 @@ export class Environments extends Context.Service<
           slug: yield* withRandom(EnvironmentSlug.generate),
           name: input.name,
           createdAt: yield* DateTime.now,
+          suspendedAt: null,
         });
         yield* environments.add(environment);
         return environment;

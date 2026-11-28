@@ -2,11 +2,14 @@
  * What this package's tests run on: the tenancy use cases, on the real
  * repositories, on a fresh in-memory SQLite database with the committed
  * migrations applied. Only workspaces are a stand-in, because they belong to
- * the sign-in system: here they are a list in memory.
+ * the sign-in system: here they are a list in memory. So is the store of an
+ * environment's webhook data, which is an object elsewhere: here it records
+ * what it was asked.
  */
 import { Access } from "@durablehooks/tenancy/application/Access";
 import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
+import { EnvironmentStore } from "@durablehooks/tenancy/application/EnvironmentStore";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
 import { OperatorLogRepository } from "@durablehooks/tenancy/application/OperatorLogRepository";
 import { Operators } from "@durablehooks/tenancy/application/Operators";
@@ -25,7 +28,9 @@ import { SqliteClient } from "@effect/sql-sqlite-bun";
 import * as BunDrizzle from "drizzle-orm/effect-sqlite-bun";
 import { migrate } from "drizzle-orm/effect-sqlite-bun/migrator";
 import { type SQL, sql } from "drizzle-orm";
-import { DateTime, Effect, Layer, Ref } from "effect";
+import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { Context, DateTime, Effect, Layer, Option, Ref } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as ApiKeyRepositoryD1 from "../src/ApiKeyRepositoryD1.ts";
 import { ControlDatabase } from "../src/ControlDatabase.ts";
@@ -212,6 +217,74 @@ export const operator = new Operator({
 });
 
 /**
+ * The store of a test: whether each environment is suspended, which were
+ * purged, every call in order, and a switch to make the next calls fail.
+ */
+export class TestStore extends Context.Service<
+  TestStore,
+  {
+    readonly suspended: Ref.Ref<ReadonlyMap<EnvironmentId, DateTime.Utc>>;
+    readonly purged: Ref.Ref<ReadonlyArray<EnvironmentId>>;
+    readonly calls: Ref.Ref<ReadonlyArray<string>>;
+    readonly broken: Ref.Ref<boolean>;
+  }
+>()("@durablehooks/d1/test/TestStore") {
+  static readonly layer = Layer.effect(
+    TestStore,
+    Effect.all({
+      suspended: Ref.make<ReadonlyMap<EnvironmentId, DateTime.Utc>>(new Map()),
+      purged: Ref.make<ReadonlyArray<EnvironmentId>>([]),
+      calls: Ref.make<ReadonlyArray<string>>([]),
+      broken: Ref.make(false),
+    }),
+  );
+}
+
+const EnvironmentStoreTest = Layer.effect(
+  EnvironmentStore,
+  Effect.gen(function* () {
+    const test = yield* TestStore;
+    const call = (name: string, id: EnvironmentId) =>
+      Effect.gen(function* () {
+        yield* Ref.update(test.calls, (all) => [...all, `${name} ${id}`]);
+        if (yield* Ref.get(test.broken)) {
+          return yield* new PersistenceError({
+            operation: `EnvironmentStore.${name}`,
+            cause: "the store is down",
+          });
+        }
+      });
+    return EnvironmentStore.of({
+      suspend: (id) =>
+        Effect.gen(function* () {
+          yield* call("suspend", id);
+          const now = yield* DateTime.now;
+          return yield* Ref.modify(test.suspended, (all) => {
+            const since = Option.getOrElse(
+              Option.fromNullishOr(all.get(id)),
+              () => now,
+            );
+            return [since, new Map([...all, [id, since]])];
+          });
+        }),
+      resume: (id) =>
+        Effect.gen(function* () {
+          yield* call("resume", id);
+          yield* Ref.update(
+            test.suspended,
+            (all) => new Map([...all].filter(([key]) => key !== id)),
+          );
+        }),
+      purge: (id) =>
+        Effect.gen(function* () {
+          yield* call("purge", id);
+          yield* Ref.update(test.purged, (all) => [...all, id]);
+        }),
+    });
+  }),
+);
+
+/**
  * The control plane's use cases, and what the sign-in system asks, on the
  * real repositories and the real operator log, on one database.
  */
@@ -231,8 +304,10 @@ export const controlPlaneLayer = Layer.mergeAll(
       OperatorLogRepositoryD1.layer,
       EnvironmentRepositoryD1.layer,
       ApiKeyRepositoryD1.layer,
+      EnvironmentStoreTest,
     ),
   ),
+  Layer.provideMerge(TestStore.layer),
   Layer.provideMerge(TestDatabase),
   Layer.provide(SecureRandom.layerWebCrypto),
 );

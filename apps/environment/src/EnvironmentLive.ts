@@ -12,6 +12,25 @@
  * context, `Listeners`, through which it is nudged, and a caller of it, for
  * `Take` and `Outcome`. So it is built first, and its message handler is
  * given the use cases once they exist.
+ *
+ * **Paused.** An operator's suspension is the delivery context's pause
+ * (`Deliveries.pause`), kept in the environment's own database, so the
+ * rule that a paused environment takes nothing and sends nothing is
+ * decided and tested in one place, in that context. This file only passes
+ * the calls on, and has no rule of its own about it.
+ *
+ * **Gone.** A deleted environment's object is emptied by `purge`, which
+ * leaves one key in storage, `goneKey`. Migrations run when an instance is
+ * constructed (`Drizzle.DurableObject` applies whatever its history table
+ * lacks), and emptying storage drops that table too, so an emptied object
+ * constructed again would quietly recreate every table and take webhooks
+ * again. So the marker is read first, before the database is opened: an
+ * instance that finds it opens no database, runs no migration, and answers
+ * every call with `EnvironmentGone`. The instance that purged switches to
+ * the same answers at once, and keeps them until it is evicted; the next
+ * instance is constructed from the marker alone. It is not restarted with
+ * `state.abort`: a reset breaks the stubs other Workers hold for it, and
+ * their next calls fail as unreachable instead of being refused.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Cloudflare";
@@ -36,6 +55,7 @@ import { sourceOf } from "@durablehooks/routing/domain/Names";
 import { Database } from "@durablehooks/sqlite/Database";
 import * as DeliveryRepositorySqlite from "@durablehooks/sqlite/DeliveryRepositorySqlite";
 import { migrationsFromWorkspaceRoot } from "@durablehooks/sqlite/migrations";
+import * as PauseRepositorySqlite from "@durablehooks/sqlite/PauseRepositorySqlite";
 import * as RequestRepositorySqlite from "@durablehooks/sqlite/RequestRepositorySqlite";
 import * as RoutingRepositorySqlite from "@durablehooks/sqlite/RoutingRepositorySqlite";
 import * as StatsRepositorySqlite from "@durablehooks/sqlite/StatsRepositorySqlite";
@@ -43,6 +63,7 @@ import { relations } from "@durablehooks/sqlite/schema";
 import type { RuntimeContext } from "alchemy";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
+import { HttpServerResponse } from "effect/http";
 import { DeliveryDispatch } from "./DispatchQueueResource.ts";
 import * as RelaySockets from "./RelaySockets.ts";
 import {
@@ -55,6 +76,8 @@ import {
   DeliveryWire,
   DispatchJobWire,
   Environment,
+  EnvironmentGone,
+  PausedSinceWire,
   PresenceWire,
   ReceivedWire,
   RecordAttemptWire,
@@ -62,6 +85,7 @@ import {
   RequestsQueryWire,
   RequestWire,
   RoutingDefinitionWire,
+  SinceWire,
 } from "./Environment.ts";
 
 // Arguments arrive from another Worker as plain data, so they are checked
@@ -98,6 +122,20 @@ const encodeActivity = encode(ActivityWire);
 const encodeJob = encode(DispatchJobWire);
 const encodeRouting = encode(AppliedRoutingWire);
 const encodePresence = encode(PresenceWire);
+const encodeSince = encode(SinceWire);
+const encodePausedSince = encode(PausedSinceWire);
+
+/**
+ * The one key a deleted environment's storage keeps. Its presence is what
+ * makes an instance refuse everything instead of opening a database.
+ */
+const goneKey = "durablehooks.gone";
+
+const gone = Effect.fail(new EnvironmentGone({}));
+
+/** Closes a socket; one already closed throws, and that is fine. */
+const closeSocket = (socket: Cloudflare.WebSocket, reason: string) =>
+  Effect.try(() => socket.ws.close(1001, reason)).pipe(Effect.ignore);
 
 export default Environment.make(
   Effect.gen(function* () {
@@ -109,11 +147,95 @@ export default Environment.make(
     const state = yield* Cloudflare.DurableObjectState;
 
     return Effect.gen(function* () {
+      // Captured here so the adapters need nothing from their caller.
+      const runtime = yield* Effect.context<RuntimeContext>();
+
+      // An object has one alarm, and this is the only code that touches
+      // it: the sweep's wake-up, moved earlier when asked, never later, and
+      // taken back when the environment is paused or purged.
+      const alarm = {
+        noLaterThan: (time: DateTime.Utc) =>
+          Effect.gen(function* () {
+            const at = DateTime.toEpochMillis(time);
+            const set = yield* state.storage.getAlarm();
+            if (set === null || set > at) {
+              yield* state.storage.setAlarm(at);
+            }
+          }).pipe(Effect.provideContext(runtime)),
+        cancel: state.storage
+          .deleteAlarm()
+          .pipe(Effect.provideContext(runtime)),
+      };
+
+      /**
+       * Empties the object for good: closes every socket, takes back the
+       * alarm, deletes all of storage, then writes the marker. Each step
+       * is harmless to repeat, so a purge that stopped part-way is
+       * finished by purging again.
+       */
+      const purgeStorage = Effect.gen(function* () {
+        for (const socket of yield* state.getWebSockets()) {
+          yield* closeSocket(socket, "This environment was deleted.");
+        }
+        yield* alarm.cancel;
+        yield* state.storage.deleteAll();
+        yield* state.storage.put(goneKey, true);
+      }).pipe(Effect.withSpan("Environment.purge"));
+
+      /**
+       * What a purged object answers: `EnvironmentGone` to every call, a
+       * plain 404 to an upgrade, and a socket that somehow speaks is
+       * closed. Purging again only makes sure of the marker.
+       */
+      const goneHandlers = {
+        fetch: Effect.succeed(
+          HttpServerResponse.text("This environment was deleted.", {
+            status: 404,
+          }),
+        ),
+        webSocketMessage: (
+          socket: Cloudflare.WebSocket,
+          _message: string | ArrayBuffer,
+        ) => closeSocket(socket, "This environment was deleted."),
+        webSocketClose: (
+          socket: Cloudflare.WebSocket,
+          _code: number,
+          _reason: string,
+          _wasClean: boolean,
+        ) => closeSocket(socket, "This environment was deleted."),
+        webSocketError: (_socket: Cloudflare.WebSocket, _error: unknown) =>
+          Effect.void,
+        alarm: () => alarm.cancel,
+        presence: () => gone,
+        receive: (_input: unknown) => gone,
+        listRequests: (_query: unknown) => gone,
+        getRequest: (_id: unknown) => gone,
+        requestDeliveries: (_id: unknown) => gone,
+        activity: (_window: unknown) => gone,
+        listDeliveries: (_query: unknown) => gone,
+        getDelivery: (_id: unknown) => gone,
+        claimDelivery: (_id: unknown) => gone,
+        recordAttempt: (_input: unknown) => gone,
+        applyRouting: (_environmentId: unknown, _definition: unknown) => gone,
+        getRouting: () => gone,
+        pause: () => gone,
+        resume: () => gone,
+        pausedSince: () => gone,
+        purge: () => purgeStorage,
+      };
+
+      // Read before the database is opened: a purged object must not run
+      // its migrations, which would create its tables again.
+      if ((yield* state.storage.get<boolean>(goneKey)) === true) {
+        yield* Effect.logInfo(
+          "a deleted environment's object woke: it refuses",
+        );
+        return goneHandlers;
+      }
+
       // Runs when an instance wakes, before it answers any call: pending
       // migrations are applied to this instance's own database first.
       const db = yield* Drizzle.DurableObject({ migrations, relations });
-      // Captured here so the queue adapter needs nothing from its caller.
-      const runtime = yield* Effect.context<RuntimeContext>();
 
       const DispatchQueueLive = Layer.succeed(
         DispatchQueue,
@@ -126,21 +248,8 @@ export default Environment.make(
         }),
       );
 
-      // An object has one alarm, so the wake-up is that alarm: moved
-      // earlier when asked, never later.
-      const WakeupLive = Layer.succeed(
-        Wakeup,
-        Wakeup.of({
-          noLaterThan: (time) =>
-            Effect.gen(function* () {
-              const at = DateTime.toEpochMillis(time);
-              const set = yield* state.storage.getAlarm();
-              if (set === null || set > at) {
-                yield* state.storage.setAlarm(at);
-              }
-            }).pipe(Effect.provideContext(runtime)),
-        }),
-      );
+      // The wake-up is the object's one alarm.
+      const WakeupLive = Layer.succeed(Wakeup, Wakeup.of(alarm));
 
       // The relay's socket: its own module, beside the typed calls.
       const relay = yield* RelaySockets.make(state);
@@ -165,6 +274,7 @@ export default Environment.make(
               DeliveryRepositorySqlite.layer,
               RoutingRepositorySqlite.layer,
               StatsRepositorySqlite.layer,
+              PauseRepositorySqlite.layer,
             ),
           ),
           Layer.provide(
@@ -187,128 +297,191 @@ export default Environment.make(
         ),
       );
 
+      const sweepOnAlarm = deliveries.sweep.pipe(
+        Effect.tap((swept) =>
+          swept.requeued.length === 0
+            ? Effect.void
+            : Effect.logInfo("sweep queued pending deliveries again", {
+                count: swept.requeued.length,
+              }),
+        ),
+        Effect.tap((swept) =>
+          swept.offered.length === 0
+            ? Effect.void
+            : Effect.logInfo("sweep told the listener of deliveries", {
+                count: swept.offered.length,
+              }),
+        ),
+        Effect.tap((swept) =>
+          swept.givenUp.length === 0
+            ? Effect.void
+            : Effect.logInfo("sweep failed deliveries no machine took", {
+                count: swept.givenUp.length,
+              }),
+        ),
+        Effect.asVoid,
+        Effect.orDie,
+      );
+
+      /**
+       * Set by `purge`: from then on this instance answers as one
+       * constructed from the marker does, until it is evicted.
+       */
+      let purged = false;
+      const unlessPurged = <A, E, R>(
+        live: Effect.Effect<A, E, R>,
+        whenPurged: Effect.Effect<A, E | EnvironmentGone, R>,
+      ): Effect.Effect<A, E | EnvironmentGone, R> =>
+        Effect.suspend(() => (purged ? whenPurged : live));
+      const refuseIfPurged = <A, E, R>(live: Effect.Effect<A, E, R>) =>
+        unlessPurged(live, gone);
+
       return {
         // The runtime's handlers for the relay socket, which only the runtime
         // calls. Not type-checked against anything: see `RelaySockets.ts`.
-        fetch: relay.fetch,
+        fetch: Effect.suspend(() =>
+          purged ? goneHandlers.fetch : relay.fetch,
+        ),
         webSocketMessage: (
           socket: Cloudflare.WebSocket,
           message: string | ArrayBuffer,
         ) =>
-          relay
-            .webSocketMessage(socket, message)
-            .pipe(Effect.provideService(Deliveries, deliveries)),
+          Effect.suspend(() =>
+            purged
+              ? goneHandlers.webSocketMessage(socket, message)
+              : relay
+                  .webSocketMessage(socket, message)
+                  .pipe(Effect.provideService(Deliveries, deliveries)),
+          ),
         webSocketClose: relay.webSocketClose,
         webSocketError: relay.webSocketError,
-        presence: () => relay.presence.pipe(Effect.flatMap(encodePresence)),
+        presence: () =>
+          refuseIfPurged(relay.presence.pipe(Effect.flatMap(encodePresence))),
         // The wake-up asked for through `Wakeup`. A failure is rethrown so
         // Cloudflare runs the alarm again, backing off between tries.
         alarm: () =>
-          deliveries.sweep.pipe(
-            Effect.tap((swept) =>
-              swept.requeued.length === 0
-                ? Effect.void
-                : Effect.logInfo("sweep queued pending deliveries again", {
-                    count: swept.requeued.length,
-                  }),
+          Effect.suspend(() => (purged ? goneHandlers.alarm() : sweepOnAlarm)),
+        pause: () =>
+          refuseIfPurged(deliveries.pause.pipe(Effect.flatMap(encodeSince))),
+        resume: () => refuseIfPurged(deliveries.resume),
+        pausedSince: () =>
+          refuseIfPurged(
+            deliveries.pausedSince.pipe(
+              Effect.map(Option.getOrNull),
+              Effect.flatMap(encodePausedSince),
             ),
-            Effect.tap((swept) =>
-              swept.offered.length === 0
-                ? Effect.void
-                : Effect.logInfo("sweep told the listener of deliveries", {
-                    count: swept.offered.length,
-                  }),
-            ),
-            Effect.tap((swept) =>
-              swept.givenUp.length === 0
-                ? Effect.void
-                : Effect.logInfo("sweep failed deliveries no machine took", {
-                    count: swept.givenUp.length,
-                  }),
-            ),
-            Effect.asVoid,
-            Effect.orDie,
           ),
-        receive: (input: unknown) =>
-          Effect.gen(function* () {
-            const incoming = yield* decodeIncoming(input);
-            // Where this webhook goes, and who sends it there, is routing's
-            // answer, taken as it stands now and fixed on the deliveries
-            // created for it.
-            const { definition } = yield* routing.current;
-            const source = sourceOf(incoming.path);
-            const targets = Option.match(source, {
-              onNone: () => [],
-              onSome: (name) =>
-                definition.targetsFor(name).map((target) => ({
-                  destination: target.destination,
-                  url: target.url,
-                  timeoutSeconds: target.timeoutSeconds,
-                  via: target.via,
-                })),
-            });
-            const received = yield* requests.receive({
-              ...incoming,
-              source: Option.getOrNull(source),
-              targets,
-            });
-            return yield* encodeReceived(received);
+        purge: () =>
+          Effect.suspend(() => {
+            // Before anything is awaited, so no call that comes after it
+            // is answered from the storage being emptied.
+            purged = true;
+            return purgeStorage;
           }),
+        receive: (input: unknown) =>
+          refuseIfPurged(
+            Effect.gen(function* () {
+              const incoming = yield* decodeIncoming(input);
+              // Where this webhook goes, and who sends it there, is routing's
+              // answer, taken as it stands now and fixed on the deliveries
+              // created for it.
+              const { definition } = yield* routing.current;
+              const source = sourceOf(incoming.path);
+              const targets = Option.match(source, {
+                onNone: () => [],
+                onSome: (name) =>
+                  definition.targetsFor(name).map((target) => ({
+                    destination: target.destination,
+                    url: target.url,
+                    timeoutSeconds: target.timeoutSeconds,
+                    via: target.via,
+                  })),
+              });
+              const received = yield* requests.receive({
+                ...incoming,
+                source: Option.getOrNull(source),
+                targets,
+              });
+              return yield* encodeReceived(received);
+            }),
+          ),
         listRequests: (query: unknown) =>
-          decodeRequestsQuery(query).pipe(
-            Effect.flatMap(requests.list),
-            Effect.flatMap(encodeRequestPage),
+          refuseIfPurged(
+            decodeRequestsQuery(query).pipe(
+              Effect.flatMap(requests.list),
+              Effect.flatMap(encodeRequestPage),
+            ),
           ),
         getRequest: (id: unknown) =>
-          decodeRequestId(id).pipe(
-            Effect.flatMap(requests.get),
-            Effect.flatMap(encodeRequest),
+          refuseIfPurged(
+            decodeRequestId(id).pipe(
+              Effect.flatMap(requests.get),
+              Effect.flatMap(encodeRequest),
+            ),
           ),
         requestDeliveries: (id: unknown) =>
-          decodeRequestId(id).pipe(
-            Effect.flatMap(deliveries.ofRequest),
-            Effect.flatMap(encodeDeliveryDetails),
+          refuseIfPurged(
+            decodeRequestId(id).pipe(
+              Effect.flatMap(deliveries.ofRequest),
+              Effect.flatMap(encodeDeliveryDetails),
+            ),
           ),
         activity: (window: unknown) =>
-          decodeWindow(window).pipe(
-            Effect.flatMap(activity.over),
-            Effect.flatMap(encodeActivity),
+          refuseIfPurged(
+            decodeWindow(window).pipe(
+              Effect.flatMap(activity.over),
+              Effect.flatMap(encodeActivity),
+            ),
           ),
         listDeliveries: (query: unknown) =>
-          decodeDeliveriesQuery(query).pipe(
-            Effect.flatMap(deliveries.list),
-            Effect.flatMap(encodeDeliveryPage),
+          refuseIfPurged(
+            decodeDeliveriesQuery(query).pipe(
+              Effect.flatMap(deliveries.list),
+              Effect.flatMap(encodeDeliveryPage),
+            ),
           ),
         getDelivery: (id: unknown) =>
-          decodeDeliveryId(id).pipe(
-            Effect.flatMap(deliveries.get),
-            Effect.flatMap(encodeDeliveryDetail),
+          refuseIfPurged(
+            decodeDeliveryId(id).pipe(
+              Effect.flatMap(deliveries.get),
+              Effect.flatMap(encodeDeliveryDetail),
+            ),
           ),
         claimDelivery: (id: unknown) =>
-          decodeDeliveryId(id).pipe(
-            Effect.flatMap(deliveries.claim),
-            Effect.flatMap(
-              Option.match({
-                onNone: () => Effect.succeed(null),
-                onSome: encodeJob,
-              }),
+          refuseIfPurged(
+            decodeDeliveryId(id).pipe(
+              Effect.flatMap(deliveries.claim),
+              Effect.flatMap(
+                Option.match({
+                  onNone: () => Effect.succeed(null),
+                  onSome: encodeJob,
+                }),
+              ),
             ),
           ),
         recordAttempt: (input: unknown) =>
-          decodeAttempt(input).pipe(
-            // Only the dispatcher calls this; a machine reports over the
-            // relay's socket.
-            Effect.flatMap((attempt) =>
-              deliveries.recordAttempt(attempt, "dispatch"),
+          refuseIfPurged(
+            decodeAttempt(input).pipe(
+              // Only the dispatcher calls this; a machine reports over the
+              // relay's socket.
+              Effect.flatMap((attempt) =>
+                deliveries.recordAttempt(attempt, "dispatch"),
+              ),
+              Effect.flatMap(encodeDelivery),
             ),
-            Effect.flatMap(encodeDelivery),
           ),
         applyRouting: (environmentId: unknown, definition: unknown) =>
-          Effect.all({
-            environmentId: decodeEnvironmentId(environmentId),
-            definition: decodeDefinition(definition),
-          }).pipe(Effect.flatMap(routing.apply), Effect.flatMap(encodeRouting)),
-        getRouting: () => routing.current.pipe(Effect.flatMap(encodeRouting)),
+          refuseIfPurged(
+            Effect.all({
+              environmentId: decodeEnvironmentId(environmentId),
+              definition: decodeDefinition(definition),
+            }).pipe(
+              Effect.flatMap(routing.apply),
+              Effect.flatMap(encodeRouting),
+            ),
+          ),
+        getRouting: () =>
+          refuseIfPurged(routing.current.pipe(Effect.flatMap(encodeRouting))),
       };
     });
   }),

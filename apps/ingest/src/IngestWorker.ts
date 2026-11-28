@@ -5,6 +5,11 @@
  * for, from the address in the URL, hands the request to that environment's
  * object, and answers only once the object has stored it. A sender that gets a 200 can rely on the webhook
  * being kept; any other answer tells it to send again.
+ *
+ * An environment an operator suspended is answered 403 and keeps nothing:
+ * a sender that tries again later delivers once it is resumed. One that was
+ * deleted is answered as an address nobody has, and the slug is forgotten
+ * here at once, so an environment that later takes the slug is found.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
@@ -80,6 +85,8 @@ const rememberHit = Duration.minutes(5);
 const rememberMiss = Duration.seconds(10);
 
 const decodeMethod = Schema.decodeUnknownOption(HttpMethod);
+
+const noEnvironment = "No environment has this address";
 
 const refuse = (
   status: number,
@@ -161,7 +168,7 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
 
         const environmentId = yield* environmentAt(route.value.address);
         if (Option.isNone(environmentId)) {
-          return yield* refuse(404, "No environment has this address");
+          return yield* refuse(404, noEnvironment);
         }
 
         const body = new Uint8Array(yield* request.arrayBuffer);
@@ -184,6 +191,28 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
       }).pipe(
         Effect.catchTag("PayloadTooLarge", (error) =>
           refuse(413, `Body exceeds ${error.limit} bytes`),
+        ),
+        Effect.catchTag("EnvironmentPaused", () =>
+          refuse(403, "This environment is suspended"),
+        ),
+        // The directory no longer has it, but this isolate remembered the
+        // slug: forget it, and answer as for an address nobody has.
+        Effect.catchTag("EnvironmentGone", () =>
+          Effect.gen(function* () {
+            if (signIn) {
+              const request = yield* HttpServerRequest.HttpServerRequest;
+              const route = IngestRoute.parse(
+                new URL(request.url, "http://ingest").pathname,
+              );
+              const slug = Option.flatMap(route, (found) =>
+                IngestAddress.slugOf(found.address),
+              );
+              if (Option.isSome(slug)) {
+                yield* Cache.invalidate(bySlug, slug.value);
+              }
+            }
+            return yield* refuse(404, noEnvironment);
+          }),
         ),
         // Anything else means the webhook was not stored: the directory or
         // the object could not be reached, after the control database's own

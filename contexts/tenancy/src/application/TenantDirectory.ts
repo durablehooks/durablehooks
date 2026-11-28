@@ -1,7 +1,18 @@
 /**
  * The control plane's view of the directory, across every tenant: the
  * workspaces, one workspace's members and environments, one environment's
- * record and API keys; and revoking any key.
+ * record and API keys; revoking any key; and suspending, resuming and
+ * deleting an environment.
+ *
+ * Suspending and resuming write the environment's store first and the
+ * directory's copy after (`EnvironmentStore`). Both writes are harmless to
+ * repeat, so if the second fails the action fails, the operator runs it
+ * again, and the two agree. Deleting goes the other way, so that nothing
+ * can address the environment before its data is destroyed: the keys and
+ * the record first, then the store, each step again harmless to repeat. A
+ * delete that stopped after the record went is finished by deleting again,
+ * which is why a delete for a record that is not there purges the store
+ * and succeeds.
  *
  * Only the directory is read here. What an environment received and
  * delivered lives in its own object, which the admin Worker asks; this
@@ -13,6 +24,7 @@ import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { ApiKey, ApiKeyId } from "../domain/ApiKey.ts";
 import { Environment } from "../domain/Environment.ts";
+import { EnvironmentSlug } from "../domain/EnvironmentSlug.ts";
 import { maxMembers } from "../domain/Member.ts";
 import type { Operator } from "../domain/Operator.ts";
 import { ActionName, type Reason } from "../domain/OperatorAction.ts";
@@ -22,6 +34,7 @@ import { WorkspaceSummary } from "../domain/WorkspaceSummary.ts";
 import { ApiKeyNotFound } from "./ApiKeys.ts";
 import { ApiKeyRepository } from "./ApiKeyRepository.ts";
 import { EnvironmentRepository } from "./EnvironmentRepository.ts";
+import { EnvironmentStore } from "./EnvironmentStore.ts";
 import { maxPageSize, OperatorLog } from "./OperatorLog.ts";
 import { WorkspaceDirectoryRepository } from "./WorkspaceDirectoryRepository.ts";
 
@@ -72,7 +85,24 @@ export class EnvironmentNotFound extends Schema.TaggedError<EnvironmentNotFound>
   { environmentId: EnvironmentId },
 ) {}
 
+/**
+ * The slug given to confirm a delete is not the environment's: a guard
+ * against deleting the wrong one. Nothing was done.
+ */
+export class EnvironmentSlugMismatch extends Schema.TaggedError<EnvironmentSlugMismatch>()(
+  "EnvironmentSlugMismatch",
+  {
+    environmentId: EnvironmentId,
+    /** What was given; absent when none was. */
+    given: Schema.NullOr(Schema.String),
+    message: Schema.String,
+  },
+) {}
+
 export const revokeKey = ActionName.make("api-key.revoke");
+export const suspendEnvironment = ActionName.make("environment.suspend");
+export const resumeEnvironment = ActionName.make("environment.resume");
+export const deleteEnvironment = ActionName.make("environment.delete");
 
 export class TenantDirectory extends Context.Service<
   TenantDirectory,
@@ -105,6 +135,43 @@ export class TenantDirectory extends Context.Service<
       operator: Operator,
       input: { readonly keyId: ApiKeyId; readonly reason: Reason },
     ) => Effect.Effect<ApiKey, ApiKeyNotFound | PersistenceError>;
+
+    /**
+     * Suspends an environment: it accepts no webhook and sends nothing
+     * until resumed, and its tenants can still read it. Suspending one
+     * already suspended keeps the time it was first suspended.
+     */
+    readonly suspendEnvironment: (
+      operator: Operator,
+      input: { readonly environmentId: EnvironmentId; readonly reason: Reason },
+    ) => Effect.Effect<
+      EnvironmentRecord,
+      EnvironmentNotFound | PersistenceError
+    >;
+
+    /** Resumes an environment. Resuming one not suspended is harmless. */
+    readonly resumeEnvironment: (
+      operator: Operator,
+      input: { readonly environmentId: EnvironmentId; readonly reason: Reason },
+    ) => Effect.Effect<
+      EnvironmentRecord,
+      EnvironmentNotFound | PersistenceError
+    >;
+
+    /**
+     * Deletes an environment and its webhook data, for good. While its
+     * record exists, `slug` must be its slug. Without a record there is no
+     * slug to check: the store is purged again, which is harmless, so a
+     * delete that stopped part-way is finished.
+     */
+    readonly deleteEnvironment: (
+      operator: Operator,
+      input: {
+        readonly environmentId: EnvironmentId;
+        readonly slug?: EnvironmentSlug | undefined;
+        readonly reason: Reason;
+      },
+    ) => Effect.Effect<void, EnvironmentSlugMismatch | PersistenceError>;
   }
 >()("@durablehooks/tenancy/application/TenantDirectory") {
   static readonly layer = Layer.effect(
@@ -113,6 +180,7 @@ export class TenantDirectory extends Context.Service<
       const workspaces = yield* WorkspaceDirectoryRepository;
       const environments = yield* EnvironmentRepository;
       const keys = yield* ApiKeyRepository;
+      const store = yield* EnvironmentStore;
       const log = yield* OperatorLog;
 
       const forOperator = (operator: Operator) =>
@@ -169,23 +237,146 @@ export class TenantDirectory extends Context.Service<
         });
       });
 
+      /** The environment's record, or `EnvironmentNotFound`. */
+      const findEnvironment = Effect.fnUntraced(function* (
+        environmentId: EnvironmentId,
+      ) {
+        const environment = yield* environments.findById(environmentId);
+        if (Option.isNone(environment)) {
+          return yield* new EnvironmentNotFound({ environmentId });
+        }
+        return environment.value;
+      });
+
+      const recordOf = Effect.fnUntraced(function* (environment: Environment) {
+        const workspace = yield* workspaces.find(environment.workspaceId);
+        return new EnvironmentRecord({
+          environment,
+          workspace: Option.getOrNull(workspace),
+          keys: yield* keys.listByEnvironment(environment.id),
+        });
+      });
+
       const getEnvironment = Effect.fn("TenantDirectory.getEnvironment")(
         function* (operator: Operator, environmentId: EnvironmentId) {
           yield* forOperator(operator);
-          const environment = yield* environments.findById(environmentId);
-          if (Option.isNone(environment)) {
-            return yield* new EnvironmentNotFound({ environmentId });
-          }
-          const workspace = yield* workspaces.find(
-            environment.value.workspaceId,
-          );
-          return new EnvironmentRecord({
-            environment: environment.value,
-            workspace: Option.getOrNull(workspace),
-            keys: yield* keys.listByEnvironment(environmentId),
-          });
+          return yield* recordOf(yield* findEnvironment(environmentId));
         },
       );
+
+      const environmentTarget = (environment: {
+        readonly id: EnvironmentId;
+        readonly slug?: EnvironmentSlug | undefined;
+      }) => ({
+        kind: "environment",
+        id: environment.id,
+        ...(environment.slug === undefined ? {} : { label: environment.slug }),
+      });
+
+      const suspend = Effect.fn("TenantDirectory.suspendEnvironment")(
+        function* (
+          operator: Operator,
+          input: {
+            readonly environmentId: EnvironmentId;
+            readonly reason: Reason;
+          },
+        ) {
+          yield* forOperator(operator);
+          const environment = yield* findEnvironment(input.environmentId);
+          return yield* log.record(
+            {
+              operator,
+              action: suspendEnvironment,
+              target: environmentTarget(environment),
+              reason: input.reason,
+            },
+            Effect.gen(function* () {
+              // The store first: it is what enforces it. The directory's
+              // copy follows; if writing it fails, so does the action,
+              // and running it again makes the two agree.
+              const since = yield* store.suspend(environment.id);
+              yield* environments.setSuspendedAt(environment.id, since);
+              return yield* recordOf(
+                new Environment({ ...environment, suspendedAt: since }),
+              );
+            }),
+          );
+        },
+      );
+
+      const resume = Effect.fn("TenantDirectory.resumeEnvironment")(function* (
+        operator: Operator,
+        input: {
+          readonly environmentId: EnvironmentId;
+          readonly reason: Reason;
+        },
+      ) {
+        yield* forOperator(operator);
+        const environment = yield* findEnvironment(input.environmentId);
+        return yield* log.record(
+          {
+            operator,
+            action: resumeEnvironment,
+            target: environmentTarget(environment),
+            reason: input.reason,
+          },
+          Effect.gen(function* () {
+            // In the same order as suspending, for the same reason.
+            yield* store.resume(environment.id);
+            yield* environments.setSuspendedAt(environment.id, null);
+            return yield* recordOf(
+              new Environment({ ...environment, suspendedAt: null }),
+            );
+          }),
+        );
+      });
+
+      const remove = Effect.fn("TenantDirectory.deleteEnvironment")(function* (
+        operator: Operator,
+        input: {
+          readonly environmentId: EnvironmentId;
+          readonly slug?: EnvironmentSlug | undefined;
+          readonly reason: Reason;
+        },
+      ) {
+        yield* forOperator(operator);
+        const found = yield* environments.findById(input.environmentId);
+        if (Option.isSome(found) && input.slug !== found.value.slug) {
+          return yield* new EnvironmentSlugMismatch({
+            environmentId: input.environmentId,
+            given: input.slug ?? null,
+            message:
+              input.slug === undefined
+                ? "Give the environment's slug to delete it."
+                : "That is not this environment's slug.",
+          });
+        }
+        yield* log.record(
+          {
+            operator,
+            action: deleteEnvironment,
+            // The log is all that will name it once this is done.
+            target: environmentTarget({
+              id: input.environmentId,
+              slug: Option.match(found, {
+                onNone: () => input.slug,
+                onSome: (environment) => environment.slug,
+              }),
+            }),
+            reason: input.reason,
+          },
+          Effect.gen(function* () {
+            // Nothing can address it once these are gone: the API refuses
+            // it, its keys stop working, and ingest cannot find its slug.
+            // The record goes last, since a retry checks the slug on it.
+            yield* keys.removeByEnvironment(input.environmentId);
+            yield* environments.remove(input.environmentId);
+            // Then its data. An isolate of ingest may still remember the
+            // slug and call the object, which from now on refuses.
+            yield* store.purge(input.environmentId);
+          }),
+        );
+      });
 
       const revoke = Effect.fn("TenantDirectory.revokeKey")(function* (
         operator: Operator,
@@ -215,6 +406,9 @@ export class TenantDirectory extends Context.Service<
         getWorkspace,
         getEnvironment,
         revokeKey: revoke,
+        suspendEnvironment: suspend,
+        resumeEnvironment: resume,
+        deleteEnvironment: remove,
       });
     }),
   );

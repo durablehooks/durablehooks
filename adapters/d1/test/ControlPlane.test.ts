@@ -23,6 +23,7 @@ import {
 } from "@durablehooks/tenancy/application/SignUpAllowlist";
 import {
   EnvironmentNotFound,
+  EnvironmentSlugMismatch,
   TenantDirectory,
   WorkspaceNotFound,
 } from "@durablehooks/tenancy/application/TenantDirectory";
@@ -32,9 +33,14 @@ import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { Reason } from "@durablehooks/tenancy/domain/OperatorAction";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
-import { DateTime, Effect, Redacted } from "effect";
+import { DateTime, Effect, Option, Redacted, Ref } from "effect";
 import { TestClock } from "effect/testing";
-import { controlPlaneLayer, operator, signInSystem } from "./support.ts";
+import {
+  controlPlaneLayer,
+  operator,
+  signInSystem,
+  TestStore,
+} from "./support.ts";
 
 const start = Date.UTC(2026, 10, 28, 12, 0, 0);
 const hour = 3_600_000;
@@ -103,6 +109,7 @@ const acmeProduction = new Environment({
   slug: EnvironmentSlug.make("aaaaaaaaaaaa"),
   name: "production",
   createdAt: DateTime.makeUnsafe(start),
+  suspendedAt: null,
 });
 
 /** Acme's environment, with one key. */
@@ -566,5 +573,210 @@ describe("The directory across tenants", () => {
       });
       expect(failed).toMatchObject({ outcome: "failed" });
     }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+});
+
+describe("Suspending, resuming and deleting an environment", () => {
+  it.effect(
+    "a suspension is the store's first and the directory's after, and is logged",
+    () =>
+      Effect.gen(function* () {
+        const directory = yield* TenantDirectory;
+        const environments = yield* EnvironmentRepository;
+        const store = yield* TestStore;
+        yield* TestClock.setTime(start + hour);
+        yield* acmeEnvironment;
+
+        const suspended = yield* directory.suspendEnvironment(operator, {
+          environmentId: acmeProduction.id,
+          reason,
+        });
+        yield* TestClock.adjust("1 minute");
+        const again = yield* directory.suspendEnvironment(operator, {
+          environmentId: acmeProduction.id,
+          reason,
+        });
+        const stored = yield* environments.findById(acmeProduction.id);
+        const missing = yield* directory
+          .suspendEnvironment(operator, {
+            environmentId: EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TD"),
+            reason,
+          })
+          .pipe(Effect.flip);
+
+        const at = (environment: Environment) =>
+          environment.suspendedAt &&
+          DateTime.toEpochMillis(environment.suspendedAt);
+        expect(at(suspended.environment)).toBe(start + hour);
+        expect(at(again.environment)).toBe(start + hour);
+        expect(Option.map(stored, at)).toEqual(Option.some(start + hour));
+        expect(missing).toBeInstanceOf(EnvironmentNotFound);
+        expect(yield* Ref.get(store.calls)).toEqual([
+          `suspend ${acmeProduction.id}`,
+          `suspend ${acmeProduction.id}`,
+        ]);
+        const log = yield* OperatorLog;
+        expect((yield* log.list({ limit: 1 })).items[0]).toMatchObject({
+          action: "environment.suspend",
+          target: {
+            kind: "environment",
+            id: acmeProduction.id,
+            label: acmeProduction.slug,
+          },
+          reason: "support ticket 7",
+          outcome: "succeeded",
+        });
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
+  it.effect(
+    "when the store cannot be reached the directory is left as it was, and running it again agrees",
+    () =>
+      Effect.gen(function* () {
+        const directory = yield* TenantDirectory;
+        const environments = yield* EnvironmentRepository;
+        const store = yield* TestStore;
+        yield* TestClock.setTime(start);
+        yield* acmeEnvironment;
+
+        yield* Ref.set(store.broken, true);
+        const failed = yield* directory
+          .suspendEnvironment(operator, {
+            environmentId: acmeProduction.id,
+            reason,
+          })
+          .pipe(Effect.flip);
+        const untouched = yield* environments.findById(acmeProduction.id);
+        yield* Ref.set(store.broken, false);
+        yield* directory.suspendEnvironment(operator, {
+          environmentId: acmeProduction.id,
+          reason,
+        });
+        const resumed = yield* directory.resumeEnvironment(operator, {
+          environmentId: acmeProduction.id,
+          reason,
+        });
+        const stored = yield* environments.findById(acmeProduction.id);
+
+        expect(failed._tag).toBe("PersistenceError");
+        expect(Option.map(untouched, (found) => found.suspendedAt)).toEqual(
+          Option.some(null),
+        );
+        expect(resumed.environment.suspendedAt).toBeNull();
+        expect(Option.map(stored, (found) => found.suspendedAt)).toEqual(
+          Option.some(null),
+        );
+        expect((yield* Ref.get(store.suspended)).size).toBe(0);
+        const log = yield* OperatorLog;
+        const [resume, suspend, broken] = (yield* log.list({ limit: 3 })).items;
+        expect(resume).toMatchObject({
+          action: "environment.resume",
+          outcome: "succeeded",
+        });
+        expect(suspend).toMatchObject({ outcome: "succeeded" });
+        expect(broken).toMatchObject({
+          action: "environment.suspend",
+          outcome: "failed",
+        });
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
+  it.effect(
+    "a delete needs the environment's slug, and removes its keys and record before its data",
+    () =>
+      Effect.gen(function* () {
+        const directory = yield* TenantDirectory;
+        const environments = yield* EnvironmentRepository;
+        const keys = yield* ApiKeyRepository;
+        const store = yield* TestStore;
+        yield* TestClock.setTime(start);
+        const key = yield* acmeEnvironment;
+
+        const withoutSlug = yield* directory
+          .deleteEnvironment(operator, {
+            environmentId: acmeProduction.id,
+            reason,
+          })
+          .pipe(Effect.flip);
+        const wrongSlug = yield* directory
+          .deleteEnvironment(operator, {
+            environmentId: acmeProduction.id,
+            slug: EnvironmentSlug.make("bbbbbbbbbbbb"),
+            reason,
+          })
+          .pipe(Effect.flip);
+        const purgedBefore = yield* Ref.get(store.purged);
+        yield* directory.deleteEnvironment(operator, {
+          environmentId: acmeProduction.id,
+          slug: acmeProduction.slug,
+          reason,
+        });
+
+        expect(withoutSlug).toBeInstanceOf(EnvironmentSlugMismatch);
+        expect(wrongSlug).toBeInstanceOf(EnvironmentSlugMismatch);
+        expect(purgedBefore).toEqual([]);
+        expect(
+          Option.isNone(yield* environments.findById(acmeProduction.id)),
+        ).toBe(true);
+        expect(
+          Option.isNone(yield* environments.findBySlug(acmeProduction.slug)),
+        ).toBe(true);
+        expect(Option.isNone(yield* keys.findById(key.id))).toBe(true);
+        expect(yield* keys.findBySecretHash("a-hash-nobody-sees")).toEqual(
+          Option.none(),
+        );
+        expect(yield* Ref.get(store.purged)).toEqual([acmeProduction.id]);
+        const log = yield* OperatorLog;
+        expect((yield* log.list({ limit: 1 })).items[0]).toMatchObject({
+          action: "environment.delete",
+          target: {
+            kind: "environment",
+            id: acmeProduction.id,
+            label: acmeProduction.slug,
+          },
+          reason: "support ticket 7",
+          outcome: "succeeded",
+        });
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
+  it.effect(
+    "a delete that stopped after the record went is finished by deleting again, without a slug",
+    () =>
+      Effect.gen(function* () {
+        const directory = yield* TenantDirectory;
+        const store = yield* TestStore;
+        yield* TestClock.setTime(start);
+        yield* acmeEnvironment;
+
+        yield* Ref.set(store.broken, true);
+        const failed = yield* directory
+          .deleteEnvironment(operator, {
+            environmentId: acmeProduction.id,
+            slug: acmeProduction.slug,
+            reason,
+          })
+          .pipe(Effect.flip);
+        yield* Ref.set(store.broken, false);
+        yield* directory.deleteEnvironment(operator, {
+          environmentId: acmeProduction.id,
+          reason,
+        });
+        yield* directory.deleteEnvironment(operator, {
+          environmentId: acmeProduction.id,
+          reason,
+        });
+
+        expect(failed._tag).toBe("PersistenceError");
+        expect(yield* Ref.get(store.purged)).toEqual([
+          acmeProduction.id,
+          acmeProduction.id,
+        ]);
+        expect(
+          (yield* directory
+            .getEnvironment(operator, acmeProduction.id)
+            .pipe(Effect.flip))._tag,
+        ).toBe("EnvironmentNotFound");
+      }).pipe(Effect.provide(controlPlaneLayer)),
   );
 });

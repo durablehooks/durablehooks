@@ -23,6 +23,7 @@ import { Context, DateTime, Effect, Layer, Option, Ref } from "effect";
 import { SecureRandom } from "effect/crypto";
 import * as BunDatabase from "../src/BunDatabase.ts";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
+import * as PauseRepositorySqlite from "../src/PauseRepositorySqlite.ts";
 import * as RequestRepositorySqlite from "../src/RequestRepositorySqlite.ts";
 import * as RoutingRepositorySqlite from "../src/RoutingRepositorySqlite.ts";
 import * as StatsRepositorySqlite from "../src/StatsRepositorySqlite.ts";
@@ -111,6 +112,7 @@ const WakeupTest = Layer.effect(
             ? set
             : Option.some(time),
         ),
+      cancel: Ref.set(wakeup.at, Option.none()),
     });
   }),
 );
@@ -120,6 +122,7 @@ const Repositories = Layer.mergeAll(
   DeliveryRepositorySqlite.layer,
   RoutingRepositorySqlite.layer,
   StatsRepositorySqlite.layer,
+  PauseRepositorySqlite.layer,
 );
 
 /** A fresh, migrated, in-memory database and every use case on top of it. */

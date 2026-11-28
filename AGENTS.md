@@ -197,6 +197,17 @@ links lead; `Render.ts` turns the pages into documents.
    the machine's attempt. When one falls due the sweep nudges again, once
    per sweep, and fails it as `Unreachable` an hour after it was created.
    An attempt is taken only from the sender a delivery belongs to.
+6. An environment an operator suspended is paused, in its own database
+   (the delivery context's `PauseRepository`). `Requests.receive` refuses
+   with `EnvironmentPaused`, which ingest answers 403, and nothing is
+   stored. `claim` and `take` hand nothing out, and the sweep queues
+   nothing, nudges nobody, fails nothing and takes the alarm back. Reads
+   and routing still work, and an attempt already under way is recorded.
+   `Deliveries.resume` sets the wake-up again and nudges the listener.
+7. A deleted environment's object holds only a marker (`goneKey` in
+   `EnvironmentLive.ts`) and answers every call with `EnvironmentGone`:
+   ingest answers it as an unknown address and forgets the slug, the API
+   as an environment that never existed, the dispatcher drops the message.
 
 Contexts never import each other. `EnvironmentLive.ts` hosts both and joins
 them: it is the only place that knows routing's answer becomes delivery's
@@ -273,6 +284,15 @@ tests set. The API, ingest and admin Workers all read that switch.
   own Schemas field by field (`apps/admin/src/OperatorView.ts`): an operator
   is never shown a webhook's body or headers, nor any of a destination's URL
   but its host. Never pass a public API type through to `AdminApi`.
+  An operator suspends, resumes and deletes an environment through
+  `TenantDirectory`, which reaches the object through the
+  `EnvironmentStore` port (the admin Worker implements it on
+  `EnvironmentClient`). Suspending and resuming write the object first and
+  the directory's copy (`environments.suspended_at`) after; the object is
+  the truth, and the operator's view reads it. Deleting goes the other way:
+  the keys and the directory row, then `purge` on the object. Every step of
+  each is harmless to repeat, so a failed action is put right by running it
+  again; a delete for a row already gone purges again and succeeds.
 - **Who may sign up, and who may sign in.** Better Auth asks
   `SignInPolicy` (`contexts/tenancy`) from two hooks in
   `apps/api/src/Auth.ts`. Sign-up: an address on
@@ -751,8 +771,26 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   tables as it does on SQLite, for the tests: never in our migrations.
 - **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
   the stack reads it when it is built. A new one must set it too.
-- **An object has one alarm.** Never call `setAlarm` outside the `Wakeup`
-  adapter: a second caller would move the sweep's wake-up. The relay sets
+- **Emptying an object's storage does not stop its migrations.**
+  `Drizzle.DurableObject` applies whatever the history table
+  (`__alchemy_migrations`) lacks each time an instance is constructed, and
+  `storage.deleteAll()` drops that table with the rest. An emptied object
+  that is constructed again recreates every table, empty, and goes on as a
+  new environment. So a purge writes a marker after emptying storage, and
+  the instance reads it before it opens the database: one that finds it
+  opens nothing and refuses everything. Do not restart an object with
+  `state.abort` to get there sooner: a reset breaks the stubs other
+  Workers hold, and their next calls fail as unreachable. And
+  `deleteAll()` does not close sockets: close them first.
+- **An error an object fails with crosses as plain data.** Alchemy sends a
+  failure as `{ _tag, ...fields }` by structured clone, so a field that is a
+  class instance (a `DateTime`) fails the call with a `DataCloneError`,
+  which arrives as `RpcCallError`. Give an error in `errors` only strings,
+  numbers and plain values.
+- **An object has one alarm.** Never call `setAlarm` or `deleteAlarm`
+  outside the `Wakeup` adapter (`alarm` in `EnvironmentLive.ts`, which a
+  pause and a purge take it back through too): a second caller would move
+  the sweep's wake-up. The relay sets
   none: everything it must do later is a pending delivery's `dueAt`, which
   the sweep already wakes for. Alchemy's `makeCallback` and `scheduleEvent`
   keep their jobs on the same native alarm, so they are out too.

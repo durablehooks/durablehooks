@@ -27,6 +27,7 @@ const Row = Schema.Struct({
   action: ActionName,
   targetKind: Schema.NullOr(TargetKind),
   targetId: Schema.NullOr(Schema.String),
+  targetLabel: Schema.NullOr(Schema.String),
   reason: Schema.NullOr(Reason),
   outcome: Outcome,
   endedAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
@@ -37,13 +38,17 @@ const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
 const toActions = (rows: ReadonlyArray<unknown>) =>
   Effect.map(decodeRows(rows), (decoded) =>
     decoded.map(
-      ({ targetKind, targetId, ...row }) =>
+      ({ targetKind, targetId, targetLabel, ...row }) =>
         new OperatorAction({
           ...row,
           target:
             targetKind === null || targetId === null
               ? null
-              : { kind: targetKind, id: targetId },
+              : {
+                  kind: targetKind,
+                  id: targetId,
+                  ...(targetLabel === null ? {} : { label: targetLabel }),
+                },
         }),
     ),
   );
@@ -64,6 +69,7 @@ export const layer = Layer.effect(
         action: action.action,
         targetKind: action.target?.kind ?? null,
         targetId: action.target?.id ?? null,
+        targetLabel: action.target?.label ?? null,
         reason: action.reason,
         outcome: action.outcome,
         endedAt:

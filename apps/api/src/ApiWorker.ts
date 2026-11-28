@@ -36,7 +36,10 @@ import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
 import * as WorkspaceMembership from "@durablehooks/d1/WorkspaceMembership";
-import { Environment } from "@durablehooks/environment/Environment";
+import {
+  Environment,
+  type EnvironmentGone,
+} from "@durablehooks/environment/Environment";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -44,7 +47,11 @@ import {
   failAs,
   type PersistenceError,
 } from "@durablehooks/kernel/PersistenceError";
-import { Access, Forbidden } from "@durablehooks/tenancy/application/Access";
+import {
+  Access,
+  Forbidden,
+  noEnvironment,
+} from "@durablehooks/tenancy/application/Access";
 import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
 import { WorkspaceRepository } from "@durablehooks/tenancy/application/WorkspaceRepository";
@@ -122,13 +129,24 @@ const isUnavailable = (error: unknown): error is Unavailable =>
   Predicate.isTagged(error, "PersistenceError") ||
   Predicate.isTagged(error, "EnvironmentUnreachable");
 
+type Gone = EnvironmentGone;
+
+/** `Forbidden` where the call could fail with `EnvironmentGone`. */
+type GoneAs<E> = [Extract<E, Gone>] extends [never] ? never : Forbidden;
+
 /**
  * Reports the ways a store can fail to answer as the API's
- * `ServiceUnavailable`, and leaves every other error as it is.
+ * `ServiceUnavailable`, and an environment that was deleted as one the
+ * caller may not reach, exactly as an environment that never existed is
+ * answered. Every other error is left as it is.
  */
 const unavailable = <A, E, R>(
   call: Effect.Effect<A, E, R>,
-): Effect.Effect<A, Exclude<E, Unavailable> | ServiceUnavailable, R> =>
+): Effect.Effect<
+  A,
+  Exclude<E, Unavailable | Gone> | ServiceUnavailable | GoneAs<E>,
+  R
+> =>
   call.pipe(
     Effect.tapError((error) =>
       isUnavailable(error)
@@ -140,7 +158,9 @@ const unavailable = <A, E, R>(
         ? new ServiceUnavailable({
             message: "The service could not be reached. Try again.",
           })
-        : (error as Exclude<E, Unavailable>),
+        : Predicate.isTagged(error, "EnvironmentGone")
+          ? (noEnvironment as GoneAs<E>)
+          : (error as Exclude<E, Unavailable | Gone>),
     ),
   );
 
