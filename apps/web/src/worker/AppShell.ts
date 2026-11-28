@@ -7,6 +7,7 @@
  * from this package's source and served before this Worker runs. The
  * stylesheet is the public site's too: `Head.ts` holds what both load.
  */
+import * as DevTools from "../DevTools.ts";
 import * as Head from "../Head.ts";
 import type { Reply } from "./Site.ts";
 
@@ -32,9 +33,27 @@ export const contentSecurityPolicy = [
   "frame-ancestors 'none'",
 ].join("; ");
 
-const headers: Readonly<Record<string, string>> = {
+/**
+ * The policy for a dashboard built with the devtools (`../DevTools.ts`),
+ * which `alchemy dev` alone serves. Two things are added and nothing else.
+ * The devtools panel is a frame written from a string, whose one
+ * stylesheet is a `<style>` element; a frame like that is held to this
+ * document's policy, so inline stylesheets are allowed. And the page
+ * connects to the devtools server on this machine.
+ */
+export const devToolsContentSecurityPolicy = contentSecurityPolicy
+  .replace(
+    "style-src 'self' https://fonts.googleapis.com",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  )
+  .replace(
+    "connect-src 'self'",
+    `connect-src 'self' ${DevTools.connectSources.join(" ")}`,
+  );
+
+const headersFor = (policy: string): Readonly<Record<string, string>> => ({
   "content-type": "text/html; charset=utf-8",
-  "content-security-policy": contentSecurityPolicy,
+  "content-security-policy": policy,
   // Never stored: the document names the script by a fixed address, and a
   // new deploy must show at once.
   "cache-control": "no-store",
@@ -45,7 +64,7 @@ const headers: Readonly<Record<string, string>> = {
   "cross-origin-opener-policy": "same-origin",
   "permissions-policy":
     "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
-};
+});
 
 const document = `<!doctype html>
 <html lang="en">
@@ -73,8 +92,18 @@ export interface AppShell {
  * The shell. It is the same for every stack: where webhooks are sent, the
  * dashboard asks the API (`GetAddresses`).
  */
-export const make = (): AppShell => {
+export const make = (
+  options: {
+    /** Whether the dashboard was built with the devtools. Off unless set. */
+    readonly devtools?: boolean;
+  } = {},
+): AppShell => {
   const body = document;
+  const headers = headersFor(
+    options.devtools === true
+      ? devToolsContentSecurityPolicy
+      : contentSecurityPolicy,
+  );
   return {
     respond: ({ method, path }) => {
       if (path !== "/app" && !path.startsWith("/app/")) {

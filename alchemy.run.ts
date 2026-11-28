@@ -27,6 +27,7 @@ import ApiWorkerLive, { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
 import * as IngestOrigin from "@durablehooks/api-worker/IngestOrigin";
 import * as WebOrigin from "@durablehooks/api-worker/WebOrigin";
 import * as Web from "@durablehooks/web/Build";
+import * as DevTools from "@durablehooks/web/DevTools";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import EnvironmentHostLive, {
   EnvironmentHost,
@@ -53,12 +54,21 @@ export default Alchemy.Stack(
     ),
   },
   Effect.gen(function* () {
+    // The devtools are for `alchemy dev` only: a stack deployed with them
+    // would serve a dashboard that reaches for a server on the visitor's
+    // own machine, under a looser content security policy.
+    const devtools = yield* DevTools.enabled;
+    if (devtools && !(yield* Alchemy.AlchemyContext).dev) {
+      return yield* Effect.die(
+        "DURABLEHOOKS_DEVTOOLS is for `alchemy dev` only. Unset it to deploy.",
+      );
+    }
     yield* EnvironmentHost;
     const ingest = yield* IngestWorker;
     const api = yield* ApiWorker;
     yield* DispatcherWorker;
     // A web module that does not build stops the stack from starting.
-    yield* Effect.promise(() => Web.build());
+    yield* Effect.promise(() => Web.build({ devtools }));
     const web = yield* WebWorker;
 
     // Each Worker that must name another's address is given it here, from

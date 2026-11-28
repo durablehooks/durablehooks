@@ -110,6 +110,7 @@ packages/      shared primitives and contracts
 alchemy.run.ts the one stack that wires every Worker
 durablehooks.config.ts  the routing this checkout develops against
 t3.json        T3 Code's project file: leaves `repos/` out of the project
+.mcp.json      the Effect UI devtools' MCP server, for agents (`bun run devtools`)
 scripts/       sync-repos.ts
 test/integration/  integration tests: the stack in-process, the typed client
 test/support/  what a stage leaves in `.alchemy/` (`StageFiles.ts`), shared by
@@ -137,6 +138,7 @@ worker/    the Worker: serves the site and the dashboard's document, and
            forwards the API's paths
 Head.ts    what both documents load: the stylesheet, the font, the icon
 Build.ts   builds the stylesheet and the dashboard's script into `dist/`
+DevTools.ts  the switch for Effect UI's devtools, in development only
 ```
 
 Inside the dashboard (`src/app`): `pages/` has one component per screen, in
@@ -306,7 +308,19 @@ you something: do not add a dependency or disable the rule to get past it.
   (`Router.patchSearch`).
 - Never put a secret in a Model or a message as a plain string: read a
   password from the form when it is submitted, as `Schema.Redacted`, and
-  give a component that shows a secret `restore: false`.
+  give a component that shows a secret `restore: false`. The same goes
+  for props, Command arguments and an instance's `key`: the devtools show
+  all of them, and only a `Schema.Redacted` value reaches them as a
+  placeholder.
+- To see what a running screen holds, use the devtools rather than
+  reading the DOM. `bun run dev` builds the dashboard with them, and
+  `bun run devtools` runs their MCP server, `effect-ui` in `.mcp.json`
+  (start it before your session, or reconnect to it after). With a page
+  open, `list_sessions`, then `find_instances` with a CSS selector, then
+  `get_state` gives the instance behind an element, with its Model, props
+  and query results; `list_entries` and `get_chain` say what a message
+  did. `dispatch` is off. Everything is in
+  `repos/ui/packages/ui-devtools/README.md`.
 - The site's pages are components too, with no Model to speak of and no
   queries: the Worker renders them to HTML (`site/Render.ts`) and a
   browser is sent no script for them. A page says its title, description
@@ -515,7 +529,11 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   an image or a request to anywhere else is blocked. `style` attributes
   are allowed, for the chart's bars and for where the kit places a menu.
   The site's policy (`worker/Site.ts`) allows no script and no `style`
-  attribute at all.
+  attribute at all. With the devtools on (`apps/web/src/DevTools.ts`),
+  the dashboard's policy also allows inline stylesheets, for their panel's
+  frame, and connections to their server on `127.0.0.1:4774`. Only
+  `alchemy dev` serves that policy: `alchemy.run.ts` refuses
+  `DURABLEHOOKS_DEVTOOLS` anywhere else.
 - **The linter reads classes only inside `cn(...)`.** A class passed
   straight to `.class("...")` would escape the design rules, so that is an
   error too (`web/classes-through-cn`, in `apps/web/lint/plugin.js`).
@@ -541,7 +559,8 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   starts.** `alchemy.run.ts` runs `apps/web/src/Build.ts` before it plans
   the web Worker, whose static assets are `apps/web/dist`. A running
   `bun run dev` does not build again when the source changes: run
-  `bun run --filter @durablehooks/web dev` beside it, and reload without
+  `bun run --filter @durablehooks/web dev` beside it (it builds with the
+  devtools, as `bun run dev` does), and reload without
   the cache (the local asset server keeps answering "not modified" for a
   file it has served before). The site's pages are part of the Worker, so
   a change to one needs the stack restarted.
@@ -675,9 +694,10 @@ they match the code that runs. They are gitignored but searchable.
 - `repos/ui/examples/`: runnable apps. `auth` and `routing` are the
   closest to the dashboard.
 
-To move to a newer Effect UI, set the `@effect/ui` entry of the workspace
-catalog to the snapshot of the newest commit of `Effect-TS/ui`, by its full
-hash, and run `bun install`: the reference clone follows.
+To move to a newer Effect UI, set the `@effect/ui`, `@effect/ui-kit` and
+`@effect/ui-devtools` entries of the workspace catalog to the snapshots of
+the newest commit of `Effect-TS/ui`, all by the same full hash, and run
+`bun install`: the reference clone follows.
 
 ### Alchemy
 

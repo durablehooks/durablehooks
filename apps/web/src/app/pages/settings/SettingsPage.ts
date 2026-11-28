@@ -13,7 +13,7 @@ import { DisplayName, Workspace } from "@durablehooks/tenancy/domain/Workspace";
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { AlertDialog } from "@effect/ui-kit";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Redacted, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import {
@@ -58,9 +58,16 @@ import * as Failure from "../../services/Failure.ts";
 
 const SettingsRoute = AppRoute.subset(["Settings"]);
 
+/**
+ * A new key's secret, from the moment the API answers until the person is
+ * done with it. Redacted, so that the message log, and the devtools that
+ * read it, see a placeholder where the secret is.
+ */
+const IssuedSecret = Schema.Redacted(Schema.String);
+
 export const SettingsPageMessage = UiSchema.TaggedEnum({
   SubmittedKeyForm: { name: Schema.String },
-  SucceededIssueKey: { name: Schema.String, secret: Schema.String },
+  SucceededIssueKey: { name: Schema.String, secret: IssuedSecret },
   FailedIssueKey: { message: Schema.String },
   ClickedDismissSecret: {},
   ClickedRevokeKey: { keyId: ApiKeyId },
@@ -89,7 +96,7 @@ export class IssueKey extends Command.Service<IssueKey>()("keys/IssueKey", {
             onSuccess: (issued) =>
               SettingsPageMessage.SucceededIssueKey({
                 name: issued.key.name,
-                secret: issued.secret,
+                secret: Redacted.make(issued.secret),
               }),
             onFailure: (error) =>
               SettingsPageMessage.FailedIssueKey({
@@ -186,8 +193,13 @@ export const SettingsPageNoDeps = Html.component({
   model: Schema.Struct({
     /** A key just issued: its secret is shown once, then gone. */
     issued: Schema.NullOr(
-      Schema.Struct({ name: Schema.String, secret: Schema.String }),
+      Schema.Struct({ name: Schema.String, secret: IssuedSecret }),
     ),
+    /**
+     * How many keys this screen has issued. The form for the next one is
+     * keyed by it, so the name typed for the last one is gone.
+     */
+    keysIssued: Schema.Number,
     keyError: Schema.NullOr(Schema.String),
     /** The key a person has asked to revoke, until they confirm or cancel. */
     revoking: Schema.NullOr(ApiKeyId),
@@ -215,6 +227,7 @@ export const SettingsPageNoDeps = Html.component({
 }).make({
   init: () => ({
     issued: null,
+    keysIssued: 0,
     keyError: null,
     revoking: null,
     environmentError: null,
@@ -232,7 +245,11 @@ export const SettingsPageNoDeps = Html.component({
         : $.evolve({ keyError: badName });
     },
     SucceededIssueKey: ($, { name, secret }) =>
-      $.evolve({ issued: { name, secret }, keyError: null }),
+      $.evolve({
+        issued: { name, secret },
+        keysIssued: $.model.keysIssued + 1,
+        keyError: null,
+      }),
     FailedIssueKey: ($, { message }) => $.evolve({ keyError: message }),
     ClickedDismissSecret: ($) => $.evolve({ issued: null }),
     ClickedRevokeKey: ($, { keyId }) => $.evolve({ revoking: keyId }),
@@ -491,7 +508,7 @@ export const SettingsPageNoDeps = Html.component({
                     "Copy the key now. It is shown this once and cannot be read again.",
                   ),
                 Secret(h, { class: "mt-2.5" }).children(
-                  SecretValue(h).children(model.issued.secret),
+                  SecretValue(h).children(Redacted.value(model.issued.secret)),
                   CopyButton(h, {
                     key: "secret",
                     props: {
@@ -509,7 +526,9 @@ export const SettingsPageNoDeps = Html.component({
             ),
         h.form
           // A new form once a key is made, so the name typed for it is gone.
-          .key(`new-key:${model.issued?.secret ?? ""}`)
+          // Keyed by a count, never by the secret: a key is part of the
+          // instance's path, which the devtools show.
+          .key(`new-key:${model.keysIssued}`)
           .attr("data-slot", "new-key-form")
           .class(cn("mb-3 flex max-w-130 gap-2"))
           .on("submit", ({ entries }) =>

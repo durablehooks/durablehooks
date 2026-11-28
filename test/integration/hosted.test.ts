@@ -41,6 +41,8 @@ process.env["DURABLEHOOKS_DEV_INGEST_PORT"] ??= "4500";
 process.env["DURABLEHOOKS_DEV_API_PORT"] ??= "4501";
 process.env["DURABLEHOOKS_DEV_WEB_PORT"] ??= "4502";
 process.env["DURABLEHOOKS_AUTH"] = "true";
+// Built as a deploy builds it, whatever the shell running the tests says.
+process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
 // The newcomer signs in with `dh login` to an account that is in no
 // workspace yet, whatever the other tests have given the owner.
 process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] =

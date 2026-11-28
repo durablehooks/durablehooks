@@ -21,6 +21,21 @@ if (root === null) {
   throw new Error("The dashboard's document has no element to mount in.");
 }
 
+/**
+ * The devtools, in a bundle built with `DURABLEHOOKS_DEVTOOLS` on, and
+ * nothing otherwise. `Build.ts` writes the switch into the bundle as a
+ * constant, so the minifier drops the branch it rules out, and with it the
+ * import of a module nothing else reaches.
+ */
+const DevTools =
+  process.env.DURABLEHOOKS_DEVTOOLS === "true"
+    ? Layer.unwrap(
+        Effect.promise(() => import("./DevToolsLayer.ts")).pipe(
+          Effect.map(({ layer }) => layer),
+        ),
+      )
+    : Layer.empty;
+
 const Main = Layer.unwrap(
   Effect.gen(function* () {
     const { route } = yield* Router.props(AppRoute);
@@ -33,6 +48,8 @@ const Main = Layer.unwrap(
 ).pipe(
   Layer.provide(BrowserRouter.layer({ routes: AppRoute, base })),
   Layer.provide(FetchHttpClient.layer),
+  // The app's message log: the devtools record what every instance does.
+  Layer.provide(DevTools),
 );
 
 Layer.launch(Main).pipe(Effect.runFork);
