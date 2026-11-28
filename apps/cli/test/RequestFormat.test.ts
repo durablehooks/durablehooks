@@ -26,6 +26,12 @@ describe("RequestFormat", () => {
     );
   });
 
+  test("an arrival line has the time, an arrow in, then the summary", () => {
+    expect(RequestFormat.arrivalLine(request(text("{}"), "a=1").summary)).toBe(
+      "2026-11-26T12:00:00.000Z  -->  req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  POST     /stripe?a=1  2B  application/json",
+    );
+  });
+
   test("the detail lists headers in name order, then the body", () => {
     expect(
       RequestFormat.detail(request(text('{"ok":true}'))).split("\n"),

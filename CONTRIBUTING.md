@@ -79,16 +79,17 @@ Acme records every request a receiver (`/hooks/<name>`) is sent, answers
 200 unless scripted otherwise, and can send webhooks itself. It prints a
 `curl` cheat sheet when it starts.
 
-In a third, apply the routing in `durablehooks.config.ts`, send a webhook,
-and look at what happened:
+In a third, apply the routing in `durablehooks.config.ts` and watch the
+environment; in a fourth, send it webhooks:
 
 ```bash
 bun dh apply
 bun dh routing               # prints the URL each source is sent to
+bun dh tail                  # until Ctrl-C: --> each request, <-- each outcome
 
-curl -X POST http://localhost:4400/in/local/stripe \
-  -H 'content-type: application/json' \
-  -d '{"type":"payment_intent.succeeded"}'
+bun dh send stripe           # a small JSON test event, to /in/local/stripe
+bun dh send stripe -d '{"type":"payment_intent.succeeded"}' -H 'x-tag: one'
+bun dh send stripe -d @payload.json    # or -d - for standard input
 
 bun dh deliveries list
 bun dh deliveries get <delivery-id>
@@ -103,7 +104,11 @@ After `bun dh login`, plain commands go to the hosted environment it
 selected; `--local` goes to the local stack for one command and
 `bun dh use local` until you choose again. `--api-url` and `-e` (or
 `DURABLEHOOKS_API_URL` and `DURABLEHOOKS_ENVIRONMENT`) name another API and
-another environment, and `--json` prints the API's own encoding.
+another environment, and `--json` prints the API's own encoding (`dh send
+--json` prints ingest's answer, and `dh tail --json` one event per line).
+`dh send` needs to know where ingest is: the local stack's, unless
+`--ingest-url` (or `DURABLEHOOKS_INGEST_URL`) says otherwise, which a hosted
+API needs, since it does not say.
 
 `bun run dev` runs the stack with sign-in off (`DURABLEHOOKS_AUTH=false`).
 To run it locally the way it is deployed, start it yourself:
