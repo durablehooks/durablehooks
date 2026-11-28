@@ -11,10 +11,14 @@
 #   Harness      the end-to-end harness's clean-up tests, slow by design
 #   CI           passes only when all of the above passed: the one check to
 #                require in branch protection
+#   Deploy       on `main` only, once CI has passed: the `prod` stage on
+#                Cloudflare
 #
 # The end-to-end run is bound by CPU (e2e/README.md), so each half gets a
-# runner to itself instead of sharing one. None of it needs a Cloudflare
-# account: every stack runs in local simulators.
+# runner to itself instead of sharing one. None of the tests needs a
+# Cloudflare account: every stack runs in local simulators. Only Deploy
+# does, and it runs in the `production` environment, whose secrets only
+# `main` can read, so a pull request (a fork's included) never sees them.
 name: CI
 
 on:
@@ -128,3 +132,51 @@ jobs:
         run: |
           echo "A required job did not pass: ${{ join(needs.*.result, ', ') }}"
           exit 1
+
+  # A push to `main` is a merged pull request; running the workflow by hand
+  # on `main` deploys it again. Without `always()`, `needs: ci` holds this
+  # back unless CI passed.
+  deploy:
+    name: Deploy
+    needs: ci
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    # Two deploys never overlap. The workflow's own group already queues
+    # runs on `main`; this holds even if that group changes. A deploy
+    # waiting behind another is replaced by a newer one, which carries its
+    # commit anyway.
+    concurrency:
+      group: deploy-prod
+      cancel-in-progress: false
+    env:
+      # With `CI` set (GitHub sets it), Alchemy signs in to Cloudflare with
+      # these, and reads the state store's credentials from the account.
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      # Read when the stack is built and bound to the Workers, so each
+      # deploy sets them again. Sign-in is on by default; it is set here so
+      # no repository variable can turn it off on a deployed stack.
+      DURABLEHOOKS_AUTH: "true"
+      DURABLEHOOKS_SIGNUP_ALLOWLIST: ${{ secrets.DURABLEHOOKS_SIGNUP_ALLOWLIST }}
+      DURABLEHOOKS_API_BASE_URL: ${{ vars.DURABLEHOOKS_API_BASE_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Check the credentials are set
+        run: bun alchemy provider check-env
+      # Unset, the allowlist is empty and the deploy closes sign-up to
+      # everyone, which is never what a merge meant.
+      - name: Check the sign-up allowlist is set
+        run: |
+          if [ -z "$DURABLEHOOKS_SIGNUP_ALLOWLIST" ]; then
+            echo "::error::DURABLEHOOKS_SIGNUP_ALLOWLIST is not set in the production environment"
+            exit 1
+          fi
+      # An unset variable arrives as an empty string, which the API would
+      # take as its address; unset, it uses each request's origin.
+      - name: Deploy
+        run: |
+          if [ -z "$DURABLEHOOKS_API_BASE_URL" ]; then unset DURABLEHOOKS_API_BASE_URL; fi
+          bun alchemy deploy --stage prod --yes

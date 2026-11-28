@@ -2,7 +2,7 @@
   "name": "@durablehooks/web",
   "version": "0.0.0",
   "private": true,
-  "description": "The web Worker: the one origin a browser opens. Serves the public site and the dashboard under /app, and passes the API's paths on to the API Worker.",
+  "description": "Everything a browser opens: the public site, the dashboard, and the Worker that serves both and passes the API's paths on to the API Worker.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
@@ -10,14 +10,33 @@
     "./*": "./src/*.ts",
     "./package.json": "./package.json"
   },
+  "imports": {
+    "#ui/*": "./src/ui/*.ts",
+    "#lib/*": "./src/lib/*.ts"
+  },
+  "scripts": {
+    "build": "bun src/Build.ts",
+    "dev": "bun src/Build.ts --watch"
+  },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
+    "@durablehooks/api": "workspace:*",
     "@durablehooks/api-worker": "workspace:*",
+    "@durablehooks/delivery": "workspace:*",
+    "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/routing": "workspace:*",
+    "@durablehooks/tenancy": "workspace:*",
+    "@effect/ui": "catalog:",
+    "@effect/ui-kit": "catalog:",
     "alchemy": "catalog:",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "tailwind-merge": "3.7.1"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "catalog:",
-    "@types/bun": "catalog:"
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:",
+    "bun-plugin-tailwind": "0.1.2",
+    "tailwindcss": "4.3.5"
   }
 }

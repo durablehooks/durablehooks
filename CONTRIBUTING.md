@@ -47,11 +47,13 @@ start once Checks has passed. The **CI** job passes only when all of them pass: 
 the one to require in branch protection. A failed end-to-end run uploads
 its logs as an artifact.
 
-`bun install` also clones the Effect and Alchemy sources into `repos/`, each
+`bun install` also puts the Effect and Alchemy sources into `repos/`, each
 at the tag of the version pinned in the workspace catalog, as reference for
-coding agents (see [AGENTS.md](AGENTS.md)). The folder is gitignored, skipped
-in CI, and only warns when offline. Run `bun run repos:sync` after changing
-either version.
+coding agents (see [AGENTS.md](AGENTS.md)). A tag is cloned once per machine
+into `~/.cache/durablehooks/repos/` (or under `$XDG_CACHE_HOME`) and copied
+into each checkout, so a new worktree does not fetch it again. The folder is
+gitignored, skipped in CI, and only warns when offline. Run
+`bun run repos:sync` after changing either version.
 
 ## Run it locally
 
@@ -69,13 +71,22 @@ Cloudflare account is needed.
 | Site      | http://localhost:4402     |
 | Dashboard | http://localhost:4402/app |
 
-The dashboard is built from `apps/dashboard` each time the stack starts.
-While you work on it, build it again as its source changes, in another
-terminal, and reload the page:
+The site and the dashboard are one package, `apps/web`. Its stylesheet and
+the dashboard's script are built each time the stack starts. While you work
+on the dashboard, build them again as the source changes, in another
+terminal, and reload the page without the cache (the local server goes on
+answering "not modified" for a file it has already served):
 
 ```bash
-bun run --filter @durablehooks/dashboard dev
+bun run --filter @durablehooks/web dev
 ```
+
+The site's pages are rendered by the Worker itself, so a change to one
+shows after the stack is restarted.
+
+`bun lint` also checks the design: every class is written through
+`cn(...)`, and may only name a colour, size or shadow the theme has. See
+"Design" in [AGENTS.md](AGENTS.md).
 
 Wait for it to print `Done`, then, in a second terminal, start something to
 deliver to:
@@ -88,16 +99,17 @@ Acme records every request a receiver (`/hooks/<name>`) is sent, answers
 200 unless scripted otherwise, and can send webhooks itself. It prints a
 `curl` cheat sheet when it starts.
 
-In a third, apply the routing in `durablehooks.config.ts`, send a webhook,
-and look at what happened:
+In a third, apply the routing in `durablehooks.config.ts` and watch the
+environment; in a fourth, send it webhooks:
 
 ```bash
 bun dh apply
 bun dh routing               # prints the URL each source is sent to
+bun dh tail                  # until Ctrl-C: --> each request, <-- each outcome
 
-curl -X POST http://localhost:4400/in/local/stripe \
-  -H 'content-type: application/json' \
-  -d '{"type":"payment_intent.succeeded"}'
+bun dh send stripe           # a small JSON test event, to /in/local/stripe
+bun dh send stripe -d '{"type":"payment_intent.succeeded"}' -H 'x-tag: one'
+bun dh send stripe -d @payload.json    # or -d - for standard input
 
 bun dh deliveries list
 bun dh deliveries get <delivery-id>
@@ -112,7 +124,11 @@ After `bun dh login`, plain commands go to the hosted environment it
 selected; `--local` goes to the local stack for one command and
 `bun dh use local` until you choose again. `--api-url` and `-e` (or
 `DURABLEHOOKS_API_URL` and `DURABLEHOOKS_ENVIRONMENT`) name another API and
-another environment, and `--json` prints the API's own encoding.
+another environment, and `--json` prints the API's own encoding (`dh send
+--json` prints ingest's answer, and `dh tail --json` one event per line).
+`dh send` needs to know where ingest is: the local stack's, unless
+`--ingest-url` (or `DURABLEHOOKS_INGEST_URL`) says otherwise, which a hosted
+API needs, since it does not say.
 
 `bun run dev` runs the stack with sign-in off (`DURABLEHOOKS_AUTH=false`).
 To run it locally the way it is deployed, start it yourself:
@@ -161,6 +177,53 @@ as well as its own ports, or the two will share state:
 DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601 \
   DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_second
 ```
+
+## Deploying
+
+A merge to `main` deploys the `prod` stage to Cloudflare, from the Deploy
+job in `.github/workflows/ci.yml`, once every test job has passed. Running
+the CI workflow by hand on `main` deploys it again. Pull requests deploy
+nothing: they are tested in local simulators only.
+
+`prod` keeps Alchemy's state, and the secret that signs sessions, in
+Cloudflare's state store: a Worker in the account, shared by every stage
+that uses it. Every other stage keeps its state in `.alchemy/`. The stage
+name decides which, so a deploy of `prod` from a laptop reads the same
+state as CI:
+
+```bash
+bun alchemy deploy --stage prod
+```
+
+It still needs `DURABLEHOOKS_SIGNUP_ALLOWLIST` in its environment, or it
+closes sign-up.
+
+### Setting it up, once
+
+1. Provision the state store, signed in to the account with Alchemy. A
+   deploy in CI refuses to create it. Name the backend: the command has no
+   stage, and without one the stack's choice is local state:
+
+   ```bash
+   bun alchemy state bootstrap --backend cloudflare
+   ```
+
+2. Make an account API token for CI in the Cloudflare dashboard (Manage
+   Account, Account API Tokens, a custom token) on the one account, with
+   Workers Scripts, D1 and Queues (edit) and Secrets Store (read). CI cannot
+   use the OAuth sign-in a laptop does: there is no browser, and with `CI`
+   set Alchemy reads `CLOUDFLARE_API_TOKEN` instead. Secrets Store is read
+   because the state store keeps its own credentials there, and CI reads
+   them on every deploy.
+3. In the repository's settings, make an environment named `production`
+   that only `main` may deploy from, and give it the secrets
+   `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and
+   `DURABLEHOOKS_SIGNUP_ALLOWLIST`. The deploy fails without the
+   allowlist rather than close sign-up.
+4. Require the `CI` check on `main`.
+5. Optionally, once the first deploy has printed the API's address, set it
+   as the environment variable `DURABLEHOOKS_API_BASE_URL`. Unset, the API
+   takes its address from each request.
 
 ## Layout
 

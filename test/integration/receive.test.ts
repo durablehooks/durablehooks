@@ -144,7 +144,7 @@ test(
 );
 
 test(
-  "the web origin serves the dashboard and passes the API on to the API Worker",
+  "the web origin serves the site and the dashboard, and passes the API on to the API Worker",
   Effect.gen(function* () {
     const { webUrl, ingestUrl } = yield* stack;
     const environmentId = yield* newEnvironment;
@@ -156,10 +156,11 @@ test(
       `${webUrl}/app/env/${environmentId}/requests`,
     );
     const html = yield* page.text;
-    const script = yield* HttpClient.get(`${webUrl}/app/assets/main.js`);
-    const styles = yield* HttpClient.get(`${webUrl}/app/assets/main.css`);
-    const missing = yield* HttpClient.get(`${webUrl}/app/assets/nope.js`);
+    const script = yield* HttpClient.get(`${webUrl}/assets/main.js`);
+    const styles = yield* HttpClient.get(`${webUrl}/assets/main.css`);
+    const missing = yield* HttpClient.get(`${webUrl}/assets/nope.js`);
     const site = yield* HttpClient.get(`${webUrl}/`);
+    const home = yield* site.text;
     const who = yield* api.session.whoami();
     yield* HttpClient.execute(
       HttpClientRequest.post(`${ingestUrl}/in/${environmentId}/stripe`),
@@ -180,7 +181,14 @@ test(
     expect(script.headers["content-type"]).toContain("javascript");
     expect(styles.headers["content-type"]).toContain("text/css");
     expect(missing.status).toBe(404);
-    expect(yield* site.text).toContain("<title>");
+    // The site is rendered inside the Worker. Its head is what a bundle
+    // that dropped Effect UI's head support would be missing.
+    expect(site.status).toBe(200);
+    expect(home).toContain('<html lang="en"');
+    expect(home).toMatch(/<title[^>]*>Durablehooks: receive and send/);
+    expect(home).toContain('<meta name="description"');
+    expect(home).toContain('href="/assets/main.css"');
+    expect(home).not.toContain("<script");
     expect(who._tag).toBe("Anyone");
     expect(listed.items.map((item) => item.path)).toEqual(["/stripe"]);
   }),

@@ -1,0 +1,418 @@
+/**
+ * The public site's pages: what each shows, and that what is sent to a
+ * browser is a whole document with nothing in it that runs.
+ *
+ * A page is looked at twice. As a scene, to ask what a person and a screen
+ * reader find on it; and as the document the server renders, to check the
+ * markup itself.
+ */
+import { describe, expect, test } from "bun:test";
+import { it } from "@durablehooks/testing/it";
+import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
+import { Locator } from "@effect/ui/testing";
+import { Effect } from "effect";
+import {
+  beatSeconds,
+  brands,
+  feed,
+  initialAges,
+  plans,
+  providers,
+} from "../../src/site/Content.ts";
+import * as Links from "../../src/site/Links.ts";
+import { HomePage } from "../../src/site/pages/HomePage.ts";
+import { rows } from "../../src/site/pages/home/LiveFeed.ts";
+import { NotFoundPage } from "../../src/site/pages/NotFoundPage.ts";
+import { PricingPage } from "../../src/site/pages/PricingPage.ts";
+import * as Render from "../../src/site/Render.ts";
+
+const links = Links.defaults;
+const pages = [
+  ["the home page", HomePage],
+  ["the pricing page", PricingPage],
+  ["the page for an unknown address", NotFoundPage],
+] as const;
+
+const rendered = await Effect.runPromise(Render.render(links));
+const home = rendered.pages.get("/") ?? "";
+const pricing = rendered.pages.get("/pricing") ?? "";
+const documents = [
+  ["/", home],
+  ["/pricing", pricing],
+  ["an unknown address", rendered.notFound],
+] as const;
+
+const styles = (name: string) =>
+  Bun.file(new URL(`../../src/styles/${name}`, import.meta.url)).text();
+
+describe("every page", () => {
+  for (const [name, page] of pages) {
+    it.effect(
+      `${name} has the signed-out header, one main and the footer`,
+      () =>
+        Effect.gen(function* () {
+          const s = yield* HtmlScene.make(page, { links });
+
+          s.expect(HtmlLocator.role("banner")).toHaveCount(1);
+          s.expect(HtmlLocator.role("main")).toHaveCount(1);
+          s.expect(HtmlLocator.role("contentinfo")).toHaveCount(1);
+          s.expect(HtmlLocator.role("heading", { level: 1 })).toHaveCount(1);
+          s.expect(HtmlLocator.role("navigation", { name: "Site" })).toExist();
+          s.expect(
+            HtmlLocator.role("link", { name: "Skip to content" }),
+          ).toHaveAttribute("href", "#main");
+          s.expect(
+            HtmlLocator.role("link", { name: "Durablehooks" }),
+          ).toHaveAttribute("href", "/");
+          const header = HtmlLocator.role("banner");
+          s.expect(
+            Locator.inside(
+              header,
+              HtmlLocator.role("link", { name: "Sign in" }),
+            ),
+          ).toHaveAttribute("href", "/app/sign-in");
+          s.expect(
+            Locator.inside(
+              header,
+              HtmlLocator.role("link", { name: "Get started" }),
+            ),
+          ).toHaveAttribute("href", "/app/sign-up");
+
+          const site = HtmlLocator.role("navigation", { name: "Site" });
+          const inSite = (label: string) =>
+            Locator.inside(site, HtmlLocator.role("link", { name: label }));
+          s.expect(inSite("Receive")).toHaveAttribute("href", "/#receive");
+          s.expect(inSite("Send")).toHaveAttribute("href", "/#send");
+          s.expect(inSite("Pricing")).toHaveAttribute("href", "/pricing");
+          s.expect(inSite("GitHub")).toHaveAttribute("href", Links.repository);
+          s.expect(
+            Locator.inside(
+              HtmlLocator.role("contentinfo"),
+              HtmlLocator.role("link", { name: "Apache-2.0" }),
+            ),
+          ).toHaveAttribute("href", `${Links.repository}/blob/main/LICENSE`);
+        }),
+    );
+  }
+
+  for (const [path, body] of documents) {
+    test(`${path} is a whole document, in English, with a title and a description`, () => {
+      expect(body.startsWith("<!doctype html>\n<html lang=")).toBe(true);
+      expect(body).toContain('<html lang="en"');
+      expect(body.trimEnd().endsWith("</html>")).toBe(true);
+      expect(body).toContain('<meta charset="utf-8" />');
+      expect(body).toContain('name="viewport"');
+      expect(body).toMatch(/<title[^>]*>[^<]*Durablehooks[^<]*<\/title>/);
+      expect(body).toMatch(/<meta name="description" content="[^"]+"/);
+      expect(body.match(/<main[ >]/g)).toHaveLength(1);
+      expect(body.match(/<h1[ >]/g)).toHaveLength(1);
+    });
+
+    test(`${path} runs nothing: no script, no inline style, no handler`, () => {
+      expect(body).not.toContain("<script");
+      expect(body).not.toContain("<style");
+      expect(body).not.toContain("style=");
+      expect(body).not.toMatch(/\son[a-z]+=/);
+      expect(body).not.toContain("javascript:");
+    });
+
+    test(`${path} loads the stylesheet and Geist, and nothing else`, () => {
+      const head = /<head>(.*?)<\/head>/s.exec(body)?.[1] ?? "";
+      const loaded = Array.from(
+        head.matchAll(/<link rel="(?:stylesheet|preconnect)" href="([^"]+)"/g),
+        (match) => match[1],
+      );
+
+      expect(loaded).toHaveLength(4);
+      expect(loaded.slice(0, 2)).toEqual([
+        "https://fonts.googleapis.com",
+        "https://fonts.gstatic.com",
+      ]);
+      expect(loaded[2]).toMatch(/^https:\/\/fonts\.googleapis\.com\/css2\?/);
+      expect(loaded[3]).toBe("/assets/main.css");
+      expect(head).toContain('<link rel="icon" href="data:image/svg+xml,');
+      expect(body).not.toMatch(/<(?:img|iframe|object|embed|video|audio)[ >]/);
+    });
+
+    test(`${path} links only to this site, the dashboard and the repository`, () => {
+      const main = body.slice(body.indexOf("<body"));
+      const references = Array.from(
+        main.matchAll(/href="([^"]*)"/g),
+        (match) => match[1] ?? "",
+      );
+
+      expect(references.length).toBeGreaterThan(5);
+      for (const reference of references) {
+        const allowed =
+          reference.startsWith("#") ||
+          reference.startsWith("/") ||
+          reference.startsWith(Links.repository);
+        expect({ reference, allowed }).toEqual({ reference, allowed: true });
+      }
+      expect(references).not.toContain("#");
+    });
+
+    test(`${path} draws every logo from a symbol the same document has`, () => {
+      const symbols = new Set(
+        Array.from(body.matchAll(/<symbol id="([^"]+)"/g), (match) => match[1]),
+      );
+      const uses = Array.from(
+        body.matchAll(/<use [^>]*href="([^"]*)"/g),
+        (match) => match[1] ?? "",
+      );
+
+      for (const use of uses) {
+        expect(use.startsWith("#")).toBe(true);
+        expect({ use, drawn: symbols.has(use.slice(1)) }).toEqual({
+          use,
+          drawn: true,
+        });
+      }
+    });
+
+    test(`${path} offers nothing to fill in or press`, () => {
+      for (const control of ["<form", "<input", "<button", "<select"]) {
+        expect({ control, found: body.includes(control) }).toEqual({
+          control,
+          found: false,
+        });
+      }
+    });
+  }
+});
+
+describe("the home page", () => {
+  test("has the mockup's sections, in order", () => {
+    const text = home.replace(/<[^>]+>/g, "");
+    const headings = [
+      "Receive and send webhooks, reliably",
+      "Works with every provider",
+      "Receive webhooks from any provider",
+      "Send webhooks to your customers",
+      "Deliver to",
+      "A portal for your customers",
+      "Reliability you don't have to build",
+      "Inspect every request",
+      "Tools for the way you work",
+      "Ready for real traffic",
+      "Get your first webhook through in minutes",
+    ];
+    const positions = headings.map((heading) => text.indexOf(heading));
+
+    expect(positions.every((position) => position >= 0)).toBe(true);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  });
+
+  it.effect("names each band, and the header's links land on two of them", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(HomePage, { links });
+
+      for (const name of [
+        "Receive webhooks from any provider",
+        "Send webhooks to your customers",
+        "Reliability you don't have to build",
+        "Tools for the way you work",
+        "Ready for real traffic",
+        "Get your first webhook through in minutes",
+      ]) {
+        s.expect(HtmlLocator.role("region", { name })).toExist();
+      }
+      s.expect(
+        HtmlLocator.role("region", {
+          name: "Receive webhooks from any provider",
+        }),
+      ).toHaveAttribute("id", "receive");
+      s.expect(
+        HtmlLocator.role("region", { name: "Send webhooks to your customers" }),
+      ).toHaveAttribute("id", "send");
+    }),
+  );
+
+  it.effect("starts and ends with the two ways in", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(HomePage, { links });
+
+      s.expect(
+        HtmlLocator.role("link", { name: "Start for free" }),
+      ).toHaveCount(2);
+      s.expect(HtmlLocator.role("link", { name: "Read docs" })).toHaveAttribute(
+        "href",
+        `${Links.repository}#readme`,
+      );
+      s.expect(
+        HtmlLocator.role("link", { name: "View pricing" }),
+      ).toHaveAttribute("href", "/pricing");
+    }),
+  );
+
+  it.effect("shows every provider, and each feature of every band", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(HomePage, { links });
+
+      for (const key of providers) {
+        s.expect(Locator.text(brands[key].name)).toExist();
+      }
+      s.expect(Locator.attr("data-slot", "feature")).toHaveCount(12);
+      s.expect(HtmlLocator.role("heading", { level: 3 })).toHaveCount(18);
+    }),
+  );
+
+  it.effect("draws the diagram, with a pulse on every wire", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(HomePage, { links });
+
+      s.expect(
+        HtmlLocator.role("img", { name: /^Webhooks from Stripe, GitHub/ }),
+      ).toHaveAttribute("viewBox", "0 0 860 290");
+      s.expect(Locator.attr("data-slot", "wire")).toHaveCount(8);
+      s.expect(Locator.attr("data-slot", "flow")).toHaveCount(8);
+      // A reader who asked for less motion is shown the wires alone.
+      for (const flow of home.match(/<path[^>]*data-slot="flow"[^>]*>/g) ??
+        []) {
+        expect(flow).toContain("animate-flow");
+        expect(flow).toContain("motion-reduce:hidden");
+      }
+    }),
+  );
+
+  it.effect(
+    "names what its pictures are, for someone who cannot see them",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(HomePage, { links });
+
+        s.expect(
+          HtmlLocator.role("img", { name: "Requests arriving" }),
+        ).toExist();
+        s.expect(
+          HtmlLocator.role("img", { name: /^A customer's webhook settings/ }),
+        ).toExist();
+        for (const channel of ["Slack", "Discord", "PagerDuty", "Email"]) {
+          s.expect(HtmlLocator.role("img", { name: channel })).toExist();
+        }
+      }),
+  );
+
+  test("the live feed is a list that ends as it begins, so its turn is not seen", () => {
+    const visible = initialAges.length;
+
+    expect(rows).toHaveLength(feed.length + visible);
+    expect(rows.slice(0, visible)).toEqual(rows.slice(-visible));
+    // The newest is on top: read upwards, the list is the feed in order.
+    expect([...rows].reverse().slice(0, feed.length)).toEqual([...feed]);
+    expect(home.match(/data-slot="feed"/g)).toHaveLength(1);
+  });
+
+  test("the stylesheet moves the feed by the numbers the content gives", async () => {
+    const css = await styles("main.css");
+    const turn = feed.length * beatSeconds;
+
+    expect(css).toContain(`--animate-feed: feed ${turn}s `);
+    expect(css).toContain(`--animate-arrive: arrive ${beatSeconds}s `);
+    // One row is 34 pixels (`h-8.5`), and a turn is one row for each request.
+    expect(css).toContain(`transform: translateY(-${feed.length * 34}px);`);
+    expect(home).toContain("animate-feed");
+  });
+
+  test("every brand's colour is a token the stylesheet declares", async () => {
+    const tokens = await styles("tokens.css");
+    const theme = await styles("main.css");
+    const used = new Set(
+      Array.from(
+        home.matchAll(/text-logo-([a-z0-9]+)/g),
+        (match) => match[1] ?? "",
+      ),
+    );
+
+    expect(used.size).toBeGreaterThan(15);
+    for (const brand of used) {
+      expect(Object.keys(brands)).toContain(brand);
+      expect(tokens).toContain(`--logo-${brand}: #`);
+      expect(theme).toContain(`--color-logo-${brand}: var(--logo-${brand});`);
+    }
+  });
+
+  test("has a symbol for every brand it could show", () => {
+    for (const key of Object.keys(brands)) {
+      expect(home).toContain(`<symbol id="logo-${key}"`);
+    }
+  });
+});
+
+describe("the pricing page", () => {
+  it.effect("shows every plan, with what it includes and where it leads", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(PricingPage, { links });
+
+      s.expect(HtmlLocator.role("heading", { level: 1 })).toHaveText(
+        "Start free, scale as you grow",
+      );
+      s.expect(Locator.attr("data-slot", "plan")).toHaveCount(plans.length);
+      for (const plan of plans) {
+        s.expect(
+          HtmlLocator.role("heading", {
+            level: 2,
+            name: new RegExp(plan.name),
+          }),
+        ).toExist();
+        for (const feature of plan.features) {
+          s.expect(Locator.text(feature)).toExist();
+        }
+        s.expect(
+          Locator.inside(
+            HtmlLocator.role("main"),
+            HtmlLocator.role("link", { name: plan.action.label }),
+          ),
+        ).toHaveAttribute("href", links[plan.action.link]);
+      }
+      s.expect(Locator.text("Most popular")).toHaveCount(1);
+    }),
+  );
+
+  it.effect("marks itself in the header, and the home page does not", () =>
+    Effect.gen(function* () {
+      const site = HtmlLocator.role("navigation", { name: "Site" });
+      const pricingLink = Locator.inside(
+        site,
+        HtmlLocator.role("link", { name: "Pricing" }),
+      );
+
+      const s = yield* HtmlScene.make(PricingPage, { links });
+      s.expect(pricingLink).toHaveAttribute("aria-current", "page");
+
+      const other = yield* HtmlScene.make(HomePage, { links });
+      other.expect(pricingLink).toHaveAttribute("aria-current", false);
+    }),
+  );
+
+  test("needs no logos, and carries none", () => {
+    expect(pricing).not.toContain("<symbol");
+  });
+});
+
+describe("the page for an unknown address", () => {
+  it.effect("says so, and offers the way home", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(NotFoundPage, { links });
+
+      s.expect(HtmlLocator.role("heading", { level: 1 })).toHaveText(
+        "Page not found",
+      );
+      s.expect(Locator.text("There is no page at this address.")).toExist();
+      s.expect(
+        HtmlLocator.role("link", { name: "Back to home" }),
+      ).toHaveAttribute("href", "/");
+    }),
+  );
+});
+
+describe("the links", () => {
+  test("follow the repository they are made for", () => {
+    const fork = Links.make("https://example.com/fork", { pricing: "/plans" });
+
+    expect(fork.github).toBe("https://example.com/fork");
+    expect(fork.docs).toBe("https://example.com/fork#readme");
+    expect(fork.pricing).toBe("/plans");
+    expect(fork.signUp).toBe("/app/sign-up");
+  });
+});

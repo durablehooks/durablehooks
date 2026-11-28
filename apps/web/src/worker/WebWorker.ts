@@ -1,0 +1,194 @@
+/**
+ * The web Worker: one origin for everything a person opens in a browser.
+ *
+ * - The public site, `/` and `/pricing`. Its pages are components, rendered
+ *   to HTML here, once, the first time one is asked for; what each request
+ *   then gets is decided in `Site.ts`. They have no script.
+ * - The dashboard, a single-page app under `/app`: every address there
+ *   gets the app's one document (`AppShell.ts`).
+ * - The files both load, under `/assets/`: the stylesheet they share and
+ *   the dashboard's script. They are static assets, built from `src` and
+ *   served before this Worker runs.
+ * - The management API and sign-in, `/v1` and `/api/auth`, passed on to the
+ *   API Worker over a service binding (`Forwarded.ts`). The dashboard calls
+ *   them on this origin, so its session cookie is this origin's own.
+ *
+ * This file only turns those answers into responses.
+ */
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
+import { Config, Effect, Option } from "effect";
+import {
+  Headers,
+  HttpClientRequest,
+  HttpMethod,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
+import * as AppShell from "./AppShell.ts";
+import { isForwarded } from "./Forwarded.ts";
+import * as Links from "../site/Links.ts";
+import * as Site from "./Site.ts";
+
+/**
+ * The port this Worker is served on locally: 4402, unless
+ * `DURABLEHOOKS_DEV_WEB_PORT` says otherwise.
+ */
+const devPort = Config.Number("DURABLEHOOKS_DEV_WEB_PORT").pipe(
+  Config.withDefault(4402),
+);
+
+/** The domain the stack is served under, when it has one. */
+const apex = Config.String("DURABLEHOOKS_DOMAIN").pipe(Config.option);
+
+/**
+ * The custom domain this Worker is served on: the domain
+ * `DURABLEHOOKS_DOMAIN` names itself, with `www.` redirecting to it. Unset,
+ * as it is locally, in the tests and until the domain's zone is in the
+ * account being deployed to, the Worker has only its `workers.dev` address
+ * and Alchemy leaves custom domains alone.
+ */
+const domain = apex.pipe(
+  Config.map(
+    Option.match({
+      onNone: () => undefined,
+      onSome: (name) => ({ name, redirects: [`www.${name}`] }),
+    }),
+  ),
+);
+
+/**
+ * Where the ingest Worker is served, for the dashboard to show. In order:
+ * `DURABLEHOOKS_INGEST_URL` when it is set, `in.` under the stack's domain
+ * when it has one, and the local ingest port when sign-in is off, which is
+ * only ever a stack on someone's own machine. Otherwise it is not known,
+ * as for a deploy to `workers.dev` addresses that sets none of these.
+ */
+const ingestOrigin = Config.all({
+  stated: Config.String("DURABLEHOOKS_INGEST_URL").pipe(Config.option),
+  apex,
+  signIn: Config.Boolean("DURABLEHOOKS_AUTH").pipe(Config.withDefault(true)),
+  devIngestPort: Config.Number("DURABLEHOOKS_DEV_INGEST_PORT").pipe(
+    Config.withDefault(4400),
+  ),
+}).pipe(
+  Config.map(({ stated, apex, signIn, devIngestPort }) =>
+    Option.getOrNull(
+      stated.pipe(
+        Option.orElse(() => Option.map(apex, (name) => `https://in.${name}`)),
+        Option.orElse(() =>
+          signIn
+            ? Option.none()
+            : Option.some(`http://localhost:${devIngestPort}`),
+        ),
+      ),
+    ),
+  ),
+);
+
+/** A reply from `Site` or `AppShell` as an HTTP response. */
+export const toResponse = (
+  reply: Site.Reply,
+): HttpServerResponse.HttpServerResponse =>
+  reply.body === null
+    ? HttpServerResponse.empty({ status: reply.status, headers: reply.headers })
+    : HttpServerResponse.text(reply.body, {
+        status: reply.status,
+        headers: reply.headers,
+        ...(reply.headers["content-type"] === undefined
+          ? {}
+          : { contentType: reply.headers["content-type"] }),
+      });
+
+export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
+  "Web",
+  {
+    main: import.meta.url,
+    dev: { port: devPort },
+    domain,
+    // The built stylesheet and script, from the workspace root.
+    // `alchemy.run.ts` builds them before the stack is planned. A path
+    // that names no file falls through to `fetch` below.
+    assets: { directory: "apps/web/dist" },
+    // Alchemy marks every top-level call in `@effect/*` as free of side
+    // effects, so that what a Worker does not use of Effect is left out of
+    // its bundle. Effect UI says how a document's head is put together
+    // with one such call, when its module loads. With that call gone a
+    // page renders with no title, no description and no language, and
+    // nothing fails. So this Worker's list leaves `@effect/*` out.
+    build: {
+      pure: {
+        replaceDefaults: true,
+        packages: ["effect", "alchemy", "@alchemy.run/*", "@distilled.cloud/*"],
+      },
+    },
+  },
+  Effect.gen(function* () {
+    const api = yield* Cloudflare.Workers.Fetch(ApiWorker);
+    const shell = AppShell.make({ ingestOrigin: yield* ingestOrigin });
+    // Rendered by the first request that needs a page, and kept for as
+    // long as this isolate lives. Not rendered here, where the Worker is
+    // only being set up: a render is work, and belongs to a request.
+    const site = yield* Effect.cached(Site.render(Links.defaults));
+
+    return {
+      fetch: Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const url = new URL(request.url, "http://web");
+
+        if (
+          isForwarded(url.pathname) &&
+          HttpMethod.isHttpMethod(request.method)
+        ) {
+          // Sent under this origin's own address, which a service binding
+          // ignores for routing. Sign-in compares the address with the
+          // `Origin` header, and sets its cookies for the host it sees.
+          const address = Option.getOrElse(
+            HttpServerRequest.toURL(request),
+            () => url,
+          );
+          const upstream = HttpClientRequest.make(request.method)(
+            address.toString(),
+          ).pipe(HttpClientRequest.setHeaders(request.headers));
+          const response = yield* api(
+            HttpMethod.hasBody(request.method)
+              ? HttpClientRequest.bodyUint8Array(
+                  upstream,
+                  new Uint8Array(yield* request.arrayBuffer),
+                  request.headers["content-type"] ?? "application/octet-stream",
+                )
+              : upstream,
+          );
+          // Cookies are carried apart from the other headers, so that two
+          // `Set-Cookie` headers are not joined into one.
+          return HttpServerResponse.stream(response.stream, {
+            status: response.status,
+            headers: Headers.remove(response.headers, "set-cookie"),
+            cookies: response.cookies,
+          });
+        }
+
+        return toResponse(
+          shell.respond({ method: request.method, path: url.pathname }) ??
+            (yield* site).respond({
+              method: request.method,
+              path: url.pathname,
+              ifNoneMatch: request.headers["if-none-match"],
+            }),
+        );
+      }).pipe(
+        // The API Worker could not be reached, or the request could not be
+        // read: either may pass, so the caller is told to try again.
+        Effect.catch((error) =>
+          Effect.as(
+            Effect.logError("a request could not be passed to the API", error),
+            HttpServerResponse.empty({
+              status: 503,
+              headers: { "retry-after": "1", "cache-control": "no-store" },
+            }),
+          ),
+        ),
+      ),
+    };
+  }).pipe(Effect.provide(Cloudflare.Workers.FetchBinding)),
+) {}

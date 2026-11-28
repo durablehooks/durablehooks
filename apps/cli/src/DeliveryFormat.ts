@@ -21,6 +21,21 @@ export const summaryLine = (delivery: Delivery): string =>
     `${delivery.destination} (${delivery.url})`,
   ].join("  ");
 
+/**
+ * A delivery as `dh tail` shows it settling: when, `<--`, its outcome, where
+ * it went, and the request it carried.
+ */
+export const outcomeLine = (delivery: Delivery): string =>
+  [
+    DateTime.formatIso(delivery.completedAt ?? delivery.createdAt),
+    "<--",
+    delivery.id,
+    delivery.status.padEnd(9),
+    String(delivery.responseStatus ?? "-").padEnd(3),
+    `${delivery.destination} (${delivery.url})`,
+    `for ${delivery.requestId}`,
+  ].join("  ");
+
 const outcomeText = (outcome: AttemptOutcome): string => {
   switch (outcome._tag) {
     case "Responded":

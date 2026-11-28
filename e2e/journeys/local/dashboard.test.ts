@@ -62,7 +62,7 @@ inChrome(
       yield* page.says("1 of 1 delivered", "40 seconds");
 
       // The request itself: what was sent, and where it went.
-      yield* page.click("a.rowlink");
+      yield* page.click("[data-slot=row-link]");
       yield* page.says('"invoice.paid"');
       yield* page.says("billing");
       yield* page.says("Delivered");
@@ -73,7 +73,7 @@ inChrome(
       // The overview counts it, and Connections shows the routing applied.
       yield* page.navigate(dashboard);
       yield* page.says("Requests received");
-      expect(yield* page.shows(".tile strong")).toBe("1");
+      expect(yield* page.shows("[data-slot=stat-value]")).toBe("1");
       yield* page.navigate(`${dashboard}/connections`);
       yield* page.says(acme.hook(receiver));
       yield* page.says("durablehooks.config.ts");

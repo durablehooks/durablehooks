@@ -1,0 +1,345 @@
+/*
+ * The one stylesheet of the site and the dashboard: Tailwind, with its
+ * colours, radii and shadows taken from the tokens in `tokens.css`, so a
+ * class can only name something the design has.
+ *
+ * Nothing is styled here but the page itself. A component's look is in its
+ * file under `src/ui/`, in classes.
+ */
+@import "tailwindcss";
+@import "./tokens.css";
+
+/* Classes are read from the source beside this folder. */
+@source "../";
+
+/* `dark:` follows the system, unless the root element chooses a mode. */
+@custom-variant dark {
+  &:where([data-mode="dark"], [data-mode="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:not([data-mode="light"], [data-mode="light"] *)) {
+      @slot;
+    }
+  }
+}
+
+/* Tailwind's own palette is switched off: `bg-red-500` names nothing. */
+@theme {
+  --color-*: initial;
+}
+
+@theme inline {
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-popover: var(--popover);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint-foreground: var(--faint-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-link: var(--link);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-soft-foreground: var(--brand-soft-foreground);
+  --color-brand-wash: var(--brand-wash);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-chart: var(--chart);
+  --color-chart-grid: var(--chart-grid);
+  --color-code-key: var(--code-key);
+  --color-code-string: var(--code-string);
+  --color-code-number: var(--code-number);
+  --color-inbound: var(--inbound);
+  --color-inbound-from: var(--inbound-from);
+  --color-inbound-to: var(--inbound-to);
+  --color-outbound: var(--outbound);
+  --color-outbound-from: var(--outbound-from);
+  --color-outbound-to: var(--outbound-to);
+  --color-spectrum-foreground: var(--spectrum-foreground);
+  --color-spectrum-contrast: var(--spectrum-contrast);
+  --color-logo-stripe: var(--logo-stripe);
+  --color-logo-shopify: var(--logo-shopify);
+  --color-logo-clerk: var(--logo-clerk);
+  --color-logo-twilio: var(--logo-twilio);
+  --color-logo-linear: var(--logo-linear);
+  --color-logo-slack: var(--logo-slack);
+  --color-logo-discord: var(--logo-discord);
+  --color-logo-supabase: var(--logo-supabase);
+  --color-logo-hubspot: var(--logo-hubspot);
+  --color-logo-gitlab: var(--logo-gitlab);
+  --color-logo-zoom: var(--logo-zoom);
+  --color-logo-paypal: var(--logo-paypal);
+  --color-logo-twitch: var(--logo-twitch);
+  --color-logo-cloudflare: var(--logo-cloudflare);
+  --color-logo-amazonsqs: var(--logo-amazonsqs);
+  --color-logo-amazons3: var(--logo-amazons3);
+  --color-logo-googlepubsub: var(--logo-googlepubsub);
+  --color-logo-rabbitmq: var(--logo-rabbitmq);
+  --color-logo-snowflake: var(--logo-snowflake);
+  --color-logo-datadog: var(--logo-datadog);
+  --color-logo-microsoftteams: var(--logo-microsoftteams);
+  --color-logo-pagerduty: var(--logo-pagerduty);
+  --color-logo-opsgenie: var(--logo-opsgenie);
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+
+  --shadow-sm: var(--shadow-sm);
+  --shadow-float: var(--shadow-float);
+  /* The glow under something filled with a direction's gradient. */
+  --shadow-inbound: 0 4px 12px -4px
+    color-mix(in srgb, var(--inbound-to) 60%, transparent);
+  --shadow-outbound: 0 4px 12px -4px
+    color-mix(in srgb, var(--outbound-to) 60%, transparent);
+  --shadow-spectrum:
+    0 6px 20px -6px color-mix(in srgb, var(--inbound-to) 55%, transparent),
+    0 6px 20px -8px color-mix(in srgb, var(--outbound-to) 55%, transparent);
+}
+
+@theme {
+  /* The sizes text is set in. A screen is 13px; nothing is smaller than 11. */
+  --text-2xs: 11px;
+  --text-2xs--line-height: 1.45;
+  --text-xs: 12px;
+  --text-xs--line-height: 1.5;
+  --text-sm: 13px;
+  --text-sm--line-height: 1.5;
+  --text-base: 14px;
+  --text-base--line-height: 1.5;
+  --text-md: 15px;
+  --text-md--line-height: 1.5;
+  --text-lg: 16px;
+  --text-lg--line-height: 1.5;
+  --text-xl: 20px;
+  --text-xl--line-height: 1.3;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 1.3;
+  --text-3xl: 32px;
+  --text-3xl--line-height: 1.15;
+  --text-4xl: 44px;
+  --text-4xl--line-height: 1.08;
+  --text-5xl: 56px;
+  --text-5xl--line-height: 1.04;
+  --text-6xl: 64px;
+  --text-6xl--line-height: 1.04;
+
+  /*
+   * Where a layout changes: under `md` a screen drops what it can do
+   * without, under `sm` it is one column.
+   */
+  --breakpoint-*: initial;
+  --breakpoint-sm: 560px;
+  --breakpoint-md: 860px;
+  --breakpoint-lg: 1080px;
+
+  /* How wide a page's content runs. */
+  --container-page: 1120px;
+  --container-site: 1080px;
+
+  /* A dot that says "this is live". */
+  --animate-pulse-ring: pulse-ring 2s infinite;
+
+  @keyframes pulse-ring {
+    0% {
+      box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 50%, transparent);
+    }
+    100% {
+      box-shadow: 0 0 0 7px transparent;
+    }
+  }
+
+  /*
+   * The public site's three movements, none of which needs a script.
+   *
+   * A pulse along a wire: a short dash that travels the length of a path
+   * whose `stroke-dasharray` and `stroke-dashoffset` are set as attributes.
+   */
+  --animate-flow: flow 3.6s linear infinite;
+
+  @keyframes flow {
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  /*
+   * A list of requests that moves down one row (34px) at the start of
+   * every beat of 2.4 seconds, seven beats to a turn. The list ends with
+   * the rows it starts with, so the turn back to the top cannot be seen.
+   * Without the animation it rests on its last rows.
+   */
+  --animate-feed: feed 16.8s ease-out infinite;
+
+  @keyframes feed {
+    0% {
+      transform: translateY(-238px);
+    }
+    2.3%,
+    14.2857% {
+      transform: translateY(-204px);
+    }
+    16.6%,
+    28.5714% {
+      transform: translateY(-170px);
+    }
+    30.9%,
+    42.8571% {
+      transform: translateY(-136px);
+    }
+    45.2%,
+    57.1429% {
+      transform: translateY(-102px);
+    }
+    59.4%,
+    71.4286% {
+      transform: translateY(-68px);
+    }
+    73.7%,
+    85.7143% {
+      transform: translateY(-34px);
+    }
+    88%,
+    100% {
+      transform: translateY(0);
+    }
+  }
+
+  /* The row a request has just arrived in, lit for a moment on each beat. */
+  --animate-arrive: arrive 2.4s ease-out infinite;
+
+  @keyframes arrive {
+    0%,
+    6% {
+      background-color: var(--accent);
+    }
+    30%,
+    100% {
+      background-color: transparent;
+    }
+  }
+}
+
+/*
+ * What the public site paints that no utility says in one word. Each is a
+ * class like any other, made of the tokens.
+ */
+
+/* The top of the home page: inbound's blue from one corner, outbound's pink from the other. */
+@utility hero-glow {
+  background:
+    radial-gradient(
+      560px 320px at 20% 0,
+      color-mix(in srgb, var(--inbound-from) 15%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      560px 320px at 80% 0,
+      color-mix(in srgb, var(--outbound-to) 13%, transparent),
+      transparent 70%
+    ),
+    var(--background);
+}
+
+/* A field of dots that fades out towards its edges. */
+@utility dot-grid {
+  background-image: radial-gradient(var(--input) 1px, transparent 1px);
+  background-size: 22px 22px;
+  mask-image: radial-gradient(
+    ellipse 70% 62% at 50% 34%,
+    #000 25%,
+    transparent 78%
+  );
+  opacity: 0.7;
+}
+
+/* Both directions at once, as the fill of something small. */
+@utility spectrum {
+  background-image: linear-gradient(
+    135deg,
+    var(--inbound-from),
+    var(--inbound-to) 45%,
+    var(--outbound-to) 75%,
+    var(--outbound-from)
+  );
+}
+
+/* Both directions at once, as the fill of something wide. */
+@utility spectrum-wide {
+  background:
+    radial-gradient(120% 170% at 0 0, var(--inbound-from), transparent 55%),
+    radial-gradient(
+      120% 170% at 100% 100%,
+      var(--outbound-from),
+      transparent 55%
+    ),
+    linear-gradient(120deg, var(--inbound-to), var(--outbound-to));
+}
+
+/* When an animation starts, in milliseconds: `animation-delay-900`. */
+@utility animation-delay-* {
+  animation-delay: calc(--value(integer) * 1ms);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "tnum";
+    scrollbar-color: color-mix(in oklab, var(--foreground) 25%, transparent)
+      transparent;
+    scrollbar-width: thin;
+    /* Room for the scrollbar always, so a long page sits where a short one does. */
+    scrollbar-gutter: stable;
+  }
+
+  body {
+    font-size: 13px;
+    line-height: 1.5;
+    background: var(--background);
+    color: var(--foreground);
+  }
+
+  /* One focus ring, everywhere, for a keyboard and never for a pointer. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}

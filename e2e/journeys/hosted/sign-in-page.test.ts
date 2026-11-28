@@ -31,6 +31,7 @@ import {
   fontOrigins,
   inChrome,
   press,
+  signOut,
   submit,
 } from "../../support/InChrome.ts";
 import { journey } from "../../support/Journey.ts";
@@ -85,7 +86,9 @@ inChrome(
 
       // Signed in, they are asked about the code the terminal printed.
       yield* page.says("Sign in the CLI?");
-      expect((yield* page.shows(".usercode")).replace("-", "")).toBe(userCode);
+      expect(
+        (yield* page.shows("[data-slot=user-code]")).replace("-", ""),
+      ).toBe(userCode);
       yield* page.says(email);
       yield* press(page, "Approve");
       yield* page.says("The CLI is signed in");
@@ -227,8 +230,7 @@ inChrome(
 
       // They go to the dashboard instead, and sign out from its menu.
       yield* page.navigate(`${hosted.webUrl}/app`);
-      yield* page.shows("#account [role=menuitem]");
-      yield* page.click("#account [role=menuitem]");
+      yield* signOut(page);
       yield* page.says("Sign in to Durablehooks");
 
       // The browser's session is over: the code's address asks to sign in.

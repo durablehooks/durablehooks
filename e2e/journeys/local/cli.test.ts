@@ -213,6 +213,8 @@ journey(
     expect(root.code).toBe(0);
     const groups = subcommandsIn(root.stdout);
     expect(groups).toEqual([
+      "send",
+      "tail",
       "requests",
       "deliveries",
       "activity",

@@ -1,0 +1,140 @@
+/**
+ * What `dh tail` has seen, and what is new each time it looks again.
+ *
+ * `dh tail` watches an environment by asking the API's list endpoints over
+ * and over: there is no stream to subscribe to yet. Identifiers sort by
+ * creation time (`PrefixedId`), so "new" means an identifier after the
+ * newest one seen, and nothing else needs remembering about old items.
+ *
+ * It shows two things: each request as it is received, and each delivery
+ * once it has an outcome. A delivery first seen while pending is kept until
+ * it settles, and asked about by itself until then, since it has long left
+ * the first page of a busy environment by the time it does. What was there
+ * before tail started is not shown: it is what `dh requests list` is for.
+ *
+ * It is pure, so the rules are tested without a stack.
+ */
+import { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRequest";
+import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Schema } from "effect";
+
+/** One line of `dh tail`: a request arrived, or a delivery has its outcome. */
+export const TailEvent = Schema.Union([
+  Schema.TaggedStruct("Received", { request: ReceivedRequestSummary }),
+  Schema.TaggedStruct("Settled", { delivery: Delivery }),
+]);
+export type TailEvent = typeof TailEvent.Type;
+
+export interface Seen {
+  /** The newest request seen, or `null` when there was none. */
+  readonly lastRequest: RequestId | null;
+  /** The newest delivery seen, or `null` when there was none. */
+  readonly lastDelivery: DeliveryId | null;
+  /** Deliveries seen pending since tail started, waiting for an outcome. */
+  readonly pending: ReadonlyArray<DeliveryId>;
+}
+
+/** Where tail starts: after the newest of each, as the first pages show. */
+export const start = (
+  requests: ReadonlyArray<{ readonly id: RequestId }>,
+  deliveries: ReadonlyArray<{ readonly id: DeliveryId }>,
+): Seen => ({
+  lastRequest: requests[0]?.id ?? null,
+  lastDelivery: deliveries[0]?.id ?? null,
+  pending: [],
+});
+
+const isAfter = (id: string, mark: string | null): boolean =>
+  mark === null || id > mark;
+
+/**
+ * The items of a newest-first page that come after `mark`, and whether the
+ * page reached it: when it did not, the next page may hold more new ones.
+ */
+export const newer = <A extends { readonly id: string }>(
+  items: ReadonlyArray<A>,
+  mark: string | null,
+): { readonly fresh: ReadonlyArray<A>; readonly reachedMark: boolean } => {
+  const fresh = items.filter((item) => isAfter(item.id, mark));
+  return { fresh, reachedMark: fresh.length < items.length };
+};
+
+const byId = <A extends { readonly id: string }>(a: A, b: A) =>
+  a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+
+/**
+ * A list's item as the arrival it records. The list also says where the
+ * request's deliveries stood when it was read, which is no part of the
+ * request having arrived, and tail says what becomes of each delivery in
+ * an event of its own.
+ */
+const arrival = (item: ReceivedRequestSummary): ReceivedRequestSummary =>
+  new ReceivedRequestSummary({
+    id: item.id,
+    environmentId: item.environmentId,
+    receivedAt: item.receivedAt,
+    method: item.method,
+    path: item.path,
+    query: item.query,
+    source: item.source,
+    contentType: item.contentType,
+    bodySize: item.bodySize,
+  });
+
+/**
+ * Takes in what one look found: requests after `lastRequest`, deliveries
+ * after `lastDelivery`, and the pending deliveries as they are now. Gives
+ * what to show, oldest first, and what has been seen after it.
+ */
+export const observe = (
+  seen: Seen,
+  requests: ReadonlyArray<ReceivedRequestSummary>,
+  deliveries: ReadonlyArray<Delivery>,
+): { readonly seen: Seen; readonly events: ReadonlyArray<TailEvent> } => {
+  const events: Array<TailEvent> = [];
+  const freshRequests = requests
+    .filter((request) => isAfter(request.id, seen.lastRequest))
+    .sort(byId);
+  for (const request of freshRequests) {
+    events.push({ _tag: "Received", request: arrival(request) });
+  }
+
+  const waiting = new Set(seen.pending);
+  let lastDelivery = seen.lastDelivery;
+  const settled: Array<Delivery> = [];
+  for (const delivery of [...deliveries].sort(byId)) {
+    const isNew = isAfter(delivery.id, seen.lastDelivery);
+    if (!isNew && !waiting.has(delivery.id)) {
+      continue;
+    }
+    if (isNew && isAfter(delivery.id, lastDelivery)) {
+      lastDelivery = delivery.id;
+    }
+    if (delivery.status === "pending") {
+      waiting.add(delivery.id);
+    } else {
+      waiting.delete(delivery.id);
+      settled.push(delivery);
+    }
+  }
+  // In the order the outcomes came, as a person watching would see them.
+  settled.sort((a, b) => {
+    const at = (d: Delivery) =>
+      (d.completedAt ?? d.createdAt).epochMilliseconds;
+    return at(a) - at(b) || byId(a, b);
+  });
+  for (const delivery of settled) {
+    events.push({ _tag: "Settled", delivery });
+  }
+
+  return {
+    seen: {
+      lastRequest: freshRequests.at(-1)?.id ?? seen.lastRequest,
+      lastDelivery,
+      pending: [...waiting].sort(),
+    },
+    events,
+  };
+};

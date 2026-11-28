@@ -1,0 +1,188 @@
+/*
+ * The design tokens: every colour, radius and shadow the site and the
+ * dashboard are drawn with. The names are shadcn's (`--background`,
+ * `--primary`, `--muted-foreground`), so a component from that family
+ * reads them as it is; the values are those of the mockups in
+ * `docs/mockups/`, which fix the look.
+ *
+ * Dark follows the system, unless the root element says otherwise with
+ * `data-mode="light"` or `data-mode="dark"`.
+ */
+
+:root {
+  --font-sans:
+    "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --radius: 6px;
+  --radius-sm: calc(var(--radius) - 2px);
+  --radius-xs: calc(var(--radius) - 3px);
+  --radius-lg: calc(var(--radius) + 4px);
+  --radius-xl: calc(var(--radius) + 6px);
+
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #171717;
+  --card: #ffffff;
+  --popover: #ffffff;
+  /* A surface a step away from the page: a table's head, a banner. */
+  --muted: #fafafa;
+  /* Text that explains, beside text that matters. */
+  --muted-foreground: #666666;
+  /* Text that can be missed: an axis, a placeholder, a separator. */
+  --faint-foreground: #8f8f8f;
+  /* What is under the pointer, or chosen. */
+  --accent: #f5f5f5;
+  --accent-foreground: #171717;
+  --border: #eaeaea;
+  --input: #d4d4d4;
+  --ring: #0068d6;
+  --primary: #171717;
+  --primary-foreground: #ffffff;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #171717;
+  --link: #0068d6;
+  /* What is selected or filled in a control: here, ink. */
+  --brand: #171717;
+  --brand-foreground: #ffffff;
+  --brand-soft: #e5e5e5;
+  --brand-soft-foreground: #171717;
+  --brand-wash: #f5f5f5;
+  --success: #0aac23;
+  --warning: #fbb315;
+  --destructive: #dc3c3d;
+  --destructive-foreground: #ffffff;
+
+  /* A chart's ordinary bar, and the lines behind the bars. */
+  --chart: #b4b4b4;
+  --chart-grid: #efefef;
+  /* The parts of a JSON body. */
+  --code-key: #171717;
+  --code-string: #0a6e2c;
+  --code-number: #0068d6;
+  /* Receiving and sending, on the public site: each a gradient and an ink. */
+  --inbound-from: #3291ff;
+  --inbound-to: #7928ca;
+  --inbound: #4f5bf5;
+  --outbound-from: #ff7a18;
+  --outbound-to: #f0308f;
+  --outbound: #e5560b;
+  /* What is written on those gradients, and on a button filled with it. */
+  --spectrum-foreground: #ffffff;
+  --spectrum-contrast: #171717;
+
+  /*
+   * The colour each brand draws its own logo in, where it has one. A logo
+   * without a colour here takes the colour of the text around it.
+   */
+  --logo-stripe: #635bff;
+  --logo-shopify: #7ab55c;
+  --logo-clerk: #6c47ff;
+  --logo-twilio: #f22f46;
+  --logo-linear: #5e6ad2;
+  --logo-slack: #e01e5a;
+  --logo-discord: #5865f2;
+  --logo-supabase: #3fcf8e;
+  --logo-hubspot: #ff7a59;
+  --logo-gitlab: #fc6d26;
+  --logo-zoom: #0b5cff;
+  --logo-paypal: #0070e0;
+  --logo-twitch: #9146ff;
+  --logo-cloudflare: #f38020;
+  --logo-amazonsqs: #ff4f8b;
+  --logo-amazons3: #569a31;
+  --logo-googlepubsub: #4285f4;
+  --logo-rabbitmq: #ff6600;
+  --logo-snowflake: #29b5e8;
+  --logo-datadog: #8a5fd0;
+  --logo-microsoftteams: #6264a7;
+  --logo-pagerduty: #06ac38;
+  --logo-opsgenie: #2684ff;
+
+  --shadow-color: #000000;
+  --shadow-sm: 0 1px 2px
+    color-mix(in oklab, var(--shadow-color) 4%, transparent);
+  --shadow-float:
+    0 1px 2px color-mix(in oklab, var(--shadow-color) 4%, transparent),
+    0 8px 24px color-mix(in oklab, var(--shadow-color) 6%, transparent);
+}
+
+/* The same block twice: once for a system set to dark, once for a root
+   element that says dark. CSS has no way to say "either" in one rule. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode="light"]) {
+    color-scheme: dark;
+    --background: #0a0a0a;
+    --foreground: #ededed;
+    --card: #0a0a0a;
+    --popover: #0a0a0a;
+    --muted: #111111;
+    --muted-foreground: #a1a1a1;
+    --faint-foreground: #707070;
+    --accent: #1a1a1a;
+    --accent-foreground: #ededed;
+    --border: #242424;
+    --input: #383838;
+    --ring: #52a8ff;
+    --primary: #ededed;
+    --primary-foreground: #0a0a0a;
+    --secondary: #1a1a1a;
+    --secondary-foreground: #ededed;
+    --link: #52a8ff;
+    --brand: #ededed;
+    --brand-foreground: #0a0a0a;
+    --brand-soft: #383838;
+    --brand-soft-foreground: #ededed;
+    --brand-wash: #1a1a1a;
+    --chart: #5a5a5a;
+    --chart-grid: #1c1c1c;
+    --code-key: #ededed;
+    --code-string: #62c073;
+    --code-number: #52a8ff;
+    --inbound: #8ea6ff;
+    --outbound: #ff8f4d;
+    --shadow-sm: 0 1px 2px
+      color-mix(in oklab, var(--shadow-color) 40%, transparent);
+    --shadow-float:
+      0 1px 2px color-mix(in oklab, var(--shadow-color) 40%, transparent),
+      0 8px 24px color-mix(in oklab, var(--shadow-color) 50%, transparent);
+  }
+}
+
+:root[data-mode="dark"] {
+  color-scheme: dark;
+  --background: #0a0a0a;
+  --foreground: #ededed;
+  --card: #0a0a0a;
+  --popover: #0a0a0a;
+  --muted: #111111;
+  --muted-foreground: #a1a1a1;
+  --faint-foreground: #707070;
+  --accent: #1a1a1a;
+  --accent-foreground: #ededed;
+  --border: #242424;
+  --input: #383838;
+  --ring: #52a8ff;
+  --primary: #ededed;
+  --primary-foreground: #0a0a0a;
+  --secondary: #1a1a1a;
+  --secondary-foreground: #ededed;
+  --link: #52a8ff;
+  --brand: #ededed;
+  --brand-foreground: #0a0a0a;
+  --brand-soft: #383838;
+  --brand-soft-foreground: #ededed;
+  --brand-wash: #1a1a1a;
+  --chart: #5a5a5a;
+  --chart-grid: #1c1c1c;
+  --code-key: #ededed;
+  --code-string: #62c073;
+  --code-number: #52a8ff;
+  --inbound: #8ea6ff;
+  --outbound: #ff8f4d;
+  --shadow-sm: 0 1px 2px
+    color-mix(in oklab, var(--shadow-color) 40%, transparent);
+  --shadow-float:
+    0 1px 2px color-mix(in oklab, var(--shadow-color) 40%, transparent),
+    0 8px 24px color-mix(in oklab, var(--shadow-color) 50%, transparent);
+}

@@ -16,6 +16,11 @@
  *
  * A command that changes something says, on stderr, which environment and
  * API it acted on, so stdout stays exactly the result.
+ *
+ * `dh send` and `dh tail` are the loop of trying it out: send a webhook to
+ * the environment, and watch it arrive and be delivered. `dh send` posts to
+ * ingest, not the API, so it needs to know where ingest is: the local
+ * stack's, or `--ingest-url`.
  */
 import { Api, defaultPageSize, defaultWindow } from "@durablehooks/api/Api";
 import * as ListenerId from "@durablehooks/api/ListenerId";
@@ -33,6 +38,7 @@ import {
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
+import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import {
@@ -40,6 +46,7 @@ import {
   local as localEnvironment,
 } from "@durablehooks/kernel/EnvironmentId";
 import { AppliedRouting } from "@durablehooks/routing/application/Routing";
+import { SourceName } from "@durablehooks/routing/domain/Names";
 import { IssuedApiKey } from "@durablehooks/tenancy/application/ApiKeys";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
@@ -56,8 +63,10 @@ import {
   Config,
   Console,
   DateTime,
+  Duration,
   Effect,
   Exit,
+  FileSystem,
   flow,
   Option,
   Predicate,
@@ -81,6 +90,8 @@ import * as ListenerFormat from "./ListenerFormat.ts";
 import * as ListenRules from "./ListenRules.ts";
 import * as MachineName from "./MachineName.ts";
 import * as RequestFormat from "./RequestFormat.ts";
+import * as Send from "./Send.ts";
+import * as Tail from "./Tail.ts";
 import * as Target from "./Target.ts";
 import * as TenancyFormat from "./TenancyFormat.ts";
 import * as Unavailable from "./Unavailable.ts";
@@ -132,6 +143,13 @@ const dh = Command.make("dh").pipe(
         "An API key to send (or DURABLEHOOKS_API_KEY). Without one, the session from `dh login` is used",
       ),
       Flag.withFallbackConfig(Config.Redacted("DURABLEHOOKS_API_KEY")),
+      Flag.optional,
+    ),
+    ingestUrl: Flag.String("ingest-url").pipe(
+      Flag.withDescription(
+        "Base URL of the ingest Worker (or DURABLEHOOKS_INGEST_URL), where `dh send` posts. Defaults to the local stack's when commands go to it",
+      ),
+      Flag.withFallbackConfig(Config.String("DURABLEHOOKS_INGEST_URL")),
       Flag.optional,
     ),
     json: Flag.Boolean("json").pipe(
@@ -523,19 +541,29 @@ const deliveries = Command.make("deliveries").pipe(
 );
 
 /**
+ * Where ingest is served for this API, when that is known: see
+ * `Target.ingest`.
+ */
+const ingestHostFor = Effect.fnUntraced(function* (where: Target.Api) {
+  const root = yield* dh;
+  const local = yield* localStack;
+  return Target.ingest(root.ingestUrl, where, local.ingestUrl);
+});
+
+/**
  * Where a sender posts to for an environment, before the source name.
  *
  * The address is the environment's slug where there is a directory to read
  * it from. On a stack with sign-in off there is none, and the address is
  * `local` or the identifier itself. The API does not say where ingest is
- * served, so the host is only known for the local stack.
+ * served, so without `--ingest-url` the host is only known for the local
+ * stack, and the path alone is given.
  */
 const ingestBaseOn = Effect.fnUntraced(function* (
   api: ApiClient,
   where: Target.Api,
   environmentId: EnvironmentId,
 ) {
-  const local = yield* localStack;
   const address = yield* api.environments
     .get({ params: { environmentId } })
     .pipe(
@@ -546,7 +574,8 @@ const ingestBaseOn = Effect.fnUntraced(function* (
         ),
       ),
     );
-  return `${where.local ? local.ingestUrl : ""}/in/${address}`;
+  const host = yield* ingestHostFor(where);
+  return `${Option.getOrElse(host, () => "")}/in/${address}`;
 });
 
 const ingestBase = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
@@ -606,6 +635,251 @@ const routing = Command.make(
     );
   }, sessionEnded),
 ).pipe(Command.withDescription("Show the environment's routing"));
+
+/** Where ingest is for a hosted API is not known. */
+class IngestUnknown extends Schema.TaggedError<IngestUnknown>()(
+  "IngestUnknown",
+  { message: Schema.String },
+) {}
+
+/** Ingest answered, and did not store the request. */
+class IngestRefused extends Schema.TaggedError<IngestRefused>()(
+  "IngestRefused",
+  { message: Schema.String },
+) {}
+
+const decodeAccepted = Schema.decodeUnknownEffect(Send.Accepted);
+const decodeRefused = Schema.decodeUnknownOption(Send.Refused);
+
+/** The bytes `-d` names, or the sample when there is no `-d`. */
+const bodyOf = Effect.fnUntraced(function* (
+  source: Send.BodySource,
+  name: SourceName,
+) {
+  switch (source._tag) {
+    case "Sample":
+      return new TextEncoder().encode(Send.sample(name, yield* DateTime.now));
+    case "Text":
+      return new TextEncoder().encode(source.text);
+    case "Stdin":
+      return yield* Effect.promise(() => Bun.stdin.bytes());
+    case "File": {
+      const fs = yield* FileSystem.FileSystem;
+      return yield* fs.readFile(source.path).pipe(
+        Effect.mapError(
+          () =>
+            new Send.SendUsage({
+              message: `-d @${source.path}: there is no file there that can be read.`,
+            }),
+        ),
+      );
+    }
+  }
+});
+
+const send = Command.make(
+  "send",
+  {
+    source: Argument.String("source").pipe(
+      Argument.withDescription(
+        "The source to send as, such as stripe: the last part of the ingest address",
+      ),
+      Argument.withSchema(SourceName),
+    ),
+    data: Flag.String("data").pipe(
+      Flag.withAlias("d"),
+      Flag.withDescription(
+        "The body: text, @file to read a file, or - to read standard input. A small JSON test event when absent",
+      ),
+      Flag.optional,
+    ),
+    header: Flag.String("header").pipe(
+      Flag.withAlias("H"),
+      Flag.withDescription(
+        'A header to send, as "name: value". Repeat it for more. The body is sent as application/json unless one sets content-type',
+      ),
+      Flag.atLeast(0),
+    ),
+  },
+  Effect.fn(function* ({ source, data, header }) {
+    const root = yield* dh;
+    const where = yield* target;
+    const environmentId = yield* environmentOf(where);
+    const host = yield* ingestHostFor(where.api);
+    if (Option.isNone(host)) {
+      return yield* new IngestUnknown({
+        message: `Where is ingest for ${where.api.url}? The API does not say yet.\nGive its address as --ingest-url https://... (or DURABLEHOOKS_INGEST_URL).`,
+      });
+    }
+    const headers = yield* Effect.fromResult(Send.headers(header));
+    const body = yield* bodyOf(
+      Send.bodySource(Option.getOrUndefined(data)),
+      source,
+    );
+    const base = yield* ingestBaseOn(yield* client, where.api, environmentId);
+    const url = `${base}/${source}`;
+
+    const { "content-type": _, ...rest } = headers;
+    const request = HttpClientRequest.post(url).pipe(
+      HttpClientRequest.setHeaders(rest),
+      HttpClientRequest.bodyUint8Array(body, Send.contentTypeOf(headers)),
+    );
+    const http = yield* HttpClient.HttpClient;
+    // Ingest answers 503 only when it did not store the request, so sending
+    // it again cannot store it twice.
+    const response = yield* Unavailable.whileUnavailable(http.execute(request));
+    yield* Console.error(`Sent to ${url}.`);
+    const answer = yield* response.json.pipe(
+      Effect.catch(() => Effect.succeed(undefined)),
+    );
+    if (response.status !== 200) {
+      const said = Option.match(decodeRefused(answer), {
+        onNone: () => "",
+        onSome: (refused) => `: ${refused.error}`,
+      });
+      return yield* new IngestRefused({
+        message: `Ingest answered ${response.status}${said}. The request was not stored.`,
+      });
+    }
+    const accepted = yield* decodeAccepted(answer).pipe(Effect.orDie);
+
+    if (root.json) {
+      return yield* printJson(Send.Accepted, accepted);
+    }
+    yield* Console.log(Send.accepted(accepted, source));
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Send a webhook to the environment, as a provider would, and say what became of it",
+  ),
+);
+
+/** Every item newer than `mark`, across as many pages as that takes. */
+const newerThan = <A extends { readonly id: string }, Id extends string, E, R>(
+  page: (
+    before: Id | undefined,
+  ) => Effect.Effect<
+    { readonly items: ReadonlyArray<A>; readonly next: Id | null },
+    E,
+    R
+  >,
+  mark: string | null,
+): Effect.Effect<ReadonlyArray<A>, E, R> =>
+  Effect.gen(function* () {
+    const found: Array<A> = [];
+    let before: Id | undefined;
+    while (true) {
+      const { items, next } = yield* page(before);
+      const { fresh, reachedMark } = Tail.newer(items, mark);
+      found.push(...fresh);
+      if (reachedMark || next === null) {
+        return found;
+      }
+      before = next;
+    }
+  });
+
+const printEvent = Effect.fnUntraced(function* (
+  event: Tail.TailEvent,
+  json: boolean,
+) {
+  if (json) {
+    // One event per line, so a script can read them as they come.
+    const encoded = yield* Schema.encodeEffect(
+      Schema.toCodecJson(Tail.TailEvent),
+    )(event).pipe(Effect.orDie);
+    return yield* Console.log(JSON.stringify(encoded));
+  }
+  yield* Console.log(
+    event._tag === "Received"
+      ? RequestFormat.arrivalLine(event.request)
+      : DeliveryFormat.outcomeLine(event.delivery),
+  );
+});
+
+const tail = Command.make(
+  "tail",
+  {
+    interval: Flag.Int("interval").pipe(
+      Flag.withDescription(
+        "How often to look for what is new, in milliseconds (at least 100)",
+      ),
+      Flag.withDefault(1000),
+    ),
+  },
+  Effect.fn(function* ({ interval }) {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const params = { environmentId };
+    const pause = Duration.millis(Math.max(interval, 100));
+
+    const requestsSince = (mark: string | null) =>
+      newerThan(
+        (before: RequestId | undefined) =>
+          api.requests.list({ params, query: { limit: maxPageSize, before } }),
+        mark,
+      );
+    const deliveriesSince = (mark: string | null) =>
+      newerThan(
+        (before: DeliveryId | undefined) =>
+          api.deliveries.list({
+            params,
+            query: { limit: maxPageSize, before },
+          }),
+        mark,
+      );
+
+    const [firstRequests, firstDeliveries] = yield* Effect.all([
+      api.requests.list({ params, query: { limit: 1 } }),
+      api.deliveries.list({ params, query: { limit: 1 } }),
+    ]);
+    let seen = Tail.start(firstRequests.items, firstDeliveries.items);
+    const { api: where } = yield* target;
+    yield* Console.error(
+      `Watching ${yield* describe(environmentId)}, at ${where.url}: each request as it arrives (-->), each delivery as it settles (<--). Press Ctrl-C to stop.`,
+    );
+
+    while (true) {
+      yield* Effect.sleep(pause);
+      // Deliveries before requests: a delivery is stored in the same
+      // transaction as its request, so every delivery found here has its
+      // request in the look that follows, and is never shown before it.
+      const [deliveries, followed] = yield* Effect.all(
+        [
+          deliveriesSince(seen.lastDelivery),
+          Effect.forEach(
+            seen.pending,
+            (deliveryId) =>
+              api.deliveries.get({ params: { ...params, deliveryId } }).pipe(
+                Effect.map((detail): Option.Option<Delivery> =>
+                  Option.some(detail.delivery),
+                ),
+                Effect.catchTag("DeliveryNotFound", () =>
+                  Effect.succeed(Option.none<Delivery>()),
+                ),
+              ),
+            { concurrency: 8 },
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
+      const requests = yield* requestsSince(seen.lastRequest);
+      const observed = Tail.observe(seen, requests, [
+        ...deliveries,
+        ...followed.flatMap(Option.toArray),
+      ]);
+      seen = observed.seen;
+      for (const event of observed.events) {
+        yield* printEvent(event, root.json);
+      }
+    }
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Watch the environment: each request as it arrives, and each delivery as it settles, until Ctrl-C",
+  ),
+);
 
 /** An environment with the workspace it belongs to. */
 interface Placed {
@@ -1531,6 +1805,8 @@ const exitWith = (message: string) =>
 
 dh.pipe(
   Command.withSubcommands([
+    send,
+    tail,
     requests,
     deliveries,
     activity,
@@ -1567,6 +1843,9 @@ dh.pipe(
     EnvironmentUnselected: (error) => exitWith(error.message),
     SelectionUnclear: (error) => exitWith(error.message),
     WorkspaceUnclear: (error) => exitWith(error.message),
+    SendUsage: (error) => exitWith(error.message),
+    IngestUnknown: (error) => exitWith(error.message),
+    IngestRefused: (error) => exitWith(error.message),
     HttpClientError: (error) =>
       Effect.flatMap(localStack, (local) => {
         if (error.reason._tag !== "TransportError") {
@@ -1574,7 +1853,7 @@ dh.pipe(
         }
         const origin = new URL(error.reason.request.url).origin;
         return exitWith(
-          origin === local.apiUrl
+          origin === local.apiUrl || origin === local.ingestUrl
             ? `Nothing answered at ${origin}.\nStart the local stack with \`bun run dev\`, or name a running one with --api-url.`
             : `Nothing answered at ${origin}.\nCheck the address, or add --local to use the local stack.`,
         );
