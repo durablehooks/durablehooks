@@ -36,7 +36,13 @@ import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
 import { failAs } from "./failAs.ts";
-import { attempts, changeLog, deliveries, deliveryStats } from "./schema.ts";
+import {
+  attempts,
+  changeLog,
+  deliveries,
+  deliveryStats,
+  requests,
+} from "./schema.ts";
 import * as StatsRows from "./StatsRows.ts";
 
 const OutcomeJson = Schema.toCodecJson(AttemptOutcome);
@@ -130,9 +136,9 @@ export const deliveryRow = (
 
 /**
  * The columns of a delivery that may change after it is created. `url` and
- * `timeoutSeconds` are written too, so a delivery whose destination is
- * given a new address or timeout keeps the change; each attempt records the
- * URL it went to.
+ * `timeoutSeconds` are among them: a delivery is handed out to go where its
+ * destination points then, and keeps it. Each attempt records the URL it
+ * went to.
  */
 const changes = (delivery: Delivery) => {
   const row = deliveryRow(delivery);
@@ -369,6 +375,45 @@ export const layer = Layer.effect(
       );
     }, failAs("DeliveryRepository.save"));
 
+    const replay = Effect.fn("DeliveryRepository.replay")(function* (input: {
+      readonly reopened: ReadonlyArray<Delivery>;
+      readonly created: ReadonlyArray<Delivery>;
+      readonly events: ReadonlyArray<DeliveryEvent>;
+    }) {
+      const logRows = yield* ChangeLog.rows(input.events, {
+        encode: encodeEvent,
+        subjectId,
+      });
+      // How many each request is given, so its count is added to once.
+      const added = new Map<RequestId, number>();
+      for (const delivery of input.created) {
+        added.set(delivery.requestId, (added.get(delivery.requestId) ?? 0) + 1);
+      }
+
+      yield* db.transaction((tx) =>
+        Effect.gen(function* () {
+          for (const delivery of input.reopened) {
+            yield* tx
+              .update(deliveries)
+              .set(changes(delivery))
+              .where(eq(deliveries.id, delivery.id));
+          }
+          if (input.created.length > 0) {
+            yield* tx.insert(deliveries).values(input.created.map(deliveryRow));
+          }
+          for (const [requestId, count] of added) {
+            yield* tx
+              .update(requests)
+              .set({ deliveryCount: sql`${requests.deliveryCount} + ${count}` })
+              .where(eq(requests.id, requestId));
+          }
+          if (logRows.length > 0) {
+            yield* tx.insert(changeLog).values(logRows);
+          }
+        }),
+      );
+    }, failAs("DeliveryRepository.replay"));
+
     const recordAttempt = Effect.fn("DeliveryRepository.recordAttempt")(
       function* (
         delivery: Delivery,
@@ -426,6 +471,7 @@ export const layer = Layer.effect(
       oldestForMachine,
       nextDue,
       save,
+      replay,
       recordAttempt,
     });
   }),

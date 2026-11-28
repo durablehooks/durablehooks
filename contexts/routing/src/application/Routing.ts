@@ -38,8 +38,11 @@ export class Routing extends Context.Service<
   {
     /**
      * Replaces the environment's routing with this definition. Webhooks
-     * received from then on follow it; ones already received are not
-     * re-routed.
+     * received from then on follow it. Ones already received are not
+     * re-routed to other destinations: a connection added or removed
+     * changes only new webhooks, until a request is replayed. But a
+     * destination given a new URL or timeout keeps its name, and its
+     * deliveries still to be sent go to the new URL, with the new timeout.
      */
     readonly apply: (
       input: ApplyRoutingInput,

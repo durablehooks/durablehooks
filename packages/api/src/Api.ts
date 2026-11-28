@@ -9,6 +9,8 @@ import {
   DeliveryDetail,
   DeliveryNotFound,
   DeliveryPage,
+  ReplayDeliveriesQuery,
+  ReplayedBatch,
 } from "@durablehooks/delivery/application/Deliveries";
 import {
   DeliveriesFilter,
@@ -16,7 +18,10 @@ import {
   RequestNotFound,
   RequestPage,
 } from "@durablehooks/delivery/application/Requests";
-import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
+import {
+  Delivery,
+  DeliveryStatus,
+} from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -281,6 +286,23 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
     ).annotateMerge(
       summary("Read every delivery a request was given, with their attempts"),
     ),
+    HttpApiEndpoint.post(
+      "replay",
+      "/environments/:environmentId/requests/:requestId/replay",
+      {
+        params: { environmentId: EnvironmentId, requestId: RequestId },
+        payload: Schema.Struct({
+          /** Only to this destination. Absent: every one routing gives. */
+          destination: Schema.optional(Schema.String),
+        }),
+        success: Schema.Array(Delivery),
+        error: [RequestNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+      },
+    ).annotateMerge(
+      summary(
+        "Replay a request to where routing sends its source now: its delivery to each destination is attempted again, and one it has none for is created",
+      ),
+    ),
   )
   .prefix("/v1")
   .annotateMerge(
@@ -313,6 +335,33 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
         error: [DeliveryNotFound.pipe(HttpApiSchema.status(404)), ...refused],
       },
     ).annotateMerge(summary("Read one delivery with its attempts")),
+    HttpApiEndpoint.post(
+      "replay",
+      "/environments/:environmentId/deliveries/:deliveryId/replay",
+      {
+        params: { environmentId: EnvironmentId, deliveryId: DeliveryId },
+        success: Delivery,
+        error: [DeliveryNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+      },
+    ).annotateMerge(
+      summary(
+        "Replay a delivery: attempt it again, whatever its status, as another attempt of its own",
+      ),
+    ),
+    HttpApiEndpoint.post(
+      "replayMatching",
+      "/environments/:environmentId/deliveries/replay",
+      {
+        params: { environmentId: EnvironmentId },
+        payload: ReplayDeliveriesQuery,
+        success: ReplayedBatch,
+        error: refused,
+      },
+    ).annotateMerge(
+      summary(
+        "Replay failed deliveries, newest first, up to 100 a call: call again with `before` set to `next` until it is null",
+      ),
+    ),
   )
   .prefix("/v1")
   .annotateMerge(

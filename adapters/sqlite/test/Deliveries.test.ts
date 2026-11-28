@@ -38,6 +38,7 @@ import {
   receiveInput,
   TestLayer,
   TestListeners,
+  TestDestinations,
   TestQueue,
   TestWakeup,
   testLayerWith,
@@ -82,9 +83,10 @@ const receiveFor = (...targets: ReadonlyArray<DeliveryTarget>) =>
   });
 
 /**
- * Reports an attempt as its sender would. A dispatcher reports only what it
- * claimed, so for one this claims the delivery first (which does nothing if
- * it is held, done, or a machine's).
+ * Reports an attempt as its sender would. A sender reports only what it
+ * claimed, so this claims the delivery first: a dispatcher with `claim`, a
+ * machine with `take`, which gives the oldest it may have. Either does
+ * nothing if the delivery is held, done, or the other's.
  */
 const attempt = (
   deliveryId: DeliveryId,
@@ -95,6 +97,8 @@ const attempt = (
     const deliveries = yield* Deliveries;
     if (by === "dispatch") {
       yield* deliveries.claim(deliveryId);
+    } else {
+      yield* deliveries.take;
     }
     return yield* report(deliveryId, outcome, by);
   });
@@ -1249,6 +1253,135 @@ describe("A failed delivery is retried", () => {
       expect(failed.retries).toBe(0);
       expect(failed.attemptCount).toBe(1);
       expect(Option.isNone(yield* deliveries.take)).toBe(true);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+/** Routing has these destinations now, and no others. */
+const routingHas = (...targets: ReadonlyArray<DeliveryTarget>) =>
+  Effect.flatMap(TestDestinations, (destinations) =>
+    Ref.set(
+      destinations.current,
+      new Map(targets.map((target) => [target.destination, target])),
+    ),
+  );
+
+/** The change log's kinds, in order, for one subject. */
+const logOf = (subjectId: string) =>
+  Effect.gen(function* () {
+    const db = yield* Database;
+    const log = yield* db.select().from(changeLog).orderBy(asc(changeLog.seq));
+    return log.filter((row) => row.subjectId === subjectId);
+  });
+
+describe("A delivery goes where its destination points when it is sent", () => {
+  const moved = {
+    ...billing,
+    url: "http://localhost:4000/moved",
+    timeoutSeconds: 10,
+  } satisfies DeliveryTarget;
+
+  it.effect(
+    "a retry after the URL changed goes to the new URL, and its attempt records it; the first keeps the old",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        yield* routingHas(billing);
+        const { deliveryId } = yield* receiveFor(billing);
+        yield* attempt(deliveryId, serverError);
+
+        yield* routingHas(moved);
+        yield* TestClock.adjust("1 second");
+        const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
+        yield* report(deliveryId, ok);
+        const detail = yield* deliveries.get(deliveryId);
+
+        expect(job.url).toBe(moved.url);
+        expect(job.timeoutSeconds).toBe(10);
+        expect(detail.delivery.url).toBe(moved.url);
+        expect(detail.delivery.timeoutSeconds).toBe(10);
+        expect(detail.attempts.map((each) => each.url)).toEqual([
+          billing.url,
+          moved.url,
+        ]);
+      }).pipe(drawing(0), Effect.provide(testLayerWith([Duration.seconds(1)]))),
+  );
+
+  it.effect(
+    "the change log says where it went before and after; an unchanged destination writes nothing",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        yield* routingHas(billing);
+        const unchanged = (yield* receiveFor(billing)).deliveryId;
+        const changed = (yield* receiveFor(billing)).deliveryId;
+        yield* deliveries.claim(unchanged);
+        yield* routingHas(moved);
+        yield* deliveries.claim(changed);
+
+        const changedLog = yield* logOf(changed);
+        const unchangedLog = yield* logOf(unchanged);
+
+        expect(unchangedLog.map((row) => row.kind)).toEqual([
+          "DeliveryCreated",
+        ]);
+        expect(changedLog.map((row) => row.kind)).toEqual([
+          "DeliveryCreated",
+          "DeliveryRetargeted",
+        ]);
+        expect(changedLog.at(-1)?.payload).toMatchObject({
+          previousUrl: billing.url,
+          url: moved.url,
+          previousTimeoutSeconds: 30,
+          timeoutSeconds: 10,
+        });
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "a destination routing no longer has keeps the URL it had; so does one now sent by someone else",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        const removed = (yield* receiveFor(billing)).deliveryId;
+        const forMachine = (yield* receiveFor(mine)).deliveryId;
+
+        yield* routingHas();
+        const removedJob = yield* deliveries.claim(removed);
+        // `mine` is now the dispatcher's, at another URL: who sends a
+        // delivery never changes, so the machine's keeps its own.
+        yield* routingHas({
+          ...mine,
+          url: "https://elsewhere.example.com/in",
+          via: "dispatch",
+        });
+        const takenJob = yield* deliveries.take;
+
+        expect(Option.getOrThrow(removedJob).url).toBe(billing.url);
+        expect(Option.getOrThrow(takenJob).deliveryId).toBe(forMachine);
+        expect(Option.getOrThrow(takenJob).url).toBe(mine.url);
+        expect((yield* logOf(removed)).map((row) => row.kind)).toEqual([
+          "DeliveryCreated",
+        ]);
+        expect((yield* logOf(forMachine)).map((row) => row.kind)).toEqual([
+          "DeliveryCreated",
+        ]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("a machine's delivery is retargeted when it is taken", () =>
+    Effect.gen(function* () {
+      yield* receiveFor(mine);
+      yield* routingHas({ ...mine, url: "http://localhost:3001/mine" });
+
+      const job = Option.getOrThrow(
+        yield* Effect.flatMap(Deliveries, (deliveries) => deliveries.take),
+      );
+
+      expect(job.url).toBe("http://localhost:3001/mine");
     }).pipe(Effect.provide(TestLayer)),
   );
 });

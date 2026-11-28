@@ -370,4 +370,91 @@ describe("Delivery", () => {
       reason: noMachineListening,
     });
   });
+
+  test("a replay reopens a settled delivery: pending, ready now, at the start of its schedule, its last outcome kept", () => {
+    const now = later("1 day");
+    const ok = new Responded({
+      status: 200,
+      contentType: null,
+      bodyExcerpt: new Uint8Array(),
+    });
+    for (const settled of [
+      delivery.afterAttempt(attemptWith(serverError), createdAt, noRetries),
+      delivery.afterAttempt(attemptWith(ok), createdAt, schedule),
+    ]) {
+      const replay = settled.replay(now);
+      if (replay._tag !== "Reopened") throw new Error(replay._tag);
+      const reopened = replay.delivery;
+
+      expect(reopened.status).toBe("pending");
+      expect(reopened.completedAt).toBeNull();
+      expect(reopened.readyAt).toEqual(now);
+      expect(reopened.retries).toBe(0);
+      expect(reopened.dueAt).toEqual(DateTime.addDuration(now, requeueAfter));
+      expect(reopened.claimedUntil).toBeNull();
+      expect(reopened.attemptCount).toBe(settled.attemptCount);
+      expect(reopened.lastOutcome).toBe(settled.lastOutcome);
+      expect(reopened.responseStatus).toBe(settled.responseStatus);
+      expect(reopened.id).toBe(settled.id);
+      expect(reopened.isClaimable(now)).toBe(true);
+    }
+  });
+
+  test("a replay brings a delivery waiting for a retry forward, and restarts its schedule", () => {
+    const waiting = delivery
+      .afterAttempt(attemptWith(serverError), createdAt, schedule)
+      .afterAttempt(attemptWith(serverError, 2), later("1 minute"), schedule);
+    const now = later("2 minutes");
+    expect(waiting.isClaimable(now)).toBe(false);
+
+    const replay = waiting.replay(now);
+    if (replay._tag !== "Reopened") throw new Error(replay._tag);
+
+    expect(waiting.retries).toBe(2);
+    expect(replay.delivery.retries).toBe(0);
+    expect(replay.delivery.readyAt).toEqual(now);
+    expect(replay.delivery.isClaimable(now)).toBe(true);
+  });
+
+  test("a replay leaves alone a delivery being sent, and one already owed", () => {
+    const now = later("10 seconds");
+
+    expect(delivery.claimed(createdAt).replay(now)).toEqual({
+      _tag: "Sending",
+    });
+    expect(delivery.replay(now)).toEqual({ _tag: "Owed" });
+    // A claim that lapsed holds nothing: owed, as if never claimed.
+    expect(delivery.claimed(createdAt).replay(later(claimLease))).toEqual({
+      _tag: "Owed",
+    });
+  });
+
+  test("a replayed machine's delivery waits an hour from its replay", () => {
+    const failed = forMachine.afterAttempt(
+      attemptWith(new Unreachable({ reason: noMachineListening })),
+      later(maxWaitForMachine),
+      schedule,
+    );
+    const now = later("1 day");
+    const replay = failed.replay(now);
+    if (replay._tag !== "Reopened") throw new Error(replay._tag);
+
+    expect(failed.status).toBe("failed");
+    expect(replay.delivery.whenDue(later("1 day"), false)).toEqual({
+      _tag: "WaitForMachine",
+      until: DateTime.addDuration(now, maxWaitForMachine),
+    });
+  });
+
+  test("retargeted, a delivery goes to the new URL with the new timeout, and is sent by whoever sent it", () => {
+    const moved = forMachine.retargeted({
+      url: "http://localhost:4000/hooks",
+      timeoutSeconds: 5,
+    });
+
+    expect(moved.url).toBe("http://localhost:4000/hooks");
+    expect(moved.timeoutSeconds).toBe(5);
+    expect(moved.via).toBe("listen");
+    expect(moved.destination).toBe(forMachine.destination);
+  });
 });

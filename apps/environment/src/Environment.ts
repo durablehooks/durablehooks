@@ -21,6 +21,8 @@ import {
   DispatchJob,
   ListDeliveriesQuery,
   RecordAttemptInput,
+  ReplayDeliveriesQuery,
+  ReplayedBatch,
 } from "@durablehooks/delivery/application/Deliveries";
 import {
   type IncomingRequest,
@@ -59,6 +61,9 @@ export const RecordAttemptWire = Schema.toCodecJson(RecordAttemptInput);
 export const RoutingDefinitionWire = Schema.toCodecJson(RoutingDefinition);
 export const AppliedRoutingWire = Schema.toCodecJson(AppliedRouting);
 export const PresenceWire = Schema.toCodecJson(Presence);
+export const ReplayQueryWire = Schema.toCodecJson(ReplayDeliveriesQuery);
+export const ReplayedBatchWire = Schema.toCodecJson(ReplayedBatch);
+export const DeliveriesWire = Schema.toCodecJson(Schema.Array(Delivery));
 
 type Call<Wire extends Schema.Top, E = never> = Effect.Effect<
   Wire["Encoded"],
@@ -119,6 +124,31 @@ export interface EnvironmentRpc {
   readonly recordAttempt: (
     input: (typeof RecordAttemptWire)["Encoded"],
   ) => Call<typeof DeliveryWire, DeliveryNotFound>;
+
+  /**
+   * Replays a delivery by hand: another attempt at the same delivery,
+   * whatever its status. Answers it as it now is.
+   */
+  readonly replayDelivery: (
+    id: DeliveryId,
+  ) => Call<typeof DeliveryWire, DeliveryNotFound>;
+
+  /** Replays one batch of the failed deliveries a query names. */
+  readonly replayDeliveries: (
+    query: (typeof ReplayQueryWire)["Encoded"],
+  ) => Call<typeof ReplayedBatchWire>;
+
+  /**
+   * Replays a request to the destinations routing sends its source to now,
+   * or to the one named among them: its delivery to each is replayed, and
+   * one is created where it has none. Answers those deliveries as they now
+   * are; none when routing sends the source nowhere (or not to the one
+   * named).
+   */
+  readonly replayRequest: (
+    id: RequestId,
+    destination: string | null,
+  ) => Call<typeof DeliveriesWire, RequestNotFound>;
 
   /** Replaces the environment's routing. */
   readonly applyRouting: (

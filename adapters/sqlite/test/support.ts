@@ -1,11 +1,12 @@
 /**
  * What the adapter's tests run on: every use case, on the real repositories,
  * on a fresh in-memory SQLite database. Only the dispatch queue, the
- * listeners and the wake-up are stand-ins, and each records what it was
- * given.
+ * listeners, the wake-up and where destinations point now are stand-ins,
+ * and each records what it was given or is set by the test.
  */
 import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
+import { Destinations } from "@durablehooks/delivery/application/Destinations";
 import {
   type DispatchMessage,
   DispatchQueue,
@@ -18,6 +19,7 @@ import {
   Requests,
 } from "@durablehooks/delivery/application/Requests";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
+import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import { defaultWaits } from "@durablehooks/delivery/domain/RetrySchedule";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Routing } from "@durablehooks/routing/application/Routing";
@@ -125,6 +127,37 @@ const WakeupTest = Layer.effect(
   }),
 );
 
+/**
+ * Where each destination points now, as routing would say: keyed by name.
+ * Empty at first, as if routing had none of them: a delivery then keeps
+ * what it was created with.
+ */
+export class TestDestinations extends Context.Service<
+  TestDestinations,
+  { readonly current: Ref.Ref<ReadonlyMap<string, DeliveryTarget>> }
+>()("@durablehooks/sqlite/test/TestDestinations") {
+  static readonly layer = Layer.effect(
+    TestDestinations,
+    Effect.map(
+      Ref.make<ReadonlyMap<string, DeliveryTarget>>(new Map()),
+      (current) => ({ current }),
+    ),
+  );
+}
+
+const DestinationsTest = Layer.effect(
+  Destinations,
+  Effect.gen(function* () {
+    const destinations = yield* TestDestinations;
+    return Destinations.of({
+      find: (name) =>
+        Effect.map(Ref.get(destinations.current), (current) =>
+          Option.fromNullishOr(current.get(name)),
+        ),
+    });
+  }),
+);
+
 const Repositories = Layer.mergeAll(
   RequestRepositorySqlite.layer,
   DeliveryRepositorySqlite.layer,
@@ -149,11 +182,17 @@ export const testLayerWith = (waits: ReadonlyArray<Duration.Duration>) =>
         DispatchQueueTest,
         ListenersTest,
         WakeupTest,
+        DestinationsTest,
         RetryPolicy.layerWith(waits),
       ),
     ),
     Layer.provideMerge(
-      Layer.mergeAll(TestQueue.layer, TestListeners.layer, TestWakeup.layer),
+      Layer.mergeAll(
+        TestQueue.layer,
+        TestListeners.layer,
+        TestWakeup.layer,
+        TestDestinations.layer,
+      ),
     ),
     Layer.provideMerge(BunDatabase.layer({ filename: ":memory:" })),
     Layer.provide(SecureRandom.layerWebCrypto),
