@@ -69,13 +69,22 @@ Cloudflare account is needed.
 | Site      | http://localhost:4402     |
 | Dashboard | http://localhost:4402/app |
 
-The dashboard is built from `apps/dashboard` each time the stack starts.
-While you work on it, build it again as its source changes, in another
-terminal, and reload the page:
+The site and the dashboard are one package, `apps/web`. Its stylesheet and
+the dashboard's script are built each time the stack starts. While you work
+on the dashboard, build them again as the source changes, in another
+terminal, and reload the page without the cache (the local server goes on
+answering "not modified" for a file it has already served):
 
 ```bash
-bun run --filter @durablehooks/dashboard dev
+bun run --filter @durablehooks/web dev
 ```
+
+The site's pages are rendered by the Worker itself, so a change to one
+shows after the stack is restarted.
+
+`bun lint` also checks the design: every class is written through
+`cn(...)`, and may only name a colour, size or shadow the theme has. See
+"Design" in [AGENTS.md](AGENTS.md).
 
 Wait for it to print `Done`, then, in a second terminal, start something to
 deliver to:

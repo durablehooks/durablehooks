@@ -16,7 +16,7 @@ import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
 import * as Chrome from "../../support/Chrome.ts";
 import * as Http from "../../support/Http.ts";
-import { inChrome, submit } from "../../support/InChrome.ts";
+import { inChrome, signOut, submit } from "../../support/InChrome.ts";
 import { HostedStack } from "../../support/LocalStack.ts";
 import * as Owner from "../../support/Owner.ts";
 import { Accounts } from "../../support/World.ts";
@@ -60,7 +60,7 @@ inChrome(
       });
       expect(sent.status).toBe(200);
       yield* page.says("Deliveries per hour", "30 seconds");
-      expect(yield* page.shows(".tile strong")).toBe("1");
+      expect(yield* page.shows("[data-slot=stat-value]")).toBe("1");
 
       // They make a key for the environment. Its secret is shown, and it
       // works, in that environment.
@@ -68,9 +68,9 @@ inChrome(
         `${hosted.webUrl}/app/env/${environment}/settings?section=keys`,
       );
       yield* page.says("No API keys");
-      yield* submit(page, { name: "ci" }, "form.inline");
+      yield* submit(page, { name: "ci" }, "[data-slot=new-key-form]");
       yield* page.says('"ci" was created');
-      const secret = yield* page.shows(".secret span");
+      const secret = yield* page.shows("[data-slot=secret]");
       expect(secret).toStartWith("dh_");
       const holder = yield* Http.send("GET", `${hosted.apiUrl}/v1/whoami`, {
         token: secret,
@@ -88,8 +88,7 @@ inChrome(
 
       // Signed out, the same address asks them to sign in, and signing in
       // brings them back to it.
-      yield* page.shows("#account [role=menuitem]");
-      yield* page.click("#account [role=menuitem]");
+      yield* signOut(page);
       yield* page.says("Sign in to Durablehooks");
       yield* submit(page, { email, password: Owner.password });
       yield* page.says("Members");

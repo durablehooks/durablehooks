@@ -1,0 +1,414 @@
+/**
+ * The Overview screen: what the environment received and delivered over
+ * the last hour, day or week, what needs attention, and where it all came
+ * from.
+ */
+import type {
+  Activity,
+  ActivityStep,
+} from "@durablehooks/delivery/application/Activity";
+import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import type { Window } from "@durablehooks/delivery/domain/Stats";
+import { Component, Head } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { DateTime, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { cn } from "#lib/cn";
+import { buttonVariants } from "#ui/button";
+import { Card, CardHeader, CardTitle } from "#ui/card";
+import {
+  Chart,
+  ChartBar,
+  ChartBars,
+  ChartLegend,
+  ChartLegendItem,
+  ChartSegment,
+  ChartXAxis,
+  ChartYAxis,
+} from "#ui/chart";
+import { Code, CodeBlock } from "#ui/code";
+import { Page, PageHeader } from "#ui/page";
+import { Segmented, SegmentedLink } from "#ui/segmented";
+import { Stat, Stats } from "#ui/stat";
+import { Loading, State } from "#ui/state";
+import { Dot, Live, Status } from "#ui/status";
+import { RowLink, Table, TableBody, TableCell, TableRow } from "#ui/table";
+import { CopyButton } from "../../components/CopyButton.ts";
+import { failureOf, Problem, Response } from "../../components/Parts.ts";
+import * as Format from "../../domain/Format.ts";
+import { GetActivity } from "../../queries/GetActivity.ts";
+import { ListDeliveries } from "../../queries/ListDeliveries.ts";
+import { AppRoute, href } from "../../routes.ts";
+
+const OverviewRoute = AppRoute.subset(["Overview"]);
+
+const windows: ReadonlyArray<{
+  readonly window: Window;
+  readonly label: string;
+  readonly before: string;
+  readonly chart: string;
+}> = [
+  { window: "1h", label: "1h", before: "the hour before", chart: "5 minutes" },
+  { window: "24h", label: "24h", before: "the day before", chart: "hour" },
+  { window: "7d", label: "7d", before: "the week before", chart: "6 hours" },
+];
+
+/**
+ * A round number at or above the tallest bar, so the axis reads in steps a
+ * person would choose: 1, 2, 5, 10, 20, 50 and so on.
+ */
+const ceiling = (tallest: number): number => {
+  if (tallest <= 4) return 4;
+  const magnitude = 10 ** Math.floor(Math.log10(tallest));
+  for (const step of [1, 2, 4, 5, 10]) {
+    if (tallest <= step * magnitude) return step * magnitude;
+  }
+  return 10 * magnitude;
+};
+
+/** When a bar starts, as the axis and a bar's label say it. */
+const stepLabel = (window: Window, step: ActivityStep): string =>
+  window === "7d"
+    ? `${Format.day(step.at).split(" ").slice(0, 2).join(" ")}, ${Format.hour(step.at)}`
+    : Format.hour(step.at);
+
+export const OverviewPageNoDeps = Html.component({
+  name: "OverviewPage",
+  props: Schema.Struct({
+    route: OverviewRoute,
+    now: Schema.DateTimeUtc,
+    /** Where this environment's webhooks are sent, without the source. */
+    ingest: Schema.String,
+  }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  queries: {
+    activity: {
+      query: GetActivity,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+        window: props.route.search.window,
+      }),
+    },
+    failed: {
+      query: ListDeliveries,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+        status: "failed" as const,
+        since: props.route.search.window,
+        limit: 5,
+      }),
+    },
+  },
+}).make({
+  init: () => ({}),
+  update: {},
+  head: () => [Head.title("Overview")],
+  view: (h) => {
+    const { route, now, ingest } = h.props;
+    const { environmentId } = route.params;
+    const { window } = route.search;
+    const chosen = windows.find((each) => each.window === window) ?? windows[1];
+
+    /** A link in a card's head to the screen that shows all of it. */
+    const more = buttonVariants({ variant: "outline", size: "sm" });
+
+    const tiles = (activity: Activity) => {
+      const settled = activity.delivered + activity.failed;
+      const change = Format.change(activity.received, activity.receivedBefore);
+      const failing = activity.destinations.filter(
+        (destination) => destination.failed > 0,
+      ).length;
+      return Stats(h, { class: "mb-4" }).children(
+        Stat(h, {
+          label: "Requests received",
+          value: Format.count(activity.received),
+          note:
+            change === null
+              ? `None in ${chosen?.before ?? "the time before"}`
+              : `${change} on ${chosen?.before ?? "the time before"}`,
+        }),
+        Stat(h, {
+          label: "Delivered",
+          value:
+            settled === 0 ? "—" : Format.percent(activity.delivered, settled),
+          note:
+            settled === 0
+              ? "No deliveries settled"
+              : `${Format.count(activity.delivered)} of ${Format.count(settled)} deliveries`,
+        }),
+        Stat(h, {
+          label: "Failed",
+          value: Format.count(activity.failed),
+          note:
+            activity.failed === 0
+              ? activity.pending > 0
+                ? `${Format.count(activity.pending)} pending now`
+                : "Nothing failed"
+              : `across ${failing} ${failing === 1 ? "destination" : "destinations"}`,
+        }),
+        Stat(h, {
+          label: "Median response",
+          value:
+            activity.responseMillis === null
+              ? "—"
+              : Format.duration(activity.responseMillis.median),
+          note:
+            activity.responseMillis === null
+              ? "No attempts made"
+              : `p95 ${Format.duration(activity.responseMillis.p95)}`,
+        }),
+      );
+    };
+
+    const chart = (activity: Activity) => {
+      const top = ceiling(
+        Math.max(
+          0,
+          ...activity.steps.map((step) => step.delivered + step.failed),
+        ),
+      );
+      const share = (count: number) => `${((count / top) * 100).toFixed(2)}%`;
+      const { steps } = activity;
+      const marks = [0, 0.25, 0.5, 0.75].map(
+        (at) => steps[Math.floor(at * steps.length)],
+      );
+      const title = `Deliveries per ${chosen?.chart ?? "step"}`;
+      return Card(h, { class: "mb-4" }).children(
+        CardHeader(h).children(
+          CardTitle(h).children(title),
+          ChartLegend(h).children(
+            ChartLegendItem(h, { tone: "default", label: "Delivered" }),
+            ChartLegendItem(h, { tone: "destructive", label: "Failed" }),
+          ),
+        ),
+        Chart(h, { class: "p-4" }).children(
+          ChartYAxis(h).children(
+            h.span.children(Format.compact(top)),
+            h.span.children(Format.compact(top / 2)),
+            h.span.children("0"),
+          ),
+          ChartBars(h, { label: title }).children(
+            steps.map((step) =>
+              ChartBar(h, {
+                label: `${stepLabel(window, step)} UTC: ${Format.count(step.delivered)} delivered, ${Format.count(step.failed)} failed`,
+              })
+                .key(DateTime.formatIso(step.at))
+                .children(
+                  step.failed > 0 &&
+                    ChartSegment(h, {
+                      tone: "destructive",
+                      share: share(step.failed),
+                    }),
+                  step.delivered > 0 &&
+                    ChartSegment(h, {
+                      tone: "default",
+                      share: share(step.delivered),
+                    }),
+                ),
+            ),
+          ),
+          ChartXAxis(h).children(
+            marks.map(
+              (step, index) =>
+                step !== undefined &&
+                h.span
+                  .key(String(index))
+                  .class(cn(index % 2 === 1 && "max-sm:hidden"))
+                  .children(stepLabel(window, step)),
+            ),
+            h.span.children("Now"),
+          ),
+        ),
+      );
+    };
+
+    const attention = () =>
+      Card(h, { class: "overflow-hidden" }).children(
+        CardHeader(h).children(
+          CardTitle(h).children("Needs attention"),
+          h.span.class(cn("flex-1")),
+          h.a
+            .class(more)
+            .attr(
+              "href",
+              href(
+                AppRoute.Deliveries({
+                  params: { environmentId },
+                  search: { status: "failed" },
+                }),
+              ),
+            )
+            .children("View all failed"),
+        ),
+        AsyncResult.match(h.queries.failed, {
+          onInitial: () => Loading(h),
+          onFailure: (failed) => Problem(h, failureOf(failed)),
+          onSuccess: ({ value: page }) =>
+            page.items.length === 0
+              ? State(h, {
+                  title: "Nothing failed",
+                  text: "Every delivery was accepted.",
+                })
+              : Table(h).children(
+                  TableBody(h).children(
+                    page.items.map((delivery: Delivery) =>
+                      TableRow(h, { link: true })
+                        .key(delivery.id)
+                        .children(
+                          TableCell(h).children(
+                            RowLink(h, {
+                              href: href(
+                                AppRoute.Request({
+                                  params: {
+                                    environmentId,
+                                    requestId: delivery.requestId,
+                                  },
+                                }),
+                              ),
+                              class:
+                                "inline-flex items-center gap-1.5 font-medium",
+                            }).children(
+                              Dot(h, { tone: "destructive" }),
+                              delivery.destination,
+                            ),
+                          ),
+                          TableCell(h).children(Response(h, delivery)),
+                          TableCell(h, {
+                            align: "end",
+                            class: "text-muted-foreground",
+                          }).children(Format.ago(now, delivery.createdAt)),
+                        ),
+                    ),
+                  ),
+                ),
+        }),
+      );
+
+    const sources = (activity: Activity) =>
+      Card(h, { class: "overflow-hidden" }).children(
+        CardHeader(h).children(
+          CardTitle(h).children("Sources"),
+          h.span.class(cn("flex-1")),
+          h.a
+            .class(more)
+            .attr(
+              "href",
+              href(AppRoute.Connections({ params: { environmentId } })),
+            )
+            .children("Connections"),
+        ),
+        activity.sources.length === 0
+          ? State(h, { title: "No sources yet" })
+          : Table(h).children(
+              TableBody(h).children(
+                activity.sources.map((source) => {
+                  const settled = source.delivered + source.failed;
+                  return TableRow(h, { link: source.source !== null })
+                    .key(source.source ?? "")
+                    .children(
+                      TableCell(h).children(
+                        source.source === null
+                          ? h.span
+                              .class(cn("text-muted-foreground"))
+                              .children("No source")
+                          : RowLink(h, {
+                              href: href(
+                                AppRoute.Requests({
+                                  params: { environmentId },
+                                  search: { source: source.source },
+                                }),
+                              ),
+                              class: "font-medium",
+                            }).children(source.source),
+                      ),
+                      TableCell(h, {
+                        align: "end",
+                        class: "text-muted-foreground",
+                      }).children(
+                        Code(h).children(Format.count(source.received)),
+                      ),
+                      TableCell(h, { align: "end" }).children(
+                        settled === 0
+                          ? Status(h, {
+                              class: "text-faint-foreground",
+                            }).children(Dot(h, { tone: "none" }), "Not routed")
+                          : Status(h).children(
+                              Dot(h, {
+                                tone:
+                                  source.failed > 0 ? "destructive" : "success",
+                              }),
+                              Format.percent(source.delivered, settled),
+                            ),
+                      ),
+                    );
+                }),
+              ),
+            ),
+      );
+
+    /** What a new environment shows: how to send it its first webhook. */
+    const firstWebhook = () => {
+      const command = `curl -X POST ${ingest}/hello \\\n  -H 'content-type: application/json' \\\n  -d '{"hello":"world"}'`;
+      return Card(h, { class: "mb-4" }).children(
+        CardHeader(h).children(
+          CardTitle(h).children("Send your first webhook"),
+          h.span.class(cn("flex-1")),
+          CopyButton(h, {
+            key: "first",
+            props: { text: command, label: "Copy the command" },
+          }),
+        ),
+        CodeBlock(h).children(command),
+        h.p
+          .class(cn("px-4 pb-4 text-muted-foreground"))
+          .children(
+            "Anything posted under this address is stored and shown here. The first part of the path names the source, and Connections says where each source is sent.",
+          ),
+      );
+    };
+
+    return Page(h).children(
+      PageHeader(h, {
+        title: "Overview",
+        actions: [
+          Live(h),
+          Segmented(h, { label: "Window" }).children(
+            windows.map((each) =>
+              SegmentedLink(h, {
+                href: href(
+                  AppRoute.Overview({
+                    params: route.params,
+                    search: { window: each.window },
+                  }),
+                ),
+                current: each.window === window,
+              })
+                .key(each.window)
+                .children(each.label),
+            ),
+          ),
+        ],
+      }),
+      AsyncResult.match(h.queries.activity, {
+        onInitial: () => Loading(h),
+        onFailure: (failed) => Problem(h, failureOf(failed)),
+        onSuccess: ({ value: activity }) => [
+          tiles(activity),
+          activity.received === 0 &&
+          activity.receivedBefore === 0 &&
+          activity.delivered + activity.failed + activity.pending === 0
+            ? firstWebhook()
+            : chart(activity),
+          h.div
+            .class(cn("grid grid-cols-2 gap-4 max-md:grid-cols-1"))
+            .children(attention(), sources(activity)),
+        ],
+      }),
+    );
+  },
+});
+
+export const OverviewPage = OverviewPageNoDeps.pipe(
+  Component.provide([GetActivity.layer, ListDeliveries.layer]),
+);

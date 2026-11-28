@@ -1,0 +1,190 @@
+/**
+ * What the site answers to each request, as a pure function of the method,
+ * the path and the `If-None-Match` header. The web Worker turns the answer
+ * into a response; the tests call it directly.
+ *
+ * The pages are documents rendered once (`site/Render.ts`), never per
+ * request: `make` takes them rendered, and `render` does both steps.
+ *
+ * The site is not all this origin serves. The stylesheet and the
+ * dashboard's script are static files under `/assets/`, served before the
+ * Worker runs, and the Worker answers `/app` (the dashboard), `/v1` and
+ * `/api/auth` (passed on to the API Worker) before it asks here. Asked for
+ * one of those, or for anything else it has no page for, the site answers
+ * with its 404 page.
+ */
+import { Effect } from "effect";
+import type { Links } from "../site/Links.ts";
+import * as Render from "../site/Render.ts";
+
+export interface Reply {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  /** `null` for `HEAD`, a 304, a 405 and a file that does not exist. */
+  readonly body: string | null;
+}
+
+/**
+ * The pages' policy: no script at all, the stylesheet from this origin,
+ * and Geist from Google Fonts. The tab icon is written into the document,
+ * hence `data:` images. No inline style, no framing, no plugins, and
+ * nothing to connect to.
+ */
+export const contentSecurityPolicy = [
+  "default-src 'none'",
+  "script-src 'none'",
+  "style-src 'self' https://fonts.googleapis.com",
+  "font-src https://fonts.gstatic.com",
+  "img-src 'self' data:",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+/** Sent with every response. */
+const security: Readonly<Record<string, string>> = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "strict-origin-when-cross-origin",
+  "strict-transport-security": "max-age=31536000",
+  "cross-origin-opener-policy": "same-origin",
+  "permissions-policy":
+    "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+};
+
+/** Sent with every page. */
+const pageSecurity: Readonly<Record<string, string>> = {
+  ...security,
+  "content-security-policy": contentSecurityPolicy,
+  "x-frame-options": "DENY",
+};
+
+/** Pages are revalidated on every visit, so a new deploy shows at once. */
+const pageCache = "public, max-age=0, must-revalidate";
+
+const html = "text/html; charset=utf-8";
+
+/**
+ * A 53-bit hash of a string (cyrb53, public domain), as 13 hex digits at
+ * most: a page's entity tag. It only has to change when the page does, so
+ * a fast non-cryptographic hash is enough, and it is the same in every
+ * runtime: it uses only `Math.imul` on char codes.
+ */
+export const contentHash = (value: string): string => {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    h1 = Math.imul(h1 ^ code, 2654435761);
+    h2 = Math.imul(h2 ^ code, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507);
+  h1 ^= Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507);
+  h2 ^= Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
+};
+
+interface Page {
+  readonly body: string;
+  readonly etag: string;
+}
+
+const page = (body: string): Page => ({
+  body,
+  etag: `"${contentHash(body)}"`,
+});
+
+export interface Site {
+  readonly respond: (request: {
+    readonly method: string;
+    readonly path: string;
+    readonly ifNoneMatch?: string | undefined;
+  }) => Reply;
+}
+
+/** The site that serves these rendered pages. */
+export const make = (rendered: Render.Rendered): Site => {
+  const pages = new Map<string, Page>(
+    Array.from(rendered.pages, ([path, body]) => [path, page(body)]),
+  );
+  const notFound = page(rendered.notFound);
+
+  return {
+    respond: ({ method, path, ifNoneMatch }) => {
+      // A static file is served before the Worker is asked, so a path
+      // under `/assets/` that reaches here names a file that does not
+      // exist. It is not answered with a page: whatever asked for a
+      // stylesheet or a script cannot use one.
+      if (path.startsWith("/assets/")) {
+        return {
+          status: 404,
+          headers: { ...security, "cache-control": "no-store" },
+          body: null,
+        };
+      }
+
+      const found = pages.get(path);
+
+      if (method !== "GET" && method !== "HEAD") {
+        return {
+          status: 405,
+          headers: {
+            ...pageSecurity,
+            allow: "GET, HEAD",
+            "cache-control": "no-store",
+          },
+          body: null,
+        };
+      }
+      const withBody = (status: number, served: Page, cache: string) => ({
+        status,
+        headers: {
+          ...pageSecurity,
+          "content-type": html,
+          "cache-control": cache,
+          ...(status === 200 ? { etag: served.etag } : {}),
+        },
+        body: method === "HEAD" ? null : served.body,
+      });
+
+      if (found === undefined) {
+        // `/pricing/` is `/pricing`.
+        if (
+          path.length > 1 &&
+          path.endsWith("/") &&
+          pages.has(path.slice(0, -1))
+        ) {
+          return {
+            status: 308,
+            headers: { ...security, location: path.slice(0, -1) },
+            body: null,
+          };
+        }
+        return withBody(404, notFound, "no-store");
+      }
+      if (ifNoneMatch !== undefined && matches(ifNoneMatch, found.etag)) {
+        return {
+          status: 304,
+          headers: {
+            ...pageSecurity,
+            etag: found.etag,
+            "cache-control": pageCache,
+          },
+          body: null,
+        };
+      }
+      return withBody(200, found, pageCache);
+    },
+  };
+};
+
+/** The site with these links: every page rendered, then served. */
+export const render = (links: Links): Effect.Effect<Site> =>
+  Effect.map(Render.render(links), make);
+
+/** Whether an `If-None-Match` header names this entity tag. */
+const matches = (header: string, etag: string): boolean =>
+  header
+    .split(",")
+    .map((each) => each.trim().replace(/^W\//, ""))
+    .some((each) => each === etag || each === "*");

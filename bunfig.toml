@@ -8,8 +8,20 @@ linker = "isolated"
 [lint]
 # Also run the rules that need type information.
 typeAware = true
+# The design system's rules, for the site and the dashboard (`apps/web`):
+# shadcn's linter checks every class against the theme, and the local
+# plugin makes sure it can see them (see `apps/web/lint/plugin.js`).
+plugins = ["@shadcn/lint", "./apps/web/lint/plugin.js"]
 
 [lint.rules]
+# A class names something the theme has: a colour, a size on the scale, a
+# class Tailwind can generate. Nothing is styled outside the theme.
+"shadcn/no-raw-colors" = "error"
+"shadcn/no-arbitrary-values" = "error"
+"shadcn/no-unknown-classes" = "error"
+"shadcn/require-static-classes" = "error"
+"web/classes-through-cn" = "error"
+"web/no-style-attribute" = "error"
 "import/no-cycle" = "error"
 # The second guard on the dependency rules: dependencies point inward.
 # apps -> adapters -> contexts -> packages/kernel, and nothing points back.
@@ -21,11 +33,21 @@ typeAware = true
     { target = "./adapters", from = ["./apps", "./packages/api"], message = "An adapter implements a context's port: it must not know which app hosts it." },
     { target = "./packages/api", from = ["./adapters", "./apps"], message = "The API contract is shared with clients: it must not pull in server code." },
     { target = "./apps/cli", from = ["./adapters", "./apps/environment", "./apps/ingest", "./apps/api"], message = "The CLI is a client of the API contract only." },
-    { target = "./apps/dashboard", from = ["./adapters", "./apps/environment", "./apps/ingest", "./apps/api", "./apps/dispatcher", "./apps/web", "./apps/cli"], message = "The dashboard is a client of the API contract only: it runs in a browser." },
+    { target = ["./apps/web/src/app", "./apps/web/src/site", "./apps/web/src/ui", "./apps/web/src/lib"], from = ["./adapters", "./apps/environment", "./apps/ingest", "./apps/api", "./apps/dispatcher", "./apps/cli", "./apps/web/src/worker", "./apps/web/src/Build.ts"], message = "What the browser runs (the dashboard, the site's pages and the components they share) is a client of the API contract only: it never imports a Worker, an adapter or the build." },
+    { target = ["./apps/web/src/ui", "./apps/web/src/lib"], from = ["./apps/web/src/app", "./apps/web/src/site"], message = "The component library is used by the site and the dashboard: it knows about neither." },
+    { target = "./apps/web/src/site", from = ["./apps/web/src/app"], message = "The public site is rendered without the dashboard: it must not pull the dashboard in." },
+    { target = "./apps/web/src/app", from = ["./apps/web/src/site"], message = "The dashboard's script carries none of the public site: what both need belongs in the component library." },
     { target = "./e2e", from = ["./contexts", "./adapters", "./apps", "./packages"], message = "The end-to-end tests use Durablehooks from outside, as a person does: run it, never import it." },
     { target = "./test/support", from = ["./contexts", "./adapters", "./apps", "./packages", "./e2e", "./test/integration", "./alchemy.run.ts"], message = "Shared test support reads what a stage leaves in .alchemy/; both test layers import it, so it imports nothing of Durablehooks or of either layer." },
   ] },
 ]
+
+# The component library is where a raw size becomes a named thing, and where
+# a popup reads the sizes its headless part publishes as CSS variables, so
+# there, and only there, a value may be written out.
+[[lint.overrides]]
+files = ["apps/web/src/ui/**"]
+rules = { "shadcn/no-arbitrary-values" = "off" }
 
 [test]
 # `bun test` is the unit layer: the `test` folders beside the code, fast and

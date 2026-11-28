@@ -11,13 +11,13 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import ApiWorkerLive, { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
-import * as Dashboard from "@durablehooks/dashboard/Build";
+import * as Web from "@durablehooks/web/Build";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import EnvironmentHostLive, {
   EnvironmentHost,
 } from "@durablehooks/environment/EnvironmentHost";
 import IngestWorker from "@durablehooks/ingest/IngestWorker";
-import WebWorker from "@durablehooks/web/WebWorker";
+import WebWorker from "@durablehooks/web/worker/WebWorker";
 import * as Alchemy from "alchemy";
 import { Effect } from "effect";
 
@@ -33,7 +33,7 @@ export default Alchemy.Stack(
     const api = yield* ApiWorker;
     yield* DispatcherWorker;
     // A dashboard that does not build stops the stack from starting.
-    yield* Effect.promise(() => Dashboard.build());
+    yield* Effect.promise(() => Web.build());
     const web = yield* WebWorker;
 
     return {

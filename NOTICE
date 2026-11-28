@@ -2,3 +2,18 @@ Durablehooks
 Copyright 2026 Kai Spencer
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes material from other projects:
+
+- Icons from Lucide (https://lucide.dev), copyright Lucide Contributors,
+  under the ISC licence. In `apps/web/src/ui/icons.ts`.
+
+- Brand logos from Simple Icons (https://simpleicons.org), dedicated to
+  the public domain under CC0 1.0. In `apps/web/src/site/Logos.ts`. The
+  marks themselves remain their owners' trademarks.
+
+- Component files adapted from effectcn (https://www.effectcn.com), a
+  collection published to be copied into a project and owned there. In
+  `apps/web/src/ui/`: `alert-dialog.ts`, `button.ts`, `input.ts`,
+  `menu.ts`, `select.ts` and `tabs.ts`. effectcn is not affiliated with
+  Effectful Technologies.

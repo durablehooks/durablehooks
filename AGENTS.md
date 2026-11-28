@@ -35,11 +35,10 @@ apps/          thin deployables: wiring only, no business rules
                  and the dispatch queue
   dispatcher/    Worker: takes deliveries off the queue and sends them
   cli/           dh, a client of the API contract, and the config file's types
-  dashboard/     the dashboard: a single-page app on the API contract, built
-                 for the browser and served by the web Worker under /app
-  web/           Worker: the one origin a browser opens. The public site
-                 (`/`, `/pricing`), the dashboard's files and document
-                 (`/app`), and `/v1` and `/api/auth`, passed on to the API
+  web/           everything a browser opens, on Effect UI: the public site
+                 (`/`, `/pricing`), the dashboard (`/app`), the component
+                 library both are drawn with, and the Worker that serves
+                 them and passes `/v1` and `/api/auth` on to the API
 contexts/      bounded contexts: pure domain and use cases
   delivery/      requests, deliveries and attempts
   routing/       which destinations a source's webhooks go to
@@ -67,12 +66,34 @@ repos/         vendored reference source (read-only, gitignored)
 Inside a context: `src/domain/` holds aggregates, value objects, events and
 identifiers; `src/application/` holds ports and the use-case services.
 
-Inside the dashboard: `src/pages/` has one component per screen, in folders
-that follow the address; `src/queries/` the reads, one `Query` each;
-`src/services/` the two things it talks to (the API client and the sign-in
-system's endpoints); `src/domain/` pure helpers; `src/components/` what
-screens share; `src/routes.ts` every address. A command lives in the file
-of the screen that runs it.
+Inside `apps/web/src`:
+
+```
+ui/        the component library: one file per component, imported as
+           `#ui/<name>`. Presentational only: it knows nothing of webhooks
+lib/       `cn`, which every class is written through (`#lib/cn`)
+styles/    `tokens.css` (the colours, radii and shadows) and `main.css`
+           (Tailwind, themed from the tokens): the one stylesheet
+app/       the dashboard, a single-page app on the API contract
+site/      the public site: pages rendered to HTML on the server, no script
+worker/    the Worker: serves the site and the dashboard's document, and
+           forwards the API's paths
+Head.ts    what both documents load: the stylesheet, the font, the icon
+Build.ts   builds the stylesheet and the dashboard's script into `dist/`
+```
+
+Inside the dashboard (`src/app`): `pages/` has one component per screen, in
+folders that follow the address; `queries/` the reads, one `Query` each;
+`services/` the two things it talks to (the API client and the sign-in
+system's endpoints); `domain/` pure helpers; `components/` what screens
+share that knows about webhooks (a delivery's status, a list's filter);
+`routes.ts` every address. A command lives in the file of the screen that
+runs it.
+
+Inside the site (`src/site`): `pages/` has one component per page, and the
+home page's sections under `pages/home/`; `components/` what pages share;
+`Content.ts` every word and sample the pages show; `Links.ts` where their
+links lead; `Render.ts` turns the pages into documents.
 
 ### How a webhook moves
 
@@ -113,11 +134,11 @@ tests set. Both the API Worker and the ingest Worker read that switch.
   approves it in the dashboard, and the CLI is given an ordinary session
   token, which it sends as a bearer token. The address `dh` prints is the
   API's `/device`, which only sends the browser on to the dashboard's
-  screen (`apps/dashboard/src/pages/device/DevicePage.ts`). The client id
+  screen (`apps/web/src/app/pages/device/DevicePage.ts`). The client id
   and both paths are in `packages/api/src/DeviceAuthorization.ts`.
 - **The dashboard.** A browser never calls the API Worker's address. It
   calls the web Worker's, which passes `/v1` and `/api/auth` on over a
-  service binding (`apps/web/src/Forwarded.ts`), so the session cookie
+  service binding (`apps/web/src/worker/Forwarded.ts`), so the session cookie
   belongs to the dashboard's own origin. The dashboard asks who is looking
   first (`GetViewer`): `Local` when sign-in is off, and otherwise a person
   or nobody, and someone signed out is shown the way in at whatever address
@@ -148,9 +169,14 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
 - An adapter implements a context's port. It does not know which app hosts
   it.
 - `packages/api` is shared with clients, so it never imports server code.
-- `apps/cli` and `apps/dashboard` import the API contract and domain types,
-  never a Worker or an adapter. The dashboard runs in a browser: it also
+- `apps/cli` and what a browser runs of `apps/web` (`src/app`, `src/site`,
+  `src/ui`, `src/lib`) import the API contract and domain types, never a
+  Worker or an adapter. The dashboard runs in a browser: it also
   never imports anything that needs Bun or a Worker.
+- Inside `apps/web`, the component library (`src/ui`, `src/lib`) imports
+  neither the dashboard nor the site, and the dashboard and the site do not
+  import each other: a page of the site is rendered without the dashboard's
+  code, and the dashboard's script carries none of the site.
 - `e2e/` imports nothing from `contexts/`, `adapters/`, `apps/` or
   `packages/`: it runs Durablehooks, the way a person does.
 - Another app may import `@durablehooks/environment` (the object's contract,
@@ -200,8 +226,46 @@ you something: do not add a dependency or disable the rule to get past it.
 - Never put a secret in a Model or a message as a plain string: read a
   password from the form when it is submitted, as `Schema.Redacted`, and
   give a component that shows a secret `restore: false`.
-- Style with the classes of `apps/dashboard/src/styles.css`, which are the
-  mockup's. Change the mockup and the stylesheet together.
+- The site's pages are components too, with no Model to speak of and no
+  queries: the Worker renders them to HTML (`site/Render.ts`) and a
+  browser is sent no script for them. A page says its title, description
+  and language in `head`.
+
+### Design
+
+One component library, one stylesheet and one set of tokens draw both the
+site and the dashboard, and the linter holds every file to them.
+
+- Build a screen from `#ui/*` first. A component there is a view function,
+  `Card(h, { class })`, that returns an element to chain children on, and
+  takes a `class` to adjust it. If what you need is presentational and a
+  second screen could use it, add it there, in a file named for it; if it
+  knows about webhooks, it belongs in `app/components/`.
+- The components that have behaviour (Button, Input, Menu, Select, Tabs,
+  AlertDialog) are the headless ones of `@effect/ui-kit` with a look, in
+  the form [effectcn](https://www.effectcn.com) publishes them: one file
+  per component, copied in and owned here. Take another from there the
+  same way when a screen needs one, and check it against the pinned kit:
+  a file may be ahead of or behind it. The kit's components are
+  controlled: the parent's Model holds whether a menu is open. Where a
+  screen has several, wrap one in a small component that keeps that to
+  itself, as `app/components/Filter.ts` does.
+- Style with Tailwind classes, and write every class inside `cn(...)`:
+  `h.div.class(cn("flex items-center gap-2"))`. `cn` settles conflicts, so
+  a `class` option overrides a component's own classes, and it is where
+  the linter reads classes from.
+- A class may only name what the design has. Colours are the tokens of
+  `styles/tokens.css` (`text-muted-foreground`, `bg-accent`,
+  `border-destructive`): Tailwind's own palette is switched off, and a raw
+  colour or an arbitrary value (`h-[52px]`) is an error outside `src/ui`.
+  A new size, shadow or animation goes in the theme in `styles/main.css`
+  (and a new shadow or container width in `lib/cn.ts`, so merges know it).
+- Dark follows the system. Never write a colour for one mode: add a token
+  with a value for each.
+- A layout changes at `md` (860px) and `sm` (560px): `max-md:hidden` for
+  what a narrow window can do without, `max-sm:` for one column.
+- Give an element a `data-slot` when a test outside the module has to find
+  it and it has no role or name to be found by.
 
 ### Files and names
 
@@ -226,11 +290,15 @@ you something: do not add a dependency or disable the rule to get past it.
 - `test/integration/*.test.ts` runs the stack with `@alchemy.run/test/Bun`
   in local mode. Give each test its own `EnvironmentId`, so tests never
   share data.
-- A dashboard screen is tested in `apps/dashboard/test` with Effect UI's
+- A dashboard screen is tested in `apps/web/test/app` with Effect UI's
   harness: an `HtmlScene` gives a view the result a query would have had
   (`s.loaded("page", ...)`) and reads what it shows, a `Story` sends
   messages and checks the Model and the commands asked for. Neither needs a
-  browser or a stack. Pure helpers are tested as plain functions.
+  browser or a stack. Pure helpers are tested as plain functions. Find
+  things by role, name and text, never by class.
+- The site is tested in `apps/web/test/site` (what the pages show, from
+  the rendered documents) and `apps/web/test/worker` (how they are served:
+  status, caching, headers).
 - `e2e/` tests what a person sees, and nothing else. A journey is one
   `journey(...)` in `e2e/journeys/local/` (sign-in off) or
   `e2e/journeys/hosted/` (sign-in on); journeys run concurrently and against
@@ -257,15 +325,24 @@ you something: do not add a dependency or disable the rule to get past it.
 
 ### Add a dashboard screen
 
-1. Give it an address in `apps/dashboard/src/routes.ts`. What narrows it
+1. Give it an address in `apps/web/src/app/routes.ts`. What narrows it
    goes in the route's `search`.
-2. Add a `Query` for each thing it reads, in `src/queries/`, on the typed
+2. Add a `Query` for each thing it reads, in `app/queries/`, on the typed
    client (`DashboardApi`). Map failures with `Failure.from`.
-3. Write the component in `src/pages/`, in the folder its address names,
-   with any command it runs. Export it twice: `XPageNoDeps` for tests, and
-   `XPage` with its Layers provided.
+3. Write the component in `app/pages/`, in the folder its address names,
+   with any command it runs, from the components of `#ui/*`. Export it
+   twice: `XPageNoDeps` for tests, and `XPage` with its Layers provided.
 4. Show it from `EnvironmentPage.ts` (inside an environment) or `App.ts`.
-5. Test what it shows and asks for in `apps/dashboard/test`.
+5. Test what it shows and asks for in `apps/web/test/app`.
+
+### Add a page to the public site
+
+1. Put its words in `apps/web/src/site/Content.ts` and its address in
+   `Links.ts`.
+2. Write the component in `site/pages/`, inside `Layout`, with a `head`
+   that gives its title and description.
+3. Render it at its address in `site/Render.ts`.
+4. Test what it shows in `apps/web/test/site`.
 
 ### Change the database
 
@@ -351,19 +428,42 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   them: adding `deviceAuthorization` created `deviceCode` that way. Do not
   write a Drizzle migration for one.
 - **The dashboard runs under a content security policy**
-  (`apps/web/src/AppShell.ts`). Scripts and stylesheets come from its own
-  origin only, it may connect only to its own origin, and its one font is
-  Geist from Google Fonts. An inline script, a `<style>` element, an image
-  or a request to anywhere else is blocked. `style` attributes are allowed,
-  for the chart's bars.
+  (`apps/web/src/worker/AppShell.ts`). Scripts and stylesheets come from
+  its own origin only, it may connect only to its own origin, and its one
+  font is Geist from Google Fonts. An inline script, a `<style>` element,
+  an image or a request to anywhere else is blocked. `style` attributes
+  are allowed, for the chart's bars and for where the kit places a menu.
+  The site's policy (`worker/Site.ts`) allows no script and no `style`
+  attribute at all.
+- **The linter reads classes only inside `cn(...)`.** A class passed
+  straight to `.class("...")` would escape the design rules, so that is an
+  error too (`web/classes-through-cn`, in `apps/web/lint/plugin.js`).
+- **A scene shows a screen's own markup, not a child component's.** A
+  `Filter` or a `CopyButton` inside a screen is not drawn in that screen's
+  `HtmlScene`: say what the child reported with `s.childEmit(Filter, key,
+FilterEvents.Picked({ value }))`, and test the child in a scene of its
+  own.
+- **An optional slot of a view function needs a default of `never`.**
+  `<C extends View.Input<Msg, unknown> = never>`: left out, an omitted
+  slot widens the screen's requirements to `unknown`, and the error
+  appears far away, where the app is mounted.
+- **The web Worker's bundle keeps Effect UI's side effects**
+  (`build.pure` in `worker/WebWorker.ts`). Alchemy marks top-level calls
+  in `@effect/*` as removable, and Effect UI registers how a document's
+  head is put together with one. Without it the site renders with no
+  title, description or language, and nothing fails: an integration test
+  checks for them.
 - **Better Auth rate-limits `GET /api/auth/device`** to five calls per code
   lifetime when it runs in production. The dashboard asks once per code
   (`ReviewCode`, never stale); do not poll it.
-- **The dashboard is built when the stack starts.** `alchemy.run.ts` runs
-  `apps/dashboard/src/Build.ts` before it plans the web Worker, whose
-  static assets are `apps/dashboard/dist`. A running `bun run dev` does not
-  build again when the dashboard's source changes: run
-  `bun run --filter @durablehooks/dashboard dev` beside it.
+- **The stylesheet and the dashboard's script are built when the stack
+  starts.** `alchemy.run.ts` runs `apps/web/src/Build.ts` before it plans
+  the web Worker, whose static assets are `apps/web/dist`. A running
+  `bun run dev` does not build again when the source changes: run
+  `bun run --filter @durablehooks/web dev` beside it, and reload without
+  the cache (the local asset server keeps answering "not modified" for a
+  file it has served before). The site's pages are part of the Worker, so
+  a change to one needs the stack restarted.
 - **A Worker another Worker binds to is declared as a tag, apart from its
   implementation,** as `ApiWorker` and `EnvironmentHost` are. Imported
   whole, a Worker's code is bundled into the importer and run there.

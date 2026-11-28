@@ -1,0 +1,142 @@
+/**
+ * The pieces every screen says the same things with: a delivery's status,
+ * a summary of a request's deliveries, what a destination answered, and
+ * what a list shows when it could not be read. The look of each is the
+ * component library's; what they say is the dashboard's.
+ */
+import type { DeliveryCounts } from "@durablehooks/delivery/application/Requests";
+import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import type { Html } from "@effect/ui/html";
+import { Option } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { cn } from "#lib/cn";
+import { buttonVariants } from "#ui/button";
+import { Code } from "#ui/code";
+import { State } from "#ui/state";
+import { Dot, DotRow, Status, type Tone } from "#ui/status";
+import * as Format from "../domain/Format.ts";
+import type { Failure } from "../services/Failure.ts";
+
+const tones: Readonly<Record<Delivery["status"], Tone>> = {
+  delivered: "success",
+  failed: "destructive",
+  pending: "warning",
+};
+
+const labels: Readonly<Record<Delivery["status"], string>> = {
+  delivered: "Delivered",
+  failed: "Failed",
+  pending: "Pending",
+};
+
+/** A delivery's state, as a dot and a word. */
+export const DeliveryStatus = <M>(h: Html.H<M>, status: Delivery["status"]) =>
+  Status(h).children(Dot(h, { tone: tones[status] }), labels[status]);
+
+/**
+ * Where a request's deliveries stand: a dot for each, and the count that
+ * matters most (failures, then what is still pending, then successes).
+ */
+export const DeliverySummary = <M>(h: Html.H<M>, counts: DeliveryCounts) => {
+  const total = counts.pending + counts.delivered + counts.failed;
+  if (total === 0) {
+    return Status(h, { class: "text-faint-foreground" }).children(
+      Dot(h, { tone: "none" }),
+      "Not routed",
+    );
+  }
+  const [status, count]: [Delivery["status"], number] =
+    counts.failed > 0
+      ? ["failed", counts.failed]
+      : counts.pending > 0
+        ? ["pending", counts.pending]
+        : ["delivered", counts.delivered];
+  const dots: Array<Delivery["status"]> = [
+    ...Array.from({ length: counts.delivered }, () => "delivered" as const),
+    ...Array.from({ length: counts.pending }, () => "pending" as const),
+    ...Array.from({ length: counts.failed }, () => "failed" as const),
+  ];
+  return Status(h).children(
+    DotRow(h).children(
+      // More than a handful of dots says nothing a number does not.
+      dots
+        .slice(0, 8)
+        .map((each, index) =>
+          Dot(h, { tone: tones[each], size: "sm" }).key(String(index)),
+        ),
+    ),
+    `${count} of ${total} ${status}`,
+  );
+};
+
+/** What a delivery's destination last answered, in a few words. */
+export const responseText = (
+  delivery: Pick<
+    Delivery,
+    "status" | "lastOutcome" | "responseStatus" | "lastDurationMillis"
+  >,
+): { readonly code: string | null; readonly text: string } => {
+  switch (delivery.lastOutcome) {
+    case "Responded":
+      return {
+        code: String(delivery.responseStatus ?? ""),
+        text: Format.reason(delivery.responseStatus ?? 0),
+      };
+    case "TimedOut":
+      return {
+        code: null,
+        text:
+          delivery.lastDurationMillis === null
+            ? "Timed out"
+            : `Timed out after ${Format.duration(delivery.lastDurationMillis)}`,
+      };
+    case "Unreachable":
+      return { code: null, text: "Could not connect" };
+    case null:
+      return {
+        code: null,
+        text: delivery.status === "pending" ? "Not sent yet" : "No attempt",
+      };
+  }
+};
+
+/** A delivery's last response, as a list cell shows it. */
+export const Response = <M>(h: Html.H<M>, delivery: Delivery) => {
+  const { code, text } = responseText(delivery);
+  return code === null
+    ? h.span.class(cn("text-muted-foreground")).children(text)
+    : h.span.children(
+        Code(h).children(code),
+        " ",
+        h.span.class(cn("text-muted-foreground max-md:hidden")).children(text),
+      );
+};
+
+/** Why a read failed, when it failed in a way the dashboard names. */
+export const failureOf = <A>(
+  result: AsyncResult.AsyncResult<A, Failure>,
+): Failure | undefined => Option.getOrUndefined(AsyncResult.error(result));
+
+/** What a card or table shows when its data could not be read. */
+export const Problem = <M>(h: Html.H<M>, failure: Failure | undefined) =>
+  State(h, {
+    alert: true,
+    title:
+      failure?.reason === "signed-out"
+        ? "You are signed out"
+        : failure?.reason === "forbidden"
+          ? "You do not have access"
+          : failure?.reason === "not-found"
+            ? "Not found"
+            : "This could not be loaded",
+    text:
+      failure?.message ?? "Something went wrong. Reload the page to try again.",
+    action:
+      failure?.reason === "signed-out"
+        ? // A full reload asks again who is signed in, and shows the way in.
+          h.a
+            .class(buttonVariants({ variant: "outline", size: "sm" }))
+            .attr("href", globalThis.location?.href ?? "")
+            .children("Sign in again")
+        : undefined,
+  });

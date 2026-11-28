@@ -336,7 +336,7 @@ From outside, some promises cannot be seen without faking them:
   isolate per Worker; there is nothing to observe until Workers scale out.
 - **The dashboard's every screen and state**: the journeys follow a person
   through it once. What each screen shows for each answer of the API
-  (empty, failed, narrowed, paged) is covered in `apps/dashboard/test`,
+  (empty, failed, narrowed, paged) is covered in `apps/web/test/app`,
   against the views themselves.
 - **A new environment's address missed for 10 seconds** after it was probed
   before it existed: slugs are 60 random bits given by the server, so no
