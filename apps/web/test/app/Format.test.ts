@@ -13,12 +13,30 @@ describe("Format", () => {
     expect(Format.compact(1_240_000)).toBe("1.2M");
   });
 
+  test("a count that stopped at its cap says there are more", () => {
+    expect(Format.capped({ count: 37, more: false })).toBe("37");
+    expect(Format.capped({ count: 100, more: false })).toBe("100");
+    expect(Format.capped({ count: 100, more: true })).toBe("100+");
+  });
+
   test("sizes and durations take the unit that fits", () => {
     expect(Format.bytes(640)).toBe("640 B");
     expect(Format.bytes(1229)).toBe("1.2 KB");
     expect(Format.bytes(5 * 1024 * 1024)).toBe("5.0 MB");
     expect(Format.duration(61)).toBe("61 ms");
     expect(Format.duration(30_000)).toBe("30.0 s");
+  });
+
+  test("a wait takes the unit a person would say it in, never under a second", () => {
+    expect(Format.span(200)).toBe("1 s");
+    expect(Format.span(30_400)).toBe("30 s");
+    expect(Format.span(59_600)).toBe("1 min");
+    expect(Format.span(4 * 60_000 + 10_000)).toBe("4 min");
+    expect(Format.span(2 * 3_600_000)).toBe("2 h");
+    expect(Format.span(3 * 86_400_000)).toBe("3 d");
+    expect(
+      Format.between(at("2026-11-27T12:00:00Z"), at("2026-11-27T12:10:00Z")),
+    ).toBe("10 min");
   });
 
   test("a share is never rounded up to all of it", () => {

@@ -14,37 +14,75 @@
  * between the environment and a dispatcher, and a dispatcher can stop after
  * sending and before reporting. Both leave the delivery pending, and `sweep`
  * queues a pending delivery again once it falls due.
+ *
+ * A failed attempt at one the dispatcher sends is retried on the waits of
+ * `RetryPolicy`: `recordAttempt` leaves it pending, ready and due at the end
+ * of the wait, and asks to be woken then. The sweep queues it like any other
+ * pending delivery that fell due; nothing else about a retry is special.
+ * One a machine sends is never retried.
+ *
+ * A delivery is handed out to go where its destination points then, which
+ * `Destinations` says: a destination given a new URL or timeout in routing
+ * reaches the deliveries still owed to it, and their next attempts record
+ * the new URL.
+ *
+ * "Retry" is automatic; "replay" is by hand. A replay (`replay`,
+ * `replayMatching`, `replayRequest`) reopens deliveries: each is another
+ * attempt at the same delivery, never a copy of it. A request replayed is
+ * given a delivery to each destination routing sends its source to now that
+ * it has none for, and its deliveries to destinations it no longer goes to
+ * are left alone. Replaying a request lives here rather than in `Requests`
+ * because all but the creating is reopening deliveries, which is this
+ * service's to do.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
+import {
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  Random,
+  Schema,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 import { Attempt, AttemptOutcome, Unreachable } from "../domain/Attempt.ts";
 import * as AttemptId from "../domain/AttemptId.ts";
 import {
   Delivery,
   DeliveryStatus,
+  DeliveryTarget,
   type DeliveryVia,
   requeueAfter,
   TimeoutSeconds,
 } from "../domain/Delivery.ts";
 import {
   AttemptRecorded,
+  DeliveryCreated,
+  type DeliveryEvent,
   DeliveryOfferedToMachine,
+  DeliveryReplayed,
   DeliveryRequeued,
+  DeliveryRetargeted,
   DeliveryWaitingForMachine,
 } from "../domain/DeliveryEvent.ts";
 import {
   DeliveryId,
   floor as firstDeliveryIdAt,
+  generate as generateDeliveryId,
 } from "../domain/DeliveryId.ts";
 import { forwardedHeaders } from "../domain/ForwardedHeaders.ts";
 import { HttpMethod } from "../domain/HttpMethod.ts";
 import { Headers } from "../domain/ReceivedRequest.ts";
 import { RequestId } from "../domain/RequestId.ts";
+import * as Announce from "./Announce.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
+import { Destinations } from "./Destinations.ts";
 import { DispatchQueue } from "./DispatchQueue.ts";
 import { Listeners } from "./Listeners.ts";
 import { RequestRepository } from "./RequestRepository.ts";
+import { RequestNotFound } from "./Requests.ts";
+import { RetryPolicy } from "./RetryPolicy.ts";
 import { Wakeup } from "./Wakeup.ts";
 
 /** Everything needed to send one delivery: the HTTP request to make. */
@@ -53,8 +91,9 @@ export class DispatchJob extends Schema.Class<DispatchJob>(
 )({
   deliveryId: DeliveryId,
   requestId: RequestId,
+  /** Where to send it: its destination's URL as routing has it now. */
   url: Schema.NonEmptyString,
-  /** How long the destination has to answer: the delivery's own. */
+  /** How long the destination has to answer, as routing has it now. */
   timeoutSeconds: TimeoutSeconds,
   method: HttpMethod,
   /** The headers to send, already filtered and with ours added. */
@@ -118,6 +157,37 @@ export const DeliveryPage = Schema.Struct({
 });
 export type DeliveryPage = typeof DeliveryPage.Type;
 
+/**
+ * The most deliveries `count` counts. Past it the answer says only that
+ * there are more: every read in an environment is bounded, a count too.
+ */
+export const countCap = 100;
+
+/** Which deliveries `count` counts: the narrowing `list` takes. */
+export const CountDeliveriesQuery = Schema.Struct({
+  /** Only deliveries in this state now. */
+  status: DeliveryStatus,
+  /** Only deliveries to this destination. */
+  destination: Schema.optional(Schema.String),
+  /** Only deliveries created at or after this time. */
+  since: Schema.optional(Schema.DateTimeUtc),
+});
+export type CountDeliveriesQuery = typeof CountDeliveriesQuery.Type;
+
+/**
+ * How many deliveries are in a state now, up to `countCap`: "37", or with
+ * `more`, "100+". Whatever settled them and however often, it is what they
+ * are now, so a failed delivery replayed and delivered is not counted as
+ * failed.
+ */
+export const DeliveryCount = Schema.Struct({
+  /** How many, never more than `countCap`. */
+  count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: countCap })),
+  /** Whether there are more than `count`: only ever with `count` at the cap. */
+  more: Schema.Boolean,
+});
+export type DeliveryCount = typeof DeliveryCount.Type;
+
 /** A delivery with every attempt made at it, first to last. */
 export class DeliveryDetail extends Schema.Class<DeliveryDetail>(
   "@durablehooks/delivery/DeliveryDetail",
@@ -125,6 +195,53 @@ export class DeliveryDetail extends Schema.Class<DeliveryDetail>(
   delivery: Delivery,
   attempts: Schema.Array(Attempt),
 }) {}
+
+/**
+ * The most deliveries one bulk replay reopens. More are reopened by the
+ * calls that follow, each given the last one's `next`. It is also the most
+ * messages a queue accepts in one batch.
+ */
+export const replayBatchSize = 100;
+
+/**
+ * Which deliveries a bulk replay reopens. Only failed ones, for now: the
+ * status is named, so another may be allowed later without changing what a
+ * client that names `failed` is given.
+ */
+export const ReplayDeliveriesQuery = Schema.Struct({
+  status: Schema.Literal("failed"),
+  /** Only deliveries to this destination. */
+  destination: Schema.optional(Schema.String),
+  /** Only deliveries created at or after this time. */
+  since: Schema.optional(Schema.DateTimeUtc),
+  /** Only deliveries older than this one: the `next` of the call before. */
+  before: Schema.optional(DeliveryId),
+});
+export type ReplayDeliveriesQuery = typeof ReplayDeliveriesQuery.Type;
+
+/** What one call of a bulk replay reopened. */
+export const ReplayedBatch = Schema.Struct({
+  /** The deliveries reopened, newest first. */
+  replayed: Schema.Array(DeliveryId),
+  /**
+   * Pass as `before` for the next batch. `null` when no delivery the query
+   * names is left. A delivery reopened leaves the failed set, so the next
+   * batch is found by identifier, not by counting.
+   */
+  next: Schema.NullOr(DeliveryId),
+});
+export type ReplayedBatch = typeof ReplayedBatch.Type;
+
+/** A request to replay, with where routing sends its source now. */
+export const ReplayRequestInput = Schema.Struct({
+  id: RequestId,
+  /**
+   * The destinations to replay it to, as routing has them now: the
+   * caller's reading, as `Requests.receive` is given its targets.
+   */
+  targets: Schema.Array(DeliveryTarget),
+});
+export type ReplayRequestInput = typeof ReplayRequestInput.Type;
 
 export class DeliveryNotFound extends Schema.TaggedError<DeliveryNotFound>()(
   "DeliveryNotFound",
@@ -159,10 +276,13 @@ export class Deliveries extends Context.Service<
 
     /**
      * Records an attempt and settles the delivery: delivered if the attempt
-     * succeeded, failed if not. `by` is who reports it, and only the sender
-     * the delivery belongs to is listened to: an attempt from the other, or
-     * for a delivery that is no longer pending, is ignored, and the
-     * delivery is returned as it is.
+     * succeeded; if not, pending until its next attempt when the schedule
+     * has one left for it, failed otherwise. `by` is who reports it, and
+     * only the sender the delivery belongs to is listened to: an attempt
+     * from the other, or for a delivery that is no longer pending, is
+     * ignored, and the delivery is returned as it is. So is a report for a
+     * delivery nobody has claimed since its last attempt or its replay: a
+     * late copy of a report already recorded.
      */
     readonly recordAttempt: (
       input: RecordAttemptInput,
@@ -194,6 +314,14 @@ export class Deliveries extends Context.Service<
       query: ListDeliveriesQuery,
     ) => Effect.Effect<DeliveryPage, PersistenceError>;
 
+    /**
+     * How many deliveries the query names are in its state now, counted
+     * up to `countCap`.
+     */
+    readonly count: (
+      query: CountDeliveriesQuery,
+    ) => Effect.Effect<DeliveryCount, PersistenceError>;
+
     /** One delivery with its attempts. */
     readonly get: (
       id: DeliveryId,
@@ -201,12 +329,47 @@ export class Deliveries extends Context.Service<
 
     /**
      * Every delivery a request was given, each with its attempts, in the
-     * order they were created. Empty for a request routing sent nowhere,
-     * and for one that does not exist.
+     * order they were created. Empty for a request routing sent nowhere
+     * that no replay has since given one, and for one that does not exist.
      */
     readonly ofRequest: (
       id: RequestId,
     ) => Effect.Effect<ReadonlyArray<DeliveryDetail>, PersistenceError>;
+
+    /**
+     * Replays a delivery by hand, whatever its status: one that failed, one
+     * that was delivered, or one waiting for a retry, which is brought
+     * forward. It is pending again, ready now, at the start of its retry
+     * schedule, and its sender is told as a new delivery's is. One being
+     * sent right now is left as it is, and one already pending and ready
+     * is only told of again. Returns the delivery as it now is.
+     */
+    readonly replay: (
+      id: DeliveryId,
+    ) => Effect.Effect<Delivery, DeliveryNotFound | PersistenceError>;
+
+    /**
+     * Replays, as `replay` does, the failed deliveries the query names,
+     * newest first, at most `replayBatchSize` of them, in one write. The
+     * rest are reached by calling again with `before` set to `next`.
+     */
+    readonly replayMatching: (
+      query: ReplayDeliveriesQuery,
+    ) => Effect.Effect<ReplayedBatch, PersistenceError>;
+
+    /**
+     * Replays a request to each of `targets`: a delivery it already has to
+     * that destination is replayed as `replay` does, and one it has none
+     * for is created, now, and counted on the request. Its deliveries to
+     * destinations not among the targets are left alone. Returns the
+     * deliveries for the targets, as they now are, in the targets' order.
+     */
+    readonly replayRequest: (
+      input: ReplayRequestInput,
+    ) => Effect.Effect<
+      ReadonlyArray<Delivery>,
+      RequestNotFound | PersistenceError
+    >;
   }
 >()("@durablehooks/delivery/application/Deliveries") {
   static readonly layer = Layer.effect(
@@ -217,7 +380,10 @@ export class Deliveries extends Context.Service<
       const queue = yield* DispatchQueue;
       const listeners = yield* Listeners;
       const wakeup = yield* Wakeup;
+      const destinations = yield* Destinations;
+      const announce = yield* Announce.make;
       const random = yield* SecureRandom.SecureRandom;
+      const policy = yield* RetryPolicy;
 
       const find = Effect.fnUntraced(function* (id: DeliveryId) {
         const found = yield* deliveries.findById(id);
@@ -228,20 +394,49 @@ export class Deliveries extends Context.Service<
       });
 
       /**
+       * The delivery as it is to be sent now: bound where its destination
+       * points in routing, if that has changed, with the event that says
+       * so. Left as it is if routing no longer has the destination, or has
+       * it sent by someone else: who sends a delivery never changes, and
+       * routing changed afterwards affects new webhooks only.
+       */
+      const retarget = Effect.fnUntraced(function* (
+        delivery: Delivery,
+        now: DateTime.Utc,
+      ) {
+        const current = yield* destinations.find(delivery.destination);
+        if (
+          Option.isNone(current) ||
+          current.value.via !== delivery.via ||
+          (current.value.url === delivery.url &&
+            current.value.timeoutSeconds === delivery.timeoutSeconds)
+        ) {
+          return { delivery, events: [] };
+        }
+        const retargeted = delivery.retargeted(current.value);
+        return {
+          delivery: retargeted,
+          events: [DeliveryRetargeted.of(delivery, retargeted, now)],
+        };
+      });
+
+      /**
        * Claims a delivery its sender may take now, and builds the job: the
        * one way a delivery is handed out, by `claim` and `take` alike.
        */
       const handOut = Effect.fnUntraced(function* (
-        delivery: Delivery,
+        found: Delivery,
         now: DateTime.Utc,
       ) {
-        const request = yield* requests.findById(delivery.requestId);
+        const request = yield* requests.findById(found.requestId);
         if (Option.isNone(request)) {
           return Option.none<DispatchJob>();
         }
+        const { delivery, events } = yield* retarget(found, now);
         // Nothing waits on anything outside the environment between the
         // caller's check and this write, so no other claim can come between.
-        yield* deliveries.save([delivery.claimed(now)], []);
+        // The new destination, if any, is stored in the same write.
+        yield* deliveries.save([delivery.claimed(now)], events);
         return Option.some(
           new DispatchJob({
             deliveryId: delivery.id,
@@ -252,6 +447,7 @@ export class Deliveries extends Context.Service<
             headers: forwardedHeaders(request.value.headers, {
               requestId: request.value.id,
               deliveryId: delivery.id,
+              attempt: delivery.attemptCount + 1,
             }),
             body: request.value.body,
           }),
@@ -298,9 +494,9 @@ export class Deliveries extends Context.Service<
       });
 
       /**
-       * Records an attempt and settles the delivery with it. The one path
-       * every attempt takes, so whatever counts attempts and settled
-       * deliveries sees each the same way.
+       * Records an attempt and settles the delivery with it, or schedules
+       * its retry. The one path every attempt takes, so whatever counts
+       * attempts and settled deliveries sees each the same way.
        */
       const settle = Effect.fnUntraced(function* (
         delivery: Delivery,
@@ -313,15 +509,26 @@ export class Deliveries extends Context.Service<
           ),
           deliveryId: delivery.id,
           number: previous.length + 1,
+          url: delivery.url,
           startedAt: input.startedAt,
           durationMillis: input.durationMillis,
           outcome: input.outcome,
         });
         const now = yield* DateTime.now;
-        const settled = delivery.afterAttempt(attempt, now);
-        yield* deliveries.recordAttempt(settled, attempt, [
+        // `Random` is the fiber's, so a test can fix the jitter.
+        const draw = yield* Random.next;
+        const settled = delivery.afterAttempt(attempt, now, {
+          waits: policy.waits,
+          draw,
+        });
+        yield* deliveries.recordAttempt(settled, attempt, now, [
           AttemptRecorded.of(settled, attempt, now),
         ]);
+        if (settled.isPending) {
+          // Its retry is due at `readyAt`, which is its `dueAt`: the sweep
+          // then queues it, as it does any pending delivery that fell due.
+          yield* wakeup.noLaterThan(settled.readyAt);
+        }
         return settled;
       });
 
@@ -376,6 +583,9 @@ export class Deliveries extends Context.Service<
           ? yield* listeners.nudge
           : false;
 
+        // A dispatcher's delivery waiting for a retry has `dueAt` equal to
+        // `readyAt`, and nothing moves `dueAt` earlier, so one that is due
+        // is ready: queued now, it can be claimed when its message arrives.
         const toRequeue: Array<Delivery> = [];
         const forMachine: Array<Delivery> = [];
         const machineEvents: Array<
@@ -469,6 +679,16 @@ export class Deliveries extends Context.Service<
         if (!delivery.isPending || delivery.via !== by) {
           return delivery;
         }
+        // A sender reports only what it claimed, and an attempt or a replay
+        // ends the claim. Between attempts a delivery is pending and
+        // unclaimed, so a late copy of a report already recorded would
+        // otherwise count as another attempt. A machine's delivery is
+        // pending after its attempt only once it is replayed, and the same
+        // holds for it then. A claim that has lapsed is not ended: a
+        // machine may report after reconnecting, when it has (docs/relay.md).
+        if (delivery.claimedUntil === null) {
+          return delivery;
+        }
 
         const settled = yield* settle(delivery, input);
         yield* Effect.annotateCurrentSpan({
@@ -497,6 +717,26 @@ export class Deliveries extends Context.Service<
         };
       });
 
+      const count = Effect.fn("Deliveries.count")(function* (
+        query: CountDeliveriesQuery,
+      ) {
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.delivery.status": query.status,
+        });
+        // One more than the cap says whether there are more.
+        const counted = yield* deliveries.count({
+          limit: countCap + 1,
+          // Identifiers sort by time, so "since" is a bound on them.
+          notBefore: query.since ? firstDeliveryIdAt(query.since) : undefined,
+          status: query.status,
+          destination: query.destination,
+        });
+        return {
+          count: Math.min(counted, countCap),
+          more: counted > countCap,
+        };
+      });
+
       const get = Effect.fn("Deliveries.get")(function* (id: DeliveryId) {
         yield* Effect.annotateCurrentSpan({ "durablehooks.delivery.id": id });
         const delivery = yield* find(id);
@@ -518,13 +758,148 @@ export class Deliveries extends Context.Service<
         );
       });
 
+      /**
+       * Replays deliveries, and stores with them those created for a
+       * request that had none to a destination, then tells their senders.
+       * The one way a replay is done, for one delivery, many, or a request.
+       * Returns each delivery as it now is, in the order given, the created
+       * ones last.
+       */
+      const reopen = Effect.fnUntraced(function* (
+        existing: ReadonlyArray<Delivery>,
+        created: ReadonlyArray<Delivery>,
+        now: DateTime.Utc,
+      ) {
+        const reopened: Array<Delivery> = [];
+        const events: Array<DeliveryEvent> = [];
+        const owed: Array<Delivery> = [];
+        const result: Array<Delivery> = [];
+        for (const delivery of existing) {
+          const replay = delivery.replay(now);
+          switch (replay._tag) {
+            case "Reopened":
+              reopened.push(replay.delivery);
+              events.push(DeliveryReplayed.of(delivery, replay.delivery, now));
+              owed.push(replay.delivery);
+              result.push(replay.delivery);
+              break;
+            // Already owed: its sender may be told again, which a claim
+            // makes harmless. Nothing is stored for it.
+            case "Owed":
+              owed.push(delivery);
+              result.push(delivery);
+              break;
+            // Someone is sending it: the attempt under way settles it.
+            case "Sending":
+              result.push(delivery);
+              break;
+          }
+        }
+        for (const delivery of created) {
+          events.push(DeliveryCreated.of(delivery));
+          owed.push(delivery);
+          result.push(delivery);
+        }
+        if (events.length > 0) {
+          yield* deliveries.replay({ reopened, created, events });
+        }
+        yield* announce(owed);
+        return result;
+      });
+
+      const replay = Effect.fn("Deliveries.replay")(function* (id: DeliveryId) {
+        yield* Effect.annotateCurrentSpan({ "durablehooks.delivery.id": id });
+        const delivery = yield* find(id);
+        const [replayed = delivery] = yield* reopen(
+          [delivery],
+          [],
+          yield* DateTime.now,
+        );
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.delivery.status": replayed.status,
+        });
+        return replayed;
+      });
+
+      const replayMatching = Effect.fn("Deliveries.replayMatching")(function* (
+        query: ReplayDeliveriesQuery,
+      ) {
+        // One more than a batch says whether another is left.
+        const rows = yield* deliveries.list({
+          limit: replayBatchSize + 1,
+          before: query.before,
+          // Identifiers sort by time, so "since" is a bound on them.
+          notBefore: query.since ? firstDeliveryIdAt(query.since) : undefined,
+          status: query.status,
+          destination: query.destination,
+        });
+        const batch = rows.slice(0, replayBatchSize);
+        yield* reopen(batch, [], yield* DateTime.now);
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.replay.count": batch.length,
+        });
+        const last = batch.at(-1);
+        return {
+          replayed: batch.map((delivery) => delivery.id),
+          next: rows.length > replayBatchSize && last ? last.id : null,
+        };
+      });
+
+      const replayRequest = Effect.fn("Deliveries.replayRequest")(function* (
+        input: ReplayRequestInput,
+      ) {
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.request.id": input.id,
+        });
+        const request = yield* requests.findById(input.id);
+        if (Option.isNone(request)) {
+          return yield* new RequestNotFound({ id: input.id });
+        }
+        const now = yield* DateTime.now;
+        const owned = yield* deliveries.ofRequest(input.id);
+        const existing: Array<Delivery> = [];
+        const created: Array<Delivery> = [];
+        for (const target of input.targets) {
+          const already = owned.find(
+            (delivery) => delivery.destination === target.destination,
+          );
+          if (already !== undefined) {
+            existing.push(already);
+            continue;
+          }
+          created.push(
+            Delivery.create({
+              id: yield* generateDeliveryId.pipe(
+                Effect.provideService(SecureRandom.SecureRandom, random),
+              ),
+              environmentId: request.value.environmentId,
+              requestId: request.value.id,
+              source: request.value.source,
+              target,
+              at: now,
+            }),
+          );
+        }
+        const result = yield* reopen(existing, created, now);
+        // In the targets' order, whichever were replayed or created.
+        return input.targets.flatMap((target) =>
+          result.filter(
+            (delivery) => delivery.destination === target.destination,
+          ),
+        );
+      });
+
       return Deliveries.of({
+        replay,
+        replayMatching,
+        replayRequest,
         claim,
         take,
         recordAttempt,
         sweep,
         scheduleSweep,
         list,
+        count,
         get,
         ofRequest,
       });

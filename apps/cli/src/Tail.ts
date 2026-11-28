@@ -6,11 +6,14 @@
  * creation time (`PrefixedId`), so "new" means an identifier after the
  * newest one seen, and nothing else needs remembering about old items.
  *
- * It shows two things: each request as it is received, and each delivery
- * once it has an outcome. A delivery first seen while pending is kept until
- * it settles, and asked about by itself until then, since it has long left
- * the first page of a busy environment by the time it does. What was there
- * before tail started is not shown: it is what `dh requests list` is for.
+ * It shows three things: each request as it is received, each attempt at
+ * a delivery that failed and will be retried, and each delivery once it has
+ * an outcome. A delivery first seen while pending is kept until it settles,
+ * and asked about by itself until then, since it has long left the first
+ * page of a busy environment by the time it does. Its attempts are counted
+ * as it is watched, so one that keeps failing is not silent for the day its
+ * retries take. What was there before tail started is not shown: it is what
+ * `dh requests list` is for.
  *
  * It is pure, so the rules are tested without a stack.
  */
@@ -20,12 +23,29 @@ import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRe
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Schema } from "effect";
 
-/** One line of `dh tail`: a request arrived, or a delivery has its outcome. */
+/**
+ * One line of `dh tail`, and with `--json` one object per line:
+ *
+ * - `Received`: a request arrived.
+ * - `Retrying`: an attempt at a delivery failed and another is scheduled.
+ *   The delivery is as it was then: still pending, its last attempt's
+ *   outcome on it, `attemptCount` the attempts so far and `readyAt` when
+ *   the next is. One per look that found more attempts than the last: two
+ *   failed between two looks are one event.
+ * - `Settled`: a delivery has its outcome, delivered or failed.
+ */
 export const TailEvent = Schema.Union([
   Schema.TaggedStruct("Received", { request: ReceivedRequestSummary }),
+  Schema.TaggedStruct("Retrying", { delivery: Delivery }),
   Schema.TaggedStruct("Settled", { delivery: Delivery }),
 ]);
 export type TailEvent = typeof TailEvent.Type;
+
+/** A delivery watched while it is pending, and the attempts seen so far. */
+export interface Watched {
+  readonly id: DeliveryId;
+  readonly attemptCount: number;
+}
 
 export interface Seen {
   /** The newest request seen, or `null` when there was none. */
@@ -33,7 +53,7 @@ export interface Seen {
   /** The newest delivery seen, or `null` when there was none. */
   readonly lastDelivery: DeliveryId | null;
   /** Deliveries seen pending since tail started, waiting for an outcome. */
-  readonly pending: ReadonlyArray<DeliveryId>;
+  readonly pending: ReadonlyArray<Watched>;
 }
 
 /** Where tail starts: after the newest of each, as the first pages show. */
@@ -101,23 +121,35 @@ export const observe = (
     events.push({ _tag: "Received", request: arrival(request) });
   }
 
-  const waiting = new Set(seen.pending);
+  const waiting = new Map(
+    seen.pending.map((watched) => [watched.id, watched.attemptCount]),
+  );
   let lastDelivery = seen.lastDelivery;
+  const retrying: Array<Delivery> = [];
   const settled: Array<Delivery> = [];
   for (const delivery of [...deliveries].sort(byId)) {
     const isNew = isAfter(delivery.id, seen.lastDelivery);
-    if (!isNew && !waiting.has(delivery.id)) {
+    const before = waiting.get(delivery.id);
+    if (!isNew && before === undefined) {
       continue;
     }
     if (isNew && isAfter(delivery.id, lastDelivery)) {
       lastDelivery = delivery.id;
     }
     if (delivery.status === "pending") {
-      waiting.add(delivery.id);
+      // More attempts than last time, and still pending: the last failed,
+      // and another is to come.
+      if (delivery.attemptCount > (before ?? 0)) {
+        retrying.push(delivery);
+      }
+      waiting.set(delivery.id, delivery.attemptCount);
     } else {
       waiting.delete(delivery.id);
       settled.push(delivery);
     }
+  }
+  for (const delivery of retrying) {
+    events.push({ _tag: "Retrying", delivery });
   }
   // In the order the outcomes came, as a person watching would see them.
   settled.sort((a, b) => {
@@ -133,7 +165,9 @@ export const observe = (
     seen: {
       lastRequest: freshRequests.at(-1)?.id ?? seen.lastRequest,
       lastDelivery,
-      pending: [...waiting].sort(),
+      pending: [...waiting]
+        .map(([id, attemptCount]) => ({ id, attemptCount }))
+        .sort((a, b) => byId(a, b)),
     },
     events,
   };

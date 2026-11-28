@@ -11,3 +11,8 @@ export const SessionTag = Query.Tag("session");
 export const PlacesTag = Query.Tag("places");
 /** An environment's API keys. */
 export const KeysTag = Query.Tag("keys");
+/**
+ * Where an environment's deliveries stand: the lists, a request's own, and
+ * the counts. A replay changes all of them.
+ */
+export const DeliveriesTag = Query.Tag("deliveries");

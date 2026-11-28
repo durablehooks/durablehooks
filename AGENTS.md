@@ -178,25 +178,43 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    machine, and answers the sender.
 3. The dispatcher Worker takes a message, asks the object for the job
    (`claimDelivery`), sends it with `HttpSender`, and reports the outcome
-   (`recordAttempt`). The object settles the delivery.
-4. A delivery nobody settled is queued again. Every pending delivery has a
+   (`recordAttempt`). The job goes where the delivery's destination points
+   in routing at that moment (the `Destinations` port, which
+   `EnvironmentLive.ts` fills from routing), and the attempt records the
+   URL. The object settles the delivery if the attempt succeeded.
+4. A failed attempt is retried: the delivery stays pending, with `readyAt`
+   and `dueAt` at the end of a wait from `RetrySchedule`, and fails only
+   when the waits are used up. Nobody may claim it before `readyAt`, so a
+   stray message cannot send a retry early.
+5. A pending delivery that falls due is queued again, whether its message
+   was lost or its retry's wait is over. Every pending delivery has a
    `dueAt`, and the object keeps its one alarm on the earliest of them
    (the `Wakeup` port). When the alarm fires, `Deliveries.sweep` queues what
    is due. A claim holds a delivery for 90 seconds, so a second message for
    it finds nothing to do while the first is being sent.
-5. A delivery whose destination says `via: "listen"` is never queued: a
+6. A delivery whose destination says `via: "listen"` is never queued: a
    machine running `dh listen` sends it, over the relay's socket
    (docs/relay.md). The nudge is the `Listeners` port, a `Waiting` frame on
    the listener's socket. The machine asks with `Take` and is given the
    oldest one nobody holds (`Deliveries.take`, claimed as `claimDelivery`
    claims), sends it with `HttpSender` and reports `Outcome`, recorded as
    the machine's attempt. When one falls due the sweep nudges again, once
-   per sweep, and fails it as `Unreachable` an hour after it was created.
-   An attempt is taken only from the sender a delivery belongs to.
+   per sweep, and fails it as `Unreachable` an hour after it was last
+   ready. It is never retried: its one attempt settles it. An attempt is
+   taken only from the sender a delivery belongs to, and only for a
+   delivery claimed since its last attempt.
+7. A replay (`Deliveries.replay`, `replayMatching`, `replayRequest`) reopens
+   a delivery by hand, whatever its status: pending, ready now, at the
+   start of its retry schedule, and told to its sender as a new one is
+   (`Announce.ts`). A delivery is one per request and destination, for
+   good: a replay is another attempt of it, never a copy. Replaying a
+   request also creates a delivery for a destination routing has connected
+   since. "Retry" is automatic and "replay" is by hand, in every name.
 
 Contexts never import each other. `EnvironmentLive.ts` hosts both and joins
 them: it is the only place that knows routing's answer becomes delivery's
-input.
+input, when a webhook is received, when a request is replayed, and when a
+delivery is handed out.
 
 ### Who may do what
 
@@ -735,6 +753,23 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   it that way in a new command.
 - **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
   the stack reads it when it is built. A new one must set it too.
+- **A failing destination takes a day to fail unless the stack is told
+  otherwise.** The default retry waits add up to 24 hours, and the stacks
+  under test run in real time. `deliver.test.ts` sets
+  `DURABLEHOOKS_RETRY_SECONDS=1,1`, and every end-to-end stack is started
+  with the same (`e2e/support/LocalStack.ts`, which exports
+  `attemptsUntilFailed`). A new integration file that waits for a delivery
+  to fail must set it too. In the unit tests, give the layer its waits
+  (`testLayerWith` in `adapters/sqlite/test/support.ts`) and move the
+  `TestClock`.
+- **A failed delivery is `pending` until its retries run out.** "Failed"
+  after one attempt is true only of a delivery a machine sends, or with no
+  retries configured. A pending delivery may have attempts behind it:
+  read `readyAt` and `attemptCount`, not the status alone, to say what it
+  is doing (`app/domain/DeliveryState.ts` does this for the dashboard).
+- **A delivery's `url` and `timeoutSeconds` are not fixed.** They follow
+  the destination in routing each time the delivery is handed out. Where
+  an old attempt went is on the attempt (`Attempt.url`), not the delivery.
 - **An object has one alarm.** Never call `setAlarm` outside the `Wakeup`
   adapter: a second caller would move the sweep's wake-up. The relay sets
   none: everything it must do later is a pending delivery's `dueAt`, which

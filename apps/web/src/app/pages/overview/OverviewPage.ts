@@ -1,7 +1,13 @@
 /**
  * The Overview screen: what the environment received and delivered over
- * the last hour, day or week, what needs attention, and where it all came
- * from.
+ * the last hour, day or week, what needs attention, where it all came
+ * from, and where it went.
+ *
+ * A destination that is down shows here as soon as its attempts are
+ * retried, not only a day later, when its deliveries run out of retries
+ * and fail. The chart counts deliveries as they settle and leaves retried
+ * attempts out: they are attempts, not deliveries, and a stack of the two
+ * would count one delivery several times.
  */
 import type {
   Activity,
@@ -119,6 +125,10 @@ export const OverviewPageNoDeps = Html.component({
       const failing = activity.destinations.filter(
         (destination) => destination.failed > 0,
       ).length;
+      const retried =
+        activity.retried === 0
+          ? null
+          : `${Format.count(activity.retried)} ${activity.retried === 1 ? "attempt" : "attempts"} retried`;
       return Stats(h, { class: "mb-4" }).children(
         Stat(h, {
           label: "Requests received",
@@ -142,10 +152,16 @@ export const OverviewPageNoDeps = Html.component({
           value: Format.count(activity.failed),
           note:
             activity.failed === 0
-              ? activity.pending > 0
-                ? `${Format.count(activity.pending)} pending now`
-                : "Nothing failed"
-              : `across ${failing} ${failing === 1 ? "destination" : "destinations"}`,
+              ? (retried ??
+                (activity.pending > 0
+                  ? `${Format.count(activity.pending)} pending now`
+                  : "Nothing failed"))
+              : [
+                  `across ${failing} ${failing === 1 ? "destination" : "destinations"}`,
+                  retried,
+                ]
+                  .filter((part) => part !== null)
+                  .join(" · "),
         }),
         Stat(h, {
           label: "Median response",
@@ -347,6 +363,82 @@ export const OverviewPageNoDeps = Html.component({
             ),
       );
 
+    /**
+     * Where deliveries went: each destination's share delivered, what
+     * failed, and what is being retried, which is how a destination that
+     * is down shows before its deliveries fail.
+     */
+    const destinations = (activity: Activity) =>
+      Card(h, { class: "overflow-hidden" }).children(
+        CardHeader(h).children(
+          CardTitle(h).children("Destinations"),
+          h.span.class(cn("flex-1")),
+          h.a
+            .class(more)
+            .attr(
+              "href",
+              href(AppRoute.Deliveries({ params: { environmentId } })),
+            )
+            .children("Deliveries"),
+        ),
+        activity.destinations.length === 0
+          ? State(h, { title: "No deliveries yet" })
+          : Table(h).children(
+              TableBody(h).children(
+                activity.destinations.map((destination) => {
+                  const settled = destination.delivered + destination.failed;
+                  const quiet = (count: number, word: string) =>
+                    TableCell(h, {
+                      align: "end",
+                      class:
+                        count === 0
+                          ? "text-faint-foreground"
+                          : "text-muted-foreground",
+                    }).children(`${Format.count(count)} ${word}`);
+                  return TableRow(h, { link: true })
+                    .key(destination.destination)
+                    .children(
+                      TableCell(h).children(
+                        RowLink(h, {
+                          href: href(
+                            AppRoute.Deliveries({
+                              params: { environmentId },
+                              search: {
+                                destination: destination.destination,
+                              },
+                            }),
+                          ),
+                          class: "font-medium",
+                        }).children(destination.destination),
+                      ),
+                      quiet(destination.retried, "retried"),
+                      quiet(destination.failed, "failed"),
+                      TableCell(h, { align: "end" }).children(
+                        settled === 0
+                          ? Status(h, {
+                              class: "text-muted-foreground",
+                            }).children(
+                              Dot(h, { tone: "warning" }),
+                              destination.retried > 0 ? "Retrying" : "Pending",
+                            )
+                          : Status(h).children(
+                              Dot(h, {
+                                tone:
+                                  destination.failed > 0
+                                    ? "destructive"
+                                    : destination.retried > 0
+                                      ? "warning"
+                                      : "success",
+                              }),
+                              Format.percent(destination.delivered, settled),
+                            ),
+                      ),
+                    );
+                }),
+              ),
+            ),
+      );
+
     /** What a new environment shows: how to send it its first webhook. */
     const firstWebhook = () => {
       const command = `curl -X POST ${ingest}/hello \\\n  -H 'content-type: application/json' \\\n  -d '{"hello":"world"}'`;
@@ -401,8 +493,13 @@ export const OverviewPageNoDeps = Html.component({
             ? firstWebhook()
             : chart(activity),
           h.div
-            .class(cn("grid grid-cols-2 gap-4 max-md:grid-cols-1"))
-            .children(attention(), sources(activity)),
+            .class(cn("grid grid-cols-2 items-start gap-4 max-md:grid-cols-1"))
+            .children(
+              attention(),
+              h.div
+                .class(cn("flex min-w-0 flex-col gap-4"))
+                .children(sources(activity), destinations(activity)),
+            ),
         ],
       }),
     );

@@ -2,7 +2,12 @@
 import { describe, expect, test } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Duration } from "effect";
-import { Attempt, Responded, Unreachable } from "../src/domain/Attempt.ts";
+import {
+  Attempt,
+  Responded,
+  TimedOut,
+  Unreachable,
+} from "../src/domain/Attempt.ts";
 import { AttemptId } from "../src/domain/AttemptId.ts";
 import {
   claimLease,
@@ -15,6 +20,7 @@ import {
 } from "../src/domain/Delivery.ts";
 import { DeliveryId } from "../src/domain/DeliveryId.ts";
 import { RequestId } from "../src/domain/RequestId.ts";
+import { defaultWaits } from "../src/domain/RetrySchedule.ts";
 
 const createdAt = DateTime.makeUnsafe("2026-11-26T12:00:00Z");
 const later = (duration: Duration.Input) =>
@@ -49,19 +55,33 @@ const forMachine = Delivery.create({
   at: createdAt,
 });
 
-const attemptWith = (outcome: Attempt["outcome"]) =>
+const attemptWith = (outcome: Attempt["outcome"], number = 1) =>
   new Attempt({
     id: AttemptId.make("att_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
     deliveryId: delivery.id,
-    number: 1,
+    number,
+    url: delivery.url,
     startedAt: createdAt,
     durationMillis: 12,
     outcome,
   });
 
+/** The default schedule, with no jitter drawn. */
+const schedule = { waits: defaultWaits, draw: 0 };
+/** A schedule with nothing left in it. */
+const noRetries = { waits: [], draw: 0 };
+
+const serverError = new Responded({
+  status: 503,
+  contentType: null,
+  bodyExcerpt: new Uint8Array(),
+});
+
 describe("Delivery", () => {
-  test("a new delivery is pending, unclaimed, and due a check soon", () => {
+  test("a new delivery is pending, unclaimed, ready at once, and due a check soon", () => {
     expect(delivery.status).toBe("pending");
+    expect(delivery.readyAt).toEqual(createdAt);
+    expect(delivery.retries).toBe(0);
     expect(delivery.claimedUntil).toBeNull();
     expect(delivery.dueAt).toEqual(later(requeueAfter));
     expect(delivery.isClaimable(createdAt)).toBe(true);
@@ -100,7 +120,7 @@ describe("Delivery", () => {
     expect(waitAt("3 hours")).toEqual(maxRequeueDelay);
   });
 
-  test("an attempt settles the delivery and ends its schedule", () => {
+  test("a successful attempt settles the delivery, and a failed one with no retry left fails it", () => {
     const claimed = delivery.claimed(createdAt);
     const delivered = claimed.afterAttempt(
       attemptWith(
@@ -111,10 +131,12 @@ describe("Delivery", () => {
         }),
       ),
       later("1 second"),
+      schedule,
     );
     const failed = claimed.afterAttempt(
       attemptWith(new Unreachable({ reason: "connection refused" })),
       later("1 second"),
+      noRetries,
     );
 
     expect([delivered.status, delivered.responseStatus]).toEqual([
@@ -224,5 +246,215 @@ describe("Delivery", () => {
       _tag: "GiveUp",
       reason: machineDidNotTake,
     });
+  });
+  test("a failed attempt the dispatcher made leaves it pending, ready at the end of the wait", () => {
+    const at = later("1 second");
+    for (const outcome of [
+      serverError,
+      new Unreachable({ reason: "connection refused" }),
+      new TimedOut({ afterMillis: 30_000 }),
+    ]) {
+      const retried = delivery
+        .claimed(createdAt)
+        .afterAttempt(attemptWith(outcome), at, schedule);
+      const readyAt = DateTime.addDuration(at, Duration.seconds(30));
+
+      expect(retried.status).toBe("pending");
+      expect(retried.completedAt).toBeNull();
+      expect(retried.attemptCount).toBe(1);
+      expect(retried.lastOutcome).toBe(outcome._tag);
+      expect(retried.lastDurationMillis).toBe(12);
+      expect(retried.responseStatus).toBe(
+        outcome._tag === "Responded" ? 503 : null,
+      );
+      expect(retried.retries).toBe(1);
+      expect(retried.readyAt).toEqual(readyAt);
+      expect(retried.dueAt).toEqual(readyAt);
+      expect(retried.claimedUntil).toBeNull();
+      expect(retried.nextAttemptAt).toEqual(readyAt);
+    }
+  });
+
+  test("a delivery waiting for a retry cannot be claimed before it is ready, though a message for it arrives", () => {
+    const at = later("1 second");
+    const retried = delivery
+      .claimed(createdAt)
+      .afterAttempt(attemptWith(serverError), at, schedule);
+    const readyAt = DateTime.addDuration(at, Duration.seconds(30));
+
+    expect(retried.isClaimable(at)).toBe(false);
+    expect(
+      retried.isClaimable(DateTime.subtractDuration(readyAt, "1 milli")),
+    ).toBe(false);
+    expect(retried.isDue(DateTime.subtractDuration(readyAt, "1 milli"))).toBe(
+      false,
+    );
+    expect(retried.isClaimable(readyAt)).toBe(true);
+    expect(retried.isDue(readyAt)).toBe(true);
+  });
+
+  test("each retry takes the next wait of the schedule, and the last failure fails it", () => {
+    let current = delivery;
+    let at = createdAt;
+    const waits: Array<number> = [];
+    for (let number = 1; current.isPending; number++) {
+      current = current
+        .claimed(at)
+        .afterAttempt(attemptWith(serverError, number), at, schedule);
+      if (current.isPending) {
+        waits.push(Duration.toSeconds(DateTime.distance(at, current.readyAt)));
+        at = current.readyAt;
+      }
+    }
+
+    expect(waits).toEqual([
+      30, 120, 600, 1800, 3600, 7200, 14_400, 28_800, 28_800,
+    ]);
+    expect(current.status).toBe("failed");
+    expect(current.attemptCount).toBe(10);
+    expect(current.retries).toBe(9);
+    expect(current.dueAt).toBeNull();
+    expect(current.completedAt).toEqual(at);
+    expect(current.nextAttemptAt).toBeNull();
+  });
+
+  test("a retry's wait is lengthened by the jitter drawn, never shortened", () => {
+    const at = later("1 second");
+    const waitFor = (draw: number) =>
+      DateTime.distance(
+        at,
+        delivery.claimed(createdAt).afterAttempt(attemptWith(serverError), at, {
+          waits: defaultWaits,
+          draw,
+        }).readyAt,
+      );
+
+    expect(waitFor(0)).toEqual(Duration.seconds(30));
+    expect(waitFor(0.5)).toEqual(Duration.millis(31_500));
+    expect(Duration.toMillis(waitFor(0.999_999))).toBeLessThan(33_000);
+  });
+
+  test("a machine's delivery is never retried: one failed attempt fails it", () => {
+    const failed = forMachine
+      .claimed(createdAt)
+      .afterAttempt(attemptWith(serverError), later("1 second"), schedule);
+
+    expect(failed.status).toBe("failed");
+    expect(failed.retries).toBe(0);
+    expect(failed.dueAt).toBeNull();
+  });
+
+  test("a retry whose message is lost is queued again 30 seconds after it was ready, doubling from there, however old the delivery", () => {
+    const at = later("3 hours");
+    const retried = delivery
+      .claimed(at)
+      .afterAttempt(attemptWith(serverError), at, schedule);
+    const readyAt = retried.readyAt;
+
+    const once = retried.requeued(readyAt);
+    const twice = once.requeued(DateTime.addDuration(readyAt, "30 seconds"));
+
+    expect(once.dueAt).toEqual(DateTime.addDuration(readyAt, "30 seconds"));
+    expect(twice.dueAt).toEqual(DateTime.addDuration(readyAt, "60 seconds"));
+  });
+
+  test("a machine's wait counts from when it was ready", () => {
+    const ready = new Delivery({ ...forMachine, readyAt: later("2 hours") });
+
+    expect(ready.whenDue(later("150 minutes"), false)).toEqual({
+      _tag: "WaitForMachine",
+      until: later("3 hours"),
+    });
+    expect(ready.whenDue(later("3 hours"), false)).toEqual({
+      _tag: "GiveUp",
+      reason: noMachineListening,
+    });
+  });
+
+  test("a replay reopens a settled delivery: pending, ready now, at the start of its schedule, its last outcome kept", () => {
+    const now = later("1 day");
+    const ok = new Responded({
+      status: 200,
+      contentType: null,
+      bodyExcerpt: new Uint8Array(),
+    });
+    for (const settled of [
+      delivery.afterAttempt(attemptWith(serverError), createdAt, noRetries),
+      delivery.afterAttempt(attemptWith(ok), createdAt, schedule),
+    ]) {
+      const replay = settled.replay(now);
+      if (replay._tag !== "Reopened") throw new Error(replay._tag);
+      const reopened = replay.delivery;
+
+      expect(reopened.status).toBe("pending");
+      expect(reopened.completedAt).toBeNull();
+      expect(reopened.readyAt).toEqual(now);
+      expect(reopened.retries).toBe(0);
+      expect(reopened.dueAt).toEqual(DateTime.addDuration(now, requeueAfter));
+      expect(reopened.claimedUntil).toBeNull();
+      expect(reopened.attemptCount).toBe(settled.attemptCount);
+      expect(reopened.lastOutcome).toBe(settled.lastOutcome);
+      expect(reopened.responseStatus).toBe(settled.responseStatus);
+      expect(reopened.id).toBe(settled.id);
+      expect(reopened.isClaimable(now)).toBe(true);
+    }
+  });
+
+  test("a replay brings a delivery waiting for a retry forward, and restarts its schedule", () => {
+    const waiting = delivery
+      .afterAttempt(attemptWith(serverError), createdAt, schedule)
+      .afterAttempt(attemptWith(serverError, 2), later("1 minute"), schedule);
+    const now = later("2 minutes");
+    expect(waiting.isClaimable(now)).toBe(false);
+
+    const replay = waiting.replay(now);
+    if (replay._tag !== "Reopened") throw new Error(replay._tag);
+
+    expect(waiting.retries).toBe(2);
+    expect(replay.delivery.retries).toBe(0);
+    expect(replay.delivery.readyAt).toEqual(now);
+    expect(replay.delivery.isClaimable(now)).toBe(true);
+  });
+
+  test("a replay leaves alone a delivery being sent, and one already owed", () => {
+    const now = later("10 seconds");
+
+    expect(delivery.claimed(createdAt).replay(now)).toEqual({
+      _tag: "Sending",
+    });
+    expect(delivery.replay(now)).toEqual({ _tag: "Owed" });
+    // A claim that lapsed holds nothing: owed, as if never claimed.
+    expect(delivery.claimed(createdAt).replay(later(claimLease))).toEqual({
+      _tag: "Owed",
+    });
+  });
+
+  test("a replayed machine's delivery waits an hour from its replay", () => {
+    const failed = forMachine.afterAttempt(
+      attemptWith(new Unreachable({ reason: noMachineListening })),
+      later(maxWaitForMachine),
+      schedule,
+    );
+    const now = later("1 day");
+    const replay = failed.replay(now);
+    if (replay._tag !== "Reopened") throw new Error(replay._tag);
+
+    expect(failed.status).toBe("failed");
+    expect(replay.delivery.whenDue(later("1 day"), false)).toEqual({
+      _tag: "WaitForMachine",
+      until: DateTime.addDuration(now, maxWaitForMachine),
+    });
+  });
+
+  test("retargeted, a delivery goes to the new URL with the new timeout, and is sent by whoever sent it", () => {
+    const moved = forMachine.retargeted({
+      url: "http://localhost:4000/hooks",
+      timeoutSeconds: 5,
+    });
+
+    expect(moved.url).toBe("http://localhost:4000/hooks");
+    expect(moved.timeoutSeconds).toBe(5);
+    expect(moved.via).toBe("listen");
+    expect(moved.destination).toBe(forMachine.destination);
   });
 });

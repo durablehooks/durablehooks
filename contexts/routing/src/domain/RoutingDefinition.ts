@@ -131,20 +131,36 @@ export class RoutingDefinition extends Schema.Class<RoutingDefinition>(
     connections: [],
   });
 
+  /**
+   * Where the destination of this name sends a webhook, with the defaults
+   * filled in, or `undefined` if there is no such destination. The one
+   * reading of a destination, for a webhook received and for a delivery
+   * already made alike.
+   */
+  target(name: DestinationName): Target | undefined {
+    if (!Object.hasOwn(this.destinations, name)) {
+      return undefined;
+    }
+    const destination = this.destinations[name];
+    if (destination === undefined) {
+      return undefined;
+    }
+    return {
+      destination: name,
+      url: destination.url,
+      timeoutSeconds: destination.timeoutSeconds ?? defaultTimeoutSeconds,
+      via: destination.via ?? "dispatch",
+    };
+  }
+
   /** Where a webhook from this source is to be sent. Empty when nowhere. */
   targetsFor(source: SourceName): ReadonlyArray<Target> {
-    const targets: Array<Target> = [];
-    for (const connection of this.connections) {
-      const destination = this.destinations[connection.destination];
-      if (connection.source === source && destination !== undefined) {
-        targets.push({
-          destination: connection.destination,
-          url: destination.url,
-          timeoutSeconds: destination.timeoutSeconds ?? defaultTimeoutSeconds,
-          via: destination.via ?? "dispatch",
-        });
+    return this.connections.flatMap((connection) => {
+      if (connection.source !== source) {
+        return [];
       }
-    }
-    return targets;
+      const target = this.target(connection.destination);
+      return target === undefined ? [] : [target];
+    });
   }
 }

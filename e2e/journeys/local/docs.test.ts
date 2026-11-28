@@ -73,7 +73,7 @@ inChrome("a reader searches the docs and copies a command", (chromePath) =>
       ),
       { what: "the reader to be at the Retries heading", within: "15 seconds" },
     );
-    yield* page.says("Failed deliveries are not retried yet");
+    yield* page.says("ten attempts in just under a day");
 
     // A word nothing has, said in words.
     yield* page.press("k", { ctrl: true });

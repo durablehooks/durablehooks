@@ -29,16 +29,19 @@ import { Activity } from "@durablehooks/delivery/application/Activity";
 import {
   DeliveryDetail,
   DeliveryPage,
+  ReplayedBatch,
 } from "@durablehooks/delivery/application/Deliveries";
 import {
   DeliveriesFilter,
   maxPageSize,
   RequestPage,
 } from "@durablehooks/delivery/application/Requests";
-import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
+import {
+  Delivery,
+  DeliveryStatus,
+} from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
-import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import {
@@ -94,6 +97,7 @@ import * as Listen from "./Listen.ts";
 import * as ListenerFormat from "./ListenerFormat.ts";
 import * as ListenRules from "./ListenRules.ts";
 import * as MachineName from "./MachineName.ts";
+import * as Replay from "./Replay.ts";
 import * as RequestFormat from "./RequestFormat.ts";
 import * as Send from "./Send.ts";
 import * as Tail from "./Tail.ts";
@@ -442,9 +446,44 @@ const requestDeliveries = Command.make(
   ),
 );
 
+const replayRequest = Command.make(
+  "replay",
+  {
+    id: Argument.String("request-id").pipe(
+      Argument.withDescription("The request to replay, such as req_01..."),
+      Argument.withSchema(RequestId),
+    ),
+    destination: Flag.String("destination").pipe(
+      Flag.withDescription(
+        "Replay it only to this destination, of those routing sends its source to",
+      ),
+      Flag.optional,
+    ),
+  },
+  Effect.fn(function* ({ id, destination }) {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const replayed = yield* api.requests.replay({
+      params: { environmentId, requestId: id },
+      payload: { destination: Option.getOrUndefined(destination) },
+    });
+    yield* actedOnEnvironment(environmentId);
+
+    if (root.json) {
+      return yield* printJson(Schema.Array(Delivery), replayed);
+    }
+    yield* Console.log(Replay.requestReplayed(replayed, destination));
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Replay a request to where routing sends its source now: each delivery is attempted again, and one is created for a destination it has none for",
+  ),
+);
+
 const requests = Command.make("requests").pipe(
   Command.withDescription("Webhooks as they were received"),
-  Command.withSubcommands([list, get, requestDeliveries]),
+  Command.withSubcommands([list, get, requestDeliveries, replayRequest]),
 );
 
 const listDeliveries = Command.make(
@@ -525,11 +564,85 @@ const getDelivery = Command.make(
   }, sessionEnded),
 ).pipe(Command.withDescription("Show one delivery with its attempts"));
 
+const replayDeliveries = Command.make(
+  "replay",
+  {
+    id: Argument.String("delivery-id").pipe(
+      Argument.withDescription(
+        "The delivery to replay, such as dlv_01..., whatever its status",
+      ),
+      Argument.withSchema(DeliveryId),
+      Argument.optional,
+    ),
+    failed: Flag.Boolean("failed").pipe(
+      Flag.withDescription("Replay every failed delivery, instead of one"),
+      Flag.withDefault(false),
+    ),
+    destination: Flag.String("destination").pipe(
+      Flag.withDescription("With --failed: only those to this destination"),
+      Flag.optional,
+    ),
+    since: Flag.String("since").pipe(
+      Flag.withDescription(
+        "With --failed: only those created in the last so long, such as 90m, 24h or 7d",
+      ),
+      Flag.withSchema(Ago.Ago),
+      Flag.optional,
+    ),
+  },
+  Effect.fn(function* (input) {
+    const chosen = yield* Effect.fromResult(Replay.choose(input));
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+
+    if (chosen._tag === "One") {
+      const delivery = yield* api.deliveries.replay({
+        params: { environmentId, deliveryId: chosen.id },
+      });
+      yield* actedOnEnvironment(environmentId);
+      if (root.json) {
+        return yield* printJson(Delivery, delivery);
+      }
+      return yield* Console.log(DeliveryFormat.summaryLine(delivery));
+    }
+
+    // A batch at a time, until the API says none is left. Each batch
+    // starts below the last one's oldest, so it ends.
+    const from = yield* sinceTime(chosen.since);
+    const replayed: Array<DeliveryId> = [];
+    let before: DeliveryId | undefined;
+    do {
+      const batch = yield* api.deliveries.replayMatching({
+        params: { environmentId },
+        payload: {
+          status: "failed",
+          destination: Option.getOrUndefined(chosen.destination),
+          since: from,
+          before,
+        },
+      });
+      replayed.push(...batch.replayed);
+      before = batch.next ?? undefined;
+    } while (before !== undefined);
+    yield* actedOnEnvironment(environmentId);
+
+    if (root.json) {
+      return yield* printJson(ReplayedBatch, { replayed, next: null });
+    }
+    yield* Console.log(Replay.replayedCount(replayed.length));
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Replay a delivery, or every failed one with --failed: each is attempted again, as another attempt of its own",
+  ),
+);
+
 const deliveries = Command.make("deliveries").pipe(
   Command.withDescription(
     "Requests on their way to a destination, and what came of each attempt",
   ),
-  Command.withSubcommands([listDeliveries, getDelivery]),
+  Command.withSubcommands([listDeliveries, getDelivery, replayDeliveries]),
 );
 
 /**
@@ -794,11 +907,16 @@ const printEvent = Effect.fnUntraced(function* (
     )(event).pipe(Effect.orDie);
     return yield* Console.log(JSON.stringify(encoded));
   }
-  yield* Console.log(
-    event._tag === "Received"
-      ? RequestFormat.arrivalLine(event.request)
-      : DeliveryFormat.outcomeLine(event.delivery),
-  );
+  switch (event._tag) {
+    case "Received":
+      return yield* Console.log(RequestFormat.arrivalLine(event.request));
+    case "Retrying":
+      return yield* Console.log(
+        DeliveryFormat.retryLine(event.delivery, yield* DateTime.now),
+      );
+    case "Settled":
+      return yield* Console.log(DeliveryFormat.outcomeLine(event.delivery));
+  }
 });
 
 const tail = Command.make(
@@ -841,7 +959,7 @@ const tail = Command.make(
     let seen = Tail.start(firstRequests.items, firstDeliveries.items);
     const { api: where } = yield* target;
     yield* Console.error(
-      `Watching ${yield* describe(environmentId)}, at ${where.url}: each request as it arrives (-->), each delivery as it settles (<--). Press Ctrl-C to stop.`,
+      `Watching ${yield* describe(environmentId)}, at ${where.url}: each request as it arrives (-->), each delivery as it settles and each attempt that will be retried (<--). Press Ctrl-C to stop.`,
     );
 
     while (true) {
@@ -853,7 +971,7 @@ const tail = Command.make(
         [
           deliveriesSince(seen.lastDelivery),
           Effect.forEach(
-            seen.pending,
+            seen.pending.map((watched) => watched.id),
             (deliveryId) =>
               api.deliveries.get({ params: { ...params, deliveryId } }).pipe(
                 Effect.map((detail): Option.Option<Delivery> =>
@@ -881,7 +999,7 @@ const tail = Command.make(
   }, sessionEnded),
 ).pipe(
   Command.withDescription(
-    "Watch the environment: each request as it arrives, and each delivery as it settles, until Ctrl-C",
+    "Watch the environment: each request as it arrives, each attempt that failed and will be retried, and each delivery as it settles, until Ctrl-C",
   ),
 );
 
@@ -1844,6 +1962,7 @@ dh.pipe(
     SelectionUnclear: (error) => exitWith(error.message),
     WorkspaceUnclear: (error) => exitWith(error.message),
     SendUsage: (error) => exitWith(error.message),
+    ReplayUsage: (error) => exitWith(error.message),
     IngestUnreachable: (error) => exitWith(error.message),
     IngestRefused: (error) => exitWith(error.message),
     HttpClientError: (error) =>

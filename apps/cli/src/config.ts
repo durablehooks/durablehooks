@@ -30,7 +30,12 @@
  */
 
 export interface DestinationConfig {
-  /** The http or https URL webhooks are sent to. */
+  /**
+   * The http or https URL webhooks are sent to. A delivery that fails is
+   * retried for about a day, and each attempt goes to the URL this says
+   * when it is sent: correct it and apply, and the deliveries still
+   * waiting follow.
+   */
   readonly url: string;
   /**
    * How long the destination has to answer a delivery, in whole seconds,
@@ -43,7 +48,8 @@ export interface DestinationConfig {
    * environment sends to `url` from where it is, so `url` may be an address
    * on that machine, such as `http://localhost:3000/webhooks`. A webhook
    * that arrives while no machine is listening waits for one, for up to an
-   * hour.
+   * hour. Such a delivery is attempted once and not retried; `dh
+   * deliveries replay` sends it again.
    *
    * Absent: Durablehooks sends to `url` from Cloudflare, so it must be
    * reachable from the internet.

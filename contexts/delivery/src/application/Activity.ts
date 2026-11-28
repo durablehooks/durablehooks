@@ -11,12 +11,16 @@ import * as Stats from "../domain/Stats.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { StatsRepository } from "./StatsRepository.ts";
 
-/** One bar of the chart: what settled in one step of the window. */
+/**
+ * One bar of the chart: what settled in one step of the window, and how
+ * many attempts failed and were scheduled to be tried again.
+ */
 export const ActivityStep = Schema.Struct({
   /** When the step starts. */
   at: Schema.DateTimeUtc,
   delivered: Schema.Int,
   failed: Schema.Int,
+  retried: Schema.Int,
 });
 export type ActivityStep = typeof ActivityStep.Type;
 
@@ -26,6 +30,7 @@ export const SourceActivity = Schema.Struct({
   received: Schema.Int,
   delivered: Schema.Int,
   failed: Schema.Int,
+  retried: Schema.Int,
 });
 export type SourceActivity = typeof SourceActivity.Type;
 
@@ -33,6 +38,7 @@ export const DestinationActivity = Schema.Struct({
   destination: Schema.String,
   delivered: Schema.Int,
   failed: Schema.Int,
+  retried: Schema.Int,
 });
 export type DestinationActivity = typeof DestinationActivity.Type;
 
@@ -54,6 +60,11 @@ export class Activity extends Schema.Class<Activity>(
   delivered: Schema.Int,
   /** Deliveries settled in the window as failed. */
   failed: Schema.Int,
+  /**
+   * Attempts in the window that failed and left their delivery pending, to
+   * be tried again. A delivery retried three times counts three.
+   */
+  retried: Schema.Int,
   /** Deliveries pending now, whenever they were created. */
   pending: Schema.Int,
   /**
@@ -69,7 +80,7 @@ export class Activity extends Schema.Class<Activity>(
   steps: Schema.Array(ActivityStep),
   /** Busiest first. */
   sources: Schema.Array(SourceActivity),
-  /** Most failures first. */
+  /** Most failures first, then most attempts retried. */
   destinations: Schema.Array(DestinationActivity),
 }) {}
 
@@ -123,6 +134,7 @@ export class ActivityOverview extends Context.Service<
             at: DateTime.makeUnsafe(at),
             delivered: step?.delivered ?? 0,
             failed: step?.failed ?? 0,
+            retried: step?.retried ?? 0,
           });
         }
 
@@ -133,6 +145,7 @@ export class ActivityOverview extends Context.Service<
             received: 0,
             delivered: 0,
             failed: 0,
+            retried: 0,
           };
         for (const row of received) {
           sources.set(row.source, {
@@ -145,6 +158,7 @@ export class ActivityOverview extends Context.Service<
             ...sourceNamed(row.source),
             delivered: row.delivered,
             failed: row.failed,
+            retried: row.retried,
           });
         }
 
@@ -162,6 +176,7 @@ export class ActivityOverview extends Context.Service<
           receivedBefore: sum(receivedBefore.map((row) => row.received)),
           delivered: sum(steps.map((step) => step.delivered)),
           failed: sum(steps.map((step) => step.failed)),
+          retried: sum(steps.map((step) => step.retried)),
           pending,
           responseMillis:
             median === null || p95 === null ? null : { median, p95 },
@@ -169,7 +184,12 @@ export class ActivityOverview extends Context.Service<
           sources: [...sources.values()].sort(
             (a, b) => b.received - a.received,
           ),
-          destinations: [...byDestination].sort((a, b) => b.failed - a.failed),
+          // A destination whose attempts are being retried is failing too,
+          // a day before its deliveries run out of retries and count as
+          // failed: it comes before the ones with nothing wrong.
+          destinations: [...byDestination].sort(
+            (a, b) => b.failed - a.failed || b.retried - a.retried,
+          ),
         });
       });
 

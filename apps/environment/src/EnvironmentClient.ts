@@ -15,8 +15,10 @@
  * ```
  */
 import type {
+  CountDeliveriesQuery,
   ListDeliveriesQuery,
   RecordAttemptInput,
+  ReplayDeliveriesQuery,
 } from "@durablehooks/delivery/application/Deliveries";
 import type {
   IncomingRequest,
@@ -36,7 +38,10 @@ import type {
 import {
   ActivityWire,
   AppliedRoutingWire,
+  CountQueryWire,
   DeliveriesQueryWire,
+  DeliveriesWire,
+  DeliveryCountWire,
   DeliveryDetailsWire,
   DeliveryDetailWire,
   DeliveryPageWire,
@@ -46,6 +51,8 @@ import {
   PresenceWire,
   ReceivedWire,
   RecordAttemptWire,
+  ReplayedBatchWire,
+  ReplayQueryWire,
   RequestPageWire,
   RequestsQueryWire,
   RequestWire,
@@ -69,16 +76,21 @@ const decodeRequest = decode(RequestWire);
 const decodeRequestPage = decode(RequestPageWire);
 const decodeDelivery = decode(DeliveryWire);
 const decodeDeliveryPage = decode(DeliveryPageWire);
+const decodeDeliveryCount = decode(DeliveryCountWire);
 const decodeDeliveryDetail = decode(DeliveryDetailWire);
 const decodeDeliveryDetails = decode(DeliveryDetailsWire);
 const decodeActivity = decode(ActivityWire);
 const encodeRequestsQuery = encode(RequestsQueryWire);
 const encodeDeliveriesQuery = encode(DeliveriesQueryWire);
+const encodeCountQuery = encode(CountQueryWire);
 const decodeJob = decode(DispatchJobWire);
 const decodeRouting = decode(AppliedRoutingWire);
 const encodeAttempt = encode(RecordAttemptWire);
 const encodeDefinition = encode(RoutingDefinitionWire);
 const decodePresence = decode(PresenceWire);
+const encodeReplayQuery = encode(ReplayQueryWire);
+const decodeReplayed = decode(ReplayedBatchWire);
+const decodeDeliveries = decode(DeliveriesWire);
 
 /**
  * The call never got an answer from the environment object: the object could
@@ -168,6 +180,12 @@ export const make = <Stub extends EnvironmentStub>(
         Effect.flatMap(decodeDeliveryPage),
       ),
 
+    countDeliveries: (query: CountDeliveriesQuery) =>
+      encodeCountQuery(query).pipe(
+        Effect.flatMap((wire) => reachable(stub.countDeliveries(wire))),
+        Effect.flatMap(decodeDeliveryCount),
+      ),
+
     getDelivery: (id: DeliveryId) =>
       reachable(stub.getDelivery(id)).pipe(
         Effect.flatMap(decodeDeliveryDetail),
@@ -187,6 +205,21 @@ export const make = <Stub extends EnvironmentStub>(
       encodeAttempt(input).pipe(
         Effect.flatMap((wire) => reachable(stub.recordAttempt(wire))),
         Effect.flatMap(decodeDelivery),
+      ),
+
+    replayDelivery: (id: DeliveryId) =>
+      reachable(stub.replayDelivery(id)).pipe(Effect.flatMap(decodeDelivery)),
+
+    replayDeliveries: (query: ReplayDeliveriesQuery) =>
+      encodeReplayQuery(query).pipe(
+        Effect.flatMap((wire) => reachable(stub.replayDeliveries(wire))),
+        Effect.flatMap(decodeReplayed),
+      ),
+
+    /** To `destination` only, or with `null` to every one routing gives. */
+    replayRequest: (id: RequestId, destination: string | null) =>
+      reachable(stub.replayRequest(id, destination)).pipe(
+        Effect.flatMap(decodeDeliveries),
       ),
 
     applyRouting: (definition: RoutingDefinition) =>

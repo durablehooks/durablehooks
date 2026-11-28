@@ -7,6 +7,7 @@ import { Effect, Layer, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
+import { DeliveriesTag } from "./tags.ts";
 
 const args = { environmentId: EnvironmentId, requestId: RequestId };
 
@@ -31,7 +32,8 @@ export class GetRequest extends Query.Service<GetRequest>()(
 
 /**
  * The deliveries a request was given, each with its attempts. Read again
- * every few seconds for as long as one of them is still pending.
+ * every few seconds for as long as one of them is still pending, which a
+ * delivery waiting for a retry is.
  */
 export class GetRequestDeliveries extends Query.Service<GetRequestDeliveries>()(
   "requests/GetRequestDeliveries",
@@ -45,6 +47,7 @@ export class GetRequestDeliveries extends Query.Service<GetRequestDeliveries>()(
       result.value.every(({ delivery }) => delivery.status !== "pending")
         ? undefined
         : "3 seconds",
+    tags: [DeliveriesTag],
   },
 ) {
   static readonly layer = this.toLayer(

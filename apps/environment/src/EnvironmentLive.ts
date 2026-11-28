@@ -3,8 +3,10 @@
  * database, migrates it, and answers the calls of `EnvironmentRpc` by running
  * the contexts' use cases on it.
  *
- * The one piece of logic here that is not wiring is in `receive`: it asks
- * routing where a webhook goes and hands the answer to the delivery context.
+ * The one piece of logic here that is not wiring is where routing's answer
+ * becomes the delivery context's input: in `receive` and `replayRequest`,
+ * where a webhook goes; and in `Destinations`, where a destination points
+ * now, which the delivery context asks each time it hands a delivery out.
  * Neither context knows about the other, so the place that hosts both joins
  * them.
  *
@@ -12,11 +14,17 @@
  * context, `Listeners`, through which it is nudged, and a caller of it, for
  * `Take` and `Outcome`. So it is built first, and its message handler is
  * given the use cases once they exist.
+ *
+ * The retry schedule is the default unless the deployment sets
+ * `DURABLEHOOKS_RETRY_SECONDS`: whole seconds, one wait per retry, separated
+ * by commas (`30,120,600`). Empty means no retries. The tests set it to
+ * waits of a second or two.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Cloudflare";
 import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
+import { Destinations } from "@durablehooks/delivery/application/Destinations";
 import {
   DispatchQueue,
   DispatchQueueError,
@@ -26,13 +34,23 @@ import {
   IncomingRequest,
   Requests,
 } from "@durablehooks/delivery/application/Requests";
+import { RetryPolicy } from "@durablehooks/delivery/application/RetryPolicy";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import * as RetrySchedule from "@durablehooks/delivery/domain/RetrySchedule";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Routing } from "@durablehooks/routing/application/Routing";
-import { sourceOf } from "@durablehooks/routing/domain/Names";
+import {
+  DestinationName,
+  SourceName,
+  sourceOf,
+} from "@durablehooks/routing/domain/Names";
+import type {
+  RoutingDefinition,
+  Target,
+} from "@durablehooks/routing/domain/RoutingDefinition";
 import { Database } from "@durablehooks/sqlite/Database";
 import * as DeliveryRepositorySqlite from "@durablehooks/sqlite/DeliveryRepositorySqlite";
 import { migrationsFromWorkspaceRoot } from "@durablehooks/sqlite/migrations";
@@ -41,14 +59,24 @@ import * as RoutingRepositorySqlite from "@durablehooks/sqlite/RoutingRepository
 import * as StatsRepositorySqlite from "@durablehooks/sqlite/StatsRepositorySqlite";
 import { relations } from "@durablehooks/sqlite/schema";
 import type { RuntimeContext } from "alchemy";
-import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
+import {
+  Config,
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  Schema,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 import { DeliveryDispatch } from "./DispatchQueueResource.ts";
 import * as RelaySockets from "./RelaySockets.ts";
 import {
   ActivityWire,
   AppliedRoutingWire,
+  CountQueryWire,
   DeliveriesQueryWire,
+  DeliveryCountWire,
   DeliveryDetailsWire,
   DeliveryDetailWire,
   DeliveryPageWire,
@@ -58,6 +86,9 @@ import {
   PresenceWire,
   ReceivedWire,
   RecordAttemptWire,
+  DeliveriesWire,
+  ReplayedBatchWire,
+  ReplayQueryWire,
   RequestPageWire,
   RequestsQueryWire,
   RequestWire,
@@ -80,24 +111,56 @@ const encode = <S extends Schema.Top>(schema: S) => {
 const decodeIncoming = decode(IncomingRequest);
 const decodeRequestsQuery = decode(RequestsQueryWire);
 const decodeDeliveriesQuery = decode(DeliveriesQueryWire);
+const decodeCountQuery = decode(CountQueryWire);
 const decodeWindow = decode(Window);
 const decodeRequestId = decode(RequestId);
 const decodeDeliveryId = decode(DeliveryId);
 const decodeEnvironmentId = decode(EnvironmentId);
 const decodeAttempt = decode(RecordAttemptWire);
 const decodeDefinition = decode(RoutingDefinitionWire);
+const decodeReplayQuery = decode(ReplayQueryWire);
+const decodeDestinationName = decode(Schema.NullOr(Schema.String));
 
 const encodeReceived = encode(ReceivedWire);
 const encodeRequest = encode(RequestWire);
 const encodeRequestPage = encode(RequestPageWire);
 const encodeDelivery = encode(DeliveryWire);
 const encodeDeliveryPage = encode(DeliveryPageWire);
+const encodeDeliveryCount = encode(DeliveryCountWire);
 const encodeDeliveryDetail = encode(DeliveryDetailWire);
 const encodeDeliveryDetails = encode(DeliveryDetailsWire);
 const encodeActivity = encode(ActivityWire);
 const encodeJob = encode(DispatchJobWire);
 const encodeRouting = encode(AppliedRoutingWire);
 const encodePresence = encode(PresenceWire);
+const encodeReplayed = encode(ReplayedBatchWire);
+const encodeDeliveries = encode(DeliveriesWire);
+
+const isDestinationName = Schema.is(DestinationName);
+const isSourceName = Schema.is(SourceName);
+
+/** A routing target, as the delivery context is given it. */
+const deliveryTarget = (target: Target) => ({
+  destination: target.destination,
+  url: target.url,
+  timeoutSeconds: target.timeoutSeconds,
+  via: target.via,
+});
+
+/** Where a webhook from the source a path names goes, in this routing. */
+const targetsOf = (definition: RoutingDefinition, source: string | null) =>
+  source !== null && isSourceName(source)
+    ? definition.targetsFor(source).map(deliveryTarget)
+    : [];
+
+/**
+ * The deployment's retry schedule, if it sets one. Read in the outer
+ * Effect, where Alchemy binds what is read to the deployed Worker.
+ */
+const retrySeconds = Config.schema(
+  RetrySchedule.WaitsFromString,
+  "DURABLEHOOKS_RETRY_SECONDS",
+).pipe(Config.option);
 
 export default Environment.make(
   Effect.gen(function* () {
@@ -107,6 +170,12 @@ export default Environment.make(
     );
     const dispatch = yield* Cloudflare.Queues.WriteQueue(DeliveryDispatch);
     const state = yield* Cloudflare.DurableObjectState;
+    // A setting that is not a list of whole seconds is a broken deployment.
+    const RetryPolicyLive = Option.match(yield* Effect.orDie(retrySeconds), {
+      onNone: () => RetryPolicy.layer,
+      onSome: (seconds) =>
+        RetryPolicy.layerWith(RetrySchedule.fromSeconds(seconds)),
+    });
 
     return Effect.gen(function* () {
       // Runs when an instance wakes, before it answers any call: pending
@@ -152,13 +221,36 @@ export default Environment.make(
         }),
       );
 
+      // Where a delivery's destination points now: routing's answer, read
+      // each time a delivery is handed out.
+      const DestinationsLive = Layer.effect(
+        Destinations,
+        Effect.map(Effect.service(Routing), (routing) =>
+          Destinations.of({
+            find: (name) =>
+              routing.current.pipe(
+                Effect.map(({ definition }) =>
+                  Option.fromNullishOr(
+                    isDestinationName(name)
+                      ? definition.target(name)
+                      : undefined,
+                  ).pipe(Option.map(deliveryTarget)),
+                ),
+              ),
+          }),
+        ),
+      );
+
       const services = yield* Layer.build(
         Layer.mergeAll(
           Requests.layer,
           Deliveries.layer,
-          Routing.layer,
           ActivityOverview.layer,
         ).pipe(
+          // Routing is one of the services, and the delivery context's
+          // `Destinations` reads it.
+          Layer.provide(DestinationsLive),
+          Layer.provideMerge(Routing.layer),
           Layer.provide(
             Layer.mergeAll(
               RequestRepositorySqlite.layer,
@@ -168,7 +260,12 @@ export default Environment.make(
             ),
           ),
           Layer.provide(
-            Layer.mergeAll(DispatchQueueLive, ListenersLive, WakeupLive),
+            Layer.mergeAll(
+              DispatchQueueLive,
+              ListenersLive,
+              WakeupLive,
+              RetryPolicyLive,
+            ),
           ),
           Layer.provide(Layer.succeed(Database, db)),
           Layer.provide(SecureRandom.layerWebCrypto),
@@ -233,24 +330,14 @@ export default Environment.make(
           Effect.gen(function* () {
             const incoming = yield* decodeIncoming(input);
             // Where this webhook goes, and who sends it there, is routing's
-            // answer, taken as it stands now and fixed on the deliveries
-            // created for it.
+            // answer, taken as it stands now. Who sends each delivery is
+            // fixed with it; where it goes is read again when it is sent.
             const { definition } = yield* routing.current;
-            const source = sourceOf(incoming.path);
-            const targets = Option.match(source, {
-              onNone: () => [],
-              onSome: (name) =>
-                definition.targetsFor(name).map((target) => ({
-                  destination: target.destination,
-                  url: target.url,
-                  timeoutSeconds: target.timeoutSeconds,
-                  via: target.via,
-                })),
-            });
+            const source = Option.getOrNull(sourceOf(incoming.path));
             const received = yield* requests.receive({
               ...incoming,
-              source: Option.getOrNull(source),
-              targets,
+              source,
+              targets: targetsOf(definition, source),
             });
             return yield* encodeReceived(received);
           }),
@@ -279,6 +366,11 @@ export default Environment.make(
             Effect.flatMap(deliveries.list),
             Effect.flatMap(encodeDeliveryPage),
           ),
+        countDeliveries: (query: unknown) =>
+          decodeCountQuery(query).pipe(
+            Effect.flatMap(deliveries.count),
+            Effect.flatMap(encodeDeliveryCount),
+          ),
         getDelivery: (id: unknown) =>
           decodeDeliveryId(id).pipe(
             Effect.flatMap(deliveries.get),
@@ -303,6 +395,33 @@ export default Environment.make(
             ),
             Effect.flatMap(encodeDelivery),
           ),
+        replayDelivery: (id: unknown) =>
+          decodeDeliveryId(id).pipe(
+            Effect.flatMap(deliveries.replay),
+            Effect.flatMap(encodeDelivery),
+          ),
+        replayDeliveries: (query: unknown) =>
+          decodeReplayQuery(query).pipe(
+            Effect.flatMap(deliveries.replayMatching),
+            Effect.flatMap(encodeReplayed),
+          ),
+        replayRequest: (id: unknown, destination: unknown) =>
+          Effect.gen(function* () {
+            const requestId = yield* decodeRequestId(id);
+            const only = yield* decodeDestinationName(destination);
+            // Where the request goes now is routing's answer for the source
+            // it came from, as for a webhook received now.
+            const request = yield* requests.get(requestId);
+            const { definition } = yield* routing.current;
+            const targets = targetsOf(definition, request.source).filter(
+              (target) => only === null || target.destination === only,
+            );
+            const replayed = yield* deliveries.replayRequest({
+              id: requestId,
+              targets,
+            });
+            return yield* encodeDeliveries(replayed);
+          }),
         applyRouting: (environmentId: unknown, definition: unknown) =>
           Effect.all({
             environmentId: decodeEnvironmentId(environmentId),
