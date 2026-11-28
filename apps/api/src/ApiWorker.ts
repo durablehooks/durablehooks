@@ -494,6 +494,12 @@ export default ApiWorker.make(
               unavailable,
             ),
           )
+          .handle("count", ({ params, query }) =>
+            environment(params).pipe(
+              Effect.flatMap((object) => object.countDeliveries(query)),
+              unavailable,
+            ),
+          )
           .handle("get", ({ params }) =>
             environment(params).pipe(
               Effect.flatMap((object) => object.getDelivery(params.deliveryId)),

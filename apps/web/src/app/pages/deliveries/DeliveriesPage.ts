@@ -6,7 +6,11 @@
  * destination and time name, whatever state it shows, once the person has
  * said yes to how many and where.
  */
-import type { ReplayedBatch } from "@durablehooks/delivery/application/Deliveries";
+import {
+  countCap,
+  type DeliveryCount,
+  type ReplayedBatch,
+} from "@durablehooks/delivery/application/Deliveries";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -56,7 +60,7 @@ import {
 import * as DeliveryState from "../../domain/DeliveryState.ts";
 import * as Format from "../../domain/Format.ts";
 import * as Since from "../../domain/Since.ts";
-import { GetActivity } from "../../queries/GetActivity.ts";
+import { CountDeliveries } from "../../queries/CountDeliveries.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { ListDeliveries } from "../../queries/ListDeliveries.ts";
 import { DeliveriesTag } from "../../queries/tags.ts";
@@ -78,13 +82,6 @@ export const DeliveriesPageMessage = UiSchema.TaggedEnum({
 });
 
 const isSince = Schema.is(Since.Since);
-
-/**
- * How many failed deliveries the screen reads to say how many a bulk replay
- * would replay: one batch of the API's, and the most a page may hold. Past
- * it, the screen says "100+" rather than a number it does not know.
- */
-export const countedFailed = 100;
 
 /**
  * Replays every batch a bulk replay has, one after the other: each call is
@@ -185,24 +182,26 @@ export const DeliveriesPageNoDeps = Html.component({
         environmentId: props.route.params.environmentId,
       }),
     },
-    // The failed deliveries a bulk replay would replay: the list's own
-    // destination and time, whatever state it shows.
+    // How many are failed now under the list's own destination and time,
+    // whatever state it shows: the count beside "Failed", and how many a
+    // bulk replay would replay.
     failed: {
-      query: ListDeliveries,
+      query: CountDeliveries,
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
         status: "failed" as const,
         destination: props.route.search.destination,
         since: props.route.search.since,
-        limit: countedFailed,
       }),
     },
-    // For the counts beside "Failed" and "Pending".
-    day: {
-      query: GetActivity,
+    // The count beside "Pending", narrowed the same way.
+    pending: {
+      query: CountDeliveries,
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
-        window: "24h" as const,
+        status: "pending" as const,
+        destination: props.route.search.destination,
+        since: props.route.search.since,
       }),
     },
   },
@@ -256,8 +255,13 @@ export const DeliveriesPageNoDeps = Html.component({
       search.status !== undefined ||
       search.destination !== undefined ||
       search.since !== "all";
-    const day = AsyncResult.isSuccess(h.queries.day)
-      ? h.queries.day.value
+    // Each count agrees with the list its link leads to: the same state,
+    // destination and time, and the deliveries in it now.
+    const failed = AsyncResult.isSuccess(h.queries.failed)
+      ? h.queries.failed.value
+      : undefined;
+    const pending = AsyncResult.isSuccess(h.queries.pending)
+      ? h.queries.pending.value
       : undefined;
 
     const destinations = new Set<string>(
@@ -270,7 +274,7 @@ export const DeliveriesPageNoDeps = Html.component({
     const state = (
       label: string,
       status: Delivery["status"] | undefined,
-      count?: number,
+      counted?: DeliveryCount,
     ) =>
       SegmentedLink(h, {
         href: href(
@@ -284,13 +288,15 @@ export const DeliveriesPageNoDeps = Html.component({
         .key(label)
         .children(
           label,
-          // A space of its own, so the link is read "Failed 40".
-          count !== undefined && count > 0 && " ",
-          count !== undefined &&
-            count > 0 &&
-            h.span
-              .class(cn("font-normal text-faint-foreground"))
-              .children(Format.compact(count)),
+          ...(counted !== undefined && counted.count > 0
+            ? [
+                // A space of its own, so the link is read "Failed 40".
+                " ",
+                h.span
+                  .class(cn("font-normal text-faint-foreground"))
+                  .children(Format.capped(counted)),
+              ]
+            : []),
         );
 
     const row = (delivery: Delivery) => {
@@ -341,17 +347,11 @@ export const DeliveriesPageNoDeps = Html.component({
         );
     };
 
-    // How many failed deliveries a bulk replay would reach: exact up to a
-    // batch, and "100+" past it. Nothing to replay, no button.
-    const failed = AsyncResult.isSuccess(h.queries.failed)
-      ? h.queries.failed.value
-      : undefined;
+    // How many failed deliveries a bulk replay would reach: exact up to the
+    // count's cap, and "100+" past it. Nothing to replay, no button.
     const failedCount =
-      failed === undefined || failed.items.length === 0
-        ? null
-        : failed.next === null
-          ? Format.count(failed.items.length)
-          : `${countedFailed}+`;
+      failed === undefined || failed.count === 0 ? null : Format.capped(failed);
+    const exact = failed !== undefined && !failed.more;
     const replaying = h.isRunning(ReplayFailed);
     const where =
       search.destination === undefined
@@ -393,14 +393,14 @@ export const DeliveriesPageNoDeps = Html.component({
               }).children(
                 AlertDialogHeader(h).children(
                   AlertDialogTitle(h, alertDialog).children(
-                    failed?.next === null
-                      ? `Replay ${failedCount ?? ""} failed ${failed.items.length === 1 ? "delivery" : "deliveries"} to ${where}?`
+                    exact
+                      ? `Replay ${failedCount ?? ""} failed ${failed.count === 1 ? "delivery" : "deliveries"} to ${where}?`
                       : `Replay every failed delivery to ${where}?`,
                   ),
                   AlertDialogDescription(h, alertDialog).children(
-                    failed?.next === null
+                    exact
                       ? `Each is attempted again now${when}, as another attempt of its own, at the URL its destination has today.`
-                      : `More than ${countedFailed} match${when}. Each is attempted again now, as another attempt of its own, at the URL its destination has today.`,
+                      : `More than ${countCap} match${when}. Each is attempted again now, as another attempt of its own, at the URL its destination has today.`,
                   ),
                 ),
                 AlertDialogFooter(h).children(
@@ -415,9 +415,7 @@ export const DeliveriesPageNoDeps = Html.component({
                   Button(h, {
                     onPress: DeliveriesPageMessage.ClickedConfirmReplayFailed(),
                   }).children(
-                    failed?.next === null
-                      ? `Replay ${failedCount ?? ""}`
-                      : "Replay all",
+                    exact ? `Replay ${failedCount ?? ""}` : "Replay all",
                   ),
                 ),
               ),
@@ -452,8 +450,8 @@ export const DeliveriesPageNoDeps = Html.component({
       Filters(h).children(
         Segmented(h, { label: "State" }).children(
           state("All", undefined),
-          state("Failed", "failed", day?.failed),
-          state("Pending", "pending", day?.pending),
+          state("Failed", "failed", failed),
+          state("Pending", "pending", pending),
           state("Delivered", "delivered"),
         ),
         h.span.class(cn("flex-1")),
@@ -561,7 +559,7 @@ export const DeliveriesPage = DeliveriesPageNoDeps.pipe(
   Component.provide([
     ListDeliveries.layer,
     GetRouting.layer,
-    GetActivity.layer,
+    CountDeliveries.layer,
     ReplayFailed.layer,
   ]),
 );

@@ -74,7 +74,9 @@ import * as RelaySockets from "./RelaySockets.ts";
 import {
   ActivityWire,
   AppliedRoutingWire,
+  CountQueryWire,
   DeliveriesQueryWire,
+  DeliveryCountWire,
   DeliveryDetailsWire,
   DeliveryDetailWire,
   DeliveryPageWire,
@@ -109,6 +111,7 @@ const encode = <S extends Schema.Top>(schema: S) => {
 const decodeIncoming = decode(IncomingRequest);
 const decodeRequestsQuery = decode(RequestsQueryWire);
 const decodeDeliveriesQuery = decode(DeliveriesQueryWire);
+const decodeCountQuery = decode(CountQueryWire);
 const decodeWindow = decode(Window);
 const decodeRequestId = decode(RequestId);
 const decodeDeliveryId = decode(DeliveryId);
@@ -123,6 +126,7 @@ const encodeRequest = encode(RequestWire);
 const encodeRequestPage = encode(RequestPageWire);
 const encodeDelivery = encode(DeliveryWire);
 const encodeDeliveryPage = encode(DeliveryPageWire);
+const encodeDeliveryCount = encode(DeliveryCountWire);
 const encodeDeliveryDetail = encode(DeliveryDetailWire);
 const encodeDeliveryDetails = encode(DeliveryDetailsWire);
 const encodeActivity = encode(ActivityWire);
@@ -361,6 +365,11 @@ export default Environment.make(
           decodeDeliveriesQuery(query).pipe(
             Effect.flatMap(deliveries.list),
             Effect.flatMap(encodeDeliveryPage),
+          ),
+        countDeliveries: (query: unknown) =>
+          decodeCountQuery(query).pipe(
+            Effect.flatMap(deliveries.count),
+            Effect.flatMap(encodeDeliveryCount),
           ),
         getDelivery: (id: unknown) =>
           decodeDeliveryId(id).pipe(

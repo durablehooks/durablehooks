@@ -17,6 +17,15 @@ export const compact = (value: number): string => {
   return `${(value / 1_000_000).toFixed(1)}M`;
 };
 
+/**
+ * A count that stopped at a cap: `37`, or `100+` when there are more than
+ * it counted.
+ */
+export const capped = (counted: {
+  readonly count: number;
+  readonly more: boolean;
+}): string => `${compact(counted.count)}${counted.more ? "+" : ""}`;
+
 /** A size in bytes: `640 B`, `1.2 KB`, `4.8 MB`. */
 export const bytes = (value: number): string => {
   if (value < 1024) return `${value} B`;

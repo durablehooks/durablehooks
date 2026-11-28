@@ -509,6 +509,48 @@ test(
 );
 
 test(
+  "the count of failed deliveries is of those failed now: one once retries run out, none once it is replayed and delivered",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/until-fixed/count-failed`,
+    }));
+    const failedNow = api.deliveries.count({
+      params: { environmentId },
+      query: { status: "failed" },
+    });
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    yield* settled(deliveryId);
+    const failed = yield* failedNow;
+    const toApp = yield* api.deliveries.count({
+      params: { environmentId },
+      query: { status: "failed", destination: "app" },
+    });
+    const toNowhere = yield* api.deliveries.count({
+      params: { environmentId },
+      query: { status: "failed", destination: "nowhere" },
+    });
+
+    fixed.add("count-failed");
+    yield* api.deliveries.replay({ params: { environmentId, deliveryId } });
+    yield* settled(deliveryId);
+    const afterReplay = yield* failedNow;
+    const delivered = yield* api.deliveries.count({
+      params: { environmentId },
+      query: { status: "delivered" },
+    });
+
+    expect(failed).toEqual({ count: 1, more: false });
+    expect(toApp).toEqual({ count: 1, more: false });
+    expect(toNowhere).toEqual({ count: 0, more: false });
+    expect(afterReplay).toEqual({ count: 0, more: false });
+    expect(delivered).toEqual({ count: 1, more: false });
+  }),
+  { timeout: 120_000 },
+);
+
+test(
   "the failed deliveries are replayed in bulk: the ids come back, and no cursor when none is left",
   Effect.gen(function* () {
     const { api, environmentId, post, settled } = yield* setUp((base) => ({

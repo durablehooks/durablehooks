@@ -13,6 +13,12 @@ describe("Format", () => {
     expect(Format.compact(1_240_000)).toBe("1.2M");
   });
 
+  test("a count that stopped at its cap says there are more", () => {
+    expect(Format.capped({ count: 37, more: false })).toBe("37");
+    expect(Format.capped({ count: 100, more: false })).toBe("100");
+    expect(Format.capped({ count: 100, more: true })).toBe("100+");
+  });
+
   test("sizes and durations take the unit that fits", () => {
     expect(Format.bytes(640)).toBe("640 B");
     expect(Format.bytes(1229)).toBe("1.2 KB");

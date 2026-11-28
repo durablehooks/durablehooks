@@ -157,6 +157,37 @@ export const DeliveryPage = Schema.Struct({
 });
 export type DeliveryPage = typeof DeliveryPage.Type;
 
+/**
+ * The most deliveries `count` counts. Past it the answer says only that
+ * there are more: every read in an environment is bounded, a count too.
+ */
+export const countCap = 100;
+
+/** Which deliveries `count` counts: the narrowing `list` takes. */
+export const CountDeliveriesQuery = Schema.Struct({
+  /** Only deliveries in this state now. */
+  status: DeliveryStatus,
+  /** Only deliveries to this destination. */
+  destination: Schema.optional(Schema.String),
+  /** Only deliveries created at or after this time. */
+  since: Schema.optional(Schema.DateTimeUtc),
+});
+export type CountDeliveriesQuery = typeof CountDeliveriesQuery.Type;
+
+/**
+ * How many deliveries are in a state now, up to `countCap`: "37", or with
+ * `more`, "100+". Whatever settled them and however often, it is what they
+ * are now, so a failed delivery replayed and delivered is not counted as
+ * failed.
+ */
+export const DeliveryCount = Schema.Struct({
+  /** How many, never more than `countCap`. */
+  count: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: countCap })),
+  /** Whether there are more than `count`: only ever with `count` at the cap. */
+  more: Schema.Boolean,
+});
+export type DeliveryCount = typeof DeliveryCount.Type;
+
 /** A delivery with every attempt made at it, first to last. */
 export class DeliveryDetail extends Schema.Class<DeliveryDetail>(
   "@durablehooks/delivery/DeliveryDetail",
@@ -282,6 +313,14 @@ export class Deliveries extends Context.Service<
     readonly list: (
       query: ListDeliveriesQuery,
     ) => Effect.Effect<DeliveryPage, PersistenceError>;
+
+    /**
+     * How many deliveries the query names are in its state now, counted
+     * up to `countCap`.
+     */
+    readonly count: (
+      query: CountDeliveriesQuery,
+    ) => Effect.Effect<DeliveryCount, PersistenceError>;
 
     /** One delivery with its attempts. */
     readonly get: (
@@ -678,6 +717,26 @@ export class Deliveries extends Context.Service<
         };
       });
 
+      const count = Effect.fn("Deliveries.count")(function* (
+        query: CountDeliveriesQuery,
+      ) {
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.delivery.status": query.status,
+        });
+        // One more than the cap says whether there are more.
+        const counted = yield* deliveries.count({
+          limit: countCap + 1,
+          // Identifiers sort by time, so "since" is a bound on them.
+          notBefore: query.since ? firstDeliveryIdAt(query.since) : undefined,
+          status: query.status,
+          destination: query.destination,
+        });
+        return {
+          count: Math.min(counted, countCap),
+          more: counted > countCap,
+        };
+      });
+
       const get = Effect.fn("Deliveries.get")(function* (id: DeliveryId) {
         yield* Effect.annotateCurrentSpan({ "durablehooks.delivery.id": id });
         const delivery = yield* find(id);
@@ -840,6 +899,7 @@ export class Deliveries extends Context.Service<
         sweep,
         scheduleSweep,
         list,
+        count,
         get,
         ofRequest,
       });

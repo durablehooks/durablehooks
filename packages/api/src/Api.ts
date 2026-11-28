@@ -8,6 +8,7 @@ import { Activity } from "@durablehooks/delivery/application/Activity";
 import {
   DeliveryDetail,
   DeliveryNotFound,
+  DeliveryCount,
   DeliveryPage,
   ReplayDeliveriesQuery,
   ReplayedBatch,
@@ -326,6 +327,26 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
       success: DeliveryPage,
       error: refused,
     }).annotateMerge(summary("List an environment's deliveries, newest first")),
+    // Before `get`, and a static segment: the router takes `count` as this
+    // endpoint's, never as a delivery's identifier.
+    HttpApiEndpoint.get(
+      "count",
+      "/environments/:environmentId/deliveries/count",
+      {
+        params: { environmentId: EnvironmentId },
+        query: {
+          status: DeliveryStatus,
+          destination: Schema.optional(Schema.String),
+          since: Schema.optional(Since),
+        },
+        success: DeliveryCount,
+        error: refused,
+      },
+    ).annotateMerge(
+      summary(
+        "Count an environment's deliveries in a state now, up to 100: `more` says there are more",
+      ),
+    ),
     HttpApiEndpoint.get(
       "get",
       "/environments/:environmentId/deliveries/:deliveryId",

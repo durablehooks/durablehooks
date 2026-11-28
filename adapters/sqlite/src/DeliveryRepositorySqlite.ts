@@ -192,6 +192,45 @@ export const oldestForMachineQuery = (
     )
     .limit(1);
 
+/**
+ * The query behind `count`, exported so a test can read its plan.
+ *
+ * It counts the rows of a subquery that stops at `limit`, so it reads no
+ * more than that many matches however many there are: `count(*)` over the
+ * state itself would read every one. The subquery walks
+ * `deliveries_status_id` from the newest down, named with `INDEXED BY` so
+ * the planner, which has no statistics in an environment's database, never
+ * walks the whole table for a destination instead. The state is written
+ * into the SQL, not bound, as `pending` is everywhere else: one of three
+ * known words, picked here, never the caller's text.
+ */
+export const countQuery = (query: {
+  readonly limit: number;
+  readonly notBefore: DeliveryId | undefined;
+  readonly status: DeliveryStatus;
+  readonly destination: string | undefined;
+}) => {
+  const status = {
+    pending: sql`status = 'pending'`,
+    delivered: sql`status = 'delivered'`,
+    failed: sql`status = 'failed'`,
+  }[query.status];
+  const notBefore =
+    query.notBefore === undefined ? sql`` : sql` AND id >= ${query.notBefore}`;
+  const destination =
+    query.destination === undefined
+      ? sql``
+      : sql` AND destination = ${query.destination}`;
+  return sql<{ count: number }>`
+    SELECT count(*) AS count FROM (
+      SELECT 1 FROM deliveries INDEXED BY deliveries_status_id
+      WHERE ${status}${notBefore}${destination}
+      ORDER BY id DESC
+      LIMIT ${query.limit}
+    )
+  `;
+};
+
 export const layer = Layer.effect(
   DeliveryRepository,
   Effect.gen(function* () {
@@ -254,6 +293,16 @@ export const layer = Layer.effect(
       const decoded = yield* decodeDeliveryRows(rows);
       return decoded.map(toDelivery);
     }, failAs("DeliveryRepository.list"));
+
+    const countIn = Effect.fn("DeliveryRepository.count")(function* (query: {
+      readonly limit: number;
+      readonly notBefore: DeliveryId | undefined;
+      readonly status: DeliveryStatus;
+      readonly destination: string | undefined;
+    }) {
+      const rows = yield* db.all<{ count: number }>(countQuery(query));
+      return yield* decodeCount(rows[0]?.count ?? 0);
+    }, failAs("DeliveryRepository.count"));
 
     const ofRequest = Effect.fn("DeliveryRepository.ofRequest")(function* (
       id: RequestId,
@@ -465,6 +514,7 @@ export const layer = Layer.effect(
       attemptsOf,
       list,
       ofRequest,
+      count: countIn,
       countsByRequest,
       pendingCount,
       due,

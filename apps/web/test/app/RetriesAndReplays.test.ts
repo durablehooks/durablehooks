@@ -278,23 +278,25 @@ describe("DeliveriesPage", () => {
     params,
     search: { destination: "billing", since: "24h" },
   });
-  /** Failed deliveries to billing, as many as `count`, and maybe more. */
-  const failedPage = (count: number, more = false) => {
-    const items = Array.from({ length: count }, (_, index) =>
+  /** How many deliveries a count found: `count`, and maybe more. */
+  const counted = (count: number, more = false) => ({ count, more });
+  /** Failed deliveries to billing, as many as `count`. */
+  const failedPage = (count: number) => ({
+    items: Array.from({ length: count }, (_, index) =>
       delivery(1, {
         id: DeliveryId.make(
           `dlv_01M8E3EC4TV8ZV9Y0EM9DK4${String(index).padStart(3, "0")}`,
         ),
         destination: "billing",
       }),
-    );
-    return { items, next: more ? (items.at(-1)?.id ?? null) : null };
-  };
+    ),
+    next: null,
+  });
   const open = () =>
     Effect.tap(HtmlScene.make(DeliveriesPageNoDeps, { route, now }), (s) =>
       Effect.sync(() => {
         s.loaded("routing", routing())
-          .loaded("day", activity())
+          .loaded("pending", counted(0))
           .loaded("page", { items: [retrying(3).delivery], next: null });
       }),
     );
@@ -302,7 +304,7 @@ describe("DeliveriesPage", () => {
   it.effect("a row waiting for a retry says so, and when", () =>
     Effect.gen(function* () {
       const s = yield* open();
-      s.loaded("failed", failedPage(0));
+      s.loaded("failed", counted(0));
 
       s.expect(
         HtmlLocator.role("link", { name: "retrying delivery to user-sync" }),
@@ -323,19 +325,56 @@ describe("DeliveriesPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* open();
-        s.loaded("failed", failedPage(0));
+        s.loaded("failed", counted(0));
         s.expect(HtmlLocator.role("button", { name: /^Replay/ })).toBeAbsent();
 
-        s.loaded("failed", failedPage(37));
+        s.loaded("failed", counted(37));
         s.expect(
           HtmlLocator.role("button", { name: "Replay 37 failed" }),
         ).toExist();
 
-        // Past one batch, it does not claim a number it does not know.
-        s.loaded("failed", failedPage(100, true));
+        // Past the count's cap, it does not claim a number it does not know.
+        s.loaded("failed", counted(100, true));
         s.expect(
           HtmlLocator.role("button", { name: "Replay 100+ failed" }),
         ).toExist();
+        s.click(HtmlLocator.role("button", { name: "Replay 100+ failed" }));
+        s.expect(
+          Locator.text("Replay every failed delivery to billing?"),
+        ).toExist();
+        s.expect(Locator.text("More than 100 match")).toExist();
+        s.expect(HtmlLocator.role("button", { name: "Replay all" })).toExist();
+      }),
+  );
+
+  it.effect(
+    "the counts beside Failed and Pending are of what is in that state now, under the screen's narrowing",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("failed", counted(0)).loaded("pending", counted(0));
+        s.expect(HtmlLocator.role("link", { name: "Failed" })).toExist();
+        s.expect(HtmlLocator.role("link", { name: "Pending" })).toExist();
+
+        s.loaded("failed", counted(3)).loaded("pending", counted(12));
+        s.expect(
+          HtmlLocator.role("link", { name: "Failed 3" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/deliveries?status=failed&destination=billing&since=24h`,
+        );
+        s.expect(HtmlLocator.role("link", { name: "Pending 12" })).toExist();
+        // The button's number is the same count's.
+        s.expect(
+          HtmlLocator.role("button", { name: "Replay 3 failed" }),
+        ).toExist();
+
+        s.loaded("failed", counted(100, true)).loaded(
+          "pending",
+          counted(100, true),
+        );
+        s.expect(HtmlLocator.role("link", { name: "Failed 100+" })).toExist();
+        s.expect(HtmlLocator.role("link", { name: "Pending 100+" })).toExist();
       }),
   );
 
@@ -344,7 +383,7 @@ describe("DeliveriesPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* open();
-        s.loaded("failed", failedPage(2));
+        s.loaded("failed", counted(2));
         s.expect(HtmlLocator.role("alertdialog")).toBeAbsent();
 
         s.click(
@@ -385,9 +424,9 @@ describe("DeliveriesPage", () => {
         const story = yield* Story.make(DeliveriesPageNoDeps, { route, now });
         story
           .loaded("routing", routing())
-          .loaded("day", activity())
+          .loaded("pending", counted(0))
           .loaded("page", failedPage(2))
-          .loaded("failed", failedPage(2));
+          .loaded("failed", counted(2));
         story.send(DeliveriesPageMessage.ClickedReplayFailed());
         expect(story.model.confirming).toBe(true);
         story.send(DeliveriesPageMessage.CancelledReplayFailed());
@@ -414,7 +453,7 @@ describe("DeliveriesPage", () => {
         });
 
         const s = yield* open();
-        s.loaded("failed", failedPage(2));
+        s.loaded("failed", counted(2));
         s.click(HtmlLocator.role("button", { name: "Replay 2 failed" }));
         s.click(HtmlLocator.role("button", { name: "Replay 2" }));
         s.resolve(

@@ -36,6 +36,17 @@ export class DeliveryRepository extends Context.Service<
       readonly destination: string | undefined;
     }) => Effect.Effect<ReadonlyArray<Delivery>, PersistenceError>;
 
+    /**
+     * How many deliveries are in `status` now, narrowed as `list` is, but
+     * no more than `limit`: the count stops there, never reading on.
+     */
+    readonly count: (query: {
+      readonly limit: number;
+      readonly notBefore: DeliveryId | undefined;
+      readonly status: DeliveryStatus;
+      readonly destination: string | undefined;
+    }) => Effect.Effect<number, PersistenceError>;
+
     /** Every delivery a request was given, in the order they were created. */
     readonly ofRequest: (
       id: RequestId,

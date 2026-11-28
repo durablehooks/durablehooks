@@ -147,8 +147,8 @@ describe("DeliveriesPage", () => {
         now,
       });
       s.loaded("routing", routing())
-        .loaded("day", activity())
-        .loaded("failed", { items: [delivery(1)], next: null })
+        .loaded("failed", { count: 40, more: false })
+        .loaded("pending", { count: 3, more: false })
         .loaded("page", {
           items: [
             delivery(1),
@@ -193,8 +193,8 @@ describe("DeliveriesPage", () => {
         now,
       });
       s.loaded("routing", routing())
-        .loaded("day", activity())
-        .loaded("failed", { items: [], next: null })
+        .loaded("failed", { count: 0, more: false })
+        .loaded("pending", { count: 0, more: false })
         .loaded("page", { items: [], next: null });
 
       // A scene shows this screen's own markup and not a child's, so the

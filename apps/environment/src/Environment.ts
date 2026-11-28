@@ -15,6 +15,8 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Presence } from "@durablehooks/api/Relay";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import {
+  CountDeliveriesQuery,
+  DeliveryCount,
   DeliveryDetail,
   DeliveryNotFound,
   DeliveryPage,
@@ -52,6 +54,8 @@ export const DeliveriesQueryWire = Schema.toCodecJson(ListDeliveriesQuery);
 export const DeliveryDetailsWire = Schema.toCodecJson(
   Schema.Array(DeliveryDetail),
 );
+export const CountQueryWire = Schema.toCodecJson(CountDeliveriesQuery);
+export const DeliveryCountWire = Schema.toCodecJson(DeliveryCount);
 export const ActivityWire = Schema.toCodecJson(Activity);
 export const DeliveryWire = Schema.toCodecJson(Delivery);
 export const DeliveryPageWire = Schema.toCodecJson(DeliveryPage);
@@ -99,6 +103,14 @@ export interface EnvironmentRpc {
   readonly listDeliveries: (
     query: (typeof DeliveriesQueryWire)["Encoded"],
   ) => Call<typeof DeliveryPageWire>;
+
+  /**
+   * How many deliveries are in a state now, narrowed as a list is, counted
+   * up to a cap.
+   */
+  readonly countDeliveries: (
+    query: (typeof CountQueryWire)["Encoded"],
+  ) => Call<typeof DeliveryCountWire>;
 
   /** What the environment received and delivered over a window. */
   readonly activity: (window: Window) => Call<typeof ActivityWire>;

@@ -12,6 +12,7 @@
  * ```
  */
 import type {
+  CountDeliveriesQuery,
   ListDeliveriesQuery,
   RecordAttemptInput,
   ReplayDeliveriesQuery,
@@ -34,8 +35,10 @@ import type {
 import {
   ActivityWire,
   AppliedRoutingWire,
+  CountQueryWire,
   DeliveriesQueryWire,
   DeliveriesWire,
+  DeliveryCountWire,
   DeliveryDetailsWire,
   DeliveryDetailWire,
   DeliveryPageWire,
@@ -69,11 +72,13 @@ const decodeRequest = decode(RequestWire);
 const decodeRequestPage = decode(RequestPageWire);
 const decodeDelivery = decode(DeliveryWire);
 const decodeDeliveryPage = decode(DeliveryPageWire);
+const decodeDeliveryCount = decode(DeliveryCountWire);
 const decodeDeliveryDetail = decode(DeliveryDetailWire);
 const decodeDeliveryDetails = decode(DeliveryDetailsWire);
 const decodeActivity = decode(ActivityWire);
 const encodeRequestsQuery = encode(RequestsQueryWire);
 const encodeDeliveriesQuery = encode(DeliveriesQueryWire);
+const encodeCountQuery = encode(CountQueryWire);
 const decodeJob = decode(DispatchJobWire);
 const decodeRouting = decode(AppliedRoutingWire);
 const encodeAttempt = encode(RecordAttemptWire);
@@ -159,6 +164,12 @@ export const make = <Stub extends EnvironmentStub>(
       encodeDeliveriesQuery(query).pipe(
         Effect.flatMap((wire) => reachable(stub.listDeliveries(wire))),
         Effect.flatMap(decodeDeliveryPage),
+      ),
+
+    countDeliveries: (query: CountDeliveriesQuery) =>
+      encodeCountQuery(query).pipe(
+        Effect.flatMap((wire) => reachable(stub.countDeliveries(wire))),
+        Effect.flatMap(decodeDeliveryCount),
       ),
 
     getDelivery: (id: DeliveryId) =>
