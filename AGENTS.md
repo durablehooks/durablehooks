@@ -107,7 +107,9 @@ tests set. Both the API Worker and the ingest Worker read that switch.
 - **The CLI's target.** Which API, credential and environment a command
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
   environment variables and the file `dh` keeps (`Credentials.ts`). Change
-  the order there, and in its table of tests, not in a command.
+  the order there, and in its table of tests, not in a command. Where
+  ingest is, for `dh send`, is decided there too (`Target.ingest`): the API
+  does not say, so a hosted one needs `--ingest-url`.
 - **Ingest.** The address in `/in/<address>/<source>` is an environment's
   slug, looked up in the directory and cached per isolate. With sign-in off
   it is `local` or an environment identifier, and nothing is looked up.

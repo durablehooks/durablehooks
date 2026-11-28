@@ -77,11 +77,13 @@ export interface Owner {
   /**
    * A `dh` of its own, signed in as this owner, its plain commands acting on
    * `environment` (production unless given). `token` signs it in with
-   * another session of the same account.
+   * another session of the same account; `env` is what a person might
+   * export beside it.
    */
   readonly cli: (options?: {
     readonly environment?: Environment;
     readonly token?: string;
+    readonly env?: Readonly<Record<string, string>>;
   }) => Effect.Effect<Dh.Dh, never, WorldServices | Scope.Scope>;
   /** Another session of the same account, signed in with the password. */
   readonly newSession: Effect.Effect<string>;
@@ -156,7 +158,10 @@ export const signUp: Effect.Effect<Owner, never, WorldServices> = Effect.gen(
 
     const cli: Owner["cli"] = (options = {}) =>
       Effect.gen(function* () {
-        const dh = yield* Dh.make({ local: yield* OpenStack });
+        const dh = yield* Dh.make({
+          local: yield* OpenStack,
+          ...(options.env === undefined ? {} : { env: options.env }),
+        });
         const stored = yield* Schema.encodeEffect(Credentials)({
           current: hosted.apiUrl,
           sessions: {

@@ -210,6 +210,15 @@ Each ends in something that runs.
 - **No telemetry exporter is wired.** Use cases and adapters are named spans,
   and a delivery carries `traceparent` to its destination, but traces are not
   exported anywhere yet.
+- **The API does not say where its ingest is.** `dh send` and the
+  addresses `dh apply` and `dh routing` print know the local stack's ingest,
+  and a hosted one's only from `--ingest-url` (or
+  `DURABLEHOOKS_INGEST_URL`). The API should give the ingest base URL, so a
+  signed-in `dh` needs nothing more.
+- **`dh tail` asks rather than listens.** It polls the list endpoints, once
+  a second by default, and follows each delivery it saw pending with a call
+  of its own until it settles. A stream from the environment's object (the
+  same one milestone 5's dashboard needs) would replace both.
 - **A destination can be any URL,** including private addresses. That is
   right for local development and must be restricted before hosting.
 

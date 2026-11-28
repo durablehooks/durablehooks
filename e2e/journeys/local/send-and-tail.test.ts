@@ -1,0 +1,208 @@
+/**
+ * A developer tries their routing out without curl: `dh send` posts a
+ * webhook to the environment, and `dh tail`, left running in another
+ * terminal, shows it arrive and what became of each delivery.
+ *
+ * The documented promises (CONTRIBUTING.md, "Run it locally"; `dh send
+ * --help`; `dh tail --help`):
+ * - `dh send <source>` posts to the environment's ingest address for that
+ *   source, a small JSON test event unless `-d` gives the body (`@file`
+ *   reads a file), with each `-H "name: value"` as a header. It says which
+ *   request it was stored as and its deliveries; `--json` prints ingest's
+ *   own answer, and where it was sent goes to stderr.
+ * - `dh tail` says on stderr what it is watching, then prints each request
+ *   as it arrives (`-->`) and each delivery as it settles (`<--`), until
+ *   Ctrl-C. With `--json`, one event per line.
+ */
+import { expect } from "bun:test";
+import { Effect, Schema } from "effect";
+import { Acme } from "../../support/Acme.ts";
+import * as Dh from "../../support/Dh.ts";
+import { journey } from "../../support/Journey.ts";
+import { OpenStack } from "../../support/LocalStack.ts";
+import * as Names from "../../support/Names.ts";
+
+/** `dh send --json`: what ingest answered. */
+const Accepted = Schema.Struct({
+  id: Schema.String,
+  deliveries: Schema.Array(Schema.String),
+});
+
+/** One line of `dh tail --json`. */
+const TailLine = Schema.fromJsonString(
+  Schema.Union([
+    Schema.Struct({
+      _tag: Schema.Literal("Received"),
+      request: Schema.Struct({ id: Schema.String, path: Schema.String }),
+    }),
+    Schema.Struct({
+      _tag: Schema.Literal("Settled"),
+      delivery: Schema.Struct({
+        id: Schema.String,
+        requestId: Schema.String,
+        status: Schema.String,
+        responseStatus: Schema.NullOr(Schema.Number),
+      }),
+    }),
+  ]),
+);
+
+/** A fresh environment whose `stripe` goes to one Acme receiver. */
+const routed = Effect.gen(function* () {
+  const open = yield* OpenStack;
+  const acme = yield* Acme;
+  const environment = yield* Names.environment;
+  const receiver = yield* Names.receiver("app");
+  const dh = yield* Dh.make({ local: open, environment });
+  yield* dh.write(
+    "durablehooks.config.ts",
+    `export default ${JSON.stringify({
+      destinations: { app: { url: acme.hook(receiver) } },
+      connections: [{ source: "stripe", destination: "app" }],
+    })};\n`,
+  );
+  expect((yield* dh.run("apply")).code).toBe(0);
+  return { open, acme, environment, receiver, dh };
+});
+
+/** `dh tail`, started and watching. */
+const tailing = (dh: Dh.Dh, ...flags: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    const tail = yield* dh.start("tail", "--interval", "200", ...flags);
+    yield* tail.line(/^Watching .+ Press Ctrl-C to stop\.$/, "15 seconds");
+    return tail;
+  });
+
+journey(
+  "dh send delivers a test event to the app, and dh tail shows it arrive and settle",
+  Effect.gen(function* () {
+    const { open, acme, environment, receiver, dh } = yield* routed;
+    const tail = yield* tailing(dh);
+
+    const sent = yield* dh.run("send", "stripe", "-H", "X-Tag: tried");
+    expect(sent.code).toBe(0);
+    expect(sent.stderr).toBe(
+      `Sent to ${open.ingestUrl}/in/${environment}/stripe.\n`,
+    );
+    const [, requestId = ""] =
+      /^Received as (req_\w+), with 1 delivery:$/m.exec(sent.stdout) ?? [];
+    const [, deliveryId = ""] = /^ {2}(dlv_\w+)$/m.exec(sent.stdout) ?? [];
+    expect(requestId).not.toBe("");
+    expect(deliveryId).not.toBe("");
+
+    // The app gets a JSON event that says what it is, with the header.
+    const arrived = yield* acme.received(receiver, {
+      wait: 1,
+      timeout: 30_000,
+    });
+    expect(arrived.count).toBe(1);
+    const [request] = arrived.requests;
+    expect(request?.headers["content-type"]).toBe("application/json");
+    expect(request?.headers["x-tag"]).toBe("tried");
+    expect(
+      JSON.parse(
+        Buffer.from(request?.bodyBase64 ?? "", "base64").toString("utf8"),
+      ),
+    ).toMatchObject({ type: "durablehooks.test", source: "stripe" });
+
+    // Tail shows the request coming in, then its delivery going out.
+    yield* tail.line(
+      new RegExp(`-->  ${requestId}  POST +/stripe  `),
+      "15 seconds",
+    );
+    yield* tail.line(
+      new RegExp(
+        `<--  ${deliveryId}  delivered  200  app \\(.+\\)  for ${requestId}$`,
+      ),
+      "30 seconds",
+    );
+  }),
+  { timeout: 90_000 },
+);
+
+journey(
+  "dh send -d @file sends the file as it is, and --json prints what ingest answered",
+  Effect.gen(function* () {
+    const open = yield* OpenStack;
+    const environment = yield* Names.environment;
+    const dh = yield* Dh.make({ local: open, environment });
+    const body = "hello=world&n=1";
+    const path = yield* dh.write("payload.txt", body);
+
+    // A source nothing is connected to: stored, sent nowhere.
+    const answer = yield* dh.json(
+      Accepted,
+      "send",
+      "unrouted",
+      "-d",
+      `@${path}`,
+      "-H",
+      "content-type: application/x-www-form-urlencoded",
+    );
+    expect(answer.deliveries).toEqual([]);
+
+    const StoredRequest = Schema.Struct({
+      path: Schema.String,
+      headers: Schema.Record(Schema.String, Schema.String),
+      body: Schema.String,
+    });
+    const stored = yield* dh.json(StoredRequest, "requests", "get", answer.id);
+    expect(stored.path).toBe("/unrouted");
+    expect(stored.headers["content-type"]).toBe(
+      "application/x-www-form-urlencoded",
+    );
+    expect(Buffer.from(stored.body, "base64").toString("utf8")).toBe(body);
+
+    const plain = yield* dh.run("send", "unrouted", "-d", "{}");
+    expect(plain.code).toBe(0);
+    expect(plain.stdout).toContain(
+      "No connection sends unrouted anywhere: it is stored and sent nowhere.",
+    );
+  }),
+);
+
+journey(
+  "dh tail --json prints one event per line, a failed delivery among them",
+  Effect.gen(function* () {
+    const { acme, receiver, dh } = yield* routed;
+    yield* acme.script(receiver, { status: 500 });
+    const tail = yield* tailing(dh, "--json");
+
+    const answer = yield* dh.json(Accepted, "send", "stripe");
+    const [deliveryId = ""] = answer.deliveries;
+    yield* tail.line(new RegExp(`"Settled".*"${deliveryId}"`), "30 seconds");
+
+    const lines = (yield* tail.outputOf("stdout"))
+      .split("\n")
+      .filter((line) => line !== "");
+    const events = yield* Effect.forEach(lines, (line) =>
+      Schema.decodeUnknownEffect(TailLine)(line),
+    );
+    // Decoding keeps only the fields named above, so they compare whole.
+    expect(events).toEqual([
+      { _tag: "Received", request: { id: answer.id, path: "/stripe" } },
+      {
+        _tag: "Settled",
+        delivery: {
+          id: deliveryId,
+          requestId: answer.id,
+          status: "failed",
+          responseStatus: 500,
+        },
+      },
+    ]);
+  }),
+  { timeout: 90_000 },
+);
+
+journey(
+  "dh tail shows nothing that was there before it started",
+  Effect.gen(function* () {
+    const { dh } = yield* routed;
+    const before = yield* dh.json(Accepted, "send", "stripe");
+    const tail = yield* tailing(dh);
+    const after = yield* dh.json(Accepted, "send", "stripe");
+    yield* tail.line(new RegExp(`-->  ${after.id}`), "15 seconds");
+    expect(yield* tail.outputOf("stdout")).not.toContain(before.id);
+  }),
+);
