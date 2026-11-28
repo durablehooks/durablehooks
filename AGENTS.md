@@ -111,11 +111,12 @@ apps/          thin deployables: wiring only, no business rules
   cli/           dh, a client of the API contract, and the config file's
                  types. `dh listen` is a dispatcher for one machine
   web/           everything a browser opens, on Effect UI: the public site
-                 (`/`, `/pricing`), the dashboard (`/app`), the control
+                 (`/`, `/pricing`), the docs (`/docs`, Markdown in
+                 `content/docs/`), the dashboard (`/app`), the control
                  plane's app (served by `admin`, not here), the component
-                 library all three are drawn with, and the Worker that
-                 serves the site and the dashboard and passes `/v1` and
-                 `/api/auth` on to the API
+                 library they are all drawn with, and the Worker that
+                 serves the site, the docs and the dashboard and passes
+                 `/v1` and `/api/auth` on to the API
 contexts/      bounded contexts: pure domain and use cases
   delivery/      requests, deliveries and attempts
   routing/       which destinations a source's webhooks go to
@@ -133,6 +134,9 @@ packages/      shared primitives and contracts
   api/           the HttpApi contract, the control plane's own contract
                  (`AdminApi.ts`), and the relay's wire protocol (`Relay.ts`)
   testing/       it.effect for bun:test
+  docs-kit/      docs from Markdown on Effect UI: compiled to a manifest at
+                 build time, rendered with replaceable views. Knows nothing
+                 of Durablehooks, so it can become a package of its own
 alchemy.run.ts the one stack that wires every Worker
 durablehooks.config.ts  the routing this checkout develops against
 t3.json        T3 Code's project file: leaves `repos/` out of the project
@@ -165,13 +169,15 @@ admin/     the control plane, a single-page app on the admin contract,
 site/      the public site: pages rendered to HTML on the server, no script
 worker/    the Worker: serves the site and the dashboard's document, and
            forwards the API's paths
-Head.ts    what the site's and the dashboard's documents load: the
-           stylesheet, the font, the icon (the control plane's document,
-           `apps/admin/src/AdminShell.ts`, keeps in step with it by hand)
-Build.ts   builds into two directories: the stylesheet and the dashboard's
-           script into `dist/`, for the web Worker, and the control
-           plane's script and the stylesheet into `dist-admin/`, for the
-           admin Worker
+Head.ts    what the site's, the docs' and the dashboard's documents load:
+           the stylesheet, the font, the icon (the control plane's
+           document, `apps/admin/src/AdminShell.ts`, keeps in step with it
+           by hand)
+Build.ts   builds into two directories: the stylesheet, the dashboard's
+           script, and the docs' script and search index into `dist/`, for
+           the web Worker, and the control plane's script and the
+           stylesheet into `dist-admin/`, for the admin Worker; and the
+           docs' manifest into `generated/` (gitignored)
 DevTools.ts  the switch for Effect UI's devtools, in development only
 ```
 
@@ -206,7 +212,10 @@ environment is `environments/EnvironmentPage.ts`, and `tabOf` in
 Inside the site (`src/site`): `pages/` has one component per page, and the
 home page's sections under `pages/home/`; `components/` what pages share;
 `Content.ts` every word and sample the pages show; `Links.ts` where their
-links lead; `Render.ts` turns the pages into documents.
+links lead; `Render.ts` turns the pages into documents. The docs are pages
+of the site too: `Docs.ts` is their navigation and the kit's views drawn
+with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
+`pages/DocsPage.ts` the kit's layout under the site's header.
 
 ### How a webhook moves
 
@@ -219,36 +228,57 @@ links lead; `Render.ts` turns the pages into documents.
    machine, and answers the sender.
 3. The dispatcher Worker takes a message, asks the object for the job
    (`claimDelivery`), sends it with `HttpSender`, and reports the outcome
-   (`recordAttempt`). The object settles the delivery.
-4. A delivery nobody settled is queued again. Every pending delivery has a
+   (`recordAttempt`). The job goes where the delivery's destination points
+   in routing at that moment (the `Destinations` port, which
+   `EnvironmentLive.ts` fills from routing), and the attempt records the
+   URL. The object settles the delivery if the attempt succeeded.
+4. A failed attempt is retried: the delivery stays pending, with `readyAt`
+   and `dueAt` at the end of a wait from `RetrySchedule`, and fails only
+   when the waits are used up. Nobody may claim it before `readyAt`, so a
+   stray message cannot send a retry early.
+5. A pending delivery that falls due is queued again, whether its message
+   was lost or its retry's wait is over. Every pending delivery has a
    `dueAt`, and the object keeps its one alarm on the earliest of them
    (the `Wakeup` port). When the alarm fires, `Deliveries.sweep` queues what
    is due. A claim holds a delivery for 90 seconds, so a second message for
    it finds nothing to do while the first is being sent.
-5. A delivery whose destination says `via: "listen"` is never queued: a
+6. A delivery whose destination says `via: "listen"` is never queued: a
    machine running `dh listen` sends it, over the relay's socket
    (docs/relay.md). The nudge is the `Listeners` port, a `Waiting` frame on
    the listener's socket. The machine asks with `Take` and is given the
    oldest one nobody holds (`Deliveries.take`, claimed as `claimDelivery`
    claims), sends it with `HttpSender` and reports `Outcome`, recorded as
    the machine's attempt. When one falls due the sweep nudges again, once
-   per sweep, and fails it as `Unreachable` an hour after it was created.
-   An attempt is taken only from the sender a delivery belongs to.
-6. An environment an operator suspended is paused, in its own database
+   per sweep, and fails it as `Unreachable` an hour after it was last
+   ready. It is never retried: its one attempt settles it. An attempt is
+   taken only from the sender a delivery belongs to, and only for a
+   delivery claimed since its last attempt.
+7. A replay (`Deliveries.replay`, `replayMatching`, `replayRequest`) reopens
+   a delivery by hand, whatever its status: pending, ready now, at the
+   start of its retry schedule, and told to its sender as a new one is
+   (`Announce.ts`). A delivery is one per request and destination, for
+   good: a replay is another attempt of it, never a copy. Replaying a
+   request also creates a delivery for a destination routing has connected
+   since. "Retry" is automatic and "replay" is by hand, in every name.
+8. An environment an operator suspended is paused, in its own database
    (the delivery context's `PauseRepository`). `Requests.receive` refuses
    with `EnvironmentPaused`, which ingest answers 403, and nothing is
    stored. `claim` and `take` hand nothing out, and the sweep queues
-   nothing, nudges nobody, fails nothing and takes the alarm back. Reads
-   and routing still work, and an attempt already under way is recorded.
-   `Deliveries.resume` sets the wake-up again and nudges the listener.
-7. A deleted environment's object holds only a marker (`goneKey` in
+   nothing (a retry whose wait is over included), nudges nobody, fails
+   nothing and takes the alarm back. A replay is stored but told to
+   nobody (`Announce.ts`), due at once, so it waits for the pause to end.
+   Reads and routing still work, and an attempt already under way is
+   recorded. `Deliveries.resume` sets the wake-up again and nudges the
+   listener, and what waited goes out.
+9. A deleted environment's object holds only a marker (`goneKey` in
    `EnvironmentLive.ts`) and answers every call with `EnvironmentGone`:
    ingest answers it as an unknown address and forgets the slug, the API
    as an environment that never existed, the dispatcher drops the message.
 
 Contexts never import each other. `EnvironmentLive.ts` hosts both and joins
 them: it is the only place that knows routing's answer becomes delivery's
-input.
+input, when a webhook is received, when a request is replayed, and when a
+delivery is handed out.
 
 ### Who may do what
 
@@ -385,7 +415,10 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
   neither carries anything of the control plane, whose code the public
   origin never serves. What two of them need goes in the component
   library: the list's pager is `#ui/listing`, and how times are written
-  `#lib/format`.
+  `#lib/format`. The docs are part of the site (`src/site/Docs.ts`).
+- `packages/docs-kit` imports only `effect`, `@effect/ui` and `prismjs`,
+  and nothing in it names Durablehooks (its own test checks). The site
+  joins it to our look; the kit never reaches back.
 - `e2e/` imports nothing from `contexts/`, `adapters/`, `apps/` or
   `packages/`: it runs Durablehooks, the way a person does.
 - Another app may import `@durablehooks/environment` (the object's contract,
@@ -671,6 +704,31 @@ dark and at a phone's width.
 3. Render it at its address in `site/Render.ts`.
 4. Test what it shows in `apps/web/test/site`.
 
+### Add a docs page
+
+The docs are for people using Durablehooks, not running it: no page tells a
+reader to clone the repository or explains the stack's internals. Write
+only what the product does today, checked against the code.
+
+Pages are organised by what a person is doing, not by tool, and lead with
+the dashboard: where to click, what the screen shows, in its own words
+(quote the labels from `apps/web/src/app`). The CLI is one way in: a page
+closes with a short "From the terminal" section, and only the CLI's
+reference page documents it in full. Where only the CLI can do a thing
+(routing, today), say so in one sentence and send the reader to it, without
+letting it take over the page.
+
+1. Write `apps/web/content/docs/<name>.md`, starting with frontmatter:
+   `title` and `description`. The title is the page's heading, so the body
+   starts at `##`. Beyond Markdown, it may use `:::Callout{tone="..."}`,
+   `:::Steps` and `:::CodeGroup` (see `packages/docs-kit/README.md`).
+2. Add `<name>` to a group of `navigation` in `apps/web/src/site/Docs.ts`.
+3. Link other pages by address (`/docs/cli#signing-in`): the build checks
+   every docs link and heading, and fails with the file and line.
+4. `bun run build` compiles it and its search index, and `bun test` too
+   (its preload). Restart a running stack to serve it: the pages are part
+   of the Worker.
+
 ### Change the database
 
 1. Edit `adapters/sqlite/src/schema.ts`.
@@ -708,6 +766,12 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
 - **A failed call to an object fails with Alchemy's `RpcCallError`,** which
   the declared types do not mention. `EnvironmentClient` renames it
   `EnvironmentUnreachable`, so it is visible in the types.
+- **An object is reached only through `EnvironmentClient.make`.** It looks
+  the object up in the EU jurisdiction (`apps/environment/src/Jurisdiction.ts`),
+  where every environment's data is. The unrestricted namespace gives the
+  same name a different, empty object, and nothing fails: never call
+  `getByName` on it yourself. Local workerd has no jurisdictions, so a
+  lookup that skips it still works in `alchemy dev` and every test.
 - **`Schema.Record` with a branded or checked key drops entries whose key
   does not match.** It does not fail. Where a bad key must be an error, key
   the record by `Schema.String` and check the keys in a filter, as
@@ -761,7 +825,10 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   an image or a request to anywhere else is blocked. `style` attributes
   are allowed, for the chart's bars and for where the kit places a menu.
   The site's policy (`worker/Site.ts`) allows no script and no `style`
-  attribute at all. With the devtools on (`apps/web/src/DevTools.ts`),
+  attribute at all, with one exception: a docs page loads the docs kit's
+  script (`/assets/docs.js`) and may fetch its search index, so its policy
+  adds `script-src 'self'` and `connect-src 'self'`. Nothing there is
+  inline either. With the devtools on (`apps/web/src/DevTools.ts`),
   the dashboard's policy also allows inline stylesheets, for their panel's
   frame, and connections to their server on `127.0.0.1:4774`. Only
   `alchemy dev` serves that policy: `alchemy.run.ts` refuses
@@ -787,6 +854,19 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
 - **Better Auth rate-limits `GET /api/auth/device`** to five calls per code
   lifetime when it runs in production. The dashboard asks once per code
   (`ReviewCode`, never stale); do not poll it.
+- **The docs' manifest is generated, not committed.** `Build.ts` writes
+  `apps/web/generated/docs-manifest.json`, and `src/generated.d.ts` types
+  it as `unknown`, so a checkout typechecks before its first build. It is
+  imported only when the pages are rendered (`DocsManifest.load`), never
+  when a module loads: `alchemy.run.ts` imports the web Worker before it
+  has run the build, so an import at the top of a file stops a fresh
+  checkout's first deploy. `bun test` writes it in its preload
+  (`apps/web/test/preload.ts`); a script that renders the site some other
+  way must run `buildDocs()` first.
+- **The docs kit's stylesheet comes last in `main.css`.** It adds colours
+  to the theme, and Tailwind's palette reset above it would remove them if
+  it came after. Its classes are linted against `packages/docs-kit/host.css`,
+  the theme a host promises it, not against ours.
 - **The stylesheet and the dashboard's script are built when the stack
   starts.** `alchemy.run.ts` runs `apps/web/src/Build.ts` before it plans
   the web Worker, whose static assets are `apps/web/dist`, and the admin
@@ -874,6 +954,23 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   tables as it does on SQLite, for the tests: never in our migrations.
 - **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
   the stack reads it when it is built. A new one must set it too.
+- **A failing destination takes a day to fail unless the stack is told
+  otherwise.** The default retry waits add up to 24 hours, and the stacks
+  under test run in real time. `deliver.test.ts` sets
+  `DURABLEHOOKS_RETRY_SECONDS=1,1`, and every end-to-end stack is started
+  with the same (`e2e/support/LocalStack.ts`, which exports
+  `attemptsUntilFailed`). A new integration file that waits for a delivery
+  to fail must set it too. In the unit tests, give the layer its waits
+  (`testLayerWith` in `adapters/sqlite/test/support.ts`) and move the
+  `TestClock`.
+- **A failed delivery is `pending` until its retries run out.** "Failed"
+  after one attempt is true only of a delivery a machine sends, or with no
+  retries configured. A pending delivery may have attempts behind it:
+  read `readyAt` and `attemptCount`, not the status alone, to say what it
+  is doing (`app/domain/DeliveryState.ts` does this for the dashboard).
+- **A delivery's `url` and `timeoutSeconds` are not fixed.** They follow
+  the destination in routing each time the delivery is handed out. Where
+  an old attempt went is on the attempt (`Attempt.url`), not the delivery.
 - **Emptying an object's storage does not stop its migrations.**
   `Drizzle.DurableObject` applies whatever the history table
   (`__alchemy_migrations`) lacks each time an instance is constructed, and

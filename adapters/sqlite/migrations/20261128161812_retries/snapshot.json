@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "4a585862-3a61-4333-b7ab-937120150067",
+  "id": "a82172e4-de20-4545-88ad-9b483f86e339",
   "prevIds": [
     "aa6ad135-89fd-4a9f-8fce-a8b24d28bde8"
   ],
@@ -20,10 +20,6 @@
     },
     {
       "name": "delivery_stats",
-      "entityType": "tables"
-    },
-    {
-      "name": "pause",
       "entityType": "tables"
     },
     {
@@ -63,6 +59,16 @@
       "name": "number",
       "type": "integer",
       "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "attempts",
+      "name": "url",
+      "type": "text",
+      "notNull": false,
       "autoincrement": false,
       "default": null,
       "generated": null,
@@ -260,7 +266,27 @@
     },
     {
       "table": "deliveries",
+      "name": "ready_at",
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "deliveries",
       "name": "attempt_count",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "deliveries",
+      "name": "retries",
       "type": "integer",
       "notNull": true,
       "autoincrement": false,
@@ -361,6 +387,16 @@
     {
       "table": "delivery_stats",
       "name": "failed",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "delivery_stats",
+      "name": "retried",
       "type": "integer",
       "notNull": true,
       "autoincrement": false,
@@ -525,26 +561,6 @@
       "notNull": true,
       "autoincrement": false,
       "default": "0",
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "pause",
-      "name": "id",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "pause",
-      "name": "paused_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
       "generated": null,
       "entityType": "columns"
     },
@@ -936,15 +952,6 @@
     {
       "table": "deliveries",
       "name": "deliveries_pk",
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "pause",
-      "name": "pause_pk",
       "columns": [
         "id"
       ],

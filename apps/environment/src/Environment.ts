@@ -19,12 +19,16 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Presence } from "@durablehooks/api/Relay";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import {
+  CountDeliveriesQuery,
+  DeliveryCount,
   DeliveryDetail,
   DeliveryNotFound,
   DeliveryPage,
   DispatchJob,
   ListDeliveriesQuery,
   RecordAttemptInput,
+  ReplayDeliveriesQuery,
+  ReplayedBatch,
 } from "@durablehooks/delivery/application/Deliveries";
 import {
   EnvironmentPaused,
@@ -55,6 +59,8 @@ export const DeliveriesQueryWire = Schema.toCodecJson(ListDeliveriesQuery);
 export const DeliveryDetailsWire = Schema.toCodecJson(
   Schema.Array(DeliveryDetail),
 );
+export const CountQueryWire = Schema.toCodecJson(CountDeliveriesQuery);
+export const DeliveryCountWire = Schema.toCodecJson(DeliveryCount);
 export const ActivityWire = Schema.toCodecJson(Activity);
 export const DeliveryWire = Schema.toCodecJson(Delivery);
 export const DeliveryPageWire = Schema.toCodecJson(DeliveryPage);
@@ -64,6 +70,9 @@ export const RecordAttemptWire = Schema.toCodecJson(RecordAttemptInput);
 export const RoutingDefinitionWire = Schema.toCodecJson(RoutingDefinition);
 export const AppliedRoutingWire = Schema.toCodecJson(AppliedRouting);
 export const PresenceWire = Schema.toCodecJson(Presence);
+export const ReplayQueryWire = Schema.toCodecJson(ReplayDeliveriesQuery);
+export const ReplayedBatchWire = Schema.toCodecJson(ReplayedBatch);
+export const DeliveriesWire = Schema.toCodecJson(Schema.Array(Delivery));
 export const PausedSinceWire = Schema.toCodecJson(
   Schema.NullOr(Schema.DateTimeUtc),
 );
@@ -114,6 +123,14 @@ export interface EnvironmentRpc {
     query: (typeof DeliveriesQueryWire)["Encoded"],
   ) => Call<typeof DeliveryPageWire>;
 
+  /**
+   * How many deliveries are in a state now, narrowed as a list is, counted
+   * up to a cap.
+   */
+  readonly countDeliveries: (
+    query: (typeof CountQueryWire)["Encoded"],
+  ) => Call<typeof DeliveryCountWire>;
+
   /** What the environment received and delivered over a window. */
   readonly activity: (window: Window) => Call<typeof ActivityWire>;
 
@@ -138,6 +155,31 @@ export interface EnvironmentRpc {
   readonly recordAttempt: (
     input: (typeof RecordAttemptWire)["Encoded"],
   ) => Call<typeof DeliveryWire, DeliveryNotFound>;
+
+  /**
+   * Replays a delivery by hand: another attempt at the same delivery,
+   * whatever its status. Answers it as it now is.
+   */
+  readonly replayDelivery: (
+    id: DeliveryId,
+  ) => Call<typeof DeliveryWire, DeliveryNotFound>;
+
+  /** Replays one batch of the failed deliveries a query names. */
+  readonly replayDeliveries: (
+    query: (typeof ReplayQueryWire)["Encoded"],
+  ) => Call<typeof ReplayedBatchWire>;
+
+  /**
+   * Replays a request to the destinations routing sends its source to now,
+   * or to the one named among them: its delivery to each is replayed, and
+   * one is created where it has none. Answers those deliveries as they now
+   * are; none when routing sends the source nowhere (or not to the one
+   * named).
+   */
+  readonly replayRequest: (
+    id: RequestId,
+    destination: string | null,
+  ) => Call<typeof DeliveriesWire, RequestNotFound>;
 
   /** Replaces the environment's routing. */
   readonly applyRouting: (

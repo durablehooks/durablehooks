@@ -388,6 +388,7 @@ journey(
       ),
       "x-durablehooks-delivery-id": deliveryId,
       "x-durablehooks-request-id": accepted.id,
+      "x-durablehooks-attempt": "1",
     };
     // The sender's own headers that matter are among them, unchanged.
     expect(expected).toMatchObject({

@@ -40,7 +40,7 @@ import { Dot } from "#ui/status";
 import { failureOf, Problem } from "../components/Parts.ts";
 import * as Format from "#lib/format";
 import { Viewer } from "../domain/Viewer.ts";
-import { GetActivity } from "../queries/GetActivity.ts";
+import { CountDeliveries } from "../queries/CountDeliveries.ts";
 import { GetAddresses } from "../queries/GetAddresses.ts";
 import { find, ListPlaces } from "../queries/ListPlaces.ts";
 import { SessionTag } from "../queries/tags.ts";
@@ -190,12 +190,14 @@ export const EnvironmentPageNoDeps = Html.component({
       query: ListPlaces,
       args: ({ props }) => (props.viewer._tag === "SignedIn" ? {} : undefined),
     },
-    // For the count of failures beside the Deliveries tab.
-    day: {
-      query: GetActivity,
+    // For the count beside the Deliveries tab: those failed now, which a
+    // replay that delivers them takes away. Not a window's failures.
+    failed: {
+      query: CountDeliveries,
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
-        window: "24h" as const,
+        status: "failed" as const,
+        since: "all" as const,
       }),
     },
   },
@@ -239,9 +241,9 @@ export const EnvironmentPageNoDeps = Html.component({
       ? h.queries.places.value
       : [];
     const here = local ? undefined : find(places, environmentId);
-    const failed = AsyncResult.isSuccess(h.queries.day)
-      ? h.queries.day.value.failed
-      : 0;
+    const failed = AsyncResult.isSuccess(h.queries.failed)
+      ? h.queries.failed.value
+      : undefined;
     // What a sender posts to: the environment's slug when it has one, and
     // on a stack with sign-in off, `local` or the identifier itself.
     const address = local
@@ -505,7 +507,7 @@ export const EnvironmentPageNoDeps = Html.component({
             ),
           )
           .attrs({
-            href: "https://github.com/durablehooks/durablehooks#readme",
+            href: "/docs",
             target: "_blank",
             rel: "noreferrer",
           })
@@ -555,11 +557,16 @@ export const EnvironmentPageNoDeps = Html.component({
           .key(tag)
           .children(
             label,
-            tag === "Deliveries" &&
-              failed > 0 &&
-              Badge(h, { variant: "count" }).children(
-                `${Format.compact(failed)} failed`,
-              ),
+            ...(tag === "Deliveries" && failed !== undefined && failed.count > 0
+              ? [
+                  // A space of its own, so the tab is read "Deliveries 3
+                  // failed".
+                  " ",
+                  Badge(h, { variant: "count" }).children(
+                    `${Format.capped(failed)} failed`,
+                  ),
+                ]
+              : []),
           ),
       ),
     );
@@ -574,7 +581,7 @@ export const EnvironmentPageNoDeps = Html.component({
         case "Requests":
           return RequestsPage(h, { key, props: { route, now } });
         case "Request":
-          return RequestPage(h, { key, props: { route, ingest } });
+          return RequestPage(h, { key, props: { route, now, ingest } });
         case "Deliveries":
           return DeliveriesPage(h, { key, props: { route, now } });
         case "Connections":
@@ -680,7 +687,7 @@ export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
   Component.provide([
     GetAddresses.layer,
     ListPlaces.layer,
-    GetActivity.layer,
+    CountDeliveries.layer,
     SignOut.layer,
     FindRequest.layer,
   ]),

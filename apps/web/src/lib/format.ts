@@ -19,6 +19,15 @@ export const compact = (value: number): string => {
   return `${(value / 1_000_000).toFixed(1)}M`;
 };
 
+/**
+ * A count that stopped at a cap: `37`, or `100+` when there are more than
+ * it counted.
+ */
+export const capped = (counted: {
+  readonly count: number;
+  readonly more: boolean;
+}): string => `${compact(counted.count)}${counted.more ? "+" : ""}`;
+
 /** A size in bytes: `640 B`, `1.2 KB`, `4.8 MB`. */
 export const bytes = (value: number): string => {
   if (value < 1024) return `${value} B`;
@@ -100,6 +109,25 @@ export const ago = (now: DateTime.Utc, time: DateTime.Utc): string => {
   if (seconds < 30 * 86_400) return `${Math.floor(seconds / 86_400)}d ago`;
   return day(time);
 };
+
+/**
+ * A wait, in the unit a person would say it in: `30 s`, `4 min`, `2 h`,
+ * `3 d`. Whole units: a wait is jittered, so a tenth more says nothing.
+ * Never less than a second.
+ */
+export const span = (millis: number): string => {
+  const seconds = Math.max(1, Math.round(millis / 1000));
+  if (seconds < 60) return `${seconds} s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} h`;
+  return `${Math.round(hours / 24)} d`;
+};
+
+/** How long from `from` to `to`, as `span` says it. */
+export const between = (from: DateTime.Utc, to: DateTime.Utc): string =>
+  span(DateTime.toEpochMillis(to) - DateTime.toEpochMillis(from));
 
 /** An identifier cut to fit a table cell: `req_01M8E3EC4T…429G`. */
 export const shortId = (id: string): string =>

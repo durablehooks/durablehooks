@@ -36,11 +36,17 @@ const pages = [
 const rendered = await Effect.runPromise(Render.render(links));
 const home = rendered.pages.get("/") ?? "";
 const pricing = rendered.pages.get("/pricing") ?? "";
-const documents = [
+const docsDocuments = Array.from(rendered.pages).filter(([path]) =>
+  path.startsWith("/docs"),
+);
+// Every document a browser is sent: the site's pages, the docs' and the
+// 404 page are held to the same rules.
+const documents: ReadonlyArray<readonly [string, string]> = [
   ["/", home],
   ["/pricing", pricing],
   ["an unknown address", rendered.notFound],
-] as const;
+  ...docsDocuments,
+];
 
 const styles = (name: string) =>
   Bun.file(new URL(`../../src/styles/${name}`, import.meta.url)).text();
@@ -108,8 +114,16 @@ describe("every page", () => {
       expect(body.match(/<h1[ >]/g)).toHaveLength(1);
     });
 
-    test(`${path} runs nothing: no script, no inline style, no handler`, () => {
-      expect(body).not.toContain("<script");
+    test(`${path} runs nothing of its own: no inline script or style, no handler`, () => {
+      const scripts = body.match(/<script[^>]*>[^<]*<\/script>/g) ?? [];
+      // A docs page loads the docs' script, from this origin; no other
+      // page loads any.
+      expect(scripts).toEqual(
+        path.startsWith("/docs")
+          ? ['<script defer src="/assets/docs.js"></script>']
+          : [],
+      );
+      expect(body.match(/<script/g) ?? []).toHaveLength(scripts.length);
       expect(body).not.toContain("<style");
       expect(body).not.toContain("style=");
       expect(body).not.toMatch(/\son[a-z]+=/);
@@ -170,13 +184,17 @@ describe("every page", () => {
       }
     });
 
-    test(`${path} offers nothing to fill in or press`, () => {
-      for (const control of ["<form", "<input", "<button", "<select"]) {
-        expect({ control, found: body.includes(control) }).toEqual({
-          control,
-          found: false,
-        });
+    test(`${path} offers nothing to fill in or press until a script shows it`, () => {
+      expect(body).not.toContain("<form");
+      expect(body).not.toContain("<select");
+      // The docs' controls are hidden until their script shows them, and
+      // the search field is in a dialog that is closed.
+      for (const button of body.match(/<button[^>]*>/g) ?? []) {
+        expect(button).toMatch(/\shidden[\s=>]/);
       }
+      const outsideDialogs = body.replace(/<dialog[\s\S]*?<\/dialog>/g, "");
+      expect(outsideDialogs).not.toContain("<input");
+      expect(body.match(/<dialog[^>]*\sopen/g) ?? []).toHaveLength(0);
     });
   }
 });
@@ -237,7 +255,7 @@ describe("the home page", () => {
       ).toHaveCount(2);
       s.expect(HtmlLocator.role("link", { name: "Read docs" })).toHaveAttribute(
         "href",
-        `${Links.repository}#readme`,
+        "/docs",
       );
       s.expect(
         HtmlLocator.role("link", { name: "View pricing" }),
@@ -411,7 +429,8 @@ describe("the links", () => {
     const fork = Links.make("https://example.com/fork", { pricing: "/plans" });
 
     expect(fork.github).toBe("https://example.com/fork");
-    expect(fork.docs).toBe("https://example.com/fork#readme");
+    expect(fork.apiReference).toBe("https://example.com/fork#readme");
+    expect(fork.docs).toBe("/docs");
     expect(fork.pricing).toBe("/plans");
     expect(fork.signUp).toBe("/app/sign-up");
   });

@@ -2,6 +2,9 @@
  * How another Worker talks to one environment: the object's calls, with
  * arguments encoded and results decoded back into domain values.
  *
+ * It is the one way to reach an environment's object, because it is the one
+ * place that looks the object up in the EU jurisdiction (`Jurisdiction.ts`).
+ *
  * **Example** (Calling an environment from a Worker)
  *
  * ```ts
@@ -12,8 +15,10 @@
  * ```
  */
 import type {
+  CountDeliveriesQuery,
   ListDeliveriesQuery,
   RecordAttemptInput,
+  ReplayDeliveriesQuery,
 } from "@durablehooks/delivery/application/Deliveries";
 import type {
   IncomingRequest,
@@ -33,7 +38,10 @@ import type {
 import {
   ActivityWire,
   AppliedRoutingWire,
+  CountQueryWire,
   DeliveriesQueryWire,
+  DeliveriesWire,
+  DeliveryCountWire,
   DeliveryDetailsWire,
   DeliveryDetailWire,
   DeliveryPageWire,
@@ -44,12 +52,15 @@ import {
   PresenceWire,
   ReceivedWire,
   RecordAttemptWire,
+  ReplayedBatchWire,
+  ReplayQueryWire,
   RequestPageWire,
   RequestsQueryWire,
   RequestWire,
   RoutingDefinitionWire,
   SinceWire,
 } from "./Environment.ts";
+import * as Jurisdiction from "./Jurisdiction.ts";
 
 // Both sides encode and decode with the same Schemas, from the same build.
 // If a value does not decode or encode, the two sides disagree: a defect.
@@ -67,11 +78,13 @@ const decodeRequest = decode(RequestWire);
 const decodeRequestPage = decode(RequestPageWire);
 const decodeDelivery = decode(DeliveryWire);
 const decodeDeliveryPage = decode(DeliveryPageWire);
+const decodeDeliveryCount = decode(DeliveryCountWire);
 const decodeDeliveryDetail = decode(DeliveryDetailWire);
 const decodeDeliveryDetails = decode(DeliveryDetailsWire);
 const decodeActivity = decode(ActivityWire);
 const encodeRequestsQuery = encode(RequestsQueryWire);
 const encodeDeliveriesQuery = encode(DeliveriesQueryWire);
+const encodeCountQuery = encode(CountQueryWire);
 const decodeJob = decode(DispatchJobWire);
 const decodeRouting = decode(AppliedRoutingWire);
 const encodeAttempt = encode(RecordAttemptWire);
@@ -79,6 +92,9 @@ const encodeDefinition = encode(RoutingDefinitionWire);
 const decodePresence = decode(PresenceWire);
 const decodeSince = decode(SinceWire);
 const decodePausedSince = decode(PausedSinceWire);
+const encodeReplayQuery = encode(ReplayQueryWire);
+const decodeReplayed = decode(ReplayedBatchWire);
+const decodeDeliveries = decode(DeliveriesWire);
 
 /**
  * The call never got an answer from the environment object: the object could
@@ -106,9 +122,15 @@ export interface EnvironmentStub extends EnvironmentRpc {
   >;
 }
 
-/** The namespace a Worker gets from `yield* Environment.from(EnvironmentHost)`. */
+/**
+ * The namespace a Worker gets from `yield* Environment.from(EnvironmentHost)`.
+ * Only its jurisdiction is used: the unrestricted namespace gives the same
+ * name a different object, one that holds none of the environment's data.
+ */
 export interface EnvironmentNamespace<Stub extends EnvironmentStub> {
-  readonly getByName: (name: string) => Stub;
+  readonly jurisdiction: (jurisdiction: typeof Jurisdiction.jurisdiction) => {
+    readonly getByName: (name: string) => Stub;
+  };
 }
 
 export const make = <Stub extends EnvironmentStub>(
@@ -116,8 +138,12 @@ export const make = <Stub extends EnvironmentStub>(
   environmentId: EnvironmentId,
 ) => {
   // The object's name is the environment's identifier, so the same
-  // environment always reaches the same instance.
-  const stub = namespace.getByName(environmentId);
+  // environment always reaches the same instance. This is the only lookup:
+  // every object lives in the EU jurisdiction, and a lookup outside it
+  // would reach another object of the same name.
+  const stub = namespace
+    .jurisdiction(Jurisdiction.jurisdiction)
+    .getByName(environmentId);
 
   // A call that fails in transit fails with Alchemy's `RpcCallError`, which
   // the object's declared errors do not mention. Name it here, so callers
@@ -158,6 +184,12 @@ export const make = <Stub extends EnvironmentStub>(
         Effect.flatMap(decodeDeliveryPage),
       ),
 
+    countDeliveries: (query: CountDeliveriesQuery) =>
+      encodeCountQuery(query).pipe(
+        Effect.flatMap((wire) => reachable(stub.countDeliveries(wire))),
+        Effect.flatMap(decodeDeliveryCount),
+      ),
+
     getDelivery: (id: DeliveryId) =>
       reachable(stub.getDelivery(id)).pipe(
         Effect.flatMap(decodeDeliveryDetail),
@@ -177,6 +209,21 @@ export const make = <Stub extends EnvironmentStub>(
       encodeAttempt(input).pipe(
         Effect.flatMap((wire) => reachable(stub.recordAttempt(wire))),
         Effect.flatMap(decodeDelivery),
+      ),
+
+    replayDelivery: (id: DeliveryId) =>
+      reachable(stub.replayDelivery(id)).pipe(Effect.flatMap(decodeDelivery)),
+
+    replayDeliveries: (query: ReplayDeliveriesQuery) =>
+      encodeReplayQuery(query).pipe(
+        Effect.flatMap((wire) => reachable(stub.replayDeliveries(wire))),
+        Effect.flatMap(decodeReplayed),
+      ),
+
+    /** To `destination` only, or with `null` to every one routing gives. */
+    replayRequest: (id: RequestId, destination: string | null) =>
+      reachable(stub.replayRequest(id, destination)).pipe(
+        Effect.flatMap(decodeDeliveries),
       ),
 
     applyRouting: (definition: RoutingDefinition) =>

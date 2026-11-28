@@ -141,6 +141,12 @@ export class OperatorDelivery extends Schema.Class<OperatorDelivery>(
   status: DeliveryStatus,
   createdAt: Schema.DateTimeUtc,
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  /**
+   * When its next attempt may be made. For a pending delivery with
+   * attempts behind it that is still ahead, it is waiting to be retried
+   * then.
+   */
+  readyAt: Schema.DateTimeUtc,
   attemptCount: Schema.Int,
   /** The kind of the last attempt's outcome: the kind of failure, if any. */
   lastOutcome: Schema.NullOr(OutcomeKind),
@@ -155,6 +161,7 @@ export const OperatorSourceActivity = Schema.Struct({
   received: Schema.Int,
   delivered: Schema.Int,
   failed: Schema.Int,
+  retried: Schema.Int,
 });
 
 /** An environment's counts over a window, without its destinations' names. */
@@ -167,6 +174,8 @@ export class OperatorActivity extends Schema.Class<OperatorActivity>(
   received: Schema.Int,
   delivered: Schema.Int,
   failed: Schema.Int,
+  /** Attempts in the window that failed and are to be tried again. */
+  retried: Schema.Int,
   /** Pending now, whenever they were created. */
   pending: Schema.Int,
   responseMillis: Schema.NullOr(

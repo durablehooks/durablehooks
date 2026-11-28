@@ -54,8 +54,9 @@ export const requests = sqliteTable(
     /** Copied out of `body` so a list can show it without reading the body. */
     bodySize: integer("body_size").notNull(),
     /**
-     * How many deliveries routing gave the request. Fixed when it is
-     * stored, like the request itself.
+     * How many deliveries the request has: those routing gave it when it was
+     * stored, and any a replay has given it since, added in the same
+     * transaction. 0 for a request that has been sent nowhere.
      */
     deliveryCount: integer("delivery_count").notNull().default(0),
     body: bytes("body").notNull(),
@@ -63,8 +64,9 @@ export const requests = sqliteTable(
   (table) => [
     // A list narrowed to one source, newest first.
     index("requests_source_id").on(table.source, table.id),
-    // Only requests routing sent nowhere are in it, so listing them stays
-    // cheap however many requests an environment has.
+    // Only requests that have no delivery are in it, so listing them stays
+    // cheap however many requests an environment has. A replay that gives
+    // one a delivery takes it out.
     index("requests_unrouted")
       .on(table.id)
       .where(sql`delivery_count = 0`),
@@ -123,14 +125,18 @@ export const deliveries = sqliteTable(
     requestId: text("request_id").notNull(),
     /** Copied from the request so deliveries can be counted by source. */
     source: text("source"),
-    /** The destination's name when the delivery was created. */
+    /** The destination's name: fixed, as the delivery is one per name. */
     destination: text("destination").notNull(),
-    /** The URL the delivery was created for. Routing may change later. */
+    /**
+     * Where the next attempt goes: the destination's URL when the delivery
+     * was created, or when it was last handed out if routing had changed it
+     * by then. Each attempt keeps the URL it went to.
+     */
     url: text("url").notNull(),
     /**
-     * How long the destination is given to answer, in seconds, fixed when
-     * the delivery was created. Deliveries from before destinations had a
-     * timeout of their own were all given 30, which the default fills in.
+     * How long the destination is given to answer, in seconds, kept as
+     * `url` is. Deliveries from before destinations had a timeout of their
+     * own were all given 30, which the default fills in.
      */
     timeoutSeconds: integer("timeout_seconds").notNull().default(30),
     /**
@@ -145,8 +151,16 @@ export const deliveries = sqliteTable(
     /** Milliseconds since the Unix epoch. */
     createdAt: integer("created_at").notNull(),
     completedAt: integer("completed_at"),
+    /**
+     * When the next attempt may be made: milliseconds since the Unix epoch.
+     * Moved to the end of a wait for a retry, and to now by a replay.
+     * `NULL` on deliveries from before retries, which read as `created_at`.
+     */
+    readyAt: integer("ready_at"),
     /** How many attempts have been recorded. */
     attemptCount: integer("attempt_count").notNull().default(0),
+    /** Automatic retries scheduled since the delivery was last opened. */
+    retries: integer("retries").notNull().default(0),
     /** Copied from the last attempt: `Responded`, `Unreachable`, `TimedOut`. */
     lastOutcome: text("last_outcome"),
     /** Copied from the last attempt so a list can show it. */
@@ -189,6 +203,8 @@ export const attempts = sqliteTable(
     deliveryId: text("delivery_id").notNull(),
     /** 1 for a delivery's first attempt. */
     number: integer("number").notNull(),
+    /** Where it was sent. `NULL` on attempts from before this was kept. */
+    url: text("url"),
     /** Milliseconds since the Unix epoch. */
     startedAt: integer("started_at").notNull(),
     durationMillis: integer("duration_millis").notNull(),
@@ -219,8 +235,9 @@ const bucket = (name: string) => integer(name).notNull().default(0);
 
 /**
  * How many deliveries settled in each five-minute slot, by source and
- * destination, and how long their attempts took. A row is added to in the
- * same transaction as the attempt it counts.
+ * destination, how many attempts left theirs to be retried, and how long
+ * every attempt took. A row is added to in the same transaction as the
+ * attempt it counts.
  */
 export const deliveryStats = sqliteTable(
   "delivery_stats",
@@ -232,6 +249,8 @@ export const deliveryStats = sqliteTable(
     destination: text("destination").notNull(),
     delivered: integer("delivered").notNull().default(0),
     failed: integer("failed").notNull().default(0),
+    /** Attempts that failed and left their delivery pending for a retry. */
+    retried: integer("retried").notNull().default(0),
     // One column per duration bucket, so a slot is added to with one
     // statement and a window is summed by the database.
     d00: bucket("d00"),

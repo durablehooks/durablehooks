@@ -22,7 +22,7 @@ const bodyOf = (reply: Site.Reply): string => {
   return reply.body ?? "";
 };
 
-const pages = ["/", "/pricing"] as const;
+const pages = ["/", "/pricing", "/docs", "/docs/routing", "/docs/cli"] as const;
 
 describe("pages", () => {
   for (const path of pages) {
@@ -36,7 +36,9 @@ describe("pages", () => {
       );
       expect(reply.headers.etag).toMatch(/^"[0-9a-f]+"$/);
       expect(reply.headers["content-security-policy"]).toBe(
-        Site.contentSecurityPolicy,
+        path.startsWith("/docs")
+          ? Site.docsContentSecurityPolicy
+          : Site.contentSecurityPolicy,
       );
       expect(reply.headers["x-frame-options"]).toBe("DENY");
       expect(reply.headers["x-content-type-options"]).toBe("nosniff");
@@ -63,6 +65,8 @@ describe("pages", () => {
   it("serves whatever it was given, rendered", () => {
     const other = Site.make({
       pages: new Map([["/about", "<p>About</p>"]]),
+      texts: new Map(),
+      scripted: new Set(),
       notFound: "<p>Nothing</p>",
     });
 
@@ -84,6 +88,76 @@ describe("pages", () => {
       'href="https://example.com/fork#readme"',
     );
     expect(rendered.pages.get("/")).not.toContain(Links.repository);
+  });
+});
+
+describe("the docs", () => {
+  it("are pages of the site, each at its address", () => {
+    expect(bodyOf(get("/docs"))).toContain("Three ways in");
+    expect(bodyOf(get("/docs/cli"))).toContain("dh login");
+    expect(get("/docs").headers.etag).not.toBe(get("/docs/cli").headers.etag);
+  });
+
+  it("redirect a trailing slash, as every page does", () => {
+    for (const path of ["/docs/", "/docs/cli/"]) {
+      const reply = get(path);
+      expect(reply.status).toBe(308);
+      expect(reply.headers.location).toBe(path.slice(0, -1));
+    }
+  });
+
+  it("answer an address they do not have with the site's 404 page", () => {
+    for (const path of ["/docs/nope", "/docs/cli/more", "/docs/index"]) {
+      const reply = get(path);
+      expect(reply.status).toBe(404);
+      expect(bodyOf(reply)).toContain("Page not found");
+    }
+  });
+
+  it("serve llms.txt as text, with the pages' headers", () => {
+    const reply = get("/docs/llms.txt");
+
+    expect(reply.status).toBe(200);
+    expect(reply.headers["content-type"]).toBe("text/plain; charset=utf-8");
+    expect(reply.headers["content-security-policy"]).toBe(
+      Site.contentSecurityPolicy,
+    );
+    expect(reply.headers["x-content-type-options"]).toBe("nosniff");
+    expect(bodyOf(reply).startsWith("# Durablehooks docs\n")).toBe(true);
+    expect(get("/docs/llms.txt", reply.headers.etag).status).toBe(304);
+    expect(
+      site.respond({ method: "HEAD", path: "/docs/llms.txt" }).body,
+    ).toBeNull();
+  });
+});
+
+describe("the policy the docs are sent with", () => {
+  const policy = Site.docsContentSecurityPolicy;
+
+  it("is the site's, with scripts and fetches from this origin", () => {
+    expect(policy).toBe(
+      `${Site.contentSecurityPolicy.replace("script-src 'none'", "script-src 'self'")}; connect-src 'self'`,
+    );
+    expect(policy).not.toContain("unsafe-inline");
+    expect(policy).not.toContain("unsafe-eval");
+    expect(policy).toContain("default-src 'none'");
+  });
+
+  it("is sent with the docs pages only", () => {
+    for (const path of ["/", "/pricing", "/nope", "/docs/nope"]) {
+      expect(get(path).headers["content-security-policy"]).toBe(
+        Site.contentSecurityPolicy,
+      );
+    }
+    for (const path of ["/docs", "/docs/cli"]) {
+      expect(get(path).headers["content-security-policy"]).toBe(policy);
+      expect(
+        get(path, get(path).headers.etag).headers["content-security-policy"],
+      ).toBe(policy);
+    }
+    expect(get("/docs/llms.txt").headers["content-security-policy"]).toBe(
+      Site.contentSecurityPolicy,
+    );
   });
 });
 

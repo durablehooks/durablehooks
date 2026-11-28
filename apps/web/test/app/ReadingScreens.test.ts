@@ -100,10 +100,9 @@ describe("OverviewPage", () => {
       s.expect(Locator.text("Internal Server Error")).toExist();
       s.expect(Locator.text("Timed out after 30.0 s")).toExist();
       s.expect(Locator.text("6m ago")).toHaveCount(2);
-      s.expect(HtmlLocator.role("link", { name: "user-sync" })).toHaveAttribute(
-        "href",
-        `/env/${environmentId}/requests/${requestId(1)}`,
-      );
+      s.expect(
+        Locator.attr("href", `/env/${environmentId}/requests/${requestId(1)}`),
+      ).toHaveText("user-sync");
       s.expect(Locator.text("96.7%")).toExist();
       s.expect(Locator.text("Not routed")).toExist();
       s.expect(HtmlLocator.role("link", { name: "stripe" })).toHaveAttribute(
@@ -148,7 +147,8 @@ describe("DeliveriesPage", () => {
         now,
       });
       s.loaded("routing", routing())
-        .loaded("day", activity())
+        .loaded("failed", { count: 40, more: false })
+        .loaded("pending", { count: 3, more: false })
         .loaded("page", {
           items: [
             delivery(1),
@@ -193,7 +193,8 @@ describe("DeliveriesPage", () => {
         now,
       });
       s.loaded("routing", routing())
-        .loaded("day", activity())
+        .loaded("failed", { count: 0, more: false })
+        .loaded("pending", { count: 0, more: false })
         .loaded("page", { items: [], next: null });
 
       // A scene shows this screen's own markup and not a child's, so the
@@ -231,6 +232,7 @@ describe("RequestPage", () => {
       id: AttemptId.make(`att_01M8E3EC4TV8ZV9Y0EM9DK42${number}0`),
       deliveryId: deliveryId(1),
       number,
+      url: "https://api.acme.test/webhooks/clerk",
       startedAt: DateTime.makeUnsafe("2026-11-27T08:55:09Z"),
       durationMillis: 184,
       outcome: new Responded({
@@ -244,6 +246,7 @@ describe("RequestPage", () => {
       route: AppRoute.Request({
         params: { ...params, requestId: requestId(1) },
       }),
+      now,
       ingest,
     });
 

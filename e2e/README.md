@@ -296,6 +296,7 @@ be seen from outside are written this way too.
 | `local/cli`                 | `dh` with no flags, mistakes, no stack, `--json`, `--help` everywhere                                                                                                               |
 | `local/listen`              | connects their machine with `dh listen`; a webhook `via: "listen"` reaches their app through it; one sent while it was stopped; a host off the machine refused, then `--allow-host` |
 | `local/dashboard`           | watches a webhook arrive and be delivered in the local dashboard, in Chrome: the live list, the request, the overview, connections                                                  |
+| `local/docs`                | a reader searches the docs from the keyboard, lands on a page and heading, and copies a command, in Chrome                                                                          |
 | `hosted/first-login`        | an owner's first `dh login`                                                                                                                                                         |
 | `hosted/sign-in-page`       | approving `dh login` in the dashboard, in Chrome: sign-up, a stranger, Deny, a bad code, signing out, its headers                                                                   |
 | `hosted/dashboard`          | a new person signs up in the dashboard, in Chrome: the workspace and environment made for them, a first webhook, a key, members, signing out                                        |

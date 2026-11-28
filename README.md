@@ -8,10 +8,10 @@ is written and acknowledged where it arrives. It is written in
 [Effect](https://effect.website) and deployed with
 [Alchemy](https://alchemy.run).
 
-> **Status: early.** It receives webhooks, routes them, and delivers each
-> one once, on your machine. It does not retry or replay yet. Sign-in, API
-> keys and per-environment ingest addresses are built and tested locally,
-> but it has not been deployed. `bun run dev` runs with sign-in off, so do
+> **Status: early.** It receives webhooks, routes them, delivers them,
+> retries the ones that fail and replays any of them on request. Sign-in,
+> API keys and per-environment ingest addresses are built and tested
+> locally, but it has not been deployed. `bun run dev` runs with sign-in off, so do
 > not put that stack on the internet: its ingest and API endpoints are open
 > to anyone who can reach them.
 
@@ -20,9 +20,16 @@ is written and acknowledged where it arrives. It is written in
 - An ingest endpoint that stores any webhook, with its exact bytes.
 - Routing from a small TypeScript config file: which source goes to which
   destinations.
-- Delivery: each webhook is sent once to every connected destination, byte
-  for byte, and the attempt is recorded with its status, timing and the start
+- Delivery: each webhook is sent to every connected destination, byte for
+  byte, and every attempt is recorded with its status, timing and the start
   of the response.
+- Retries: a delivery that fails is tried again after 30 seconds, then at
+  growing waits, ten attempts in all over about a day. A retry goes to the
+  destination's URL as routing has it then, so fixing a URL fixes the
+  deliveries still waiting.
+- Replay: any delivery can be attempted again by hand, as another attempt
+  of the same delivery; so can every failed one at once, or a whole
+  request, which also reaches destinations connected since it arrived.
 - `dh listen`: a hosted environment hands the deliveries of destinations
   that say `via: "listen"` to your machine, which sends them to the app you
   are developing and reports back.
@@ -68,7 +75,19 @@ bun dh send github -d @push.json   # a body from a file; -d - reads standard inp
 ```
 
 `bun dh requests get <id>` and `bun dh deliveries get <id>` show one in
-full: headers, body, and every attempt.
+full: headers, body, and every attempt. A delivery that failed and will be
+retried gets a line in `dh tail` for each failed attempt, saying when the
+next one is. To send something again:
+
+```bash
+bun dh deliveries replay <id>        # one delivery, whatever became of it
+bun dh deliveries replay --failed    # every failed one; --destination and --since narrow it
+bun dh requests replay <id>          # a request, to wherever routing sends its source now
+```
+
+A receiver can tell attempts apart: each carries
+`x-durablehooks-delivery-id`, the same for every attempt of a delivery, and
+`x-durablehooks-attempt`, its number.
 
 Acme (`e2e/acme.ts`) stands in for the outside world: it receives
 deliveries at `/hooks/<name>`, and sends webhooks as Stripe or GitHub would.
@@ -153,7 +172,8 @@ web Worker.
 
 ## Where it is going
 
-Retries and replay, then the dashboard pushed live over the relay's socket.
+The dashboard pushed live over the relay's socket, then trace views and
+outbound webhooks.
 The plan and the reasoning behind the architecture are in
 [docs/definition.md](docs/definition.md); the relay's design is in
 [docs/relay.md](docs/relay.md).

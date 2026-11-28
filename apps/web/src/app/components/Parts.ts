@@ -1,5 +1,5 @@
 /**
- * The pieces every screen says the same things with: a delivery's status,
+ * The pieces every screen says the same things with: a delivery's state,
  * a summary of a request's deliveries, what a destination answered, and
  * what a list shows when it could not be read. The look of each is the
  * component library's; what they say is the dashboard's.
@@ -7,7 +7,7 @@
 import type { DeliveryCounts } from "@durablehooks/delivery/application/Requests";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { Html } from "@effect/ui/html";
-import { Option } from "effect";
+import { type DateTime, Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
@@ -15,6 +15,7 @@ import { Code } from "#ui/code";
 import { State } from "#ui/state";
 import { Dot, DotRow, Status, type Tone } from "#ui/status";
 import * as Format from "#lib/format";
+import * as DeliveryState from "../domain/DeliveryState.ts";
 import type { Failure } from "../services/Failure.ts";
 
 const tones: Readonly<Record<Delivery["status"], Tone>> = {
@@ -23,15 +24,39 @@ const tones: Readonly<Record<Delivery["status"], Tone>> = {
   pending: "warning",
 };
 
-const labels: Readonly<Record<Delivery["status"], string>> = {
-  delivered: "Delivered",
-  failed: "Failed",
-  pending: "Pending",
+/**
+ * The dot of each state. Retrying is still pending, and has the same open
+ * ring: the words beside it say the rest.
+ */
+export const stateTones: Readonly<
+  Record<DeliveryState.DeliveryState["_tag"], Tone>
+> = {
+  Delivered: "success",
+  Failed: "destructive",
+  Retrying: "warning",
+  Pending: "warning",
 };
 
-/** A delivery's state, as a dot and a word. */
-export const DeliveryStatus = <M>(h: Html.H<M>, status: Delivery["status"]) =>
-  Status(h).children(Dot(h, { tone: tones[status] }), labels[status]);
+/**
+ * A delivery's state, as a dot and a word. One that is retrying says when
+ * its next attempt is, with the exact moment for a pointer.
+ */
+export const DeliveryStatus = <M>(
+  h: Html.H<M>,
+  state: DeliveryState.DeliveryState,
+  now: DateTime.Utc,
+) =>
+  Status(h).children(
+    Dot(h, { tone: stateTones[state._tag] }),
+    DeliveryState.label(state),
+    state._tag === "Retrying" && [
+      " ",
+      h.span
+        .class(cn("text-muted-foreground max-md:hidden"))
+        .attr("title", Format.moment(state.nextAttemptAt))
+        .children(`in ${Format.between(now, state.nextAttemptAt)}`),
+    ],
+  );
 
 /**
  * Where a request's deliveries stand: a dot for each, and the count that

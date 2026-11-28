@@ -5,6 +5,7 @@ import { Query } from "@effect/ui";
 import { Effect, Layer } from "effect";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
+import { DeliveriesTag } from "./tags.ts";
 
 /**
  * What an environment received and delivered over a window. Read again
@@ -19,6 +20,7 @@ export class GetActivity extends Query.Service<GetActivity>()(
     error: Failure.Failure,
     staleTime: "3 seconds",
     refetchInterval: "5 seconds",
+    tags: [DeliveriesTag],
   },
 ) {
   static readonly layer = this.toLayer(

@@ -25,6 +25,7 @@
     "@durablehooks/api": "workspace:*",
     "@durablehooks/api-worker": "workspace:*",
     "@durablehooks/delivery": "workspace:*",
+    "@durablehooks/docs-kit": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/routing": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",

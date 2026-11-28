@@ -12,23 +12,64 @@ import * as Format from "#lib/format";
 import { Code } from "#ui/code";
 import { Dot, Status, type Tone } from "#ui/status";
 
+import { DateTime } from "effect";
+
 type DeliveryStatus = OperatorDelivery["status"];
 
-const tones: Readonly<Record<DeliveryStatus, Tone>> = {
+/**
+ * Where a delivery stands. The contract has three statuses; a pending
+ * delivery that has been attempted and waits out the wait before its next
+ * attempt is retrying, read off `readyAt` and the time now, as the
+ * dashboard reads it. A retry is what Durablehooks does on its own.
+ */
+type Standing = DeliveryStatus | "retrying";
+
+const standingOf = (
+  delivery: Pick<OperatorDelivery, "status" | "attemptCount" | "readyAt">,
+  now: DateTime.Utc,
+): Standing =>
+  delivery.status === "pending" &&
+  delivery.attemptCount > 0 &&
+  DateTime.isGreaterThan(delivery.readyAt, now)
+    ? "retrying"
+    : delivery.status;
+
+const tones: Readonly<Record<Standing, Tone>> = {
   delivered: "success",
   failed: "destructive",
   pending: "warning",
+  retrying: "warning",
 };
 
-const labels: Readonly<Record<DeliveryStatus, string>> = {
+const labels: Readonly<Record<Standing, string>> = {
   delivered: "Delivered",
   failed: "Failed",
   pending: "Pending",
+  retrying: "Retrying",
 };
 
-/** A delivery's state, as a dot and a word. */
-export const DeliveryState = <M>(h: Html.H<M>, status: DeliveryStatus) =>
-  Status(h).children(Dot(h, { tone: tones[status] }), labels[status]);
+/**
+ * A delivery's state, as a dot and a word, and for one waiting to be
+ * retried, when its next attempt is.
+ */
+export const DeliveryState = <M>(
+  h: Html.H<M>,
+  delivery: Pick<OperatorDelivery, "status" | "attemptCount" | "readyAt">,
+  now: DateTime.Utc,
+) => {
+  const standing = standingOf(delivery, now);
+  return Status(h).children(
+    Dot(h, { tone: tones[standing] }),
+    labels[standing],
+    standing === "retrying" &&
+      h.span
+        .class(cn("font-normal text-muted-foreground"))
+        .attr("title", Format.moment(delivery.readyAt))
+        .children(
+          ` · next attempt in ${Format.between(now, delivery.readyAt)}`,
+        ),
+  );
+};
 
 /** Who sends a delivery: the cloud's dispatcher, or a machine running `dh listen`. */
 export const via: Readonly<Record<OperatorDelivery["via"], string>> = {

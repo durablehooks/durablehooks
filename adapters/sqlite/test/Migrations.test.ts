@@ -34,9 +34,11 @@ const migrationsBefore = (name: string) => {
 
 const before = migrationsBefore("_delivery_timeout");
 const beforeVia = migrationsBefore("_delivery_via");
+const beforeRetries = migrationsBefore("_retries");
 afterAll(() => {
   rmSync(before, { recursive: true, force: true });
   rmSync(beforeVia, { recursive: true, force: true });
+  rmSync(beforeRetries, { recursive: true, force: true });
 });
 
 const deliveryId = DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
@@ -119,6 +121,57 @@ describe("Migrations", () => {
         expect(delivery.via).toBe("dispatch");
         expect(delivery.timeoutSeconds).toBe(5);
         expect(delivery.status).toBe("pending");
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "a delivery stored before retries was ready when it was created, and its attempts say nowhere",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder: beforeRetries });
+        const sql = yield* SqliteClient.SqliteClient;
+        yield* sql`
+          INSERT INTO deliveries
+            (id, environment_id, request_id, destination, url, status, created_at, due_at, attempt_count)
+          VALUES
+            (${deliveryId}, 'env_01JDK3V8Q2Z5X7W9B4N6M0R1TC', 'req_01JDK3V8Q2Z5X7W9B4N6M0R1TC',
+             'app', 'http://localhost:3000/hooks', 'failed', 1764158400000, NULL, 1)
+        `;
+        yield* sql`
+          INSERT INTO attempts
+            (id, delivery_id, number, started_at, duration_millis, outcome)
+          VALUES
+            ('att_01JDK3V8Q2Z5X7W9B4N6M0R1TC', ${deliveryId}, 1, 1764158401000, 12,
+             '{"_tag":"Unreachable","reason":"connection refused"}')
+        `;
+        const columnsBefore = yield* sql<{ name: string }>`
+          SELECT name FROM pragma_table_info('deliveries')
+        `;
+
+        yield* migrate(db, { migrationsFolder });
+        const { found, attempts } = yield* Effect.gen(function* () {
+          const repository = yield* DeliveryRepository;
+          return {
+            found: yield* repository.findById(deliveryId),
+            attempts: yield* repository.attemptsOf(deliveryId),
+          };
+        }).pipe(
+          Effect.provide(
+            DeliveryRepositorySqlite.layer.pipe(
+              Layer.provide(Layer.succeed(Database, db)),
+            ),
+          ),
+        );
+
+        expect(columnsBefore.map((column) => column.name)).not.toContain(
+          "ready_at",
+        );
+        const delivery = Option.getOrThrow(found);
+        expect(delivery.readyAt).toEqual(delivery.createdAt);
+        expect(delivery.retries).toBe(0);
+        expect(delivery.status).toBe("failed");
+        expect(attempts.map((attempt) => attempt.url)).toEqual([null]);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 

@@ -3,12 +3,23 @@
  * request connected to three destinations has three deliveries, and each
  * succeeds or fails on its own.
  *
- * It remembers the URL it was created for, how long its destination was
- * given to answer, and who sends it. Routing may change afterwards; what a
- * delivery was meant to do does not.
+ * It is the fixed unit: one per request and destination, for good. It may
+ * be attempted many times, by retries and by replays, and every attempt is
+ * one of its own. A replay never makes a copy of it.
+ *
+ * Who sends it is fixed when it is created. Where it goes is not: each
+ * attempt goes where its destination points when the attempt is handed out
+ * (`retargeted`), so a destination given a new URL or timeout reaches the
+ * deliveries still owed to it. Each attempt records the URL it went to.
+ *
+ * A delivery the dispatcher sends is tried again when an attempt fails, on
+ * the waits of `RetrySchedule`, and fails only once they are used up. While
+ * it waits it is pending, with attempts behind it and a `readyAt` ahead of
+ * it, and nobody may send it before then. One a machine sends is never
+ * retried: its one attempt settles it.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { DateTime, Duration, Effect, Schema } from "effect";
+import { DateTime, Duration, Effect, Option, Schema } from "effect";
 import {
   type Attempt,
   OutcomeKind,
@@ -17,11 +28,13 @@ import {
 } from "./Attempt.ts";
 import { DeliveryId } from "./DeliveryId.ts";
 import { RequestId } from "./RequestId.ts";
+import * as RetrySchedule from "./RetrySchedule.ts";
 
 /**
- * - `pending`: no attempt has been recorded yet.
+ * - `pending`: still owed an attempt. Either none has been made, or the
+ *   last one failed and another is scheduled (`readyAt`).
  * - `delivered`: the destination answered an attempt with a 2xx status.
- * - `failed`: an attempt was made and did not succeed.
+ * - `failed`: the last attempt did not succeed, and no other will be made.
  */
 export const DeliveryStatus = Schema.Literals([
   "pending",
@@ -50,7 +63,10 @@ export const TimeoutSeconds = Schema.Int.check(
 export const DeliveryVia = Schema.Literals(["dispatch", "listen"]);
 export type DeliveryVia = typeof DeliveryVia.Type;
 
-/** Where a delivery is to go, as the delivery context needs to know it. */
+/**
+ * Where a delivery is to go, as the delivery context needs to know it: what
+ * routing has for its destination at the time it is asked.
+ */
 export const DeliveryTarget = Schema.Struct({
   /** The destination's name, for people. */
   destination: Schema.NonEmptyString,
@@ -61,9 +77,9 @@ export const DeliveryTarget = Schema.Struct({
 export type DeliveryTarget = typeof DeliveryTarget.Type;
 
 /**
- * How long a new delivery waits before it is put on the queue a second time.
- * A message is normally picked up within a second or two, so one that is
- * still unclaimed after this long is taken to be lost.
+ * How long a delivery that is ready waits before it is put on the queue a
+ * second time. A message is normally picked up within a second or two, so
+ * one that is still unclaimed after this long is taken to be lost.
  */
 export const requeueAfter = Duration.seconds(30);
 
@@ -79,10 +95,11 @@ export const claimLease = Duration.seconds(90);
 
 /**
  * How long a delivery that goes `via: "listen"` waits for a machine to take
- * it, from when it was created. The common gap is seconds: `dh listen`
- * restarted, a laptop waking. A delivery nobody has taken by then fails, so
- * a weekend of webhooks does not pour into a laptop on Monday, and the
- * sweep is not left carrying deliveries nobody will take.
+ * it, from when it was last ready: when it was created, or last replayed.
+ * The common gap is seconds: `dh listen` restarted, a laptop waking. A
+ * delivery nobody has taken by then fails, so a weekend of webhooks does not
+ * pour into a laptop on Monday, and the sweep is not left carrying
+ * deliveries nobody will take.
  */
 export const maxWaitForMachine = Duration.hours(1);
 
@@ -117,19 +134,44 @@ export type WhenDue =
   | { readonly _tag: "GiveUp"; readonly reason: string };
 
 /**
+ * What replaying a delivery by hand comes to.
+ *
+ * - `Reopened`: it was settled, or waiting for a retry. It is pending again
+ *   as `delivery`, ready now, at the start of its schedule.
+ * - `Owed`: it is already pending and ready, and nobody holds it. Nothing
+ *   about it changes; its sender may be told of it again.
+ * - `Sending`: someone is sending it right now. It is left exactly as it is.
+ */
+export type Replay =
+  | { readonly _tag: "Reopened"; readonly delivery: Delivery }
+  | { readonly _tag: "Owed" }
+  | { readonly _tag: "Sending" };
+
+/**
  * How long a pending delivery is left before it is looked at again: as
- * long as it has been pending, at least `requeueAfter` and at most
- * `maxRequeueDelay`. Doubling as it ages, so one that stays pending does
- * not call on its sender again and again.
+ * long as it has been ready and unsent, at least `requeueAfter` and at most
+ * `maxRequeueDelay`. Doubling as it waits, so one that stays pending does
+ * not call on its sender again and again. Counted from `readyAt`, so a
+ * retry whose message is lost is looked at again 30 seconds after it was
+ * due, however old the delivery is.
  */
 const nextLookAfter = (
-  createdAt: DateTime.Utc,
+  readyAt: DateTime.Utc,
   now: DateTime.Utc,
 ): Duration.Duration =>
   Duration.min(
-    Duration.max(DateTime.distance(createdAt, now), requeueAfter),
+    Duration.max(DateTime.distance(readyAt, now), requeueAfter),
     maxRequeueDelay,
   );
+
+/**
+ * What a failed attempt is retried with: the schedule's waits, and a number
+ * in [0, 1) drawn for the jitter of the next one.
+ */
+export interface Retry {
+  readonly waits: ReadonlyArray<Duration.Duration>;
+  readonly draw: number;
+}
 
 export class Delivery extends Schema.Class<Delivery>(
   "@durablehooks/delivery/Delivery",
@@ -144,8 +186,12 @@ export class Delivery extends Schema.Class<Delivery>(
    */
   source: Schema.NullOr(Schema.String),
   destination: Schema.NonEmptyString,
+  /**
+   * Where its next attempt goes: its destination's URL when it was created,
+   * or when it was last handed out, if routing had changed it by then.
+   */
   url: Schema.NonEmptyString,
-  /** How long the destination was given to answer when this was created. */
+  /** How long its destination is given to answer, kept as `url` is. */
   timeoutSeconds: TimeoutSeconds,
   /**
    * Who sends it, fixed when it was created. Every delivery made before
@@ -159,8 +205,20 @@ export class Delivery extends Schema.Class<Delivery>(
   createdAt: Schema.DateTimeUtc,
   /** When the delivery stopped being pending. */
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  /**
+   * When its next attempt may be made: when it was created or replayed, or
+   * the end of the wait after a failed attempt that will be retried. Nobody
+   * may claim it before then.
+   */
+  readyAt: Schema.DateTimeUtc,
   /** How many attempts have been recorded. */
   attemptCount: Schema.Int,
+  /**
+   * How many automatic retries have been scheduled since it was last
+   * opened (0 when created): the place in `RetrySchedule` it has reached.
+   * Not `attemptCount`, which counts every attempt ever made.
+   */
+  retries: Schema.Int,
   /** What kind of outcome the last attempt had, when there was one. */
   lastOutcome: Schema.NullOr(OutcomeKind),
   /** How long the last attempt took, when there was one. */
@@ -170,7 +228,8 @@ export class Delivery extends Schema.Class<Delivery>(
   /**
    * While pending: if the delivery is still pending at this time, the sweep
    * looks at it again (puts it on the queue again, or tells a machine).
-   * `null` once it is no longer pending.
+   * Never before `readyAt` for one the dispatcher sends: while it waits for
+   * a retry the two are equal. `null` once it is no longer pending.
    */
   dueAt: Schema.NullOr(Schema.DateTimeUtc),
   /**
@@ -200,7 +259,9 @@ export class Delivery extends Schema.Class<Delivery>(
       status: "pending",
       createdAt: input.at,
       completedAt: null,
+      readyAt: input.at,
       attemptCount: 0,
+      retries: 0,
       lastOutcome: null,
       lastDurationMillis: null,
       responseStatus: null,
@@ -218,10 +279,16 @@ export class Delivery extends Schema.Class<Delivery>(
     return this.via === "dispatch";
   }
 
-  /** Whether a dispatcher, or a machine, may take the delivery now. */
+  /**
+   * Whether a dispatcher, or a machine, may take the delivery now: it is
+   * pending, its wait is over, and nobody holds it. A queue message that
+   * arrives during a wait (a duplicate, or one queued again) finds nothing
+   * to do, so a retry is never sent early.
+   */
   isClaimable(now: DateTime.Utc): boolean {
     return (
       this.isPending &&
+      DateTime.isLessThanOrEqualTo(this.readyAt, now) &&
       (this.claimedUntil === null ||
         DateTime.isLessThanOrEqualTo(this.claimedUntil, now))
     );
@@ -242,7 +309,7 @@ export class Delivery extends Schema.Class<Delivery>(
    * just now; it matters only for a delivery a machine sends.
    *
    * One the dispatcher sends goes on the queue again. One a machine sends
-   * waits for a machine until `maxWaitForMachine` after it was created, and
+   * waits for a machine until `maxWaitForMachine` after it was ready, and
    * is then given up. While it waits, it is looked at again as a requeued
    * delivery is if a machine is listening (and was told), and not before
    * the end of its wait if none is: nothing the sweep could do would change
@@ -253,7 +320,7 @@ export class Delivery extends Schema.Class<Delivery>(
     if (this.isDispatched) {
       return { _tag: "Requeue" };
     }
-    const end = DateTime.addDuration(this.createdAt, maxWaitForMachine);
+    const end = DateTime.addDuration(this.readyAt, maxWaitForMachine);
     if (DateTime.isLessThanOrEqualTo(end, now)) {
       return {
         _tag: "GiveUp",
@@ -266,10 +333,72 @@ export class Delivery extends Schema.Class<Delivery>(
     return {
       _tag: "OfferedToMachine",
       until: DateTime.min(
-        DateTime.addDuration(now, nextLookAfter(this.createdAt, now)),
+        DateTime.addDuration(now, nextLookAfter(this.readyAt, now)),
         end,
       ),
     };
+  }
+
+  /**
+   * The delivery bound for its destination as routing has it now. Only
+   * where it goes and how long it is given change: who sends it never does.
+   */
+  retargeted(target: {
+    readonly url: string;
+    readonly timeoutSeconds: number;
+  }): Delivery {
+    return new Delivery({
+      ...this,
+      url: target.url,
+      timeoutSeconds: target.timeoutSeconds,
+    });
+  }
+
+  /**
+   * What replaying it by hand at `now` comes to (`Replay`). A replay is
+   * another attempt at this same delivery, whatever its status: one that
+   * failed, one that was delivered, and one waiting for a retry, which is
+   * brought forward. The last attempt's outcome stays on it until the next
+   * attempt replaces it.
+   */
+  replay(now: DateTime.Utc): Replay {
+    if (
+      this.isPending &&
+      this.claimedUntil !== null &&
+      DateTime.isGreaterThan(this.claimedUntil, now)
+    ) {
+      return { _tag: "Sending" };
+    }
+    if (this.isClaimable(now)) {
+      return { _tag: "Owed" };
+    }
+    return { _tag: "Reopened", delivery: this.replayed(now) };
+  }
+
+  /**
+   * The delivery reopened by a replay: pending, ready now, at the start of
+   * its retry schedule, and due a check as a new delivery is. Its attempts
+   * so far stay as they were.
+   */
+  replayed(now: DateTime.Utc): Delivery {
+    return new Delivery({
+      ...this,
+      status: "pending",
+      completedAt: null,
+      readyAt: now,
+      retries: 0,
+      dueAt: DateTime.addDuration(now, requeueAfter),
+      claimedUntil: null,
+    });
+  }
+
+  /**
+   * The delivery owed while nobody may be told of it (its environment is
+   * paused): due at `now`, so the first sweep that runs once it may tells
+   * its sender, instead of waiting out a check meant for one already told.
+   */
+  untold(now: DateTime.Utc): Delivery {
+    return new Delivery({ ...this, dueAt: now });
   }
 
   /** The delivery left for a machine, not due again until `until`. */
@@ -296,28 +425,60 @@ export class Delivery extends Schema.Class<Delivery>(
 
   /**
    * The delivery once it has been put on the queue again. The wait until
-   * the next time doubles as the delivery ages, so one that stays pending
+   * the next time doubles as it stays unsent, so one that stays pending
    * through a long queue backlog does not flood the queue with copies.
    */
   requeued(now: DateTime.Utc): Delivery {
     return new Delivery({
       ...this,
-      dueAt: DateTime.addDuration(now, nextLookAfter(this.createdAt, now)),
+      dueAt: DateTime.addDuration(now, nextLookAfter(this.readyAt, now)),
     });
   }
 
-  /** The delivery after this attempt: delivered if it succeeded, else failed. */
-  afterAttempt(attempt: Attempt, at: DateTime.Utc): Delivery {
-    return new Delivery({
+  /**
+   * The delivery after this attempt. Delivered if it succeeded. If not, and
+   * the dispatcher sends it and the schedule has a wait left, it stays
+   * pending until the end of that wait, jittered: then it is due, and
+   * claimable, again. Otherwise it has failed.
+   */
+  afterAttempt(attempt: Attempt, at: DateTime.Utc, retry: Retry): Delivery {
+    const tried = {
       ...this,
-      status: succeeded(attempt.outcome) ? "delivered" : "failed",
-      completedAt: at,
       attemptCount: attempt.number,
       lastOutcome: attempt.outcome._tag,
       lastDurationMillis: attempt.durationMillis,
       responseStatus: responseStatus(attempt.outcome),
-      dueAt: null,
       claimedUntil: null,
+    };
+    const ok = succeeded(attempt.outcome);
+    const wait =
+      ok || !this.isDispatched
+        ? Option.none<Duration.Duration>()
+        : RetrySchedule.waitBefore(retry.waits, this.retries);
+    if (Option.isSome(wait)) {
+      const readyAt = DateTime.addDuration(
+        at,
+        RetrySchedule.jittered(wait.value, retry.draw),
+      );
+      return new Delivery({
+        ...tried,
+        status: "pending",
+        completedAt: null,
+        retries: this.retries + 1,
+        readyAt,
+        dueAt: readyAt,
+      });
+    }
+    return new Delivery({
+      ...tried,
+      status: ok ? "delivered" : "failed",
+      completedAt: at,
+      dueAt: null,
     });
+  }
+
+  /** When its next attempt is to be made, while it is pending. */
+  get nextAttemptAt(): DateTime.Utc | null {
+    return this.isPending ? this.readyAt : null;
   }
 }

@@ -42,6 +42,7 @@ export const delivery = (from: Delivery): OperatorDelivery =>
     status: from.status,
     createdAt: from.createdAt,
     completedAt: from.completedAt,
+    readyAt: from.readyAt,
     attemptCount: from.attemptCount,
     lastOutcome: from.lastOutcome,
     lastDurationMillis: from.lastDurationMillis,
@@ -57,6 +58,7 @@ export const activity = (from: Activity): OperatorActivity =>
     received: from.received,
     delivered: from.delivered,
     failed: from.failed,
+    retried: from.retried,
     pending: from.pending,
     responseMillis: from.responseMillis,
     sources: from.sources.map((source) => ({
@@ -64,6 +66,7 @@ export const activity = (from: Activity): OperatorActivity =>
       received: source.received,
       delivered: source.delivered,
       failed: source.failed,
+      retried: source.retried,
     })),
   });
 

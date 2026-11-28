@@ -1,0 +1,607 @@
+/**
+ * Replays, run for real against SQLite in memory: a delivery replayed by
+ * hand whatever its status, failed deliveries replayed in bounded batches,
+ * and a request replayed to where routing sends its source now.
+ */
+import { describe, expect } from "bun:test";
+import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
+import {
+  Deliveries,
+  DeliveryNotFound,
+} from "@durablehooks/delivery/application/Deliveries";
+import {
+  RequestNotFound,
+  Requests,
+} from "@durablehooks/delivery/application/Requests";
+import {
+  type AttemptOutcome,
+  Responded,
+} from "@durablehooks/delivery/domain/Attempt";
+import {
+  type DeliveryTarget,
+  type DeliveryVia,
+  maxWaitForMachine,
+  requeueAfter,
+} from "@durablehooks/delivery/domain/Delivery";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { it } from "@durablehooks/testing/it";
+import { asc, eq } from "drizzle-orm";
+import { DateTime, Duration, Effect, Option, Random, Ref } from "effect";
+import { TestClock } from "effect/testing";
+import { Database } from "../src/Database.ts";
+import { changeLog, requests as requestsTable } from "../src/schema.ts";
+import {
+  receiveInput,
+  TestLayer,
+  TestListeners,
+  TestQueue,
+  TestWakeup,
+  testLayerWith,
+} from "./support.ts";
+
+const billing = {
+  destination: "billing",
+  url: "http://localhost:3000/webhooks",
+  timeoutSeconds: 30,
+  via: "dispatch",
+} satisfies DeliveryTarget;
+const audit = {
+  destination: "audit",
+  url: "https://audit.example.com/in",
+  timeoutSeconds: 5,
+  via: "dispatch",
+} satisfies DeliveryTarget;
+/** A destination on the machine running `dh listen`. */
+const mine = {
+  destination: "mine",
+  url: "http://localhost:3000/mine",
+  timeoutSeconds: 30,
+  via: "listen",
+} satisfies DeliveryTarget;
+
+const ok = new Responded({
+  status: 200,
+  contentType: "text/plain",
+  bodyExcerpt: new TextEncoder().encode("ok"),
+});
+const serverError = new Responded({
+  status: 503,
+  contentType: null,
+  bodyExcerpt: new Uint8Array(),
+});
+
+/** No retries: one failed attempt fails a delivery. */
+const NoRetries = testLayerWith([]);
+
+const start = Date.UTC(2026, 10, 26, 12, 0, 0);
+const after = (duration: Duration.Input) =>
+  new Date(
+    start + Duration.toMillis(Duration.fromInputUnsafe(duration)),
+  ).toISOString();
+
+/** Receives one request for the targets. */
+const receiveFor = (...targets: ReadonlyArray<DeliveryTarget>) =>
+  Effect.flatMap(Requests, (requests) =>
+    requests.receive(receiveInput({ targets })),
+  );
+
+/** Receives one request for the targets and returns its first delivery. */
+const deliveryFor = (...targets: ReadonlyArray<DeliveryTarget>) =>
+  Effect.map(receiveFor(...targets), (received) => received.deliveries[0]!);
+
+/** Claims a delivery as its sender would, and reports an attempt at it. */
+const attempt = (
+  deliveryId: DeliveryId,
+  outcome: AttemptOutcome,
+  by: DeliveryVia = "dispatch",
+) =>
+  Effect.gen(function* () {
+    const deliveries = yield* Deliveries;
+    if (by === "dispatch") {
+      yield* deliveries.claim(deliveryId);
+    } else {
+      yield* deliveries.take;
+    }
+    return yield* report(deliveryId, outcome, by);
+  });
+
+/** Reports an attempt with no claim before it, as a late copy would be. */
+const report = (
+  deliveryId: DeliveryId,
+  outcome: AttemptOutcome,
+  by: DeliveryVia = "dispatch",
+) =>
+  Effect.gen(function* () {
+    const deliveries = yield* Deliveries;
+    return yield* deliveries.recordAttempt(
+      {
+        deliveryId,
+        startedAt: yield* DateTime.now,
+        durationMillis: 42,
+        outcome,
+      },
+      by,
+    );
+  });
+
+/** Every jitter drawn is 0. */
+const noJitter = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.provideService(effect, Random.Random, {
+    nextDoubleUnsafe: () => 0,
+    nextIntUnsafe: () => 0,
+  });
+
+/** What was queued since the last time this was asked, and forgets it. */
+const queued = Effect.gen(function* () {
+  const queue = yield* TestQueue;
+  const messages = yield* Ref.get(queue.messages);
+  yield* Ref.set(queue.messages, []);
+  return messages.map((message) => message.deliveryId);
+});
+
+const nudges = Effect.flatMap(TestListeners, (listeners) =>
+  Ref.get(listeners.nudges),
+);
+
+/** The time the environment last asked to be woken at, as ISO text. */
+const wakeAt = Effect.gen(function* () {
+  const wakeup = yield* TestWakeup;
+  return Option.getOrNull(
+    Option.map(yield* Ref.get(wakeup.at), DateTime.formatIso),
+  );
+});
+
+/** The change log's kinds, in order, for one subject. */
+const kindsOf = (subjectId: string) =>
+  Effect.gen(function* () {
+    const db = yield* Database;
+    const log = yield* db.select().from(changeLog).orderBy(asc(changeLog.seq));
+    return log
+      .filter((row) => row.subjectId === subjectId)
+      .map((row) => row.kind);
+  });
+
+describe("A delivery replayed by hand", () => {
+  it.effect(
+    "a failed one is pending and queued again, at the start of its schedule, and its next attempt is one more of its own",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const db = yield* Database;
+        yield* TestClock.setTime(start);
+        const deliveryId = yield* deliveryFor(billing);
+        // Two attempts, a second apart, and then it failed.
+        yield* attempt(deliveryId, serverError);
+        yield* TestClock.adjust("1 second");
+        yield* deliveries.sweep;
+        const failed = yield* attempt(deliveryId, serverError);
+        yield* queued;
+        yield* Ref.set((yield* TestWakeup).at, Option.none());
+
+        yield* TestClock.setTime(start + Duration.toMillis(Duration.hours(1)));
+        const replayed = yield* deliveries.replay(deliveryId);
+        const job = Option.getOrThrow(yield* deliveries.claim(deliveryId));
+        const log = yield* db
+          .select()
+          .from(changeLog)
+          .orderBy(asc(changeLog.seq));
+
+        expect(failed.status).toBe("failed");
+        expect(failed.retries).toBe(1);
+        expect(replayed.id).toBe(deliveryId);
+        expect(replayed.status).toBe("pending");
+        expect(replayed.retries).toBe(0);
+        expect(replayed.attemptCount).toBe(2);
+        expect(replayed.lastOutcome).toBe("Responded");
+        expect(DateTime.formatIso(replayed.readyAt)).toBe(after("1 hour"));
+        expect(yield* queued).toEqual([deliveryId]);
+        expect(yield* wakeAt).toBe(
+          after(Duration.sum(Duration.hours(1), requeueAfter)),
+        );
+        expect(job.headers["x-durablehooks-attempt"]).toBe("3");
+        expect(log.at(-1)?.kind).toBe("DeliveryReplayed");
+        expect(log.at(-1)?.payload).toMatchObject({
+          deliveryId,
+          previousStatus: "failed",
+          nextDueAt: after(Duration.sum(Duration.hours(1), requeueAfter)),
+        });
+
+        // Its schedule starts again: the next failure is retried.
+        const retried = yield* report(deliveryId, serverError);
+        expect(retried.status).toBe("pending");
+        expect(retried.retries).toBe(1);
+        expect(
+          (yield* deliveries.get(deliveryId)).attempts.map(
+            (each) => each.number,
+          ),
+        ).toEqual([1, 2, 3]);
+      }).pipe(noJitter, Effect.provide(testLayerWith([Duration.seconds(1)]))),
+  );
+
+  it.effect(
+    "a delivered one is attempted again, as the same delivery, and its second settling is counted",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const activity = yield* ActivityOverview;
+        yield* TestClock.setTime(start);
+        const deliveryId = yield* deliveryFor(billing);
+        yield* attempt(deliveryId, ok);
+
+        const replayed = yield* deliveries.replay(deliveryId);
+        const again = yield* attempt(deliveryId, ok);
+        const detail = yield* deliveries.get(deliveryId);
+        const day = yield* activity.over("24h");
+
+        expect(replayed.status).toBe("pending");
+        expect(replayed.completedAt).toBeNull();
+        expect(again.status).toBe("delivered");
+        expect(detail.attempts.map((each) => each.number)).toEqual([1, 2]);
+        expect((yield* deliveries.list({ limit: 10 })).items).toHaveLength(1);
+        expect(day.delivered).toBe(2);
+        expect(day.pending).toBe(0);
+        expect(yield* kindsOf(deliveryId)).toEqual([
+          "DeliveryCreated",
+          "AttemptRecorded",
+          "DeliveryReplayed",
+          "AttemptRecorded",
+        ]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "one waiting for a retry is brought forward to now, and its schedule restarts",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        const deliveryId = yield* deliveryFor(billing);
+        yield* attempt(deliveryId, serverError);
+        // Its first retry, 30 seconds on, fails too: the next is 2 minutes off.
+        yield* TestClock.adjust("30 seconds");
+        yield* deliveries.sweep;
+        const waiting = yield* attempt(deliveryId, serverError);
+        yield* queued;
+
+        const early = yield* deliveries.claim(deliveryId);
+        const replayed = yield* deliveries.replay(deliveryId);
+
+        expect(waiting.status).toBe("pending");
+        expect(waiting.retries).toBe(2);
+        expect(Option.isNone(early)).toBe(true);
+        expect(replayed.retries).toBe(0);
+        expect(DateTime.formatIso(waiting.readyAt)).toBe(after("150 seconds"));
+        expect(DateTime.formatIso(replayed.readyAt)).toBe(after("30 seconds"));
+        expect(yield* queued).toEqual([deliveryId]);
+        expect(Option.isSome(yield* deliveries.claim(deliveryId))).toBe(true);
+        expect((yield* kindsOf(deliveryId)).at(-1)).toBe("DeliveryReplayed");
+      }).pipe(noJitter, Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "one being sent right now is left exactly as it is, and nothing is queued",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const deliveryId = yield* deliveryFor(billing);
+        yield* deliveries.claim(deliveryId);
+        const before = (yield* deliveries.get(deliveryId)).delivery;
+        yield* queued;
+
+        const replayed = yield* deliveries.replay(deliveryId);
+
+        expect(replayed).toEqual(before);
+        expect((yield* deliveries.get(deliveryId)).delivery).toEqual(before);
+        expect(yield* queued).toEqual([]);
+        expect(yield* kindsOf(deliveryId)).toEqual(["DeliveryCreated"]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "one already pending and ready is only queued again, and nothing is written",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const deliveryId = yield* deliveryFor(billing);
+        const before = (yield* deliveries.get(deliveryId)).delivery;
+        yield* queued;
+
+        const replayed = yield* deliveries.replay(deliveryId);
+
+        expect(replayed).toEqual(before);
+        expect(yield* queued).toEqual([deliveryId]);
+        expect(yield* kindsOf(deliveryId)).toEqual(["DeliveryCreated"]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "a machine's is offered again: the machine is nudged, takes it, and it is given up an hour after the replay",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        const deliveryId = yield* deliveryFor(mine);
+        yield* attempt(deliveryId, serverError, "listen");
+        const nudgedBefore = yield* nudges;
+
+        yield* TestClock.setTime(start + Duration.toMillis(Duration.hours(3)));
+        const replayed = yield* deliveries.replay(deliveryId);
+        // A late copy of the attempt before the replay is not a new one.
+        const lateCopy = yield* report(deliveryId, serverError, "listen");
+        const taken = yield* deliveries.take;
+        // Not taken back: its claim lapses, and the hour runs out.
+        yield* TestClock.setTime(
+          start +
+            Duration.toMillis(Duration.sum(Duration.hours(3), requeueAfter)),
+        );
+        const nearlyAnHour = yield* deliveries.sweep;
+        yield* TestClock.setTime(
+          start +
+            Duration.toMillis(
+              Duration.sum(Duration.hours(3), maxWaitForMachine),
+            ),
+        );
+        const anHour = yield* deliveries.sweep;
+        const detail = yield* deliveries.get(deliveryId);
+
+        expect(replayed.status).toBe("pending");
+        expect((yield* nudges) - nudgedBefore).toBeGreaterThanOrEqual(1);
+        expect(yield* queued).toEqual([]);
+        expect(lateCopy.attemptCount).toBe(1);
+        expect(Option.getOrThrow(taken).deliveryId).toBe(deliveryId);
+        expect(Option.getOrThrow(taken).headers["x-durablehooks-attempt"]).toBe(
+          "2",
+        );
+        expect(nearlyAnHour.givenUp).toEqual([]);
+        expect(anHour.givenUp).toEqual([deliveryId]);
+        expect(detail.delivery.status).toBe("failed");
+        expect(detail.attempts).toHaveLength(2);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("an unknown delivery is not found", () =>
+    Effect.gen(function* () {
+      const deliveries = yield* Deliveries;
+      const unknown = DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
+
+      expect(
+        yield* deliveries.replay(unknown).pipe(Effect.flip),
+      ).toBeInstanceOf(DeliveryNotFound);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+describe("Failed deliveries replayed in bulk", () => {
+  it.effect(
+    "only failed ones, only to the destination named, only since the time given",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        const old = yield* deliveryFor(billing);
+        yield* attempt(old, serverError);
+        yield* TestClock.adjust("1 hour");
+        const failed = yield* deliveryFor(billing);
+        yield* attempt(failed, serverError);
+        const elsewhere = yield* deliveryFor(audit);
+        yield* attempt(elsewhere, serverError);
+        const delivered = yield* deliveryFor(billing);
+        yield* attempt(delivered, ok);
+        const pending = yield* deliveryFor(billing);
+        yield* queued;
+
+        const batch = yield* deliveries.replayMatching({
+          status: "failed",
+          destination: "billing",
+          since: DateTime.makeUnsafe(start + 1),
+        });
+        const status = (id: DeliveryId) =>
+          Effect.map(deliveries.get(id), (detail) => detail.delivery.status);
+
+        expect(batch).toEqual({ replayed: [failed], next: null });
+        expect(yield* queued).toEqual([failed]);
+        expect(yield* status(failed)).toBe("pending");
+        expect(yield* status(old)).toBe("failed");
+        expect(yield* status(elsewhere)).toBe("failed");
+        expect(yield* status(delivered)).toBe("delivered");
+        expect(yield* kindsOf(pending)).toEqual(["DeliveryCreated"]);
+
+        const all = yield* deliveries.replayMatching({ status: "failed" });
+        expect(all.replayed).toEqual([elsewhere, old]);
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "at most 100 a call, newest first, and the cursor reaches the rest",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const requests = yield* Requests;
+        const targets = Array.from({ length: 130 }, (_, index) => ({
+          ...billing,
+          destination: `d${index}`,
+        }));
+        const received = yield* requests.receive(receiveInput({ targets }));
+        for (const deliveryId of received.deliveries) {
+          yield* attempt(deliveryId, serverError);
+        }
+        yield* queued;
+
+        const first = yield* deliveries.replayMatching({ status: "failed" });
+        const firstQueued = yield* queued;
+        const second = yield* deliveries.replayMatching({
+          status: "failed",
+          before: first.next ?? undefined,
+        });
+        const newestFirst = [...received.deliveries].reverse();
+
+        expect(first.replayed).toEqual(newestFirst.slice(0, 100));
+        expect(first.next).toBe(newestFirst[99]!);
+        expect(firstQueued).toHaveLength(100);
+        expect(second.replayed).toEqual(newestFirst.slice(100));
+        expect(second.next).toBeNull();
+        expect(
+          (yield* deliveries.list({ limit: 1, status: "failed" })).items,
+        ).toEqual([]);
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect("with nothing failed, nothing is replayed", () =>
+    Effect.gen(function* () {
+      const deliveries = yield* Deliveries;
+      const deliveryId = yield* deliveryFor(billing);
+      yield* attempt(deliveryId, ok);
+      yield* queued;
+
+      expect(yield* deliveries.replayMatching({ status: "failed" })).toEqual({
+        replayed: [],
+        next: null,
+      });
+      expect(yield* queued).toEqual([]);
+    }).pipe(Effect.provide(NoRetries)),
+  );
+});
+
+describe("A request replayed to where routing sends it now", () => {
+  /** The request's `delivery_count`, as stored. */
+  const deliveryCount = (id: RequestId) =>
+    Effect.gen(function* () {
+      const db = yield* Database;
+      const rows = yield* db
+        .select({ count: requestsTable.deliveryCount })
+        .from(requestsTable)
+        .where(eq(requestsTable.id, id));
+      return rows[0]?.count;
+    });
+
+  it.effect(
+    "reopens the deliveries it has, creates the ones it lacks, and leaves the rest alone",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        const received = yield* receiveFor(billing, audit);
+        const [billingId, auditId] = received.deliveries as [
+          DeliveryId,
+          DeliveryId,
+        ];
+        yield* attempt(billingId, serverError);
+        yield* attempt(auditId, ok);
+        yield* queued;
+        yield* TestClock.adjust("1 hour");
+
+        // Routing now sends the source to billing and mine, not audit.
+        const replayed = yield* deliveries.replayRequest({
+          id: received.request.id,
+          targets: [billing, mine],
+        });
+        const owed = yield* deliveries.ofRequest(received.request.id);
+        const created = replayed[1]!;
+
+        expect(replayed.map((each) => [each.destination, each.status])).toEqual(
+          [
+            ["billing", "pending"],
+            ["mine", "pending"],
+          ],
+        );
+        expect(replayed[0]?.id).toBe(billingId);
+        expect(DateTime.formatIso(created.createdAt)).toBe(after("1 hour"));
+        expect(created.via).toBe("listen");
+        expect(created.source).toBe("stripe");
+        expect(owed.map((each) => each.delivery.destination).sort()).toEqual([
+          "audit",
+          "billing",
+          "mine",
+        ]);
+        expect(
+          owed.find((each) => each.delivery.id === auditId)?.delivery.status,
+        ).toBe("delivered");
+        expect(yield* queued).toEqual([billingId]);
+        expect(yield* nudges).toBe(1);
+        expect(yield* deliveryCount(received.request.id)).toBe(3);
+        expect(yield* kindsOf(created.id)).toEqual(["DeliveryCreated"]);
+        expect((yield* kindsOf(billingId)).at(-1)).toBe("DeliveryReplayed");
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect(
+    "one routing sent nowhere is given its delivery, and leaves the list of requests with none",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const requests = yield* Requests;
+        const unrouted = yield* receiveFor();
+        const before = yield* requests.list({ limit: 10, deliveries: "none" });
+
+        const replayed = yield* deliveries.replayRequest({
+          id: unrouted.request.id,
+          targets: [billing],
+        });
+        const afterwards = yield* requests.list({
+          limit: 10,
+          deliveries: "none",
+        });
+        const listed = yield* requests.list({ limit: 10 });
+
+        expect(before.items.map((item) => item.id)).toEqual([
+          unrouted.request.id,
+        ]);
+        expect(replayed.map((each) => each.destination)).toEqual(["billing"]);
+        expect(afterwards.items).toEqual([]);
+        expect(listed.items[0]?.deliveries).toEqual({
+          pending: 1,
+          delivered: 0,
+          failed: 0,
+        });
+        expect(yield* deliveryCount(unrouted.request.id)).toBe(1);
+        expect(yield* queued).toEqual([replayed[0]!.id]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "narrowed to one destination, it touches only that one; with no targets, nothing",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const received = yield* receiveFor(billing, audit);
+        for (const deliveryId of received.deliveries) {
+          yield* attempt(deliveryId, serverError);
+        }
+        yield* queued;
+
+        const narrowed = yield* deliveries.replayRequest({
+          id: received.request.id,
+          targets: [audit],
+        });
+        const none = yield* deliveries.replayRequest({
+          id: received.request.id,
+          targets: [],
+        });
+        const owed = yield* deliveries.ofRequest(received.request.id);
+
+        expect(narrowed.map((each) => each.destination)).toEqual(["audit"]);
+        expect(none).toEqual([]);
+        expect(
+          owed.map((each) => [each.delivery.destination, each.delivery.status]),
+        ).toEqual([
+          ["billing", "failed"],
+          ["audit", "pending"],
+        ]);
+        expect(yield* deliveryCount(received.request.id)).toBe(2);
+      }).pipe(Effect.provide(NoRetries)),
+  );
+
+  it.effect("an unknown request is not found", () =>
+    Effect.gen(function* () {
+      const deliveries = yield* Deliveries;
+      const unknown = RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
+
+      expect(
+        yield* deliveries
+          .replayRequest({ id: unknown, targets: [billing] })
+          .pipe(Effect.flip),
+      ).toBeInstanceOf(RequestNotFound);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+});

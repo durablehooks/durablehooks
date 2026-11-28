@@ -484,6 +484,17 @@ export default ApiWorker.make(
               ),
               unavailable,
             ),
+          )
+          .handle("replay", ({ params, payload }) =>
+            environment(params).pipe(
+              Effect.flatMap((object) =>
+                object.replayRequest(
+                  params.requestId,
+                  payload.destination ?? null,
+                ),
+              ),
+              unavailable,
+            ),
           );
       }),
     );
@@ -503,9 +514,29 @@ export default ApiWorker.make(
               unavailable,
             ),
           )
+          .handle("count", ({ params, query }) =>
+            environment(params).pipe(
+              Effect.flatMap((object) => object.countDeliveries(query)),
+              unavailable,
+            ),
+          )
           .handle("get", ({ params }) =>
             environment(params).pipe(
               Effect.flatMap((object) => object.getDelivery(params.deliveryId)),
+              unavailable,
+            ),
+          )
+          .handle("replay", ({ params }) =>
+            environment(params).pipe(
+              Effect.flatMap((object) =>
+                object.replayDelivery(params.deliveryId),
+              ),
+              unavailable,
+            ),
+          )
+          .handle("replayMatching", ({ params, payload }) =>
+            environment(params).pipe(
+              Effect.flatMap((object) => object.replayDeliveries(payload)),
               unavailable,
             ),
           );

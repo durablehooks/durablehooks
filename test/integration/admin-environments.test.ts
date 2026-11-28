@@ -5,7 +5,8 @@
  * ingest, everything else through the public API and the relay's socket.
  *
  * This reaches the object's paths for a pause (receive refused, `Take`
- * answered `Nothing`, resume nudging the machine) and for a purge (the
+ * answered `Nothing`, a replay stored but sent nowhere, resume nudging the
+ * machine and sending what waited) and for a purge (the
  * socket closed, then every call refused by an instance constructed again
  * from the marker alone, ingest forgetting the slug it had cached).
  */
@@ -289,14 +290,15 @@ test(
     );
     const [held] = deliveries;
     // The dispatcher's delivery of the first webhook, sent at once.
-    yield* api.deliveries.list({ params, query: {} }).pipe(
-      Effect.flatMap((page) =>
-        page.items.some(
+    const audited = yield* api.deliveries.list({ params, query: {} }).pipe(
+      Effect.flatMap((page) => {
+        const found = page.items.find(
           (item) => item.destination === "audit" && item.status === "delivered",
-        )
-          ? Effect.void
-          : Effect.fail("not yet delivered"),
-      ),
+        );
+        return found === undefined
+          ? Effect.fail("not yet delivered")
+          : Effect.succeed(found);
+      }),
       Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 }),
     );
     const sentBefore = received.length;
@@ -322,6 +324,14 @@ test(
     const socket = yield* listen(environment.id, token);
     yield* socket.send(encodeUp(new Take({})));
     const whileSuspended: Down = yield* socket.nextFrame;
+    // A replay by hand is taken, and waits: nothing is sent while suspended.
+    const replayed = yield* api.deliveries.replay({
+      params: { ...params, deliveryId: audited.id },
+    });
+    yield* Effect.sleep(Duration.seconds(2));
+    const replayedLater = yield* api.deliveries.get({
+      params: { ...params, deliveryId: audited.id },
+    });
 
     expect(before.status).toBe(200);
     expect(withoutReason.status).toBe(400);
@@ -341,6 +351,9 @@ test(
     ).not.toBeNull();
     expect(reapplied.version).toBe(2);
     expect(whileSuspended._tag).toBe("Nothing");
+    expect(replayed.status).toBe("pending");
+    expect(replayedLater.delivery.status).toBe("pending");
+    expect(replayedLater.attempts).toHaveLength(1);
     expect(received.length).toBe(sentBefore);
 
     const resumed = yield* admin(cookie, `${path}/resume`, {
@@ -364,6 +377,19 @@ test(
       ),
     );
     const settled: Down = yield* socket.nextFrame;
+    // The replay that waited goes out once resumed, before anything else
+    // is received.
+    const replayedOut = yield* api.deliveries
+      .get({ params: { ...params, deliveryId: audited.id } })
+      .pipe(
+        Effect.flatMap((detail) =>
+          detail.delivery.status === "delivered" && detail.attempts.length === 2
+            ? Effect.succeed(detail)
+            : Effect.fail("the replay has not gone out"),
+        ),
+        Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 }),
+      );
+    const sentOnResume = received.length;
     const after = yield* post(environment.slug);
     yield* Effect.suspend(() =>
       received.length > sentBefore ? Effect.void : Effect.fail("not yet sent"),
@@ -380,6 +406,8 @@ test(
     expect(given._tag).toBe("Job");
     expect(job.deliveryId as string).toBe(held ?? "");
     expect(settled).toMatchObject({ _tag: "Settled", status: "delivered" });
+    expect(replayedOut.delivery.attemptCount).toBe(2);
+    expect(sentOnResume).toBe(sentBefore + 1);
     expect(after.status).toBe(200);
     expect((yield* api.environments.get({ params })).suspendedAt).toBeNull();
     const log = yield* logged(cookie);

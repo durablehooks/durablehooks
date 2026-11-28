@@ -1,7 +1,11 @@
 /**
- * What every screen of an environment shows above itself: a banner when
+ * What frames every screen of an environment, as a person sees it: the
+ * count of failed deliveries beside the Deliveries tab, and a banner when
  * an operator has suspended the environment, and none otherwise. It is
- * given the places and addresses its queries would have had.
+ * given the places, addresses and count its queries would have had.
+ *
+ * The count is of what is failed now, so a failed delivery replayed and
+ * delivered leaves it, and the tab agrees with the failed list it leads to.
  */
 import { describe } from "bun:test";
 import { Addresses } from "@durablehooks/api/Api";
@@ -15,7 +19,7 @@ import { DateTime, Effect } from "effect";
 import { Viewer } from "../../src/app/domain/Viewer.ts";
 import { EnvironmentPageNoDeps } from "../../src/app/pages/EnvironmentPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
-import { activity, environmentId, now } from "./fixtures.ts";
+import { environmentId, now } from "./fixtures.ts";
 
 const workspace = new Workspace({
   id: WorkspaceId.make("wsp_acme"),
@@ -32,7 +36,25 @@ const environment = (suspendedAt: DateTime.Utc | null) =>
     suspendedAt,
   });
 
-const open = (suspendedAt: DateTime.Utc | null) =>
+/** The page on a stack with sign-in off: one environment, no places. */
+const openLocal = () =>
+  Effect.tap(
+    HtmlScene.make(EnvironmentPageNoDeps, {
+      route: AppRoute.Overview({ params: { environmentId } }),
+      viewer: Viewer.Local(),
+      now,
+    }),
+    (s) =>
+      Effect.sync(() => {
+        s.loaded(
+          "addresses",
+          new Addresses({ ingest: "https://in.acme.test" }),
+        );
+      }),
+  );
+
+/** The page for a person signed in, on an environment of theirs. */
+const openSignedIn = (suspendedAt: DateTime.Utc | null) =>
   Effect.gen(function* () {
     const s = yield* HtmlScene.make(EnvironmentPageNoDeps, {
       route: AppRoute.Overview({ params: { environmentId } }),
@@ -45,16 +67,45 @@ const open = (suspendedAt: DateTime.Utc | null) =>
       .loaded("places", [
         { workspace, environments: [environment(suspendedAt)] },
       ])
-      .loaded("day", activity());
+      .loaded("failed", { count: 0, more: false });
     return s;
   });
 
 describe("EnvironmentPage", () => {
   it.effect(
+    "the Deliveries tab says how many deliveries are failed now, and nothing when none is",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openLocal();
+        // Before the count is read, and once it says none: no badge.
+        s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toExist();
+        s.loaded("failed", { count: 0, more: false });
+        s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toExist();
+
+        s.loaded("failed", { count: 3, more: false });
+        s.expect(
+          HtmlLocator.role("link", { name: "Deliveries 3 failed" }),
+        ).toHaveAttribute("href", `/env/${environmentId}/deliveries`);
+
+        // Past the count's cap, it does not claim a number it does not know.
+        s.loaded("failed", { count: 100, more: true });
+        s.expect(
+          HtmlLocator.role("link", { name: "Deliveries 100+ failed" }),
+        ).toExist();
+
+        // Replayed and delivered, they are no longer failed.
+        s.loaded("failed", { count: 0, more: false });
+        s.expect(HtmlLocator.role("link", { name: "Deliveries" })).toExist();
+      }),
+  );
+
+  it.effect(
     "says, above every screen, that a suspended environment is suspended and what that means",
     () =>
       Effect.gen(function* () {
-        const s = yield* open(DateTime.makeUnsafe("2026-11-27T10:00:00Z"));
+        const s = yield* openSignedIn(
+          DateTime.makeUnsafe("2026-11-27T10:00:00Z"),
+        );
         s.expect(Locator.attr("data-slot", "suspended-banner")).toHaveText(
           /This environment is suspended.*not receiving webhooks or sending deliveries.*can still be read.*Contact support/,
         );
@@ -66,7 +117,7 @@ describe("EnvironmentPage", () => {
 
   it.effect("says nothing of it on an environment that is not suspended", () =>
     Effect.gen(function* () {
-      const s = yield* open(null);
+      const s = yield* openSignedIn(null);
       s.expect(Locator.attr("data-slot", "suspended-banner")).toBeAbsent();
       s.expect(Locator.text("suspended")).toBeAbsent();
     }),

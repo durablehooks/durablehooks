@@ -11,6 +11,20 @@ import type { LinkName, Links } from "../Links.ts";
 import { SiteFooter } from "./SiteFooter.ts";
 import { SiteHeader } from "./SiteHeader.ts";
 
+/**
+ * A link past the header, out of sight until it is focused: the first stop
+ * for a keyboard. It leads to the page's `main`, `#main`.
+ */
+export const SkipLink = <M>(h: Html.H<M>) =>
+  h.a
+    .attr("href", "#main")
+    .class(
+      cn(
+        "absolute -top-12 left-3 z-20 rounded-md bg-primary px-2.5 py-1.5 font-medium text-primary-foreground no-underline focus:top-2.5",
+      ),
+    )
+    .children("Skip to content");
+
 export const SiteFrame = <M, C extends View.Input<M, unknown>>(
   h: Html.H<M>,
   options: {
@@ -20,17 +34,11 @@ export const SiteFrame = <M, C extends View.Input<M, unknown>>(
     readonly children: C;
   },
 ) =>
-  h.div.class(cn("flex min-h-screen flex-col")).children(
-    // Out of sight until it is focused: the first stop for a keyboard.
-    h.a
-      .attr("href", "#main")
-      .class(
-        cn(
-          "absolute -top-12 left-3 z-20 rounded-md bg-primary px-2.5 py-1.5 font-medium text-primary-foreground no-underline focus:top-2.5",
-        ),
-      )
-      .children("Skip to content"),
-    SiteHeader(h, { links: options.links, current: options.current }),
-    h.main.attr("id", "main").class(cn("flex-1")).children(options.children),
-    SiteFooter(h, { links: options.links }),
-  );
+  h.div
+    .class(cn("flex min-h-screen flex-col"))
+    .children(
+      SkipLink(h),
+      SiteHeader(h, { links: options.links, current: options.current }),
+      h.main.attr("id", "main").class(cn("flex-1")).children(options.children),
+      SiteFooter(h, { links: options.links }),
+    );

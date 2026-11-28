@@ -500,7 +500,10 @@ export const EnvironmentPageNoDeps = Html.component({
         Stat(h, {
           label: "Pending",
           value: Format.count(activity.pending),
-          note: "now, whenever received",
+          note:
+            activity.retried === 0
+              ? "now, whenever received"
+              : `now; ${Format.count(activity.retried)} attempts retried in ${chosen?.over ?? "the window"}`,
         }),
         Stat(h, {
           label: "Median response",
@@ -532,6 +535,9 @@ export const EnvironmentPageNoDeps = Html.component({
                   TableHead(h, { align: "end" }).children("Received"),
                   TableHead(h, { align: "end" }).children("Delivered"),
                   TableHead(h, { align: "end" }).children("Failed"),
+                  TableHead(h, { align: "end", hideBelow: "sm" }).children(
+                    "Retried",
+                  ),
                 ),
               ),
               TableBody(h).children(
@@ -561,6 +567,11 @@ export const EnvironmentPageNoDeps = Html.component({
                             : "text-muted-foreground",
                         ),
                       }).children(Format.count(source.failed)),
+                      TableCell(h, {
+                        align: "end",
+                        hideBelow: "sm",
+                        class: "text-muted-foreground",
+                      }).children(Format.count(source.retried)),
                     ),
                 ),
               ),
@@ -573,7 +584,7 @@ export const EnvironmentPageNoDeps = Html.component({
         .children(
           TableCell(h, { class: "py-2" }).children(
             h.div.class(cn("min-w-0 leading-snug")).children(
-              DeliveryState(h, delivery.status),
+              DeliveryState(h, delivery, now),
               // A phone has no room for the source and the host.
               h.div
                 .class(cn("truncate text-xs text-muted-foreground sm:hidden"))

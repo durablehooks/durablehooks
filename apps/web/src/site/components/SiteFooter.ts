@@ -12,11 +12,15 @@ import { Wrap } from "./Layout.ts";
 
 export const SiteFooter = <M>(
   h: Html.H<M>,
-  options: { readonly links: Links },
+  options: {
+    readonly links: Links;
+    /** Its content's column: the site's by default, wider under the docs. */
+    readonly class?: string | undefined;
+  },
 ) =>
   h.footer.class(cn("border-t py-5.5 text-xs text-muted-foreground")).children(
     Wrap(h, {
-      class: "flex flex-wrap items-center gap-x-4.5 gap-y-2",
+      class: cn("flex flex-wrap items-center gap-x-4.5 gap-y-2", options.class),
     }).children(
       h.span
         .attr("aria-hidden", "true")

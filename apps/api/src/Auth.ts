@@ -160,6 +160,14 @@ const make = Effect.gen(function* () {
       ...Option.toArray(yield* adminOrigin),
     ],
     emailAndPassword: { enabled: true },
+    // Better Auth compares the database's tables with what it expects
+    // before it serves an endpoint, and keeps the answer on the instance.
+    // Alchemy makes an instance per request, so the answer is never kept:
+    // every request read the whole schema first, a dozen round trips to D1
+    // that came to about 350 ms on `prod`. The tables are migrated when the
+    // stack deploys (`CloudflareD1`), from these same options, so the check
+    // has nothing to find.
+    advanced: { database: { validateSchema: false } },
     session: {
       expiresIn: 60 * 60 * 24 * 30,
       // Each day a session is used, its 30 days start again.

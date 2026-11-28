@@ -36,10 +36,20 @@ const isDropped = (name: string): boolean =>
 
 export const requestIdHeader = "x-durablehooks-request-id";
 export const deliveryIdHeader = "x-durablehooks-delivery-id";
+/**
+ * The number of the attempt being made: 1 for the first, 2 for the first
+ * retry. A destination can tell a retry from a repeat of the same attempt
+ * (which delivery at least once allows) by it.
+ */
+export const attemptHeader = "x-durablehooks-attempt";
 
 export const forwardedHeaders = (
   received: Headers,
-  ids: { readonly requestId: RequestId; readonly deliveryId: DeliveryId },
+  ids: {
+    readonly requestId: RequestId;
+    readonly deliveryId: DeliveryId;
+    readonly attempt: number;
+  },
 ): Headers => {
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(received)) {
@@ -49,5 +59,6 @@ export const forwardedHeaders = (
   }
   headers[requestIdHeader] = ids.requestId;
   headers[deliveryIdHeader] = ids.deliveryId;
+  headers[attemptHeader] = String(ids.attempt);
   return headers;
 };

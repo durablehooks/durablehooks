@@ -145,6 +145,72 @@ export class DeliveryOfferedToMachine extends Schema.TaggedClass<DeliveryOffered
   }
 }
 
+/**
+ * A delivery was handed out after its destination had been given a new URL
+ * or timeout in routing, and takes them from this attempt on. The attempts
+ * made before keep the URL they went to.
+ */
+export class DeliveryRetargeted extends Schema.TaggedClass<DeliveryRetargeted>()(
+  "DeliveryRetargeted",
+  {
+    deliveryId: DeliveryId,
+    environmentId: EnvironmentId,
+    occurredAt: Schema.DateTimeUtc,
+    previousUrl: Schema.String,
+    url: Schema.String,
+    previousTimeoutSeconds: Schema.Int,
+    timeoutSeconds: Schema.Int,
+  },
+) {
+  static of(
+    before: Delivery,
+    after: Delivery,
+    occurredAt: DateTime.Utc,
+  ): DeliveryRetargeted {
+    return new DeliveryRetargeted({
+      deliveryId: after.id,
+      environmentId: after.environmentId,
+      occurredAt,
+      previousUrl: before.url,
+      url: after.url,
+      previousTimeoutSeconds: before.timeoutSeconds,
+      timeoutSeconds: after.timeoutSeconds,
+    });
+  }
+}
+
+/**
+ * A delivery was replayed by hand: settled, or waiting for a retry, it is
+ * pending again and ready now, at the start of its retry schedule. Its next
+ * attempt is another of its own.
+ */
+export class DeliveryReplayed extends Schema.TaggedClass<DeliveryReplayed>()(
+  "DeliveryReplayed",
+  {
+    deliveryId: DeliveryId,
+    environmentId: EnvironmentId,
+    occurredAt: Schema.DateTimeUtc,
+    /** What it was before the replay: `pending` if it was waiting. */
+    previousStatus: DeliveryStatus,
+    /** When it is due a check, should it still be pending then. */
+    nextDueAt: Schema.NullOr(Schema.DateTimeUtc),
+  },
+) {
+  static of(
+    before: Delivery,
+    after: Delivery,
+    occurredAt: DateTime.Utc,
+  ): DeliveryReplayed {
+    return new DeliveryReplayed({
+      deliveryId: after.id,
+      environmentId: after.environmentId,
+      occurredAt,
+      previousStatus: before.status,
+      nextDueAt: after.dueAt,
+    });
+  }
+}
+
 /** A delivery was tried, and this is how it left the delivery. */
 export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
   "AttemptRecorded",
@@ -157,6 +223,13 @@ export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
     succeeded: Schema.Boolean,
     responseStatus: Schema.NullOr(Schema.Int),
     deliveryStatus: DeliveryStatus,
+    /**
+     * When the next attempt is to be made, if the delivery stays pending
+     * for a retry. `null` when this attempt settled it. Missing from
+     * events recorded before retries, so optional: the log is never
+     * rewritten.
+     */
+    nextAttemptAt: Schema.optionalKey(Schema.NullOr(Schema.DateTimeUtc)),
   },
 ) {
   static of(
@@ -173,6 +246,7 @@ export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
       succeeded: succeeded(attempt.outcome),
       responseStatus: responseStatus(attempt.outcome),
       deliveryStatus: delivery.status,
+      nextAttemptAt: delivery.nextAttemptAt,
     });
   }
 }
@@ -184,6 +258,8 @@ export const DeliveryEvent = Schema.Union([
   DeliveryRequeued,
   DeliveryWaitingForMachine,
   DeliveryOfferedToMachine,
+  DeliveryRetargeted,
+  DeliveryReplayed,
   AttemptRecorded,
 ]);
 export type DeliveryEvent = typeof DeliveryEvent.Type;

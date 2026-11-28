@@ -1,7 +1,8 @@
 /**
  * A paused environment, run for real against SQLite in memory: it accepts
  * nothing and sends nothing, still answers reads, and sends what it holds
- * once it is resumed.
+ * once it is resumed. Nothing is sent by any path while it is paused: not
+ * a retry whose wait is over, and not a replay, which is stored and waits.
  */
 import { describe, expect } from "bun:test";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
@@ -9,7 +10,11 @@ import {
   EnvironmentPaused,
   Requests,
 } from "@durablehooks/delivery/application/Requests";
-import { Responded } from "@durablehooks/delivery/domain/Attempt";
+import {
+  type AttemptOutcome,
+  Responded,
+} from "@durablehooks/delivery/domain/Attempt";
+import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import {
   type DeliveryTarget,
   maxWaitForMachine,
@@ -27,12 +32,19 @@ import {
   TestListeners,
   TestQueue,
   TestWakeup,
+  testLayerWith,
 } from "./support.ts";
 
 const billing = {
   destination: "billing",
   url: "http://localhost:3000/webhooks",
   timeoutSeconds: 30,
+  via: "dispatch",
+} satisfies DeliveryTarget;
+const audit = {
+  destination: "audit",
+  url: "https://audit.example.com/in",
+  timeoutSeconds: 5,
   via: "dispatch",
 } satisfies DeliveryTarget;
 /** A destination on the machine running `dh listen`. */
@@ -56,6 +68,48 @@ const receiveFor = (...targets: ReadonlyArray<DeliveryTarget>) =>
     }
     return deliveryId;
   });
+
+const ok = new Responded({
+  status: 200,
+  contentType: null,
+  bodyExcerpt: new Uint8Array(),
+});
+const serverError = new Responded({
+  status: 503,
+  contentType: null,
+  bodyExcerpt: new Uint8Array(),
+});
+
+/** Reports an attempt at a delivery the dispatcher has claimed. */
+const report = (deliveryId: DeliveryId, outcome: AttemptOutcome) =>
+  Effect.gen(function* () {
+    const deliveries = yield* Deliveries;
+    return yield* deliveries.recordAttempt(
+      {
+        deliveryId,
+        startedAt: yield* DateTime.now,
+        durationMillis: 12,
+        outcome,
+      },
+      "dispatch",
+    );
+  });
+
+/** Claims a delivery as the dispatcher would, and reports an attempt. */
+const attempt = (deliveryId: DeliveryId, outcome: AttemptOutcome) =>
+  Effect.gen(function* () {
+    const deliveries = yield* Deliveries;
+    yield* deliveries.claim(deliveryId);
+    return yield* report(deliveryId, outcome);
+  });
+
+/** What the queue was given, and empties it. */
+const queued = Effect.gen(function* () {
+  const queue = yield* TestQueue;
+  const messages = yield* Ref.get(queue.messages);
+  yield* Ref.set(queue.messages, []);
+  return messages.map((message) => message.deliveryId);
+});
 
 /** The time the environment last asked to be woken at, as ISO text. */
 const wakeAt = Effect.gen(function* () {
@@ -202,6 +256,176 @@ describe("Pausing an environment", () => {
         expect(settled.status).toBe("delivered");
         expect((yield* requests.list({ limit: 10 })).items).toHaveLength(1);
         expect((yield* deliveries.list({ limit: 10 })).items).toHaveLength(1);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+describe("Retries and replays while paused", () => {
+  it.effect(
+    "a retry whose wait ends while paused is not sent, and goes out on resume",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        const deliveryId = yield* receiveFor(billing);
+        const waiting = yield* attempt(deliveryId, serverError);
+        yield* queued;
+        expect(waiting.status).toBe("pending");
+
+        yield* deliveries.pause;
+        yield* TestClock.setTime(DateTime.toEpochMillis(waiting.readyAt));
+        yield* TestClock.adjust("1 hour");
+        const swept = yield* deliveries.sweep;
+        const claimed = yield* deliveries.claim(deliveryId);
+
+        expect(swept.requeued).toEqual([]);
+        expect(Option.isNone(claimed)).toBe(true);
+        expect(yield* queued).toEqual([]);
+        expect(yield* wakeAt).toBeNull();
+
+        yield* deliveries.resume;
+        const now = DateTime.formatIso(yield* DateTime.now);
+        expect(yield* wakeAt).toBe(now);
+        expect((yield* deliveries.sweep).requeued).toEqual([deliveryId]);
+        expect(yield* queued).toEqual([deliveryId]);
+        expect(Option.isSome(yield* deliveries.claim(deliveryId))).toBe(true);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "an attempt that fails while paused is scheduled for a retry, but asks for no wake-up until resume",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        yield* TestClock.setTime(start);
+        const deliveryId = yield* receiveFor(billing);
+        yield* deliveries.claim(deliveryId);
+        yield* deliveries.pause;
+
+        const waiting = yield* report(deliveryId, serverError);
+
+        expect(waiting.status).toBe("pending");
+        expect(waiting.attemptCount).toBe(1);
+        expect(yield* wakeAt).toBeNull();
+
+        yield* deliveries.resume;
+        expect(yield* wakeAt).toBe(DateTime.formatIso(waiting.readyAt));
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "a delivery replayed while paused is stored but sent to nobody, and goes out at once on resume",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const listeners = yield* TestListeners;
+        yield* TestClock.setTime(start);
+        const deliveryId = yield* receiveFor(billing);
+        yield* attempt(deliveryId, ok);
+        yield* queued;
+        yield* deliveries.pause;
+        const nudges = yield* Ref.get(listeners.nudges);
+
+        const replayed = yield* deliveries.replay(deliveryId);
+        const claimed = yield* deliveries.claim(deliveryId);
+        const swept = yield* deliveries.sweep;
+
+        expect(replayed.status).toBe("pending");
+        expect(Option.isNone(claimed)).toBe(true);
+        expect(swept.requeued).toEqual([]);
+        expect(yield* queued).toEqual([]);
+        expect(yield* Ref.get(listeners.nudges)).toBe(nudges);
+        expect(yield* wakeAt).toBeNull();
+
+        // Resumed a moment later: it is due at once, not a check later.
+        yield* TestClock.adjust("1 second");
+        yield* deliveries.resume;
+        expect(yield* wakeAt).toBe(DateTime.formatIso(yield* DateTime.now));
+        expect((yield* deliveries.sweep).requeued).toEqual([deliveryId]);
+        expect(yield* queued).toEqual([deliveryId]);
+        expect(Option.isSome(yield* deliveries.claim(deliveryId))).toBe(true);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "failed deliveries and a request replayed while paused wait too, a new destination's among them",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const requests = yield* Requests;
+        yield* TestClock.setTime(start);
+        const received = yield* requests.receive(
+          receiveInput({ targets: [billing] }),
+        );
+        const [billed] = received.deliveries;
+        if (billed === undefined) {
+          return yield* Effect.die(new Error("no delivery was created"));
+        }
+        // No retries: the one failed attempt fails it.
+        yield* attempt(billed, serverError);
+        yield* queued;
+        yield* deliveries.pause;
+
+        const matching = yield* deliveries.replayMatching({ status: "failed" });
+        const replayed = yield* deliveries.replayRequest({
+          id: received.request.id,
+          targets: [billing, audit],
+        });
+
+        expect(matching.replayed).toEqual([billed]);
+        expect(replayed.map((delivery) => delivery.destination)).toEqual([
+          "billing",
+          "audit",
+        ]);
+        expect(replayed.map((delivery) => delivery.status)).toEqual([
+          "pending",
+          "pending",
+        ]);
+        expect(yield* queued).toEqual([]);
+        expect(yield* wakeAt).toBeNull();
+
+        yield* deliveries.resume;
+        const swept = yield* deliveries.sweep;
+        expect([...swept.requeued].sort()).toEqual(
+          replayed.map((delivery) => delivery.id).sort(),
+        );
+        expect((yield* queued).length).toBe(2);
+      }).pipe(Effect.provide(testLayerWith([]))),
+  );
+
+  it.effect(
+    "a machine's delivery replayed while paused is not offered, and the machine is nudged on resume",
+    () =>
+      Effect.gen(function* () {
+        const deliveries = yield* Deliveries;
+        const listeners = yield* TestListeners;
+        yield* TestClock.setTime(start);
+        yield* Ref.set(listeners.listening, true);
+        const deliveryId = yield* receiveFor(mine);
+        yield* deliveries.take;
+        yield* deliveries.recordAttempt(
+          {
+            deliveryId,
+            startedAt: yield* DateTime.now,
+            durationMillis: 12,
+            outcome: ok,
+          },
+          "listen",
+        );
+        yield* deliveries.pause;
+        const nudges = yield* Ref.get(listeners.nudges);
+
+        yield* deliveries.replay(deliveryId);
+        const taken = yield* deliveries.take;
+
+        expect(Option.isNone(taken)).toBe(true);
+        expect(yield* Ref.get(listeners.nudges)).toBe(nudges);
+
+        yield* deliveries.resume;
+        expect(yield* Ref.get(listeners.nudges)).toBe(nudges + 1);
+        expect(
+          Option.map(yield* deliveries.take, (job) => job.deliveryId),
+        ).toEqual(Option.some(deliveryId));
       }).pipe(Effect.provide(TestLayer)),
   );
 });

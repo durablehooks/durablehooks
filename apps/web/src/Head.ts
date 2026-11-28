@@ -32,6 +32,18 @@ export const stylesheet = "/assets/main.css";
 /** The dashboard's script, built and served the same way. */
 export const script = "/assets/main.js";
 
+/**
+ * The docs' script, built and served the same way: the only script a page
+ * of the public site loads, and only a docs page.
+ */
+export const docsScript = "/assets/docs.js";
+
+/** The docs' search index, which that script fetches. */
+export const docsSearchIndex = "/assets/docs-search.json";
+
+/** The tag a docs page loads its script with: from this origin, deferred. */
+export const docsScriptTag = `<script defer src="${docsScript}"></script>`;
+
 /** Geist and Geist Mono, in the weights the design uses. */
 export const fonts =
   "https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap";

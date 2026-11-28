@@ -39,6 +39,7 @@ plugins = ["@shadcn/lint", "./apps/web/lint/plugin.js"]
     { target = "./apps/web/src/site", from = ["./apps/web/src/app", "./apps/web/src/admin"], message = "The public site is rendered without the dashboard and the control plane: it must not pull either in." },
     { target = "./apps/web/src/app", from = ["./apps/web/src/site", "./apps/web/src/admin"], message = "The dashboard's script carries none of the public site and none of the control plane: what they share belongs in the component library." },
     { target = "./apps/web/src/admin", from = ["./apps/web/src/app", "./apps/web/src/site"], message = "The control plane is an app of its own, on an origin of its own: it imports neither the dashboard nor the site. What they share belongs in the component library." },
+    { target = "./packages/docs-kit", from = ["./apps", "./contexts", "./adapters", "./packages/api", "./packages/kernel", "./packages/testing", "./e2e", "./test", "./alchemy.run.ts"], message = "The docs kit knows nothing of Durablehooks, so that it can become a package of its own: it imports only effect, Effect UI and its highlighter." },
     { target = "./e2e", from = ["./contexts", "./adapters", "./apps", "./packages"], message = "The end-to-end tests use Durablehooks from outside, as a person does: run it, never import it." },
     { target = "./test/support", from = ["./contexts", "./adapters", "./apps", "./packages", "./e2e", "./test/integration", "./alchemy.run.ts"], message = "Shared test support reads what a stage leaves in .alchemy/; both test layers import it, so it imports nothing of Durablehooks or of either layer." },
   ] },
@@ -58,3 +59,5 @@ rules = { "shadcn/no-arbitrary-values" = "off" }
 # own commands, `bun run test:integration` and `bun run test:e2e`.
 # `repos/` holds other projects' source and test suites, for reference only.
 pathIgnorePatterns = ["repos/**", "test/integration/**", "e2e/**"]
+# The docs' manifest is generated, and the site's tests import it.
+preload = ["./apps/web/test/preload.ts"]

@@ -63,6 +63,10 @@ describe("OperatorView", () => {
       status: "pending",
       attemptCount: 0,
     });
+    // When its next attempt may be made, so a retry's wait can be shown.
+    expect(DateTime.toEpochMillis(shown.readyAt)).toBe(
+      DateTime.toEpochMillis(delivery.readyAt),
+    );
     expect(encoded(OperatorDelivery, shown)).not.toContain(marker);
   });
 
@@ -76,18 +80,29 @@ describe("OperatorView", () => {
       receivedBefore: 1,
       delivered: 2,
       failed: 1,
+      retried: 2,
       pending: 0,
       responseMillis: { median: 40, p95: 90 },
       steps: [],
-      sources: [{ source: "github", received: 3, delivered: 2, failed: 1 }],
+      sources: [
+        { source: "github", received: 3, delivered: 2, failed: 1, retried: 2 },
+      ],
       destinations: [
-        { destination: `chat-${marker}`, delivered: 2, failed: 1 },
+        { destination: `chat-${marker}`, delivered: 2, failed: 1, retried: 2 },
       ],
     });
 
     const shown = OperatorView.activity(activity);
 
-    expect(shown).toMatchObject({ received: 3, delivered: 2, failed: 1 });
+    expect(shown).toMatchObject({
+      received: 3,
+      delivered: 2,
+      failed: 1,
+      retried: 2,
+    });
+    expect(shown.sources).toEqual([
+      { source: "github", received: 3, delivered: 2, failed: 1, retried: 2 },
+    ]);
     expect(encoded(OperatorActivity, shown)).not.toContain(marker);
   });
 

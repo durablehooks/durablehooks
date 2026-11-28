@@ -28,6 +28,7 @@ import {
   environmentId,
   keyId,
   now,
+  operatorDelivery,
   operatorEnvironment,
   slug,
   workspace,
@@ -113,6 +114,57 @@ describe("EnvironmentPage", () => {
         );
         s.expect(HtmlLocator.role("button", { name: "Resume" })).toExist();
         s.expect(HtmlLocator.role("button", { name: "Suspend" })).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "says a delivery waiting to be retried is retrying, and when it is tried next",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        const { activity } = operatorEnvironment();
+        s.loaded(
+          "environment",
+          operatorEnvironment({
+            activity: new OperatorActivity({
+              ...activity,
+              retried: 3,
+              sources: activity.sources.map((source) => ({
+                ...source,
+                retried: source.source === "stripe" ? 3 : 0,
+              })),
+            }),
+            deliveries: [
+              operatorDelivery(5, {
+                status: "pending",
+                completedAt: null,
+                attemptCount: 2,
+                lastOutcome: "Responded",
+                responseStatus: 503,
+                readyAt: DateTime.makeUnsafe("2026-11-27T12:04:00Z"),
+              }),
+              // Its wait is over: it is owed an attempt now.
+              operatorDelivery(6, {
+                status: "pending",
+                completedAt: null,
+                attemptCount: 1,
+                lastOutcome: "TimedOut",
+                responseStatus: null,
+                readyAt: DateTime.makeUnsafe("2026-11-27T11:59:00Z"),
+              }),
+            ],
+          }),
+        );
+
+        s.expect(Locator.text("Retrying")).toHaveCount(1);
+        s.expect(Locator.text(" · next attempt in 4 min")).toExist();
+        s.expect(Locator.text("Pending")).toExist();
+        s.expect(
+          Locator.text("now; 3 attempts retried in the last day"),
+        ).toExist();
+        s.expect(
+          HtmlLocator.role("columnheader", { name: "Retried" }),
+        ).toExist();
       }),
   );
 

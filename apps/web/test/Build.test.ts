@@ -26,6 +26,9 @@ const read = (directory: string, name: string) =>
 describe("the build", () => {
   test("writes the site's and the dashboard's files for the web Worker", () => {
     expect(readdirSync(web).sort()).toEqual([
+      "docs-search.json",
+      "docs.js",
+      "docs.js.map",
       "main.css",
       "main.js",
       "main.js.map",
@@ -41,18 +44,18 @@ describe("the build", () => {
   });
 
   test("puts nothing of the control plane where the public origin serves", () => {
-    const script = read(web, "main.js");
-    const map = read(web, "main.js.map");
-
-    // The admin contract's name, and the control plane's own words.
-    for (const marker of [
-      "durablehooks-admin",
-      "Sign in to the control plane",
-    ]) {
-      expect(script).not.toContain(marker);
-      expect(map).not.toContain(marker);
+    // The admin contract's name, and the control plane's own words, in
+    // none of the files the web Worker serves.
+    for (const name of readdirSync(web)) {
+      const file = read(web, name);
+      for (const marker of [
+        "durablehooks-admin",
+        "Sign in to the control plane",
+      ]) {
+        expect(file).not.toContain(marker);
+      }
+      expect(file).not.toContain("src/admin/");
     }
-    expect(map).not.toContain("src/admin/");
     // And the control plane's script is the one that has them.
     expect(read(admin, "admin.js")).toContain("Sign in to the control plane");
   });
