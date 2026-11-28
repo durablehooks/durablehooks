@@ -6,10 +6,15 @@
  * Nothing is styled here but the page itself. A component's look is in its
  * file under `src/ui/`, in classes.
  */
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @import "./tokens.css";
 
-/* Classes are read from the source beside this folder. */
+/*
+ * Classes are read from the source beside this folder, and from nowhere
+ * else: left to look for itself, Tailwind also reads the vendored
+ * libraries under `repos/`, and writes a rule for every class it finds in
+ * them.
+ */
 @source "../";
 
 /* `dark:` follows the system, unless the root element chooses a mode. */
