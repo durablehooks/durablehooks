@@ -180,9 +180,11 @@ DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601 \
 
 ## Deploying
 
-A merge to `main` deploys the `prod` stage to Cloudflare, from the Deploy
-job in `.github/workflows/ci.yml`, once every test job has passed. Running
-the CI workflow by hand on `main` deploys it again. Pull requests deploy
+A merge to `main` deploys the `prod` stage to Cloudflare, from
+`.github/workflows/deploy.yml`, once its tree has passed CI. When the pull
+request was up to date with `main`, its own run tested that tree and the
+deploy starts at once; otherwise the deploy runs CI first. Running the
+Deploy workflow by hand on `main` deploys it again. Pull requests deploy
 nothing: they are tested in local simulators only.
 
 `prod` keeps Alchemy's state, and the secret that signs sessions, in
