@@ -12,8 +12,10 @@
  *   API key's own, else the one selected for the session, else the local
  *   environment, but only on the local stack. A hosted API with nothing
  *   selected is an error that says to run `dh use`.
- * - **Ingest**: `--ingest-url` (or `DURABLEHOOKS_INGEST_URL`), else the local
- *   stack's when the API is the local one, else not known.
+ *
+ * Where ingest is served is not decided here, or by anything a command is
+ * told: it is part of the API's answer (`GET /v1/addresses`), so it is
+ * always the ingest of the API chosen above.
  *
  * It is pure, so every case is tested in a table. Asking the API whose key a
  * key is happens afterwards, in the command: here it is only `OfKey`.
@@ -147,21 +149,3 @@ export const remembered = (
       ? Option.some(api(only, localUrl))
       : Option.none();
   });
-
-/**
- * Where the ingest Worker that goes with an API is served, for a command
- * that posts a webhook or prints the address to post to. `--ingest-url` (or
- * `DURABLEHOOKS_INGEST_URL`) when given, else the local stack's when the API
- * is the local one. The API does not say where its ingest is, so a hosted
- * API without the flag has none: `None`.
- */
-export const ingest = (
-  given: Option.Option<string>,
-  where: Api,
-  localIngestUrl: string,
-): Option.Option<string> =>
-  Option.isSome(given)
-    ? Option.some(trimmed(given.value))
-    : where.local
-      ? Option.some(trimmed(localIngestUrl))
-      : Option.none();

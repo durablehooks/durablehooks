@@ -2,12 +2,17 @@
 import type { IssuedApiKey } from "@durablehooks/tenancy/application/ApiKeys";
 import type { ApiKey } from "@durablehooks/tenancy/domain/ApiKey";
 import type { Environment } from "@durablehooks/tenancy/domain/Environment";
+import type { Member } from "@durablehooks/tenancy/domain/Member";
 import type { Principal } from "@durablehooks/tenancy/domain/Principal";
 import type { Workspace } from "@durablehooks/tenancy/domain/Workspace";
 import { DateTime } from "effect";
 
 export const workspaceLine = (workspace: Workspace): string =>
   `${workspace.id}  ${workspace.name}`;
+
+/** One line per member: role, address, name. */
+export const memberLine = (member: Member): string =>
+  [member.role.padEnd(6), member.email, member.name].join("  ");
 
 /** One line per environment: identifier, ingest path, name. */
 export const environmentLine = (environment: Environment): string =>

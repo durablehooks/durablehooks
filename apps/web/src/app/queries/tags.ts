@@ -1,0 +1,13 @@
+/**
+ * The tags a write invalidates. A query carries the tag of what it reads,
+ * and a command that changes that names the tag, so every screen showing it
+ * reads it again.
+ */
+import { Query } from "@effect/ui";
+
+/** Who is signed in. */
+export const SessionTag = Query.Tag("session");
+/** The workspaces a person is in, and their environments. */
+export const PlacesTag = Query.Tag("places");
+/** An environment's API keys. */
+export const KeysTag = Query.Tag("keys");

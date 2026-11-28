@@ -16,7 +16,7 @@ import type { DeliveryDetail } from "@durablehooks/delivery/application/Deliveri
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
-import { Effect, Schedule, Schema } from "effect";
+import { DateTime, Effect, Schedule, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
@@ -72,10 +72,17 @@ const newEnvironment = EnvironmentId.generate.pipe(
   Effect.provide(SecureRandom.layerWebCrypto),
 );
 
-const routingTo = (destinations: Record<string, string>) =>
+/** A destination's URL, or its URL and who sends to it. */
+type DestinationSpec =
+  string | { readonly url: string; readonly via: "listen" };
+
+const routingTo = (destinations: Record<string, DestinationSpec>) =>
   Schema.decodeUnknownSync(RoutingDefinition)({
     destinations: Object.fromEntries(
-      Object.entries(destinations).map(([name, url]) => [name, { url }]),
+      Object.entries(destinations).map(([name, spec]) => [
+        name,
+        typeof spec === "string" ? { url: spec } : spec,
+      ]),
     ),
     connections: Object.keys(destinations).map((name) => ({
       source: "stripe",
@@ -84,7 +91,9 @@ const routingTo = (destinations: Record<string, string>) =>
   });
 
 /** Sets an environment up with routing, and returns what a test needs. */
-const setUp = (destinations: (base: string) => Record<string, string>) =>
+const setUp = (
+  destinations: (base: string) => Record<string, DestinationSpec>,
+) =>
   Effect.gen(function* () {
     const { ingestUrl, apiUrl } = yield* stack;
     const environmentId = yield* newEnvironment;
@@ -196,6 +205,41 @@ test(
 );
 
 test(
+  "a destination sent via listen is stored and waits, and is never sent from the cloud",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/ok`,
+      mine: { url: `${base}/mine`, via: "listen" },
+    }));
+
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [appId, mineId] = received.deliveries;
+    if (appId === undefined || mineId === undefined) {
+      throw new Error("a delivery was not created");
+    }
+    const app = yield* settled(appId);
+    const mine = yield* api.deliveries.get({
+      params: { environmentId, deliveryId: mineId },
+    });
+
+    expect(app.delivery.status).toBe("delivered");
+    expect(app.delivery.via).toBe("dispatch");
+    expect(mine.delivery.status).toBe("pending");
+    expect(mine.delivery.via).toBe("listen");
+    expect(mine.attempts).toEqual([]);
+    // The dispatcher's delivery has been sent, so a message for the other
+    // would have been taken by now if one had been queued.
+    expect(
+      seen.filter(
+        (request) => request.headers["x-durablehooks-delivery-id"] === mineId,
+      ),
+    ).toEqual([]);
+    expect(seen.filter((request) => request.path === "/mine")).toEqual([]);
+  }),
+  { timeout: 120_000 },
+);
+
+test(
   "a webhook from a source with no connection is stored and sent nowhere",
   Effect.gen(function* () {
     const { api, environmentId, post } = yield* setUp((base) => ({
@@ -217,6 +261,102 @@ test(
       received.id,
     ]);
     expect(deliveries.items).toEqual([]);
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "what the dashboard reads follows what was delivered: lists, a request's deliveries, and the counts",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/hooks/stripe`,
+      crm: `${base}/broken`,
+    }));
+    const body = new TextEncoder().encode('{"type":"invoice.paid"}');
+
+    const routed = yield* post("/stripe/invoices", body);
+    const unrouted = yield* post("/linear", body);
+    for (const deliveryId of routed.deliveries) {
+      yield* settled(deliveryId);
+    }
+
+    const all = yield* api.requests.list({
+      params: { environmentId },
+      query: {},
+    });
+    const failing = yield* api.requests.list({
+      params: { environmentId },
+      query: { deliveries: "failed" },
+    });
+    const sentNowhere = yield* api.requests.list({
+      params: { environmentId },
+      query: { deliveries: "none" },
+    });
+    const fromStripe = yield* api.requests.list({
+      params: { environmentId },
+      query: { source: "stripe", since: DateTime.makeUnsafe(0) },
+    });
+    const owed = yield* api.requests.deliveries({
+      params: {
+        environmentId,
+        requestId: all.items[1]?.id ?? all.items[0]!.id,
+      },
+    });
+    const failed = yield* api.deliveries.list({
+      params: { environmentId },
+      query: { status: "failed" },
+    });
+    const toApp = yield* api.deliveries.list({
+      params: { environmentId },
+      query: { destination: "app" },
+    });
+    const hour = yield* api.activity.get({
+      params: { environmentId },
+      query: { window: "1h" },
+    });
+
+    expect(all.items.map((item) => [String(item.id), item.source])).toEqual([
+      [unrouted.id, "linear"],
+      [routed.id, "stripe"],
+    ]);
+    expect(all.items.map((item) => item.deliveries)).toEqual([
+      { pending: 0, delivered: 0, failed: 0 },
+      { pending: 0, delivered: 1, failed: 1 },
+    ]);
+    expect(failing.items.map((item) => String(item.id))).toEqual([routed.id]);
+    expect(sentNowhere.items.map((item) => String(item.id))).toEqual([
+      unrouted.id,
+    ]);
+    expect(fromStripe.items.map((item) => String(item.id))).toEqual([
+      routed.id,
+    ]);
+    expect(
+      owed.map((each) => [
+        each.delivery.destination,
+        each.delivery.status,
+        each.attempts.length,
+        each.delivery.lastOutcome,
+      ]),
+    ).toEqual([
+      ["app", "delivered", 1, "Responded"],
+      ["crm", "failed", 1, "Responded"],
+    ]);
+    expect(failed.items.map((item) => item.destination)).toEqual(["crm"]);
+    expect(toApp.items.map((item) => item.status)).toEqual(["delivered"]);
+    expect(hour.received).toBe(2);
+    expect(hour.delivered).toBe(1);
+    expect(hour.failed).toBe(1);
+    expect(hour.pending).toBe(0);
+    expect(hour.responseMillis).not.toBeNull();
+    expect(hour.steps).toHaveLength(12);
+    expect(hour.sources).toEqual([
+      { source: "linear", received: 1, delivered: 0, failed: 0 },
+      { source: "stripe", received: 1, delivered: 1, failed: 1 },
+    ]);
+    expect(hour.destinations).toEqual([
+      { destination: "crm", delivered: 0, failed: 1 },
+      { destination: "app", delivered: 1, failed: 0 },
+    ]);
   }),
   { timeout: 120_000 },
 );

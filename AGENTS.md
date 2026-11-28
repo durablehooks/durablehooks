@@ -71,7 +71,7 @@ configuration, and none needs a Cloudflare account:
   process with `@alchemy.run/test`, called through the typed API client.
 - `bun run test:e2e`: `e2e/`, the stack used from outside, as a person uses
   it: `alchemy dev` as a process, HTTP to ingest, `dh` as a command, the
-  `/device` page in a browser. It attaches to the instances
+  dashboard in a browser. It attaches to the instances
   `bun run e2e:up` keeps up, or starts its own. See `e2e/README.md`.
 - `bun run test:harness`: `e2e/harness/`, the end-to-end harness's own
   clean-up promises. Slow by design; `verify` runs it.
@@ -81,13 +81,18 @@ configuration, and none needs a Cloudflare account:
 ```
 apps/          thin deployables: wiring only, no business rules
   ingest/        Worker: the public endpoint senders post to
-  api/           Worker: serves the management API contract, sign-in, and
-                 the /device page where `dh login` is approved
+  api/           Worker: serves the management API contract, sign-in, and the
+                 relay's upgrade
   environment/   the environment Durable Object, the Worker that hosts it,
-                 and the dispatch queue
+                 the dispatch queue, and the object's side of the relay's
+                 socket (`RelaySockets.ts`, `RelayListener.ts`)
   dispatcher/    Worker: takes deliveries off the queue and sends them
-  cli/           dh, a client of the API contract, and the config file's types
-  web/           Worker: the public site (`/`, `/pricing`), later the dashboard
+  cli/           dh, a client of the API contract, and the config file's
+                 types. `dh listen` is a dispatcher for one machine
+  web/           everything a browser opens, on Effect UI: the public site
+                 (`/`, `/pricing`), the dashboard (`/app`), the component
+                 library both are drawn with, and the Worker that serves
+                 them and passes `/v1` and `/api/auth` on to the API
 contexts/      bounded contexts: pure domain and use cases
   delivery/      requests, deliveries and attempts
   routing/       which destinations a source's webhooks go to
@@ -95,10 +100,12 @@ contexts/      bounded contexts: pure domain and use cases
 adapters/      implementations of the contexts' ports
   sqlite/        Drizzle on SQLite: Durable Object storage, or a file
   d1/            Drizzle on D1: the control database (directory and keys)
-  http/          sends a delivery over HTTP and reports the outcome
+  http/          sends a delivery over HTTP and reports the outcome, for the
+                 dispatcher and `dh listen` alike
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
-  api/           the HttpApi contract
+  api/           the HttpApi contract, and the relay's wire protocol
+                 (`Relay.ts`)
   testing/       it.effect for bun:test
 alchemy.run.ts the one stack that wires every Worker
 durablehooks.config.ts  the routing this checkout develops against
@@ -116,14 +123,44 @@ repos/         vendored reference source (read-only, gitignored)
 Inside a context: `src/domain/` holds aggregates, value objects, events and
 identifiers; `src/application/` holds ports and the use-case services.
 
+Inside `apps/web/src`:
+
+```
+ui/        the component library: one file per component, imported as
+           `#ui/<name>`. Presentational only: it knows nothing of webhooks
+lib/       `cn`, which every class is written through (`#lib/cn`)
+styles/    `tokens.css` (the colours, radii and shadows) and `main.css`
+           (Tailwind, themed from the tokens): the one stylesheet
+app/       the dashboard, a single-page app on the API contract
+site/      the public site: pages rendered to HTML on the server, no script
+worker/    the Worker: serves the site and the dashboard's document, and
+           forwards the API's paths
+Head.ts    what both documents load: the stylesheet, the font, the icon
+Build.ts   builds the stylesheet and the dashboard's script into `dist/`
+```
+
+Inside the dashboard (`src/app`): `pages/` has one component per screen, in
+folders that follow the address; `queries/` the reads, one `Query` each;
+`services/` the two things it talks to (the API client and the sign-in
+system's endpoints); `domain/` pure helpers; `components/` what screens
+share that knows about webhooks (a delivery's status, a list's filter);
+`routes.ts` every address. A command lives in the file of the screen that
+runs it.
+
+Inside the site (`src/site`): `pages/` has one component per page, and the
+home page's sections under `pages/home/`; `components/` what pages share;
+`Content.ts` every word and sample the pages show; `Links.ts` where their
+links lead; `Render.ts` turns the pages into documents.
+
 ### How a webhook moves
 
 1. A sender posts to `/in/<environment>/<source>`. The ingest Worker finds
    the environment from the URL and calls its object.
 2. The environment object asks routing where that source goes, and the
    delivery context stores the request with one delivery per destination, in
-   one transaction. Then it puts a message per delivery on the queue and
-   answers the sender.
+   one transaction. Then it puts a message per delivery for the dispatcher
+   on the queue, nudges the machine listening if any delivery is for a
+   machine, and answers the sender.
 3. The dispatcher Worker takes a message, asks the object for the job
    (`claimDelivery`), sends it with `HttpSender`, and reports the outcome
    (`recordAttempt`). The object settles the delivery.
@@ -132,6 +169,15 @@ identifiers; `src/application/` holds ports and the use-case services.
    (the `Wakeup` port). When the alarm fires, `Deliveries.sweep` queues what
    is due. A claim holds a delivery for 90 seconds, so a second message for
    it finds nothing to do while the first is being sent.
+5. A delivery whose destination says `via: "listen"` is never queued: a
+   machine running `dh listen` sends it, over the relay's socket
+   (docs/relay.md). The nudge is the `Listeners` port, a `Waiting` frame on
+   the listener's socket. The machine asks with `Take` and is given the
+   oldest one nobody holds (`Deliveries.take`, claimed as `claimDelivery`
+   claims), sends it with `HttpSender` and reports `Outcome`, recorded as
+   the machine's attempt. When one falls due the sweep nudges again, once
+   per sweep, and fails it as `Unreachable` an hour after it was created.
+   An attempt is taken only from the sender a delivery belongs to.
 
 Contexts never import each other. `EnvironmentLive.ts` hosts both and joins
 them: it is the only place that knows routing's answer becomes delivery's
@@ -148,20 +194,37 @@ tests set. Both the API Worker and the ingest Worker read that switch.
   token) or `KeyHolder` (an API key, `dh_...`). A handler that touches an
   environment goes through `Access.toEnvironment` first. The rules are in
   `contexts/tenancy/src/application/Access.ts` and nowhere else.
-- **Signing in.** Better Auth's own endpoints (`/api/auth/*`) and the
-  `/device` page are outside `Authentication`: they are how a caller gets
-  credentials. `dh login` is OAuth device authorization (RFC 8628) through
-  Better Auth's `deviceAuthorization` plugin: the CLI asks for a code,
-  the person approves it on `/device` (`apps/api/src/DevicePage.ts`), and
-  the CLI is given an ordinary session token, which it sends as a bearer
-  token. The client id and the page's path are in
-  `packages/api/src/DeviceAuthorization.ts`, shared by both sides.
+- **Signing in.** Better Auth's own endpoints (`/api/auth/*`) and `/device`
+  are outside `Authentication`: they are how a caller gets credentials.
+  `dh login` is OAuth device authorization (RFC 8628) through Better Auth's
+  `deviceAuthorization` plugin: the CLI asks for a code, the person
+  approves it in the dashboard, and the CLI is given an ordinary session
+  token, which it sends as a bearer token. The address `dh` prints is the
+  API's `/device`, which only sends the browser on to the dashboard's
+  screen (`apps/web/src/app/pages/device/DevicePage.ts`). The client id
+  and both paths are in `packages/api/src/DeviceAuthorization.ts`.
+- **The dashboard.** A browser never calls the API Worker's address. It
+  calls the web Worker's, which passes `/v1` and `/api/auth` on over a
+  service binding (`apps/web/src/worker/Forwarded.ts`), so the session cookie
+  belongs to the dashboard's own origin. The dashboard asks who is looking
+  first (`GetViewer`): `Local` when sign-in is off, and otherwise a person
+  or nobody, and someone signed out is shown the way in at whatever address
+  they opened.
+- **The relay.** `dh listen` upgrades
+  `/v1/environments/<id>/relay` on the API Worker, beside the `HttpApi`
+  router, with the credential every command sends, as a bearer token. The
+  API Worker resolves the principal exactly as `Authentication` does (one
+  piece of code, `principals`), checks `Access.toEnvironment`, and passes
+  the upgrade to the object with the principal in a header it sets itself
+  (`Relay.principalHeader`), replacing any the caller sent. A refusal is a
+  plain 401 or 403 and never wakes the object. A socket lives at most an
+  hour, so access is checked again within one.
 - **The CLI's target.** Which API, credential and environment a command
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
   environment variables and the file `dh` keeps (`Credentials.ts`). Change
   the order there, and in its table of tests, not in a command. Where
-  ingest is, for `dh send`, is decided there too (`Target.ingest`): the API
-  does not say, so a hosted one needs `--ingest-url`.
+  ingest is, `dh` is never told: it asks the API it talks to
+  (`GET /v1/addresses`), as the dashboard does (`GetAddresses`).
 - **Ingest.** The address in `/in/<address>/<source>` is an environment's
   slug, looked up in the directory and cached per isolate. With sign-in off
   it is `local` or an environment identifier, and nothing is looked up.
@@ -184,8 +247,17 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
 - An adapter implements a context's port. It does not know which app hosts
   it.
 - `packages/api` is shared with clients, so it never imports server code.
-- `apps/cli` imports the API contract and domain types, never a Worker or an
-  adapter.
+- `apps/cli` and what a browser runs of `apps/web` (`src/app`, `src/site`,
+  `src/ui`, `src/lib`) import the API contract and domain types, never a
+  Worker. What a browser runs imports no adapter, and never anything that
+  needs Bun or a Worker. The CLI may import one adapter, `adapters/http`,
+  because `dh listen` is a dispatcher and must classify an outcome exactly
+  as the cloud's does; never the server's storage (`adapters/sqlite`,
+  `adapters/d1`).
+- Inside `apps/web`, the component library (`src/ui`, `src/lib`) imports
+  neither the dashboard nor the site, and the dashboard and the site do not
+  import each other: a page of the site is rendered without the dashboard's
+  code, and the dashboard's script carries none of the site.
 - `e2e/` imports nothing from `contexts/`, `adapters/`, `apps/` or
   `packages/`: it runs Durablehooks, the way a person does.
 - Another app may import `@durablehooks/environment` (the object's contract,
@@ -219,6 +291,63 @@ you something: do not add a dependency or disable the rule to get past it.
   `effect/http`, `effect/http-api`, `effect/cli`, `effect/crypto`,
   `effect/testing`.
 
+### Effect UI
+
+- Before writing dashboard code, read `repos/ui/LLMS.md`, and the example
+  nearest to what you are writing under `repos/ui/ai-docs/src/10_ui/`. The
+  library changes from week to week: its docs at the pinned commit are
+  right, and memory of it is not.
+- A screen is a component: Schemas for its props, Model and messages, pure
+  `init`, `update` and `view`. It reads through `queries` and writes
+  through a `Command.Service`, and provides the Layers of both itself with
+  `Component.provide`. The entry module provides only what a browser has.
+- The Model holds what the person did. Fetched data stays in the query's
+  result, and what narrows a list stays in the address
+  (`Router.patchSearch`).
+- Never put a secret in a Model or a message as a plain string: read a
+  password from the form when it is submitted, as `Schema.Redacted`, and
+  give a component that shows a secret `restore: false`.
+- The site's pages are components too, with no Model to speak of and no
+  queries: the Worker renders them to HTML (`site/Render.ts`) and a
+  browser is sent no script for them. A page says its title, description
+  and language in `head`.
+
+### Design
+
+One component library, one stylesheet and one set of tokens draw both the
+site and the dashboard, and the linter holds every file to them.
+
+- Build a screen from `#ui/*` first. A component there is a view function,
+  `Card(h, { class })`, that returns an element to chain children on, and
+  takes a `class` to adjust it. If what you need is presentational and a
+  second screen could use it, add it there, in a file named for it; if it
+  knows about webhooks, it belongs in `app/components/`.
+- The components that have behaviour (Button, Input, Menu, Select, Tabs,
+  AlertDialog) are the headless ones of `@effect/ui-kit` with a look, in
+  the form [effectcn](https://www.effectcn.com) publishes them: one file
+  per component, copied in and owned here. Take another from there the
+  same way when a screen needs one, and check it against the pinned kit:
+  a file may be ahead of or behind it. The kit's components are
+  controlled: the parent's Model holds whether a menu is open. Where a
+  screen has several, wrap one in a small component that keeps that to
+  itself, as `app/components/Filter.ts` does.
+- Style with Tailwind classes, and write every class inside `cn(...)`:
+  `h.div.class(cn("flex items-center gap-2"))`. `cn` settles conflicts, so
+  a `class` option overrides a component's own classes, and it is where
+  the linter reads classes from.
+- A class may only name what the design has. Colours are the tokens of
+  `styles/tokens.css` (`text-muted-foreground`, `bg-accent`,
+  `border-destructive`): Tailwind's own palette is switched off, and a raw
+  colour or an arbitrary value (`h-[52px]`) is an error outside `src/ui`.
+  A new size, shadow or animation goes in the theme in `styles/main.css`
+  (and a new shadow or container width in `lib/cn.ts`, so merges know it).
+- Dark follows the system. Never write a colour for one mode: add a token
+  with a value for each.
+- A layout changes at `md` (860px) and `sm` (560px): `max-md:hidden` for
+  what a narrow window can do without, `max-sm:` for one column.
+- Give an element a `data-slot` when a test outside the module has to find
+  it and it has no role or name to be found by.
+
 ### Files and names
 
 - One module per file, named for what it exports: `ReceivedRequest.ts`,
@@ -242,6 +371,15 @@ you something: do not add a dependency or disable the rule to get past it.
 - `test/integration/*.test.ts` runs the stack with `@alchemy.run/test/Bun`
   in local mode. Give each test its own `EnvironmentId`, so tests never
   share data.
+- A dashboard screen is tested in `apps/web/test/app` with Effect UI's
+  harness: an `HtmlScene` gives a view the result a query would have had
+  (`s.loaded("page", ...)`) and reads what it shows, a `Story` sends
+  messages and checks the Model and the commands asked for. Neither needs a
+  browser or a stack. Pure helpers are tested as plain functions. Find
+  things by role, name and text, never by class.
+- The site is tested in `apps/web/test/site` (what the pages show, from
+  the rendered documents) and `apps/web/test/worker` (how they are served:
+  status, caching, headers).
 - `e2e/` tests what a person sees, and nothing else. A journey is one
   `journey(...)` in `e2e/journeys/local/` (sign-in off) or
   `e2e/journeys/hosted/` (sign-in on); journeys run concurrently and against
@@ -265,6 +403,27 @@ you something: do not add a dependency or disable the rule to get past it.
    `EnvironmentLive.ts`, and add it to `EnvironmentClient.ts`.
 5. If clients need it, add an endpoint to `packages/api/src/Api.ts`, handle
    it in `apps/api/src/ApiWorker.ts`, and add a command to `apps/cli`.
+
+### Add a dashboard screen
+
+1. Give it an address in `apps/web/src/app/routes.ts`. What narrows it
+   goes in the route's `search`.
+2. Add a `Query` for each thing it reads, in `app/queries/`, on the typed
+   client (`DashboardApi`). Map failures with `Failure.from`.
+3. Write the component in `app/pages/`, in the folder its address names,
+   with any command it runs, from the components of `#ui/*`. Export it
+   twice: `XPageNoDeps` for tests, and `XPage` with its Layers provided.
+4. Show it from `EnvironmentPage.ts` (inside an environment) or `App.ts`.
+5. Test what it shows and asks for in `apps/web/test/app`.
+
+### Add a page to the public site
+
+1. Put its words in `apps/web/src/site/Content.ts` and its address in
+   `Links.ts`.
+2. Write the component in `site/pages/`, inside `Layout`, with a `head`
+   that gives its title and description.
+3. Render it at its address in `site/Render.ts`.
+4. Test what it shows in `apps/web/test/site`.
 
 ### Change the database
 
@@ -349,18 +508,74 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   `apps/api/src/Auth.ts`, and runs again whenever a plugin or field changes
   them: adding `deviceAuthorization` created `deviceCode` that way. Do not
   write a Drizzle migration for one.
-- **The `/device` page runs under a strict content security policy.** Only
-  its one `<style>` and one `<script>`, carrying the response's nonce, are
-  allowed, and it may connect only to its own origin. A `style=` attribute,
-  a second script, a web font or an image from elsewhere is blocked. Write
-  every value from the server or the address with `textContent`.
+- **The dashboard runs under a content security policy**
+  (`apps/web/src/worker/AppShell.ts`). Scripts and stylesheets come from
+  its own origin only, it may connect only to its own origin, and its one
+  font is Geist from Google Fonts. An inline script, a `<style>` element,
+  an image or a request to anywhere else is blocked. `style` attributes
+  are allowed, for the chart's bars and for where the kit places a menu.
+  The site's policy (`worker/Site.ts`) allows no script and no `style`
+  attribute at all.
+- **The linter reads classes only inside `cn(...)`.** A class passed
+  straight to `.class("...")` would escape the design rules, so that is an
+  error too (`web/classes-through-cn`, in `apps/web/lint/plugin.js`).
+- **A scene shows a screen's own markup, not a child component's.** A
+  `Filter` or a `CopyButton` inside a screen is not drawn in that screen's
+  `HtmlScene`: say what the child reported with `s.childEmit(Filter, key,
+FilterEvents.Picked({ value }))`, and test the child in a scene of its
+  own.
+- **An optional slot of a view function needs a default of `never`.**
+  `<C extends View.Input<Msg, unknown> = never>`: left out, an omitted
+  slot widens the screen's requirements to `unknown`, and the error
+  appears far away, where the app is mounted.
+- **The web Worker's bundle keeps Effect UI's side effects**
+  (`build.pure` in `worker/WebWorker.ts`). Alchemy marks top-level calls
+  in `@effect/*` as removable, and Effect UI registers how a document's
+  head is put together with one. Without it the site renders with no
+  title, description or language, and nothing fails: an integration test
+  checks for them.
 - **Better Auth rate-limits `GET /api/auth/device`** to five calls per code
-  lifetime when it runs in production. The page calls it once per load,
-  after sign-in; do not poll it.
-- **`dh` finds the local stack by `DURABLEHOOKS_DEV_API_PORT` and
-  `DURABLEHOOKS_DEV_INGEST_PORT`,** the variables the stack is started with.
-  The hosted integration test points them at a stand-in server, and the
-  end-to-end tests at the run's own stack, so `--local` never reaches a
+  lifetime when it runs in production. The dashboard asks once per code
+  (`ReviewCode`, never stale); do not poll it.
+- **The stylesheet and the dashboard's script are built when the stack
+  starts.** `alchemy.run.ts` runs `apps/web/src/Build.ts` before it plans
+  the web Worker, whose static assets are `apps/web/dist`. A running
+  `bun run dev` does not build again when the source changes: run
+  `bun run --filter @durablehooks/web dev` beside it, and reload without
+  the cache (the local asset server keeps answering "not modified" for a
+  file it has served before). The site's pages are part of the Worker, so
+  a change to one needs the stack restarted.
+- **A Worker another Worker binds to is declared as a tag, apart from its
+  implementation,** as `ApiWorker` and `EnvironmentHost` are. Imported
+  whole, a Worker's code is bundled into the importer and run there.
+- **The web Worker passes requests on under its own address,** not the API
+  Worker's. A service binding ignores the address for routing, and Better
+  Auth compares it with the `Origin` header and sets its cookie for the
+  host it sees. Change that and sign-in from the dashboard fails with
+  "Invalid origin".
+- **A form in the dashboard is not controlled.** Its fields are read from
+  the `submit` event's `entries`, so a scene test cannot type into one:
+  test what a submission does with a `Story` and the form's message.
+- **A count shown beside a label needs a space of its own,** or a screen
+  reader hears "Failed40". Give the space as a child, not as CSS.
+- **A Worker that must name another's address is given it by the stack.**
+  `alchemy.run.ts` binds the web Worker's `url` into the API Worker
+  (`apps/api/src/WebOrigin.ts`: trusted origin, where `/device` sends
+  people) and the ingest Worker's too (`apps/api/src/IngestOrigin.ts`:
+  what `GET /v1/addresses` answers, the one source clients have for it),
+  as plain-text bindings of the `url` Alchemy reports: the custom domain,
+  else `workers.dev`, else the local server. Its own address a Worker gets
+  from `Cloudflare.Worker.URL`, as Better Auth's base URL does in
+  `apps/api/src/Auth.ts`.
+  Never build an address from the domain or a port, and never read one
+  from a request: the web Worker binds the API Worker, and Alchemy resolves
+  that cycle by pre-creating both. The value is read from the Worker's
+  environment, so it is unknown while the stack is planned; code that
+  needs it must cope with its absence there.
+- **`dh` finds the local stack by `DURABLEHOOKS_DEV_API_PORT`,** the
+  variable the stack is started with; where its ingest is, the local API
+  says. The hosted integration test points it at a stand-in server, and
+  the end-to-end tests at the run's own stack, so `--local` never reaches a
   stack someone else is running.
 - **A `dh` command that changes something says where on stderr.** Stdout is
   only the result, so `--json` output stays exactly the API's encoding. Keep
@@ -368,7 +583,28 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
 - **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
   the stack reads it when it is built. A new one must set it too.
 - **An object has one alarm.** Never call `setAlarm` outside the `Wakeup`
-  adapter: a second caller would move the sweep's wake-up.
+  adapter: a second caller would move the sweep's wake-up. The relay sets
+  none: everything it must do later is a pending delivery's `dueAt`, which
+  the sweep already wakes for. Alchemy's `makeCallback` and `scheduleEvent`
+  keep their jobs on the same native alarm, so they are out too.
+- **The object's runtime handlers are not checked by the types.** `fetch`,
+  `alarm` and the `webSocket*` handlers are returned beside the calls of
+  `EnvironmentRpc`, and only those are checked: a misspelt handler, or a
+  frame no case handles, compiles and is never called. Every path you add
+  to one needs a test that reaches it (`test/integration/relay.test.ts`).
+- **`state.getWebSockets` lists sockets that are dead or closing.** A
+  replaced socket stays listed for a while, and a closed laptop's stays
+  open on the server until the network gives up. Pick the listener's
+  socket only through `listener` in `RelaySockets.ts`: presence, the
+  nudge, the takeover and who may `Take` all go through it.
+- **The heartbeat is the runtime's auto-response,** a text `ping` answered
+  `pong` without waking the object. Alchemy's RPC-over-WebSocket transport
+  insists on owning that pair, so it cannot share the environment object
+  with the relay.
+- **An upgrade does not pass through the web Worker.** Its forwarder passes
+  `/v1` on as ordinary requests, and a relay upgrade through it fails with
+  a 500. Give `dh` the API Worker's address (`api.<domain>`), not the
+  site's.
 - **CI deploys `prod` with a token that can do only what the stack does
   today.** A new kind of Cloudflare resource or binding (an R2 bucket, a KV
   namespace, a custom domain) needs its permission added to that token
@@ -404,14 +640,15 @@ DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_<name>`.
 
 `repos/` holds the source of the libraries this project builds on, as
 reference material. `bun install` puts them there (or run
-`bun run repos:sync`), each at the release tag of the version pinned in the
-workspace catalog, so they match the code that runs. They are gitignored but
-searchable.
+`bun run repos:sync`), each at exactly what the workspace catalog pins (a
+release tag, or for Effect UI the commit its snapshot was built from), so
+they match the code that runs. They are gitignored but searchable.
 
 - Treat `repos/` as read-only. Do not edit it, and do not import from it:
   code imports from the normal package dependencies.
-- Each tag is cloned once per machine, into `~/.cache/durablehooks/repos/`,
-  and copied into each checkout without `.git`. The copies are plain
+- Each tag or commit is fetched once per machine, into
+  `~/.cache/durablehooks/repos/`, and copied into each checkout without
+  `.git`. The copies are plain
   folders, not nested repositories, on purpose: T3 Code would give a nested
   repository a worktree of its own in every thread and initialise its
   submodules (Alchemy's are 1.6 GB). `t3.json` also tells it to leave
@@ -427,6 +664,20 @@ searchable.
 - `repos/effect/packages/effect/src/`: the source. `Schema.ts`, `http/`,
   `http-api/`, `cli/`, `crypto/`, `sql/`.
 - `repos/effect/packages/*/test/`: how a module is meant to be used.
+
+### Effect UI
+
+- `repos/ui/LLMS.md`: read first.
+- `repos/ui/ai-docs/src/10_ui/`: one worked example per topic, and under
+  `fixtures/` a small app laid out the way the dashboard is.
+- `repos/ui/packages/ui/src/`: the source. `Component.ts`, `Query.ts`,
+  `Command.ts`, `Router.ts`, `html/`, and `testing/` for the test harness.
+- `repos/ui/examples/`: runnable apps. `auth` and `routing` are the
+  closest to the dashboard.
+
+To move to a newer Effect UI, set the `@effect/ui` entry of the workspace
+catalog to the snapshot of the newest commit of `Effect-TS/ui`, by its full
+hash, and run `bun install`: the reference clone follows.
 
 ### Alchemy
 

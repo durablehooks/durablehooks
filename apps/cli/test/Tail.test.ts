@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { RequestListItem } from "@durablehooks/delivery/application/Requests";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { DateTime } from "effect";
+import { DateTime, Schema } from "effect";
 import * as Tail from "../src/Tail.ts";
 
 const environmentId = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
@@ -25,6 +26,7 @@ const request = (n: number) =>
     method: "POST",
     path: "/stripe",
     query: "",
+    source: "stripe",
     contentType: "application/json",
     bodySize: 2,
   });
@@ -38,12 +40,16 @@ const delivery = (
     id: deliveryId(n),
     environmentId,
     requestId: requestId(n),
+    source: "stripe",
     destination: "app",
     url: "http://localhost:3000/hooks/app",
     timeoutSeconds: 30,
     status,
     createdAt: at(n),
     completedAt: status === "pending" ? null : at(completedSecond ?? n),
+    attemptCount: status === "pending" ? 0 : 1,
+    lastOutcome: status === "delivered" ? "Responded" : null,
+    lastDurationMillis: status === "delivered" ? 12 : null,
     responseStatus: status === "delivered" ? 200 : null,
     dueAt: null,
     claimedUntil: null,
@@ -109,6 +115,24 @@ describe("Tail.observe", () => {
     expect(seen.lastRequest).toBe(requestId(2));
     // The same page again shows nothing.
     expect(Tail.observe(seen, [request(2), request(1)], []).events).toEqual([]);
+  });
+
+  test("a list's item is shown as the request alone, and can be printed", () => {
+    // What the API lists: the request, and where its deliveries stood.
+    const listed = new RequestListItem({
+      ...request(4),
+      deliveries: { pending: 1, delivered: 0, failed: 0 },
+    });
+    const { events } = Tail.observe(Tail.start([], []), [listed], []);
+
+    const [printed] = events.map((event) =>
+      Schema.encodeSync(Schema.toCodecJson(Tail.TailEvent))(event),
+    );
+    expect(printed).toMatchObject({
+      _tag: "Received",
+      request: { id: requestId(4), path: "/stripe" },
+    });
+    expect(printed).not.toHaveProperty("request.deliveries");
   });
 
   test("shows nothing from before it started", () => {

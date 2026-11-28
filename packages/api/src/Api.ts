@@ -4,19 +4,23 @@
  * derived from it, and its OpenAPI document comes from it too. A capability
  * that is not here does not exist for clients.
  */
+import { Activity } from "@durablehooks/delivery/application/Activity";
 import {
   DeliveryDetail,
   DeliveryNotFound,
   DeliveryPage,
 } from "@durablehooks/delivery/application/Deliveries";
 import {
+  DeliveriesFilter,
   maxPageSize,
   RequestNotFound,
   RequestPage,
 } from "@durablehooks/delivery/application/Requests";
+import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { AppliedRouting } from "@durablehooks/routing/application/Routing";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
@@ -27,6 +31,7 @@ import {
 } from "@durablehooks/tenancy/application/ApiKeys";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
+import { Member } from "@durablehooks/tenancy/domain/Member";
 import { Principal } from "@durablehooks/tenancy/domain/Principal";
 import {
   DisplayName,
@@ -42,6 +47,7 @@ import {
   HttpApiSchema,
   OpenApi,
 } from "effect/http-api";
+import { Presence } from "./Relay.ts";
 
 /** The page size when a client does not ask for one. */
 export const defaultPageSize = 50;
@@ -51,6 +57,12 @@ const PageSize = Schema.FiniteFromString.check(
   Schema.isInt(),
   Schema.isBetween({ minimum: 1, maximum: maxPageSize }),
 );
+
+/** A moment as it arrives in a query string: ISO 8601, in UTC. */
+const Since = Schema.DateTimeUtcFromString;
+
+/** The window an overview covers when a client does not ask for one. */
+export const defaultWindow: Window = "24h";
 
 /**
  * The environment's data could not be reached or read right now. Nothing is
@@ -113,6 +125,36 @@ export class SessionGroup extends HttpApiGroup.make("session")
     }),
   ) {}
 
+/**
+ * Where the parts of this stack are served, for a client to address them.
+ * One answer for the whole stack: every environment's webhooks go to the
+ * same ingest Worker, each under its own address.
+ */
+export class Addresses extends Schema.Class<Addresses>(
+  "@durablehooks/api/Addresses",
+)({
+  /**
+   * The ingest Worker's origin, such as `https://in.example.com`, with no
+   * trailing slash. A sender posts to `<ingest>/in/<address>/<source>`.
+   */
+  ingest: Schema.String,
+}) {}
+
+export class AddressesGroup extends HttpApiGroup.make("addresses")
+  .add(
+    HttpApiEndpoint.get("get", "/addresses", {
+      success: Addresses,
+      error: ServiceUnavailable,
+    }).annotateMerge(summary("Say where this stack's ingest is served")),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Addresses",
+      description: "Where the stack's parts are served.",
+    }),
+  ) {}
+
 export class WorkspacesGroup extends HttpApiGroup.make("workspaces")
   .add(
     HttpApiEndpoint.get("list", "/workspaces", {
@@ -124,6 +166,11 @@ export class WorkspacesGroup extends HttpApiGroup.make("workspaces")
       success: Workspace,
       error: refused,
     }).annotateMerge(summary("Create a workspace, with you as its owner")),
+    HttpApiEndpoint.get("members", "/workspaces/:workspaceId/members", {
+      params: { workspaceId: WorkspaceId },
+      success: Schema.Array(Member),
+      error: refused,
+    }).annotateMerge(summary("List the people in a workspace")),
   )
   .prefix("/v1")
   .annotateMerge(
@@ -203,10 +250,17 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
       query: {
         limit: Schema.optional(PageSize),
         before: Schema.optional(RequestId),
+        source: Schema.optional(Schema.String),
+        deliveries: Schema.optional(DeliveriesFilter),
+        since: Schema.optional(Since),
       },
       success: RequestPage,
       error: refused,
-    }).annotateMerge(summary("List an environment's requests, newest first")),
+    }).annotateMerge(
+      summary(
+        "List an environment's requests, newest first, each with where its deliveries stand",
+      ),
+    ),
     HttpApiEndpoint.get(
       "get",
       "/environments/:environmentId/requests/:requestId",
@@ -216,6 +270,17 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
         error: [RequestNotFound.pipe(HttpApiSchema.status(404)), ...refused],
       },
     ).annotateMerge(summary("Read one request with its headers and body")),
+    HttpApiEndpoint.get(
+      "deliveries",
+      "/environments/:environmentId/requests/:requestId/deliveries",
+      {
+        params: { environmentId: EnvironmentId, requestId: RequestId },
+        success: Schema.Array(DeliveryDetail),
+        error: refused,
+      },
+    ).annotateMerge(
+      summary("Read every delivery a request was given, with their attempts"),
+    ),
   )
   .prefix("/v1")
   .annotateMerge(
@@ -232,6 +297,9 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
       query: {
         limit: Schema.optional(PageSize),
         before: Schema.optional(DeliveryId),
+        status: Schema.optional(DeliveryStatus),
+        destination: Schema.optional(Schema.String),
+        since: Schema.optional(Since),
       },
       success: DeliveryPage,
       error: refused,
@@ -252,6 +320,28 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
       title: "Deliveries",
       description:
         "Requests on their way to a destination, and what came of each attempt.",
+    }),
+  ) {}
+
+export class ActivityGroup extends HttpApiGroup.make("activity")
+  .add(
+    HttpApiEndpoint.get("get", "/environments/:environmentId/activity", {
+      params: { environmentId: EnvironmentId },
+      query: { window: Schema.optional(Window) },
+      success: Activity,
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "Read what an environment received and delivered over the last hour, day or week",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Activity",
+      description:
+        "Counts of an environment's requests and deliveries, for an overview.",
     }),
   ) {}
 
@@ -279,14 +369,43 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
     }),
   ) {}
 
+/**
+ * Who is listening to an environment through the relay. The socket itself,
+ * `GET /v1/environments/:environmentId/relay`, is served beside this API:
+ * its answer is a raw 101 carrying a WebSocket (`Relay.ts`).
+ */
+export class RelayGroup extends HttpApiGroup.make("relay")
+  .add(
+    HttpApiEndpoint.get("presence", "/environments/:environmentId/presence", {
+      params: { environmentId: EnvironmentId },
+      success: Presence,
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "Read which machine is listening to an environment with `dh listen`, and whether it is online",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Relay",
+      description:
+        "A machine running `dh listen`, connected to its environment by a WebSocket.",
+    }),
+  ) {}
+
 // `middleware` covers only the groups added before it, so it comes last.
 export class Api extends HttpApi.make("durablehooks")
   .add(SessionGroup)
+  .add(AddressesGroup)
   .add(WorkspacesGroup)
   .add(EnvironmentsGroup)
   .add(KeysGroup)
   .add(RequestsGroup)
   .add(DeliveriesGroup)
+  .add(ActivityGroup)
   .add(RoutingGroup)
+  .add(RelayGroup)
   .middleware(Authentication)
   .annotateMerge(OpenApi.annotations({ title: "Durablehooks API" })) {}

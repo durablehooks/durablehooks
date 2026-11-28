@@ -9,13 +9,14 @@ import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
 import { WorkspaceRepository } from "@durablehooks/tenancy/application/WorkspaceRepository";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
+import { Member } from "@durablehooks/tenancy/domain/Member";
 import { SignedInUser } from "@durablehooks/tenancy/domain/Principal";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { Workspace, WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { SqliteClient } from "@effect/sql-sqlite-bun";
 import * as BunDrizzle from "drizzle-orm/effect-sqlite-bun";
 import { migrate } from "drizzle-orm/effect-sqlite-bun/migrator";
-import { Effect, Layer, Ref } from "effect";
+import { DateTime, Effect, Layer, Ref } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as ApiKeyRepositoryD1 from "../src/ApiKeyRepositoryD1.ts";
 import { ControlDatabase } from "../src/ControlDatabase.ts";
@@ -53,6 +54,22 @@ const WorkspacesInMemory = Layer.effect(
           existing
             .filter((entry) => entry.owner === userId)
             .map((entry) => entry.workspace),
+        ),
+      membersOf: (workspaceId, limit) =>
+        Effect.map(Ref.get(all), (existing) =>
+          existing
+            .filter((entry) => entry.workspace.id === workspaceId)
+            .slice(0, limit)
+            .map(
+              (entry) =>
+                new Member({
+                  userId: entry.owner,
+                  name: entry.owner,
+                  email: `${entry.owner}@example.test`,
+                  role: "owner",
+                  joinedAt: DateTime.makeUnsafe("2026-11-26T12:00:00Z"),
+                }),
+            ),
         ),
       isMember: (userId, workspaceId) =>
         Effect.map(Ref.get(all), (existing) =>

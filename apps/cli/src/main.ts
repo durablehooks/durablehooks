@@ -19,22 +19,28 @@
  *
  * `dh send` and `dh tail` are the loop of trying it out: send a webhook to
  * the environment, and watch it arrive and be delivered. `dh send` posts to
- * ingest, not the API, so it needs to know where ingest is: the local
- * stack's, or `--ingest-url`.
+ * ingest, not the API, at the address the API says ingest is served at
+ * (`GET /v1/addresses`), so there is no address of ingest's to give.
  */
-import { Api, defaultPageSize } from "@durablehooks/api/Api";
+import { Api, defaultPageSize, defaultWindow } from "@durablehooks/api/Api";
+import * as ListenerId from "@durablehooks/api/ListenerId";
+import { Outcome, Presence } from "@durablehooks/api/Relay";
+import { Activity } from "@durablehooks/delivery/application/Activity";
 import {
   DeliveryDetail,
   DeliveryPage,
 } from "@durablehooks/delivery/application/Deliveries";
 import {
+  DeliveriesFilter,
   maxPageSize,
   RequestPage,
 } from "@durablehooks/delivery/application/Requests";
+import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Window } from "@durablehooks/delivery/domain/Stats";
 import {
   EnvironmentId,
   local as localEnvironment,
@@ -44,6 +50,7 @@ import { SourceName } from "@durablehooks/routing/domain/Names";
 import { IssuedApiKey } from "@durablehooks/tenancy/application/ApiKeys";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
+import { Member } from "@durablehooks/tenancy/domain/Member";
 import { Principal } from "@durablehooks/tenancy/domain/Principal";
 import {
   DisplayName,
@@ -52,26 +59,41 @@ import {
 } from "@durablehooks/tenancy/domain/Workspace";
 import { BunRuntime, BunServices } from "@effect/platform-bun";
 import {
+  Cause,
   Config,
   Console,
   DateTime,
   Duration,
   Effect,
+  Exit,
   FileSystem,
   flow,
   Option,
   Predicate,
   Redacted,
+  Runtime,
   Schema,
 } from "effect";
 import { Argument, Command, Flag, Prompt } from "effect/cli";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import { SecureRandom } from "effect/crypto";
+import {
+  FetchHttpClient,
+  HttpClient,
+  type HttpClientError,
+  HttpClientRequest,
+} from "effect/http";
 import { HttpApiClient } from "effect/http-api";
+import * as ActivityFormat from "./ActivityFormat.ts";
+import * as Ago from "./Ago.ts";
 import * as Browser from "./Browser.ts";
 import * as ConfigFile from "./ConfigFile.ts";
 import * as Credentials from "./Credentials.ts";
 import * as DeliveryFormat from "./DeliveryFormat.ts";
 import * as DeviceSignIn from "./DeviceSignIn.ts";
+import * as Listen from "./Listen.ts";
+import * as ListenerFormat from "./ListenerFormat.ts";
+import * as ListenRules from "./ListenRules.ts";
+import * as MachineName from "./MachineName.ts";
 import * as RequestFormat from "./RequestFormat.ts";
 import * as Send from "./Send.ts";
 import * as Tail from "./Tail.ts";
@@ -80,21 +102,15 @@ import * as TenancyFormat from "./TenancyFormat.ts";
 import * as Unavailable from "./Unavailable.ts";
 
 /**
- * Where `alchemy dev` serves the API and ingest Workers. The CLI reads the
- * same variables the stack does, so a stack moved to other ports is still
- * the local one.
+ * Where `alchemy dev` serves the API Worker. The CLI reads the variable the
+ * stack does, so a stack moved to another port is still the local one.
+ * Where the local ingest is, the local API says, as a hosted one does.
  */
 const localStack = Effect.gen(function* () {
   const api = yield* Config.Number("DURABLEHOOKS_DEV_API_PORT").pipe(
     Config.withDefault(4401),
   );
-  const ingest = yield* Config.Number("DURABLEHOOKS_DEV_INGEST_PORT").pipe(
-    Config.withDefault(4400),
-  );
-  return {
-    apiUrl: `http://localhost:${api}`,
-    ingestUrl: `http://localhost:${ingest}`,
-  };
+  return { apiUrl: `http://localhost:${api}` };
 }).pipe(Effect.orDie);
 
 const dh = Command.make("dh").pipe(
@@ -126,13 +142,6 @@ const dh = Command.make("dh").pipe(
         "An API key to send (or DURABLEHOOKS_API_KEY). Without one, the session from `dh login` is used",
       ),
       Flag.withFallbackConfig(Config.Redacted("DURABLEHOOKS_API_KEY")),
-      Flag.optional,
-    ),
-    ingestUrl: Flag.String("ingest-url").pipe(
-      Flag.withDescription(
-        "Base URL of the ingest Worker (or DURABLEHOOKS_INGEST_URL), where `dh send` posts. Defaults to the local stack's when commands go to it",
-      ),
-      Flag.withFallbackConfig(Config.String("DURABLEHOOKS_INGEST_URL")),
       Flag.optional,
     ),
     json: Flag.Boolean("json").pipe(
@@ -301,6 +310,26 @@ const printJson = <S extends Schema.Top>(schema: S, value: S["Type"]) =>
     Effect.flatMap((json) => Console.log(JSON.stringify(json, null, 2))),
   );
 
+/** How far back a list goes, as `--since 24h`. */
+const since = Flag.String("since").pipe(
+  Flag.withDescription(
+    "Show only what arrived in the last so long, such as 90m, 24h or 7d",
+  ),
+  Flag.withSchema(Ago.Ago),
+  Flag.optional,
+);
+
+/** The moment `--since` names, counted back from now. */
+const sinceTime = Effect.fnUntraced(function* (ago: Option.Option<string>) {
+  if (Option.isNone(ago)) {
+    return undefined;
+  }
+  return DateTime.subtractDuration(
+    yield* DateTime.now,
+    Ago.toDuration(ago.value),
+  );
+});
+
 const list = Command.make(
   "list",
   {
@@ -313,14 +342,31 @@ const list = Command.make(
       Flag.withSchema(RequestId),
       Flag.optional,
     ),
+    source: Flag.String("source").pipe(
+      Flag.withDescription("Show only requests from this source"),
+      Flag.optional,
+    ),
+    deliveries: Flag.Literals("deliveries", DeliveriesFilter.literals).pipe(
+      Flag.withDescription(
+        "Show only requests with a delivery that failed, or one still pending, or with none",
+      ),
+      Flag.optional,
+    ),
+    since,
   },
-  Effect.fn(function* ({ limit, before }) {
+  Effect.fn(function* ({ limit, before, source, deliveries, since }) {
     const root = yield* dh;
     const environmentId = yield* environment;
     const api = yield* client;
     const page = yield* api.requests.list({
       params: { environmentId: environmentId },
-      query: { limit, before: Option.getOrUndefined(before) },
+      query: {
+        limit,
+        before: Option.getOrUndefined(before),
+        source: Option.getOrUndefined(source),
+        deliveries: Option.getOrUndefined(deliveries),
+        since: yield* sinceTime(since),
+      },
     });
 
     if (root.json) {
@@ -364,9 +410,41 @@ const get = Command.make(
   }, sessionEnded),
 ).pipe(Command.withDescription("Show one request with its headers and body"));
 
+const requestDeliveries = Command.make(
+  "deliveries",
+  {
+    id: Argument.String("request-id").pipe(
+      Argument.withDescription("The request, such as req_01..."),
+      Argument.withSchema(RequestId),
+    ),
+  },
+  Effect.fn(function* ({ id }) {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const owed = yield* api.requests.deliveries({
+      params: { environmentId: environmentId, requestId: id },
+    });
+
+    if (root.json) {
+      return yield* printJson(Schema.Array(DeliveryDetail), owed);
+    }
+    if (owed.length === 0) {
+      return yield* Console.log(
+        "No deliveries: no connection sent this request anywhere.",
+      );
+    }
+    yield* Console.log(owed.map(DeliveryFormat.detail).join("\n\n"));
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Show every delivery a request was given, with their attempts",
+  ),
+);
+
 const requests = Command.make("requests").pipe(
   Command.withDescription("Webhooks as they were received"),
-  Command.withSubcommands([list, get]),
+  Command.withSubcommands([list, get, requestDeliveries]),
 );
 
 const listDeliveries = Command.make(
@@ -381,14 +459,29 @@ const listDeliveries = Command.make(
       Flag.withSchema(DeliveryId),
       Flag.optional,
     ),
+    status: Flag.Literals("status", DeliveryStatus.literals).pipe(
+      Flag.withDescription("Show only deliveries in this state"),
+      Flag.optional,
+    ),
+    destination: Flag.String("destination").pipe(
+      Flag.withDescription("Show only deliveries to this destination"),
+      Flag.optional,
+    ),
+    since,
   },
-  Effect.fn(function* ({ limit, before }) {
+  Effect.fn(function* ({ limit, before, status, destination, since }) {
     const root = yield* dh;
     const environmentId = yield* environment;
     const api = yield* client;
     const page = yield* api.deliveries.list({
       params: { environmentId: environmentId },
-      query: { limit, before: Option.getOrUndefined(before) },
+      query: {
+        limit,
+        before: Option.getOrUndefined(before),
+        status: Option.getOrUndefined(status),
+        destination: Option.getOrUndefined(destination),
+        since: yield* sinceTime(since),
+      },
     });
 
     if (root.json) {
@@ -440,46 +533,45 @@ const deliveries = Command.make("deliveries").pipe(
 );
 
 /**
- * Where ingest is served for this API, when that is known: see
- * `Target.ingest`.
+ * Where the API says ingest is served: the origin every address a sender
+ * posts to begins with. Only the API knows; `dh` is never told it otherwise.
  */
-const ingestHostFor = Effect.fnUntraced(function* (where: Target.Api) {
-  const root = yield* dh;
-  const local = yield* localStack;
-  return Target.ingest(root.ingestUrl, where, local.ingestUrl);
-});
+const ingestOf = (api: ApiClient) =>
+  api.addresses.get().pipe(Effect.map((addresses) => addresses.ingest));
 
 /**
- * Where a sender posts to for an environment, before the source name.
- *
- * The address is the environment's slug where there is a directory to read
- * it from. On a stack with sign-in off there is none, and the address is
- * `local` or the identifier itself. The API does not say where ingest is
- * served, so without `--ingest-url` the host is only known for the local
- * stack, and the path alone is given.
+ * An environment's address in `/in/<address>/<source>`: its slug where there
+ * is a directory to read it from. On a stack with sign-in off there is none,
+ * and the address is `local` or the identifier itself.
+ */
+const addressOf = (api: ApiClient, environmentId: EnvironmentId) =>
+  api.environments.get({ params: { environmentId } }).pipe(
+    Effect.map((environment): string => environment.slug),
+    Effect.catch(() =>
+      Effect.succeed(
+        environmentId === localEnvironment ? "local" : environmentId,
+      ),
+    ),
+  );
+
+/**
+ * Where a sender posts to for an environment, before the source name, for a
+ * command that shows it beside its own result. That result is already had,
+ * so an API that cannot say where ingest is served leaves the path alone
+ * rather than failing the command.
  */
 const ingestBaseOn = Effect.fnUntraced(function* (
   api: ApiClient,
-  where: Target.Api,
   environmentId: EnvironmentId,
 ) {
-  const address = yield* api.environments
-    .get({ params: { environmentId } })
-    .pipe(
-      Effect.map((environment): string => environment.slug),
-      Effect.catch(() =>
-        Effect.succeed(
-          environmentId === localEnvironment ? "local" : environmentId,
-        ),
-      ),
-    );
-  const host = yield* ingestHostFor(where);
-  return `${Option.getOrElse(host, () => "")}/in/${address}`;
+  const origin = yield* ingestOf(api).pipe(
+    Effect.catch(() => Effect.succeed("")),
+  );
+  return `${origin}/in/${yield* addressOf(api, environmentId)}`;
 });
 
 const ingestBase = Effect.fnUntraced(function* (environmentId: EnvironmentId) {
-  const { api } = yield* target;
-  return yield* ingestBaseOn(yield* client, api, environmentId);
+  return yield* ingestBaseOn(yield* client, environmentId);
 });
 
 const apply = Command.make(
@@ -535,9 +627,9 @@ const routing = Command.make(
   }, sessionEnded),
 ).pipe(Command.withDescription("Show the environment's routing"));
 
-/** Where ingest is for a hosted API is not known. */
-class IngestUnknown extends Schema.TaggedError<IngestUnknown>()(
-  "IngestUnknown",
+/** Nothing answered where the API says ingest is served. */
+class IngestUnreachable extends Schema.TaggedError<IngestUnreachable>()(
+  "IngestUnreachable",
   { message: Schema.String },
 ) {}
 
@@ -604,19 +696,14 @@ const send = Command.make(
     const root = yield* dh;
     const where = yield* target;
     const environmentId = yield* environmentOf(where);
-    const host = yield* ingestHostFor(where.api);
-    if (Option.isNone(host)) {
-      return yield* new IngestUnknown({
-        message: `Where is ingest for ${where.api.url}? The API does not say yet.\nGive its address as --ingest-url https://... (or DURABLEHOOKS_INGEST_URL).`,
-      });
-    }
     const headers = yield* Effect.fromResult(Send.headers(header));
     const body = yield* bodyOf(
       Send.bodySource(Option.getOrUndefined(data)),
       source,
     );
-    const base = yield* ingestBaseOn(yield* client, where.api, environmentId);
-    const url = `${base}/${source}`;
+    const api = yield* client;
+    const origin = yield* ingestOf(api);
+    const url = `${origin}/in/${yield* addressOf(api, environmentId)}/${source}`;
 
     const { "content-type": _, ...rest } = headers;
     const request = HttpClientRequest.post(url).pipe(
@@ -626,7 +713,25 @@ const send = Command.make(
     const http = yield* HttpClient.HttpClient;
     // Ingest answers 503 only when it did not store the request, so sending
     // it again cannot store it twice.
-    const response = yield* Unavailable.whileUnavailable(http.execute(request));
+    const response = yield* Unavailable.whileUnavailable(
+      http.execute(request),
+    ).pipe(
+      Effect.catchTag("HttpClientError", (error) =>
+        error.reason._tag === "TransportError"
+          ? Effect.fail<HttpClientError.HttpClientError | IngestUnreachable>(
+              new IngestUnreachable({
+                message: `Nothing answered at ${origin}, where ${where.api.url} says ingest is served.${
+                  where.api.local
+                    ? "\nStart the local stack with `bun run dev`."
+                    : ""
+                }`,
+              }),
+            )
+          : Effect.fail<HttpClientError.HttpClientError | IngestUnreachable>(
+              error,
+            ),
+      ),
+    );
     yield* Console.error(`Sent to ${url}.`);
     const answer = yield* response.json.pipe(
       Effect.catch(() => Effect.succeed(undefined)),
@@ -654,7 +759,7 @@ const send = Command.make(
 );
 
 /** Every item newer than `mark`, across as many pages as that takes. */
-const since = <A extends { readonly id: string }, Id extends string, E, R>(
+const newerThan = <A extends { readonly id: string }, Id extends string, E, R>(
   page: (
     before: Id | undefined,
   ) => Effect.Effect<
@@ -714,13 +819,13 @@ const tail = Command.make(
     const pause = Duration.millis(Math.max(interval, 100));
 
     const requestsSince = (mark: string | null) =>
-      since(
+      newerThan(
         (before: RequestId | undefined) =>
           api.requests.list({ params, query: { limit: maxPageSize, before } }),
         mark,
       );
     const deliveriesSince = (mark: string | null) =>
-      since(
+      newerThan(
         (before: DeliveryId | undefined) =>
           api.deliveries.list({
             params,
@@ -996,11 +1101,7 @@ const login = Command.make(
         "",
         TenancyFormat.inUse({
           ...picked.value,
-          ingest: yield* ingestBaseOn(
-            signedIn,
-            where,
-            picked.value.environment.id,
-          ),
+          ingest: yield* ingestBaseOn(signedIn, picked.value.environment.id),
         }),
         "",
         `Commands now act on ${picked.value.environment.name}. \`dh use\` changes that; --local or \`dh use local\` goes to the local stack.`,
@@ -1158,7 +1259,7 @@ const use = Command.make(
         "",
         TenancyFormat.inUse({
           ...picked,
-          ingest: yield* ingestBaseOn(api, where, picked.environment.id),
+          ingest: yield* ingestBaseOn(api, picked.environment.id),
         }),
       ].join("\n"),
     );
@@ -1307,13 +1408,6 @@ const createWorkspace = Command.make(
   }, sessionEnded),
 ).pipe(Command.withDescription("Create a workspace, with you as its owner"));
 
-const workspaces = Command.make("workspaces").pipe(
-  Command.withDescription(
-    "The unit of membership. A workspace owns environments",
-  ),
-  Command.withSubcommands([listWorkspaces, createWorkspace]),
-);
-
 /** The workspace a command needs was not named and could not be guessed. */
 class WorkspaceUnclear extends Schema.TaggedError<WorkspaceUnclear>()(
   "WorkspaceUnclear",
@@ -1356,6 +1450,32 @@ const resolveWorkspace = Effect.fnUntraced(function* (
   }
   return only.id;
 });
+
+const listMembers = Command.make(
+  "members",
+  { workspace },
+  Effect.fn(function* (input) {
+    const root = yield* dh;
+    const api = yield* client;
+    const all = yield* api.workspaces.members({
+      params: { workspaceId: yield* resolveWorkspace(input.workspace) },
+    });
+
+    if (root.json) {
+      return yield* printJson(Schema.Array(Member), all);
+    }
+    for (const member of all) {
+      yield* Console.log(TenancyFormat.memberLine(member));
+    }
+  }, sessionEnded),
+).pipe(Command.withDescription("List the people in a workspace"));
+
+const workspaces = Command.make("workspaces").pipe(
+  Command.withDescription(
+    "The unit of membership. A workspace owns environments",
+  ),
+  Command.withSubcommands([listWorkspaces, createWorkspace, listMembers]),
+);
 
 const listEnvironments = Command.make(
   "list",
@@ -1493,6 +1613,190 @@ const keys = Command.make("keys").pipe(
   Command.withSubcommands([listKeys, createKey, revokeKey]),
 );
 
+const activity = Command.make(
+  "activity",
+  {
+    window: Flag.Literals("window", Window.literals).pipe(
+      Flag.withDescription("How far back to count"),
+      Flag.withDefault(defaultWindow),
+    ),
+  },
+  Effect.fn(function* ({ window }) {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const counted = yield* api.activity.get({
+      params: { environmentId: environmentId },
+      query: { window },
+    });
+
+    if (root.json) {
+      return yield* printJson(Activity, counted);
+    }
+    yield* Console.log(ActivityFormat.summary(counted));
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Count what the environment received and delivered lately",
+  ),
+);
+
+/**
+ * Set when `dh listen` is stopped by its user (Ctrl-C), which is how it is
+ * meant to end: the run then exits 0, not as an interrupted program.
+ */
+let stoppedByPerson = false;
+
+/** The JSON form of an `Outcome`, as the relay's contract encodes it. */
+const encodeOutcome = Schema.encodeSync(Schema.toCodecJson(Outcome));
+
+/**
+ * Says, on stderr, when nothing in the environment's routing is sent by
+ * `dh listen`: it would listen and never be given anything. Only a hint,
+ * so a routing it cannot read says nothing.
+ */
+const warnIfNothingGoesHere = Effect.fnUntraced(function* (
+  api: ApiClient,
+  environmentId: EnvironmentId,
+) {
+  const applied = yield* api.routing
+    .get({ params: { environmentId } })
+    .pipe(Effect.option);
+  if (Option.isNone(applied)) {
+    return;
+  }
+  const destinations = Object.values(applied.value.definition.destinations);
+  if (destinations.some((destination) => destination.via === "listen")) {
+    return;
+  }
+  yield* Console.error(
+    [
+      "No destination in this environment's routing goes via dh listen, so nothing will be sent here.",
+      'Give one `via: "listen"` in durablehooks.config.ts, then run `dh apply`:',
+      '  app: { url: "http://localhost:3000/webhooks", via: "listen" },',
+    ].join("\n"),
+  );
+});
+
+const listen = Command.make(
+  "listen",
+  {
+    name: Flag.String("name").pipe(
+      Flag.withDescription(
+        "What to call this machine (or DURABLEHOOKS_MACHINE). Defaults to the computer's name",
+      ),
+      Flag.optional,
+    ),
+    allowHost: Flag.String("allow-host").pipe(
+      Flag.withDescription(
+        "Also send to this host, not only to this machine (localhost, 127.0.0.0/8, [::1]). Repeat for more than one",
+      ),
+      Flag.atLeast(0),
+    ),
+  },
+  Effect.fn(function* ({ name, allowHost }) {
+    const root = yield* dh;
+    const where = yield* target;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    // Once, after the first check has shown the environment is reachable.
+    const warnOnce = yield* Effect.cached(
+      warnIfNothingGoesHere(api, environmentId),
+    );
+    // The ordinary call made before each connection: it is where a bad
+    // credential or an environment that is not the caller's fails.
+    const check = api.relay
+      .presence({ params: { environmentId } })
+      .pipe(Effect.asVoid, sessionEnded, Effect.andThen(warnOnce));
+    const machine = yield* MachineName.current(name);
+    const listener = yield* ListenerId.generate.pipe(
+      Effect.provide(SecureRandom.layerWebCrypto),
+    );
+    const label = yield* describe(environmentId);
+
+    const stop = yield* Listen.run(
+      {
+        apiUrl: where.api.url,
+        environmentId,
+        token: tokenOf(where.credential),
+        listener,
+        machine,
+        allowHosts: allowHost,
+        report: (event) => {
+          switch (event._tag) {
+            case "Welcomed":
+              return Console.error(
+                event.again
+                  ? "Connected again."
+                  : `Listening to ${label}, at ${where.api.url}, as ${machine}. Press Ctrl-C to stop.`,
+              );
+            case "Lost":
+              return Console.error(
+                `The connection was lost (${
+                  event.ending._tag === "Closed"
+                    ? `closed with ${event.ending.code}`
+                    : event.ending._tag === "Silent"
+                      ? "no answer to the heartbeat"
+                      : event.ending.why
+                }). Connecting again in ${Math.ceil(event.retryInMillis / 1000)}s.`,
+              );
+            // Stdout is one line per delivery once it is settled; with
+            // --json, the outcome reported, in the contract's encoding.
+            case "Settled":
+              return Console.log(
+                root.json
+                  ? JSON.stringify(encodeOutcome(event.report.outcome))
+                  : DeliveryFormat.sentLine({
+                      deliveryId: event.report.outcome.deliveryId,
+                      status: event.status,
+                      durationMillis: event.report.outcome.durationMillis,
+                      url: event.report.url,
+                      outcome: event.report.outcome.outcome,
+                    }),
+              );
+            case "Forgotten":
+              return Console.error(
+                `The environment has no delivery ${event.deliveryId}, so what came of it was not recorded.`,
+              );
+          }
+        },
+      },
+      check,
+    ).pipe(
+      Effect.onInterrupt(() =>
+        Effect.sync(() => {
+          stoppedByPerson = true;
+        }).pipe(Effect.andThen(Console.error("Stopped listening."))),
+      ),
+    );
+    yield* exitWith(ListenRules.stopMessage(stop));
+  }),
+).pipe(
+  Command.withDescription(
+    "Connect this machine to the environment, and send it the deliveries that go via dh listen, until Ctrl-C",
+  ),
+);
+
+const listenerCommand = Command.make(
+  "listener",
+  {},
+  Effect.fn(function* () {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const found = yield* api.relay.presence({ params: { environmentId } });
+
+    if (root.json) {
+      return yield* printJson(Presence, found);
+    }
+    yield* Console.log(ListenerFormat.presence(found));
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Say which machine is listening to the environment with `dh listen`, and whether it is online",
+  ),
+);
+
 /** Prints a message for a failure the user can act on, and exits 1. */
 const exitWith = (message: string) =>
   Console.error(message).pipe(
@@ -1505,6 +1809,7 @@ dh.pipe(
     tail,
     requests,
     deliveries,
+    activity,
     apply,
     routing,
     login,
@@ -1514,6 +1819,8 @@ dh.pipe(
     workspaces,
     environments,
     keys,
+    listen,
+    listenerCommand,
   ]),
   Command.run({ version: "0.0.0" }),
   Effect.catchTags({
@@ -1537,7 +1844,7 @@ dh.pipe(
     SelectionUnclear: (error) => exitWith(error.message),
     WorkspaceUnclear: (error) => exitWith(error.message),
     SendUsage: (error) => exitWith(error.message),
-    IngestUnknown: (error) => exitWith(error.message),
+    IngestUnreachable: (error) => exitWith(error.message),
     IngestRefused: (error) => exitWith(error.message),
     HttpClientError: (error) =>
       Effect.flatMap(localStack, (local) => {
@@ -1546,7 +1853,7 @@ dh.pipe(
         }
         const origin = new URL(error.reason.request.url).origin;
         return exitWith(
-          origin === local.apiUrl || origin === local.ingestUrl
+          origin === local.apiUrl
             ? `Nothing answered at ${origin}.\nStart the local stack with \`bun run dev\`, or name a running one with --api-url.`
             : `Nothing answered at ${origin}.\nCheck the address, or add --local to use the local stack.`,
         );
@@ -1554,5 +1861,12 @@ dh.pipe(
   }),
   Effect.provide(FetchHttpClient.layer),
   Effect.provide(BunServices.layer),
-  BunRuntime.runMain,
+  BunRuntime.runMain({
+    teardown: (exit, onExit) =>
+      stoppedByPerson &&
+      Exit.isFailure(exit) &&
+      Cause.hasInterruptsOnly(exit.cause)
+        ? onExit(0)
+        : Runtime.defaultTeardown(exit, onExit),
+  }),
 );

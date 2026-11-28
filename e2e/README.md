@@ -1,7 +1,7 @@
 # End-to-end tests
 
 These tests use Durablehooks the way someone outside it does: webhooks over
-HTTP to the ingest address, `dh` as a command, and the `/device` page in a
+HTTP to the ingest address, `dh` as a command, and the dashboard in a
 browser. They import nothing from the workspace (a lint rule in
 `bunfig.toml` enforces it), and their expectations come from the
 documentation, with small schemas of their own.
@@ -102,18 +102,23 @@ printed.
 
 ### The real browser
 
-`journeys/hosted/sign-in-page.test.ts` drives headless Chrome over the
-DevTools protocol (`support/Chrome.ts`), with no dependency. Chrome is
+The journeys that open the dashboard (`journeys/local/dashboard`,
+`journeys/hosted/dashboard` and `journeys/hosted/sign-in-page`) drive
+headless Chrome over the DevTools protocol (`support/Chrome.ts`), with no
+dependency. `support/InChrome.ts` holds what they share: `inChrome`, which
+runs a journey only where Chrome is, and `submit` and `press`, which fill a
+form and press a button as a person would. A page is waited on with
+`page.says` and `page.shows`, never a sleep. Chrome is
 looked for where macOS and Linux usually install it, or at
-`DURABLEHOOKS_E2E_CHROME`. Without it, that journey is skipped with a
+`DURABLEHOOKS_E2E_CHROME`. Without it, those journeys are skipped with a
 message; with `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`, a missing Chrome fails
 the run instead, which is what CI should set.
 
 ### Against a stack that is already running
 
-`DURABLEHOOKS_E2E_HOSTED_API_URL` and `DURABLEHOOKS_E2E_HOSTED_INGEST_URL`
-point the hosted journeys at a stack this run does not start, such as a
-deployment; `DURABLEHOOKS_E2E_HOSTED_ALLOWLIST` lists the addresses they may
+`DURABLEHOOKS_E2E_HOSTED_API_URL`, `DURABLEHOOKS_E2E_HOSTED_INGEST_URL` and
+`DURABLEHOOKS_E2E_HOSTED_WEB_URL` point the hosted journeys at a stack this
+run does not start, such as a deployment; `DURABLEHOOKS_E2E_HOSTED_ALLOWLIST` lists the addresses they may
 sign up with. Only the service boundary exists so far: nothing else about
 running against a deployment has been built.
 
@@ -275,22 +280,26 @@ be seen from outside are written this way too.
 
 ## The journeys
 
-| File                        | Who, doing what                                                                                                                                 |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `local/receive`             | a developer reads back what a provider sent: JSON, binary, empty and 5 MiB bodies, the 413 above it, Stripe and GitHub presets, methods, paging |
-| `local/deliver`             | routes a source to their app: once, byte for byte; fan-out; a source with no connection; which headers a destination gets                       |
-| `local/failing-destination` | their app answers 500, is slower than its destination's timeout, drops the connection, or is not there; one that hangs holds up another         |
-| `local/routing-changes`     | applies the config file again without a connection; an invalid file; a timeout out of range; the API's refusal                                  |
-| `local/burst`               | a provider sends 50 webhooks, 10 at a time                                                                                                      |
-| `local/cli`                 | `dh` with no flags, mistakes, no stack, `--json`, `--help` everywhere                                                                           |
-| `hosted/first-login`        | an owner's first `dh login`                                                                                                                     |
-| `hosted/sign-in-page`       | the `/device` page in Chrome: sign-up, a stranger, Deny, a bad code, signing out, its headers                                                   |
-| `hosted/login-edge-cases`   | deny, a code approved twice, another client id, signed in already, sign-in off, password reset                                                  |
-| `hosted/closed-door`        | no credentials and made-up ones on every route `dh` uses; ingest's own door                                                                     |
-| `hosted/api-keys`           | a key shown once, used by a program, refused elsewhere, unable to manage, revoked                                                               |
-| `hosted/tenant-isolation`   | two owners: every refusal the same as for a made-up identifier                                                                                  |
-| `hosted/context`            | `dh use`, `--local`, `dh whoami`, `dh logout`, where a change was made                                                                          |
-| `hosted/delivery`           | routing in a hosted environment; a second environment kept apart; private destinations                                                          |
+| File                        | Who, doing what                                                                                                                                                                     |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `local/receive`             | a developer reads back what a provider sent: JSON, binary, empty and 5 MiB bodies, the 413 above it, Stripe and GitHub presets, methods, paging                                     |
+| `local/deliver`             | routes a source to their app: once, byte for byte; fan-out; a source with no connection; which headers a destination gets                                                           |
+| `local/failing-destination` | their app answers 500, is slower than its destination's timeout, drops the connection, or is not there; one that hangs holds up another                                             |
+| `local/routing-changes`     | applies the config file again without a connection; an invalid file; a timeout out of range; the API's refusal                                                                      |
+| `local/burst`               | a provider sends 50 webhooks, 10 at a time                                                                                                                                          |
+| `local/cli`                 | `dh` with no flags, mistakes, no stack, `--json`, `--help` everywhere                                                                                                               |
+| `local/listen`              | connects their machine with `dh listen`; a webhook `via: "listen"` reaches their app through it; one sent while it was stopped; a host off the machine refused, then `--allow-host` |
+| `local/dashboard`           | watches a webhook arrive and be delivered in the local dashboard, in Chrome: the live list, the request, the overview, connections                                                  |
+| `hosted/first-login`        | an owner's first `dh login`                                                                                                                                                         |
+| `hosted/sign-in-page`       | approving `dh login` in the dashboard, in Chrome: sign-up, a stranger, Deny, a bad code, signing out, its headers                                                                   |
+| `hosted/dashboard`          | a new person signs up in the dashboard, in Chrome: the workspace and environment made for them, a first webhook, a key, members, signing out                                        |
+| `hosted/login-edge-cases`   | deny, a code approved twice, another client id, signed in already, sign-in off, password reset                                                                                      |
+| `hosted/closed-door`        | no credentials and made-up ones on every route `dh` uses; ingest's own door                                                                                                         |
+| `hosted/api-keys`           | a key shown once, used by a program, refused elsewhere, unable to manage, revoked                                                                                                   |
+| `hosted/tenant-isolation`   | two owners: every refusal the same as for a made-up identifier                                                                                                                      |
+| `hosted/context`            | `dh use`, `--local`, `dh whoami`, `dh logout`, where a change was made                                                                                                              |
+| `hosted/delivery`           | routing in a hosted environment; a second environment kept apart; private destinations                                                                                              |
+| `hosted/listen`             | an owner's `dh listen` with their session, seen online and then gone; a webhook to their slug reaches their app, also after a restart; another environment's key refused            |
 
 ## What this suite found
 
@@ -322,13 +331,18 @@ From outside, some promises cannot be seen without faking them:
   sent twice when a dispatcher stops before reporting): seeing either needs
   a dispatcher stopped mid-send, or 90 seconds of waiting.
   `adapters/sqlite/test` covers the sweep and the claim against real SQLite.
+- **The hour a delivery waits for a machine, and the sweep's nudges** (a
+  machine told again, then the delivery failed): seeing either takes the
+  clock moved. `adapters/sqlite/test` covers both with `TestClock`.
 - **A message lost before the dispatcher registered** (docs/definition.md,
   "A lost message costs 30 seconds"): the harness waits it out with its
   canary before any journey starts.
 - **Rate limiting of sign-in across isolates**: one local stack has one
   isolate per Worker; there is nothing to observe until Workers scale out.
-- **CORS**: what the API should answer depends on the dashboard's origin,
-  which milestone 3b decides.
+- **The dashboard's every screen and state**: the journeys follow a person
+  through it once. What each screen shows for each answer of the API
+  (empty, failed, narrowed, paged) is covered in `apps/web/test/app`,
+  against the views themselves.
 - **A new environment's address missed for 10 seconds** after it was probed
   before it existed: slugs are 60 random bits given by the server, so no
   one outside can probe a slug before the environment exists.

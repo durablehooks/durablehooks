@@ -21,19 +21,30 @@ import type {
 } from "@durablehooks/delivery/application/Requests";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Effect, Option, Predicate, Schema } from "effect";
+import type {
+  HttpServerError,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 import {
+  ActivityWire,
   AppliedRoutingWire,
+  DeliveriesQueryWire,
+  DeliveryDetailsWire,
   DeliveryDetailWire,
   DeliveryPageWire,
   DeliveryWire,
   DispatchJobWire,
   type EnvironmentRpc,
+  PresenceWire,
   ReceivedWire,
   RecordAttemptWire,
   RequestPageWire,
+  RequestsQueryWire,
   RequestWire,
   RoutingDefinitionWire,
 } from "./Environment.ts";
@@ -55,10 +66,15 @@ const decodeRequestPage = decode(RequestPageWire);
 const decodeDelivery = decode(DeliveryWire);
 const decodeDeliveryPage = decode(DeliveryPageWire);
 const decodeDeliveryDetail = decode(DeliveryDetailWire);
+const decodeDeliveryDetails = decode(DeliveryDetailsWire);
+const decodeActivity = decode(ActivityWire);
+const encodeRequestsQuery = encode(RequestsQueryWire);
+const encodeDeliveriesQuery = encode(DeliveriesQueryWire);
 const decodeJob = decode(DispatchJobWire);
 const decodeRouting = decode(AppliedRoutingWire);
 const encodeAttempt = encode(RecordAttemptWire);
 const encodeDefinition = encode(RoutingDefinitionWire);
+const decodePresence = decode(PresenceWire);
 
 /**
  * The call never got an answer from the environment object: the object could
@@ -72,12 +88,26 @@ export class EnvironmentUnreachable extends Schema.TaggedError<EnvironmentUnreac
   },
 ) {}
 
+/**
+ * The stub Alchemy gives for an object: its typed calls, and `fetch`, which
+ * passes a request to the object's own `fetch` handler.
+ */
+export interface EnvironmentStub extends EnvironmentRpc {
+  readonly fetch: (
+    request: HttpServerRequest.HttpServerRequest,
+  ) => Effect.Effect<
+    HttpServerResponse.HttpServerResponse,
+    HttpServerError.HttpServerError,
+    never
+  >;
+}
+
 /** The namespace a Worker gets from `yield* Environment.from(EnvironmentHost)`. */
-export interface EnvironmentNamespace<Stub extends EnvironmentRpc> {
+export interface EnvironmentNamespace<Stub extends EnvironmentStub> {
   readonly getByName: (name: string) => Stub;
 }
 
-export const make = <Stub extends EnvironmentRpc>(
+export const make = <Stub extends EnvironmentStub>(
   namespace: EnvironmentNamespace<Stub>,
   environmentId: EnvironmentId,
 ) => {
@@ -102,15 +132,25 @@ export const make = <Stub extends EnvironmentRpc>(
       reachable(stub.receive(input)).pipe(Effect.flatMap(decodeReceived)),
 
     listRequests: (query: ListRequestsQuery) =>
-      reachable(stub.listRequests(query)).pipe(
+      encodeRequestsQuery(query).pipe(
+        Effect.flatMap((wire) => reachable(stub.listRequests(wire))),
         Effect.flatMap(decodeRequestPage),
       ),
+
+    requestDeliveries: (id: RequestId) =>
+      reachable(stub.requestDeliveries(id)).pipe(
+        Effect.flatMap(decodeDeliveryDetails),
+      ),
+
+    activity: (window: Window) =>
+      reachable(stub.activity(window)).pipe(Effect.flatMap(decodeActivity)),
 
     getRequest: (id: RequestId) =>
       reachable(stub.getRequest(id)).pipe(Effect.flatMap(decodeRequest)),
 
     listDeliveries: (query: ListDeliveriesQuery) =>
-      reachable(stub.listDeliveries(query)).pipe(
+      encodeDeliveriesQuery(query).pipe(
+        Effect.flatMap((wire) => reachable(stub.listDeliveries(wire))),
         Effect.flatMap(decodeDeliveryPage),
       ),
 
@@ -145,5 +185,17 @@ export const make = <Stub extends EnvironmentRpc>(
 
     getRouting: () =>
       reachable(stub.getRouting()).pipe(Effect.flatMap(decodeRouting)),
+
+    /** Who is listening through the relay, or nobody. */
+    presence: () =>
+      reachable(stub.presence()).pipe(Effect.flatMap(decodePresence)),
+
+    /**
+     * Passes a relay upgrade to the object and gives back its answer: the
+     * 101 that carries the socket, from then on between the caller and the
+     * object. The caller has checked access and set the principal header.
+     */
+    relay: (request: HttpServerRequest.HttpServerRequest) =>
+      reachable(stub.fetch(request)),
   };
 };

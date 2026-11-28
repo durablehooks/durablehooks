@@ -28,11 +28,13 @@ describe("RoutingDefinition", () => {
         destination: "billing",
         url: "http://localhost:3000/webhooks/stripe",
         timeoutSeconds: 30,
+        via: "dispatch",
       },
       {
         destination: "audit",
         url: "https://audit.example.com/in",
         timeoutSeconds: 5,
+        via: "dispatch",
       },
     ] as never);
   });
@@ -119,6 +121,57 @@ describe("RoutingDefinition", () => {
     );
 
     expect(stored.targetsFor(stripe)[0]?.timeoutSeconds).toBe(30);
+  });
+
+  test("a destination that says via listen is sent by the listening machine", () => {
+    const routing = decode({
+      destinations: {
+        app: { url: "http://localhost:3000/hooks", via: "listen" },
+        audit: { url: "https://audit.example.com/in" },
+      },
+      connections: [
+        { source: "stripe", destination: "app" },
+        { source: "stripe", destination: "audit" },
+      ],
+    });
+
+    expect(routing.destinations["app"]?.via).toBe("listen");
+    expect(routing.destinations["audit"]?.via).toBeUndefined();
+    expect(
+      routing
+        .targetsFor(stripe)
+        .map((target) => [String(target.destination), target.via]),
+    ).toEqual([
+      ["app", "listen"],
+      ["audit", "dispatch"],
+    ]);
+  });
+
+  test("via is listen or absent: nothing else, not even dispatch", () => {
+    for (const via of ["dispatch", "local", "", null, 1]) {
+      expect(() =>
+        decode({
+          destinations: { app: { url: "http://localhost:3000", via } },
+          connections: [],
+        }),
+      ).toThrow(/destinations"\]\["app"\]\["via"\]/);
+    }
+  });
+
+  test("routing stored before via existed reads as sent by the dispatcher, and keeps no key", () => {
+    const json = Schema.toCodecJson(RoutingDefinition);
+    const stored = Schema.decodeUnknownSync(Schema.fromJsonString(json))(
+      JSON.stringify({
+        destinations: { app: { url: "http://localhost:3000" } },
+        connections: [{ source: "stripe", destination: "app" }],
+      }),
+    );
+
+    expect(stored.targetsFor(stripe)[0]?.via).toBe("dispatch");
+    expect(Schema.encodeSync(json)(stored)).toEqual({
+      destinations: { app: { url: "http://localhost:3000" } },
+      connections: [{ source: "stripe", destination: "app" }],
+    });
   });
 
   test("refuses names that are not lower-case slugs", () => {

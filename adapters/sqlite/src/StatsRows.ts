@@ -1,0 +1,80 @@
+/**
+ * Adds to an environment's counts. The repositories that store requests and
+ * attempts call these inside the transaction that stores the change, so a
+ * count and the thing it counts are written together or not at all.
+ *
+ * Each is one statement: insert the slot's row, or add to it if it is there.
+ */
+import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import type { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
+import * as Stats from "@durablehooks/delivery/domain/Stats";
+import { sql } from "drizzle-orm";
+import type { DateTime } from "effect";
+import { deliveryStats, requestStats } from "./schema.ts";
+
+/** The duration bucket columns, in the order of `Stats.durationEdges`. */
+export const durationColumns = [
+  "d00",
+  "d01",
+  "d02",
+  "d03",
+  "d04",
+  "d05",
+  "d06",
+  "d07",
+  "d08",
+  "d09",
+  "d10",
+  "d11",
+  "d12",
+  "d13",
+  "d14",
+  "d15",
+] as const satisfies ReadonlyArray<keyof typeof deliveryStats.$inferSelect>;
+
+/** One request received, counted in the slot it was received in. */
+export const requestReceived = (request: ReceivedRequest) => ({
+  values: {
+    slot: Stats.slotOf(request.receivedAt),
+    source: request.source ?? "",
+    received: 1,
+  },
+  onConflict: {
+    target: [requestStats.slot, requestStats.source],
+    set: { received: sql`${requestStats.received} + 1` },
+  },
+});
+
+/**
+ * One delivery settled by an attempt of this length, counted in the slot it
+ * settled in.
+ */
+export const deliverySettled = (
+  delivery: Delivery,
+  durationMillis: number,
+  at: DateTime.Utc,
+) => {
+  const outcome = delivery.status === "delivered" ? "delivered" : "failed";
+  const duration =
+    durationColumns[Stats.durationBucket(durationMillis)] ?? "d15";
+  return {
+    values: {
+      slot: Stats.slotOf(at),
+      source: delivery.source ?? "",
+      destination: delivery.destination,
+      [outcome]: 1,
+      [duration]: 1,
+    },
+    onConflict: {
+      target: [
+        deliveryStats.slot,
+        deliveryStats.source,
+        deliveryStats.destination,
+      ],
+      set: {
+        [outcome]: sql`${deliveryStats[outcome]} + 1`,
+        [duration]: sql`${deliveryStats[duration]} + 1`,
+      },
+    },
+  };
+};

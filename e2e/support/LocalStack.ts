@@ -58,11 +58,14 @@ export interface Stack {
   readonly signIn: boolean;
   readonly apiUrl: string;
   readonly ingestUrl: string;
+  /** Where the site and the dashboard are served. */
+  readonly webUrl: string;
   /** Present when this run started the stack. */
   readonly local: Option.Option<{
     readonly stage: string;
     readonly apiPort: number;
     readonly ingestPort: number;
+    readonly webPort: number;
     readonly logFile: string;
     readonly pid: number;
   }>;
@@ -275,10 +278,11 @@ const startOnce = (options: Options) =>
         );
     yield* process
       .ready(
-        "the API and ingest to answer",
+        "the API, ingest and the site to answer",
         Effect.all([
           answers(`${apiUrl}${options.signIn ? "/api/auth/ok" : "/v1/whoami"}`),
           answers(`${ingestUrl}/`),
+          answers(`${webUrl}/app`),
         ]),
         "20 seconds",
       )
@@ -400,10 +404,12 @@ const startOnce = (options: Options) =>
       signIn: options.signIn,
       apiUrl,
       ingestUrl,
+      webUrl,
       local: Option.some({
         stage,
         apiPort,
         ingestPort,
+        webPort,
         logFile: process.logFile,
         pid: process.pid,
       }),
@@ -435,8 +441,9 @@ export const start = Effect.fn("LocalStack.start")(function* (
 });
 
 /**
- * A stack someone else runs, at `DURABLEHOOKS_E2E_<PREFIX>_API_URL` and
- * `..._INGEST_URL`. Nothing is started, checked for clean-up or removed.
+ * A stack someone else runs, at `DURABLEHOOKS_E2E_<PREFIX>_API_URL`,
+ * `..._INGEST_URL` and `..._WEB_URL`. Nothing is started, checked for
+ * clean-up or removed.
  */
 export const attached = (prefix: string, signIn: boolean) =>
   Effect.gen(function* () {
@@ -444,11 +451,13 @@ export const attached = (prefix: string, signIn: boolean) =>
     const ingestUrl = yield* Config.String(
       `DURABLEHOOKS_E2E_${prefix}_INGEST_URL`,
     );
+    const webUrl = yield* Config.String(`DURABLEHOOKS_E2E_${prefix}_WEB_URL`);
     const stack: Stack = {
       name: "attached",
       signIn,
       apiUrl: apiUrl.replace(/\/+$/, ""),
       ingestUrl: ingestUrl.replace(/\/+$/, ""),
+      webUrl: webUrl.replace(/\/+$/, ""),
       local: Option.none(),
       tail: () => Effect.succeed(`(attached to ${apiUrl}: no output here)`),
     };

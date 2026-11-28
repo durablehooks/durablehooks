@@ -24,7 +24,9 @@ import {
   ReceivedRequestSummary,
 } from "../domain/ReceivedRequest.ts";
 import * as RequestId from "../domain/RequestId.ts";
+import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { DispatchQueue } from "./DispatchQueue.ts";
+import { Listeners } from "./Listeners.ts";
 import { RequestRepository } from "./RequestRepository.ts";
 import { Wakeup } from "./Wakeup.ts";
 
@@ -43,6 +45,12 @@ export type IncomingRequest = typeof IncomingRequest.Type;
 /** An incoming webhook, with where routing says it goes. */
 export const ReceiveRequestInput = Schema.Struct({
   ...IncomingRequest.fields,
+  /**
+   * The source the path names, or `null` when it names none. Like the
+   * targets, it is the caller's reading of the request: this context keeps
+   * it and never works it out.
+   */
+  source: Schema.NullOr(Schema.String),
   /**
    * One delivery is created for each target. The delivery context does not
    * decide where a webhook goes: its caller does.
@@ -63,17 +71,51 @@ export class Received extends Schema.Class<Received>(
 /** The largest page `list` returns, whatever the caller asks for. */
 export const maxPageSize = 100;
 
+/**
+ * Which requests a list is narrowed to by what became of their deliveries:
+ * those with a delivery that failed, those with one still pending, or those
+ * routing sent nowhere.
+ */
+export const DeliveriesFilter = Schema.Literals(["failed", "pending", "none"]);
+export type DeliveriesFilter = typeof DeliveriesFilter.Type;
+
 export const ListRequestsQuery = Schema.Struct({
   limit: Schema.Int.check(
     Schema.isBetween({ minimum: 1, maximum: maxPageSize }),
   ),
   /** Return only requests older than this one. */
   before: Schema.optional(RequestId.RequestId),
+  /** Return only requests from this source. */
+  source: Schema.optional(Schema.String),
+  /** Return only requests whose deliveries are in this state. */
+  deliveries: Schema.optional(DeliveriesFilter),
+  /** Return only requests received at or after this time. */
+  since: Schema.optional(Schema.DateTimeUtc),
 });
 export type ListRequestsQuery = typeof ListRequestsQuery.Type;
 
+/** How many of a request's deliveries are in each state. */
+export const DeliveryCounts = Schema.Struct({
+  pending: Schema.Int,
+  delivered: Schema.Int,
+  failed: Schema.Int,
+});
+export type DeliveryCounts = typeof DeliveryCounts.Type;
+
+/**
+ * A request as a list shows it: its summary, and where its deliveries
+ * stand. The counts are read when the list is, because deliveries go on
+ * changing after the request, which never does.
+ */
+export class RequestListItem extends Schema.Class<RequestListItem>(
+  "@durablehooks/delivery/RequestListItem",
+)({
+  ...ReceivedRequestSummary.fields,
+  deliveries: DeliveryCounts,
+}) {}
+
 export const RequestPage = Schema.Struct({
-  items: Schema.Array(ReceivedRequestSummary),
+  items: Schema.Array(RequestListItem),
   /** Pass as `before` for the next page. `null` on the last page. */
   next: Schema.NullOr(RequestId.RequestId),
 });
@@ -95,16 +137,20 @@ export class RequestNotFound extends Schema.TaggedError<RequestNotFound>()(
   },
 ) {}
 
+const noDeliveries: DeliveryCounts = { pending: 0, delivered: 0, failed: 0 };
+
 export class Requests extends Context.Service<
   Requests,
   {
     /**
      * Stores an incoming webhook with a delivery for each of its targets,
-     * then hands the deliveries to the dispatch queue.
+     * then hands the dispatcher's deliveries to the dispatch queue, and
+     * nudges the machine listening if any delivery is a machine's to send.
      *
      * It succeeds once the webhook is stored. If the queue then refuses the
      * deliveries, they stay `pending`: the webhook is safe, it has not been
-     * sent on yet, and `Deliveries.sweep` queues them again.
+     * sent on yet, and `Deliveries.sweep` queues them again. A nudge that
+     * goes nowhere is the same: the delivery waits, and the sweep nudges.
      */
     readonly receive: (
       input: ReceiveRequestInput,
@@ -125,7 +171,9 @@ export class Requests extends Context.Service<
     Requests,
     Effect.gen(function* () {
       const repository = yield* RequestRepository;
+      const deliveryRepository = yield* DeliveryRepository;
       const queue = yield* DispatchQueue;
+      const listeners = yield* Listeners;
       const wakeup = yield* Wakeup;
       const random = yield* SecureRandom.SecureRandom;
       const withRandom = Effect.provideService(
@@ -154,6 +202,7 @@ export class Requests extends Context.Service<
               id,
               environmentId: request.environmentId,
               requestId: request.id,
+              source: request.source,
               target,
               at: receivedAt,
             }),
@@ -172,14 +221,18 @@ export class Requests extends Context.Service<
         ];
         yield* repository.add(request, deliveries, events);
 
-        const [first] = deliveries;
-        if (first !== undefined) {
+        // Only the dispatcher's go on the queue. A machine's delivery waits,
+        // pending, for a machine to ask for it, which it is nudged to below.
+        const dispatched = deliveries.filter(
+          (delivery) => delivery.isDispatched,
+        );
+        if (dispatched.length > 0) {
           // The webhook is stored: from here on the sender must get a
           // success. A queue failure leaves the deliveries pending, and the
           // sweep queues them again when they fall due.
           yield* queue
             .enqueue(
-              deliveries.map((delivery) => ({
+              dispatched.map((delivery) => ({
                 environmentId: delivery.environmentId,
                 deliveryId: delivery.id,
               })),
@@ -192,6 +245,20 @@ export class Requests extends Context.Service<
                 ),
               ),
             );
+        }
+
+        if (deliveries.some((delivery) => !delivery.isDispatched)) {
+          // The webhook is stored, so nothing here may fail the receive;
+          // whether a machine heard is the sweep's concern, not this one's.
+          yield* listeners.nudge.pipe(
+            Effect.catchCause((cause) =>
+              Effect.logError("could not nudge the listener", cause),
+            ),
+          );
+        }
+
+        const [first] = deliveries;
+        if (first !== undefined) {
           // All of them were created together, so they fall due together.
           if (first.dueAt !== null) {
             yield* wakeup.noLaterThan(first.dueAt);
@@ -212,8 +279,22 @@ export class Requests extends Context.Service<
         const rows = yield* repository.list({
           limit: query.limit + 1,
           before: query.before,
+          // Identifiers sort by time, so "since" is a bound on them.
+          notBefore: query.since ? RequestId.floor(query.since) : undefined,
+          source: query.source,
+          deliveries: query.deliveries,
         });
-        const items = rows.slice(0, query.limit);
+        const page = rows.slice(0, query.limit);
+        const counts = yield* deliveryRepository.countsByRequest(
+          page.map((request) => request.id),
+        );
+        const items = page.map(
+          (request) =>
+            new RequestListItem({
+              ...request,
+              deliveries: counts.get(request.id) ?? noDeliveries,
+            }),
+        );
         const last = items.at(-1);
         return {
           items,

@@ -4,15 +4,37 @@
  * the Worker that hosts it supplies that half of `WorkspaceRepository`.
  */
 import { failAs } from "@durablehooks/kernel/PersistenceError";
-import type { UserId } from "@durablehooks/tenancy/domain/UserId";
+import { Member } from "@durablehooks/tenancy/domain/Member";
+import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { Workspace, WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { and, asc, eq } from "drizzle-orm";
 import { Effect, Schema } from "effect";
-import { member, organization } from "./authTables.ts";
+import { member, organization, user } from "./authTables.ts";
 import { ControlDatabase } from "./ControlDatabase.ts";
 
 const decodeWorkspaces = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ id: WorkspaceId, name: Schema.String })),
+);
+
+/**
+ * A date as the sign-in system stored it: text on SQLite, and milliseconds
+ * since the Unix epoch where a driver keeps dates as numbers.
+ */
+const StoredDate = Schema.Union([
+  Schema.DateTimeUtcFromString,
+  Schema.DateTimeUtcFromMillis,
+]);
+
+const decodeMembers = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      userId: UserId,
+      name: Schema.String,
+      email: Schema.String,
+      role: Schema.String,
+      joinedAt: StoredDate,
+    }),
+  ),
 );
 
 export const make = Effect.gen(function* () {
@@ -45,5 +67,26 @@ export const make = Effect.gen(function* () {
     return rows.length > 0;
   }, failAs("WorkspaceRepository.isMember"));
 
-  return { listFor, isMember };
+  const membersOf = Effect.fn("WorkspaceRepository.membersOf")(function* (
+    workspaceId: WorkspaceId,
+    limit: number,
+  ) {
+    const rows = yield* db
+      .select({
+        userId: member.userId,
+        name: user.name,
+        email: user.email,
+        role: member.role,
+        joinedAt: member.createdAt,
+      })
+      .from(member)
+      .innerJoin(user, eq(user.id, member.userId))
+      .where(eq(member.organizationId, workspaceId))
+      .orderBy(asc(member.createdAt), asc(member.id))
+      .limit(limit);
+    const decoded = yield* decodeMembers(rows);
+    return decoded.map((row) => new Member(row));
+  }, failAs("WorkspaceRepository.membersOf"));
+
+  return { listFor, isMember, membersOf };
 });

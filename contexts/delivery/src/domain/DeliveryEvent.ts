@@ -89,6 +89,62 @@ export class DeliveryRequeued extends Schema.TaggedClass<DeliveryRequeued>()(
   }
 }
 
+/**
+ * A delivery a machine sends fell due while no machine was listening, so
+ * it waits for one until `until`, and is given up then if it is still
+ * pending.
+ */
+export class DeliveryWaitingForMachine extends Schema.TaggedClass<DeliveryWaitingForMachine>()(
+  "DeliveryWaitingForMachine",
+  {
+    deliveryId: DeliveryId,
+    environmentId: EnvironmentId,
+    occurredAt: Schema.DateTimeUtc,
+    until: Schema.DateTimeUtc,
+  },
+) {
+  static of(
+    delivery: Delivery,
+    until: DateTime.Utc,
+    occurredAt: DateTime.Utc,
+  ): DeliveryWaitingForMachine {
+    return new DeliveryWaitingForMachine({
+      deliveryId: delivery.id,
+      environmentId: delivery.environmentId,
+      occurredAt,
+      until,
+    });
+  }
+}
+
+/**
+ * A delivery a machine sends fell due while a machine was listening, and
+ * the machine was told there is work. It is looked at again at
+ * `nextDueAt`, should it still be pending then.
+ */
+export class DeliveryOfferedToMachine extends Schema.TaggedClass<DeliveryOfferedToMachine>()(
+  "DeliveryOfferedToMachine",
+  {
+    deliveryId: DeliveryId,
+    environmentId: EnvironmentId,
+    occurredAt: Schema.DateTimeUtc,
+    nextDueAt: Schema.DateTimeUtc,
+  },
+) {
+  static of(
+    delivery: Delivery,
+    nextDueAt: DateTime.Utc,
+    occurredAt: DateTime.Utc,
+  ): DeliveryOfferedToMachine {
+    return new DeliveryOfferedToMachine({
+      deliveryId: delivery.id,
+      environmentId: delivery.environmentId,
+      occurredAt,
+      nextDueAt,
+    });
+  }
+}
+
 /** A delivery was tried, and this is how it left the delivery. */
 export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
   "AttemptRecorded",
@@ -126,6 +182,8 @@ export const DeliveryEvent = Schema.Union([
   RequestReceived,
   DeliveryCreated,
   DeliveryRequeued,
+  DeliveryWaitingForMachine,
+  DeliveryOfferedToMachine,
   AttemptRecorded,
 ]);
 export type DeliveryEvent = typeof DeliveryEvent.Type;

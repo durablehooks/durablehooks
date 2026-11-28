@@ -65,6 +65,25 @@ const byId = <A extends { readonly id: string }>(a: A, b: A) =>
   a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 
 /**
+ * A list's item as the arrival it records. The list also says where the
+ * request's deliveries stood when it was read, which is no part of the
+ * request having arrived, and tail says what becomes of each delivery in
+ * an event of its own.
+ */
+const arrival = (item: ReceivedRequestSummary): ReceivedRequestSummary =>
+  new ReceivedRequestSummary({
+    id: item.id,
+    environmentId: item.environmentId,
+    receivedAt: item.receivedAt,
+    method: item.method,
+    path: item.path,
+    query: item.query,
+    source: item.source,
+    contentType: item.contentType,
+    bodySize: item.bodySize,
+  });
+
+/**
  * Takes in what one look found: requests after `lastRequest`, deliveries
  * after `lastDelivery`, and the pending deliveries as they are now. Gives
  * what to show, oldest first, and what has been seen after it.
@@ -79,7 +98,7 @@ export const observe = (
     .filter((request) => isAfter(request.id, seen.lastRequest))
     .sort(byId);
   for (const request of freshRequests) {
-    events.push({ _tag: "Received", request });
+    events.push({ _tag: "Received", request: arrival(request) });
   }
 
   const waiting = new Set(seen.pending);

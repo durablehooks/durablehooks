@@ -5,6 +5,7 @@
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type Effect } from "effect";
+import type { Member } from "../domain/Member.ts";
 import type { UserId } from "../domain/UserId.ts";
 import type {
   DisplayName,
@@ -25,6 +26,12 @@ export class WorkspaceRepository extends Context.Service<
     readonly listFor: (
       userId: UserId,
     ) => Effect.Effect<ReadonlyArray<Workspace>, PersistenceError>;
+
+    /** A workspace's members, in the order they joined, up to `limit`. */
+    readonly membersOf: (
+      workspaceId: WorkspaceId,
+      limit: number,
+    ) => Effect.Effect<ReadonlyArray<Member>, PersistenceError>;
 
     readonly isMember: (
       userId: UserId,

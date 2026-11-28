@@ -98,13 +98,20 @@ export interface Page {
     value: string,
   ) => Effect.Effect<void, ChromeError>;
   readonly click: (selector: string) => Effect.Effect<void, ChromeError>;
-  /** Waits until the `<section>` with this id is the one shown. */
-  readonly screen: (
-    id: string,
+  /** Waits until an element matches, and returns its text. */
+  readonly shows: (
+    selector: string,
+    within?: Duration.Input,
+  ) => Effect.Effect<string, ChromeError>;
+  /** Waits until the page says this somewhere a person can read it. */
+  readonly says: (
+    text: string,
     within?: Duration.Input,
   ) => Effect.Effect<void, ChromeError>;
   /** The text of the first element that matches. */
   readonly text: (selector: string) => Effect.Effect<string, ChromeError>;
+  /** The page's address now: its path and what follows it. */
+  readonly address: Effect.Effect<string, ChromeError>;
   /** Every request the page has made since it was opened. */
   readonly requests: Effect.Effect<ReadonlyArray<PageRequest>>;
   /** Saves a screenshot in the run directory, and returns its path. */
@@ -338,9 +345,24 @@ export const launch = Effect.fn("Chrome.launch")(function* (
       : Effect.void,
   );
 
-  const visibleScreens = evaluate(
-    `[...document.querySelectorAll("main section[id]")].filter((s) => !s.hidden).map((s) => s.id).join(",")`,
-  );
+  const waitFor = <A>(
+    what: string,
+    look: Effect.Effect<unknown, ChromeError>,
+    found: (seen: string) => A | undefined,
+    within: Duration.Input,
+  ) =>
+    eventually(
+      Effect.flatMap(look, (seen) => {
+        const text = typeof seen === "string" ? seen : "";
+        return Effect.map(
+          holds(what, text, (shown) => found(shown) !== undefined),
+          () => found(text) as A,
+        );
+      }),
+      { what, within, every: "50 millis" },
+    ).pipe(
+      Effect.mapError((error) => new ChromeError({ message: error.message })),
+    );
 
   const page: Page = {
     navigate: (url) =>
@@ -358,17 +380,27 @@ export const launch = Effect.fn("Chrome.launch")(function* (
       ).pipe(Effect.asVoid),
     click: (selector) =>
       evaluate(`${element(selector)}.click()`).pipe(Effect.asVoid),
-    screen: (id, within = "15 seconds") =>
-      eventually(
-        Effect.flatMap(visibleScreens, (shown) =>
-          holds(`the ${id} screen`, String(shown), (screens) =>
-            screens.split(",").includes(id),
-          ),
+    shows: (selector, within = "15 seconds") =>
+      waitFor(
+        `${selector} to show`,
+        // A marker in front tells an element with no text from none at all.
+        evaluate(
+          `(() => { const e = document.querySelector(${quoted(selector)}); return e ? "found:" + e.textContent : ""; })()`,
         ),
-        { what: `the ${id} screen to show`, within, every: "50 millis" },
-      ).pipe(
-        Effect.mapError((error) => new ChromeError({ message: error.message })),
+        (seen) => (seen.startsWith("found:") ? seen.slice(6) : undefined),
+        within,
       ),
+    says: (text, within = "15 seconds") =>
+      waitFor(
+        `the page to say "${text}"`,
+        evaluate(`document.body.innerText`),
+        (seen) => (seen.includes(text) ? true : undefined),
+        within,
+      ).pipe(Effect.asVoid),
+    address: Effect.map(
+      evaluate(`location.pathname + location.search`),
+      String,
+    ),
     text: (selector) =>
       Effect.map(evaluate(`${element(selector)}.textContent`), String),
     requests: Effect.map(cdp.events, (events) =>

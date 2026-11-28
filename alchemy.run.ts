@@ -5,6 +5,15 @@
  * `bun run dev` runs it on this machine, in local simulators. A deploy puts
  * the same stack on Cloudflare.
  *
+ * The stylesheet and the dashboard's script are built here, before the
+ * Worker that serves them is planned. This file runs however the stack is
+ * started, so a stack never serves files older than their source, or none.
+ *
+ * Where one Worker is served is told to another here too: the API Worker is
+ * given the web Worker's address and the ingest Worker's, from the `url`
+ * Alchemy reports for each (`WebOrigin.ts`, `IngestOrigin.ts`). Clients ask
+ * the API where ingest is; nobody else is told.
+ *
  * The `prod` stage keeps its state in Cloudflare's state store, because it
  * is deployed from CI, whose runners start with an empty `.alchemy/`. That
  * state also holds the secret Better Auth signs sessions with, so a deploy
@@ -14,13 +23,16 @@
  * from a laptop finds the same state CI does.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import ApiWorker from "@durablehooks/api-worker/ApiWorker";
+import ApiWorkerLive, { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
+import * as IngestOrigin from "@durablehooks/api-worker/IngestOrigin";
+import * as WebOrigin from "@durablehooks/api-worker/WebOrigin";
+import * as Web from "@durablehooks/web/Build";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import EnvironmentHostLive, {
   EnvironmentHost,
 } from "@durablehooks/environment/EnvironmentHost";
 import IngestWorker from "@durablehooks/ingest/IngestWorker";
-import WebWorker from "@durablehooks/web/WebWorker";
+import WebWorker from "@durablehooks/web/worker/WebWorker";
 import * as Alchemy from "alchemy";
 import { Effect, Layer } from "effect";
 
@@ -45,12 +57,21 @@ export default Alchemy.Stack(
     const ingest = yield* IngestWorker;
     const api = yield* ApiWorker;
     yield* DispatcherWorker;
+    // A web module that does not build stops the stack from starting.
+    yield* Effect.promise(() => Web.build());
     const web = yield* WebWorker;
+
+    // Each Worker that must name another's address is given it here, from
+    // what Alchemy reports, so no address is ever written by hand. The web
+    // Worker binds the API Worker, so this one is a cycle, which Alchemy
+    // resolves: both Workers are created, then given each other's.
+    yield* WebOrigin.bind(api, web.url.as<string>());
+    yield* IngestOrigin.bind(api, ingest.url.as<string>());
 
     return {
       ingestUrl: ingest.url.as<string>(),
       apiUrl: api.url.as<string>(),
       webUrl: web.url.as<string>(),
     };
-  }).pipe(Effect.provide(EnvironmentHostLive)),
+  }).pipe(Effect.provide(ApiWorkerLive), Effect.provide(EnvironmentHostLive)),
 );

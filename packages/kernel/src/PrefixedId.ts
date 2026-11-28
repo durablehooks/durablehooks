@@ -8,11 +8,26 @@
  * newest first needs no second index, and a page boundary is just an
  * identifier.
  */
-import { Effect, Schema } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 
 /** Crockford base32, as ULIDs are written: no I, L, O or U. */
 const ulidPattern = "[0-9A-HJKMNP-TV-Z]{26}";
+const ulidAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/**
+ * The first ten characters of a ULID: its time, as milliseconds since the
+ * Unix epoch in base32, most significant digit first.
+ */
+const ulidTime = (time: DateTime.Utc): string => {
+  let millis = Math.max(0, DateTime.toEpochMillis(time));
+  let text = "";
+  for (let digit = 0; digit < 10; digit++) {
+    text = ulidAlphabet.charAt(millis % 32) + text;
+    millis = Math.floor(millis / 32);
+  }
+  return text;
+};
 
 /**
  * The two halves of one kind of identifier: the Schema of its text, to brand,
@@ -49,5 +64,16 @@ export const prefix = <const Prefix extends string>(prefix: Prefix) => {
       return branded.make(`${prefix}_${ulid}`);
     });
 
-  return { schema, generate } as const;
+  /**
+   * The lowest identifier of the branded kind that could have been made at
+   * `time`: every identifier made at or after it sorts at or above this one,
+   * and every earlier one below. It turns "since this moment" into a bound
+   * on the primary key, so a list over a time window needs no second index.
+   */
+  const floor =
+    <Id extends string>(branded: { readonly make: (text: string) => Id }) =>
+    (time: DateTime.Utc): Id =>
+      branded.make(`${prefix}_${ulidTime(time)}${"0".repeat(16)}`);
+
+  return { schema, generate, floor } as const;
 };

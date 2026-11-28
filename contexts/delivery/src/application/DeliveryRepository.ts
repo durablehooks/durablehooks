@@ -1,14 +1,15 @@
 /**
- * The port through which use cases read deliveries, keep their schedule and
- * record attempts.
+ * The port through which use cases read deliveries, find work for a sender,
+ * keep their schedule and record attempts.
  * Deliveries are created with their request, through `RequestRepository`.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { Attempt } from "../domain/Attempt.ts";
-import type { Delivery } from "../domain/Delivery.ts";
+import type { Delivery, DeliveryStatus } from "../domain/Delivery.ts";
 import type { DeliveryEvent } from "../domain/DeliveryEvent.ts";
 import type { DeliveryId } from "../domain/DeliveryId.ts";
+import type { RequestId } from "../domain/RequestId.ts";
 
 export class DeliveryRepository extends Context.Service<
   DeliveryRepository,
@@ -24,12 +25,39 @@ export class DeliveryRepository extends Context.Service<
 
     /**
      * The newest deliveries first. With `before`, only deliveries older than
-     * that one.
+     * that one; with `notBefore`, none older than that identifier.
      */
     readonly list: (query: {
       readonly limit: number;
       readonly before: DeliveryId | undefined;
+      readonly notBefore: DeliveryId | undefined;
+      readonly status: DeliveryStatus | undefined;
+      readonly destination: string | undefined;
     }) => Effect.Effect<ReadonlyArray<Delivery>, PersistenceError>;
+
+    /** Every delivery a request was given, in the order they were created. */
+    readonly ofRequest: (
+      id: RequestId,
+    ) => Effect.Effect<ReadonlyArray<Delivery>, PersistenceError>;
+
+    /**
+     * How many deliveries each of these requests has in each state. A
+     * request with no deliveries is not in the answer.
+     */
+    readonly countsByRequest: (ids: ReadonlyArray<RequestId>) => Effect.Effect<
+      ReadonlyMap<
+        RequestId,
+        {
+          readonly pending: number;
+          readonly delivered: number;
+          readonly failed: number;
+        }
+      >,
+      PersistenceError
+    >;
+
+    /** How many deliveries are pending now. */
+    readonly pendingCount: Effect.Effect<number, PersistenceError>;
 
     /**
      * Pending deliveries whose `dueAt` has passed, the longest overdue
@@ -39,6 +67,14 @@ export class DeliveryRepository extends Context.Service<
       readonly now: DateTime.Utc;
       readonly limit: number;
     }) => Effect.Effect<ReadonlyArray<Delivery>, PersistenceError>;
+
+    /**
+     * The oldest pending delivery that goes `via: "listen"` and that nobody
+     * holds at `now`, whatever its `dueAt`. `None` if there is none.
+     */
+    readonly oldestForMachine: (
+      now: DateTime.Utc,
+    ) => Effect.Effect<Option.Option<Delivery>, PersistenceError>;
 
     /** When the next pending delivery falls due. `None` if none is pending. */
     readonly nextDue: Effect.Effect<

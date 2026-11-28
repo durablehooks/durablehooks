@@ -35,7 +35,7 @@ command runs only its own files:
 The integration tests boot the stack in-process with `@alchemy.run/test`
 and call it with the API's typed client. The end-to-end tests treat
 Durablehooks as a black box: they start `alchemy dev` as a process, send
-webhooks over HTTP, run `dh` as a command, and use the `/device` page in a
+webhooks over HTTP, run `dh` as a command, and use the dashboard in a
 browser. With `bun run e2e:up` running in another terminal, a run attaches
 to its instances and takes about 20 seconds; without, it starts its own.
 How to run and extend them is in [e2e/README.md](e2e/README.md).
@@ -65,11 +65,29 @@ bun run dev
 This starts the whole stack on your machine, in local simulators. No
 Cloudflare account is needed.
 
-| What   | Where                 |
-| ------ | --------------------- |
-| Ingest | http://localhost:4400 |
-| API    | http://localhost:4401 |
-| Site   | http://localhost:4402 |
+| What      | Where                     |
+| --------- | ------------------------- |
+| Ingest    | http://localhost:4400     |
+| API       | http://localhost:4401     |
+| Site      | http://localhost:4402     |
+| Dashboard | http://localhost:4402/app |
+
+The site and the dashboard are one package, `apps/web`. Its stylesheet and
+the dashboard's script are built each time the stack starts. While you work
+on the dashboard, build them again as the source changes, in another
+terminal, and reload the page without the cache (the local server goes on
+answering "not modified" for a file it has already served):
+
+```bash
+bun run --filter @durablehooks/web dev
+```
+
+The site's pages are rendered by the Worker itself, so a change to one
+shows after the stack is restarted.
+
+`bun lint` also checks the design: every class is written through
+`cn(...)`, and may only name a colour, size or shadow the theme has. See
+"Design" in [AGENTS.md](AGENTS.md).
 
 Wait for it to print `Done`, then, in a second terminal, start something to
 deliver to:
@@ -109,9 +127,8 @@ selected; `--local` goes to the local stack for one command and
 `DURABLEHOOKS_API_URL` and `DURABLEHOOKS_ENVIRONMENT`) name another API and
 another environment, and `--json` prints the API's own encoding (`dh send
 --json` prints ingest's answer, and `dh tail --json` one event per line).
-`dh send` needs to know where ingest is: the local stack's, unless
-`--ingest-url` (or `DURABLEHOOKS_INGEST_URL`) says otherwise, which a hosted
-API needs, since it does not say.
+`dh send` posts to ingest where the API it talks to says ingest is served,
+local or hosted: there is no address to give.
 
 `bun run dev` runs the stack with sign-in off (`DURABLEHOOKS_AUTH=false`).
 To run it locally the way it is deployed, start it yourself:
@@ -143,6 +160,16 @@ curl -X PUT http://localhost:3000/receivers/app/behavior -d '{"status":500}'
 4500, 4501 and 4502, and the end-to-end tests free ports and stages of
 their own, so both can run while `bun run dev` is up.
 
+A destination with `via: "listen"` is sent by `dh listen`, not the
+dispatcher, even on the local stack. Leave `via` off locally, where the
+dispatcher already reaches `localhost`; to try the relay, add it and run
+`dh listen --local` beside the stack:
+
+```bash
+bun dh listen --local        # stderr says where it listens; stdout a line per delivery
+bun dh listener              # who is listening, and whether they are online
+```
+
 To run a second stack beside one that is already up, give it its own stage
 as well as its own ports, or the two will share state:
 
@@ -169,7 +196,9 @@ bun alchemy deploy --stage prod
 ```
 
 It still needs `DURABLEHOOKS_SIGNUP_ALLOWLIST` in its environment, or it
-closes sign-up.
+closes sign-up. It needs no Worker's address: the stack gives each Worker
+the addresses of the others that Alchemy reports, `workers.dev` ones
+without a domain and the domain's with `DURABLEHOOKS_DOMAIN`.
 
 ### Setting it up, once
 
@@ -194,9 +223,9 @@ closes sign-up.
    `DURABLEHOOKS_SIGNUP_ALLOWLIST`. The deploy fails without the
    allowlist rather than close sign-up.
 4. Require the `CI` check on `main`.
-5. Optionally, once the first deploy has printed the API's address, set it
-   as the environment variable `DURABLEHOOKS_API_BASE_URL`. Unset, the API
-   takes its address from each request.
+
+No Worker's address is set by hand: the stack gives each Worker the ones it
+needs, from what Alchemy reports, its own included.
 
 ## Layout
 

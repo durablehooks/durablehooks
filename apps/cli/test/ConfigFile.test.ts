@@ -18,11 +18,19 @@ describe("ConfigFile", () => {
           destination: "app",
           url: "http://localhost:3000/hooks",
           timeoutSeconds: 30,
+          via: "dispatch",
         },
         {
           destination: "slow",
           url: "http://localhost:3000/slow",
           timeoutSeconds: 5,
+          via: "dispatch",
+        },
+        {
+          destination: "mine",
+          url: "http://localhost:3000/mine",
+          timeoutSeconds: 30,
+          via: "listen",
         },
       ] as never);
     }),
@@ -43,6 +51,17 @@ describe("ConfigFile", () => {
           '["destinations"]["slow"]["timeoutSeconds"]',
         );
       }),
+  );
+
+  it.live("refuses a via that is not listen, naming the destination", () =>
+    Effect.gen(function* () {
+      const error = yield* ConfigFile.load(
+        fixture("invalid-via.config.ts"),
+      ).pipe(Effect.flip);
+
+      expect(error.message).toContain('["destinations"]["app"]["via"]');
+      expect(error.message).toContain('"listen"');
+    }),
   );
 
   it.live("refuses a connection to a destination that is not defined", () =>

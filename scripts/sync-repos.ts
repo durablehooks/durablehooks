@@ -1,12 +1,13 @@
 /**
  * Puts the source of the libraries this project builds on into `repos/`, as
- * read-only reference for coding agents (see AGENTS.md). Each one is the
- * release tag that matches the version pinned in the workspace catalog, so it
- * shows the code that actually runs, tests and docs included.
+ * read-only reference for coding agents (see AGENTS.md). Each one is exactly
+ * what the workspace catalog pins, so it shows the code that actually runs,
+ * tests and docs included: the release tag of a pinned version, or the
+ * commit a snapshot was built from.
  *
- * A tag is cloned once per machine, into a cache outside any checkout, and
+ * Each is fetched once per machine, into a cache outside any checkout, and
  * each checkout gets a copy of it without `.git`. Every worktree runs this
- * through `bun install`, so cloning per worktree would fetch the same tag
+ * through `bun install`, so cloning per worktree would fetch the same thing
  * again each time; on APFS and other copy-on-write file systems the copy is
  * a clone of the files and costs no disk. Leaving out `.git` also keeps the
  * copies from being nested repositories: tools that treat one as part of the
@@ -24,35 +25,64 @@ import { $ } from "bun";
 import { Schema } from "effect";
 
 interface Repo {
-  /** Directory under `repos/`, and the catalog entry that pins the version. */
+  /** Directory under `repos/`. */
   readonly name: string;
+  /** The catalog entry that pins what is installed. */
+  readonly pinnedBy: string;
   readonly url: string;
-  readonly tag: (version: string) => string;
+  /** What to fetch, from the catalog entry's value. */
+  readonly ref: (pinned: string) => Ref;
 }
+
+/** A release tag, or one commit by its full hash. */
+type Ref =
+  | { readonly kind: "tag"; readonly name: string }
+  | { readonly kind: "commit"; readonly sha: string };
 
 const repos: ReadonlyArray<Repo> = [
   {
     name: "effect",
+    pinnedBy: "effect",
     url: "https://github.com/Effect-TS/effect.git",
-    tag: (version) => `effect@${version}`,
+    ref: (version) => ({ kind: "tag", name: `effect@${version}` }),
   },
   {
     name: "alchemy",
+    pinnedBy: "alchemy",
     url: "https://github.com/alchemy-run/alchemy.git",
-    tag: (version) => `v${version}`,
+    ref: (version) => ({ kind: "tag", name: `v${version}` }),
+  },
+  {
+    // Not on npm yet: installed from a pkg.pr.new snapshot, whose address
+    // ends in the full hash of the commit it was built from.
+    name: "ui",
+    pinnedBy: "@effect/ui",
+    url: "https://github.com/Effect-TS/ui.git",
+    ref: (address) => ({
+      kind: "commit",
+      sha: address.slice(address.lastIndexOf("@") + 1),
+    }),
   },
 ];
 
 const root = `${import.meta.dir}/..`;
 
-/** One folder per repository and tag, shared by every checkout. */
+/** One folder per repository and tag or commit, shared by every checkout. */
 const cache = `${process.env["XDG_CACHE_HOME"] ?? `${homedir()}/.cache`}/durablehooks/repos`;
 
 /**
- * Names the tag a tree holds. It is written last into a cached tree and
- * travels with every copy, so a folder that has it is complete.
+ * Names what a tree holds: its tag, or its commit's hash. It is written
+ * last into a cached tree and travels with every copy, so a folder that has
+ * it is complete.
  */
 const marker = ".vendored-tag";
+
+/** What the marker says, which is also the folder's name in the cache. */
+const nameOf = (ref: Ref): string => (ref.kind === "tag" ? ref.name : ref.sha);
+
+/** A ref as a person reads it in the output: a hash is cut short. */
+const shown = (ref: Ref): string =>
+  ref.kind === "tag" ? ref.name : ref.sha.slice(0, 9);
 
 const Manifest = Schema.Struct({
   workspaces: Schema.Struct({
@@ -60,21 +90,21 @@ const Manifest = Schema.Struct({
   }),
 });
 
-/** The exact version the workspace catalog pins for a package. */
-const pinnedVersion = async (name: string): Promise<string> => {
+/** What the workspace catalog pins for a package: a version or an address. */
+const pinned = async (name: string): Promise<string> => {
   const manifest = Schema.decodeUnknownSync(Manifest)(
     await Bun.file(`${root}/package.json`).json(),
   );
-  const version = manifest.workspaces.catalog[name];
-  if (version === undefined) {
+  const value = manifest.workspaces.catalog[name];
+  if (value === undefined) {
     throw new Error(`${name} is not pinned in the workspace catalog`);
   }
-  return version;
+  return value;
 };
 
-const holds = async (dir: string, tag: string): Promise<boolean> => {
+const holds = async (dir: string, ref: Ref): Promise<boolean> => {
   const file = Bun.file(`${dir}/${marker}`);
-  return (await file.exists()) && (await file.text()).trim() === tag;
+  return (await file.exists()) && (await file.text()).trim() === nameOf(ref);
 };
 
 /**
@@ -84,24 +114,38 @@ const holds = async (dir: string, tag: string): Promise<boolean> => {
 const staging = (target: string): string =>
   `${target}.${crypto.randomUUID()}.tmp`;
 
-/** The cached tree of a tag, cloning it first if this machine has not. */
-const cached = async (repo: Repo, tag: string): Promise<string> => {
-  const dir = `${cache}/${repo.name}/${tag}`;
-  if (await holds(dir, tag)) return dir;
+/** A shallow clone of one ref into an empty folder. */
+const fetchInto = async (repo: Repo, ref: Ref, dir: string): Promise<void> => {
+  if (ref.kind === "tag") {
+    await $`git clone --quiet --depth 1 --branch ${ref.name} -c advice.detachedHead=false ${repo.url} ${dir}`.quiet();
+    return;
+  }
+  // A commit cannot be cloned by name, so the clone starts empty and
+  // fetches just that one.
+  await $`git init --quiet ${dir}`.quiet();
+  await $`git -C ${dir} remote add origin ${repo.url}`.quiet();
+  await $`git -C ${dir} fetch --quiet --depth 1 origin ${ref.sha}`.quiet();
+  await $`git -C ${dir} -c advice.detachedHead=false checkout --quiet --force FETCH_HEAD`.quiet();
+};
+
+/** The cached tree of a ref, fetching it first if this machine has not. */
+const cached = async (repo: Repo, ref: Ref): Promise<string> => {
+  const dir = `${cache}/${repo.name}/${nameOf(ref)}`;
+  if (await holds(dir, ref)) return dir;
 
   const build = staging(dir);
   await mkdir(`${cache}/${repo.name}`, { recursive: true });
   try {
-    await $`git clone --quiet --depth 1 --branch ${tag} -c advice.detachedHead=false ${repo.url} ${build}`.quiet();
+    await fetchInto(repo, ref, build);
     await rm(`${build}/.git`, { recursive: true, force: true });
-    await Bun.write(`${build}/${marker}`, `${tag}\n`);
+    await Bun.write(`${build}/${marker}`, `${nameOf(ref)}\n`);
     // Left by a run that was killed between removing and renaming.
-    if (!(await holds(dir, tag)))
+    if (!(await holds(dir, ref)))
       await rm(dir, { recursive: true, force: true });
     await rename(build, dir);
   } catch (error) {
-    // Another install may have put the same tag in place first.
-    if (!(await holds(dir, tag))) throw error;
+    // Another install may have put the same ref in place first.
+    if (!(await holds(dir, ref))) throw error;
   } finally {
     await rm(build, { recursive: true, force: true });
   }
@@ -121,13 +165,13 @@ const copy = async (from: string, to: string): Promise<void> => {
 
 const sync = async (repo: Repo): Promise<void> => {
   const dir = `${root}/repos/${repo.name}`;
-  const tag = repo.tag(await pinnedVersion(repo.name));
+  const ref = repo.ref(await pinned(repo.pinnedBy));
 
-  if (await holds(dir, tag)) {
-    console.log(`repos/${repo.name}: ${tag}, up to date`);
+  if (await holds(dir, ref)) {
+    console.log(`repos/${repo.name}: ${shown(ref)}, up to date`);
     return;
   }
-  const source = await cached(repo, tag);
+  const source = await cached(repo, ref);
   const build = staging(dir);
   await mkdir(`${root}/repos`, { recursive: true });
   try {
@@ -136,12 +180,12 @@ const sync = async (repo: Repo): Promise<void> => {
     await rm(dir, { recursive: true, force: true });
     await rename(build, dir);
   } catch (error) {
-    // Another sync of this checkout may have put the same tag in place first.
-    if (!(await holds(dir, tag))) throw error;
+    // Another sync of this checkout may have put the same ref in place first.
+    if (!(await holds(dir, ref))) throw error;
   } finally {
     await rm(build, { recursive: true, force: true });
   }
-  console.log(`repos/${repo.name}: ${tag}`);
+  console.log(`repos/${repo.name}: ${shown(ref)}`);
 };
 
 if (process.env["CI"]) {

@@ -170,7 +170,11 @@ journey(
     for (const args of [
       ["routing"],
       ["requests", "list"],
+      ["requests", "list", "--deliveries", "failed", "--since", "24h"],
       ["deliveries", "list"],
+      ["deliveries", "list", "--status", "failed", "--destination", "app"],
+      ["activity"],
+      ["activity", "--window", "7d"],
       ["whoami"],
     ]) {
       const result = yield* dh.run(...args, "--json");
@@ -213,6 +217,7 @@ journey(
       "tail",
       "requests",
       "deliveries",
+      "activity",
       "apply",
       "routing",
       "login",
@@ -222,6 +227,8 @@ journey(
       "workspaces",
       "environments",
       "keys",
+      "listen",
+      "listener",
     ]);
     // Each group's help, at once, gives the group and its subcommands.
     const groupHelp = yield* Effect.forEach(

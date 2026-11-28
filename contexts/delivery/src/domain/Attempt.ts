@@ -36,6 +36,14 @@ export class TimedOut extends Schema.TaggedClass<TimedOut>()("TimedOut", {
 export const AttemptOutcome = Schema.Union([Responded, Unreachable, TimedOut]);
 export type AttemptOutcome = typeof AttemptOutcome.Type;
 
+/** Which of the three an outcome is, for a row that keeps only that. */
+export const OutcomeKind = Schema.Literals([
+  "Responded",
+  "Unreachable",
+  "TimedOut",
+]);
+export type OutcomeKind = typeof OutcomeKind.Type;
+
 /** A delivery is made when the destination answers with a 2xx status. */
 export const succeeded = (outcome: AttemptOutcome): boolean =>
   outcome._tag === "Responded" && outcome.status >= 200 && outcome.status < 300;

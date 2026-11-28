@@ -13,6 +13,7 @@ import {
   customType,
   index,
   integer,
+  primaryKey,
   sqliteTable,
   text,
 } from "drizzle-orm/sqlite-core";
@@ -29,24 +30,46 @@ const bytes = customType<{ data: Uint8Array; driverData: Uint8Array }>({
       : new Uint8Array(value as ArrayBufferLike),
 });
 
-export const requests = sqliteTable("requests", {
-  /** `req_<ULID>`: sorts by time received, so it is also the list order. */
-  id: text("id").primaryKey(),
-  environmentId: text("environment_id").notNull(),
-  /** Milliseconds since the Unix epoch. */
-  receivedAt: integer("received_at").notNull(),
-  method: text("method").notNull(),
-  path: text("path").notNull(),
-  query: text("query").notNull(),
-  headers: text("headers", { mode: "json" })
-    .$type<Readonly<Record<string, string>>>()
-    .notNull(),
-  /** Copied out of `headers` so a list can show it without parsing them. */
-  contentType: text("content_type"),
-  /** Copied out of `body` so a list can show it without reading the body. */
-  bodySize: integer("body_size").notNull(),
-  body: bytes("body").notNull(),
-});
+export const requests = sqliteTable(
+  "requests",
+  {
+    /** `req_<ULID>`: sorts by time received, so it is also the list order. */
+    id: text("id").primaryKey(),
+    environmentId: text("environment_id").notNull(),
+    /** Milliseconds since the Unix epoch. */
+    receivedAt: integer("received_at").notNull(),
+    method: text("method").notNull(),
+    path: text("path").notNull(),
+    query: text("query").notNull(),
+    /**
+     * The source the path named when the request was received. `NULL` when
+     * it named none, and on requests from before sources were recorded.
+     */
+    source: text("source"),
+    headers: text("headers", { mode: "json" })
+      .$type<Readonly<Record<string, string>>>()
+      .notNull(),
+    /** Copied out of `headers` so a list can show it without parsing them. */
+    contentType: text("content_type"),
+    /** Copied out of `body` so a list can show it without reading the body. */
+    bodySize: integer("body_size").notNull(),
+    /**
+     * How many deliveries routing gave the request. Fixed when it is
+     * stored, like the request itself.
+     */
+    deliveryCount: integer("delivery_count").notNull().default(0),
+    body: bytes("body").notNull(),
+  },
+  (table) => [
+    // A list narrowed to one source, newest first.
+    index("requests_source_id").on(table.source, table.id),
+    // Only requests routing sent nowhere are in it, so listing them stays
+    // cheap however many requests an environment has.
+    index("requests_unrouted")
+      .on(table.id)
+      .where(sql`delivery_count = 0`),
+  ],
+);
 
 /**
  * Every change to this database, in order. A row is written in the same
@@ -87,6 +110,8 @@ export const deliveries = sqliteTable(
     id: text("id").primaryKey(),
     environmentId: text("environment_id").notNull(),
     requestId: text("request_id").notNull(),
+    /** Copied from the request so deliveries can be counted by source. */
+    source: text("source"),
     /** The destination's name when the delivery was created. */
     destination: text("destination").notNull(),
     /** The URL the delivery was created for. Routing may change later. */
@@ -97,11 +122,24 @@ export const deliveries = sqliteTable(
      * timeout of their own were all given 30, which the default fills in.
      */
     timeoutSeconds: integer("timeout_seconds").notNull().default(30),
+    /**
+     * Who sends it, fixed when the delivery was created: `dispatch`, the
+     * dispatcher Worker, or `listen`, a machine running `dh listen`.
+     * Deliveries from before there was a choice all went through the
+     * dispatcher, which the default fills in.
+     */
+    via: text("via").notNull().default("dispatch"),
     /** `pending`, `delivered` or `failed`. */
     status: text("status").notNull(),
     /** Milliseconds since the Unix epoch. */
     createdAt: integer("created_at").notNull(),
     completedAt: integer("completed_at"),
+    /** How many attempts have been recorded. */
+    attemptCount: integer("attempt_count").notNull().default(0),
+    /** Copied from the last attempt: `Responded`, `Unreachable`, `TimedOut`. */
+    lastOutcome: text("last_outcome"),
+    /** Copied from the last attempt so a list can show it. */
+    lastDurationMillis: integer("last_duration_millis"),
     /** Copied from the last attempt so a list can show it. */
     responseStatus: integer("response_status"),
     /**
@@ -119,6 +157,16 @@ export const deliveries = sqliteTable(
     index("deliveries_pending_due_at")
       .on(table.dueAt)
       .where(sql`status = 'pending'`),
+    // The pending deliveries waiting for a machine, oldest first: what a
+    // machine that asks for work is given. Only those are in it.
+    index("deliveries_pending_listen_id")
+      .on(table.id)
+      .where(sql`status = 'pending' AND via = 'listen'`),
+    // A list narrowed to one state or one destination, newest first.
+    index("deliveries_status_id").on(table.status, table.id),
+    index("deliveries_destination_id").on(table.destination, table.id),
+    // The requests that have a delivery in one state, newest first.
+    index("deliveries_status_request_id").on(table.status, table.requestId),
   ],
 );
 
@@ -139,10 +187,70 @@ export const attempts = sqliteTable(
   (table) => [index("attempts_delivery_id").on(table.deliveryId)],
 );
 
+/**
+ * How many requests each source sent in each five-minute slot. A row is
+ * added to in the same transaction as the request it counts.
+ */
+export const requestStats = sqliteTable(
+  "request_stats",
+  {
+    /** The start of the slot. Milliseconds since the Unix epoch. */
+    slot: integer("slot").notNull(),
+    /** The source's name. Empty for requests whose path named none. */
+    source: text("source").notNull(),
+    received: integer("received").notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.slot, table.source] })],
+);
+
+/** A count of attempts in one duration bucket of `Stats.durationEdges`. */
+const bucket = (name: string) => integer(name).notNull().default(0);
+
+/**
+ * How many deliveries settled in each five-minute slot, by source and
+ * destination, and how long their attempts took. A row is added to in the
+ * same transaction as the attempt it counts.
+ */
+export const deliveryStats = sqliteTable(
+  "delivery_stats",
+  {
+    /** The start of the slot. Milliseconds since the Unix epoch. */
+    slot: integer("slot").notNull(),
+    /** The source's name. Empty when the delivery has none. */
+    source: text("source").notNull(),
+    destination: text("destination").notNull(),
+    delivered: integer("delivered").notNull().default(0),
+    failed: integer("failed").notNull().default(0),
+    // One column per duration bucket, so a slot is added to with one
+    // statement and a window is summed by the database.
+    d00: bucket("d00"),
+    d01: bucket("d01"),
+    d02: bucket("d02"),
+    d03: bucket("d03"),
+    d04: bucket("d04"),
+    d05: bucket("d05"),
+    d06: bucket("d06"),
+    d07: bucket("d07"),
+    d08: bucket("d08"),
+    d09: bucket("d09"),
+    d10: bucket("d10"),
+    d11: bucket("d11"),
+    d12: bucket("d12"),
+    d13: bucket("d13"),
+    d14: bucket("d14"),
+    d15: bucket("d15"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.slot, table.source, table.destination] }),
+  ],
+);
+
 export const relations = defineRelations({
   requests,
   changeLog,
   routing,
   deliveries,
   attempts,
+  requestStats,
+  deliveryStats,
 });

@@ -1,8 +1,16 @@
-/** The use cases for workspaces: start one, and see the ones you are in. */
+/**
+ * The use cases for workspaces: start one, see the ones you are in, and see
+ * who else is in one.
+ */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, Effect, Layer } from "effect";
+import { maxMembers, type Member } from "../domain/Member.ts";
 import type { Principal } from "../domain/Principal.ts";
-import type { DisplayName, Workspace } from "../domain/Workspace.ts";
+import type {
+  DisplayName,
+  Workspace,
+  WorkspaceId,
+} from "../domain/Workspace.ts";
 import { Access, type Forbidden } from "./Access.ts";
 import { WorkspaceRepository } from "./WorkspaceRepository.ts";
 
@@ -19,6 +27,12 @@ export class Workspaces extends Context.Service<
     readonly list: (
       principal: Principal,
     ) => Effect.Effect<ReadonlyArray<Workspace>, Forbidden | PersistenceError>;
+
+    /** The members of a workspace the caller belongs to, first joined first. */
+    readonly members: (
+      principal: Principal,
+      workspaceId: WorkspaceId,
+    ) => Effect.Effect<ReadonlyArray<Member>, Forbidden | PersistenceError>;
   }
 >()("@durablehooks/tenancy/application/Workspaces") {
   static readonly layer = Layer.effect(
@@ -45,7 +59,15 @@ export class Workspaces extends Context.Service<
         return yield* workspaces.listFor(person.userId);
       });
 
-      return Workspaces.of({ create, list });
+      const members = Effect.fn("Workspaces.members")(function* (
+        principal: Principal,
+        workspaceId: WorkspaceId,
+      ) {
+        yield* access.toWorkspace(principal, workspaceId);
+        return yield* workspaces.membersOf(workspaceId, maxMembers);
+      });
+
+      return Workspaces.of({ create, list, members });
     }),
   );
 }
