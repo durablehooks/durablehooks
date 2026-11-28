@@ -197,6 +197,8 @@
       "devDependencies": {
         "@cloudflare/workers-types": "catalog:",
         "@durablehooks/testing": "workspace:*",
+        "@effect/platform-node": "catalog:",
+        "@effect/ui-devtools": "catalog:",
         "@types/bun": "catalog:",
         "bun-plugin-tailwind": "0.1.2",
         "tailwindcss": "4.3.5",
@@ -294,6 +296,7 @@
     "@effect/sql-sqlite-bun": "4.1.5",
     "@effect/sql-sqlite-do": "4.1.5",
     "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@dec1ca9f98b9ab7687cd962bf70e488607239fa3",
+    "@effect/ui-devtools": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@dec1ca9f98b9ab7687cd962bf70e488607239fa3",
     "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@dec1ca9f98b9ab7687cd962bf70e488607239fa3",
     "@types/bun": "1.4.5",
     "alchemy": "2.0.0-beta.87",
@@ -413,6 +416,8 @@
     "@effect/sql-sqlite-do": ["@effect/sql-sqlite-do@4.1.5", "", { "peerDependencies": { "effect": "^4.1.5" } }, "sha512-489bi5qSHj4g42Lrv4KeTI8faaOdjwuOx54xmbQxLisGkg50GAEXHbl6OD2cglsREAx2xj6YznFByvziFk7MBw=="],
 
     "@effect/ui": ["@effect/ui@https://pkg.pr.new/Effect-TS/ui/@effect/ui@dec1ca9f98b9ab7687cd962bf70e488607239fa3", { "peerDependencies": { "effect": "^4.1.4" } }, "sha512-Zq2b0A2PekVYD8zsXgJ0s6DAexMwFATZ15ikyV8+GMJtb/aofErcu4Ps5U4Npq+OBiKB94utB/+5MCWp5BquaA=="],
+
+    "@effect/ui-devtools": ["@effect/ui-devtools@https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@dec1ca9f98b9ab7687cd962bf70e488607239fa3", { "peerDependencies": { "@effect/platform-node": "^4.1.4", "@effect/ui": "^0.0.0", "@effect/ui-kit": "^0.0.0", "effect": "^4.1.4" }, "optionalPeers": ["@effect/platform-node"], "bin": { "effect-ui-devtools": "./dist/node/internal/bin.js" } }, "sha512-5ELfDj1SSO14qkZKBrbcjhzkZVENECYXvcn35Rya6N3stBem+TRjeuhK1ISYj/WNtK6AS+oealtoqGVSFArp/A=="],
 
     "@effect/ui-kit": ["@effect/ui-kit@https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@dec1ca9f98b9ab7687cd962bf70e488607239fa3", { "peerDependencies": { "@effect/ui": "^0.0.0", "effect": "^4.1.6" } }, "sha512-gB05Qqu4hM8YFcyAl49PLt9rfqX94fd4hM8vKg4nC4KWQVCEAZLveNyuTQKocwZqtZCJoNcXaPMZZPo534D4Jw=="],
 

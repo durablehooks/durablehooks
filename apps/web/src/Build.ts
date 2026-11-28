@@ -26,8 +26,16 @@ export interface Built {
   readonly styles: number;
 }
 
+export interface Options {
+  /**
+   * Whether the dashboard's script carries Effect UI's devtools, as
+   * `DURABLEHOOKS_DEVTOOLS` says (`DevTools.ts`). Off unless set.
+   */
+  readonly devtools?: boolean;
+}
+
 /** Builds the script and the stylesheet. Rejects when the build fails. */
-export const build = async (): Promise<Built> => {
+export const build = async (options: Options = {}): Promise<Built> => {
   const result = await Bun.build({
     // The stylesheet is an entry of its own: nothing imports it, so the
     // same source renders on a server and in a test with no CSS in sight.
@@ -41,7 +49,13 @@ export const build = async (): Promise<Built> => {
     plugins: [tailwind],
     // Effect UI's builds without its development checks and hot reload.
     conditions: ["production"],
-    define: { "process.env.NODE_ENV": '"production"' },
+    define: {
+      "process.env.NODE_ENV": '"production"',
+      // A constant, so the branch of `app/main.ts` it rules out is dropped.
+      "process.env.DURABLEHOOKS_DEVTOOLS": JSON.stringify(
+        String(options.devtools === true),
+      ),
+    },
   });
   if (!result.success) {
     throw new AggregateError(result.logs, "The web module did not build.");
@@ -58,7 +72,10 @@ export const build = async (): Promise<Built> => {
 if (import.meta.main) {
   const report = async () => {
     try {
-      const built = await build();
+      // The same switch the stack reads, so a rebuild by hand matches it.
+      const built = await build({
+        devtools: process.env.DURABLEHOOKS_DEVTOOLS === "true",
+      });
       console.log(
         `web: script ${(built.script / 1024).toFixed(0)} KB, styles ${(built.styles / 1024).toFixed(0)} KB, gzipped`,
       );

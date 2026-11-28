@@ -25,6 +25,7 @@
       "@effect/sql-sqlite-bun": "4.1.5",
       "@effect/sql-sqlite-do": "4.1.5",
       "@effect/ui": "https://pkg.pr.new/Effect-TS/ui/@effect/ui@dec1ca9f98b9ab7687cd962bf70e488607239fa3",
+      "@effect/ui-devtools": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-devtools@dec1ca9f98b9ab7687cd962bf70e488607239fa3",
       "@effect/ui-kit": "https://pkg.pr.new/Effect-TS/ui/@effect/ui-kit@dec1ca9f98b9ab7687cd962bf70e488607239fa3",
       "@types/bun": "1.4.5",
       "alchemy": "2.0.0-beta.87",
@@ -46,7 +47,9 @@
     "e2e:down": "bun e2e/down.ts",
     "e2e:status": "bun e2e/status.ts",
     "e2e:reap": "bun e2e/reap.ts",
-    "dev": "DURABLEHOOKS_AUTH=false alchemy dev",
+    "dev": "DURABLEHOOKS_AUTH=false DURABLEHOOKS_DEVTOOLS=true alchemy dev",
+    "devtools": "bun run --filter @durablehooks/web devtools",
+    "devtools:dispatch": "bun run --filter @durablehooks/web devtools:dispatch",
     "build": "bun run --filter @durablehooks/web build",
     "repos:sync": "bun scripts/sync-repos.ts",
     "prepare": "bun scripts/sync-repos.ts"

@@ -5,11 +5,18 @@
  */
 import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Redacted, Schema } from "effect";
 import { cn } from "#lib/cn";
 import { Button } from "#ui/button";
 import * as Icons from "#ui/icons";
 import { Clipboard } from "../services/Clipboard.ts";
+
+/**
+ * What a button copies: plain text, or a secret, which is redacted in the
+ * message log and the devtools wherever it travels, as a prop and as the
+ * copy Command's argument.
+ */
+const Copied = Schema.Union([Schema.String, Schema.Redacted(Schema.String)]);
 
 export const CopyButtonMessage = UiSchema.TaggedEnum({
   ClickedCopy: {},
@@ -19,14 +26,17 @@ export const CopyButtonMessage = UiSchema.TaggedEnum({
 
 export class CopyText extends Command.Service<CopyText>()(
   "clipboard/CopyText",
-  { args: { text: Schema.String }, success: CopyButtonMessage },
+  { args: { text: Copied }, success: CopyButtonMessage },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const clipboard = yield* Clipboard;
       return ({ text }) =>
-        Effect.map(clipboard.write(text), (copied) =>
-          CopyButtonMessage.CompletedCopyText({ copied }),
+        Effect.map(
+          clipboard.write(
+            Redacted.isRedacted(text) ? Redacted.value(text) : text,
+          ),
+          (copied) => CopyButtonMessage.CompletedCopyText({ copied }),
         );
     }),
   ).pipe(Layer.provide(Clipboard.layer));
@@ -46,7 +56,7 @@ const WaitBeforeReset = Command.make(
 export const CopyButtonNoDeps = Html.component({
   name: "CopyButton",
   props: Schema.Struct({
-    text: Schema.String,
+    text: Copied,
     /** What is copied, for a screen reader: "Copy the identifier". */
     label: Schema.String,
     /** Words to show beside the icon. Without them the button is the icon. */

@@ -50,6 +50,36 @@ describe("the dashboard's document", () => {
     expect(AppShell.contentSecurityPolicy).toContain("default-src 'none'");
   });
 
+  it("with the devtools, adds their frame's stylesheet and their server, and nothing else", () => {
+    const reply = AppShell.make({
+      devtools: true,
+    }).respond({ method: "GET", path: "/app" });
+    const policy = reply?.headers["content-security-policy"] ?? "";
+
+    expect(policy).toBe(AppShell.devToolsContentSecurityPolicy);
+    expect(policy).toContain(
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    );
+    expect(policy).toContain(
+      "connect-src 'self' http://127.0.0.1:4774 ws://127.0.0.1:4774",
+    );
+    // What the page may run and where it may be framed are unchanged.
+    expect(policy).toContain("script-src 'self'");
+    expect(policy).toContain("frame-ancestors 'none'");
+    expect(
+      policy
+        .split("; ")
+        .filter(
+          (directive) =>
+            !AppShell.contentSecurityPolicy.split("; ").includes(directive),
+        ),
+    ).toHaveLength(2);
+    // Off unless asked for.
+    expect(open("/app")?.headers["content-security-policy"]).not.toContain(
+      "127.0.0.1",
+    );
+  });
+
   it("is the only document on this origin that may run a script", () => {
     expect(Site.contentSecurityPolicy).toContain("script-src 'none'");
     expect(Site.contentSecurityPolicy).not.toContain("style-src-attr");

@@ -130,7 +130,25 @@ another environment, and `--json` prints the API's own encoding (`dh send
 `dh send` posts to ingest where the API it talks to says ingest is served,
 local or hosted: there is no address to give.
 
-`bun run dev` runs the stack with sign-in off (`DURABLEHOOKS_AUTH=false`).
+`bun run dev` runs the stack with sign-in off (`DURABLEHOOKS_AUTH=false`),
+and builds the dashboard with Effect UI's devtools: a button in the corner
+of `/app` opens an inspector of what each part of the page holds and what
+each message changed, and Pick finds the part behind an element. For an
+agent to read the same, run their MCP server in another terminal and leave
+it running across restarts of the stack:
+
+```bash
+bun run devtools            # http://127.0.0.1:4774, and /mcp for agents
+bun run devtools:dispatch   # the same, and agents may also act on a screen
+```
+
+`.mcp.json` names it `effect-ui`. With `dispatch`, an agent can send a
+screen the messages a click or a form would, and they run for real against
+the stack the page is on. AGENTS.md says how agents use the devtools. The page works without it, and keeps
+trying to connect until it is up. Nothing of the devtools is deployed:
+`alchemy deploy` refuses `DURABLEHOOKS_DEVTOOLS`, and every other way of
+starting the stack leaves it off.
+
 To run it locally the way it is deployed, start it yourself:
 
 ```bash

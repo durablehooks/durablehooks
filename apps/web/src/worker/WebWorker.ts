@@ -25,6 +25,7 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
+import * as DevTools from "../DevTools.ts";
 import * as AppShell from "./AppShell.ts";
 import { isForwarded } from "./Forwarded.ts";
 import * as Links from "../site/Links.ts";
@@ -96,7 +97,10 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
   },
   Effect.gen(function* () {
     const api = yield* Cloudflare.Workers.Fetch(ApiWorker);
-    const shell = AppShell.make();
+    const shell = AppShell.make({
+      // Matches the bundle `alchemy.run.ts` built with the same switch.
+      devtools: yield* DevTools.enabled,
+    });
     // Rendered by the first request that needs a page, and kept for as
     // long as this isolate lives. Not rendered here, where the Worker is
     // only being set up: a render is work, and belongs to a request.
