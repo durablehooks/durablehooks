@@ -588,19 +588,82 @@ test(
 );
 
 test(
-  "the page where a code is approved cannot be framed or fetch from elsewhere",
+  "the address dh login gives sends a person on to the dashboard, code and all",
   Effect.gen(function* () {
-    const { apiUrl } = yield* stack;
+    const { apiUrl, webUrl } = yield* stack;
     yield* Test.getWhenReady(`${apiUrl}/api/auth/ok`);
-    const page = yield* HttpClient.get(`${apiUrl}/device`);
 
+    // Not followed, to see where it points.
+    const sent = yield* Effect.promise(() =>
+      fetch(`${apiUrl}/device?user_code=ABCD-EFGH`, { redirect: "manual" }),
+    );
+    const page = yield* HttpClient.get(`${apiUrl}/device?user_code=ABCD-EFGH`);
+
+    expect(sent.status).toBe(302);
+    expect(sent.headers.get("location")).toBe(
+      `${webUrl}/app/device?user_code=ABCD-EFGH`,
+    );
+    // Followed, it is the dashboard's document, which cannot be framed and
+    // connects to nothing but its own origin.
     expect(page.status).toBe(200);
     expect(page.headers["content-type"]).toBe("text/html; charset=utf-8");
     expect(page.headers["x-frame-options"]).toBe("DENY");
     expect(page.headers["content-security-policy"]).toContain(
       "frame-ancestors 'none'",
     );
-    expect(yield* page.text).toContain("Authorize the Durablehooks CLI");
+    expect(page.headers["content-security-policy"]).toContain(
+      "connect-src 'self'",
+    );
+    expect(yield* page.text).toContain('<div id="app"></div>');
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "the dashboard's origin signs a person in and carries their session to the API",
+  Effect.gen(function* () {
+    const { apiUrl, webUrl } = yield* stack;
+    const asOwner = yield* apiAs(apiUrl, yield* ownerToken);
+    const workspace = yield* asOwner.workspaces.create({
+      payload: { name: "Members" },
+    });
+    const owner = { email: "owner@example.com", password };
+
+    // As a browser on the dashboard sends it: to its own origin.
+    const signIn = (origin: string) =>
+      HttpClient.execute(
+        HttpClientRequest.post(`${webUrl}/api/auth/sign-in/email`).pipe(
+          HttpClientRequest.setHeader("origin", origin),
+          HttpClientRequest.bodyJsonUnsafe(owner),
+        ),
+      );
+    const signedIn = yield* signIn(webUrl);
+    const fromElsewhere = yield* signIn("https://elsewhere.example");
+    const cookie = Object.entries(signedIn.cookies.cookies)
+      .map(([name, { value }]) => `${name}=${value}`)
+      .join("; ");
+    const get = (path: string, withCookie: boolean) =>
+      HttpClient.execute(
+        HttpClientRequest.get(`${webUrl}${path}`).pipe(
+          withCookie
+            ? HttpClientRequest.setHeader("cookie", cookie)
+            : (request) => request,
+        ),
+      );
+    const whoami = yield* get("/v1/whoami", true);
+    const anonymous = yield* get("/v1/whoami", false);
+    const members = yield* get(`/v1/workspaces/${workspace.id}/members`, true);
+
+    expect(signedIn.status).toBe(200);
+    expect(cookie).toContain("better-auth.session_token=");
+    // A page on another origin cannot sign anyone in here.
+    expect(fromElsewhere.status).toBe(403);
+    expect(yield* whoami.json).toMatchObject({ _tag: "SignedInUser" });
+    expect(anonymous.status).toBe(401);
+    expect(members.status).toBe(200);
+    expect(yield* members.json).toMatchObject([
+      { name: "Owner", email: "owner@example.com", role: "owner" },
+    ]);
   }),
   { timeout: 120_000 },
 );

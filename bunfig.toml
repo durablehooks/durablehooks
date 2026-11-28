@@ -21,6 +21,7 @@ typeAware = true
     { target = "./adapters", from = ["./apps", "./packages/api"], message = "An adapter implements a context's port: it must not know which app hosts it." },
     { target = "./packages/api", from = ["./adapters", "./apps"], message = "The API contract is shared with clients: it must not pull in server code." },
     { target = "./apps/cli", from = ["./adapters", "./apps/environment", "./apps/ingest", "./apps/api"], message = "The CLI is a client of the API contract only." },
+    { target = "./apps/dashboard", from = ["./adapters", "./apps/environment", "./apps/ingest", "./apps/api", "./apps/dispatcher", "./apps/web", "./apps/cli"], message = "The dashboard is a client of the API contract only: it runs in a browser." },
     { target = "./e2e", from = ["./contexts", "./adapters", "./apps", "./packages"], message = "The end-to-end tests use Durablehooks from outside, as a person does: run it, never import it." },
     { target = "./test/support", from = ["./contexts", "./adapters", "./apps", "./packages", "./e2e", "./test/integration", "./alchemy.run.ts"], message = "Shared test support reads what a stage leaves in .alchemy/; both test layers import it, so it imports nothing of Durablehooks or of either layer." },
   ] },

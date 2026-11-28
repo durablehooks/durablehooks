@@ -3,6 +3,7 @@
  * on a fresh in-memory SQLite database. Only the dispatch queue and the
  * wake-up are stand-ins, and each records what it was given.
  */
+import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import {
   type DispatchMessage,
@@ -22,6 +23,7 @@ import * as BunDatabase from "../src/BunDatabase.ts";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
 import * as RequestRepositorySqlite from "../src/RequestRepositorySqlite.ts";
 import * as RoutingRepositorySqlite from "../src/RoutingRepositorySqlite.ts";
+import * as StatsRepositorySqlite from "../src/StatsRepositorySqlite.ts";
 
 /** The dispatch queue of a test: what was queued, and a switch to break it. */
 export class TestQueue extends Context.Service<
@@ -86,6 +88,7 @@ const Repositories = Layer.mergeAll(
   RequestRepositorySqlite.layer,
   DeliveryRepositorySqlite.layer,
   RoutingRepositorySqlite.layer,
+  StatsRepositorySqlite.layer,
 );
 
 /** A fresh, migrated, in-memory database and every use case on top of it. */
@@ -93,6 +96,7 @@ export const TestLayer = Layer.mergeAll(
   Requests.layer,
   Deliveries.layer,
   Routing.layer,
+  ActivityOverview.layer,
 ).pipe(
   Layer.provide(Repositories),
   Layer.provide(Layer.mergeAll(DispatchQueueTest, WakeupTest)),
@@ -111,6 +115,7 @@ export const receiveInput = (
   environmentId,
   method: "POST",
   path: "/stripe",
+  source: "stripe",
   query: "attempt=1",
   headers: { "content-type": "application/json", "x-signature": "abc" },
   body: new TextEncoder().encode('{"type":"payment_intent.succeeded"}'),

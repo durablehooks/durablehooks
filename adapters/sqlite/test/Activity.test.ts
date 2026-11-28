@@ -1,0 +1,194 @@
+/**
+ * The overview's counts, run for real against SQLite in memory: kept as
+ * requests arrive and deliveries settle, and read back over a window.
+ */
+import { describe, expect } from "bun:test";
+import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
+import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
+import { Requests } from "@durablehooks/delivery/application/Requests";
+import { Responded } from "@durablehooks/delivery/domain/Attempt";
+import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { it } from "@durablehooks/testing/it";
+import { DateTime, Effect } from "effect";
+import { TestClock } from "effect/testing";
+import { receiveInput, TestLayer } from "./support.ts";
+
+const billing = {
+  destination: "billing",
+  url: "http://localhost:3000/webhooks",
+  timeoutSeconds: 30,
+};
+const audit = {
+  destination: "audit",
+  url: "https://audit.example.com/in",
+  timeoutSeconds: 5,
+};
+
+const receive = (source: string, ...targets: ReadonlyArray<typeof billing>) =>
+  Effect.flatMap(Requests, (requests) =>
+    requests.receive(receiveInput({ path: `/${source}`, source, targets })),
+  );
+
+const settle = (
+  deliveryId: DeliveryId | undefined,
+  status: number,
+  durationMillis: number,
+) =>
+  Effect.gen(function* () {
+    if (deliveryId === undefined) {
+      return yield* Effect.die(new Error("no delivery was created"));
+    }
+    const deliveries = yield* Deliveries;
+    return yield* deliveries.recordAttempt({
+      deliveryId,
+      startedAt: yield* DateTime.now,
+      durationMillis,
+      outcome: new Responded({
+        status,
+        contentType: null,
+        bodyExcerpt: new Uint8Array(),
+      }),
+    });
+  });
+
+const noon = Date.UTC(2026, 10, 26, 12, 0, 0);
+
+describe("Activity on SQLite", () => {
+  it.effect("an environment that received nothing has an empty day", () =>
+    Effect.gen(function* () {
+      const activity = yield* ActivityOverview;
+      yield* TestClock.setTime(noon);
+
+      const day = yield* activity.over("24h");
+
+      expect(day.received).toBe(0);
+      expect(day.delivered).toBe(0);
+      expect(day.failed).toBe(0);
+      expect(day.pending).toBe(0);
+      expect(day.responseMillis).toBeNull();
+      expect(day.steps).toHaveLength(24);
+      expect(day.sources).toEqual([]);
+      expect(day.destinations).toEqual([]);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("counts what was received, delivered, failed and is pending", () =>
+    Effect.gen(function* () {
+      const activity = yield* ActivityOverview;
+      yield* TestClock.setTime(noon);
+      const first = yield* receive("stripe", billing, audit);
+      const second = yield* receive("stripe", billing);
+      yield* receive("clerk", billing);
+      yield* receive("linear");
+      yield* settle(first.deliveries[0], 200, 120);
+      yield* settle(first.deliveries[1], 204, 130);
+      yield* settle(second.deliveries[0], 500, 140);
+
+      const day = yield* activity.over("24h");
+
+      expect(day.received).toBe(4);
+      expect(day.delivered).toBe(2);
+      expect(day.failed).toBe(1);
+      expect(day.pending).toBe(1);
+      expect(day.sources).toEqual([
+        { source: "stripe", received: 2, delivered: 2, failed: 1 },
+        { source: "clerk", received: 1, delivered: 0, failed: 0 },
+        { source: "linear", received: 1, delivered: 0, failed: 0 },
+      ]);
+      expect(day.destinations).toEqual([
+        { destination: "billing", delivered: 1, failed: 1 },
+        { destination: "audit", delivered: 1, failed: 0 },
+      ]);
+      // All three attempts took between 100 and 150 ms.
+      expect(day.responseMillis?.median).toBeGreaterThan(100);
+      expect(day.responseMillis?.p95).toBeLessThanOrEqual(150);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("puts each settlement in the step it happened in", () =>
+    Effect.gen(function* () {
+      const activity = yield* ActivityOverview;
+      yield* TestClock.setTime(noon);
+      const early = yield* receive("stripe", billing);
+      yield* settle(early.deliveries[0], 200, 50);
+      yield* TestClock.adjust("2 hours");
+      const late = yield* receive("stripe", billing);
+      yield* settle(late.deliveries[0], 500, 50);
+
+      const day = yield* activity.over("24h");
+      const settled = day.steps.filter(
+        (step) => step.delivered + step.failed > 0,
+      );
+
+      expect(DateTime.formatIso(day.until)).toBe("2026-11-26T15:00:00.000Z");
+      expect(
+        settled.map((step) => [
+          DateTime.formatIso(step.at),
+          step.delivered,
+          step.failed,
+        ]),
+      ).toEqual([
+        ["2026-11-26T12:00:00.000Z", 1, 0],
+        ["2026-11-26T14:00:00.000Z", 0, 1],
+      ]);
+      expect(day.steps.at(-1)?.at).toEqual(
+        DateTime.makeUnsafe("2026-11-26T14:00:00.000Z"),
+      );
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("leaves out what happened before the window", () =>
+    Effect.gen(function* () {
+      const activity = yield* ActivityOverview;
+      yield* TestClock.setTime(noon);
+      const old = yield* receive("stripe", billing);
+      yield* settle(old.deliveries[0], 200, 50);
+      yield* receive("stripe");
+      yield* TestClock.adjust("90 minutes");
+      yield* receive("github");
+
+      const hour = yield* activity.over("1h");
+      const day = yield* activity.over("24h");
+
+      expect(hour.received).toBe(1);
+      // The hour before this one is when the first two arrived.
+      expect(hour.receivedBefore).toBe(2);
+      expect(hour.delivered).toBe(0);
+      expect(hour.sources.map((each) => each.source)).toEqual(["github"]);
+      expect(hour.steps).toHaveLength(12);
+      expect(day.received).toBe(3);
+      expect(day.delivered).toBe(1);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("compares a window with the one before it", () =>
+    Effect.gen(function* () {
+      const activity = yield* ActivityOverview;
+      yield* TestClock.setTime(noon);
+      yield* receive("stripe");
+      yield* receive("stripe");
+      yield* TestClock.adjust("1 hour");
+      yield* receive("stripe");
+
+      const hour = yield* activity.over("1h");
+
+      expect(hour.received).toBe(1);
+      expect(hour.receivedBefore).toBe(2);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("a request whose path names no source is counted without one", () =>
+    Effect.gen(function* () {
+      const activity = yield* ActivityOverview;
+      const requests = yield* Requests;
+      yield* TestClock.setTime(noon);
+      yield* requests.receive(receiveInput({ path: "/", source: null }));
+
+      const day = yield* activity.over("24h");
+
+      expect(day.sources).toEqual([
+        { source: null, received: 1, delivered: 0, failed: 0 },
+      ]);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+});

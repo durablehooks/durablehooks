@@ -1,6 +1,6 @@
 import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
-import { Effect, Schema } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { TestClock } from "effect/testing";
 import * as EnvironmentId from "../src/EnvironmentId.ts";
@@ -24,6 +24,24 @@ describe("PrefixedId", () => {
 
       expect(first < second).toBe(true);
       expect(second < sameMillisecond).toBe(true);
+    }).pipe(Effect.provide(SecureRandom.layerWebCrypto)),
+  );
+
+  it.effect("bounds the identifiers made from a moment on", () =>
+    Effect.gen(function* () {
+      const before = yield* EnvironmentId.generate;
+      yield* TestClock.adjust("1 second");
+      const moment = yield* DateTime.now;
+      const atTheMoment = yield* EnvironmentId.generate;
+      yield* TestClock.adjust("1 second");
+      const after = yield* EnvironmentId.generate;
+
+      const floor = EnvironmentId.floor(moment);
+
+      expect(Schema.is(EnvironmentId.EnvironmentId)(floor)).toBe(true);
+      expect(before < floor).toBe(true);
+      expect(floor <= atTheMoment).toBe(true);
+      expect(floor < after).toBe(true);
     }).pipe(Effect.provide(SecureRandom.layerWebCrypto)),
   );
 

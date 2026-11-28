@@ -20,7 +20,7 @@ own Bun configuration, and none needs a Cloudflare account:
   process with `@alchemy.run/test`, called through the typed API client.
 - `bun run test:e2e`: `e2e/`, the stack used from outside, as a person uses
   it: `alchemy dev` as a process, HTTP to ingest, `dh` as a command, the
-  `/device` page in a browser. It attaches to the instances
+  dashboard in a browser. It attaches to the instances
   `bun run e2e:up` keeps up, or starts its own. See `e2e/README.md`.
 - `bun run test:harness`: `e2e/harness/`, the end-to-end harness's own
   clean-up promises. Slow by design; `verify` runs it.
@@ -30,13 +30,16 @@ own Bun configuration, and none needs a Cloudflare account:
 ```
 apps/          thin deployables: wiring only, no business rules
   ingest/        Worker: the public endpoint senders post to
-  api/           Worker: serves the management API contract, sign-in, and
-                 the /device page where `dh login` is approved
+  api/           Worker: serves the management API contract and sign-in
   environment/   the environment Durable Object, the Worker that hosts it,
                  and the dispatch queue
   dispatcher/    Worker: takes deliveries off the queue and sends them
   cli/           dh, a client of the API contract, and the config file's types
-  web/           Worker: the public site (`/`, `/pricing`), later the dashboard
+  dashboard/     the dashboard: a single-page app on the API contract, built
+                 for the browser and served by the web Worker under /app
+  web/           Worker: the one origin a browser opens. The public site
+                 (`/`, `/pricing`), the dashboard's files and document
+                 (`/app`), and `/v1` and `/api/auth`, passed on to the API
 contexts/      bounded contexts: pure domain and use cases
   delivery/      requests, deliveries and attempts
   routing/       which destinations a source's webhooks go to
@@ -63,6 +66,13 @@ repos/         vendored reference source (read-only, gitignored)
 
 Inside a context: `src/domain/` holds aggregates, value objects, events and
 identifiers; `src/application/` holds ports and the use-case services.
+
+Inside the dashboard: `src/pages/` has one component per screen, in folders
+that follow the address; `src/queries/` the reads, one `Query` each;
+`src/services/` the two things it talks to (the API client and the sign-in
+system's endpoints); `src/domain/` pure helpers; `src/components/` what
+screens share; `src/routes.ts` every address. A command lives in the file
+of the screen that runs it.
 
 ### How a webhook moves
 
@@ -96,14 +106,22 @@ tests set. Both the API Worker and the ingest Worker read that switch.
   token) or `KeyHolder` (an API key, `dh_...`). A handler that touches an
   environment goes through `Access.toEnvironment` first. The rules are in
   `contexts/tenancy/src/application/Access.ts` and nowhere else.
-- **Signing in.** Better Auth's own endpoints (`/api/auth/*`) and the
-  `/device` page are outside `Authentication`: they are how a caller gets
-  credentials. `dh login` is OAuth device authorization (RFC 8628) through
-  Better Auth's `deviceAuthorization` plugin: the CLI asks for a code,
-  the person approves it on `/device` (`apps/api/src/DevicePage.ts`), and
-  the CLI is given an ordinary session token, which it sends as a bearer
-  token. The client id and the page's path are in
-  `packages/api/src/DeviceAuthorization.ts`, shared by both sides.
+- **Signing in.** Better Auth's own endpoints (`/api/auth/*`) and `/device`
+  are outside `Authentication`: they are how a caller gets credentials.
+  `dh login` is OAuth device authorization (RFC 8628) through Better Auth's
+  `deviceAuthorization` plugin: the CLI asks for a code, the person
+  approves it in the dashboard, and the CLI is given an ordinary session
+  token, which it sends as a bearer token. The address `dh` prints is the
+  API's `/device`, which only sends the browser on to the dashboard's
+  screen (`apps/dashboard/src/pages/device/DevicePage.ts`). The client id
+  and both paths are in `packages/api/src/DeviceAuthorization.ts`.
+- **The dashboard.** A browser never calls the API Worker's address. It
+  calls the web Worker's, which passes `/v1` and `/api/auth` on over a
+  service binding (`apps/web/src/Forwarded.ts`), so the session cookie
+  belongs to the dashboard's own origin. The dashboard asks who is looking
+  first (`GetViewer`): `Local` when sign-in is off, and otherwise a person
+  or nobody, and someone signed out is shown the way in at whatever address
+  they opened.
 - **The CLI's target.** Which API, credential and environment a command
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
   environment variables and the file `dh` keeps (`Credentials.ts`). Change
@@ -130,8 +148,9 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
 - An adapter implements a context's port. It does not know which app hosts
   it.
 - `packages/api` is shared with clients, so it never imports server code.
-- `apps/cli` imports the API contract and domain types, never a Worker or an
-  adapter.
+- `apps/cli` and `apps/dashboard` import the API contract and domain types,
+  never a Worker or an adapter. The dashboard runs in a browser: it also
+  never imports anything that needs Bun or a Worker.
 - `e2e/` imports nothing from `contexts/`, `adapters/`, `apps/` or
   `packages/`: it runs Durablehooks, the way a person does.
 - Another app may import `@durablehooks/environment` (the object's contract,
@@ -165,6 +184,25 @@ you something: do not add a dependency or disable the rule to get past it.
   `effect/http`, `effect/http-api`, `effect/cli`, `effect/crypto`,
   `effect/testing`.
 
+### Effect UI
+
+- Before writing dashboard code, read `repos/ui/LLMS.md`, and the example
+  nearest to what you are writing under `repos/ui/ai-docs/src/10_ui/`. The
+  library changes from week to week: its docs at the pinned commit are
+  right, and memory of it is not.
+- A screen is a component: Schemas for its props, Model and messages, pure
+  `init`, `update` and `view`. It reads through `queries` and writes
+  through a `Command.Service`, and provides the Layers of both itself with
+  `Component.provide`. The entry module provides only what a browser has.
+- The Model holds what the person did. Fetched data stays in the query's
+  result, and what narrows a list stays in the address
+  (`Router.patchSearch`).
+- Never put a secret in a Model or a message as a plain string: read a
+  password from the form when it is submitted, as `Schema.Redacted`, and
+  give a component that shows a secret `restore: false`.
+- Style with the classes of `apps/dashboard/src/styles.css`, which are the
+  mockup's. Change the mockup and the stylesheet together.
+
 ### Files and names
 
 - One module per file, named for what it exports: `ReceivedRequest.ts`,
@@ -188,6 +226,11 @@ you something: do not add a dependency or disable the rule to get past it.
 - `test/integration/*.test.ts` runs the stack with `@alchemy.run/test/Bun`
   in local mode. Give each test its own `EnvironmentId`, so tests never
   share data.
+- A dashboard screen is tested in `apps/dashboard/test` with Effect UI's
+  harness: an `HtmlScene` gives a view the result a query would have had
+  (`s.loaded("page", ...)`) and reads what it shows, a `Story` sends
+  messages and checks the Model and the commands asked for. Neither needs a
+  browser or a stack. Pure helpers are tested as plain functions.
 - `e2e/` tests what a person sees, and nothing else. A journey is one
   `journey(...)` in `e2e/journeys/local/` (sign-in off) or
   `e2e/journeys/hosted/` (sign-in on); journeys run concurrently and against
@@ -211,6 +254,18 @@ you something: do not add a dependency or disable the rule to get past it.
    `EnvironmentLive.ts`, and add it to `EnvironmentClient.ts`.
 5. If clients need it, add an endpoint to `packages/api/src/Api.ts`, handle
    it in `apps/api/src/ApiWorker.ts`, and add a command to `apps/cli`.
+
+### Add a dashboard screen
+
+1. Give it an address in `apps/dashboard/src/routes.ts`. What narrows it
+   goes in the route's `search`.
+2. Add a `Query` for each thing it reads, in `src/queries/`, on the typed
+   client (`DashboardApi`). Map failures with `Failure.from`.
+3. Write the component in `src/pages/`, in the folder its address names,
+   with any command it runs. Export it twice: `XPageNoDeps` for tests, and
+   `XPage` with its Layers provided.
+4. Show it from `EnvironmentPage.ts` (inside an environment) or `App.ts`.
+5. Test what it shows and asks for in `apps/dashboard/test`.
 
 ### Change the database
 
@@ -295,14 +350,38 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   `apps/api/src/Auth.ts`, and runs again whenever a plugin or field changes
   them: adding `deviceAuthorization` created `deviceCode` that way. Do not
   write a Drizzle migration for one.
-- **The `/device` page runs under a strict content security policy.** Only
-  its one `<style>` and one `<script>`, carrying the response's nonce, are
-  allowed, and it may connect only to its own origin. A `style=` attribute,
-  a second script, a web font or an image from elsewhere is blocked. Write
-  every value from the server or the address with `textContent`.
+- **The dashboard runs under a content security policy**
+  (`apps/web/src/AppShell.ts`). Scripts and stylesheets come from its own
+  origin only, it may connect only to its own origin, and its one font is
+  Geist from Google Fonts. An inline script, a `<style>` element, an image
+  or a request to anywhere else is blocked. `style` attributes are allowed,
+  for the chart's bars.
 - **Better Auth rate-limits `GET /api/auth/device`** to five calls per code
-  lifetime when it runs in production. The page calls it once per load,
-  after sign-in; do not poll it.
+  lifetime when it runs in production. The dashboard asks once per code
+  (`ReviewCode`, never stale); do not poll it.
+- **The dashboard is built when the stack starts.** `alchemy.run.ts` runs
+  `apps/dashboard/src/Build.ts` before it plans the web Worker, whose
+  static assets are `apps/dashboard/dist`. A running `bun run dev` does not
+  build again when the dashboard's source changes: run
+  `bun run --filter @durablehooks/dashboard dev` beside it.
+- **A Worker another Worker binds to is declared as a tag, apart from its
+  implementation,** as `ApiWorker` and `EnvironmentHost` are. Imported
+  whole, a Worker's code is bundled into the importer and run there.
+- **The web Worker passes requests on under its own address,** not the API
+  Worker's. A service binding ignores the address for routing, and Better
+  Auth compares it with the `Origin` header and sets its cookie for the
+  host it sees. Change that and sign-in from the dashboard fails with
+  "Invalid origin".
+- **A form in the dashboard is not controlled.** Its fields are read from
+  the `submit` event's `entries`, so a scene test cannot type into one:
+  test what a submission does with a `Story` and the form's message.
+- **A count shown beside a label needs a space of its own,** or a screen
+  reader hears "Failed40". Give the space as a child, not as CSS.
+- **Sign-in on, the stack is not assumed to be local.** The dashboard is
+  told where ingest is by `DURABLEHOOKS_INGEST_URL` or `DURABLEHOOKS_DOMAIN`,
+  and the API where the dashboard is by `DURABLEHOOKS_WEB_URL` or the
+  domain (`apps/api/src/WebOrigin.ts`). Tests that run with sign-in on set
+  what they need.
 - **`dh` finds the local stack by `DURABLEHOOKS_DEV_API_PORT` and
   `DURABLEHOOKS_DEV_INGEST_PORT`,** the variables the stack is started with.
   The hosted integration test points them at a stand-in server, and the
@@ -339,8 +418,9 @@ DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_<name>`.
 
 `repos/` holds the source of the libraries this project builds on, as
 reference material. `bun install` clones them (or run `bun run repos:sync`),
-each at the release tag of the version pinned in the workspace catalog, so
-they match the code that runs. They are gitignored but searchable.
+each at exactly what the workspace catalog pins (a release tag, or for
+Effect UI the commit its snapshot was built from), so they match the code
+that runs. They are gitignored but searchable.
 
 - Treat `repos/` as read-only. Do not edit it, and do not import from it:
   code imports from the normal package dependencies.
@@ -355,6 +435,20 @@ they match the code that runs. They are gitignored but searchable.
 - `repos/effect/packages/effect/src/`: the source. `Schema.ts`, `http/`,
   `http-api/`, `cli/`, `crypto/`, `sql/`.
 - `repos/effect/packages/*/test/`: how a module is meant to be used.
+
+### Effect UI
+
+- `repos/ui/LLMS.md`: read first.
+- `repos/ui/ai-docs/src/10_ui/`: one worked example per topic, and under
+  `fixtures/` a small app laid out the way the dashboard is.
+- `repos/ui/packages/ui/src/`: the source. `Component.ts`, `Query.ts`,
+  `Command.ts`, `Router.ts`, `html/`, and `testing/` for the test harness.
+- `repos/ui/examples/`: runnable apps. `auth` and `routing` are the
+  closest to the dashboard.
+
+To move to a newer Effect UI, set the `@effect/ui` entry of the workspace
+catalog to the snapshot of the newest commit of `Effect-TS/ui`, by its full
+hash, and run `bun install`: the reference clone follows.
 
 ### Alchemy
 

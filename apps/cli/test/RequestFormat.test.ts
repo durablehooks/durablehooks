@@ -13,6 +13,7 @@ const request = (body: Uint8Array, query = "") =>
     method: "POST",
     path: "/stripe",
     query,
+    source: "stripe",
     headers: { "x-b": "2", "content-type": "application/json", "x-a": "1" },
     body,
   });

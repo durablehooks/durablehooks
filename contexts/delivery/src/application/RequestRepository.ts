@@ -28,11 +28,16 @@ export class RequestRepository extends Context.Service<
 
     /**
      * The newest requests first. With `before`, only requests older than that
-     * one, so the last item of a page is the `before` of the next.
+     * one, so the last item of a page is the `before` of the next. With
+     * `notBefore`, none older than that identifier. `deliveries` keeps the
+     * requests with a delivery in that state, or with none at all.
      */
     readonly list: (query: {
       readonly limit: number;
       readonly before: RequestId | undefined;
+      readonly notBefore: RequestId | undefined;
+      readonly source: string | undefined;
+      readonly deliveries: "failed" | "pending" | "none" | undefined;
     }) => Effect.Effect<
       ReadonlyArray<ReceivedRequestSummary>,
       PersistenceError

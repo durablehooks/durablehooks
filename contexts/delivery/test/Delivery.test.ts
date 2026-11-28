@@ -21,6 +21,7 @@ const delivery = Delivery.create({
   id: DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
   environmentId: EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
   requestId: RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+  source: "stripe",
   target: {
     destination: "billing",
     url: "https://example.com/hooks",

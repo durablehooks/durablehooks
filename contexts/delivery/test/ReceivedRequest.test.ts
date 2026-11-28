@@ -16,6 +16,7 @@ const request = (body: Uint8Array, headers: Record<string, string> = {}) =>
     method: "POST",
     path: "/stripe",
     query: "",
+    source: "stripe",
     headers,
     body,
   });

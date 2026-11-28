@@ -24,6 +24,9 @@ is written and acknowledged where it arrives. It is written in
   for byte, and the attempt is recorded with its status, timing and the start
   of the response.
 - An API for all of it, and `dh`, a command line client of that API.
+- A dashboard on the same API: what an environment received and delivered,
+  every request with its body and what became of each delivery, its
+  connections, and for a hosted stack its workspaces, API keys and members.
 - The whole stack running on your machine with one command, no Cloudflare
   account needed.
 
@@ -34,7 +37,8 @@ You need the Bun build pinned in `package.json`: see
 
 ```bash
 bun install
-bun run dev                  # the stack: ingest on 4400, API on 4401
+bun run dev                  # the stack: ingest on 4400, API on 4401,
+                             # the dashboard at http://localhost:4402/app
 bun e2e/acme.ts              # in a second terminal: something to deliver to
 ```
 
@@ -109,8 +113,8 @@ value outside that range and changes nothing.
 
 ## Where it is going
 
-Retries and replay, a hosted multi-tenant service with a dashboard, and a
-tunnel from hosted environments to your machine. The plan
+A link from hosted environments to your machine, so webhooks from a real
+provider reach the app you are developing; then retries and replay. The plan
 and the reasoning behind the architecture are in
 [docs/definition.md](docs/definition.md).
 

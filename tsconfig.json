@@ -47,6 +47,9 @@
       "path": "apps/web"
     },
     {
+      "path": "apps/dashboard"
+    },
+    {
       "path": "e2e"
     },
     {

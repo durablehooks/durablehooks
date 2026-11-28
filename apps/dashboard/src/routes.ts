@@ -1,0 +1,99 @@
+/**
+ * The dashboard's addresses, relative to `/app`, where the web Worker
+ * serves it. Every screen is a case here, so a link is printed from a route
+ * and never written by hand.
+ *
+ * What narrows a list (its source, its state, how far back it goes, the
+ * page) is in the address's search, so a link to a list shows the same
+ * list, and the back button undoes a filter.
+ */
+import { DeliveriesFilter } from "@durablehooks/delivery/application/Requests";
+import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Window } from "@durablehooks/delivery/domain/Stats";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { Route } from "@effect/ui";
+import { Effect, Schema } from "effect";
+import { Since } from "./domain/Since.ts";
+
+const environment = { environmentId: EnvironmentId };
+
+/** How far back a list goes when its address does not say. */
+const anyTime = Since.pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed("all" as const)),
+);
+
+export const SettingsSection = Schema.Literals([
+  "general",
+  "members",
+  "keys",
+  "environments",
+]);
+export type SettingsSection = typeof SettingsSection.Type;
+
+export const AppRoute = Route.union({
+  Home: Route.make("/"),
+  SignIn: Route.make("/sign-in"),
+  SignUp: Route.make("/sign-up"),
+  /** Where `dh login` sends a person to approve its code. */
+  Device: Route.make("/device", {
+    search: { user_code: Schema.optional(Schema.String) },
+  }),
+  Overview: Route.make("/env/:environmentId", {
+    params: environment,
+    search: {
+      window: Window.pipe(
+        Schema.withDecodingDefaultKey(Effect.succeed("24h" as const)),
+      ),
+    },
+  }),
+  Requests: Route.make("/env/:environmentId/requests", {
+    params: environment,
+    search: {
+      source: Schema.optional(Schema.String),
+      deliveries: Schema.optional(DeliveriesFilter),
+      since: anyTime,
+      before: Schema.optional(RequestId),
+    },
+  }),
+  Request: Route.make("/env/:environmentId/requests/:requestId", {
+    params: { ...environment, requestId: RequestId },
+  }),
+  Deliveries: Route.make("/env/:environmentId/deliveries", {
+    params: environment,
+    search: {
+      status: Schema.optional(DeliveryStatus),
+      destination: Schema.optional(Schema.String),
+      since: anyTime,
+      before: Schema.optional(DeliveryId),
+    },
+  }),
+  Connections: Route.make("/env/:environmentId/connections", {
+    params: environment,
+  }),
+  Settings: Route.make("/env/:environmentId/settings", {
+    params: environment,
+    search: {
+      section: SettingsSection.pipe(
+        Schema.withDecodingDefaultKey(Effect.succeed("general" as const)),
+      ),
+    },
+  }),
+  NotFound: Route.make("/*"),
+});
+export type AppRoute = typeof AppRoute.Type;
+
+/** The routes that show one environment: everything inside the chrome. */
+export const EnvironmentRoute = AppRoute.subset([
+  "Overview",
+  "Requests",
+  "Request",
+  "Deliveries",
+  "Connections",
+  "Settings",
+]);
+export type EnvironmentRoute = typeof EnvironmentRoute.Type;
+
+/** The address of a route, as a link's `href`. */
+export const href = (route: AppRoute): string => AppRoute.print(route);

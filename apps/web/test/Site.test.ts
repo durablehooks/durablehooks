@@ -1,7 +1,9 @@
 import { describe, expect, it } from "bun:test";
 import { HttpServerResponse } from "effect/http";
+import * as AppShell from "../src/AppShell.ts";
 import * as Assets from "../src/Assets.ts";
 import { brands, plans, providers } from "../src/Content.ts";
+import { isForwarded } from "../src/Forwarded.ts";
 import * as Links from "../src/Links.ts";
 import * as Site from "../src/Site.ts";
 import * as Sprite from "../src/Sprite.ts";
@@ -51,8 +53,8 @@ describe("pages", () => {
       expect(body).toContain('<main id="main">');
       expect(body).toContain('<footer class="sitefoot">');
       expect(body).toContain('<nav aria-label="Site">');
-      expect(body).toContain('href="/sign-in">Sign in</a>');
-      expect(body).toContain('href="/sign-up">Get started</a>');
+      expect(body).toContain('href="/app/sign-in">Sign in</a>');
+      expect(body).toContain('href="/app/sign-up">Get started</a>');
       expect(body).toContain(`href="${Links.repository}">GitHub</a>`);
       expect(body).toContain('href="/#receive">Receive</a>');
       expect(body).toContain('href="/#send">Send</a>');
@@ -355,5 +357,76 @@ describe("other requests", () => {
     expect(reply.status).toBe(405);
     expect(reply.headers.allow).toBe("GET, HEAD");
     expect(reply.body).toBeNull();
+  });
+});
+
+describe("the dashboard's document", () => {
+  const shell = AppShell.make({ ingestOrigin: "https://in.example.com" });
+  const open = (path: string, method = "GET") =>
+    shell.respond({ method, path });
+
+  for (const path of ["/app", "/app/", "/app/env/env_1/requests", "/app/x"]) {
+    it(`${path} is the app's one document`, () => {
+      const reply = open(path);
+
+      expect(reply?.status).toBe(200);
+      expect(reply?.headers["content-type"]).toBe("text/html; charset=utf-8");
+      expect(reply?.headers["cache-control"]).toBe("no-store");
+      expect(reply?.headers["x-frame-options"]).toBe("DENY");
+      expect(reply?.headers["content-security-policy"]).toBe(
+        AppShell.contentSecurityPolicy,
+      );
+      expect(reply?.body).toContain('<div id="app"></div>');
+      expect(reply?.body).toContain(
+        '<script type="module" src="/app/assets/main.js"></script>',
+      );
+    });
+  }
+
+  it("lets the page run and connect to nothing but this origin", () => {
+    expect(AppShell.contentSecurityPolicy).toContain("script-src 'self'");
+    expect(AppShell.contentSecurityPolicy).toContain("connect-src 'self'");
+    expect(AppShell.contentSecurityPolicy).not.toContain("script-src-attr");
+    expect(AppShell.contentSecurityPolicy).toContain("default-src 'none'");
+  });
+
+  it("says where webhooks are sent, when that is known", () => {
+    expect(open("/app")?.body).toContain(
+      '<meta name="durablehooks-ingest" content="https://in.example.com" />',
+    );
+    expect(
+      AppShell.make({ ingestOrigin: null }).respond({
+        method: "GET",
+        path: "/app",
+      })?.body,
+    ).toContain('<meta name="durablehooks-ingest" content="" />');
+  });
+
+  it("a file the app does not have is not the document", () => {
+    expect(open("/app/assets/nope.js")?.status).toBe(404);
+    expect(open("/app/assets/nope.js")?.body).toBeNull();
+  });
+
+  it("answers only to reading", () => {
+    expect(open("/app", "POST")?.status).toBe(405);
+    expect(open("/app", "HEAD")?.status).toBe(200);
+    expect(open("/app", "HEAD")?.body).toBeNull();
+  });
+
+  it("leaves every other path to the site", () => {
+    for (const path of ["/", "/pricing", "/apple", "/v1/whoami"]) {
+      expect(open(path)).toBeNull();
+    }
+  });
+});
+
+describe("the paths passed on to the API", () => {
+  it("are the management API and sign-in, and nothing else", () => {
+    expect(isForwarded("/v1/whoami")).toBe(true);
+    expect(isForwarded("/api/auth/sign-in/email")).toBe(true);
+    expect(isForwarded("/v1")).toBe(false);
+    expect(isForwarded("/api/other")).toBe(false);
+    expect(isForwarded("/device")).toBe(false);
+    expect(isForwarded("/app/v1/whoami")).toBe(false);
   });
 });

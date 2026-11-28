@@ -4,9 +4,14 @@
  *
  * `bun run dev` runs it on this machine, in local simulators. A deploy puts
  * the same stack on Cloudflare.
+ *
+ * The dashboard's files are built here, before the Worker that serves them
+ * is planned. This file runs however the stack is started, so a stack
+ * never serves a dashboard older than its source, or none.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import ApiWorker from "@durablehooks/api-worker/ApiWorker";
+import ApiWorkerLive, { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
+import * as Dashboard from "@durablehooks/dashboard/Build";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import EnvironmentHostLive, {
   EnvironmentHost,
@@ -27,6 +32,8 @@ export default Alchemy.Stack(
     const ingest = yield* IngestWorker;
     const api = yield* ApiWorker;
     yield* DispatcherWorker;
+    // A dashboard that does not build stops the stack from starting.
+    yield* Effect.promise(() => Dashboard.build());
     const web = yield* WebWorker;
 
     return {
@@ -34,5 +41,5 @@ export default Alchemy.Stack(
       apiUrl: api.url.as<string>(),
       webUrl: web.url.as<string>(),
     };
-  }).pipe(Effect.provide(EnvironmentHostLive)),
+  }).pipe(Effect.provide(ApiWorkerLive), Effect.provide(EnvironmentHostLive)),
 );

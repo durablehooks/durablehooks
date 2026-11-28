@@ -170,7 +170,11 @@ journey(
     for (const args of [
       ["routing"],
       ["requests", "list"],
+      ["requests", "list", "--deliveries", "failed", "--since", "24h"],
       ["deliveries", "list"],
+      ["deliveries", "list", "--status", "failed", "--destination", "app"],
+      ["activity"],
+      ["activity", "--window", "7d"],
       ["whoami"],
     ]) {
       const result = yield* dh.run(...args, "--json");
@@ -211,6 +215,7 @@ journey(
     expect(groups).toEqual([
       "requests",
       "deliveries",
+      "activity",
       "apply",
       "routing",
       "login",

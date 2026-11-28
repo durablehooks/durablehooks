@@ -2,7 +2,7 @@
   "name": "@durablehooks/web",
   "version": "0.0.0",
   "private": true,
-  "description": "The web Worker: serves the public site, and later the dashboard under /app.",
+  "description": "The web Worker: the one origin a browser opens. Serves the public site and the dashboard under /app, and passes the API's paths on to the API Worker.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
+    "@durablehooks/api-worker": "workspace:*",
     "alchemy": "catalog:",
     "effect": "catalog:"
   },

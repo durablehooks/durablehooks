@@ -6,7 +6,7 @@
 #   Checks       fmt, lint, typecheck and unit tests: seconds each, so one
 #                runner, and every step reports even when an earlier fails
 #   Integration  the stack in-process (`test/integration/`)
-#   E2E local    `e2e/journeys/local`, own stacks, own runner
+#   E2E local    `e2e/journeys/local`, own stacks, own runner, with Chrome
 #   E2E hosted   `e2e/journeys/hosted`, own stacks, own runner, with Chrome
 #   Harness      the end-to-end harness's clean-up tests, slow by design
 #   CI           passes only when all of the above passed: the one check to
@@ -74,8 +74,8 @@ jobs:
       matrix:
         half: [local, hosted]
     env:
-      # The runner image has Chrome; a missing one fails the sign-in page
-      # journey instead of skipping it.
+      # The runner image has Chrome; a missing one fails the journeys that
+      # open the dashboard instead of skipping them.
       DURABLEHOOKS_E2E_REQUIRE_CHROME: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

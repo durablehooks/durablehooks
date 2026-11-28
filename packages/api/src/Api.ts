@@ -4,19 +4,23 @@
  * derived from it, and its OpenAPI document comes from it too. A capability
  * that is not here does not exist for clients.
  */
+import { Activity } from "@durablehooks/delivery/application/Activity";
 import {
   DeliveryDetail,
   DeliveryNotFound,
   DeliveryPage,
 } from "@durablehooks/delivery/application/Deliveries";
 import {
+  DeliveriesFilter,
   maxPageSize,
   RequestNotFound,
   RequestPage,
 } from "@durablehooks/delivery/application/Requests";
+import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { AppliedRouting } from "@durablehooks/routing/application/Routing";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
@@ -27,6 +31,7 @@ import {
 } from "@durablehooks/tenancy/application/ApiKeys";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
+import { Member } from "@durablehooks/tenancy/domain/Member";
 import { Principal } from "@durablehooks/tenancy/domain/Principal";
 import {
   DisplayName,
@@ -51,6 +56,12 @@ const PageSize = Schema.FiniteFromString.check(
   Schema.isInt(),
   Schema.isBetween({ minimum: 1, maximum: maxPageSize }),
 );
+
+/** A moment as it arrives in a query string: ISO 8601, in UTC. */
+const Since = Schema.DateTimeUtcFromString;
+
+/** The window an overview covers when a client does not ask for one. */
+export const defaultWindow: Window = "24h";
 
 /**
  * The environment's data could not be reached or read right now. Nothing is
@@ -124,6 +135,11 @@ export class WorkspacesGroup extends HttpApiGroup.make("workspaces")
       success: Workspace,
       error: refused,
     }).annotateMerge(summary("Create a workspace, with you as its owner")),
+    HttpApiEndpoint.get("members", "/workspaces/:workspaceId/members", {
+      params: { workspaceId: WorkspaceId },
+      success: Schema.Array(Member),
+      error: refused,
+    }).annotateMerge(summary("List the people in a workspace")),
   )
   .prefix("/v1")
   .annotateMerge(
@@ -203,10 +219,17 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
       query: {
         limit: Schema.optional(PageSize),
         before: Schema.optional(RequestId),
+        source: Schema.optional(Schema.String),
+        deliveries: Schema.optional(DeliveriesFilter),
+        since: Schema.optional(Since),
       },
       success: RequestPage,
       error: refused,
-    }).annotateMerge(summary("List an environment's requests, newest first")),
+    }).annotateMerge(
+      summary(
+        "List an environment's requests, newest first, each with where its deliveries stand",
+      ),
+    ),
     HttpApiEndpoint.get(
       "get",
       "/environments/:environmentId/requests/:requestId",
@@ -216,6 +239,17 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
         error: [RequestNotFound.pipe(HttpApiSchema.status(404)), ...refused],
       },
     ).annotateMerge(summary("Read one request with its headers and body")),
+    HttpApiEndpoint.get(
+      "deliveries",
+      "/environments/:environmentId/requests/:requestId/deliveries",
+      {
+        params: { environmentId: EnvironmentId, requestId: RequestId },
+        success: Schema.Array(DeliveryDetail),
+        error: refused,
+      },
+    ).annotateMerge(
+      summary("Read every delivery a request was given, with their attempts"),
+    ),
   )
   .prefix("/v1")
   .annotateMerge(
@@ -232,6 +266,9 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
       query: {
         limit: Schema.optional(PageSize),
         before: Schema.optional(DeliveryId),
+        status: Schema.optional(DeliveryStatus),
+        destination: Schema.optional(Schema.String),
+        since: Schema.optional(Since),
       },
       success: DeliveryPage,
       error: refused,
@@ -252,6 +289,28 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
       title: "Deliveries",
       description:
         "Requests on their way to a destination, and what came of each attempt.",
+    }),
+  ) {}
+
+export class ActivityGroup extends HttpApiGroup.make("activity")
+  .add(
+    HttpApiEndpoint.get("get", "/environments/:environmentId/activity", {
+      params: { environmentId: EnvironmentId },
+      query: { window: Schema.optional(Window) },
+      success: Activity,
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "Read what an environment received and delivered over the last hour, day or week",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Activity",
+      description:
+        "Counts of an environment's requests and deliveries, for an overview.",
     }),
   ) {}
 
@@ -287,6 +346,7 @@ export class Api extends HttpApi.make("durablehooks")
   .add(KeysGroup)
   .add(RequestsGroup)
   .add(DeliveriesGroup)
+  .add(ActivityGroup)
   .add(RoutingGroup)
   .middleware(Authentication)
   .annotateMerge(OpenApi.annotations({ title: "Durablehooks API" })) {}

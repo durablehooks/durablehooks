@@ -4,9 +4,9 @@
  * environments and API keys it keeps in the control database.
  *
  * Every endpoint is behind `Authentication`. Beside them it serves the
- * sign-in system's own endpoints and the `/device` page, where a person
- * approves `dh login`; those are how a caller gets credentials, so they are
- * not behind it. Sign-in is on unless
+ * sign-in system's own endpoints, and `/device`, which sends a person on to
+ * the dashboard to approve `dh login`; those are how a caller gets
+ * credentials, so they are not behind it. Sign-in is on unless
  * `DURABLEHOOKS_AUTH=false`, which `bun run dev` sets: with it off, every
  * request is `Anyone` and may reach any environment, which is right for a
  * stack that only its developer can reach and wrong anywhere else.
@@ -17,6 +17,7 @@ import {
   Authentication,
   CurrentPrincipal,
   defaultPageSize,
+  defaultWindow,
   ServiceUnavailable,
   Unauthorized,
 } from "@durablehooks/api/Api";
@@ -55,7 +56,7 @@ import {
 } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { Auth, basePath } from "./Auth.ts";
-import * as DevicePage from "./DevicePage.ts";
+import * as WebOrigin from "./WebOrigin.ts";
 
 /**
  * The port this Worker is served on locally: 4401, unless
@@ -142,8 +143,19 @@ const bearerToken = (header: string | undefined): Option.Option<string> => {
   return Option.fromNullishOr(match?.[1]);
 };
 
-export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
-  "Api",
+/**
+ * The API Worker by name alone, so another Worker can bind to it without
+ * carrying its code: the implementation is the default export, which a
+ * bundle that only imports this class leaves out.
+ */
+export class ApiWorker extends Cloudflare.Worker<
+  ApiWorker,
+  // Alchemy's own spelling for "no bindings of its own".
+  // eslint-disable-next-line @typescript-eslint/no-empty-object-type
+  {}
+>()("Api") {}
+
+export default ApiWorker.make(
   {
     main: import.meta.url,
     dev: { port: devPort },
@@ -154,6 +166,7 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
   Effect.gen(function* () {
     const objects = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;
+    const web = yield* WebOrigin.webOrigin;
     const auth = yield* Auth;
     const db = yield* ControlDatabaseResource.bind;
 
@@ -292,6 +305,11 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
             Effect.flatMap(caller, (principal) =>
               use.create(principal, payload),
             ).pipe(unavailable),
+          )
+          .handle("members", ({ params }) =>
+            Effect.flatMap(caller, (principal) =>
+              use.members(principal, params.workspaceId),
+            ).pipe(unavailable),
           );
       }),
     );
@@ -354,8 +372,8 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
             environment(params).pipe(
               Effect.flatMap((object) =>
                 object.listRequests({
+                  ...query,
                   limit: query.limit ?? defaultPageSize,
-                  before: query.before,
                 }),
               ),
               unavailable,
@@ -364,6 +382,14 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
           .handle("get", ({ params }) =>
             environment(params).pipe(
               Effect.flatMap((object) => object.getRequest(params.requestId)),
+              unavailable,
+            ),
+          )
+          .handle("deliveries", ({ params }) =>
+            environment(params).pipe(
+              Effect.flatMap((object) =>
+                object.requestDeliveries(params.requestId),
+              ),
               unavailable,
             ),
           );
@@ -378,8 +404,8 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
             environment(params).pipe(
               Effect.flatMap((object) =>
                 object.listDeliveries({
+                  ...query,
                   limit: query.limit ?? defaultPageSize,
-                  before: query.before,
                 }),
               ),
               unavailable,
@@ -391,6 +417,20 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
               unavailable,
             ),
           );
+      }),
+    );
+
+    const activity = HttpApiBuilder.group(Api, "activity", (handlers) =>
+      Effect.gen(function* () {
+        const environment = yield* reach;
+        return handlers.handle("get", ({ params, query }) =>
+          environment(params).pipe(
+            Effect.flatMap((object) =>
+              object.activity(query.window ?? defaultWindow),
+            ),
+            unavailable,
+          ),
+        );
       }),
     );
 
@@ -416,13 +456,17 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
     // Better Auth serves its own endpoints: sign-up, sign-in, sign-out, and
     // the device codes `dh login` asks for.
     const signInRoutes = HttpRouter.add("*", `${basePath}/*`, auth.fetch);
-    // Where a person approves a device code. Outside `Authentication`: it is
-    // how they sign in.
+    // Where `dh login` sends a person. The page that approves a code is the
+    // dashboard's, on the web Worker's origin, so they are sent on there
+    // with the code. Outside `Authentication`: it is how they sign in.
     const devicePage = HttpRouter.add(
       "GET",
       DeviceAuthorization.pagePath,
-      DevicePage.response({ signIn }).pipe(
-        Effect.provide(SecureRandom.layerWebCrypto),
+      Effect.map(HttpServerRequest.HttpServerRequest, (request) =>
+        HttpServerResponse.redirect(
+          WebOrigin.devicePage(web, new URL(request.url, web).search),
+          { status: 302, headers: { "cache-control": "no-store" } },
+        ),
       ),
     );
 
@@ -440,6 +484,7 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
           keys,
           requests,
           deliveries,
+          activity,
           routing,
         ]),
         Layer.provide(AuthenticationLive),
@@ -452,4 +497,4 @@ export default class ApiWorker extends Cloudflare.Worker<ApiWorker>()(
     Effect.provide(Auth.layer),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
   ),
-) {}
+);

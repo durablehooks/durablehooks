@@ -1,6 +1,10 @@
 /** `DeliveryRepository` on the environment database. */
 import { DeliveryRepository } from "@durablehooks/delivery/application/DeliveryRepository";
-import { Attempt, AttemptOutcome } from "@durablehooks/delivery/domain/Attempt";
+import {
+  Attempt,
+  AttemptOutcome,
+  OutcomeKind,
+} from "@durablehooks/delivery/domain/Attempt";
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import {
   Delivery,
@@ -14,12 +18,25 @@ import {
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { and, asc, desc, eq, lt, lte, min, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  inArray,
+  lt,
+  lte,
+  min,
+  sql,
+} from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
 import { failAs } from "./failAs.ts";
-import { attempts, changeLog, deliveries } from "./schema.ts";
+import { attempts, changeLog, deliveries, deliveryStats } from "./schema.ts";
+import * as StatsRows from "./StatsRows.ts";
 
 const OutcomeJson = Schema.toCodecJson(AttemptOutcome);
 
@@ -27,12 +44,16 @@ const DeliveryRow = Schema.Struct({
   id: DeliveryId,
   environmentId: EnvironmentId,
   requestId: RequestId,
+  source: Schema.NullOr(Schema.String),
   destination: Schema.NonEmptyString,
   url: Schema.NonEmptyString,
   timeoutSeconds: TimeoutSeconds,
   status: DeliveryStatus,
   createdAt: Schema.DateTimeUtcFromMillis,
   completedAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
+  attemptCount: Schema.Int,
+  lastOutcome: Schema.NullOr(OutcomeKind),
+  lastDurationMillis: Schema.NullOr(Schema.Int),
   responseStatus: Schema.NullOr(Schema.Int),
   dueAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
   claimedUntil: Schema.NullOr(Schema.DateTimeUtcFromMillis),
@@ -55,6 +76,16 @@ const encodeOutcome = Schema.encodeEffect(OutcomeJson);
 const decodeMillis = Schema.decodeUnknownEffect(
   Schema.NullOr(Schema.DateTimeUtcFromMillis),
 );
+const decodeCounts = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      requestId: RequestId,
+      status: DeliveryStatus,
+      count: Schema.Int,
+    }),
+  ),
+);
+const decodeCount = Schema.decodeUnknownEffect(Schema.Int);
 const encodeEvent = Schema.encodeEffect(Schema.toCodecJson(DeliveryEvent));
 
 const millisOrNull = (time: DateTime.Utc | null): number | null =>
@@ -67,12 +98,16 @@ export const deliveryRow = (
   id: delivery.id,
   environmentId: delivery.environmentId,
   requestId: delivery.requestId,
+  source: delivery.source,
   destination: delivery.destination,
   url: delivery.url,
   timeoutSeconds: delivery.timeoutSeconds,
   status: delivery.status,
   createdAt: DateTime.toEpochMillis(delivery.createdAt),
   completedAt: millisOrNull(delivery.completedAt),
+  attemptCount: delivery.attemptCount,
+  lastOutcome: delivery.lastOutcome,
+  lastDurationMillis: delivery.lastDurationMillis,
   responseStatus: delivery.responseStatus,
   dueAt: millisOrNull(delivery.dueAt),
   claimedUntil: millisOrNull(delivery.claimedUntil),
@@ -84,6 +119,9 @@ const changes = (delivery: Delivery) => {
   return {
     status: row.status,
     completedAt: row.completedAt,
+    attemptCount: row.attemptCount,
+    lastOutcome: row.lastOutcome,
+    lastDurationMillis: row.lastDurationMillis,
     responseStatus: row.responseStatus,
     dueAt: row.dueAt,
     claimedUntil: row.claimedUntil,
@@ -121,23 +159,92 @@ export const layer = Layer.effect(
       return decoded.map((row) => new Attempt(row));
     }, failAs("DeliveryRepository.attemptsOf"));
 
+    // Written into the query, not bound as a parameter: SQLite uses the
+    // index of pending deliveries only when it can see the condition.
+    const pending = sql`${deliveries.status} = 'pending'`;
+
     const list = Effect.fn("DeliveryRepository.list")(function* (query: {
       readonly limit: number;
       readonly before: DeliveryId | undefined;
+      readonly notBefore: DeliveryId | undefined;
+      readonly status: DeliveryStatus | undefined;
+      readonly destination: string | undefined;
     }) {
       const rows = yield* db
         .select()
         .from(deliveries)
-        .where(query.before ? lt(deliveries.id, query.before) : undefined)
+        .where(
+          and(
+            query.before ? lt(deliveries.id, query.before) : undefined,
+            query.notBefore ? gte(deliveries.id, query.notBefore) : undefined,
+            query.status === undefined
+              ? undefined
+              : eq(deliveries.status, query.status),
+            query.destination === undefined
+              ? undefined
+              : eq(deliveries.destination, query.destination),
+          ),
+        )
         .orderBy(desc(deliveries.id))
         .limit(query.limit);
       const decoded = yield* decodeDeliveryRows(rows);
       return decoded.map((row) => new Delivery(row));
     }, failAs("DeliveryRepository.list"));
 
-    // Written into the query, not bound as a parameter: SQLite uses the
-    // index of pending deliveries only when it can see the condition.
-    const pending = sql`${deliveries.status} = 'pending'`;
+    const ofRequest = Effect.fn("DeliveryRepository.ofRequest")(function* (
+      id: RequestId,
+    ) {
+      const rows = yield* db
+        .select()
+        .from(deliveries)
+        .where(eq(deliveries.requestId, id))
+        .orderBy(asc(deliveries.id));
+      const decoded = yield* decodeDeliveryRows(rows);
+      return decoded.map((row) => new Delivery(row));
+    }, failAs("DeliveryRepository.ofRequest"));
+
+    const countsByRequest = Effect.fn("DeliveryRepository.countsByRequest")(
+      function* (ids: ReadonlyArray<RequestId>) {
+        const counts = new Map<
+          RequestId,
+          { pending: number; delivered: number; failed: number }
+        >();
+        if (ids.length === 0) {
+          return counts;
+        }
+        const rows = yield* db
+          .select({
+            requestId: deliveries.requestId,
+            status: deliveries.status,
+            count: count(),
+          })
+          .from(deliveries)
+          .where(inArray(deliveries.requestId, [...ids]))
+          .groupBy(deliveries.requestId, deliveries.status);
+        for (const row of yield* decodeCounts(rows)) {
+          const entry = counts.get(row.requestId) ?? {
+            pending: 0,
+            delivered: 0,
+            failed: 0,
+          };
+          entry[row.status] = row.count;
+          counts.set(row.requestId, entry);
+        }
+        return counts;
+      },
+      failAs("DeliveryRepository.countsByRequest"),
+    );
+
+    const pendingCount = Effect.gen(function* () {
+      const rows = yield* db
+        .select({ count: count() })
+        .from(deliveries)
+        .where(pending);
+      return yield* decodeCount(rows[0]?.count ?? 0);
+    }).pipe(
+      failAs("DeliveryRepository.pendingCount"),
+      Effect.withSpan("DeliveryRepository.pendingCount"),
+    );
 
     const due = Effect.fn("DeliveryRepository.due")(function* (query: {
       readonly now: DateTime.Utc;
@@ -219,6 +326,17 @@ export const layer = Layer.effect(
               .update(deliveries)
               .set(changes(delivery))
               .where(eq(deliveries.id, delivery.id));
+            if (delivery.completedAt !== null) {
+              const counted = StatsRows.deliverySettled(
+                delivery,
+                attempt.durationMillis,
+                delivery.completedAt,
+              );
+              yield* tx
+                .insert(deliveryStats)
+                .values(counted.values)
+                .onConflictDoUpdate(counted.onConflict);
+            }
             if (logRows.length > 0) {
               yield* tx.insert(changeLog).values(logRows);
             }
@@ -232,6 +350,9 @@ export const layer = Layer.effect(
       findById,
       attemptsOf,
       list,
+      ofRequest,
+      countsByRequest,
+      pendingCount,
       due,
       nextDue,
       save,

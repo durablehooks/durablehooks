@@ -9,7 +9,12 @@
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Duration, Schema } from "effect";
-import { type Attempt, responseStatus, succeeded } from "./Attempt.ts";
+import {
+  type Attempt,
+  OutcomeKind,
+  responseStatus,
+  succeeded,
+} from "./Attempt.ts";
 import { DeliveryId } from "./DeliveryId.ts";
 import { RequestId } from "./RequestId.ts";
 
@@ -66,6 +71,12 @@ export class Delivery extends Schema.Class<Delivery>(
   id: DeliveryId,
   environmentId: EnvironmentId,
   requestId: RequestId,
+  /**
+   * The source its request came from, copied here so deliveries can be
+   * listed and counted by source without reading their requests. `null`
+   * for a delivery made before sources were recorded.
+   */
+  source: Schema.NullOr(Schema.String),
   destination: Schema.NonEmptyString,
   url: Schema.NonEmptyString,
   /** How long the destination was given to answer when this was created. */
@@ -74,6 +85,12 @@ export class Delivery extends Schema.Class<Delivery>(
   createdAt: Schema.DateTimeUtc,
   /** When the delivery stopped being pending. */
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
+  /** How many attempts have been recorded. */
+  attemptCount: Schema.Int,
+  /** What kind of outcome the last attempt had, when there was one. */
+  lastOutcome: Schema.NullOr(OutcomeKind),
+  /** How long the last attempt took, when there was one. */
+  lastDurationMillis: Schema.NullOr(Schema.Int),
   /** The status of the last attempt's response, when there was one. */
   responseStatus: Schema.NullOr(Schema.Int),
   /**
@@ -92,6 +109,7 @@ export class Delivery extends Schema.Class<Delivery>(
     readonly id: DeliveryId;
     readonly environmentId: EnvironmentId;
     readonly requestId: RequestId;
+    readonly source: string | null;
     readonly target: DeliveryTarget;
     readonly at: DateTime.Utc;
   }): Delivery {
@@ -99,12 +117,16 @@ export class Delivery extends Schema.Class<Delivery>(
       id: input.id,
       environmentId: input.environmentId,
       requestId: input.requestId,
+      source: input.source,
       destination: input.target.destination,
       url: input.target.url,
       timeoutSeconds: input.target.timeoutSeconds,
       status: "pending",
       createdAt: input.at,
       completedAt: null,
+      attemptCount: 0,
+      lastOutcome: null,
+      lastDurationMillis: null,
       responseStatus: null,
       dueAt: DateTime.addDuration(input.at, requeueAfter),
       claimedUntil: null,
@@ -169,6 +191,9 @@ export class Delivery extends Schema.Class<Delivery>(
       ...this,
       status: succeeded(attempt.outcome) ? "delivered" : "failed",
       completedAt: at,
+      attemptCount: attempt.number,
+      lastOutcome: attempt.outcome._tag,
+      lastDurationMillis: attempt.durationMillis,
       responseStatus: responseStatus(attempt.outcome),
       dueAt: null,
       claimedUntil: null,

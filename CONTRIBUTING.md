@@ -34,7 +34,7 @@ command runs only its own files:
 The integration tests boot the stack in-process with `@alchemy.run/test`
 and call it with the API's typed client. The end-to-end tests treat
 Durablehooks as a black box: they start `alchemy dev` as a process, send
-webhooks over HTTP, run `dh` as a command, and use the `/device` page in a
+webhooks over HTTP, run `dh` as a command, and use the dashboard in a
 browser. With `bun run e2e:up` running in another terminal, a run attaches
 to its instances and takes about 20 seconds; without, it starts its own.
 How to run and extend them is in [e2e/README.md](e2e/README.md).
@@ -62,11 +62,20 @@ bun run dev
 This starts the whole stack on your machine, in local simulators. No
 Cloudflare account is needed.
 
-| What   | Where                 |
-| ------ | --------------------- |
-| Ingest | http://localhost:4400 |
-| API    | http://localhost:4401 |
-| Site   | http://localhost:4402 |
+| What      | Where                     |
+| --------- | ------------------------- |
+| Ingest    | http://localhost:4400     |
+| API       | http://localhost:4401     |
+| Site      | http://localhost:4402     |
+| Dashboard | http://localhost:4402/app |
+
+The dashboard is built from `apps/dashboard` each time the stack starts.
+While you work on it, build it again as its source changes, in another
+terminal, and reload the page:
+
+```bash
+bun run --filter @durablehooks/dashboard dev
+```
 
 Wait for it to print `Done`, then, in a second terminal, start something to
 deliver to:

@@ -85,6 +85,22 @@ describe("Workspaces and environments", () => {
       }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect(
+    "a member sees who is in their workspace, and nobody else does",
+    () =>
+      Effect.gen(function* () {
+        const workspaces = yield* Workspaces;
+        const acme = yield* workspaces.create(mara, { name: "Acme" });
+
+        const members = yield* workspaces.members(mara, acme.id);
+        const refused = yield* Effect.flip(workspaces.members(tomas, acme.id));
+
+        expect(members.map((member) => member.userId)).toEqual([mara.userId]);
+        expect(members[0]?.role).toBe("owner");
+        expect(refused._tag).toBe("Forbidden");
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("someone outside a workspace can do nothing in it", () =>
     Effect.gen(function* () {
       const environments = yield* Environments;

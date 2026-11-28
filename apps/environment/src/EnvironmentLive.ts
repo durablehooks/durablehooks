@@ -10,22 +10,20 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Cloudflare";
-import {
-  Deliveries,
-  ListDeliveriesQuery,
-} from "@durablehooks/delivery/application/Deliveries";
+import { ActivityOverview } from "@durablehooks/delivery/application/Activity";
+import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import {
   DispatchQueue,
   DispatchQueueError,
 } from "@durablehooks/delivery/application/DispatchQueue";
 import {
   IncomingRequest,
-  ListRequestsQuery,
   Requests,
 } from "@durablehooks/delivery/application/Requests";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Routing } from "@durablehooks/routing/application/Routing";
 import { sourceOf } from "@durablehooks/routing/domain/Names";
@@ -34,13 +32,17 @@ import * as DeliveryRepositorySqlite from "@durablehooks/sqlite/DeliveryReposito
 import { migrationsFromWorkspaceRoot } from "@durablehooks/sqlite/migrations";
 import * as RequestRepositorySqlite from "@durablehooks/sqlite/RequestRepositorySqlite";
 import * as RoutingRepositorySqlite from "@durablehooks/sqlite/RoutingRepositorySqlite";
+import * as StatsRepositorySqlite from "@durablehooks/sqlite/StatsRepositorySqlite";
 import { relations } from "@durablehooks/sqlite/schema";
 import type { RuntimeContext } from "alchemy";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { DeliveryDispatch } from "./DispatchQueueResource.ts";
 import {
+  ActivityWire,
   AppliedRoutingWire,
+  DeliveriesQueryWire,
+  DeliveryDetailsWire,
   DeliveryDetailWire,
   DeliveryPageWire,
   DeliveryWire,
@@ -49,6 +51,7 @@ import {
   ReceivedWire,
   RecordAttemptWire,
   RequestPageWire,
+  RequestsQueryWire,
   RequestWire,
   RoutingDefinitionWire,
 } from "./Environment.ts";
@@ -67,8 +70,9 @@ const encode = <S extends Schema.Top>(schema: S) => {
 };
 
 const decodeIncoming = decode(IncomingRequest);
-const decodeRequestsQuery = decode(ListRequestsQuery);
-const decodeDeliveriesQuery = decode(ListDeliveriesQuery);
+const decodeRequestsQuery = decode(RequestsQueryWire);
+const decodeDeliveriesQuery = decode(DeliveriesQueryWire);
+const decodeWindow = decode(Window);
 const decodeRequestId = decode(RequestId);
 const decodeDeliveryId = decode(DeliveryId);
 const decodeEnvironmentId = decode(EnvironmentId);
@@ -81,6 +85,8 @@ const encodeRequestPage = encode(RequestPageWire);
 const encodeDelivery = encode(DeliveryWire);
 const encodeDeliveryPage = encode(DeliveryPageWire);
 const encodeDeliveryDetail = encode(DeliveryDetailWire);
+const encodeDeliveryDetails = encode(DeliveryDetailsWire);
+const encodeActivity = encode(ActivityWire);
 const encodeJob = encode(DispatchJobWire);
 const encodeRouting = encode(AppliedRoutingWire);
 
@@ -128,12 +134,18 @@ export default Environment.make(
       );
 
       const services = yield* Layer.build(
-        Layer.mergeAll(Requests.layer, Deliveries.layer, Routing.layer).pipe(
+        Layer.mergeAll(
+          Requests.layer,
+          Deliveries.layer,
+          Routing.layer,
+          ActivityOverview.layer,
+        ).pipe(
           Layer.provide(
             Layer.mergeAll(
               RequestRepositorySqlite.layer,
               DeliveryRepositorySqlite.layer,
               RoutingRepositorySqlite.layer,
+              StatsRepositorySqlite.layer,
             ),
           ),
           Layer.provide(Layer.mergeAll(DispatchQueueLive, WakeupLive)),
@@ -144,6 +156,7 @@ export default Environment.make(
       const requests = Context.get(services, Requests);
       const deliveries = Context.get(services, Deliveries);
       const routing = Context.get(services, Routing);
+      const activity = Context.get(services, ActivityOverview);
 
       // An alarm that was lost, or never set because the instance stopped
       // between storing a delivery and asking, is set again here.
@@ -174,11 +187,16 @@ export default Environment.make(
             // Where this webhook goes is routing's answer, taken as it
             // stands now and fixed on the deliveries created for it.
             const { definition } = yield* routing.current;
-            const targets = Option.match(sourceOf(incoming.path), {
+            const source = sourceOf(incoming.path);
+            const targets = Option.match(source, {
               onNone: () => [],
-              onSome: (source) => definition.targetsFor(source),
+              onSome: (name) => definition.targetsFor(name),
             });
-            const received = yield* requests.receive({ ...incoming, targets });
+            const received = yield* requests.receive({
+              ...incoming,
+              source: Option.getOrNull(source),
+              targets,
+            });
             return yield* encodeReceived(received);
           }),
         listRequests: (query: unknown) =>
@@ -190,6 +208,16 @@ export default Environment.make(
           decodeRequestId(id).pipe(
             Effect.flatMap(requests.get),
             Effect.flatMap(encodeRequest),
+          ),
+        requestDeliveries: (id: unknown) =>
+          decodeRequestId(id).pipe(
+            Effect.flatMap(deliveries.ofRequest),
+            Effect.flatMap(encodeDeliveryDetails),
+          ),
+        activity: (window: unknown) =>
+          decodeWindow(window).pipe(
+            Effect.flatMap(activity.over),
+            Effect.flatMap(encodeActivity),
           ),
         listDeliveries: (query: unknown) =>
           decodeDeliveriesQuery(query).pipe(

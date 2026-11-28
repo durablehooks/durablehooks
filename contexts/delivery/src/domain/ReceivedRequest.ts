@@ -47,6 +47,12 @@ export class ReceivedRequestSummary extends Schema.Class<ReceivedRequestSummary>
   path: Schema.String,
   /** The raw query string, without the leading "?". Empty when there is none. */
   query: Schema.String,
+  /**
+   * The source the path names, as whoever received the request read it.
+   * `null` when the path names none, and for a request stored before
+   * sources were recorded.
+   */
+  source: Schema.NullOr(Schema.String),
   /** The `content-type` header, when the sender set one. */
   contentType: Schema.NullOr(Schema.String),
   bodySize: Schema.Int,
@@ -63,6 +69,12 @@ export class ReceivedRequest extends Schema.Class<ReceivedRequest>(
   path: Schema.String,
   /** The raw query string, without the leading "?". Empty when there is none. */
   query: Schema.String,
+  /**
+   * The source the path names, as whoever received the request read it.
+   * `null` when the path names none, and for a request stored before
+   * sources were recorded.
+   */
+  source: Schema.NullOr(Schema.String),
   headers: Headers,
   body: Body,
 }) {
@@ -74,6 +86,7 @@ export class ReceivedRequest extends Schema.Class<ReceivedRequest>(
       method: this.method,
       path: this.path,
       query: this.query,
+      source: this.source,
       contentType: this.headers["content-type"] ?? null,
       bodySize: this.body.byteLength,
     });

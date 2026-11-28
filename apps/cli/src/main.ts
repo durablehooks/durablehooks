@@ -17,18 +17,22 @@
  * A command that changes something says, on stderr, which environment and
  * API it acted on, so stdout stays exactly the result.
  */
-import { Api, defaultPageSize } from "@durablehooks/api/Api";
+import { Api, defaultPageSize, defaultWindow } from "@durablehooks/api/Api";
+import { Activity } from "@durablehooks/delivery/application/Activity";
 import {
   DeliveryDetail,
   DeliveryPage,
 } from "@durablehooks/delivery/application/Deliveries";
 import {
+  DeliveriesFilter,
   maxPageSize,
   RequestPage,
 } from "@durablehooks/delivery/application/Requests";
+import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Window } from "@durablehooks/delivery/domain/Stats";
 import {
   EnvironmentId,
   local as localEnvironment,
@@ -37,6 +41,7 @@ import { AppliedRouting } from "@durablehooks/routing/application/Routing";
 import { IssuedApiKey } from "@durablehooks/tenancy/application/ApiKeys";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
+import { Member } from "@durablehooks/tenancy/domain/Member";
 import { Principal } from "@durablehooks/tenancy/domain/Principal";
 import {
   DisplayName,
@@ -47,6 +52,7 @@ import { BunRuntime, BunServices } from "@effect/platform-bun";
 import {
   Config,
   Console,
+  DateTime,
   Effect,
   flow,
   Option,
@@ -57,6 +63,8 @@ import {
 import { Argument, Command, Flag, Prompt } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
+import * as ActivityFormat from "./ActivityFormat.ts";
+import * as Ago from "./Ago.ts";
 import * as Browser from "./Browser.ts";
 import * as ConfigFile from "./ConfigFile.ts";
 import * as Credentials from "./Credentials.ts";
@@ -282,6 +290,26 @@ const printJson = <S extends Schema.Top>(schema: S, value: S["Type"]) =>
     Effect.flatMap((json) => Console.log(JSON.stringify(json, null, 2))),
   );
 
+/** How far back a list goes, as `--since 24h`. */
+const since = Flag.String("since").pipe(
+  Flag.withDescription(
+    "Show only what arrived in the last so long, such as 90m, 24h or 7d",
+  ),
+  Flag.withSchema(Ago.Ago),
+  Flag.optional,
+);
+
+/** The moment `--since` names, counted back from now. */
+const sinceTime = Effect.fnUntraced(function* (ago: Option.Option<string>) {
+  if (Option.isNone(ago)) {
+    return undefined;
+  }
+  return DateTime.subtractDuration(
+    yield* DateTime.now,
+    Ago.toDuration(ago.value),
+  );
+});
+
 const list = Command.make(
   "list",
   {
@@ -294,14 +322,31 @@ const list = Command.make(
       Flag.withSchema(RequestId),
       Flag.optional,
     ),
+    source: Flag.String("source").pipe(
+      Flag.withDescription("Show only requests from this source"),
+      Flag.optional,
+    ),
+    deliveries: Flag.Literals("deliveries", DeliveriesFilter.literals).pipe(
+      Flag.withDescription(
+        "Show only requests with a delivery that failed, or one still pending, or with none",
+      ),
+      Flag.optional,
+    ),
+    since,
   },
-  Effect.fn(function* ({ limit, before }) {
+  Effect.fn(function* ({ limit, before, source, deliveries, since }) {
     const root = yield* dh;
     const environmentId = yield* environment;
     const api = yield* client;
     const page = yield* api.requests.list({
       params: { environmentId: environmentId },
-      query: { limit, before: Option.getOrUndefined(before) },
+      query: {
+        limit,
+        before: Option.getOrUndefined(before),
+        source: Option.getOrUndefined(source),
+        deliveries: Option.getOrUndefined(deliveries),
+        since: yield* sinceTime(since),
+      },
     });
 
     if (root.json) {
@@ -345,9 +390,41 @@ const get = Command.make(
   }, sessionEnded),
 ).pipe(Command.withDescription("Show one request with its headers and body"));
 
+const requestDeliveries = Command.make(
+  "deliveries",
+  {
+    id: Argument.String("request-id").pipe(
+      Argument.withDescription("The request, such as req_01..."),
+      Argument.withSchema(RequestId),
+    ),
+  },
+  Effect.fn(function* ({ id }) {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const owed = yield* api.requests.deliveries({
+      params: { environmentId: environmentId, requestId: id },
+    });
+
+    if (root.json) {
+      return yield* printJson(Schema.Array(DeliveryDetail), owed);
+    }
+    if (owed.length === 0) {
+      return yield* Console.log(
+        "No deliveries: no connection sent this request anywhere.",
+      );
+    }
+    yield* Console.log(owed.map(DeliveryFormat.detail).join("\n\n"));
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Show every delivery a request was given, with their attempts",
+  ),
+);
+
 const requests = Command.make("requests").pipe(
   Command.withDescription("Webhooks as they were received"),
-  Command.withSubcommands([list, get]),
+  Command.withSubcommands([list, get, requestDeliveries]),
 );
 
 const listDeliveries = Command.make(
@@ -362,14 +439,29 @@ const listDeliveries = Command.make(
       Flag.withSchema(DeliveryId),
       Flag.optional,
     ),
+    status: Flag.Literals("status", DeliveryStatus.literals).pipe(
+      Flag.withDescription("Show only deliveries in this state"),
+      Flag.optional,
+    ),
+    destination: Flag.String("destination").pipe(
+      Flag.withDescription("Show only deliveries to this destination"),
+      Flag.optional,
+    ),
+    since,
   },
-  Effect.fn(function* ({ limit, before }) {
+  Effect.fn(function* ({ limit, before, status, destination, since }) {
     const root = yield* dh;
     const environmentId = yield* environment;
     const api = yield* client;
     const page = yield* api.deliveries.list({
       params: { environmentId: environmentId },
-      query: { limit, before: Option.getOrUndefined(before) },
+      query: {
+        limit,
+        before: Option.getOrUndefined(before),
+        status: Option.getOrUndefined(status),
+        destination: Option.getOrUndefined(destination),
+        since: yield* sinceTime(since),
+      },
     });
 
     if (root.json) {
@@ -1032,13 +1124,6 @@ const createWorkspace = Command.make(
   }, sessionEnded),
 ).pipe(Command.withDescription("Create a workspace, with you as its owner"));
 
-const workspaces = Command.make("workspaces").pipe(
-  Command.withDescription(
-    "The unit of membership. A workspace owns environments",
-  ),
-  Command.withSubcommands([listWorkspaces, createWorkspace]),
-);
-
 /** The workspace a command needs was not named and could not be guessed. */
 class WorkspaceUnclear extends Schema.TaggedError<WorkspaceUnclear>()(
   "WorkspaceUnclear",
@@ -1081,6 +1166,32 @@ const resolveWorkspace = Effect.fnUntraced(function* (
   }
   return only.id;
 });
+
+const listMembers = Command.make(
+  "members",
+  { workspace },
+  Effect.fn(function* (input) {
+    const root = yield* dh;
+    const api = yield* client;
+    const all = yield* api.workspaces.members({
+      params: { workspaceId: yield* resolveWorkspace(input.workspace) },
+    });
+
+    if (root.json) {
+      return yield* printJson(Schema.Array(Member), all);
+    }
+    for (const member of all) {
+      yield* Console.log(TenancyFormat.memberLine(member));
+    }
+  }, sessionEnded),
+).pipe(Command.withDescription("List the people in a workspace"));
+
+const workspaces = Command.make("workspaces").pipe(
+  Command.withDescription(
+    "The unit of membership. A workspace owns environments",
+  ),
+  Command.withSubcommands([listWorkspaces, createWorkspace, listMembers]),
+);
 
 const listEnvironments = Command.make(
   "list",
@@ -1218,6 +1329,34 @@ const keys = Command.make("keys").pipe(
   Command.withSubcommands([listKeys, createKey, revokeKey]),
 );
 
+const activity = Command.make(
+  "activity",
+  {
+    window: Flag.Literals("window", Window.literals).pipe(
+      Flag.withDescription("How far back to count"),
+      Flag.withDefault(defaultWindow),
+    ),
+  },
+  Effect.fn(function* ({ window }) {
+    const root = yield* dh;
+    const environmentId = yield* environment;
+    const api = yield* client;
+    const counted = yield* api.activity.get({
+      params: { environmentId: environmentId },
+      query: { window },
+    });
+
+    if (root.json) {
+      return yield* printJson(Activity, counted);
+    }
+    yield* Console.log(ActivityFormat.summary(counted));
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Count what the environment received and delivered lately",
+  ),
+);
+
 /** Prints a message for a failure the user can act on, and exits 1. */
 const exitWith = (message: string) =>
   Console.error(message).pipe(
@@ -1228,6 +1367,7 @@ dh.pipe(
   Command.withSubcommands([
     requests,
     deliveries,
+    activity,
     apply,
     routing,
     login,

@@ -6,9 +6,10 @@
  * Every page and asset is built once, when `make` is called (at module
  * load in the Worker), never per request.
  *
- * Paths the site leaves alone: `/app` (the dashboard, later served by this
- * same Worker), `/api`, `/sign-in`, `/sign-up`, `/device` and `/portal`.
- * Until something serves them they get the 404 page like any other path.
+ * The site is not all this origin serves: the web Worker answers `/app`
+ * (the dashboard), `/v1` and `/api/auth` (passed on to the API Worker)
+ * before it asks here. Asked for one of those, or for anything else it has
+ * no page for, the site answers with its 404 page.
  */
 import * as Assets from "./Assets.ts";
 import * as HomePage from "./HomePage.ts";

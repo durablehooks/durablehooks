@@ -3,9 +3,8 @@
  * its key (`"signUp"`), never by its address, so moving the docs or the
  * sign-up page is a change here alone.
  *
- * Sign-in and sign-up are this origin's own `/sign-in` and `/sign-up`,
- * which the dashboard will serve. Until there is a docs site, the docs are
- * the repository's README.
+ * Sign-in and sign-up are the dashboard's, which this origin serves under
+ * `/app`. Until there is a docs site, the docs are the repository's README.
  */
 
 /** The public repository, as its git remote names it. */
@@ -44,8 +43,8 @@ export const make = (
   receive: "/#receive",
   send: "/#send",
   pricing: "/pricing",
-  signIn: "/sign-in",
-  signUp: "/sign-up",
+  signIn: "/app/sign-in",
+  signUp: "/app/sign-up",
   docs: `${repo}#readme`,
   github: repo,
   licence: `${repo}/blob/main/LICENSE`,

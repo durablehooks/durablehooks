@@ -21,11 +21,15 @@ import type {
 } from "@durablehooks/delivery/application/Requests";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Effect, Option, Predicate, Schema } from "effect";
 import {
+  ActivityWire,
   AppliedRoutingWire,
+  DeliveriesQueryWire,
+  DeliveryDetailsWire,
   DeliveryDetailWire,
   DeliveryPageWire,
   DeliveryWire,
@@ -34,6 +38,7 @@ import {
   ReceivedWire,
   RecordAttemptWire,
   RequestPageWire,
+  RequestsQueryWire,
   RequestWire,
   RoutingDefinitionWire,
 } from "./Environment.ts";
@@ -55,6 +60,10 @@ const decodeRequestPage = decode(RequestPageWire);
 const decodeDelivery = decode(DeliveryWire);
 const decodeDeliveryPage = decode(DeliveryPageWire);
 const decodeDeliveryDetail = decode(DeliveryDetailWire);
+const decodeDeliveryDetails = decode(DeliveryDetailsWire);
+const decodeActivity = decode(ActivityWire);
+const encodeRequestsQuery = encode(RequestsQueryWire);
+const encodeDeliveriesQuery = encode(DeliveriesQueryWire);
 const decodeJob = decode(DispatchJobWire);
 const decodeRouting = decode(AppliedRoutingWire);
 const encodeAttempt = encode(RecordAttemptWire);
@@ -102,15 +111,25 @@ export const make = <Stub extends EnvironmentRpc>(
       reachable(stub.receive(input)).pipe(Effect.flatMap(decodeReceived)),
 
     listRequests: (query: ListRequestsQuery) =>
-      reachable(stub.listRequests(query)).pipe(
+      encodeRequestsQuery(query).pipe(
+        Effect.flatMap((wire) => reachable(stub.listRequests(wire))),
         Effect.flatMap(decodeRequestPage),
       ),
+
+    requestDeliveries: (id: RequestId) =>
+      reachable(stub.requestDeliveries(id)).pipe(
+        Effect.flatMap(decodeDeliveryDetails),
+      ),
+
+    activity: (window: Window) =>
+      reachable(stub.activity(window)).pipe(Effect.flatMap(decodeActivity)),
 
     getRequest: (id: RequestId) =>
       reachable(stub.getRequest(id)).pipe(Effect.flatMap(decodeRequest)),
 
     listDeliveries: (query: ListDeliveriesQuery) =>
-      reachable(stub.listDeliveries(query)).pipe(
+      encodeDeliveriesQuery(query).pipe(
+        Effect.flatMap((wire) => reachable(stub.listDeliveries(wire))),
         Effect.flatMap(decodeDeliveryPage),
       ),
 

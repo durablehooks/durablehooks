@@ -16,9 +16,17 @@ import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { Attempt, AttemptOutcome } from "../domain/Attempt.ts";
 import * as AttemptId from "../domain/AttemptId.ts";
-import { Delivery, requeueAfter, TimeoutSeconds } from "../domain/Delivery.ts";
+import {
+  Delivery,
+  DeliveryStatus,
+  requeueAfter,
+  TimeoutSeconds,
+} from "../domain/Delivery.ts";
 import { AttemptRecorded, DeliveryRequeued } from "../domain/DeliveryEvent.ts";
-import { DeliveryId } from "../domain/DeliveryId.ts";
+import {
+  DeliveryId,
+  floor as firstDeliveryIdAt,
+} from "../domain/DeliveryId.ts";
 import { forwardedHeaders } from "../domain/ForwardedHeaders.ts";
 import { HttpMethod } from "../domain/HttpMethod.ts";
 import { Headers } from "../domain/ReceivedRequest.ts";
@@ -77,6 +85,12 @@ export const ListDeliveriesQuery = Schema.Struct({
   ),
   /** Return only deliveries older than this one. */
   before: Schema.optional(DeliveryId),
+  /** Return only deliveries in this state. */
+  status: Schema.optional(DeliveryStatus),
+  /** Return only deliveries to this destination. */
+  destination: Schema.optional(Schema.String),
+  /** Return only deliveries created at or after this time. */
+  since: Schema.optional(Schema.DateTimeUtc),
 });
 export type ListDeliveriesQuery = typeof ListDeliveriesQuery.Type;
 
@@ -150,6 +164,15 @@ export class Deliveries extends Context.Service<
     readonly get: (
       id: DeliveryId,
     ) => Effect.Effect<DeliveryDetail, DeliveryNotFound | PersistenceError>;
+
+    /**
+     * Every delivery a request was given, each with its attempts, in the
+     * order they were created. Empty for a request routing sent nowhere,
+     * and for one that does not exist.
+     */
+    readonly ofRequest: (
+      id: RequestId,
+    ) => Effect.Effect<ReadonlyArray<DeliveryDetail>, PersistenceError>;
   }
 >()("@durablehooks/delivery/application/Deliveries") {
   static readonly layer = Layer.effect(
@@ -305,6 +328,10 @@ export class Deliveries extends Context.Service<
         const rows = yield* deliveries.list({
           limit: query.limit + 1,
           before: query.before,
+          // Identifiers sort by time, so "since" is a bound on them.
+          notBefore: query.since ? firstDeliveryIdAt(query.since) : undefined,
+          status: query.status,
+          destination: query.destination,
         });
         const items = rows.slice(0, query.limit);
         const last = items.at(-1);
@@ -321,6 +348,20 @@ export class Deliveries extends Context.Service<
         return new DeliveryDetail({ delivery, attempts });
       });
 
+      const ofRequest = Effect.fn("Deliveries.ofRequest")(function* (
+        id: RequestId,
+      ) {
+        yield* Effect.annotateCurrentSpan({ "durablehooks.request.id": id });
+        const owed = yield* deliveries.ofRequest(id);
+        // One per destination the request was routed to: a handful.
+        return yield* Effect.forEach(owed, (delivery) =>
+          Effect.map(
+            deliveries.attemptsOf(delivery.id),
+            (attempts) => new DeliveryDetail({ delivery, attempts }),
+          ),
+        );
+      });
+
       return Deliveries.of({
         claim,
         recordAttempt,
@@ -328,6 +369,7 @@ export class Deliveries extends Context.Service<
         scheduleSweep,
         list,
         get,
+        ofRequest,
       });
     }),
   );

@@ -142,3 +142,47 @@ test(
   }),
   { timeout: 120_000 },
 );
+
+test(
+  "the web origin serves the dashboard and passes the API on to the API Worker",
+  Effect.gen(function* () {
+    const { webUrl, ingestUrl } = yield* stack;
+    const environmentId = yield* newEnvironment;
+    // The client the dashboard uses, pointed where the dashboard is served.
+    const api = yield* HttpApiClient.make(Api, { baseUrl: webUrl });
+    yield* Test.getWhenReady(`${webUrl}/v1/whoami`);
+
+    const page = yield* HttpClient.get(
+      `${webUrl}/app/env/${environmentId}/requests`,
+    );
+    const html = yield* page.text;
+    const script = yield* HttpClient.get(`${webUrl}/app/assets/main.js`);
+    const styles = yield* HttpClient.get(`${webUrl}/app/assets/main.css`);
+    const missing = yield* HttpClient.get(`${webUrl}/app/assets/nope.js`);
+    const site = yield* HttpClient.get(`${webUrl}/`);
+    const who = yield* api.session.whoami();
+    yield* HttpClient.execute(
+      HttpClientRequest.post(`${ingestUrl}/in/${environmentId}/stripe`),
+    );
+    const listed = yield* api.requests.list({
+      params: { environmentId },
+      query: {},
+    });
+
+    expect(page.status).toBe(200);
+    expect(page.headers["content-type"]).toBe("text/html; charset=utf-8");
+    expect(html).toContain('<div id="app"></div>');
+    // With sign-in off the stack is local, so it says where ingest is.
+    expect(html).toContain(
+      `<meta name="durablehooks-ingest" content="${ingestUrl}" />`,
+    );
+    expect(script.status).toBe(200);
+    expect(script.headers["content-type"]).toContain("javascript");
+    expect(styles.headers["content-type"]).toContain("text/css");
+    expect(missing.status).toBe(404);
+    expect(yield* site.text).toContain("<title>");
+    expect(who._tag).toBe("Anyone");
+    expect(listed.items.map((item) => item.path)).toEqual(["/stripe"]);
+  }),
+  { timeout: 120_000 },
+);

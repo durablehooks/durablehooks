@@ -12,17 +12,18 @@
  * the other side decodes it back.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { Activity } from "@durablehooks/delivery/application/Activity";
 import {
   DeliveryDetail,
   DeliveryNotFound,
   DeliveryPage,
   DispatchJob,
-  type ListDeliveriesQuery,
+  ListDeliveriesQuery,
   RecordAttemptInput,
 } from "@durablehooks/delivery/application/Deliveries";
 import {
   type IncomingRequest,
-  type ListRequestsQuery,
+  ListRequestsQuery,
   PayloadTooLarge,
   Received,
   RequestNotFound,
@@ -32,6 +33,7 @@ import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { AppliedRouting } from "@durablehooks/routing/application/Routing";
@@ -42,6 +44,12 @@ import { type Effect, Schema } from "effect";
 export const ReceivedWire = Schema.toCodecJson(Received);
 export const RequestWire = Schema.toCodecJson(ReceivedRequest);
 export const RequestPageWire = Schema.toCodecJson(RequestPage);
+export const RequestsQueryWire = Schema.toCodecJson(ListRequestsQuery);
+export const DeliveriesQueryWire = Schema.toCodecJson(ListDeliveriesQuery);
+export const DeliveryDetailsWire = Schema.toCodecJson(
+  Schema.Array(DeliveryDetail),
+);
+export const ActivityWire = Schema.toCodecJson(Activity);
 export const DeliveryWire = Schema.toCodecJson(Delivery);
 export const DeliveryPageWire = Schema.toCodecJson(DeliveryPage);
 export const DeliveryDetailWire = Schema.toCodecJson(DeliveryDetail);
@@ -67,8 +75,13 @@ export interface EnvironmentRpc {
 
   /** One page of requests, newest first. */
   readonly listRequests: (
-    query: ListRequestsQuery,
+    query: (typeof RequestsQueryWire)["Encoded"],
   ) => Call<typeof RequestPageWire>;
+
+  /** Every delivery a request was given, each with its attempts. */
+  readonly requestDeliveries: (
+    id: RequestId,
+  ) => Call<typeof DeliveryDetailsWire>;
 
   /** One request with its headers and body. */
   readonly getRequest: (
@@ -77,8 +90,11 @@ export interface EnvironmentRpc {
 
   /** One page of deliveries, newest first. */
   readonly listDeliveries: (
-    query: ListDeliveriesQuery,
+    query: (typeof DeliveriesQueryWire)["Encoded"],
   ) => Call<typeof DeliveryPageWire>;
+
+  /** What the environment received and delivered over a window. */
+  readonly activity: (window: Window) => Call<typeof ActivityWire>;
 
   /** One delivery with its attempts. */
   readonly getDelivery: (

@@ -12,9 +12,13 @@
  * `Authorization` header.
  *
  * The CLI signs in through the browser, with OAuth device authorization
- * (RFC 8628): `dh login` asks for a code, the person approves it on the
- * `/device` page while signed in there, and the CLI is given a session of
- * its own. Sessions last 30 days and each day of use extends them, so a
+ * (RFC 8628): `dh login` asks for a code, the person approves it in the
+ * dashboard while signed in there, and the CLI is given a session of its
+ * own.
+ *
+ * The dashboard is served from the web Worker's origin, which passes sign-in
+ * requests on to this one. So that origin is trusted here by name, and the
+ * session cookie it gets is its own. Sessions last 30 days and each day of use extends them, so a
  * terminal that is used stays signed in.
  *
  * Better Auth's statements go through `RetryingD1`, as ours do, so a
@@ -33,6 +37,7 @@ import * as RetryingD1 from "@durablehooks/d1/RetryingD1";
 import { APIError } from "better-auth/api";
 import { bearer, deviceAuthorization, organization } from "better-auth/plugins";
 import { Config, Context, Effect, Layer, Option } from "effect";
+import { webOrigin } from "./WebOrigin.ts";
 
 /** Where Better Auth's own endpoints are served. */
 export const basePath = "/api/auth";
@@ -61,6 +66,7 @@ const make = Effect.gen(function* () {
   return yield* BetterAuth({
     basePath,
     baseURL: Option.getOrUndefined(baseURL),
+    trustedOrigins: [yield* webOrigin],
     emailAndPassword: { enabled: true },
     session: {
       expiresIn: 60 * 60 * 24 * 30,
@@ -76,7 +82,8 @@ const make = Effect.gen(function* () {
         interval: "2s",
         // Resolved against the base URL, which ends in `basePath`: a path
         // from the root replaces that, so the address given out is
-        // `<origin>/device?user_code=...`, the page the API Worker serves.
+        // `<origin>/device?user_code=...`, which the API Worker sends on to
+        // the dashboard.
         verificationUri: DeviceAuthorization.pagePath,
       }),
     ],
