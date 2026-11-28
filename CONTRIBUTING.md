@@ -159,8 +159,10 @@ bun dh login --api-url http://localhost:4401
 `dh login` opens the sign-in page in your browser, where you create the
 account the first time and approve the code the terminal shows.
 
-The allowlist is addresses separated by commas. It is deployment
-configuration: never write a real address into a file that is committed.
+The allowlist is addresses separated by commas, compared without case. An
+entry that is not an address is an error where the API Worker reads the
+list, rather than being skipped. It is deployment configuration: never write a real address
+into a file that is committed.
 
 Any well-formed environment identifier works: an environment's database is
 created the first time it is used. Local data is kept in `.alchemy/` and

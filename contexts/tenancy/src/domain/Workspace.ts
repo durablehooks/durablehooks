@@ -22,5 +22,10 @@ export class Workspace extends Schema.Class<Workspace>(
   "@durablehooks/tenancy/Workspace",
 )({
   id: WorkspaceId,
+  /**
+   * Not a `DisplayName`, though ours are created as one: the name is the
+   * sign-in system's, which can also be set through its own endpoints,
+   * unchecked by us. A name we would not have accepted must still read.
+   */
   name: Schema.String,
 }) {}

@@ -57,7 +57,10 @@ export class ApiKeys extends Context.Service<
       Forbidden | PersistenceError
     >;
 
-    /** Revokes a key, at once and for good. Revoking twice is not an error. */
+    /**
+     * Revokes a key, at once and for good. Revoking twice is not an error,
+     * and keeps the first time.
+     */
     readonly revoke: (
       principal: Principal,
       input: {
@@ -138,9 +141,11 @@ export class ApiKeys extends Context.Service<
         ) {
           return yield* new ApiKeyNotFound({ id: input.keyId });
         }
-        const revoked = found.value.revoked(yield* DateTime.now);
-        yield* keys.save(revoked);
-        return revoked;
+        const revoked = yield* keys.revoke(input.keyId, yield* DateTime.now);
+        if (Option.isNone(revoked)) {
+          return yield* new ApiKeyNotFound({ id: input.keyId });
+        }
+        return revoked.value;
       });
 
       const authenticate = Effect.fn("ApiKeys.authenticate")(function* (
@@ -157,7 +162,7 @@ export class ApiKeys extends Context.Service<
         const now = yield* DateTime.now;
         if (key.shouldRecordUse(now)) {
           yield* keys
-            .save(key.used(now))
+            .recordUse(key.id, now)
             .pipe(
               Effect.catch((error) =>
                 Effect.logWarning("could not record an API key's use", error),

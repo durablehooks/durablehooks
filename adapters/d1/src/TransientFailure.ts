@@ -22,8 +22,12 @@
  *
  * Matching is by message, the only thing D1 gives: its errors are plain
  * `Error`s. A message that matches nothing here is not transient.
+ *
+ * What is left once the retries are spent is `ControlDatabaseUnavailable`,
+ * and `isUnavailable` finds it under whatever wrapped it, so an entry point
+ * asks here too before it tells a caller to try again.
  */
-import { Duration, Effect, Random, Schedule, Schema } from "effect";
+import { Cause, Duration, Effect, Random, Schedule, Schema } from "effect";
 
 /** What a transient failure says about the statement that met it. */
 export type Transience = "NotApplied" | "OutcomeUnknown";
@@ -169,6 +173,45 @@ export class ControlDatabaseUnavailable extends Schema.TaggedError<ControlDataba
     cause: Schema.Defect(),
   },
 ) {}
+
+/** How deep `isUnavailable` looks: enough for every driver's wrapping. */
+const causeDepth = 8;
+
+/** What a failure was caused by: its `cause`, or each failure in a `Cause`. */
+const causesOf = (error: unknown): ReadonlyArray<unknown> => {
+  if (Cause.isCause(error)) {
+    return error.reasons.flatMap((reason) =>
+      Cause.isFailReason(reason)
+        ? [reason.error]
+        : Cause.isDieReason(reason)
+          ? [reason.defect]
+          : [],
+    );
+  }
+  return typeof error === "object" && error !== null && "cause" in error
+    ? [error.cause]
+    : [];
+};
+
+/**
+ * Whether a failure is the control database being unavailable, however a
+ * driver or a repository wrapped it: a `ControlDatabaseUnavailable`
+ * anywhere among its causes. For an entry point deciding between "try
+ * again" (503) and "something broke" (500).
+ *
+ * Through Drizzle the chain is `PersistenceError` (`failAs`), Drizzle's
+ * query error, the `Cause` it keeps, `SqlError` and its reason, then this.
+ * A failure without it, such as a broken constraint or a row that does not
+ * decode, is not transient: sending the request again would fail the same
+ * way.
+ */
+export const isUnavailable = (error: unknown): boolean => {
+  const search = (current: unknown, depth: number): boolean =>
+    current instanceof ControlDatabaseUnavailable ||
+    (depth < causeDepth &&
+      causesOf(current).some((cause) => search(cause, depth + 1)));
+  return search(error, 0);
+};
 
 /**
  * Sends a statement, and again after a transient failure that allows it, up
