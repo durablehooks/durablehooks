@@ -19,19 +19,22 @@
  * context never sees a webhook. Of a key, an operator sees what its owners
  * see in a list: never the secret, which is not stored, nor its hash. Of
  * an environment's record, everything but the machine it was last listened
- * to from and whose local environment it is (`EnvironmentEntry`).
+ * to from and whose local environment it is (`EnvironmentEntry`). Of a
+ * member, their role and the marks an operator judges an account by: whether
+ * it is disabled and when it was last active (`WorkspaceMemberEntry`).
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
 import { ApiKey, ApiKeyId } from "../domain/ApiKey.ts";
 import { Environment } from "../domain/Environment.ts";
-import { EnvironmentSlug } from "../domain/EnvironmentSlug.ts";
+import { EnvironmentEntry, entryOf } from "../domain/EnvironmentEntry.ts";
+import type { EnvironmentSlug } from "../domain/EnvironmentSlug.ts";
 import { maxMembers } from "../domain/Member.ts";
 import type { Operator } from "../domain/Operator.ts";
 import { ActionName, type Reason } from "../domain/OperatorAction.ts";
-import { UserId } from "../domain/UserId.ts";
-import { DisplayName, WorkspaceId } from "../domain/Workspace.ts";
+import { WorkspaceId } from "../domain/Workspace.ts";
+import { WorkspaceMemberEntry } from "../domain/WorkspaceMemberEntry.ts";
 import { WorkspaceSummary } from "../domain/WorkspaceSummary.ts";
 import { ApiKeyNotFound } from "./ApiKeys.ts";
 import { ApiKeyRepository } from "./ApiKeyRepository.ts";
@@ -46,51 +49,6 @@ export const WorkspacePage = Schema.Struct({
   next: Schema.NullOr(WorkspaceId),
 });
 export type WorkspacePage = typeof WorkspacePage.Type;
-
-/** A member of a workspace, as an operator sees them. */
-export class WorkspaceMemberEntry extends Schema.Class<WorkspaceMemberEntry>(
-  "@durablehooks/tenancy/WorkspaceMemberEntry",
-)({
-  userId: UserId,
-  email: Schema.String,
-  role: Schema.String,
-}) {}
-
-/**
- * An environment's record as an operator sees it: the directory's
- * `Environment` without the machine it was last listened to from, and
- * without whose local environment it is (`localTo`). An operator may learn
- * whether a machine is listening, from the object's presence, but not
- * which, nor whose (docs/definition.md). Whether an environment is a
- * member's own to develop against tells an operator nothing they need to
- * suspend, resume or delete it, and with whose it is it would say which
- * person works on what: so it is left out, and a local environment reads
- * as any other, by the name it was given (`local`). Copied field by field
- * (`entryOf`), so a field added to `Environment` does not reach an
- * operator unless it is added here.
- */
-export class EnvironmentEntry extends Schema.Class<EnvironmentEntry>(
-  "@durablehooks/tenancy/EnvironmentEntry",
-)({
-  id: EnvironmentId,
-  workspaceId: WorkspaceId,
-  slug: EnvironmentSlug,
-  name: DisplayName,
-  createdAt: Schema.DateTimeUtc,
-  /** The directory's copy of when it was suspended; `null` when it is not. */
-  suspendedAt: Schema.NullOr(Schema.DateTimeUtc),
-}) {}
-
-/** What of an environment's record an operator is shown. */
-export const entryOf = (environment: Environment): EnvironmentEntry =>
-  new EnvironmentEntry({
-    id: environment.id,
-    workspaceId: environment.workspaceId,
-    slug: environment.slug,
-    name: environment.name,
-    createdAt: environment.createdAt,
-    suspendedAt: environment.suspendedAt,
-  });
 
 export class WorkspaceDetail extends Schema.Class<WorkspaceDetail>(
   "@durablehooks/tenancy/WorkspaceDetail",
@@ -263,17 +221,9 @@ export class TenantDirectory extends Context.Service<
         if (Option.isNone(workspace)) {
           return yield* new WorkspaceNotFound({ workspaceId });
         }
-        const members = yield* workspaces.membersOf(workspaceId, maxMembers);
         return new WorkspaceDetail({
           workspace: workspace.value,
-          members: members.map(
-            (member) =>
-              new WorkspaceMemberEntry({
-                userId: member.userId,
-                email: member.email,
-                role: member.role,
-              }),
-          ),
+          members: yield* workspaces.membersOf(workspaceId, maxMembers),
           environments: (yield* environments.listByWorkspace(workspaceId)).map(
             entryOf,
           ),

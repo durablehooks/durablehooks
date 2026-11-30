@@ -1,6 +1,8 @@
 /**
- * The control plane's use cases for people: list them, see one, end their
- * sessions, and disable or enable their account.
+ * The control plane's use cases for people: list them, see one (with each
+ * of their workspaces' environments, so an operator goes from a person to
+ * what they work on), end their sessions, and disable or enable their
+ * account.
  *
  * Disabling works by refusing new sessions and ending old ones. A disabled
  * account's row is written first, and the sign-in system refuses a new
@@ -24,6 +26,7 @@
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
+import { entryOf } from "../domain/EnvironmentEntry.ts";
 import { normalizeAddress, type Operator } from "../domain/Operator.ts";
 import {
   ActionName,
@@ -31,8 +34,14 @@ import {
   type Target,
 } from "../domain/OperatorAction.ts";
 import { OperatorAddress } from "../domain/OperatorAddress.ts";
-import { maxSessions, Person, PersonDetail } from "../domain/Person.ts";
+import {
+  maxSessions,
+  Person,
+  PersonDetail,
+  PersonWorkspace,
+} from "../domain/Person.ts";
 import { UserId } from "../domain/UserId.ts";
+import { EnvironmentRepository } from "./EnvironmentRepository.ts";
 import { maxPageSize, OperatorLog } from "./OperatorLog.ts";
 import { Operators } from "./Operators.ts";
 import { PeopleRepository } from "./PeopleRepository.ts";
@@ -80,7 +89,10 @@ export class People extends Context.Service<
       },
     ) => Effect.Effect<PersonPage, PersistenceError>;
 
-    /** One person, with their workspaces and sessions. */
+    /**
+     * One person, with their workspaces, each with its environments, and
+     * their sessions.
+     */
     readonly get: (
       operator: Operator,
       userId: UserId,
@@ -120,6 +132,7 @@ export class People extends Context.Service<
     People,
     Effect.gen(function* () {
       const people = yield* PeopleRepository;
+      const environments = yield* EnvironmentRepository;
       const log = yield* OperatorLog;
       const operators = yield* Operators;
 
@@ -166,9 +179,27 @@ export class People extends Context.Service<
       ) {
         yield* forOperator(operator);
         const person = yield* find(userId);
+        const memberships = yield* people.workspacesOf(userId);
+        // Every workspace's environments in one read, not one per workspace.
+        const all = yield* environments.listByWorkspaces(
+          memberships.map((membership) => membership.workspaceId),
+        );
         return new PersonDetail({
           person,
-          workspaces: yield* people.workspacesOf(userId),
+          workspaces: memberships.map(
+            (membership) =>
+              new PersonWorkspace({
+                workspaceId: membership.workspaceId,
+                name: membership.name,
+                role: membership.role,
+                environments: all
+                  .filter(
+                    (environment) =>
+                      environment.workspaceId === membership.workspaceId,
+                  )
+                  .map(entryOf),
+              }),
+          ),
           sessions: yield* people.sessionsOf(userId, maxSessions),
         });
       });

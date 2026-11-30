@@ -1,0 +1,1 @@
+CREATE INDEX `api_keys_hint` ON `api_keys` (`hint`);

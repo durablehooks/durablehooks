@@ -210,4 +210,139 @@ describe("The operator log", () => {
       expect(last.next).toBeNull();
     }).pipe(Effect.provide(operatorLogLayer())),
   );
+
+  describe("narrowed", () => {
+    const founder = new Operator({
+      userId: UserId.make("user_founder"),
+      email: "Founder@Example.test",
+    });
+    const resume = ActionName.make("environment.resume");
+    const disable = ActionName.make("person.disable");
+    const other = { kind: "environment", id: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TD" };
+    const person = { kind: "user", id: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC" };
+
+    /**
+     * Nine actions, a second apart, oldest first: each a mix of who, what,
+     * how it ended and to what.
+     */
+    const history = Effect.gen(function* () {
+      const log = yield* OperatorLog;
+      const rows: ReadonlyArray<
+        readonly [Operator, ActionName, typeof target, boolean]
+      > = [
+        [operator, suspend, target, true],
+        [founder, resume, target, true],
+        [operator, suspend, other, false],
+        [founder, disable, person, true],
+        [operator, resume, target, false],
+        [operator, suspend, target, true],
+        [founder, suspend, other, true],
+        [operator, resume, target, true],
+        [founder, suspend, target, true],
+      ];
+      for (const [who, action, on, succeeds] of rows) {
+        yield* TestClock.adjust("1 second");
+        yield* log
+          .record(
+            { operator: who, action, target: on },
+            succeeds ? Effect.void : Effect.fail(new Refused()),
+          )
+          .pipe(Effect.ignore);
+      }
+    });
+
+    /** Every page of a narrowed log, two at a time, as `[who, action]`. */
+    const allPages = (
+      filter: Omit<
+        Parameters<OperatorLog["Service"]["list"]>[0],
+        "limit" | "before"
+      >,
+    ) =>
+      Effect.gen(function* () {
+        const log = yield* OperatorLog;
+        const pages: Array<ReadonlyArray<string>> = [];
+        let before: Parameters<OperatorLog["Service"]["list"]>[0]["before"];
+        do {
+          const page = yield* log.list({ ...filter, limit: 2, before });
+          pages.push(
+            page.items.map(
+              (row) =>
+                `${row.operatorEmail} ${row.action} ${row.target?.id.slice(-1)} ${row.outcome}`,
+            ),
+          );
+          before = page.next ?? undefined;
+        } while (before !== undefined);
+        return pages;
+      });
+
+    it.effect(
+      "to one target: its history, newest first, a page at a time",
+      () =>
+        Effect.gen(function* () {
+          yield* history;
+
+          expect(
+            yield* allPages({ target: { kind: "environment", id: target.id } }),
+          ).toEqual([
+            [
+              "Founder@Example.test environment.suspend C succeeded",
+              "operator@example.test environment.resume C succeeded",
+            ],
+            [
+              "operator@example.test environment.suspend C succeeded",
+              "operator@example.test environment.resume C failed",
+            ],
+            [
+              "Founder@Example.test environment.resume C succeeded",
+              "operator@example.test environment.suspend C succeeded",
+            ],
+          ]);
+          // The same identifier of another kind is another thing.
+          expect(
+            yield* allPages({ target: { kind: "user", id: target.id } }),
+          ).toEqual([["Founder@Example.test person.disable C succeeded"]]);
+        }).pipe(Effect.provide(operatorLogLayer())),
+    );
+
+    it.effect("to one operator, by address, without regard to case", () =>
+      Effect.gen(function* () {
+        yield* history;
+
+        const pages = yield* allPages({ operator: " founder@EXAMPLE.test " });
+
+        expect(pages.flat()).toEqual([
+          "Founder@Example.test environment.suspend C succeeded",
+          "Founder@Example.test environment.suspend D succeeded",
+          "Founder@Example.test person.disable C succeeded",
+          "Founder@Example.test environment.resume C succeeded",
+        ]);
+        expect(pages.map((page) => page.length)).toEqual([2, 2]);
+      }).pipe(Effect.provide(operatorLogLayer())),
+    );
+
+    it.effect("to one action, one outcome, or all of them together", () =>
+      Effect.gen(function* () {
+        yield* history;
+
+        const suspends = (yield* allPages({ action: suspend })).flat();
+        const failures = (yield* allPages({ outcome: "failed" })).flat();
+        const together = (yield* allPages({
+          operator: "operator@example.test",
+          action: suspend,
+          outcome: "succeeded",
+          target: { kind: "environment", id: target.id },
+        })).flat();
+
+        expect(suspends).toHaveLength(5);
+        expect(failures).toEqual([
+          "operator@example.test environment.resume C failed",
+          "operator@example.test environment.suspend D failed",
+        ]);
+        expect(together).toEqual([
+          "operator@example.test environment.suspend C succeeded",
+          "operator@example.test environment.suspend C succeeded",
+        ]);
+      }).pipe(Effect.provide(operatorLogLayer())),
+    );
+  });
 });

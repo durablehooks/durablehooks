@@ -49,6 +49,23 @@ export class EnvironmentRepository extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<Environment>, PersistenceError>;
 
     /**
+     * The environments of every workspace `workspaceIds` names, oldest
+     * first. As many statements as the list needs, each under the
+     * bound-value limit, never one per workspace.
+     */
+    readonly listByWorkspaces: (
+      workspaceIds: ReadonlyArray<WorkspaceId>,
+    ) => Effect.Effect<ReadonlyArray<Environment>, PersistenceError>;
+
+    /**
+     * The environments `ids` names that exist, oldest first. As many
+     * statements as the list needs, each under the bound-value limit.
+     */
+    readonly findByIds: (
+      ids: ReadonlyArray<EnvironmentId>,
+    ) => Effect.Effect<ReadonlyArray<Environment>, PersistenceError>;
+
+    /**
      * Writes the directory's copy of when the environment was suspended,
      * or `null` for not suspended. Nothing for an environment not there.
      */

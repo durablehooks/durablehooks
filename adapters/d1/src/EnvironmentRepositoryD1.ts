@@ -22,10 +22,15 @@ import {
   WorkspaceId,
 } from "@durablehooks/tenancy/domain/Workspace";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import * as BoundValues from "./BoundValues.ts";
 import { ControlDatabase } from "./ControlDatabase.ts";
 import { environments } from "./schema.ts";
+
+/** Oldest first, as one statement's `ORDER BY id` would have them. */
+const oldestFirst = (found: ReadonlyArray<Environment>) =>
+  [...found].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
 const Row = Schema.Struct({
   id: EnvironmentId,
@@ -150,6 +155,40 @@ export const layer = Layer.effect(
       failAs("EnvironmentRepository.listByWorkspace"),
     );
 
+    const listByWorkspaces = Effect.fn(
+      "EnvironmentRepository.listByWorkspaces",
+    )(function* (workspaceIds: ReadonlyArray<WorkspaceId>) {
+      const found = yield* BoundValues.readAll(
+        [...new Set(workspaceIds)],
+        (chunk) =>
+          Effect.gen(function* () {
+            return yield* toEnvironments(
+              yield* db
+                .select()
+                .from(environments)
+                .where(inArray(environments.workspaceId, [...chunk])),
+            );
+          }),
+      );
+      return oldestFirst(found);
+    }, failAs("EnvironmentRepository.listByWorkspaces"));
+
+    const findByIds = Effect.fn("EnvironmentRepository.findByIds")(function* (
+      ids: ReadonlyArray<EnvironmentId>,
+    ) {
+      const found = yield* BoundValues.readAll([...new Set(ids)], (chunk) =>
+        Effect.gen(function* () {
+          return yield* toEnvironments(
+            yield* db
+              .select()
+              .from(environments)
+              .where(inArray(environments.id, [...chunk])),
+          );
+        }),
+      );
+      return oldestFirst(found);
+    }, failAs("EnvironmentRepository.findByIds"));
+
     const setSuspendedAt = Effect.fn("EnvironmentRepository.setSuspendedAt")(
       function* (id: EnvironmentId, at: DateTime.Utc | null) {
         yield* db
@@ -188,6 +227,8 @@ export const layer = Layer.effect(
       findById,
       findBySlug,
       listByWorkspace,
+      listByWorkspaces,
+      findByIds,
       setSuspendedAt,
       setMachine,
       remove,

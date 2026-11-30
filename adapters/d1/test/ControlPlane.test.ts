@@ -26,12 +26,12 @@ import {
 import {
   EnvironmentNotFound,
   EnvironmentSlugMismatch,
-  entryOf,
   TenantDirectory,
   WorkspaceNotFound,
 } from "@durablehooks/tenancy/application/TenantDirectory";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
+import { entryOf } from "@durablehooks/tenancy/domain/EnvironmentEntry";
 import { LinkedMachine } from "@durablehooks/tenancy/domain/LinkedMachine";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { Reason } from "@durablehooks/tenancy/domain/OperatorAction";

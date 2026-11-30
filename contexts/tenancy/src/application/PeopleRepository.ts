@@ -9,12 +9,17 @@
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { Operator } from "../domain/Operator.ts";
-import type {
-  Person,
-  PersonSession,
-  PersonWorkspace,
-} from "../domain/Person.ts";
+import type { Person, PersonSession } from "../domain/Person.ts";
 import type { UserId } from "../domain/UserId.ts";
+import type { WorkspaceId } from "../domain/Workspace.ts";
+
+/** A workspace a person is in, and their role there. */
+export interface Membership {
+  readonly workspaceId: WorkspaceId;
+  readonly name: string;
+  /** The sign-in system's name for it: `owner`, `admin` or `member`. */
+  readonly role: string;
+}
 
 export class PeopleRepository extends Context.Service<
   PeopleRepository,
@@ -45,7 +50,7 @@ export class PeopleRepository extends Context.Service<
     /** The workspaces a person is in, oldest first. */
     readonly workspacesOf: (
       id: UserId,
-    ) => Effect.Effect<ReadonlyArray<PersonWorkspace>, PersistenceError>;
+    ) => Effect.Effect<ReadonlyArray<Membership>, PersistenceError>;
 
     /** A person's sessions, newest first, up to `limit`. */
     readonly sessionsOf: (

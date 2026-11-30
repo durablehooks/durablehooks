@@ -87,6 +87,8 @@ export const apiKeys = sqliteTable(
   (table) => [
     uniqueIndex("api_keys_secret_hash").on(table.secretHash),
     index("api_keys_environment_id").on(table.environmentId),
+    // The control plane's find: keys by the start of their hint.
+    index("api_keys_hint").on(table.hint),
   ],
 );
 
@@ -94,26 +96,34 @@ export const apiKeys = sqliteTable(
  * The operator log: what operators did in the control plane. A row is
  * written before the action and updated once it ends, so it is never
  * missing; it names what was acted on and never holds a tenant's data.
- * Listed newest first by its primary key, whose ULID sorts by time.
+ * Listed newest first by its primary key, whose ULID sorts by time; the
+ * history of one thing (an environment, a person) by the index on its
+ * target, which ends in the same key, so it pages in the same order.
  */
-export const operatorLog = sqliteTable("operator_log", {
-  /** `opa_<ULID>`. */
-  id: text("id").primaryKey(),
-  /** Milliseconds since the Unix epoch. */
-  at: integer("at").notNull(),
-  /** Null only for a sign-in that did not succeed. */
-  operatorUserId: text("operator_user_id"),
-  operatorEmail: text("operator_email").notNull(),
-  action: text("action").notNull(),
-  targetKind: text("target_kind"),
-  targetId: text("target_id"),
-  /** What the target was called then, such as a deleted environment's slug. */
-  targetLabel: text("target_label"),
-  reason: text("reason"),
-  /** `started`, `succeeded`, `failed` or `interrupted`. */
-  outcome: text("outcome").notNull(),
-  endedAt: integer("ended_at"),
-});
+export const operatorLog = sqliteTable(
+  "operator_log",
+  {
+    /** `opa_<ULID>`. */
+    id: text("id").primaryKey(),
+    /** Milliseconds since the Unix epoch. */
+    at: integer("at").notNull(),
+    /** Null only for a sign-in that did not succeed. */
+    operatorUserId: text("operator_user_id"),
+    operatorEmail: text("operator_email").notNull(),
+    action: text("action").notNull(),
+    targetKind: text("target_kind"),
+    targetId: text("target_id"),
+    /** What the target was called then, such as a deleted environment's slug. */
+    targetLabel: text("target_label"),
+    reason: text("reason"),
+    /** `started`, `succeeded`, `failed` or `interrupted`. */
+    outcome: text("outcome").notNull(),
+    endedAt: integer("ended_at"),
+  },
+  (table) => [
+    index("operator_log_target").on(table.targetKind, table.targetId, table.id),
+  ],
+);
 
 /**
  * The addresses operators allowed to sign up, beside the deployment's own
