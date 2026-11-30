@@ -269,7 +269,10 @@ export const LogPageNoDeps = Html.component({
       }),
       target !== null && targetBanner(target),
       Filters(h).children(
-        Segmented(h, { label: "Outcome" }).children(
+        Segmented(h, {
+          label: "Outcome",
+          class: cn("max-w-full overflow-x-auto"),
+        }).children(
           outcome("All", undefined),
           ...Actions.outcomeOrder.map((each) =>
             outcome(Actions.outcomes[each].text, each),
