@@ -25,6 +25,7 @@ import { SignIn } from "../services/SignIn.ts";
 import { EnvironmentPage } from "./environments/EnvironmentPage.ts";
 import { LogPage } from "./log/LogPage.ts";
 import { OperatorsPage } from "./operators/OperatorsPage.ts";
+import { OverviewPage } from "./overview/OverviewPage.ts";
 import { PeoplePage } from "./people/PeoplePage.ts";
 import { PersonPage } from "./people/PersonPage.ts";
 import { SignUpPage } from "./signup/SignUpPage.ts";
@@ -56,6 +57,7 @@ export class SignOut extends Command.Service<SignOut>()("session/SignOut", {
 
 /** The tabs, in the order an operator works down them. */
 export const tabs = [
+  ["Overview", "Overview"],
   ["Workspaces", "Workspaces"],
   ["People", "People"],
   ["SignUp", "Sign-up"],
@@ -90,7 +92,7 @@ export const ControlPlaneNoDeps = Html.component({
         h.a
           .class(markVariants())
           .attrs({
-            href: href(AdminRoute.Home()),
+            href: href(AdminRoute.Overview({ search: {} })),
             "aria-label": "Durablehooks control plane",
           })
           .children(MarkIcon(h)),
@@ -116,7 +118,10 @@ export const ControlPlaneNoDeps = Html.component({
       tabs.map(([tag, label]) =>
         TabNavLink(h, {
           href: href(
-            tag === "Workspaces" || tag === "People" || tag === "Log"
+            tag === "Overview" ||
+              tag === "Workspaces" ||
+              tag === "People" ||
+              tag === "Log"
               ? AdminRoute[tag]({ search: {} })
               : AdminRoute[tag](),
           ),
@@ -133,6 +138,8 @@ export const ControlPlaneNoDeps = Html.component({
       // screen and a new page of a list updates the one that is there.
       const key = AdminRoute.printPath(route);
       switch (route._tag) {
+        case "Overview":
+          return OverviewPage(h, { key, props: { route, now } });
         case "Workspaces":
           return WorkspacesPage(h, { key, props: { route, now } });
         case "Workspace":
@@ -156,8 +163,8 @@ export const ControlPlaneNoDeps = Html.component({
               text: "There is nothing at this address in the control plane.",
               action: h.a
                 .class(buttonVariants({ variant: "outline", size: "sm" }))
-                .attr("href", href(AdminRoute.Workspaces({ search: {} })))
-                .children("Open Workspaces"),
+                .attr("href", href(AdminRoute.Overview({ search: {} })))
+                .children("Open the Overview"),
             }),
           );
       }

@@ -2,8 +2,8 @@
  * The control plane in a real browser, at its own address. A person with an
  * ordinary account cannot sign in there, and is told exactly what a wrong
  * password is told, so the door does not say who is an operator. The
- * operator signs in, is shown the control plane, finds their own sign-in in
- * the operator log, lets a new address sign up, which can then make an
+ * operator signs in, is shown the control plane, which opens on the
+ * Overview of every tenant, finds their own sign-in in the operator log, lets a new address sign up, which can then make an
  * account on the public site, and signs out.
  *
  * The documented promises: the control plane is its own Worker on its own
@@ -11,7 +11,9 @@
  * an address that is not an operator's is answered as a wrong password;
  * every sign-in and every change is in the operator log; an operator can
  * let an address sign up with no deploy (docs/definition.md, "Control
- * plane", "Sign-up").
+ * plane", "Sign-up"); the control plane opens on every tenant's usage,
+ * a few minutes behind at most, which the stacks here make a second
+ * (docs/usage.md, "What reads it").
  *
  * The hosted stack's operator is `operator@example.test`
  * (`support/LocalStack.ts`), on no sign-up list: an operator's address may
@@ -19,9 +21,11 @@
  * ordinary account, so it is made the way any account is, once: on a stack
  * that outlives runs it is already there.
  *
- * The second journey is what an operator does about a tenant: they find
- * its workspace, open an environment and see its deliveries with only the
- * destination's host; suspend it, which refuses its webhooks with 403 and
+ * The second journey is what an operator does about a tenant: they see
+ * its webhook counted on the Overview and on its workspace's usage within
+ * seconds (the stacks report usage every second, `usageFlushSeconds`);
+ * they find its workspace, open an environment and see its deliveries with
+ * only the destination's host; suspend it, which refuses its webhooks with 403 and
  * tells its tenant in the dashboard; resume it; disable the tenant's
  * account, which ends their dashboard session; enable it; find each of
  * these in the log with its reason; and delete the environment, which
@@ -71,7 +75,7 @@ const operatorPage = (chromePath: string) =>
     yield* page.navigate(`${hosted.adminUrl}/`);
     yield* page.says("Sign in to the control plane");
     yield* submit(page, { email: operatorAddress, password: Owner.password });
-    yield* page.says("Every workspace, across every tenant", "30 seconds");
+    yield* page.says("Every tenant at once", "30 seconds");
     return page;
   });
 
@@ -173,10 +177,12 @@ inChrome(
       yield* page.navigate(`${hosted.adminUrl}/`);
       yield* page.says("Sign in to the control plane");
       yield* submit(page, { email: operatorAddress, password: Owner.password });
-      yield* page.says("Workspaces", "30 seconds");
+      // It opens on the Overview, at the root, with the tabs beside it.
+      yield* page.says("Every tenant at once", "30 seconds");
       yield* page.says("Control plane");
       yield* page.says("Sign out");
-      expect(yield* page.address).toBe("/workspaces");
+      yield* page.shows('nav a[href="/workspaces"]');
+      expect(yield* page.address).toBe("/");
 
       // The log has that sign-in, which succeeded.
       yield* page.click('a[href="/log"]');
@@ -277,12 +283,58 @@ inChrome(
       });
       yield* dashboard.says("Deliveries per hour", "30 seconds");
 
-      // The operator finds the workspace by its name, and opens it.
+      // The operator opens the control plane on the Overview, which has
+      // heard of the webhook within seconds: something was received.
       const page = yield* operatorPage(chromePath);
+      yield* eventually(
+        Effect.gen(function* () {
+          yield* page.navigate(`${hosted.adminUrl}/`);
+          yield* page.shows("[data-slot=usage-figures]");
+          const received = yield* page.text(
+            "[data-slot=usage-figures] [data-slot=stat-value]",
+          );
+          return yield* holds(
+            "the Overview to count a webhook received",
+            received,
+            (count) => Number(count.replaceAll(",", "")) > 0,
+          );
+        }),
+        {
+          what: "the Overview to count the webhook",
+          within: "30 seconds",
+          every: "1 second",
+        },
+      );
+
+      // The operator finds the workspace by its name, and opens it.
+      yield* page.click('a[href="/workspaces"]');
+      yield* page.says("Every workspace, across every tenant");
       yield* submit(page, { q: name }, "[data-slot=search-form]");
       yield* page.says(name);
       yield* follow(page, name);
       yield* page.says("In the order they joined");
+
+      // Its usage: the one webhook its one environment received.
+      const workspaceScreen = yield* page.address;
+      yield* eventually(
+        Effect.gen(function* () {
+          yield* page.navigate(`${hosted.adminUrl}${workspaceScreen}`);
+          yield* page.says("In the order they joined");
+          const row = yield* page.evaluate(
+            `(() => { const link = [...document.querySelectorAll("main tbody a")].find((each) => each.textContent.trim() === "shop"); return link ? link.closest("tr").querySelector("[data-slot=received]").textContent : ""; })()`,
+          );
+          return yield* holds(
+            "the environment's row to count one received",
+            String(row),
+            (received) => received === "1",
+          );
+        }),
+        {
+          what: "the workspace's usage to count the webhook",
+          within: "30 seconds",
+          every: "1 second",
+        },
+      );
       yield* follow(page, "shop");
 
       // Its delivery, with the destination's host and nothing more of it.

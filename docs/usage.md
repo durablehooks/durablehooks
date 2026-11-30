@@ -5,8 +5,8 @@ already names, "No SQL across environments", with the way out it names: a
 feed from each environment into a store that can be asked about all of
 them.
 
-**What is built.** Slices 1 to 4 of the build plan: the whole pipeline,
-and the control plane's reads of it.
+**What is built.** Slices 1 to 5 of the build plan: the whole pipeline,
+and the control plane's reads of it and its screens.
 The meter: `contexts/usage` (the domain, and `Metering`, the object's
 side), and in `adapters/sqlite` the `usage_hours` table with its
 backfill, the counts written beside the chart's (`MeterRows.ts`) and
@@ -25,7 +25,17 @@ reads of section 4 under `/v1/directory/usage` (`UsageView.ts` copies
 them into the admin contract). Checked by
 `test/integration/usage.test.ts` (the pipeline and the reads, on the full
 stack) and `usage-object.test.ts` (the object's side, on a stack of its
-own). The control plane's screens (slice 5) are not built.
+own). The control plane's screens (slice 5): it opens on the Overview
+(`apps/web/src/admin/pages/overview/`), the Workspaces list has each
+workspace's received and failed over 7 days and a Busiest order (the
+ranked read), a workspace shows its usage over a window with each
+environment's, a deleted one included, and an environment a Usage
+section over 30 days beside its live Activity, shown for a deleted
+environment too. Each reads usage apart from the directory, so the
+directory's part stands when the ledger cannot answer. Checked by
+`apps/web/test/admin` and the journey
+`e2e/journeys/hosted/control-plane.test.ts`, whose stacks report usage
+every second.
 
 **What it is for.** Three things read one set of numbers:
 

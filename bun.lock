@@ -254,6 +254,7 @@
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/routing": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
         "@effect/ui": "catalog:",
         "@effect/ui-kit": "catalog:",
         "alchemy": "catalog:",

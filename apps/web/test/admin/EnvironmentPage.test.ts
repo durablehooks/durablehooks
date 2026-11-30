@@ -16,16 +16,23 @@ import {
   EnvironmentPageMessage,
   EnvironmentPageNoDeps,
   ReadEnvironmentAgain,
+  ReadEnvironmentUsageAgain,
   ResumeEnvironment,
   RevokeKey,
   SuspendEnvironment,
 } from "../../src/admin/pages/environments/EnvironmentPage.ts";
-import { DirectoryTag, LogTag } from "../../src/admin/queries/tags.ts";
+import {
+  DirectoryTag,
+  LogTag,
+  UsageTag,
+} from "../../src/admin/queries/tags.ts";
 import { AdminRoute } from "../../src/admin/routes.ts";
 import { Failure } from "../../src/admin/services/Failure.ts";
 import {
   environment,
   environmentId,
+  environmentUsage,
+  figure,
   keyId,
   now,
   operatorDelivery,
@@ -52,6 +59,7 @@ describe("EnvironmentPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        s.keepPending("usage");
         s.loaded("environment", operatorEnvironment());
 
         s.expect(HtmlLocator.role("heading", { name: "production" })).toExist();
@@ -104,6 +112,7 @@ describe("EnvironmentPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        s.keepPending("usage");
         s.loaded("environment", suspended);
 
         s.expect(Locator.attr("data-slot", "suspended")).toHaveText(
@@ -122,6 +131,7 @@ describe("EnvironmentPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        s.keepPending("usage");
         const { activity } = operatorEnvironment();
         s.loaded(
           "environment",
@@ -171,6 +181,7 @@ describe("EnvironmentPage", () => {
   it.effect("goes by the object's answer, not the directory's copy", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      s.keepPending("usage");
       // The directory says suspended; the object, which enforces it, does not.
       s.loaded(
         "environment",
@@ -193,6 +204,7 @@ describe("EnvironmentPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        s.keepPending("usage");
         const { activity } = operatorEnvironment();
         s.loaded(
           "environment",
@@ -233,10 +245,13 @@ describe("EnvironmentPage", () => {
   it.effect("says it is loading, gone, or out of reach with a retry", () =>
     Effect.gen(function* () {
       const loading = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      loading.keepPending("usage");
       loading.keepPending("environment");
       loading.expect(Locator.text("Loading…")).toExist();
 
       const gone = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+
+      gone.keepPending("usage");
       gone.loadFailed(
         "environment",
         new Failure({ reason: "not-found", message: "No such environment." }),
@@ -247,6 +262,7 @@ describe("EnvironmentPage", () => {
 
       // A 503 for the whole view: the object could not be reached.
       const unreachable = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      unreachable.keepPending("usage");
       unreachable.loadFailed(
         "environment",
         new Failure({
@@ -272,6 +288,7 @@ describe("EnvironmentPage", () => {
     () =>
       Effect.gen(function* () {
         const story = yield* Story.make(EnvironmentPageNoDeps, props);
+        story.keepPending("usage");
         story.loaded("environment", operatorEnvironment());
         story.send(EnvironmentPageMessage.ClickedSuspend());
         expect(story.model.asking).toBe("suspend");
@@ -308,6 +325,7 @@ describe("EnvironmentPage", () => {
   it.effect("asks before it suspends, in plain words", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      s.keepPending("usage");
       s.loaded("environment", operatorEnvironment());
       s.expect(HtmlLocator.role("alertdialog")).toBeAbsent();
       s.click(HtmlLocator.role("button", { name: "Suspend" })).expectNone();
@@ -327,6 +345,7 @@ describe("EnvironmentPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        s.keepPending("usage");
         s.loaded("environment", suspended);
         s.click(HtmlLocator.role("button", { name: "Resume" })).expectNone();
         s.expect(Locator.attr("data-slot", "consequences")).toHaveText(
@@ -362,6 +381,7 @@ describe("EnvironmentPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        s.keepPending("usage");
         s.loaded("environment", operatorEnvironment());
         s.click(HtmlLocator.role("button", { name: "Delete" })).expectNone();
 
@@ -420,6 +440,7 @@ describe("EnvironmentPage", () => {
     () =>
       Effect.gen(function* () {
         const story = yield* Story.make(EnvironmentPageNoDeps, props);
+        story.keepPending("usage");
         story.loaded("environment", operatorEnvironment());
         story
           .send(EnvironmentPageMessage.ClickedDelete())
@@ -442,6 +463,7 @@ describe("EnvironmentPage", () => {
   it.effect("goes to the workspace once the environment is deleted", () =>
     Effect.gen(function* () {
       const story = yield* Story.make(EnvironmentPageNoDeps, props);
+      story.keepPending("usage");
       story.loaded("environment", operatorEnvironment());
       story
         .send(EnvironmentPageMessage.ClickedDelete())
@@ -464,6 +486,7 @@ describe("EnvironmentPage", () => {
   it.effect("revokes a key with a reason, after naming it", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      s.keepPending("usage");
       s.loaded("environment", operatorEnvironment());
       s.click(HtmlLocator.role("button", { name: "Revoke ci" })).expectNone();
       s.expect(Locator.text('Revoke the key "ci"?')).toExist();
@@ -487,12 +510,136 @@ describe("EnvironmentPage", () => {
         route: route("7d"),
         now,
       });
+      s.keepPending("usage");
       s.loaded("environment", operatorEnvironment());
       s.expect(HtmlLocator.role("link", { name: "7d" })).toHaveAttribute(
         "aria-current",
         "true",
       );
       s.expect(Locator.text("requests in the last week")).toExist();
+    }),
+  );
+
+  it.effect(
+    "shows what it reported over 30 days beside its live activity, and says how they differ",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        s.loaded("environment", operatorEnvironment());
+        s.loaded("usage", environmentUsage());
+
+        const usage = Locator.attr("data-slot", "usage");
+        s.expect(usage).toHaveText(
+          /Usage.*over the last 30 days, by day.*kept for good.*Activity is read live/,
+        );
+        s.expect(Locator.inside(usage, figure("Received"))).toHaveText(
+          /9,000.*\+50\.0% on the 30 days before/,
+        );
+        // More failures than before is bad news, in its colour.
+        s.expect(
+          Locator.inside(
+            figure("Failed"),
+            Locator.attr("data-direction", "up"),
+          ),
+        ).toExist();
+        s.expect(
+          HtmlLocator.role("list", { name: "Deliveries per day" }),
+        ).toExist();
+        s.expect(
+          HtmlLocator.role("listitem", {
+            name: "27 Nov: 229 delivered, 60 failed",
+          }),
+        ).toExist();
+        s.expect(Locator.text("48.2 MB of 10 GB")).toExist();
+        s.expect(
+          HtmlLocator.role("meter", { name: "Storage of production" }),
+        ).toHaveAttribute("aria-valuenow", "0.5");
+        s.expect(Locator.text("5m ago, 27 Nov, 11:55:00 UTC")).toExist();
+        s.expect(Locator.text("Final report")).toBeAbsent();
+        // The activity is still the object's, over its own window.
+        s.expect(Locator.text("requests in the last day")).toExist();
+      }),
+  );
+
+  it.effect("says when nothing was reported or measured yet", () =>
+    Effect.gen(function* () {
+      const never = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      never.loaded("environment", operatorEnvironment());
+      never.loadFailed(
+        "usage",
+        new Failure({ reason: "not-found", message: "Never heard of it." }),
+      );
+      never.expect(Locator.text("Nothing reported yet")).toExist();
+
+      const unmeasured = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      unmeasured.loaded("environment", operatorEnvironment());
+      unmeasured.loaded(
+        "usage",
+        environmentUsage({ storage: null, lastReportAt: null }),
+      );
+      unmeasured.expect(Locator.text("Not measured yet")).toExist();
+      unmeasured.expect(HtmlLocator.role("meter")).toBeAbsent();
+    }),
+  );
+
+  it.effect(
+    "keeps the live screen when its usage cannot be read, and reads it again",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        s.loaded("environment", operatorEnvironment());
+        s.loadFailed(
+          "usage",
+          new Failure({
+            reason: "unreachable",
+            message: "The usage ledger could not answer.",
+          }),
+        );
+        s.expect(Locator.text("1,204")).toExist();
+        s.expect(HtmlLocator.role("button", { name: "Suspend" })).toExist();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "usage"),
+            HtmlLocator.role("alert"),
+          ),
+        ).toHaveText(/The usage ledger could not answer/);
+        s.click(HtmlLocator.role("button", { name: "Try again" })).expectExact(
+          ReadEnvironmentUsageAgain,
+        );
+        expect(s.pending[0]?.command.invalidates).toEqual([UsageTag]);
+        s.resolve(ReadEnvironmentUsageAgain, Component.noop);
+      }),
+  );
+
+  it.effect("shows a deleted environment's usage, which the ledger keeps", () =>
+    Effect.gen(function* () {
+      const gone = new Failure({ reason: "not-found", message: "Gone." });
+      const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      s.loadFailed("environment", gone);
+      s.loaded(
+        "usage",
+        environmentUsage({
+          finalReportAt: DateTime.makeUnsafe("2026-11-25T08:00:00Z"),
+        }),
+      );
+      s.expect(HtmlLocator.role("alert")).toHaveText(
+        /This environment was deleted.*25 Nov, 08:00:00 UTC/,
+      );
+      s.expect(
+        HtmlLocator.role("link", { name: "Open its workspace" }),
+      ).toHaveAttribute("href", `/workspaces/${workspaceId}`);
+      s.expect(Locator.attr("data-slot", "usage")).toExist();
+      s.expect(Locator.text("Final report")).toExist();
+      s.expect(HtmlLocator.role("button", { name: "Delete" })).toBeAbsent();
+
+      // Never heard of by either: no such environment, and nothing more.
+      const nowhere = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      nowhere.loadFailed("environment", gone);
+      nowhere.loadFailed("usage", gone);
+      nowhere
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText(/No such environment/);
+      nowhere.expect(Locator.attr("data-slot", "usage")).toBeAbsent();
     }),
   );
 });

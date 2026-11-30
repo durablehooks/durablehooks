@@ -245,21 +245,38 @@ Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
 the way in, the way out for an account that is not an operator's, or
 `pages/ControlPlane.ts`: the layout (the bar, the tabs, sign-out) and the
-screen the address names. `services/` holds the admin contract's client,
+screen the address names. It opens on `pages/overview/OverviewPage.ts`
+at `/`: every tenant's usage over a window in the address (figures
+against the window before, a chart, the directory's sizes, the busiest
+and most failing workspaces, storage, reports not recorded), from the
+ledger, a few minutes behind. Usage is always a read of its own beside
+the directory's (`queries/GetUsageOverview.ts`, `ListWorkspacesUsage`,
+`RankWorkspaces`, `GetWorkspaceUsage`, `GetEnvironmentUsage`, tagged
+`UsageTag`, read again each minute), so a screen draws from the
+directory and gains its numbers, and says so in one line when they cannot
+be read. `services/` holds the admin contract's client,
 the three sign-in endpoints the admin origin passes on, and `Failure`;
 `components/` holds `Problem` (a list that could not be read, with a
 retry where nothing answered), `ReasonDialog` (the question before a
 change: what will and will not happen, the reason the log keeps, and for
 what cannot be undone a word to type before it can be confirmed),
 `Search` (the field that narrows a list, kept in the address), `Marks`
-(Suspended, Disabled) and `Delivery` (a delivery's status and last
-response, said apart from the dashboard's); `domain/Actions.ts` the
+(Suspended, Disabled), `Delivery` (a delivery's status and last
+response, said apart from the dashboard's) and `Usage` (a window's
+figures, its chart, a database against its limit, a table of workspaces
+by usage); `domain/Usage.ts` usage in words: a meter read out of the
+ledger's record (missing is zero), the share failed, a figure against
+the window before (never a percentage of nothing), a window's words;
+`domain/Actions.ts` the
 operator log in words, each action named and never claimed as done, and
 where its target's screen is; `domain/People.ts` "last active", said no
 more precisely than it is known. A list's detail screens are under its
 folder (`workspaces/WorkspacePage.ts`, `people/PersonPage.ts`), an
 environment is `environments/EnvironmentPage.ts`, and `tabOf` in
-`routes.ts` keeps the list's tab current on them.
+`routes.ts` keeps the list's tab current on them. What the control plane
+shares with the dashboard is in the component library: `#ui/chart`
+(with `chartCeiling`), `#ui/trend` (a figure's move, an arrow only when
+it moved), `#ui/gauge` (a share of a limit), and `Format.storage`.
 
 Inside the site (`src/site`): `pages/` has one component per page, and the
 home page's sections under `pages/home/`; `components/` what pages share;
@@ -835,7 +852,8 @@ As "Add a dashboard screen", in `apps/web/src/admin`:
    in `ScreenRoute` so the layout draws it.
 2. A `Query` per read in `admin/queries/`, on `AdminClient`, failures
    mapped with `Failure.from`; give it the tag of what it reads
-   (`queries/tags.ts`).
+   (`queries/tags.ts`). A usage read is a query of its own, apart from
+   the directory's, with `UsageTag` and a minute's `refetchInterval`.
 3. The component in `admin/pages/`, exported as `XPageNoDeps` and `XPage`.
    A command that changes something names `LogTag` in `invalidates`, as
    every change is in the operator log, and asks first with

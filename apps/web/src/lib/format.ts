@@ -35,6 +35,27 @@ export const bytes = (value: number): string => {
   return `${(value / 1024 / 1024).toFixed(1)} MB`;
 };
 
+/**
+ * How much a database holds: `640 B`, `48.2 MB`, `10 GB`. In the decimal
+ * units storage limits are stated in, so a database at its limit reads as
+ * the limit does; a body's size is `bytes`, which counts as the CLI does.
+ */
+export const storage = (value: number): string => {
+  const units = ["B", "KB", "MB", "GB", "TB"] as const;
+  let scaled = value;
+  let unit = 0;
+  while (scaled >= 1000 && unit < units.length - 1) {
+    scaled /= 1000;
+    unit += 1;
+  }
+  // A tenth where it says something; never `10.0 GB`.
+  const shown =
+    unit === 0 || scaled >= 100 || Number.isInteger(Number(scaled.toFixed(1)))
+      ? String(Math.round(scaled))
+      : scaled.toFixed(1);
+  return `${shown} ${units[unit]}`;
+};
+
 /** A length of time in milliseconds: `61 ms`, `1.4 s`, `30.0 s`. */
 export const duration = (millis: number): string =>
   millis < 1000 ? `${millis} ms` : `${(millis / 1000).toFixed(1)} s`;

@@ -42,6 +42,8 @@ import {
   ChartSegment,
   ChartXAxis,
   ChartYAxis,
+  chartCeiling,
+  chartShare,
 } from "#ui/chart";
 import { Code, CodeBlock } from "#ui/code";
 import { Page, PageHeader } from "#ui/page";
@@ -80,19 +82,6 @@ const windows: ReadonlyArray<{
   { window: "24h", label: "24h", before: "the day before", chart: "hour" },
   { window: "7d", label: "7d", before: "the week before", chart: "6 hours" },
 ];
-
-/**
- * A round number at or above the tallest bar, so the axis reads in steps a
- * person would choose: 1, 2, 5, 10, 20, 50 and so on.
- */
-const ceiling = (tallest: number): number => {
-  if (tallest <= 4) return 4;
-  const magnitude = 10 ** Math.floor(Math.log10(tallest));
-  for (const step of [1, 2, 4, 5, 10]) {
-    if (tallest <= step * magnitude) return step * magnitude;
-  }
-  return 10 * magnitude;
-};
 
 /** When a bar starts, as the axis and a bar's label say it. */
 const stepLabel = (window: Window, step: ActivityStep): string =>
@@ -235,13 +224,13 @@ export const OverviewPageNoDeps = Html.component({
     };
 
     const chart = (activity: Activity) => {
-      const top = ceiling(
+      const top = chartCeiling(
         Math.max(
           0,
           ...activity.steps.map((step) => step.delivered + step.failed),
         ),
       );
-      const share = (count: number) => `${((count / top) * 100).toFixed(2)}%`;
+      const share = (count: number) => chartShare(count, top);
       const { steps } = activity;
       const marks = [0, 0.25, 0.5, 0.75].map(
         (at) => steps[Math.floor(at * steps.length)],
