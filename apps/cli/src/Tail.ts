@@ -1,264 +1,201 @@
 /**
- * What `dh tail` has seen, and what is new each time it looks again.
+ * `dh tail`'s connection: a watcher's socket to the environment's object,
+ * through the API, held for as long as the command runs (docs/relay.md,
+ * section 1, "Watchers"). What a frame and a close mean is `TailRules.ts`;
+ * the socket, the heartbeat, the check before each connection and the
+ * waits are `RelaySocket.ts`, shared with `dh listen`.
  *
- * `dh tail` watches an environment by asking the API's list endpoints over
- * and over: there is no stream to subscribe to yet. Identifiers sort by
- * creation time (`PrefixedId`), so "new" means an identifier after the
- * newest one seen, and nothing else needs remembering about old items.
- *
- * It shows three things: each request as it is received, each attempt at
- * a delivery that failed and will be retried, and each delivery once it has
- * an outcome. A delivery first seen while pending is kept until it settles,
- * and asked about by itself until then, since it has long left the first
- * page of a busy environment by the time it does. Its attempts are counted
- * as it is watched, so one that keeps failing is not silent for the day its
- * retries take. What was there before tail started is not shown: it is what
- * `dh requests list` is for.
- *
- * Deliveries can wait a long time (one for `dh listen` waits up to an hour
- * for its machine), so following them is bounded: each look asks about at
- * most `followPerLook` of them, those asked about longest ago, and at most
- * `maxFollowed` are kept. Past that, the longest waiting is let go, and its
- * outcome is not shown.
- *
- * The rules are pure, so they are tested without a stack; `newerThan` is
- * the one effect, the paging each look does.
+ * - The first connection asks for rows from now; each later one for the
+ *   rows after the last it was told, so nothing between two sockets is
+ *   lost, and the cursor outlives every connection.
+ * - A row that prints is read over the API (`read`, the caller's). The
+ *   reads run beside the socket, at most `readsAtOnce` at a time, and are
+ *   printed in the order of the rows, however they finish. A read the API
+ *   could not answer (a 503, nothing answering) is asked again a few times,
+ *   and then said on stderr not to be shown; any other failure is the
+ *   command's, and stops it, as a refused credential stops any command.
+ * - When it stops of its own accord, what was read is printed first.
  */
-import { Delivery } from "@durablehooks/delivery/domain/Delivery";
-import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRequest";
-import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
-import { Effect, Schema } from "effect";
+import { protocolVersion, WatchFrame } from "@durablehooks/api/Relay";
+import {
+  Duration,
+  Effect,
+  Fiber,
+  Option,
+  Queue,
+  Random,
+  type Redacted,
+  Ref,
+  Schema,
+  Semaphore,
+} from "effect";
+import * as RelayRules from "./RelayRules.ts";
+import * as RelaySocket from "./RelaySocket.ts";
+import * as TailRules from "./TailRules.ts";
 
-/**
- * One line of `dh tail`, and with `--json` one object per line:
- *
- * - `Received`: a request arrived.
- * - `Retrying`: an attempt at a delivery failed and another is scheduled.
- *   The delivery is as it was then: still pending, its last attempt's
- *   outcome on it, `attemptCount` the attempts so far and `readyAt` when
- *   the next is. One per look that found more attempts than the last: two
- *   failed between two looks are one event.
- * - `Settled`: a delivery has its outcome, delivered or failed.
- */
-export const TailEvent = Schema.Union([
-  Schema.TaggedStruct("Received", { request: ReceivedRequestSummary }),
-  Schema.TaggedStruct("Retrying", { delivery: Delivery }),
-  Schema.TaggedStruct("Settled", { delivery: Delivery }),
-]);
-export type TailEvent = typeof TailEvent.Type;
+/** What happened, for `dh tail` to tell its user. */
+export type Event =
+  /** The stream started: the first time, or `again` after a reconnect. */
+  | { readonly _tag: "Watching"; readonly again: boolean }
+  /** Rows asked for will never be sent. */
+  | { readonly _tag: "Missed" }
+  | {
+      readonly _tag: "Lost";
+      readonly ending: RelayRules.Ending;
+      readonly retryInMillis: number;
+    }
+  /** A line to print. */
+  | { readonly _tag: "Show"; readonly event: TailRules.TailEvent }
+  /** The API did not answer for what a row needed: it is not shown. */
+  | { readonly _tag: "Unread"; readonly show: TailRules.Show };
 
-/** A delivery watched while it is pending, and the attempts seen so far. */
-export interface Watched {
-  readonly id: DeliveryId;
-  readonly attemptCount: number;
-}
-
-export interface Seen {
-  /** The newest request seen, or `null` when there was none. */
-  readonly lastRequest: RequestId | null;
-  /** The newest delivery seen, or `null` when there was none. */
-  readonly lastDelivery: DeliveryId | null;
+export interface Options<E, R> {
+  /** The API's base URL, `http://` or `https://`. */
+  readonly apiUrl: string;
+  readonly environmentId: string;
+  readonly token: Option.Option<Redacted.Redacted>;
   /**
-   * Deliveries seen pending since tail started, waiting for an outcome:
-   * the one asked about longest ago first.
+   * Reads what a row needs, and says what to print: nothing when what it
+   * names is gone, or has moved on.
    */
-  readonly pending: ReadonlyArray<Watched>;
+  readonly read: (
+    show: TailRules.Show,
+  ) => Effect.Effect<Option.Option<TailRules.TailEvent>, E, R>;
+  readonly report: (event: Event) => Effect.Effect<void>;
 }
 
-/** The most pending deliveries one look asks about. */
-export const followPerLook = 8;
+/** The most reads under way at once. */
+export const readsAtOnce = 8;
 
-/** The most pending deliveries followed at once. */
-export const maxFollowed = 500;
+/** How many times a read the API did not answer is made before giving up. */
+export const readTries = 4;
 
-/** Where tail starts: after the newest of each, as the first pages show. */
-export const start = (
-  requests: ReadonlyArray<{ readonly id: RequestId }>,
-  deliveries: ReadonlyArray<{ readonly id: DeliveryId }>,
-): Seen => ({
-  lastRequest: requests[0]?.id ?? null,
-  lastDelivery: deliveries[0]?.id ?? null,
-  pending: [],
-});
+const decodeWatch = Schema.decodeUnknownOption(WatchFrame);
 
-const isAfter = (id: string, mark: string | null): boolean =>
-  mark === null || id > mark;
-
-/**
- * The pending deliveries to ask about in this look, and what has been seen
- * once they have been: they go to the back, so the next look asks others.
- */
-export const toFollow = (
-  seen: Seen,
-): { readonly ask: ReadonlyArray<DeliveryId>; readonly seen: Seen } => {
-  const asked = seen.pending.slice(0, followPerLook);
-  return {
-    ask: asked.map((watched) => watched.id),
-    seen: {
-      ...seen,
-      pending: [...seen.pending.slice(asked.length), ...asked],
-    },
-  };
-};
-
-/**
- * The items of a newest-first page that come after `mark`, and whether the
- * page reached it: when it did not, the next page may hold more new ones.
- */
-export const newer = <A extends { readonly id: string }>(
-  items: ReadonlyArray<A>,
-  mark: string | null,
-): { readonly fresh: ReadonlyArray<A>; readonly reachedMark: boolean } => {
-  const fresh = items.filter((item) => isAfter(item.id, mark));
-  return { fresh, reachedMark: fresh.length < items.length };
-};
-
-const byId = <A extends { readonly id: string }>(a: A, b: A) =>
-  a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-
-/**
- * A list's item as the arrival it records. The list also says where the
- * request's deliveries stood when it was read, which is no part of the
- * request having arrived, and tail says what becomes of each delivery in
- * an event of its own.
- */
-const arrival = (item: ReceivedRequestSummary): ReceivedRequestSummary =>
-  new ReceivedRequestSummary({
-    id: item.id,
-    environmentId: item.environmentId,
-    receivedAt: item.receivedAt,
-    method: item.method,
-    path: item.path,
-    query: item.query,
-    source: item.source,
-    contentType: item.contentType,
-    bodySize: item.bodySize,
+/** The watcher's address: the API's, as `ws://` or `wss://`, with the query. */
+export const watchUrl = (
+  options: { readonly apiUrl: string; readonly environmentId: string },
+  cursor: TailRules.Cursor,
+): string =>
+  RelayRules.relayUrl(options.apiUrl, options.environmentId, {
+    protocol: protocolVersion,
+    events: TailRules.eventsFrom(cursor),
   });
 
-/** Past `maxFollowed`, lets go of those waiting longest: the oldest ids. */
-const withinLimit = (
-  followed: ReadonlyArray<Watched>,
-): ReadonlyArray<Watched> => {
-  if (followed.length <= maxFollowed) {
-    return followed;
-  }
-  const oldest = new Set(
-    followed
-      .map((watched) => watched.id)
-      .sort()
-      .slice(0, followed.length - maxFollowed),
-  );
-  return followed.filter((watched) => !oldest.has(watched.id));
-};
-
 /**
- * Takes in what one look found: requests after `lastRequest`, deliveries
- * after `lastDelivery`, and the pending deliveries as they are now. Gives
- * what to show, oldest first, and what has been seen after it.
+ * Watches until the relay says to stop, and returns why. `check` is the
+ * ordinary API call made before each connection.
  */
-export const observe = (
-  seen: Seen,
-  requests: ReadonlyArray<ReceivedRequestSummary>,
-  deliveries: ReadonlyArray<Delivery>,
-): { readonly seen: Seen; readonly events: ReadonlyArray<TailEvent> } => {
-  const events: Array<TailEvent> = [];
-  const freshRequests = requests
-    .filter((request) => isAfter(request.id, seen.lastRequest))
-    .sort(byId);
-  for (const request of freshRequests) {
-    events.push({ _tag: "Received", request: arrival(request) });
-  }
-
-  const waiting = new Map(
-    seen.pending.map((watched) => [watched.id, watched.attemptCount]),
-  );
-  const newlyPending: Array<DeliveryId> = [];
-  let lastDelivery = seen.lastDelivery;
-  const retrying: Array<Delivery> = [];
-  const settled: Array<Delivery> = [];
-  for (const delivery of [...deliveries].sort(byId)) {
-    const isNew = isAfter(delivery.id, seen.lastDelivery);
-    const before = waiting.get(delivery.id);
-    if (!isNew && before === undefined) {
-      continue;
-    }
-    if (isNew && isAfter(delivery.id, lastDelivery)) {
-      lastDelivery = delivery.id;
-    }
-    if (delivery.status !== "pending") {
-      waiting.delete(delivery.id);
-      settled.push(delivery);
-      continue;
-    }
-    // More attempts than last time, and still pending: the last failed,
-    // and another is to come.
-    if (delivery.attemptCount > (before ?? 0)) {
-      retrying.push(delivery);
-    }
-    if (before === undefined) {
-      newlyPending.push(delivery.id);
-    }
-    waiting.set(delivery.id, delivery.attemptCount);
-  }
-  // The order they were asked about in is kept, the new ones last.
-  const watched = (id: DeliveryId): ReadonlyArray<Watched> => {
-    const attemptCount = waiting.get(id);
-    return attemptCount === undefined ? [] : [{ id, attemptCount }];
-  };
-  const kept = withinLimit([
-    ...seen.pending.flatMap((each) => watched(each.id)),
-    ...newlyPending.flatMap(watched),
-  ]);
-  for (const delivery of retrying) {
-    events.push({ _tag: "Retrying", delivery });
-  }
-  // In the order the outcomes came, as a person watching would see them.
-  settled.sort((a, b) => {
-    const at = (d: Delivery) =>
-      (d.completedAt ?? d.createdAt).epochMilliseconds;
-    return at(a) - at(b) || byId(a, b);
-  });
-  for (const delivery of settled) {
-    events.push({ _tag: "Settled", delivery });
-  }
-
-  return {
-    seen: {
-      lastRequest: freshRequests.at(-1)?.id ?? seen.lastRequest,
-      lastDelivery,
-      pending: kept,
-    },
-    events,
-  };
-};
-
-/** Every item newer than `mark`, across as many pages as that takes. */
-export const newerThan = <
-  A extends { readonly id: string },
-  Id extends string,
-  E,
-  R,
->(
-  page: (
-    before: Id | undefined,
-  ) => Effect.Effect<
-    { readonly items: ReadonlyArray<A>; readonly next: Id | null },
-    E,
-    R
-  >,
-  mark: string | null,
-): Effect.Effect<ReadonlyArray<A>, E, R> =>
+export const run = <E, R, E2, R2>(
+  options: Options<E, R>,
+  check: Effect.Effect<void, E2, R2>,
+): Effect.Effect<TailRules.Stop, E | E2, R | R2> =>
   Effect.gen(function* () {
-    const found: Array<A> = [];
-    let before: Id | undefined;
-    while (true) {
-      const { items, next } = yield* page(before);
-      const { fresh, reachedMark } = newer(items, mark);
-      found.push(...fresh);
-      if (reachedMark || next === null) {
-        return found;
+    const scope = yield* Effect.scope;
+    const cursor = yield* Ref.make(TailRules.start);
+    const reading = yield* Semaphore.make(readsAtOnce);
+    // The reads in the order of their rows, then `None` once it stops.
+    // Unbounded, so the socket is never kept waiting by a slow read, and
+    // its `pong`s are read in time; the semaphore bounds the reads.
+    const lines =
+      yield* Queue.unbounded<
+        Option.Option<Fiber.Fiber<Option.Option<TailRules.TailEvent>, E>>
+      >();
+
+    /** One read, asked again while the API does not answer. */
+    const readOne = (show: TailRules.Show) =>
+      Effect.gen(function* () {
+        let failures = 0;
+        while (true) {
+          const result = yield* Effect.result(options.read(show));
+          if (result._tag === "Success") {
+            return result.success;
+          }
+          if (!RelayRules.isPassing(result.failure)) {
+            return yield* Effect.fail(result.failure);
+          }
+          failures++;
+          if (failures >= readTries) {
+            yield* options.report({ _tag: "Unread", show });
+            return Option.none<TailRules.TailEvent>();
+          }
+          yield* Effect.sleep(
+            Duration.millis(
+              RelayRules.backoffMillis(failures - 1, yield* Random.next),
+            ),
+          );
+        }
+      });
+
+    const printing = yield* Effect.gen(function* () {
+      while (true) {
+        const next = yield* Queue.take(lines);
+        if (Option.isNone(next)) return;
+        const shown = yield* Fiber.join(next.value);
+        if (Option.isSome(shown)) {
+          yield* options.report({ _tag: "Show", event: shown.value });
+        }
       }
-      before = next;
-    }
-  });
+    }).pipe(Effect.forkIn(scope));
+
+    let watchedBefore = false;
+    const connectOnce = Effect.gen(function* () {
+      let watched = false;
+      const handle = (text: string, session: RelaySocket.Session) =>
+        Effect.gen(function* () {
+          const frame = decodeWatch(text);
+          if (Option.isNone(frame)) return;
+          const [next, step] = TailRules.onFrame(
+            yield* Ref.get(cursor),
+            frame.value,
+          );
+          yield* Ref.set(cursor, next);
+          switch (step._tag) {
+            case "Watching":
+              watched = true;
+              yield* session.beat(step.heartbeatSeconds);
+              yield* options.report({ _tag: "Watching", again: watchedBefore });
+              watchedBefore = true;
+              if (step.missed) {
+                yield* options.report({ _tag: "Missed" });
+              }
+              return;
+            case "Show": {
+              // Read beside the socket, in the command's scope, so a read
+              // outlives the connection it came on; printed in this order.
+              const fiber = yield* reading
+                .withPermits(1)(readOne(step.show))
+                .pipe(Effect.forkIn(scope));
+              return yield* Queue.offer(lines, Option.some(fiber));
+            }
+            case "Skip":
+              return;
+          }
+        });
+      const ending = yield* RelaySocket.hold(
+        watchUrl(options, yield* Ref.get(cursor)),
+        options.token,
+        handle,
+      );
+      return {
+        answered: watched,
+        ending,
+        next: TailRules.after(ending),
+      } satisfies RelaySocket.Connected<TailRules.Stop>;
+    });
+
+    const watching = RelaySocket.keep({
+      connect: connectOnce,
+      check,
+      lost: (ending, retryInMillis) =>
+        options.report({ _tag: "Lost", ending, retryInMillis }),
+    });
+    // A read that fails stops the command at once, socket and all.
+    const stop = yield* Effect.raceFirst(
+      watching,
+      Fiber.join(printing).pipe(Effect.andThen(Effect.never)),
+    );
+    yield* Queue.offer(lines, Option.none());
+    yield* Fiber.join(printing);
+    return stop;
+  }).pipe(Effect.scoped);

@@ -1,0 +1,200 @@
+/**
+ * What `dh tail` does with each frame and each close of its watcher's
+ * socket (docs/relay.md, section 1, "Watchers"), and what it prints. Pure,
+ * so every case is tested in a table; `Tail.ts` holds the socket and does
+ * what these rules say.
+ *
+ * The environment tells a watcher each row of its change log, in order,
+ * numbered. Tail remembers only the number of the last row it was told
+ * (`Cursor`), connects again from there, and skips a row it has had: two
+ * of the object's publishes can send one twice. It starts from now, so what
+ * was there before it started is not shown: that is what
+ * `dh requests list` is for.
+ *
+ * A row says what happened but not all a line shows, so tail reads the
+ * rest over the API (`Show`): the request, for a `RequestReceived`, and the
+ * delivery, for an `AttemptRecorded`. Every attempt is recorded through one
+ * path, a sender's report and the sweep giving up alike, so every way a
+ * delivery settles comes as an `AttemptRecorded`. The other kinds, and any
+ * this build does not know, print nothing.
+ *
+ * Closes: as every relay socket (`RelayRules.ts`), and 4005, the
+ * environment has as many watchers as it allows, stops it.
+ */
+import {
+  type Change,
+  CloseCode,
+  eventOf,
+  watcherLimit,
+  type WatchDown,
+} from "@durablehooks/api/Relay";
+import { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import {
+  type ReceivedRequest,
+  ReceivedRequestSummary,
+} from "@durablehooks/delivery/domain/ReceivedRequest";
+import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Option, Schema } from "effect";
+import * as RelayRules from "./RelayRules.ts";
+
+/**
+ * One line of `dh tail`, and with `--json` one object per line:
+ *
+ * - `Received`: a request arrived.
+ * - `Retrying`: an attempt at a delivery failed and another is scheduled.
+ *   The delivery is as it was then: still pending, its last attempt's
+ *   outcome on it, `attemptCount` the attempts so far and `readyAt` when
+ *   the next is.
+ * - `Settled`: a delivery has its outcome, delivered or failed.
+ */
+export const TailEvent = Schema.Union([
+  Schema.TaggedStruct("Received", { request: ReceivedRequestSummary }),
+  Schema.TaggedStruct("Retrying", { delivery: Delivery }),
+  Schema.TaggedStruct("Settled", { delivery: Delivery }),
+]);
+export type TailEvent = typeof TailEvent.Type;
+
+/** Where tail is in the change log, across all its connections. */
+export interface Cursor {
+  /** The last row it was told of, or where its last `Watching` started. */
+  readonly last: Option.Option<number>;
+}
+
+/** Before the first connection: nothing seen, so it starts from now. */
+export const start: Cursor = { last: Option.none() };
+
+/** What to ask for on connecting: from now, or after the last row seen. */
+export const eventsFrom = (cursor: Cursor): string =>
+  Option.match(cursor.last, {
+    onNone: () => "now",
+    onSome: (sequence) => String(sequence),
+  });
+
+/** What tail must read over the API to print a row. */
+export type Show =
+  | { readonly _tag: "Request"; readonly requestId: RequestId }
+  | {
+      readonly _tag: "Attempt";
+      readonly deliveryId: DeliveryId;
+      /** The attempt's number: the delivery's `attemptCount` it left. */
+      readonly number: number;
+      /** Whether the attempt settled the delivery. */
+      readonly settled: boolean;
+    };
+
+/** What to do about a frame. */
+export type Step =
+  /** The stream starts: beat at this pace, and say so if rows were lost. */
+  | {
+      readonly _tag: "Watching";
+      readonly heartbeatSeconds: number;
+      readonly missed: boolean;
+    }
+  /** Read this, then print it, in the order of the rows. */
+  | { readonly _tag: "Show"; readonly show: Show }
+  /** A row seen before, or one that prints nothing. */
+  | { readonly _tag: "Skip" };
+
+/** What a row asks tail to read, if it prints anything. */
+export const toShow = (change: Change): Option.Option<Show> =>
+  Option.flatMap(eventOf(change), (event): Option.Option<Show> => {
+    switch (event._tag) {
+      case "RequestReceived":
+        return Option.some({ _tag: "Request", requestId: event.requestId });
+      case "AttemptRecorded":
+        return Option.some({
+          _tag: "Attempt",
+          deliveryId: event.deliveryId,
+          number: event.number,
+          settled: event.deliveryStatus !== "pending",
+        });
+      default:
+        return Option.none();
+    }
+  });
+
+export const onFrame = (
+  cursor: Cursor,
+  frame: WatchDown,
+): readonly [Cursor, Step] => {
+  switch (frame._tag) {
+    case "Watching":
+      // The stream resumes after `after`, whatever was asked: past the
+      // replay bound it is the newest row, which may be below a sequence
+      // asked for that the log never reached.
+      return [
+        { last: Option.some(frame.after) },
+        {
+          _tag: "Watching",
+          heartbeatSeconds: frame.heartbeatSeconds,
+          missed: frame.missed,
+        },
+      ];
+    case "Change": {
+      if (Option.isSome(cursor.last) && frame.sequence <= cursor.last.value) {
+        return [cursor, { _tag: "Skip" }];
+      }
+      const next: Cursor = { last: Option.some(frame.sequence) };
+      return [
+        next,
+        Option.match(toShow(frame), {
+          onNone: (): Step => ({ _tag: "Skip" }),
+          onSome: (show): Step => ({ _tag: "Show", show }),
+        }),
+      ];
+    }
+  }
+};
+
+/** A request as the line that says it arrived. */
+export const received = (request: ReceivedRequest): TailEvent => ({
+  _tag: "Received",
+  request: request.summary,
+});
+
+/**
+ * What an attempt prints, from the delivery as it was read. Read after the
+ * row was written, the delivery may have moved on (another attempt, a
+ * replay): then it prints nothing, since the row that moved it on is in the
+ * stream too, and says what it became.
+ */
+export const attempted = (
+  show: Extract<Show, { readonly _tag: "Attempt" }>,
+  delivery: Delivery,
+): Option.Option<TailEvent> => {
+  if (delivery.attemptCount !== show.number) {
+    return Option.none();
+  }
+  if (show.settled) {
+    return delivery.status === "pending"
+      ? Option.none()
+      : Option.some({ _tag: "Settled", delivery });
+  }
+  return delivery.status === "pending"
+    ? Option.some({ _tag: "Retrying", delivery })
+    : Option.none();
+};
+
+/** Why `dh tail` stops of its own accord. */
+export type Stop = { readonly _tag: "Full" } | RelayRules.ProtocolStop;
+
+export const after = (ending: RelayRules.Ending): RelayRules.Next<Stop> =>
+  ending._tag === "Closed" && ending.code === CloseCode.full
+    ? { _tag: "Stop", stop: { _tag: "Full" } }
+    : RelayRules.afterClose(ending);
+
+/** What `dh tail` says when it stops of its own accord. */
+export const stopMessage = (stop: Stop): string => {
+  switch (stop._tag) {
+    case "Full":
+      return `This environment is already watched as many times as it allows (${watcherLimit}), so dh tail has stopped. Close another dh tail or dashboard tab watching it, then run \`dh tail\` again.`;
+    case "Outdated":
+    case "Unreadable":
+      return RelayRules.protocolStopMessage(stop, "tail");
+  }
+};
+
+/** What tail says when rows it asked for will never be sent. */
+export const missedMessage =
+  "Some of what happened while dh tail was connecting again is not shown: it was too much to catch up on. Run `dh requests list` or `dh deliveries list` to see it.";

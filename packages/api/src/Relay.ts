@@ -172,8 +172,9 @@ export const CloseCode = {
    * The environment already has as many watchers as it allows
    * (`watcherLimit`). Sent to the newcomer, whose socket is opened only to
    * be closed with it, since a refused upgrade cannot be told apart from
-   * no server. Connect again later, backing off; the watchers already
-   * there are left alone.
+   * no server. The watchers already there are left alone; what the
+   * newcomer does next is its own (`dh tail` stops and says so, the
+   * dashboard goes back to asking).
    */
   full: 4005,
   /**

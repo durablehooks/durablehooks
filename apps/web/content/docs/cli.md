@@ -95,7 +95,6 @@ where its ingest is, so there is no address to give.
 ```bash
 dh tail                                 # each request and delivery, until Ctrl-C
 dh tail --json                          # one event per line, for a script
-dh tail --interval 5000                 # look every 5 s (default 1000 ms, at least 100)
 
 dh requests list                        # newest first, 50 at a time
 dh requests list --source stripe --since 24h
@@ -110,11 +109,17 @@ dh deliveries get dlv_01...
 dh activity --window 24h                # counts over 1h, 24h or 7d
 ```
 
-`dh tail` ends on Ctrl-C with exit code 0. A list shows up to 100 with `--limit`, and the next page with `--before` and
-the last id shown. `--since` takes `90m`, `24h`, `7d` and the like.
+`dh tail` follows the environment live, from the moment it starts: what
+arrived before is what `dh requests list` is for. It prints a line for each
+request as it arrives, for each attempt that failed and will be retried,
+with the time of the next one, and when each delivery settles, whoever sent
+it, `dh listen` included. If its connection drops, it connects again and
+carries on where it left off; if it was away too long to catch up, it says
+so. It ends on Ctrl-C with exit code 0. An environment can be followed
+by up to 32 at once; one more stops at the start, saying so.
 
-`dh tail` prints a line for each attempt that failed and will be retried,
-with the time of the next one, and a line when the delivery settles.
+A list shows up to 100 with `--limit`, and the next page with `--before`
+and the last id shown. `--since` takes `90m`, `24h`, `7d` and the like.
 
 ## Replaying
 

@@ -13,7 +13,9 @@
  * - `dh tail` says on stderr what it is watching, then prints each request
  *   as it arrives (`-->`), each attempt that failed and will be retried and
  *   each delivery as it settles (`<--`), until Ctrl-C. With `--json`, one
- *   event per line: `Received`, `Retrying` or `Settled`.
+ *   event per line: `Received`, `Retrying` or `Settled`. It follows the
+ *   environment live, so a delivery `dh listen` sends shows as it settles
+ *   too.
  *
  * The stacks these journeys run on retry twice, a second apart
  * (`DURABLEHOOKS_RETRY_SECONDS`), so an app that answers 500 is tried
@@ -28,7 +30,6 @@ import { journey } from "../../support/Journey.ts";
 import { attemptsUntilFailed, OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 
-/** `dh send --json`: what ingest answered. */
 /** One line of `dh tail --json`. */
 const TailLine = Schema.fromJsonString(
   Schema.Union([
@@ -70,7 +71,7 @@ const routed = Effect.gen(function* () {
 /** `dh tail`, started and watching. */
 const tailing = (dh: Dh.Dh, ...flags: ReadonlyArray<string>) =>
   Effect.gen(function* () {
-    const tail = yield* dh.start("tail", "--interval", "200", ...flags);
+    const tail = yield* dh.start("tail", ...flags);
     yield* tail.line(/^Watching .+ Press Ctrl-C to stop\.$/, "15 seconds");
     return tail;
   });
@@ -256,4 +257,40 @@ journey(
     yield* tail.line(new RegExp(`-->  ${after.id}`), "15 seconds");
     expect(yield* tail.outputOf("stdout")).not.toContain(before.id);
   }),
+);
+
+journey(
+  "dh tail shows a delivery a machine sends through dh listen settle",
+  Effect.gen(function* () {
+    const open = yield* OpenStack;
+    const acme = yield* Acme;
+    const environment = yield* Names.environment;
+    const receiver = yield* Names.receiver("machine");
+    const dh = yield* Dh.make({ local: open, environment });
+    yield* dh.write(
+      "durablehooks.config.ts",
+      `export default ${JSON.stringify({
+        destinations: { app: { url: acme.hook(receiver), via: "listen" } },
+        connections: [{ source: "stripe", destination: "app" }],
+      })};\n`,
+    );
+    expect((yield* dh.run("apply")).code).toBe(0);
+    const listen = yield* dh.start("listen", "--local");
+    yield* listen.line(/^Listening to /, "30 seconds");
+    const tail = yield* tailing(dh);
+
+    const answer = yield* dh.json(Accepted.Accepted, "send", "stripe");
+    const [deliveryId = ""] = answer.deliveries;
+    yield* tail.line(
+      new RegExp(`-->  ${answer.id}  POST +/stripe  `),
+      "15 seconds",
+    );
+    yield* tail.line(
+      new RegExp(
+        `<--  ${deliveryId}  delivered  200  app \\(.+\\)  for ${answer.id}$`,
+      ),
+      "30 seconds",
+    );
+  }),
+  { timeout: 90_000 },
 );
