@@ -42,7 +42,7 @@ Apache-2.0.
 | Ingest address            | `/in/<slug>/<source>`, where the slug is a short random name given to the environment when it is created. An address that names no environment is refused and stores nothing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | API keys                  | A key works in one environment.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Hosted routing            | Read-only in the dashboard at first; `dh apply` with an API key sets it. Editing in the dashboard follows.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| Dashboard                 | A single-page app, `apps/web/src/app`, served by the web Worker under `/app`, on the same API contract as the CLI. The same app runs against the local stack with sign-in off. Its look is fixed by `docs/mockups/dashboard.html`. What narrows a list is in the address, so a link shows the same list. A list is "Live" by asking again every few seconds while it is shown, until an environment can push.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Dashboard                 | A single-page app, `apps/web/src/app`, served by the web Worker under `/app`, on the same API contract as the CLI. The same app runs against the local stack with sign-in off. Its look is fixed by `docs/mockups/dashboard.html`. What narrows a list is in the address, so a link shows the same list. A list is "Live" by being told: while an environment is shown the dashboard holds one watcher's socket to it on its own origin, and each change it is sent makes the lists and counts read again, at most once a second. While the socket is not up the lists are read every five seconds instead, as they were before it, and the indicator says so.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | One origin                | Everything a browser opens is on the web Worker's origin: the site, the dashboard, and the API and sign-in, which that Worker passes on to the API Worker over a service binding (`/v1`, `/api/auth`). So the session cookie is that origin's own, the dashboard connects to nothing else, and the API needs no CORS. `dh` and programs go on calling the API's own address.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Counts                    | An environment counts what it receives and what its deliveries come to in five-minute slots, by source and destination, in the same transaction as the change counted. An overview of an hour, a day or a week reads those rows and never the requests. Response times are sorted into fixed duration buckets, and a percentile is read off them, accurate to one bucket.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | Public site               | Pages in `apps/web/src/site`, written as Effect UI components and rendered to HTML by the web Worker, once per isolate. A browser is sent markup and the shared stylesheet and no script: the pages do not come alive, so there is nothing to hydrate. Their look is fixed by `docs/mockups/marketing.html`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -189,9 +189,9 @@ Each ends in something that runs.
      settings with members, API keys and environments, sign-in and sign-up,
      and approving `dh login`. Behind it, lists narrowed by source, state
      and time, a request's deliveries, and an environment's counts, in the
-     API and `dh` alike. Left for the milestones they belong to: replay,
-     push in place of asking again, the linked machine in the environment
-     menu, and a trace link. Not built: inviting a member (sign-in has no
+     API and `dh` alike. Replay came with milestone 5, and push in place of
+     asking again and the linked machine in the environment menu with
+     milestone 6; a trace link is still to come. Not built: inviting a member (sign-in has no
      email), sign-in with GitHub or Google, editing routing, and search by
      path or header. The site and the dashboard were then made one
      module, `apps/web`, on one component library and one stylesheet (see
@@ -203,9 +203,8 @@ Each ends in something that runs.
    oldest delivery waiting for it, sends it with the dispatcher's own
    sender, and reports the attempt; `dh listener` says who is listening.
    Moved ahead of retries, because it is how a webhook under development
-   reaches localhost at all. Left for later: the linked machine in the
-   dashboard and in the list of environments, which needs the directory to
-   record it.
+   reaches localhost at all. The linked machine in the dashboard and in the
+   list of environments came with milestone 6.
 5. **Retries and replay.** Built, not yet deployed: a failed delivery is
    tried again on a schedule, through the wake-up the sweep already had (a
    retry is a pending delivery whose `dueAt` is the end of its wait); any
@@ -215,8 +214,19 @@ Each ends in something that runs.
    a delivery that is being retried. Left for later: honouring
    `Retry-After`, retry settings per destination, cancelling a retry, and
    pausing a destination that keeps failing.
-6. Dashboard with live deliveries: pushed, over the connection the link
-   gave the environment object.
+6. **Live deliveries, pushed.** Built, not yet deployed: a watcher is a
+   socket on the relay's endpoint that is only told what happens, one frame
+   per row of the environment's change log, resuming from the last row it
+   saw (docs/relay.md, "Watchers"). The dashboard holds one per environment
+   shown, through the web Worker and on its session cookie, and reads its
+   lists again when told instead of every five seconds; `dh tail` follows
+   the same stream and no longer polls. With it, the linked machine: a
+   listener's upgrade records the machine on the environment's row in the
+   directory, and the environment menu groups those environments under
+   "Linked from a machine", with the machine's name and whether it is
+   online. Left for later: presence pushed (it is asked every half minute),
+   and a watcher's first read replaced by resuming from a sequence the API
+   gives.
 7. Trace views, then outbound.
 
 ## Known gaps
@@ -299,8 +309,16 @@ Each ends in something that runs.
 - **Nothing limits sign-in attempts across isolates.** It is needed before
   sign-up opens. The API sends no CORS headers and needs none: the
   dashboard calls it through its own origin.
-- **The dashboard's lists are not pushed.** A screen asks again every five
-  seconds while it is open, so a new webhook can take that long to show.
+- **The dashboard is told, not shown.** A change makes a screen read its
+  lists again, at most once a second, rather than drawing the row it was
+  sent, so a busy environment costs each open dashboard a read a second.
+  Without the socket (a network that blocks WebSockets, or more than 32
+  watchers on one environment) a screen asks every five seconds, as before.
+- **Whether a machine is online is asked, not pushed.** Presence is not in
+  the change log, so the dashboard asks every half minute, and the menu's
+  other environments only while it is open. The directory remembers the
+  last machine and when it connected, for good: an environment once linked
+  stays under "Linked from a machine".
 - **Counts begin with the migration that added them.** Requests stored
   before it are counted without a source, their deliveries without response
   times, and none of them can be listed by source.
@@ -328,10 +346,10 @@ Each ends in something that runs.
 - **No telemetry exporter is wired.** Use cases and adapters are named spans,
   and a delivery carries `traceparent` to its destination, but traces are not
   exported anywhere yet.
-- **`dh tail` asks rather than listens.** It polls the list endpoints, once
-  a second by default, and follows each delivery it saw pending with a call
-  of its own until it settles. A stream from the environment's object (the
-  same one milestone 6's dashboard needs) would replace both.
+- **`dh tail` reads each delivery it shows.** It is told of every attempt
+  by the environment, and makes one call to the API for the delivery, since
+  a line shows more than the change holds. A request is printed from the
+  change itself.
 - **A destination can be any URL,** including private addresses. That is
   right for local development and must be restricted before hosting. When
   it is, a refused `localhost` URL is the moment to suggest `via: "listen"`.
@@ -371,7 +389,9 @@ Each ends in something that runs.
 - **The relay is unproven on Cloudflare.** Everything about it ran in the
   local runtime (workerd), which agreed with Cloudflare's documentation;
   only `prod` will show eviction, a deploy with sockets open, and frames of
-  several megabytes there.
+  several megabytes there. The same holds for watchers, and for an upgrade
+  passed through the web Worker's service binding, which the dashboard's
+  socket depends on.
 
 ## Open questions
 
