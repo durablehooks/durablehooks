@@ -12,7 +12,7 @@
 import type { Attempt } from "@durablehooks/delivery/domain/Attempt";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DateTime } from "effect";
-import * as Format from "./Format.ts";
+import * as Format from "#lib/format";
 
 export type DeliveryState =
   | { readonly _tag: "Delivered"; readonly attempts: number }

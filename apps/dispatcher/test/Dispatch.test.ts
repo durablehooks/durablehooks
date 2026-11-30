@@ -10,6 +10,7 @@ import type { RecordAttemptInput } from "@durablehooks/delivery/application/Reco
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { EnvironmentGone } from "@durablehooks/environment/Environment";
 import { EnvironmentUnreachable } from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { it } from "@durablehooks/testing/it";
@@ -44,7 +45,10 @@ const unreachable = new EnvironmentUnreachable({
   cause: new Error("Network connection lost."),
 });
 
-type Claim = Effect.Effect<Option.Option<DispatchJob>, EnvironmentUnreachable>;
+type Claim = Effect.Effect<
+  Option.Option<DispatchJob>,
+  EnvironmentUnreachable | EnvironmentGone
+>;
 
 /**
  * Hands one message to the dispatcher, with an environment that answers a
@@ -54,7 +58,10 @@ type Claim = Effect.Effect<Option.Option<DispatchJob>, EnvironmentUnreachable>;
 const settle = (
   body: unknown,
   claim: Claim,
-  record: Effect.Effect<void, EnvironmentUnreachable> = Effect.void,
+  record: Effect.Effect<
+    void,
+    EnvironmentUnreachable | EnvironmentGone
+  > = Effect.void,
 ) =>
   Effect.gen(function* () {
     const settled: Array<string> = [];
@@ -97,6 +104,19 @@ describe("Dispatch", () => {
       expect(settled).toEqual(["ack"]);
       expect(recorded).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "drops a message for a deleted environment: it has nothing to send",
+    () =>
+      Effect.gen(function* () {
+        const { settled, recorded } = yield* settle(
+          message,
+          Effect.fail(new EnvironmentGone({})),
+        );
+        expect(settled).toEqual(["ack"]);
+        expect(recorded).toEqual([]);
+      }),
   );
 
   it.effect("acks once the attempt is recorded", () =>

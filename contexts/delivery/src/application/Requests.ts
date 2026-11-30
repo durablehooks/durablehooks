@@ -27,6 +27,8 @@ import {
 import * as RequestId from "../domain/RequestId.ts";
 import * as Announce from "./Announce.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
+import { EnvironmentPaused } from "./EnvironmentPaused.ts";
+import { PauseRepository } from "./PauseRepository.ts";
 import { RequestNotFound } from "./RequestNotFound.ts";
 import {
   type ListRequestsQuery,
@@ -90,6 +92,9 @@ export class Requests extends Context.Service<
      * then hands the dispatcher's deliveries to the dispatch queue, and
      * nudges the machine listening if any delivery is a machine's to send.
      *
+     * A paused environment (`PauseRepository`) refuses it with
+     * `EnvironmentPaused`, and stores nothing.
+     *
      * It succeeds once the webhook is stored. If the queue then refuses the
      * deliveries, they stay `pending`: the webhook is safe, it has not been
      * sent on yet, and the sweep (`Sweep`) queues them again. A nudge that
@@ -97,7 +102,10 @@ export class Requests extends Context.Service<
      */
     readonly receive: (
       input: ReceiveRequestInput,
-    ) => Effect.Effect<Received, PayloadTooLarge | PersistenceError>;
+    ) => Effect.Effect<
+      Received,
+      PayloadTooLarge | EnvironmentPaused | PersistenceError
+    >;
 
     /** One page of requests, newest first. */
     readonly list: (
@@ -115,6 +123,7 @@ export class Requests extends Context.Service<
     Effect.gen(function* () {
       const repository = yield* RequestRepository;
       const deliveryRepository = yield* DeliveryRepository;
+      const pauses = yield* PauseRepository;
       const announce = yield* Announce.make;
       const random = yield* SecureRandom.SecureRandom;
       const withRandom = Effect.provideService(
@@ -125,6 +134,9 @@ export class Requests extends Context.Service<
       const receive = Effect.fn("Requests.receive")(function* (
         input: ReceiveRequestInput,
       ) {
+        if (Option.isSome(yield* pauses.pausedSince)) {
+          return yield* new EnvironmentPaused({});
+        }
         const size = input.body.byteLength;
         if (size > maxBodyBytes) {
           return yield* new PayloadTooLarge({ size, limit: maxBodyBytes });

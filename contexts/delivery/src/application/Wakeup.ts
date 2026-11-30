@@ -19,5 +19,11 @@ export class Wakeup extends Context.Service<
      * already set for an earlier time is left as it is.
      */
     readonly noLaterThan: (time: DateTime.Utc) => Effect.Effect<void>;
+
+    /**
+     * Takes back whatever wake-up is set, for an environment that has
+     * nothing to wake for: one that is paused.
+     */
+    readonly cancel: Effect.Effect<void>;
   }
 >()("@durablehooks/delivery/application/Wakeup") {}

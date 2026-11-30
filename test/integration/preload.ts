@@ -3,8 +3,8 @@
  * It gives the run ports of its own, and makes sure a run leaves nothing new
  * in `.alchemy/`.
  *
- * Ports: the stack is served on the three `DURABLEHOOKS_DEV_*_PORT`
- * variables, and each is given a free port here unless it is set already.
+ * Ports: the stack is served on the four `DURABLEHOOKS_DEV_*_PORT`
+ * variables (ingest, the API, the web Worker and the admin Worker), and each is given a free port here unless it is set already.
  * So a run never collides with `bun run dev`, with another checkout running
  * this layer, or with an end-to-end run. They are chosen once per run: the
  * files deploy one after another on the same ports.
@@ -55,6 +55,7 @@ for (const name of [
   "DURABLEHOOKS_DEV_INGEST_PORT",
   "DURABLEHOOKS_DEV_API_PORT",
   "DURABLEHOOKS_DEV_WEB_PORT",
+  "DURABLEHOOKS_DEV_ADMIN_PORT",
 ]) {
   process.env[name] ??= String(freePort());
 }

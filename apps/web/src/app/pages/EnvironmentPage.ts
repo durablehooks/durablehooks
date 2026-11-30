@@ -1,25 +1,29 @@
 /**
  * Everything that shows one environment: the bar across the top, the tabs,
  * and under them the screen the address names. It finds the environment
- * among the person's workspaces, and says so when it is not there.
+ * among the person's workspaces, and says so when it is not there. One an
+ * operator suspended says so above every screen.
  *
  * A stack with sign-in off has one environment and no accounts, so there
  * it shows the environment the address names, and looks nothing up.
  */
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
+import type { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { Component } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { Badge } from "#ui/badge";
+import { Banner } from "#ui/banner";
 import { buttonVariants } from "#ui/button";
 import { TabNav, TabNavLink } from "#ui/nav";
 import { Page } from "#ui/page";
 import { Loading, State } from "#ui/state";
+import { Dot } from "#ui/status";
 import { EnvironmentBar } from "../components/EnvironmentBar.ts";
 import { failureOf, Problem } from "../components/Parts.ts";
-import * as Format from "../domain/Format.ts";
+import * as Format from "#lib/format";
 import { Viewer } from "../domain/Viewer.ts";
 import { CountDeliveries } from "../queries/CountDeliveries.ts";
 import { GetAddresses } from "../queries/GetAddresses.ts";
@@ -158,6 +162,34 @@ export const EnvironmentPageNoDeps = Html.component({
       }
     };
 
+    /**
+     * Said above every screen of an environment an operator suspended: what
+     * it means for the person, and who to ask. Nothing on the screens
+     * under it changes: what the environment holds can still be read.
+     */
+    const suspended = (environment: Environment) =>
+      environment.suspendedAt !== null &&
+      Page(h, { class: cn("pb-0 max-md:pb-0") }).children(
+        Banner(h, { variant: "warning", class: cn("mb-0 items-start") })
+          .attr("role", "status")
+          .attr("data-slot", "suspended-banner")
+          .children(
+            Dot(h, { tone: "warning", class: cn("mt-1.5") }),
+            h.div
+              .class(cn("min-w-0 flex-1"))
+              .children(
+                h.strong
+                  .class(cn("font-medium"))
+                  .children("This environment is suspended"),
+                h.p
+                  .class(cn("mt-0.5 text-muted-foreground"))
+                  .children(
+                    "It is not receiving webhooks or sending deliveries. What it already holds can still be read. Contact support to have it resumed.",
+                  ),
+              ),
+          ),
+      );
+
     return h.div.class(cn("min-h-screen bg-background")).children(
       h.header.children(
         EnvironmentBar(h, {
@@ -194,7 +226,7 @@ export const EnvironmentPageNoDeps = Html.component({
                             .children("Open your environment"),
                         }),
                       )
-                    : screen(),
+                    : [suspended(here.environment), screen()],
               }),
       ),
     );

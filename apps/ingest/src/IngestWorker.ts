@@ -83,7 +83,7 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
         ),
       ),
     );
-    const bySlug = yield* SlugDirectory.make((slug) =>
+    const slugs = yield* SlugDirectory.make((slug) =>
       Effect.map(
         directory.findBySlug(slug),
         Option.map((found) => found.id),
@@ -100,8 +100,15 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
       const slug = IngestAddress.slugOf(address);
       return Option.isNone(slug)
         ? Effect.succeed(Option.none())
-        : bySlug(slug.value);
+        : slugs.find(slug.value);
     };
+
+    /** Forgets the slug an address is, if it is one. */
+    const forget = (address: string): Effect.Effect<void> =>
+      Option.match(signIn ? IngestAddress.slugOf(address) : Option.none(), {
+        onNone: () => Effect.void,
+        onSome: slugs.forget,
+      });
 
     return {
       fetch: IngestHandler.make({
@@ -110,6 +117,7 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
           EnvironmentClient.make(environments, input.environmentId).receive(
             input,
           ),
+        forget,
       }),
     };
   }).pipe(Effect.provide(Cloudflare.D1.QueryDatabaseBinding)),

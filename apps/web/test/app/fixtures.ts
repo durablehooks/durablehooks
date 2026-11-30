@@ -236,6 +236,8 @@ export const environment = (
     readonly workspaceId?: string;
     readonly slug?: string;
     readonly name?: string;
+    /** When an operator suspended it, as ISO text. */
+    readonly suspendedAt?: string | null;
   } = {},
 ): Environment =>
   Schema.decodeUnknownSync(Schema.toCodecJson(Environment))({

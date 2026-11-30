@@ -362,7 +362,8 @@ ruled out, and it spends an object's time waiting on a laptop.
 
 The delivery is created pending and stays so. A machine that connects is
 given it, oldest first. If none has taken it an hour after it was created
-(or, once replayed, an hour after its replay), the object settles it as
+(or, once replayed, an hour after its replay; and if its environment was
+suspended meanwhile, an hour after it was resumed), the object settles it as
 failed, with one attempt whose outcome is `Unreachable`: "No machine was
 listening.", or, when one was connected and did not get to it, "A machine
 was listening, and did not take it in time.". A machine that asks after

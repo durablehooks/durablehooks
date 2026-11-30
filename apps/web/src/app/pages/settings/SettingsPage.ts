@@ -33,7 +33,7 @@ import {
 } from "#ui/table";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
-import * as Format from "../../domain/Format.ts";
+import * as Format from "#lib/format";
 import { ListMembers } from "../../queries/ListMembers.ts";
 import { AppRoute, href, type SettingsSection } from "../../routes.ts";
 import { EnvironmentsSection } from "./EnvironmentsSection.ts";

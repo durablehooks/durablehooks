@@ -28,16 +28,26 @@ are quicker still.
 - `contexts/`, `adapters/`, `packages/kernel`, `packages/testing`, docs:
   nothing more. The unit tests cover them.
 - `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/api`,
-  `packages/api`, `alchemy.run.ts`: the integration file for that path.
+  `apps/admin`, `packages/api`, `alchemy.run.ts`: the integration file for
+  that path.
   `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
   is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
-  sign-in, workspaces, keys, slugs and `dh login`.
+  sign-in, workspaces, keys, slugs and `dh login`; `admin.test.ts` is the
+  control plane's door (operators, their sign-in, the log), and
+  `admin-tenants.test.ts` its work across tenants (sign-up, people, the
+  directory, and what an operator is never shown). `admin.test.ts` also
+  covers how the admin Worker serves the control plane's app.
 - What a person sees (`dh`'s output or flags, an HTTP response, the
   `/device` page): the journey that covers it, in `e2e/journeys/local/` or
   `e2e/journeys/hosted/`.
 - A dashboard screen (`apps/web/src/app`, `src/ui`): its tests in
   `apps/web/test/app`, then the screen itself, running, read through the
   devtools ("Check a dashboard change running", under Recipes).
+- A control plane screen (`apps/web/src/admin`): its tests in
+  `apps/web/test/admin`, then the screen itself, running, on a stack of
+  your own with sign-in on and an operator ("Check a control plane screen
+  running", under Recipes), and `e2e/journeys/hosted/control-plane.test.ts`
+  if what an operator does changed.
 - The end-to-end harness (`e2e/run.ts`, `up.ts`, `down.ts`, `reap.ts`,
   `e2e/support/`, `e2e/harness/`): `bun run test:harness`, and one journey
   to see the harness still runs one.
@@ -91,27 +101,39 @@ apps/          thin deployables: wiring only, no business rules
                  socket (`RelaySockets.ts`, `ListenerAttachment.ts`,
                  `PrincipalHeader.ts`)
   dispatcher/    Worker: takes deliveries off the queue and sends them
+  admin/         Worker: the control plane, for whoever runs the hosted
+                 service, on its own origin: the admin API, operators'
+                 sign-in, the operator log, the narrowing of an
+                 environment's data to what an operator may see
+                 (`OperatorView.ts`), and the control plane's app: its
+                 built files and its one document (`AdminShell.ts`)
   cli/           dh, a client of the API contract, and the config file's
                  types. `dh listen` is a dispatcher for one machine
   web/           everything a browser opens, on Effect UI: the public site
                  (`/`, `/pricing`), the docs (`/docs`, Markdown in
-                 `content/docs/`), the dashboard (`/app`), the component
-                 library they are drawn with, and the Worker that serves
-                 them and passes `/v1` and `/api/auth` on to the API
+                 `content/docs/`), the dashboard (`/app`), the control
+                 plane's app (served by `admin`, not here), the component
+                 library they are all drawn with, and the Worker that
+                 serves the site, the docs and the dashboard and passes
+                 `/v1` and `/api/auth` on to the API
 contexts/      bounded contexts: pure domain and use cases
   delivery/      requests, deliveries and attempts, and the machine a
                  delivery `via: "listen"` goes to (`Listener.ts`: which
                  socket is the listener, and whether it is online)
   routing/       which destinations a source's webhooks go to
-  tenancy/       workspaces, environments, API keys, and who may reach what
+  tenancy/       workspaces, environments, API keys, who may reach what,
+                 who may sign up and sign in, and the operators, their
+                 use cases across tenants and their log
 adapters/      implementations of the contexts' ports
   sqlite/        Drizzle on SQLite: Durable Object storage, or a file
-  d1/            Drizzle on D1: the control database (directory and keys)
+  d1/            Drizzle on D1: the control database (directory, keys,
+                 the operator log, sign-up and disabled accounts)
   http/          sends a delivery over HTTP and reports the outcome, for the
                  dispatcher and `dh listen` alike
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
-  api/           the HttpApi contract, and the relay's wire protocol
+  api/           the HttpApi contract, the control plane's own contract
+                 (`AdminApi.ts`), and the relay's wire protocol
                  (`Relay.ts`) and presence (`Presence.ts`)
   testing/       it.effect for bun:test
   docs-kit/      docs from Markdown on Effect UI: compiled to a manifest at
@@ -139,17 +161,25 @@ Inside `apps/web/src`:
 ```
 ui/        the component library: one file per component, imported as
            `#ui/<name>`. Presentational only: it knows nothing of webhooks
-lib/       `cn`, which every class is written through (`#lib/cn`)
+lib/       `cn`, which every class is written through (`#lib/cn`), and
+           `format`, how numbers and times are written (`#lib/format`)
 styles/    `tokens.css` (the colours, radii and shadows) and `main.css`
            (Tailwind, themed from the tokens): the one stylesheet
 app/       the dashboard, a single-page app on the API contract
+admin/     the control plane, a single-page app on the admin contract,
+           served by the admin Worker on its own origin
 site/      the public site: pages rendered to HTML on the server, no script
 worker/    the Worker: serves the site and the dashboard's document, and
            forwards the API's paths
-Head.ts    what both documents load: the stylesheet, the font, the icon
-Build.ts   builds the stylesheet, the dashboard's script, and the docs'
-           script and search index into `dist/`, and the docs' manifest
-           into `generated/` (gitignored)
+Head.ts    what the site's, the docs' and the dashboard's documents load:
+           the stylesheet, the font, the icon (the control plane's
+           document, `apps/admin/src/AdminShell.ts`, keeps in step with it
+           by hand)
+Build.ts   builds into two directories: the stylesheet, the dashboard's
+           script, and the docs' script and search index into `dist/`, for
+           the web Worker, and the control plane's script and the
+           stylesheet into `dist-admin/`, for the admin Worker; and the
+           docs' manifest into `generated/` (gitignored)
 DevTools.ts  the switch for Effect UI's devtools, in development only
 ```
 
@@ -160,6 +190,26 @@ system's endpoints); `domain/` pure helpers; `components/` what screens
 share that knows about webhooks (a delivery's status, a list's filter);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
+
+Inside the control plane (`src/admin`): laid out as the dashboard is.
+`App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
+the way in, the way out for an account that is not an operator's, or
+`pages/ControlPlane.ts`: the layout (the bar, the tabs, sign-out) and the
+screen the address names. `services/` holds the admin contract's client,
+the three sign-in endpoints the admin origin passes on, and `Failure`;
+`components/` holds `Problem` (a list that could not be read, with a
+retry where nothing answered), `ReasonDialog` (the question before a
+change: what will and will not happen, the reason the log keeps, and for
+what cannot be undone a word to type before it can be confirmed),
+`Search` (the field that narrows a list, kept in the address), `Marks`
+(Suspended, Disabled) and `Delivery` (a delivery's status and last
+response, said apart from the dashboard's); `domain/Actions.ts` the
+operator log in words, each action named and never claimed as done, and
+where its target's screen is; `domain/People.ts` "last active", said no
+more precisely than it is known. A list's detail screens are under its
+folder (`workspaces/WorkspacePage.ts`, `people/PersonPage.ts`), an
+environment is `environments/EnvironmentPage.ts`, and `tabOf` in
+`routes.ts` keeps the list's tab current on them.
 
 Inside the site (`src/site`): `pages/` has one component per page, and the
 home page's sections under `pages/home/`; `components/` what pages share;
@@ -207,8 +257,8 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    (`Deliveries.take`, claimed as `claimDelivery` claims), sends it with
    `HttpSender` and reports `Outcome`, recorded as the machine's attempt.
    When one falls due the sweep nudges again, once per sweep, and fails it
-   as `Unreachable` an hour after it was last ready (created, or
-   replayed). It is never retried: its one attempt settles it. An attempt
+   as `Unreachable` an hour after it was last ready (created, replayed,
+   or its environment resumed). It is never retried: its one attempt settles it. An attempt
    is taken only from the sender a delivery belongs to, and only for a
    delivery claimed since its last attempt.
 7. A replay (`Replays.replay`, `replayMatching`, `replayRequest`) reopens
@@ -218,6 +268,22 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    good: a replay is another attempt of it, never a copy. Replaying a
    request also creates a delivery for a destination routing has connected
    since. "Retry" is automatic and "replay" is by hand, in every name.
+8. An environment an operator suspended is paused, in its own database
+   (the delivery context's `PauseRepository`, set and ended by
+   `Pauses`). `Requests.receive` refuses
+   with `EnvironmentPaused`, which ingest answers 403, and nothing is
+   stored. `claim` and `take` hand nothing out, and the sweep queues
+   nothing (a retry whose wait is over included), nudges nobody, fails
+   nothing and takes the alarm back. A replay is stored but told to
+   nobody (`Announce.ts`), due at once, so it waits for the pause to end.
+   Reads and routing still work, and an attempt already under way is
+   recorded. `Pauses.resume` gives a machine's deliveries their hour
+   again, sets the wake-up again and nudges the listener, and what waited
+   goes out.
+9. A deleted environment's object holds only a marker (`goneKey` in
+   `EnvironmentLive.ts`) and answers every call with `EnvironmentGone`:
+   ingest answers it as an unknown address and forgets the slug, the API
+   as an environment that never existed, the dispatcher drops the message.
 
 Contexts never import each other. `EnvironmentLive.ts` hosts both and joins
 them: it is the only place that knows routing's answer becomes delivery's
@@ -227,7 +293,7 @@ delivery is handed out.
 ### Who may do what
 
 Sign-in is on unless `DURABLEHOOKS_AUTH=false`, which `bun run dev` and most
-tests set. Both the API Worker and the ingest Worker read that switch.
+tests set. The API, ingest and admin Workers all read that switch.
 
 - **The API.** Every endpoint is behind the `Authentication` middleware in
   `packages/api`, which gives the handler a `Principal`: `Anyone` (sign-in
@@ -271,11 +337,68 @@ tests set. Both the API Worker and the ingest Worker read that switch.
 - **Ingest.** The address in `/in/<address>/<source>` is an environment's
   slug, looked up in the directory and cached per isolate. With sign-in off
   it is `local` or an environment identifier, and nothing is looked up.
+- **The control plane.** Whoever runs the hosted service works in the
+  admin Worker (`apps/admin`), on an origin of its own, and only there:
+  its API (`packages/api/src/AdminApi.ts`) is a separate `HttpApi` that
+  the public API Worker never serves, under paths the web Worker's
+  forwarder passes on only to the API Worker, which does not have them.
+  An operator is an ordinary account whose address is on
+  `DURABLEHOOKS_OPERATORS` (`contexts/tenancy/src/application/Operators.ts`),
+  deployment configuration only, checked on every request; nothing stored
+  makes anyone one. Operators sign in on the admin origin, so its cookie is
+  its own: it passes exactly sign-in, sign-out and the session on to the
+  API Worker (`apps/admin/src/SignIn.ts`), answers a sign-in for any other
+  address as a wrong password without passing it on, and resolves the
+  caller by asking the API Worker for the session the `Cookie` header
+  carries, never an `Authorization` header, so `dh`'s bearer token does not
+  work there. A request that changes something must carry its own origin
+  (`SameOrigin.ts`). Everything an operator does goes through
+  `OperatorLog.record`, which writes the action before doing it; sign-ins
+  are recorded too. With sign-in off it refuses everything. Its use cases
+  are in `contexts/tenancy` (`SignUpAllowlist`, `People`,
+  `TenantDirectory`), each taking the `Operator`, so none can run without
+  one; reads are not logged, changes are, with a dotted action name
+  (`person.disable`) and a target. An environment's own data it gets from
+  the object, as the API Worker does, and copies into the admin contract's
+  own Schemas field by field (`apps/admin/src/OperatorView.ts`): an operator
+  is never shown a webhook's body or headers, nor any of a destination's URL
+  but its host. Never pass a public API type through to `AdminApi`.
+  An operator suspends, resumes and deletes an environment through
+  `TenantDirectory`, which reaches the object through the
+  `EnvironmentStore` port (the admin Worker implements it on
+  `EnvironmentClient`). Suspending and resuming write the object first and
+  the directory's copy (`environments.suspended_at`) after; the object is
+  the truth, and the operator's view reads it. Deleting goes the other way:
+  the keys and the directory row, then `purge` on the object. Every step of
+  each is harmless to repeat, so a failed action is put right by running it
+  again; a delete for a row already gone purges again and succeeds.
+  The control plane's app (`apps/web/src/admin`) is served by the admin
+  Worker too: its built files are that Worker's static assets
+  (`apps/web/dist-admin`, never the web Worker's `dist`), and every other
+  `GET` that is not `/v1`, `/api/auth` or `/assets` gets its one document
+  (`apps/admin/src/AdminShell.ts`), under a policy as strict as the
+  dashboard's that is never loosened for the devtools, sent `no-store` and
+  `noindex`. The app asks `GET /v1/operator` first: 401 shows the way in at
+  whatever address was opened, 403 the way out.
+- **Who may sign up, and who may sign in.** Better Auth asks
+  `SignInPolicy` (`contexts/tenancy`) from two hooks in
+  `apps/api/src/Auth.ts`. Sign-up: an address on
+  `DURABLEHOOKS_SIGNUP_ALLOWLIST`, or one an operator added
+  (`sign_up_allowlist`). A new session: any account an operator has not
+  disabled (`disabled_accounts`). Disabling writes that row, then deletes
+  the account's sessions; with no session cached in a cookie, nothing else
+  is checked per request. A database that cannot answer is a 503 from the
+  hook, never a yes.
 - **The control database** is one D1 database. Better Auth owns its tables
   (users, sessions, organizations, members, device codes) and migrates them
-  when the stack deploys. Ours (`environments`, `api_keys`) are in `adapters/d1`. A
+  when the stack deploys. Ours (`environments`, `api_keys`, `operator_log`,
+  `sign_up_allowlist`, `disabled_accounts`) are in `adapters/d1`. A
   workspace is a Better Auth organization: it is created through Better
-  Auth, and membership is read from its `member` table.
+  Auth, and membership is read from its `member` table. The admin Worker
+  binds it too, for the operator log and its use cases, and reads Better
+  Auth's `user`, `session`, `organization` and `member` tables through
+  `authTables.ts`; it deletes `session` rows to sign a person out, and
+  never reads a session's token.
 
 ### Dependency rules
 
@@ -290,17 +413,21 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
 - An adapter implements a context's port. It does not know which app hosts
   it.
 - `packages/api` is shared with clients, so it never imports server code.
-- `apps/cli` and what a browser runs of `apps/web` (`src/app`, `src/site`,
-  `src/ui`, `src/lib`) import the API contract and domain types, never a
-  Worker. What a browser runs imports no adapter, and never anything that
+- `apps/cli` and what a browser runs of `apps/web` (`src/app`,
+  `src/admin`, `src/site`, `src/ui`, `src/lib`) import an API contract and
+  domain types, never a Worker. What a browser runs imports no adapter, and never anything that
   needs Bun or a Worker. The CLI may import one adapter, `adapters/http`,
   because `dh listen` is a dispatcher and must classify an outcome exactly
   as the cloud's does; never the server's storage (`adapters/sqlite`,
   `adapters/d1`).
 - Inside `apps/web`, the component library (`src/ui`, `src/lib`) imports
-  neither the dashboard nor the site, and the dashboard and the site do not
-  import each other: a page of the site is rendered without the dashboard's
-  code, and the dashboard's script carries none of the site.
+  none of the dashboard, the control plane and the site, and those three do
+  not import each other: a page of the site is rendered without the
+  dashboard's code, the dashboard's script carries none of the site, and
+  neither carries anything of the control plane, whose code the public
+  origin never serves. What two of them need goes in the component
+  library: the list's pager is `#ui/listing`, and how times are written
+  `#lib/format`. The docs are part of the site (`src/site/Docs.ts`).
 - `packages/docs-kit` imports only `effect`, `@effect/ui` and `prismjs`,
   and nothing in it names Durablehooks (its own test checks). The site
   joins it to our look; the kit never reaches back.
@@ -545,6 +672,41 @@ given by hand. This checks it against a real stack, before you push.
    those results and sends those messages, and says what should have
    happened. See it fail, then fix the screen.
 
+### Add a control plane screen
+
+As "Add a dashboard screen", in `apps/web/src/admin`:
+
+1. Its address in `admin/routes.ts`, with what narrows it in `search`, and
+   in `ScreenRoute` so the layout draws it.
+2. A `Query` per read in `admin/queries/`, on `AdminClient`, failures
+   mapped with `Failure.from`; give it the tag of what it reads
+   (`queries/tags.ts`).
+3. The component in `admin/pages/`, exported as `XPageNoDeps` and `XPage`.
+   A command that changes something names `LogTag` in `invalidates`, as
+   every change is in the operator log, and asks first with
+   `ReasonDialog`. A list pages with `Pager` from `#ui/listing`, narrows
+   with `Search`, and says why it could not be read with `Problem`. A
+   detail screen keeps in its Model only which question is open, the
+   server's last error for it and what was typed to confirm one; the
+   thing itself stays in the query's result.
+4. Draw it from `pages/ControlPlane.ts`, in the screen switch and, if it
+   has one, in `tabs`; a screen opened from a list goes under that tab in
+   `tabOf`.
+5. Test it in `apps/web/test/admin`, and add its action names to
+   `domain/Actions.ts` if it makes new ones.
+
+### Check a control plane screen running
+
+The admin app carries no devtools. Run a stack of your own with sign-in on
+and an operator (free ports and a stage of your own, as "Two
+`alchemy dev` processes must not share a stage" says), with
+`DURABLEHOOKS_AUTH=true`, `DURABLEHOOKS_OPERATORS` and
+`DURABLEHOOKS_SIGNUP_ALLOWLIST` naming `@example.test` addresses, make the
+operator's account on the API (`POST /api/auth/sign-up/email`), and open
+the admin port. After changing the app, `bun run build` and reload: the
+running stack does not build it again. Look at each screen in light and
+dark and at a phone's width.
+
 ### Add a page to the public site
 
 1. Put its words in `apps/web/src/site/Content.ts` and its address in
@@ -730,13 +892,28 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   the theme a host promises it, not against ours.
 - **The stylesheet and the dashboard's script are built when the stack
   starts.** `alchemy.run.ts` runs `apps/web/src/Build.ts` before it plans
-  the web Worker, whose static assets are `apps/web/dist`. A running
+  the web Worker, whose static assets are `apps/web/dist`, and the admin
+  Worker, whose static assets are `apps/web/dist-admin` (the control
+  plane's `admin.js` and `admin.css`). Never put a file for the control
+  plane in `dist/`: the public origin serves all of it, and
+  `apps/web/test/Build.test.ts` checks that nothing of the control plane
+  is there. A running
   `bun run dev` does not build again when the source changes: run
   `bun run --filter @durablehooks/web dev` beside it (it builds with the
   devtools, as `bun run dev` does), and reload without
   the cache (the local asset server keeps answering "not modified" for a
   file it has served before). The site's pages are part of the Worker, so
   a change to one needs the stack restarted.
+- **Locally, a cookie reaches every port of `localhost`.** Cookies are not
+  kept apart by port, so a session made on the local web origin (4402) is
+  also sent to the local admin origin (4403): a tenant signed in to the
+  dashboard who opens the control plane is shown "This account is not an
+  operator", not the way in. Deployed, the origins are different hosts and
+  this cannot happen.
+- **The control plane's document is written by hand.** The admin Worker
+  cannot import `apps/web/src/Head.ts`, so `apps/admin/src/AdminShell.ts`
+  has its own copy of the font, the icon and the meta tags, and names the
+  built files `Build.ts` writes. Change one, and change the other.
 - **A Worker another Worker binds to is declared as a tag, apart from its
   implementation,** as `ApiWorker` and `EnvironmentHost` are. Imported
   whole, a Worker's code is bundled into the importer and run there.
@@ -748,12 +925,18 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
 - **A form in the dashboard is not controlled.** Its fields are read from
   the `submit` event's `entries`, so a scene test cannot type into one:
   test what a submission does with a `Story` and the form's message.
+- **A view's array of children nests one level only.** A helper that
+  returns an array (several dialogs) put inside another array the view
+  returns fails to type-check far from the cause: spread it
+  (`...dialogs(environment)`).
 - **A count shown beside a label needs a space of its own,** or a screen
   reader hears "Failed40". Give the space as a child, not as CSS.
 - **A Worker that must name another's address is given it by the stack.**
   `alchemy.run.ts` binds the web Worker's `url` into the API Worker
   (`apps/api/src/WebOrigin.ts`: trusted origin, where `/device` sends
-  people) and the ingest Worker's too (`apps/api/src/IngestOrigin.ts`:
+  people), the admin Worker's (`apps/api/src/AdminOrigin.ts`: trusted
+  origin for operators' sign-in) and the ingest Worker's too
+  (`apps/api/src/IngestOrigin.ts`:
   what `GET /v1/addresses` answers, the one source clients have for it),
   as plain-text bindings of the `url` Alchemy reports: the custom domain,
   else `workers.dev`, else the local server. Its own address a Worker gets
@@ -772,6 +955,26 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
 - **A `dh` command that changes something says where on stderr.** Stdout is
   only the result, so `--json` output stays exactly the API's encoding. Keep
   it that way in a new command.
+- **The admin API's paths must be none of the public API's.** The web
+  Worker passes every `/v1` path on to the API Worker, and the tests check
+  that the public API and the web origin answer the admin API's paths as
+  any unknown one. A control-plane endpoint named like a public one
+  (`/v1/workspaces`) would be answered by the public API instead.
+- **An operator's action goes through `OperatorLog.record`,** never
+  straight to a repository. It writes the action before running it, and a
+  failure to write stops the action. D1 cannot make the two one write, so
+  a row that stays `started` means the end could not be recorded.
+- **A Better Auth hook runs outside any fiber.** `databaseHooks` are
+  promises, called from inside Better Auth's handler, so an Effect asked
+  there is run with `Effect.runPromise`. A statement on the control
+  database needs nothing from the request but a scope (Alchemy's D1 client
+  is built once per scope), so `Auth.ts` runs each question in
+  `Effect.scoped` and turns any failure into a thrown `APIError` 503:
+  any other error there becomes a 500, or on sign-up a 422.
+- **Better Auth writes its dates as ISO text on SQLite.** Declare them as
+  `text` in `authTables.ts` and decode them with `StoredDate`; they sort
+  correctly as text. `adapters/d1/test/support.ts` creates Better Auth's
+  tables as it does on SQLite, for the tests: never in our migrations.
 - **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
   the stack reads it when it is built. A new one must set it too.
 - **A failing destination takes a day to fail unless the stack is told
@@ -791,8 +994,26 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
 - **A delivery's `url` and `timeoutSeconds` are not fixed.** They follow
   the destination in routing each time the delivery is handed out. Where
   an old attempt went is on the attempt (`Attempt.url`), not the delivery.
-- **An object has one alarm.** Never call `setAlarm` outside the `Wakeup`
-  adapter: a second caller would move the sweep's wake-up. The relay sets
+- **Emptying an object's storage does not stop its migrations.**
+  `Drizzle.DurableObject` applies whatever the history table
+  (`__alchemy_migrations`) lacks each time an instance is constructed, and
+  `storage.deleteAll()` drops that table with the rest. An emptied object
+  that is constructed again recreates every table, empty, and goes on as a
+  new environment. So a purge writes a marker after emptying storage, and
+  the instance reads it before it opens the database: one that finds it
+  opens nothing and refuses everything. Do not restart an object with
+  `state.abort` to get there sooner: a reset breaks the stubs other
+  Workers hold, and their next calls fail as unreachable. And
+  `deleteAll()` does not close sockets: close them first.
+- **An error an object fails with crosses as plain data.** Alchemy sends a
+  failure as `{ _tag, ...fields }` by structured clone, so a field that is a
+  class instance (a `DateTime`) fails the call with a `DataCloneError`,
+  which arrives as `RpcCallError`. Give an error in `errors` only strings,
+  numbers and plain values.
+- **An object has one alarm.** Never call `setAlarm` or `deleteAlarm`
+  outside the `Wakeup` adapter (`alarm` in `EnvironmentLive.ts`, which a
+  pause and a purge take it back through too): a second caller would move
+  the sweep's wake-up. The relay sets
   none: everything it must do later is a pending delivery's `dueAt`, which
   the sweep already wakes for. Alchemy's `makeCallback` and `scheduleEvent`
   keep their jobs on the same native alarm, so they are out too.
@@ -826,7 +1047,8 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   and the environments' SQLite files. If a dev stack is already running in
   this checkout (check who holds port 4400 before starting one), give yours
   its own: `DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601
-DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_<name>`.
+DURABLEHOOKS_DEV_WEB_PORT=4602 DURABLEHOOKS_DEV_ADMIN_PORT=4603
+bun alchemy dev --stage dev_<name>`.
 - **Stop a dev stack by its own process tree.** Other projects on the same
   machine may be running `alchemy dev` too, and so may a person in this one:
   never `pkill` by a pattern, and never stop a process you did not start.

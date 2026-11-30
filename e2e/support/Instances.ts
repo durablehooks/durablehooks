@@ -65,6 +65,7 @@ const StackRecord = Schema.Struct({
   apiPort: Schema.Int,
   ingestPort: Schema.Int,
   webPort: Schema.Int,
+  adminPort: Schema.Int,
   logFile: Schema.String,
   pid: Schema.Int,
 });
@@ -112,6 +113,7 @@ const record = (stack: LocalStack.Stack) => {
     apiPort: local.apiPort,
     ingestPort: local.ingestPort,
     webPort: local.webPort,
+    adminPort: local.adminPort,
     logFile: local.logFile,
     pid: local.pid,
   };
@@ -314,6 +316,7 @@ export const attachedStack = (
   apiUrl: `http://localhost:${record.apiPort}`,
   ingestUrl: `http://localhost:${record.ingestPort}`,
   webUrl: `http://localhost:${record.webPort}`,
+  adminUrl: `http://localhost:${record.adminPort}`,
   local: Option.some(record),
   tail: (lines = 60) =>
     Effect.sync(() => {

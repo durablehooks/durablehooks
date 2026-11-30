@@ -71,9 +71,30 @@ Cloudflare account is needed.
 | API       | http://localhost:4401     |
 | Site      | http://localhost:4402     |
 | Dashboard | http://localhost:4402/app |
+| Admin     | http://localhost:4403     |
 
-The site and the dashboard are one package, `apps/web`. Its stylesheet and
-the dashboard's script are built each time the stack starts. While you work
+The admin Worker is the control plane, for whoever runs the hosted
+service: its app at every address, and its API under `/v1`. `bun run dev`
+runs with sign-in off, so it has no operators and refuses every request.
+To use it, start a stack of your own with sign-in on and an operator (on
+other ports and a stage of its own if `bun run dev` is up), make the
+operator's account, and sign in at the admin address:
+
+```bash
+DURABLEHOOKS_AUTH=true DURABLEHOOKS_OPERATORS=operator@example.test \
+DURABLEHOOKS_SIGNUP_ALLOWLIST=operator@example.test \
+DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601 \
+DURABLEHOOKS_DEV_WEB_PORT=4602 DURABLEHOOKS_DEV_ADMIN_PORT=4603 \
+bun alchemy dev --stage dev_operator
+```
+
+Its script and stylesheet are built into `apps/web/dist-admin`, apart from
+the site's and the dashboard's, when the stack starts; `bun run build`
+builds both again.
+
+The site, the dashboard and the control plane's app are one package,
+`apps/web`. Its stylesheet and the two apps' scripts are built each time
+the stack starts. While you work
 on the dashboard, build them again as the source changes, in another
 terminal, and reload the page without the cache (the local server goes on
 answering "not modified" for a file it has already served):
@@ -181,10 +202,11 @@ seconds separated by commas: `DURABLEHOOKS_RETRY_SECONDS=2,5 bun run dev`
 tries three times in seven seconds, and an empty value turns retries off.
 The integration and end-to-end tests run on `1,1`.
 
-`DURABLEHOOKS_DEV_INGEST_PORT`, `DURABLEHOOKS_DEV_API_PORT` and
-`DURABLEHOOKS_DEV_WEB_PORT` change the ports. The integration and
-end-to-end tests pick free ports of their own, and the end-to-end tests
-stages of their own too, so both can run while `bun run dev` is up.
+`DURABLEHOOKS_DEV_INGEST_PORT`, `DURABLEHOOKS_DEV_API_PORT`,
+`DURABLEHOOKS_DEV_WEB_PORT` and `DURABLEHOOKS_DEV_ADMIN_PORT` change the
+ports. The integration and end-to-end tests pick free ports of their own,
+and the end-to-end tests stages of their own too, so both can run while
+`bun run dev` is up.
 
 A destination with `via: "listen"` is sent by `dh listen`, not the
 dispatcher, even on the local stack. Leave `via` off locally, where the
@@ -201,7 +223,8 @@ as well as its own ports, or the two will share state:
 
 ```bash
 DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601 \
-  DURABLEHOOKS_DEV_WEB_PORT=4602 bun alchemy dev --stage dev_second
+  DURABLEHOOKS_DEV_WEB_PORT=4602 DURABLEHOOKS_DEV_ADMIN_PORT=4603 \
+  bun alchemy dev --stage dev_second
 ```
 
 ## Deploying
@@ -223,17 +246,28 @@ state as CI:
 bun alchemy deploy --stage prod
 ```
 
-`prod`'s public Workers are named `www`, `api` and `in`, so until there is
-a domain it is served at `https://www.durablehooks.workers.dev` (the site
-and dashboard), `https://api.durablehooks.workers.dev` (the API, and what
-`dh login --api-url` takes) and `https://in.durablehooks.workers.dev`
-(ingest). Each Worker takes its short name from the stage, so no other
-stage can take `prod`'s, and `prod` can never lose them.
+`prod`'s Workers are named `www`, `api`, `in` and `admin`, so until there
+is a domain it is served at `https://www.durablehooks.workers.dev` (the
+site and dashboard), `https://api.durablehooks.workers.dev` (the API, and
+what `dh login --api-url` takes), `https://in.durablehooks.workers.dev`
+(ingest) and `https://admin.durablehooks.workers.dev` (the control plane).
+With `DURABLEHOOKS_DOMAIN` the control plane is `admin.<domain>`. Each
+Worker takes its short name from the stage, so no other stage can take
+`prod`'s, and `prod` can never lose them.
 
-It still needs `DURABLEHOOKS_SIGNUP_ALLOWLIST` in its environment, or it
-closes sign-up. It needs no Worker's address: the stack gives each Worker
-the addresses of the others that Alchemy reports, `workers.dev` ones
-without a domain and the domain's with `DURABLEHOOKS_DOMAIN`.
+It still needs `DURABLEHOOKS_SIGNUP_ALLOWLIST` in its environment, or only
+an address an operator adds in the control plane can sign up, and the first
+operator cannot. Once someone is in, operators let others in from the
+control plane, without a deploy. `DURABLEHOOKS_OPERATORS` says who may sign in to the
+control plane: addresses separated by commas, compared without regard to
+case, each the address of an ordinary account. Unset, nobody is an
+operator and the control plane refuses everyone. Removing an address and
+deploying again ends that operator's access with their next request. Like
+the allowlist, it is never written in a committed file.
+
+The deploy needs no Worker's address: the stack gives each Worker the
+addresses of the others that Alchemy reports, `workers.dev` ones without a
+domain and the domain's with `DURABLEHOOKS_DOMAIN`.
 
 ### Setting it up, once
 
@@ -258,7 +292,8 @@ without a domain and the domain's with `DURABLEHOOKS_DOMAIN`.
    that only `main` may deploy from, and give it the secrets
    `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and
    `DURABLEHOOKS_SIGNUP_ALLOWLIST`. The deploy fails without the
-   allowlist rather than close sign-up.
+   allowlist rather than close sign-up. Add `DURABLEHOOKS_OPERATORS` to
+   let anyone into the control plane; the deploy does not need it.
 4. Require the `CI` check on `main`.
 
 No Worker's address is set by hand: the stack gives each Worker the ones it

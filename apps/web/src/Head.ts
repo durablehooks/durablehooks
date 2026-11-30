@@ -7,6 +7,11 @@
  *
  * These are strings for a document that is written on the server. Nothing
  * a browser runs imports this module.
+ *
+ * The control plane's document, on the admin Worker's origin, loads the
+ * same font, icon and meta tags, from `apps/admin/src/AdminShell.ts`. That
+ * Worker cannot import this module (apps do not import each other), so the
+ * two are kept in step by hand: change one, and change the other.
  */
 
 const entities: Record<string, string> = {

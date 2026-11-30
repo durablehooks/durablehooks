@@ -5,7 +5,8 @@
  *
  * The count beside the Deliveries tab is of what is failed now, so a
  * failed delivery replayed and delivered leaves it, and the tab agrees
- * with the failed list it leads to.
+ * with the failed list it leads to. An environment an operator suspended
+ * says so above every screen, and nothing is said of one that is not.
  */
 import { describe, expect } from "bun:test";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
@@ -124,6 +125,43 @@ describe("EnvironmentPage", () => {
         .loaded("failed", none);
 
       s.expect(HtmlLocator.role("alert")).toHaveText(/You do not have access/);
+    }),
+  );
+
+  it.effect(
+    "says, above every screen, that a suspended environment is suspended and what that means",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("addresses", addresses)
+          .loaded("places", [
+            {
+              workspace: workspace(),
+              environments: [
+                environment({ suspendedAt: "2026-11-27T10:00:00.000Z" }),
+              ],
+            },
+          ])
+          .loaded("failed", none);
+
+        s.expect(Locator.attr("data-slot", "suspended-banner")).toHaveText(
+          /This environment is suspended.*not receiving webhooks or sending deliveries.*can still be read.*Contact support/,
+        );
+        s.expect(HtmlLocator.role("status")).toHaveText(
+          /This environment is suspended/,
+        );
+      }),
+  );
+
+  it.effect("says nothing of it on an environment that is not suspended", () =>
+    Effect.gen(function* () {
+      const s = yield* open();
+      s.loaded("addresses", addresses)
+        .loaded("places", places)
+        .loaded("failed", none);
+
+      s.expect(Locator.attr("data-slot", "suspended-banner")).toBeAbsent();
+      s.expect(Locator.text("suspended")).toBeAbsent();
     }),
   );
 

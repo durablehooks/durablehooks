@@ -88,6 +88,16 @@ export class DeliveryRepository extends Context.Service<
       now: DateTime.Utc,
     ) => Effect.Effect<Option.Option<Delivery>, PersistenceError>;
 
+    /**
+     * Every pending delivery a machine sends, oldest first, whoever holds
+     * it and however long it has waited. They are few: a machine takes
+     * them as they come, and the sweep gives up on those it does not.
+     */
+    readonly pendingForMachine: Effect.Effect<
+      ReadonlyArray<Delivery>,
+      PersistenceError
+    >;
+
     /** When the next pending delivery falls due. `None` if none is pending. */
     readonly nextDue: Effect.Effect<
       Option.Option<DateTime.Utc>,

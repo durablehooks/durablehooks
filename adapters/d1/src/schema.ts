@@ -1,11 +1,12 @@
 /**
  * The tables of the control database that Durablehooks owns: the directory
- * of environments, and their API keys.
+ * of environments, their API keys, the operator log, the addresses operators
+ * allowed to sign up, and the accounts they disabled.
  *
  * The same database holds the sign-in system's tables (users, sessions,
  * organizations, members). Those are created and changed by that system and
  * are not declared here, so `drizzle-kit` never writes a migration for them:
- * see `authTables.ts` for the two this package reads.
+ * see `authTables.ts` for the ones this package reads.
  *
  * Change this file, then run `bun run generate` in this package and commit
  * the new migration with it. Migrations are applied when the stack is
@@ -32,6 +33,13 @@ export const environments = sqliteTable(
     name: text("name").notNull(),
     /** Milliseconds since the Unix epoch. */
     createdAt: integer("created_at").notNull(),
+    /**
+     * When an operator suspended it, in milliseconds since the Unix epoch;
+     * `NULL` when it is not suspended. A copy, for the directory and for
+     * tenants to see: the environment's object holds the truth and is
+     * written first.
+     */
+    suspendedAt: integer("suspended_at"),
   },
   (table) => [
     uniqueIndex("environments_slug").on(table.slug),
@@ -61,4 +69,62 @@ export const apiKeys = sqliteTable(
   ],
 );
 
-export const relations = defineRelations({ environments, apiKeys });
+/**
+ * The operator log: what operators did in the control plane. A row is
+ * written before the action and updated once it ends, so it is never
+ * missing; it names what was acted on and never holds a tenant's data.
+ * Listed newest first by its primary key, whose ULID sorts by time.
+ */
+export const operatorLog = sqliteTable("operator_log", {
+  /** `opa_<ULID>`. */
+  id: text("id").primaryKey(),
+  /** Milliseconds since the Unix epoch. */
+  at: integer("at").notNull(),
+  /** Null only for a sign-in that did not succeed. */
+  operatorUserId: text("operator_user_id"),
+  operatorEmail: text("operator_email").notNull(),
+  action: text("action").notNull(),
+  targetKind: text("target_kind"),
+  targetId: text("target_id"),
+  /** What the target was called then, such as a deleted environment's slug. */
+  targetLabel: text("target_label"),
+  reason: text("reason"),
+  /** `started`, `succeeded`, `failed` or `interrupted`. */
+  outcome: text("outcome").notNull(),
+  endedAt: integer("ended_at"),
+});
+
+/**
+ * The addresses operators allowed to sign up, beside the deployment's own
+ * list (`DURABLEHOOKS_SIGNUP_ALLOWLIST`), which is not stored. The sign-in
+ * system reads it before it makes an account.
+ */
+export const signUpAllowlist = sqliteTable("sign_up_allowlist", {
+  /** In lower case, as addresses are compared. */
+  email: text("email").primaryKey(),
+  /** Milliseconds since the Unix epoch. */
+  addedAt: integer("added_at").notNull(),
+  addedByUserId: text("added_by_user_id").notNull(),
+  addedByEmail: text("added_by_email").notNull(),
+});
+
+/**
+ * The accounts operators disabled. The sign-in system refuses a new session
+ * to any account here; why it was disabled is in the operator log.
+ */
+export const disabledAccounts = sqliteTable("disabled_accounts", {
+  /** The sign-in system's user identifier. */
+  userId: text("user_id").primaryKey(),
+  /** Milliseconds since the Unix epoch. */
+  disabledAt: integer("disabled_at").notNull(),
+  disabledByUserId: text("disabled_by_user_id").notNull(),
+  disabledByEmail: text("disabled_by_email").notNull(),
+});
+
+export const relations = defineRelations({
+  environments,
+  apiKeys,
+  operatorLog,
+  signUpAllowlist,
+  disabledAccounts,
+});

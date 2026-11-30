@@ -7,6 +7,12 @@
  * costs one query each, short enough that a new environment takes webhooks
  * almost at once. A failure is not kept at all, so the next webhook asks
  * again. Time is the `Clock`'s, so tests move it.
+ *
+ * A slug does stop naming its environment when the environment is deleted.
+ * The directory then has no row for it, but an isolate that remembered the
+ * hit would keep sending webhooks to the deleted object, which refuses
+ * them; so the Worker forgets the slug the moment the object says it is
+ * gone, and an environment that later takes the slug is found.
  */
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
@@ -22,8 +28,9 @@ export const rememberMiss = Duration.seconds(10);
 const capacity = 10_000;
 
 /**
- * Remembers `lookup`'s answers, and gives the environment a slug names, if
- * it names one.
+ * Remembers `lookup`'s answers. `find` gives the environment a slug names,
+ * if it names one; `forget` drops what is remembered of a slug, so the next
+ * `find` asks the directory again.
  */
 export const make = (
   lookup: (
@@ -40,5 +47,8 @@ export const make = (
             : rememberMiss
           : Duration.zero,
     }),
-    (cache) => (slug: EnvironmentSlug) => Cache.get(cache, slug),
+    (cache) => ({
+      find: (slug: EnvironmentSlug) => Cache.get(cache, slug),
+      forget: (slug: EnvironmentSlug) => Cache.invalidate(cache, slug),
+    }),
   );

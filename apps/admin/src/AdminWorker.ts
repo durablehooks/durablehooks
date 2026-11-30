@@ -1,0 +1,825 @@
+/**
+ * The admin Worker: the control plane for whoever runs the hosted service,
+ * on an origin of its own.
+ *
+ * It is kept apart from everything tenants reach. Its API (`AdminApi`) is
+ * served here and nowhere else: the public API Worker does not have it, and
+ * the web Worker's forwarder cannot reach it. It binds the control database
+ * itself, for the operator log and the control plane's use cases
+ * (`SignUpAllowlist`, `People`, `TenantDirectory`), and the environment
+ * objects, to ask one for its counts, newest deliveries and listener. What
+ * those answer is narrowed to what an operator may see (`OperatorView.ts`)
+ * before it leaves here: never a webhook's body or headers. Through the same
+ * binding it suspends, resumes and purges an environment's object, as
+ * `TenantDirectory`'s `EnvironmentStore`.
+ *
+ * - **Who may.** An operator is a person whose account's address is on
+ *   `DURABLEHOOKS_OPERATORS` (`Operators`). The caller is resolved on every
+ *   request by asking the API Worker, over its service binding, for the
+ *   session the request's `Cookie` header carries, and nothing else of the
+ *   request: an `Authorization` header is never passed on, so a bearer
+ *   session token (what `dh login` keeps) does not work here. The list is
+ *   checked each time, so an address removed from it and redeployed loses
+ *   access with its next request.
+ * - **Signing in.** Operators sign in with their ordinary account, here, so
+ *   the session cookie is this origin's alone. Three of the sign-in
+ *   system's endpoints are passed on to the API Worker under this Worker's
+ *   own address, as the web Worker passes requests on (`SignIn.ts`); a
+ *   sign-in for an address not on the list is answered as a wrong password
+ *   and never passed on. Each operator's sign-in is in the operator log.
+ * - **Other sites.** A request that can change something must carry this
+ *   Worker's own origin (`SameOrigin.ts`).
+ * - **Sign-in off.** With `DURABLEHOOKS_AUTH=false` there are no accounts,
+ *   so there are no operators, and every request is refused.
+ * - **Its app.** The control plane's single-page app, built from
+ *   `apps/web/src/admin` into `apps/web/dist-admin`, is this Worker's static
+ *   assets, served before it runs: `/assets/admin.js` and
+ *   `/assets/admin.css`. The public web Worker serves another directory, so
+ *   none of it can be downloaded from the public origin. Every other `GET`
+ *   that is not the API or sign-in is answered with the app's one document
+ *   (`AdminShell.ts`), so a reload at any address works.
+ *
+ * Any other path, under `/v1`, `/api/auth` or `/assets`, answers 404.
+ */
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import {
+  AdminApi,
+  CurrentOperator,
+  defaultDirectoryPageSize,
+  defaultLogPageSize,
+  defaultWindow,
+  OperatorAuthentication,
+  OperatorEnvironment,
+  recentDeliveries,
+} from "@durablehooks/api/AdminApi";
+import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
+import { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
+import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
+import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
+import * as TransientFailure from "@durablehooks/d1/TransientFailure";
+import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
+import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
+import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepositoryD1";
+import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
+import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
+import * as WorkspaceDirectoryRepositoryD1 from "@durablehooks/d1/WorkspaceDirectoryRepositoryD1";
+import {
+  Environment,
+  type EnvironmentGone,
+} from "@durablehooks/environment/Environment";
+import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
+import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
+import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import { Forbidden } from "@durablehooks/tenancy/application/Access";
+import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
+import { EnvironmentStore } from "@durablehooks/tenancy/application/EnvironmentStore";
+import { Operators } from "@durablehooks/tenancy/application/Operators";
+import { People } from "@durablehooks/tenancy/application/People";
+import { SignUpAllowlist } from "@durablehooks/tenancy/application/SignUpAllowlist";
+import {
+  EnvironmentNotFound,
+  type EnvironmentRecord,
+  TenantDirectory,
+} from "@durablehooks/tenancy/application/TenantDirectory";
+import type { Operator } from "@durablehooks/tenancy/domain/Operator";
+import {
+  SignupAllowlist,
+  SignupPolicy,
+} from "@durablehooks/tenancy/domain/SignupPolicy";
+import { UserId } from "@durablehooks/tenancy/domain/UserId";
+import { RuntimeContext, Stage } from "alchemy";
+import { Config, Effect, Layer, Option, Predicate, Schema } from "effect";
+import { SecureRandom } from "effect/crypto";
+import {
+  Etag,
+  Headers,
+  HttpClientRequest,
+  HttpClientResponse,
+  HttpPlatform,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
+import { HttpApiBuilder } from "effect/http-api";
+import * as AdminShell from "./AdminShell.ts";
+import * as OperatorView from "./OperatorView.ts";
+import * as SameOrigin from "./SameOrigin.ts";
+import * as SignIn from "./SignIn.ts";
+
+/**
+ * The port this Worker is served on locally: 4403, unless
+ * `DURABLEHOOKS_DEV_ADMIN_PORT` says otherwise.
+ */
+const devPort = Config.Number("DURABLEHOOKS_DEV_ADMIN_PORT").pipe(
+  Config.withDefault(4403),
+);
+
+/**
+ * The custom domain this Worker is served on: `admin.<domain>`, under the
+ * domain `DURABLEHOOKS_DOMAIN` names. Unset, the Worker has only its
+ * `workers.dev` address and Alchemy leaves custom domains alone.
+ */
+const domain = Config.String("DURABLEHOOKS_DOMAIN").pipe(
+  Config.map((apex) => `admin.${apex}`),
+  Config.withDefault(undefined),
+);
+
+/**
+ * The name this Worker is deployed under: `admin` on `prod`, as the other
+ * Workers are `www`, `api` and `in` there, and Alchemy's own on every other
+ * stage. Read as an optional service, since a Worker's props cannot ask
+ * for the stage. Changing the name replaces the Worker.
+ */
+const named = Effect.serviceOption(Stage).pipe(
+  Effect.map((stage) =>
+    Option.contains(stage, "prod") ? { name: "admin" } : {},
+  ),
+);
+
+/** Whether the stack has accounts at all. On unless explicitly turned off. */
+const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
+  Config.withDefault(true),
+);
+
+/**
+ * The operators' addresses, separated by commas. Deployment configuration
+ * only, never written in the repository. Unset, nobody is an operator.
+ */
+const operatorList = Config.String("DURABLEHOOKS_OPERATORS").pipe(
+  Config.withDefault(""),
+);
+
+/**
+ * The deployment's sign-up list, decoded as the API Worker decodes it
+ * (`SignupAllowlist`): shown beside the addresses operators added, and
+ * never changed from here.
+ */
+const signUpList = Config.schema(
+  SignupAllowlist,
+  "DURABLEHOOKS_SIGNUP_ALLOWLIST",
+).pipe(Config.withDefault(SignupPolicy.closed));
+
+/** The ways a store (the control database, an object) can fail. */
+type StoreFailure = PersistenceError | EnvironmentClient.EnvironmentUnreachable;
+
+const isStoreFailure = (error: unknown): error is StoreFailure =>
+  Predicate.isTagged(error, "PersistenceError") ||
+  Predicate.isTagged(error, "EnvironmentUnreachable");
+
+/**
+ * Whether asking again, a moment later, could get a store's answer: the
+ * rule the API Worker keeps too. An object that could not be reached, or
+ * the control database unavailable after its own retries
+ * (`TransientFailure.isUnavailable`). An object unreachable behind
+ * `EnvironmentStore` arrives as the `PersistenceError` it is wrapped in
+ * (`store`, below), and counts the same. Anything else will fail the same
+ * way again: our bug, not the caller's to retry.
+ */
+const mayAskAgain = (error: StoreFailure): boolean =>
+  error._tag === "EnvironmentUnreachable" ||
+  Predicate.isTagged(error.cause, "EnvironmentUnreachable") ||
+  TransientFailure.isUnavailable(error);
+
+/**
+ * Reports a store that could not answer for now as `ServiceUnavailable`
+ * (a 503 with `Retry-After`), makes any other store failure a defect (a
+ * 500), and leaves every other error as it is.
+ */
+const storesUnavailable = <A, E, R>(
+  call: Effect.Effect<A, E, R>,
+): Effect.Effect<A, Exclude<E, StoreFailure> | ServiceUnavailable, R> =>
+  Effect.catch(
+    call,
+    (
+      error,
+    ): Effect.Effect<never, Exclude<E, StoreFailure> | ServiceUnavailable> => {
+      if (!isStoreFailure(error)) {
+        return Effect.fail(error as Exclude<E, StoreFailure>);
+      }
+      return mayAskAgain(error)
+        ? Effect.logError("a store was unavailable", error).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new ServiceUnavailable({
+                  message: "The service could not be reached. Try again.",
+                }),
+              ),
+            ),
+          )
+        : Effect.logError("a store failed", error).pipe(
+            Effect.andThen(Effect.die(error)),
+          );
+    },
+  );
+
+/** Runs a use case as the operator the request comes from. */
+const asOperator = <A, E, R>(
+  useCase: (operator: Operator) => Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    return yield* useCase(yield* CurrentOperator);
+  }).pipe(storesUnavailable);
+
+const decodeSession = Schema.decodeUnknownOption(
+  Schema.fromJsonString(SignIn.Session),
+);
+const decodeSignedIn = Schema.decodeUnknownOption(
+  Schema.fromJsonString(SignIn.SignedIn),
+);
+
+/** A refusal in the shape the API gives the same error. */
+const refusal = <S extends Schema.Top>(
+  schema: S,
+  error: S["Type"],
+  status: number,
+) =>
+  Schema.encodeEffect(Schema.toCodecJson(schema))(error).pipe(
+    Effect.orDie,
+    Effect.flatMap((body) =>
+      HttpServerResponse.json(body, {
+        status,
+        headers: { "cache-control": "no-store" },
+      }),
+    ),
+    Effect.orDie,
+  );
+
+const signInOff = new Forbidden({
+  message:
+    "This stack runs with sign-in off, so it has no accounts and no operators. The control plane needs sign-in on.",
+});
+
+const crossSite = new Forbidden({
+  message:
+    "A request that changes something must come from the control plane's own origin.",
+});
+
+const unreachable = new ServiceUnavailable({
+  message: "Sign-in could not be reached. Try again.",
+});
+
+/** Every 503 this Worker answers says when to try again. */
+const RetryAfter = HttpRouter.middleware(
+  (app) =>
+    Effect.map(app, (response) =>
+      response.status === 503 && response.headers["retry-after"] === undefined
+        ? HttpServerResponse.setHeader(response, "retry-after", "1")
+        : response,
+    ),
+  { global: true },
+);
+
+export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
+  "Admin",
+  Effect.map(named, (named) => ({
+    main: import.meta.url,
+    dev: { port: devPort },
+    ...named,
+    domain,
+    // The control plane's built script and stylesheet, from the workspace
+    // root, and only those: never the web Worker's `apps/web/dist`.
+    // `alchemy.run.ts` builds them before this Worker is planned. A path
+    // that names no file falls through to `fetch` below.
+    assets: { directory: "apps/web/dist-admin" },
+  })),
+  Effect.gen(function* () {
+    const api = yield* Cloudflare.Workers.Fetch(ApiWorker);
+    const objects = yield* Environment.from(EnvironmentHost);
+    const signIn = yield* signInRequired;
+    const operators = Operators.fromList(yield* operatorList);
+    const db = yield* ControlDatabaseResource.bind;
+    // This Worker's own address, which Alchemy binds into it, as `Auth.ts`
+    // reads the API Worker's. While the stack is planned there is none.
+    const bound = yield* (yield* Cloudflare.Worker.URL).pipe(
+      Effect.provide(RuntimeContext.phantom),
+    );
+    const self =
+      typeof bound === "string" && bound !== ""
+        ? Option.some(SameOrigin.toOrigin(bound))
+        : Option.none<string>();
+
+    /**
+     * The environment objects, as the directory's `EnvironmentStore`. An
+     * object that cannot be reached is a store that could not answer. One
+     * that says it is gone while its record exists breaks the order a
+     * delete keeps (the record goes before the object is purged): a defect.
+     */
+    const store = (operation: string) =>
+      Effect.mapError(
+        (error: EnvironmentClient.EnvironmentUnreachable | PersistenceError) =>
+          error._tag === "PersistenceError"
+            ? error
+            : new PersistenceError({
+                operation: `EnvironmentStore.${operation}`,
+                cause: error,
+              }),
+      );
+    const goneWithARecord = <A, E, R>(
+      call: Effect.Effect<A, E | EnvironmentGone, R>,
+    ): Effect.Effect<A, Exclude<E, EnvironmentGone>, R> =>
+      call.pipe(
+        Effect.catchIf(
+          (error): error is EnvironmentGone =>
+            Predicate.isTagged(error, "EnvironmentGone"),
+          (error) => Effect.die(error),
+        ),
+      ) as Effect.Effect<A, Exclude<E, EnvironmentGone>, R>;
+    const EnvironmentStoreLive = Layer.succeed(
+      EnvironmentStore,
+      EnvironmentStore.of({
+        suspend: (id) =>
+          EnvironmentClient.make(objects, id)
+            .pause()
+            .pipe(
+              goneWithARecord,
+              store("suspend"),
+              Effect.provide(RuntimeContext.phantom),
+            ),
+        resume: (id) =>
+          EnvironmentClient.make(objects, id)
+            .resume()
+            .pipe(
+              goneWithARecord,
+              store("resume"),
+              Effect.provide(RuntimeContext.phantom),
+            ),
+        purge: (id) =>
+          EnvironmentClient.make(objects, id)
+            .purge()
+            .pipe(store("purge"), Effect.provide(RuntimeContext.phantom)),
+      }),
+    );
+
+    // The control plane's use cases, all writing to the one operator log.
+    const { operatorLog, signUpAllowlist, people, directory } =
+      yield* Effect.gen(function* () {
+        return {
+          operatorLog: yield* OperatorLog,
+          signUpAllowlist: yield* SignUpAllowlist,
+          people: yield* People,
+          directory: yield* TenantDirectory,
+        };
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            SignUpAllowlist.layer(yield* signUpList),
+            People.layer,
+            TenantDirectory.layer,
+          ).pipe(
+            Layer.provideMerge(OperatorLog.layer),
+            Layer.provide(Layer.succeed(Operators, operators)),
+            Layer.provide(
+              Layer.mergeAll(
+                EnvironmentStoreLive,
+                OperatorLogRepositoryD1.layer,
+                SignUpAllowlistRepositoryD1.layer,
+                PeopleRepositoryD1.layer,
+                WorkspaceDirectoryRepositoryD1.layer,
+                EnvironmentRepositoryD1.layer,
+                ApiKeyRepositoryD1.layer,
+              ),
+            ),
+            Layer.provide(Layer.succeed(ControlDatabase, db)),
+            Layer.provide(SecureRandom.layerWebCrypto),
+          ),
+        ),
+      );
+
+    /**
+     * Sends a request on to the API Worker, under this Worker's own
+     * address, which a service binding ignores for routing. Only `headers`
+     * go with it.
+     */
+    const upstream = (
+      method: "GET" | "POST",
+      pathAndQuery: string,
+      headers: Record<string, string>,
+      body?: Uint8Array,
+    ) =>
+      Effect.gen(function* () {
+        const origin = yield* Option.match(self, {
+          onNone: () => Effect.fail(unreachable),
+          onSome: Effect.succeed,
+        });
+        const request = HttpClientRequest.make(method)(
+          `${origin}${pathAndQuery}`,
+        ).pipe(HttpClientRequest.setHeaders(headers));
+        return yield* api(
+          body === undefined
+            ? request
+            : HttpClientRequest.bodyUint8Array(
+                request,
+                body,
+                headers["content-type"] ?? "application/json",
+              ),
+        );
+      });
+
+    /** A response from the API Worker, as this Worker's own. */
+    const relay = (
+      response: HttpClientResponse.HttpClientResponse,
+      body: Uint8Array,
+    ) =>
+      // Cookies are carried apart from the other headers, so that two
+      // `Set-Cookie` headers are not joined into one.
+      HttpServerResponse.uint8Array(body, {
+        status: response.status,
+        headers: Headers.remove(
+          Headers.remove(response.headers, "set-cookie"),
+          "content-length",
+        ),
+        cookies: response.cookies,
+      });
+
+    /** The request's headers to pass on: never its `Authorization`. */
+    const passedOn = (request: HttpServerRequest.HttpServerRequest) =>
+      Object.fromEntries(
+        Object.entries(request.headers).filter(
+          ([name]) => name.toLowerCase() !== "authorization",
+        ),
+      );
+
+    /**
+     * The operator a request comes from, from its session cookie alone.
+     * Signed out is `Unauthorized`; signed in as anyone else `Forbidden`.
+     */
+    const caller = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const cookie = request.headers["cookie"];
+      if (cookie === undefined || cookie === "") {
+        return yield* new Unauthorized({ message: "Sign in." });
+      }
+      const response = yield* upstream("GET", SignIn.sessionPath, {
+        cookie,
+      }).pipe(
+        Effect.tapError((error) =>
+          Effect.logError("the session could not be read", error),
+        ),
+        Effect.mapError(() => unreachable),
+      );
+      if (response.status !== 200) {
+        yield* Effect.logError(
+          `the session could not be read: ${response.status}`,
+        );
+        return yield* unreachable;
+      }
+      const text = yield* response.text.pipe(
+        Effect.mapError(() => unreachable),
+      );
+      const session = decodeSession(text);
+      if (Option.isNone(session)) {
+        return yield* unreachable;
+      }
+      if (session.value === null) {
+        return yield* new Unauthorized({ message: "Sign in." });
+      }
+      const operator = operators.recognise({
+        userId: UserId.make(session.value.user.id),
+        email: session.value.user.email,
+      });
+      if (Option.isNone(operator)) {
+        return yield* new Forbidden({
+          message: "This account is not an operator.",
+        });
+      }
+      return operator.value;
+    }).pipe(Effect.provide(RuntimeContext.phantom));
+
+    const AuthenticationLive = Layer.succeed(
+      OperatorAuthentication,
+      (handler) =>
+        Effect.flatMap(caller, (who) =>
+          Effect.provideService(handler, CurrentOperator, who),
+        ),
+    );
+
+    const operator = HttpApiBuilder.group(AdminApi, "operator", (handlers) =>
+      handlers.handle("whoami", () =>
+        Effect.gen(function* () {
+          return yield* CurrentOperator;
+        }),
+      ),
+    );
+
+    const log = HttpApiBuilder.group(AdminApi, "log", (handlers) =>
+      handlers.handle("list", ({ query }) =>
+        operatorLog
+          .list({
+            limit: query.limit ?? defaultLogPageSize,
+            before: query.before,
+          })
+          .pipe(storesUnavailable),
+      ),
+    );
+
+    const signUp = HttpApiBuilder.group(AdminApi, "signUp", (handlers) =>
+      handlers
+        .handle("list", () =>
+          asOperator((operator) => signUpAllowlist.list(operator)),
+        )
+        .handle("allow", ({ payload }) =>
+          asOperator((operator) => signUpAllowlist.allow(operator, payload)),
+        )
+        .handle("disallow", ({ payload }) =>
+          asOperator((operator) => signUpAllowlist.disallow(operator, payload)),
+        ),
+    );
+
+    const peopleGroup = HttpApiBuilder.group(AdminApi, "people", (handlers) =>
+      handlers
+        .handle("list", ({ query }) =>
+          asOperator((operator) =>
+            people.list(operator, {
+              limit: query.limit ?? defaultDirectoryPageSize,
+              before: query.before,
+              email: query.email,
+            }),
+          ),
+        )
+        .handle("get", ({ params }) =>
+          asOperator((operator) => people.get(operator, params.userId)),
+        )
+        .handle("endSessions", ({ params, payload }) =>
+          asOperator((operator) =>
+            people.endSessions(operator, {
+              userId: params.userId,
+              reason: payload.reason,
+            }),
+          ),
+        )
+        .handle("disable", ({ params, payload }) =>
+          asOperator((operator) =>
+            people.disable(operator, {
+              userId: params.userId,
+              reason: payload.reason,
+            }),
+          ),
+        )
+        .handle("enable", ({ params, payload }) =>
+          asOperator((operator) =>
+            people.enable(operator, {
+              userId: params.userId,
+              reason: payload.reason,
+            }),
+          ),
+        ),
+    );
+
+    /**
+     * One environment as an operator sees it: its record, and from its
+     * object whether it is suspended, its counts, newest deliveries and
+     * listener, narrowed by `OperatorView`. An object that says it is gone
+     * was deleted since its record was read.
+     */
+    const operatorView = (
+      record: EnvironmentRecord,
+      window: typeof defaultWindow | undefined = undefined,
+    ) =>
+      Effect.gen(function* () {
+        const object = EnvironmentClient.make(objects, record.environment.id);
+        const suspendedAt = yield* object.pausedSince();
+        const activity = yield* object.activity(window ?? defaultWindow);
+        const page = yield* object.listDeliveries({
+          limit: recentDeliveries,
+        });
+        const presence = yield* object.presence();
+        return new OperatorEnvironment({
+          suspended: Option.isSome(suspendedAt),
+          suspendedAt: Option.getOrNull(suspendedAt),
+          record,
+          activity: OperatorView.activity(activity),
+          deliveries: page.items.map(OperatorView.delivery),
+          presence: OperatorView.presence(presence),
+        });
+      }).pipe(
+        Effect.catchTag("EnvironmentGone", () =>
+          Effect.fail(
+            new EnvironmentNotFound({
+              environmentId: record.environment.id,
+            }),
+          ),
+        ),
+      );
+
+    const directoryGroup = HttpApiBuilder.group(
+      AdminApi,
+      "directory",
+      (handlers) =>
+        handlers
+          .handle("workspaces", ({ query }) =>
+            asOperator((operator) =>
+              directory.listWorkspaces(operator, {
+                limit: query.limit ?? defaultDirectoryPageSize,
+                before: query.before,
+                name: query.name,
+              }),
+            ),
+          )
+          .handle("workspace", ({ params }) =>
+            asOperator((operator) =>
+              directory.getWorkspace(operator, params.workspaceId),
+            ),
+          )
+          .handle("environment", ({ params, query }) =>
+            asOperator((operator) =>
+              Effect.gen(function* () {
+                // The directory first: an environment it does not have is
+                // a 404, and its object is never woken.
+                const record = yield* directory.getEnvironment(
+                  operator,
+                  params.environmentId,
+                );
+                return yield* operatorView(record, query.window);
+              }),
+            ),
+          )
+          .handle("suspendEnvironment", ({ params, payload }) =>
+            asOperator((operator) =>
+              directory
+                .suspendEnvironment(operator, {
+                  environmentId: params.environmentId,
+                  reason: payload.reason,
+                })
+                .pipe(Effect.flatMap((record) => operatorView(record))),
+            ),
+          )
+          .handle("resumeEnvironment", ({ params, payload }) =>
+            asOperator((operator) =>
+              directory
+                .resumeEnvironment(operator, {
+                  environmentId: params.environmentId,
+                  reason: payload.reason,
+                })
+                .pipe(Effect.flatMap((record) => operatorView(record))),
+            ),
+          )
+          .handle("deleteEnvironment", ({ params, payload }) =>
+            asOperator((operator) =>
+              directory.deleteEnvironment(operator, {
+                environmentId: params.environmentId,
+                slug: payload.slug,
+                reason: payload.reason,
+              }),
+            ),
+          )
+          .handle("revokeKey", ({ params, payload }) =>
+            asOperator((operator) =>
+              directory.revokeKey(operator, {
+                keyId: params.keyId,
+                reason: payload.reason,
+              }),
+            ),
+          ),
+    );
+
+    /** Signs an operator in, and records it; anyone else is turned away. */
+    const signInRoute = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const body = new Uint8Array(yield* request.arrayBuffer);
+      const email = SignIn.emailOf(new TextDecoder().decode(body));
+      if (Option.isNone(email) || !operators.isOperator(email.value)) {
+        return yield* HttpServerResponse.json(SignIn.wrongPassword.body, {
+          status: SignIn.wrongPassword.status,
+        });
+      }
+      const { response, answer } = yield* operatorLog.signIn(
+        email.value,
+        Effect.gen(function* () {
+          const response = yield* upstream(
+            "POST",
+            new URL(request.url, "http://admin").pathname,
+            passedOn(request),
+            body,
+          );
+          const answer = new Uint8Array(yield* response.arrayBuffer);
+          return { response, answer };
+        }),
+        ({ response, answer }) =>
+          response.status === 200
+            ? Option.map(
+                decodeSignedIn(new TextDecoder().decode(answer)),
+                (signedIn) => UserId.make(signedIn.user.id),
+              )
+            : Option.none(),
+      );
+      return relay(response, answer);
+    });
+
+    /** Sign-out and reading the session, passed on as they are. */
+    const passOn = (method: "GET" | "POST") =>
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const url = new URL(request.url, "http://admin");
+        const body =
+          method === "POST"
+            ? new Uint8Array(yield* request.arrayBuffer)
+            : undefined;
+        const response = yield* upstream(
+          method,
+          `${url.pathname}${url.search}`,
+          passedOn(request),
+          body,
+        );
+        return relay(response, new Uint8Array(yield* response.arrayBuffer));
+      });
+
+    /** A failure to reach the API Worker or the log is a 503. */
+    const orUnavailable = <E, R>(
+      handler: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+    ) =>
+      handler.pipe(
+        Effect.catch((error) =>
+          Effect.andThen(
+            Effect.logError("a sign-in request could not be passed on", error),
+            refusal(ServiceUnavailable, unreachable, 503),
+          ),
+        ),
+      );
+
+    const signInRoutes = Layer.mergeAll(
+      HttpRouter.add(
+        "POST",
+        `${SignIn.basePath}/sign-in/email`,
+        orUnavailable(signInRoute),
+      ),
+      HttpRouter.add(
+        "POST",
+        `${SignIn.basePath}/sign-out`,
+        orUnavailable(passOn("POST")),
+      ),
+      HttpRouter.add("GET", SignIn.sessionPath, orUnavailable(passOn("GET"))),
+    );
+
+    /**
+     * The app's one document, for every `GET` no other route has. The API,
+     * sign-in and the built files keep answering 404 for a path they do
+     * not have, as any unknown path is answered.
+     */
+    const documentRoute = HttpRouter.add(
+      "GET",
+      "/*",
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const reply = AdminShell.respond({
+          method: request.method,
+          path: new URL(request.url, "http://admin").pathname,
+        });
+        return reply === null
+          ? HttpServerResponse.empty({ status: 404 })
+          : reply.body === null
+            ? HttpServerResponse.empty({
+                status: reply.status,
+                headers: reply.headers,
+              })
+            : HttpServerResponse.text(reply.body, {
+                status: reply.status,
+                headers: reply.headers,
+                contentType: reply.headers["content-type"],
+              });
+      }),
+    );
+
+    /**
+     * Before any route: with sign-in off every request is refused, and a
+     * request that changes something must come from this origin.
+     */
+    const Guard = HttpRouter.middleware(
+      (app) =>
+        Effect.gen(function* () {
+          if (!signIn) {
+            return yield* refusal(Forbidden, signInOff, 403);
+          }
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          if (
+            !SameOrigin.allowed({
+              method: request.method,
+              origin: request.headers["origin"],
+              self: Option.getOrUndefined(self),
+            })
+          ) {
+            return yield* refusal(Forbidden, crossSite, 403);
+          }
+          return yield* app;
+        }),
+      { global: true },
+    );
+
+    return {
+      fetch: Layer.mergeAll(
+        HttpApiBuilder.layer(AdminApi),
+        signInRoutes,
+        documentRoute,
+        Guard,
+        RetryAfter,
+      ).pipe(
+        Layer.provide([operator, log, signUp, peopleGroup, directoryGroup]),
+        Layer.provide(AuthenticationLive),
+        Layer.provide([HttpPlatform.layer, Etag.layer]),
+        HttpRouter.toHttpEffect,
+      ),
+    };
+  }).pipe(
+    Effect.provide(Cloudflare.Workers.FetchBinding),
+    Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
+  ),
+) {}

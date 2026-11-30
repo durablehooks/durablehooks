@@ -10,6 +10,10 @@
  * and gives up on a machine's that has waited `maxWaitForMachine`. A retry
  * is nothing more than a pending delivery that fell due. The host runs it
  * when a wake-up asked for through `Wakeup` arrives.
+ *
+ * A paused environment (`PauseRepository`) is swept of nothing: nothing is
+ * queued, nobody is nudged, nothing is failed, and no wake-up is kept,
+ * until `Pauses.resume` asks for one again.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -26,6 +30,7 @@ import { DeliveryId } from "../domain/DeliveryId.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { DispatchQueue } from "./DispatchQueue.ts";
 import { Listeners } from "./Listeners.ts";
+import { PauseRepository } from "./PauseRepository.ts";
 import { queueDeliveries } from "./queueDeliveries.ts";
 import { RetryPolicy } from "./RetryPolicy.ts";
 import { settle } from "./settle.ts";
@@ -82,6 +87,7 @@ export class Sweep extends Context.Service<
     /**
      * Asks to be woken when the next pending delivery falls due. The host
      * calls this when it starts, so a wake-up that was lost is set again.
+     * A paused environment asks for none.
      */
     readonly schedule: Effect.Effect<void, PersistenceError>;
   }
@@ -93,8 +99,12 @@ export class Sweep extends Context.Service<
       const queue = yield* DispatchQueue;
       const listeners = yield* Listeners;
       const wakeup = yield* Wakeup;
+      const pauses = yield* PauseRepository;
       const policy = yield* RetryPolicy;
       const random = yield* SecureRandom.SecureRandom;
+
+      /** Whether the environment is paused: then nothing is swept. */
+      const paused = Effect.map(pauses.pausedSince, Option.isSome);
 
       /** Asks to be woken for the next due delivery, no earlier than `from`. */
       const wakeForNextDue = Effect.fnUntraced(function* (from: DateTime.Utc) {
@@ -151,6 +161,18 @@ export class Sweep extends Context.Service<
       });
 
       const run = Effect.gen(function* () {
+        if (yield* paused) {
+          // Nothing is queued, nobody is nudged, nothing is failed, and no
+          // wake-up is kept: `Pauses.resume` asks for one again.
+          yield* wakeup.cancel;
+          return new Swept({
+            requeued: [],
+            waiting: [],
+            offered: [],
+            givenUp: [],
+            nextWakeAt: null,
+          });
+        }
         const now = yield* DateTime.now;
         const found = yield* deliveries.due({ now, limit: sweepBatchSize });
         // The query finds them; the delivery's own rule decides.
@@ -261,6 +283,9 @@ export class Sweep extends Context.Service<
       }).pipe(Effect.withSpan("Sweep.run"));
 
       const schedule = Effect.gen(function* () {
+        if (yield* paused) {
+          return;
+        }
         yield* wakeForNextDue(yield* DateTime.now);
       }).pipe(Effect.withSpan("Sweep.schedule"));
 

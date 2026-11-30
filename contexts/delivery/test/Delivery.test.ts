@@ -250,6 +250,26 @@ describe("Delivery", () => {
     });
   });
 
+  test("a machine's delivery resumed after a pause has its hour again, and is due a check as a new one is", () => {
+    const resumedAt = later(Duration.hours(3));
+    const resumed = forMachine.resumed(resumedAt);
+
+    expect(forMachine.isTakeable(resumedAt)).toBe(false);
+    expect(resumed.readyAt).toEqual(resumedAt);
+    expect(resumed.dueAt).toEqual(
+      DateTime.addDuration(resumedAt, requeueAfter),
+    );
+    expect(resumed.waitEndsAt).toEqual(
+      DateTime.addDuration(resumedAt, maxWaitForMachine),
+    );
+    expect(resumed.isTakeable(resumedAt)).toBe(true);
+    expect(resumed.isDue(resumedAt)).toBe(false);
+    expect(resumed.whenDue(resumedAt, false)).toEqual({
+      _tag: "WaitForMachine",
+      until: resumed.waitEndsAt,
+    });
+  });
+
   test("a machine may take its delivery while it is pending, unheld and inside its hour", () => {
     const end = later(maxWaitForMachine);
     const justBefore = DateTime.subtractDuration(end, Duration.millis(1));

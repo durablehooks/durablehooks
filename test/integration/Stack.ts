@@ -31,8 +31,9 @@ import * as StageFiles from "../support/StageFiles.ts";
 const objectHost = "EnvironmentHost";
 
 /**
- * The file's test API, and the stack: its three addresses and what the
- * environment object has logged so far.
+ * The file's test API, and the stack: its addresses (ingest, the API, the
+ * web Worker and the admin Worker) and what the environment object has
+ * logged so far.
  */
 export const make = () => {
   // Built as a deploy builds it, whatever the shell running the tests says.

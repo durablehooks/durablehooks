@@ -9,7 +9,10 @@
  *
  * A message can arrive more than once. That is safe: an environment only
  * hands out a job for a delivery that is still pending, so a repeat finds
- * nothing to send. What becomes of each message is decided in
+ * nothing to send. A paused environment hands out nothing either, and a
+ * deleted one refuses: both messages are acknowledged and dropped, and the
+ * paused environment's sweep queues the delivery again once it is resumed.
+ * What becomes of each message is decided in
  * `Dispatch.ts`; this file joins it to the queue, the environments and the
  * sender.
  */

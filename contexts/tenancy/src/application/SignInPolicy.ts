@@ -1,0 +1,64 @@
+/**
+ * What the sign-in system asks before it makes an account or a session:
+ * may this address sign up, and may this account be signed in.
+ *
+ * An address may sign up if the deployment's list allows it
+ * (`SignupPolicy`, from `DURABLEHOOKS_SIGNUP_ALLOWLIST`) or an operator
+ * added it. The list is asked first, so the first person gets in without
+ * the database. An
+ * account may be signed in unless an operator disabled it.
+ *
+ * Neither question has an operator behind it: they are asked on behalf of
+ * whoever is signing up or in. A failure to read is a `PersistenceError`,
+ * which the sign-in system must report as unavailable, never as yes.
+ */
+import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import { Context, Effect, Layer, Option } from "effect";
+import { normalizeAddress } from "../domain/Operator.ts";
+import type { SignupPolicy } from "../domain/SignupPolicy.ts";
+import type { UserId } from "../domain/UserId.ts";
+import { PeopleRepository } from "./PeopleRepository.ts";
+import { SignUpAllowlistRepository } from "./SignUpAllowlistRepository.ts";
+
+export class SignInPolicy extends Context.Service<
+  SignInPolicy,
+  {
+    /** Whether an account may be created for this address. */
+    readonly mayCreateAccount: (
+      email: string,
+    ) => Effect.Effect<boolean, PersistenceError>;
+
+    /** Whether this account may be given a new session. */
+    readonly mayStartSession: (
+      userId: UserId,
+    ) => Effect.Effect<boolean, PersistenceError>;
+  }
+>()("@durablehooks/tenancy/application/SignInPolicy") {
+  /** The policy, with the deployment's own list. */
+  static readonly layer = (configured: SignupPolicy) =>
+    Layer.effect(
+      SignInPolicy,
+      Effect.gen(function* () {
+        const allowlist = yield* SignUpAllowlistRepository;
+        const people = yield* PeopleRepository;
+        const mayCreateAccount = Effect.fn("SignInPolicy.mayCreateAccount")(
+          function* (email: string) {
+            if (configured.allows(email)) {
+              return true;
+            }
+            return Option.isSome(
+              yield* allowlist.find(normalizeAddress(email)),
+            );
+          },
+        );
+
+        const mayStartSession = Effect.fn("SignInPolicy.mayStartSession")(
+          function* (userId: UserId) {
+            return !(yield* people.isDisabled(userId));
+          },
+        );
+
+        return SignInPolicy.of({ mayCreateAccount, mayStartSession });
+      }),
+    );
+}

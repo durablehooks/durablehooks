@@ -146,6 +146,28 @@ export class DeliveryOfferedToMachine extends Schema.TaggedClass<DeliveryOffered
 }
 
 /**
+ * A delivery a machine sends was owed while its environment was paused,
+ * and is ready again from when the environment was resumed: its wait for
+ * a machine starts again then.
+ */
+export class DeliveryResumed extends Schema.TaggedClass<DeliveryResumed>()(
+  "DeliveryResumed",
+  {
+    deliveryId: DeliveryId,
+    environmentId: EnvironmentId,
+    occurredAt: Schema.DateTimeUtc,
+  },
+) {
+  static of(delivery: Delivery, occurredAt: DateTime.Utc): DeliveryResumed {
+    return new DeliveryResumed({
+      deliveryId: delivery.id,
+      environmentId: delivery.environmentId,
+      occurredAt,
+    });
+  }
+}
+
+/**
  * A delivery was handed out after its destination had been given a new URL
  * or timeout in routing, and takes them from this attempt on. The attempts
  * made before keep the URL they went to.
@@ -258,6 +280,7 @@ export const DeliveryEvent = Schema.Union([
   DeliveryRequeued,
   DeliveryWaitingForMachine,
   DeliveryOfferedToMachine,
+  DeliveryResumed,
   DeliveryRetargeted,
   DeliveryReplayed,
   AttemptRecorded,

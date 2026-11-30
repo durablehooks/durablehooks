@@ -282,6 +282,49 @@ describe("Migrations", () => {
   );
 
   it.effect(
+    "resuming reads only the index of deliveries waiting for a machine, with no statistics gathered",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+          INSERT INTO deliveries
+            (id, environment_id, request_id, destination, url, via, status, created_at, due_at)
+          SELECT printf('dlv_%05d', i), 'env', 'req', 'app', 'http://x',
+                 CASE WHEN i % 100 = 0 THEN 'listen' ELSE 'dispatch' END,
+                 CASE WHEN i % 3 = 0 THEN 'delivered' ELSE 'pending' END, i, i
+          FROM n
+        `;
+        const query = DeliveryRepositorySqlite.pendingForMachineQuery(db);
+        const plan = yield* planOf(db, query.getSQL());
+        const found = yield* query;
+
+        expect(plan.join("\n")).toContain("deliveries_pending_listen_id");
+        expect(plan.join("\n")).not.toContain("deliveries_status_id");
+        expect(plan.join("\n")).not.toMatch(/SCAN deliveries$/m);
+        // Every pending one for a machine, oldest first.
+        expect(found.map((row) => row.id)).toEqual([
+          "dlv_00100",
+          "dlv_00200",
+          "dlv_00400",
+          "dlv_00500",
+          "dlv_00700",
+          "dlv_00800",
+          "dlv_01000",
+          "dlv_01100",
+          "dlv_01300",
+          "dlv_01400",
+          "dlv_01600",
+          "dlv_01700",
+          "dlv_01900",
+          "dlv_02000",
+        ]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
     "the sweep reads the index of pending deliveries by due time, with no statistics gathered",
     () =>
       Effect.gen(function* () {

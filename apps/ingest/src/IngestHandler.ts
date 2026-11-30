@@ -8,14 +8,21 @@
  * answer tells it to send again: 404 and 405 and 413 for a request that
  * will never be kept as it is, 503 with `Retry-After` for one that was not
  * stored this time.
+ *
+ * An environment an operator suspended is answered 403 and keeps nothing:
+ * a sender that tries again later delivers once it is resumed. One that was
+ * deleted is answered as an address nobody has, and the address is
+ * forgotten (`forget`), so an environment that later takes it is found.
  */
 import { HttpMethod } from "@durablehooks/delivery/domain/HttpMethod";
 import { maxBodyBytes } from "@durablehooks/delivery/domain/ReceivedRequest";
+import type { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
 import type {
   IncomingRequest,
   PayloadTooLarge,
   Received,
 } from "@durablehooks/delivery/application/Requests";
+import type { EnvironmentGone } from "@durablehooks/environment/Environment";
 import type { EnvironmentUnreachable } from "@durablehooks/environment/EnvironmentClient";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
@@ -27,6 +34,8 @@ import * as IngestRoute from "./IngestRoute.ts";
 export const retryAfterSeconds = "1";
 
 const decodeMethod = Schema.decodeUnknownOption(HttpMethod);
+
+const noEnvironment = "No environment has this address";
 
 const refuse = (
   status: number,
@@ -44,9 +53,18 @@ export const make = <R>(options: {
     input: IncomingRequest,
   ) => Effect.Effect<
     Received,
-    PayloadTooLarge | PersistenceError | EnvironmentUnreachable,
+    | PayloadTooLarge
+    | EnvironmentPaused
+    | EnvironmentGone
+    | PersistenceError
+    | EnvironmentUnreachable,
     R
   >;
+  /**
+   * Forgets what is remembered of an address whose environment turned out
+   * to be gone, so the next webhook to it asks the directory again.
+   */
+  readonly forget: (address: string) => Effect.Effect<void, never, R>;
 }) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
@@ -69,24 +87,38 @@ export const make = <R>(options: {
 
     const environmentId = yield* options.environmentAt(route.value.address);
     if (Option.isNone(environmentId)) {
-      return yield* refuse(404, "No environment has this address");
+      return yield* refuse(404, noEnvironment);
     }
 
     const body = new Uint8Array(yield* request.arrayBuffer);
-    const received = yield* options.receive({
-      environmentId: environmentId.value,
-      method: method.value,
-      path: route.value.path,
-      query: url.search.slice(1),
-      headers: { ...request.headers },
-      body,
-    });
-
-    return yield* HttpServerResponse.json({
-      id: received.request.id,
-      deliveries: received.deliveries,
-    });
+    return yield* options
+      .receive({
+        environmentId: environmentId.value,
+        method: method.value,
+        path: route.value.path,
+        query: url.search.slice(1),
+        headers: { ...request.headers },
+        body,
+      })
+      .pipe(
+        Effect.flatMap((received) =>
+          HttpServerResponse.json({
+            id: received.request.id,
+            deliveries: received.deliveries,
+          }),
+        ),
+        // The directory no longer has it, but this isolate remembered the
+        // address: forget it, and answer as for an address nobody has.
+        Effect.catchTag("EnvironmentGone", () =>
+          options
+            .forget(route.value.address)
+            .pipe(Effect.andThen(refuse(404, noEnvironment))),
+        ),
+      );
   }).pipe(
+    Effect.catchTag("EnvironmentPaused", () =>
+      refuse(403, "This environment is suspended"),
+    ),
     Effect.catchTag("PayloadTooLarge", (error) =>
       refuse(413, `Body exceeds ${error.limit} bytes`),
     ),

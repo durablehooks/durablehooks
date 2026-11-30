@@ -24,7 +24,7 @@ import {
   TableRow,
 } from "#ui/table";
 import { field } from "../../domain/Form.ts";
-import * as Format from "../../domain/Format.ts";
+import * as Format from "#lib/format";
 import { PlacesTag } from "../../queries/tags.ts";
 import { AppRoute, href } from "../../routes.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";

@@ -105,6 +105,17 @@ export const routing = sqliteTable("routing", {
   definition: text("definition", { mode: "json" }).$type<unknown>().notNull(),
 });
 
+/**
+ * Whether the environment is paused: one row while it is, none while it is
+ * not. A paused environment accepts no webhook and sends nothing.
+ */
+export const pause = sqliteTable("pause", {
+  /** Always 1: an environment is paused once or not at all. */
+  id: integer("id").primaryKey(),
+  /** When it was paused. Milliseconds since the Unix epoch. */
+  pausedAt: integer("paused_at").notNull(),
+});
+
 export const deliveries = sqliteTable(
   "deliveries",
   {
@@ -268,6 +279,7 @@ export const relations = defineRelations({
   requests,
   changeLog,
   routing,
+  pause,
   deliveries,
   attempts,
   requestStats,

@@ -9,6 +9,12 @@
  * `via: "listen"`, by a machine running `dh listen`, which is nudged
  * through `Listeners` and asks with `take`. The two never send each other's.
  *
+ * A paused environment (`PauseRepository`) hands nothing out: `claim` and
+ * `take` answer as they do when there is nothing to send, and an attempt
+ * recorded while paused asks to be woken for nothing, until
+ * `Pauses.resume` sets the wake-up again. An attempt already under way is
+ * still recorded.
+ *
  * A delivery is sent at least once, not exactly once. A message can be lost
  * between the environment and a dispatcher, and a dispatcher can stop after
  * sending and before reporting. Both leave the delivery pending, and the
@@ -37,6 +43,7 @@ import { DeliveryNotFound } from "./DeliveryNotFound.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { Destinations } from "./Destinations.ts";
 import { DispatchJob } from "./DispatchJob.ts";
+import { PauseRepository } from "./PauseRepository.ts";
 import type { RecordAttemptInput } from "./RecordAttemptInput.ts";
 import { RequestRepository } from "./RequestRepository.ts";
 import { RetryPolicy } from "./RetryPolicy.ts";
@@ -50,7 +57,8 @@ export class Deliveries extends Context.Service<
      * The job for a delivery that is pending, ready, and that no other
      * dispatcher holds, or `None` when there is nothing to send: the
      * delivery is done, is waiting for a retry, is being sent by someone
-     * else, is a machine's to send, or does not exist. The caller has the
+     * else, is a machine's to send, or does not exist, or the environment
+     * is paused. The caller has the
      * delivery to itself for `claimLease`. A dispatcher that gets `None` has
      * nothing to do, which makes a message delivered twice harmless, and
      * keeps a retry from being sent early.
@@ -65,6 +73,7 @@ export class Deliveries extends Context.Service<
      * a dispatcher, and returns its job. `None` when there is none. It does
      * not look at `dueAt`: a machine that connects is given whatever is
      * owed, at once, short of what has waited out `maxWaitForMachine`.
+     * `None` too while the environment is paused.
      */
     readonly take: Effect.Effect<Option.Option<DispatchJob>, PersistenceError>;
 
@@ -91,8 +100,22 @@ export class Deliveries extends Context.Service<
       const requests = yield* RequestRepository;
       const destinations = yield* Destinations;
       const wakeup = yield* Wakeup;
+      const pauses = yield* PauseRepository;
       const policy = yield* RetryPolicy;
       const random = yield* SecureRandom.SecureRandom;
+
+      /** Whether the environment is paused: then nothing is handed out. */
+      const paused = Effect.map(pauses.pausedSince, Option.isSome);
+
+      /**
+       * The wake-up an attempt recorded while paused asks for: none.
+       * `Pauses.resume` asks for the next due delivery, its retry among
+       * them.
+       */
+      const asleep = Wakeup.of({
+        noLaterThan: () => Effect.void,
+        cancel: Effect.void,
+      });
 
       /**
        * The delivery as it is to be sent now: bound where its destination
@@ -158,6 +181,9 @@ export class Deliveries extends Context.Service<
 
       const claim = Effect.fn("Deliveries.claim")(function* (id: DeliveryId) {
         yield* Effect.annotateCurrentSpan({ "durablehooks.delivery.id": id });
+        if (yield* paused) {
+          return Option.none<DispatchJob>();
+        }
         const now = yield* DateTime.now;
         const found = yield* deliveries.findById(id);
         // A machine's delivery is never the dispatcher's to send, so a
@@ -173,6 +199,9 @@ export class Deliveries extends Context.Service<
       });
 
       const take = Effect.gen(function* () {
+        if (yield* paused) {
+          return Option.none<DispatchJob>();
+        }
         const now = yield* DateTime.now;
         const found = yield* deliveries.oldestForMachine(now);
         // The query finds it; the delivery's own rule decides. The two say
@@ -217,7 +246,11 @@ export class Deliveries extends Context.Service<
         }
 
         const settled = yield* settle(
-          { repository: deliveries, wakeup, waits: policy.waits },
+          {
+            repository: deliveries,
+            wakeup: (yield* paused) ? asleep : wakeup,
+            waits: policy.waits,
+          },
           delivery,
           input,
         ).pipe(Effect.provideService(SecureRandom.SecureRandom, random));

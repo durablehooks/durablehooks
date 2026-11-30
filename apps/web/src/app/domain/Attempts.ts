@@ -2,7 +2,7 @@
  * What an attempt to deliver says, in words a person reads beside it.
  */
 import type { Attempt } from "@durablehooks/delivery/domain/Attempt";
-import * as Format from "./Format.ts";
+import * as Format from "#lib/format";
 import * as Json from "./Json.ts";
 
 /**

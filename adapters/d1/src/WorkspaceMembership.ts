@@ -9,21 +9,12 @@ import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { Workspace, WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { and, asc, eq } from "drizzle-orm";
 import { Effect, Schema } from "effect";
-import { member, organization, user } from "./authTables.ts";
+import { member, organization, StoredDate, user } from "./authTables.ts";
 import { ControlDatabase } from "./ControlDatabase.ts";
 
 const decodeWorkspaces = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ id: WorkspaceId, name: Schema.String })),
 );
-
-/**
- * A date as the sign-in system stored it: text on SQLite, and milliseconds
- * since the Unix epoch where a driver keeps dates as numbers.
- */
-const StoredDate = Schema.Union([
-  Schema.DateTimeUtcFromString,
-  Schema.DateTimeUtcFromMillis,
-]);
 
 const decodeMembers = Schema.decodeUnknownEffect(
   Schema.Array(

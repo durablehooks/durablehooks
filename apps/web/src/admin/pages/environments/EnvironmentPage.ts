@@ -1,0 +1,958 @@
+/**
+ * One environment, as an operator sees it: the screen they decide on, and
+ * act from. It reads, top to bottom, in the order a decision is made:
+ * whose it is and whether it is suspended, with the actions beside that;
+ * then what it has been doing over a window the operator picks; then its
+ * newest deliveries; then its API keys.
+ *
+ * Whether it is suspended is the object's answer (`suspended`,
+ * `suspendedAt`), which is what is enforced, never the directory's copy.
+ * Of its deliveries an operator is shown no body, no header and of a
+ * destination only its host: the API gives no more, and nothing here
+ * links to more.
+ *
+ * Every action is asked first, in a `ReasonDialog` that says in plain
+ * words what will happen and what will not, and takes the reason the log
+ * keeps. Deleting asks for the environment's slug to be typed as well, and
+ * cannot be confirmed until it is. The Model holds which question is open,
+ * what went wrong with the last answer, and the slug typed; never what the
+ * environment is, which stays in the query's result.
+ */
+import type {
+  OperatorActivity,
+  OperatorDelivery,
+  OperatorEnvironment,
+} from "@durablehooks/api/AdminApi";
+import type { Window } from "@durablehooks/delivery/domain/Stats";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { type ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
+import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
+import { Reason } from "@durablehooks/tenancy/domain/OperatorAction";
+import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
+import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { Effect, Layer, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { cn } from "#lib/cn";
+import * as Format from "#lib/format";
+import { Badge } from "#ui/badge";
+import { Banner } from "#ui/banner";
+import {
+  Breadcrumb,
+  BreadcrumbCurrent,
+  BreadcrumbLink,
+  BreadcrumbSeparator,
+} from "#ui/breadcrumb";
+import { Button, buttonVariants } from "#ui/button";
+import { Card, CardHeader, CardTitle } from "#ui/card";
+import { Code } from "#ui/code";
+import { Detail, Details } from "#ui/details";
+import { TextLink } from "#ui/link";
+import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
+import { Segmented, SegmentedLink } from "#ui/segmented";
+import { Stat, Stats } from "#ui/stat";
+import { Loading, State } from "#ui/state";
+import { Dot, Live, Status } from "#ui/status";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableFrame,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "#ui/table";
+import { DeliveryState, LastResponse, via } from "../../components/Delivery.ts";
+import { SuspendedBadge } from "../../components/Marks.ts";
+import { failureOf, Problem } from "../../components/Problem.ts";
+import {
+  maxReasonLength,
+  ReasonDialog,
+} from "../../components/ReasonDialog.ts";
+import { GetEnvironment } from "../../queries/GetEnvironment.ts";
+import { DirectoryTag, LogTag } from "../../queries/tags.ts";
+import { AdminRoute, href, workspaceHref } from "../../routes.ts";
+import { AdminClient } from "../../services/AdminClient.ts";
+import * as Failure from "../../services/Failure.ts";
+
+const EnvironmentRoute = AdminRoute.subset(["Environment"]);
+
+/** The questions this screen asks about the environment as a whole. */
+const Asking = Schema.Literals(["suspend", "resume", "delete"]);
+
+export const EnvironmentPageMessage = UiSchema.TaggedEnum({
+  ClickedSuspend: {},
+  ClickedResume: {},
+  ClickedDelete: {},
+  ClickedRevokeKey: { keyId: ApiKeyId },
+  ClickedRetry: {},
+  CancelledAction: {},
+  UpdatedDeleteSlug: { value: Schema.String },
+  SubmittedSuspendForm: { reason: Schema.optional(Schema.String) },
+  SubmittedResumeForm: { reason: Schema.optional(Schema.String) },
+  SubmittedDeleteForm: { reason: Schema.optional(Schema.String) },
+  SubmittedRevokeForm: { reason: Schema.optional(Schema.String) },
+  SucceededChangeEnvironment: {},
+  FailedChangeEnvironment: { message: Schema.String },
+  SucceededDeleteEnvironment: { workspaceId: Schema.NullOr(WorkspaceId) },
+  FailedDeleteEnvironment: { message: Schema.String },
+  SucceededRevokeKey: {},
+  FailedRevokeKey: { message: Schema.String },
+});
+type EnvironmentPageMessage = typeof EnvironmentPageMessage.Type;
+
+/** What a change answers with, as this screen's message. */
+const answered = <A, E>(
+  effect: Effect.Effect<A, E>,
+  succeeded: () => EnvironmentPageMessage,
+  failed: (message: string) => EnvironmentPageMessage,
+) =>
+  effect.pipe(
+    Effect.match({
+      onSuccess: succeeded,
+      onFailure: (error) => failed(Failure.from(error).message),
+    }),
+  );
+
+/** Suspends the environment: its object refuses webhooks and sends nothing. */
+export class SuspendEnvironment extends Command.Service<SuspendEnvironment>()(
+  "directory/SuspendEnvironment",
+  {
+    args: { environmentId: EnvironmentId, reason: Reason },
+    success: EnvironmentPageMessage,
+    invalidates: () => [DirectoryTag, LogTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* AdminClient;
+      return ({ environmentId, reason }) =>
+        answered(
+          api.directory.suspendEnvironment({
+            params: { environmentId },
+            payload: { reason },
+          }),
+          () => EnvironmentPageMessage.SucceededChangeEnvironment(),
+          (message) =>
+            EnvironmentPageMessage.FailedChangeEnvironment({ message }),
+        );
+    }),
+  ).pipe(Layer.provide(AdminClient.layer));
+}
+
+/** Resumes the environment: it accepts webhooks and sends what is pending. */
+export class ResumeEnvironment extends Command.Service<ResumeEnvironment>()(
+  "directory/ResumeEnvironment",
+  {
+    args: { environmentId: EnvironmentId, reason: Reason },
+    success: EnvironmentPageMessage,
+    invalidates: () => [DirectoryTag, LogTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* AdminClient;
+      return ({ environmentId, reason }) =>
+        answered(
+          api.directory.resumeEnvironment({
+            params: { environmentId },
+            payload: { reason },
+          }),
+          () => EnvironmentPageMessage.SucceededChangeEnvironment(),
+          (message) =>
+            EnvironmentPageMessage.FailedChangeEnvironment({ message }),
+        );
+    }),
+  ).pipe(Layer.provide(AdminClient.layer));
+}
+
+/**
+ * Deletes the environment and everything it holds. `workspaceId` is only
+ * carried through, so the screen knows where to go once it is gone.
+ */
+export class DeleteEnvironment extends Command.Service<DeleteEnvironment>()(
+  "directory/DeleteEnvironment",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      slug: EnvironmentSlug,
+      reason: Reason,
+      workspaceId: Schema.NullOr(WorkspaceId),
+    },
+    success: EnvironmentPageMessage,
+    invalidates: () => [DirectoryTag, LogTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* AdminClient;
+      return ({ environmentId, slug, reason, workspaceId }) =>
+        answered(
+          api.directory.deleteEnvironment({
+            params: { environmentId },
+            payload: { slug, reason },
+          }),
+          () =>
+            EnvironmentPageMessage.SucceededDeleteEnvironment({ workspaceId }),
+          (message) =>
+            EnvironmentPageMessage.FailedDeleteEnvironment({ message }),
+        );
+    }),
+  ).pipe(Layer.provide(AdminClient.layer));
+}
+
+/** Revokes one of the environment's API keys, at once and for good. */
+export class RevokeKey extends Command.Service<RevokeKey>()(
+  "directory/RevokeKey",
+  {
+    args: { keyId: ApiKeyId, reason: Reason },
+    success: EnvironmentPageMessage,
+    invalidates: () => [DirectoryTag, LogTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* AdminClient;
+      return ({ keyId, reason }) =>
+        answered(
+          api.directory.revokeKey({ params: { keyId }, payload: { reason } }),
+          () => EnvironmentPageMessage.SucceededRevokeKey(),
+          (message) => EnvironmentPageMessage.FailedRevokeKey({ message }),
+        );
+    }),
+  ).pipe(Layer.provide(AdminClient.layer));
+}
+
+/** Reads the environment again, after nothing answered. */
+export class ReadEnvironmentAgain extends Command.Service<ReadEnvironmentAgain>()(
+  "directory/ReadEnvironmentAgain",
+  { invalidates: () => [DirectoryTag] },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
+}
+
+const isReason = Schema.is(Reason);
+const isSlug = Schema.is(EnvironmentSlug);
+
+/** Why a reason given cannot be used, or `null` when it can. */
+const reasonProblem = (reason: string | undefined): string | null =>
+  reason === undefined
+    ? "Give a reason. It is kept in the log with the change."
+    : reason.length > maxReasonLength
+      ? `A reason is at most ${maxReasonLength} characters.`
+      : null;
+
+const windows: ReadonlyArray<{
+  readonly window: Window;
+  readonly label: string;
+  readonly over: string;
+}> = [
+  { window: "1h", label: "1h", over: "the last hour" },
+  { window: "24h", label: "24h", over: "the last day" },
+  { window: "7d", label: "7d", over: "the last week" },
+];
+
+export const EnvironmentPageNoDeps = Html.component({
+  name: "EnvironmentPage",
+  props: Schema.Struct({ route: EnvironmentRoute, now: Schema.DateTimeUtc }),
+  model: Schema.Struct({
+    /** The question open about the environment, until it is answered. */
+    asking: Schema.NullOr(Asking),
+    /** The key the operator has asked to revoke, until they answer. */
+    revoking: Schema.NullOr(ApiKeyId),
+    /** What went wrong with the last answer to the open question. */
+    error: Schema.NullOr(Schema.String),
+    /** What has been typed to confirm a delete: the slug, if right. */
+    typedSlug: Schema.String,
+  }),
+  message: EnvironmentPageMessage,
+  queries: {
+    environment: {
+      query: GetEnvironment,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+        window: props.route.search.window,
+      }),
+    },
+  },
+}).make({
+  init: () => ({ asking: null, revoking: null, error: null, typedSlug: "" }),
+  update: {
+    ClickedSuspend: ($) =>
+      $.evolve({ asking: "suspend", revoking: null, error: null }),
+    ClickedResume: ($) =>
+      $.evolve({ asking: "resume", revoking: null, error: null }),
+    ClickedDelete: ($) =>
+      $.evolve({
+        asking: "delete",
+        revoking: null,
+        error: null,
+        typedSlug: "",
+      }),
+    ClickedRevokeKey: ($, { keyId }) =>
+      $.evolve({ asking: null, revoking: keyId, error: null }),
+    ClickedRetry: ($) => $.run(ReadEnvironmentAgain.make()),
+    CancelledAction: ($) =>
+      $.evolve({ asking: null, revoking: null, error: null, typedSlug: "" }),
+    UpdatedDeleteSlug: ($, { value }) => $.evolve({ typedSlug: value }),
+    SubmittedSuspendForm: ($, { reason }) => {
+      const problem = reasonProblem(reason);
+      return $.model.asking !== "suspend"
+        ? $.model
+        : problem !== null || reason === undefined || !isReason(reason)
+          ? $.evolve({ error: problem })
+          : $.evolve({ error: null }).run(
+              SuspendEnvironment.make({
+                environmentId: $.props.route.params.environmentId,
+                reason,
+              }),
+            );
+    },
+    SubmittedResumeForm: ($, { reason }) => {
+      const problem = reasonProblem(reason);
+      return $.model.asking !== "resume"
+        ? $.model
+        : problem !== null || reason === undefined || !isReason(reason)
+          ? $.evolve({ error: problem })
+          : $.evolve({ error: null }).run(
+              ResumeEnvironment.make({
+                environmentId: $.props.route.params.environmentId,
+                reason,
+              }),
+            );
+    },
+    SubmittedDeleteForm: ($, { reason }) => {
+      const loaded = $.queries.environment;
+      if ($.model.asking !== "delete" || !AsyncResult.isSuccess(loaded)) {
+        return $.model;
+      }
+      const { record } = loaded.value;
+      const slug = $.model.typedSlug.trim();
+      // The button is disabled until the slug matches; this is the same
+      // guard for an answer that reached here another way.
+      if (slug !== record.environment.slug || !isSlug(slug)) {
+        return $.evolve({
+          error: "Type the environment's slug exactly, to show it is this one.",
+        });
+      }
+      const problem = reasonProblem(reason);
+      return problem !== null || reason === undefined || !isReason(reason)
+        ? $.evolve({ error: problem })
+        : $.evolve({ error: null }).run(
+            DeleteEnvironment.make({
+              environmentId: $.props.route.params.environmentId,
+              slug,
+              reason,
+              workspaceId: record.workspace?.id ?? null,
+            }),
+          );
+    },
+    SubmittedRevokeForm: ($, { reason }) => {
+      const keyId = $.model.revoking;
+      const problem = reasonProblem(reason);
+      return keyId === null
+        ? $.model
+        : problem !== null || reason === undefined || !isReason(reason)
+          ? $.evolve({ error: problem })
+          : $.evolve({ error: null }).run(RevokeKey.make({ keyId, reason }));
+    },
+    SucceededChangeEnvironment: ($) => $.evolve({ asking: null, error: null }),
+    // The question stays open, with what went wrong under the field.
+    FailedChangeEnvironment: ($, { message }) => $.evolve({ error: message }),
+    // It is gone: its workspace is where the operator was working.
+    SucceededDeleteEnvironment: ($, { workspaceId }) =>
+      $.evolve({ asking: null, error: null, typedSlug: "" }).run(
+        Router.push(
+          AdminRoute,
+          workspaceId === null
+            ? AdminRoute.Workspaces({ search: {} })
+            : AdminRoute.Workspace({ params: { workspaceId } }),
+        ).pipe(Command.asNoop),
+      ),
+    FailedDeleteEnvironment: ($, { message }) => $.evolve({ error: message }),
+    SucceededRevokeKey: ($) => $.evolve({ revoking: null, error: null }),
+    FailedRevokeKey: ($, { message }) => $.evolve({ error: message }),
+  },
+  head: ({ queries }) => [
+    Head.title(
+      AsyncResult.isSuccess(queries.environment)
+        ? queries.environment.value.record.environment.name
+        : "Environment",
+    ),
+  ],
+  view: (h, model) => {
+    const { route, now } = h.props;
+    const { window } = route.search;
+    const chosen = windows.find((each) => each.window === window);
+    const list = href(AdminRoute.Workspaces({ search: {} }));
+
+    const crumbs = (
+      workspace: { readonly id: WorkspaceId; readonly name: string } | null,
+      current: string,
+    ) =>
+      Breadcrumb(h).children(
+        BreadcrumbLink(h, { href: list }).children("Workspaces"),
+        BreadcrumbSeparator(h),
+        workspace !== null && [
+          BreadcrumbLink(h, {
+            href: workspaceHref(workspace.id),
+            class: cn("max-w-50 truncate"),
+          }).children(workspace.name),
+          BreadcrumbSeparator(h),
+        ],
+        BreadcrumbCurrent(h).children(current),
+      );
+
+    /** Whether a machine is listening, in a few words. */
+    const presence = ({ presence }: OperatorEnvironment) =>
+      !presence.listening
+        ? Status(h, { class: cn("text-muted-foreground") }).children(
+            Dot(h, { tone: "none" }),
+            "No machine is listening",
+          )
+        : presence.online
+          ? Status(h).children(
+              Dot(h, { tone: "success" }),
+              presence.heardAt === null
+                ? "A machine is listening"
+                : `A machine is listening, heard from ${Format.ago(now, presence.heardAt)}`,
+            )
+          : Status(h).children(
+              Dot(h, { tone: "warning" }),
+              presence.heardAt === null
+                ? "A machine is connected, and has not been heard from"
+                : `A machine is connected, last heard from ${Format.ago(now, presence.heardAt)}`,
+            );
+
+    const facts = (environment: OperatorEnvironment) => {
+      const { record } = environment;
+      return Details(h).children(
+        Detail(h, {
+          label: "Workspace",
+          value:
+            record.workspace === null
+              ? h.span
+                  .class(cn("text-muted-foreground"))
+                  .children("Its workspace is gone")
+              : TextLink(h, {
+                  href: workspaceHref(record.workspace.id),
+                }).children(record.workspace.name),
+          title: record.workspace?.name,
+        }),
+        Detail(h, {
+          label: "State",
+          value: environment.suspended
+            ? Status(h, { class: cn("font-medium text-destructive") }).children(
+                Dot(h, { tone: "destructive" }),
+                environment.suspendedAt === null
+                  ? "Suspended"
+                  : `Suspended since ${Format.moment(environment.suspendedAt)}`,
+              )
+            : Status(h).children(
+                Dot(h, { tone: "success" }),
+                "Active: accepting webhooks and sending deliveries",
+              ),
+        }),
+        Detail(h, { label: "Listening", value: presence(environment) }),
+        Detail(h, {
+          label: "Slug",
+          value: Code(h).children(record.environment.slug),
+        }),
+        Detail(h, {
+          label: "Identifier",
+          value: Code(h).children(record.environment.id),
+          title: record.environment.id,
+        }),
+        Detail(h, {
+          label: "Created",
+          value: `${Format.day(record.environment.createdAt)} (${Format.ago(now, record.environment.createdAt)})`,
+          title: Format.moment(record.environment.createdAt),
+        }),
+      );
+    };
+
+    const tiles = (activity: OperatorActivity) => {
+      const settled = activity.delivered + activity.failed;
+      return Stats(h, {
+        class: cn("mb-4 grid-cols-5 max-md:grid-cols-2"),
+      }).children(
+        Stat(h, {
+          label: "Received",
+          value: Format.count(activity.received),
+          note: `requests in ${chosen?.over ?? "the window"}`,
+        }),
+        Stat(h, {
+          label: "Delivered",
+          value: Format.count(activity.delivered),
+          note:
+            settled === 0
+              ? "No deliveries settled"
+              : `${Format.percent(activity.delivered, settled)} of those settled`,
+        }),
+        Stat(h, {
+          label: "Failed",
+          value: Format.count(activity.failed),
+          note:
+            activity.failed === 0
+              ? "Nothing failed"
+              : `${Format.percent(activity.failed, settled)} of those settled`,
+        }),
+        Stat(h, {
+          label: "Pending",
+          value: Format.count(activity.pending),
+          note:
+            activity.retried === 0
+              ? "now, whenever received"
+              : `now; ${Format.count(activity.retried)} attempts retried in ${chosen?.over ?? "the window"}`,
+        }),
+        Stat(h, {
+          label: "Median response",
+          class: cn("max-md:col-span-2"),
+          value:
+            activity.responseMillis === null
+              ? "—"
+              : Format.duration(activity.responseMillis.median),
+          note:
+            activity.responseMillis === null
+              ? "No attempts made"
+              : `p95 ${Format.duration(activity.responseMillis.p95)}`,
+        }),
+      );
+    };
+
+    const sources = (activity: OperatorActivity) =>
+      Card(h, { class: cn("overflow-hidden") }).children(
+        CardHeader(h).children(CardTitle(h).children("Sources")),
+        activity.sources.length === 0
+          ? State(h, {
+              title: "Nothing received",
+              text: `No webhook arrived in ${chosen?.over ?? "the window"}.`,
+            })
+          : Table(h).children(
+              TableHeader(h).children(
+                h.tr.children(
+                  TableHead(h).children("Source"),
+                  TableHead(h, { align: "end" }).children("Received"),
+                  TableHead(h, { align: "end" }).children("Delivered"),
+                  TableHead(h, { align: "end" }).children("Failed"),
+                  TableHead(h, { align: "end", hideBelow: "sm" }).children(
+                    "Retried",
+                  ),
+                ),
+              ),
+              TableBody(h).children(
+                activity.sources.map((source) =>
+                  TableRow(h)
+                    .key(source.source ?? "")
+                    .children(
+                      TableCell(h, { class: cn("font-medium") }).children(
+                        source.source === null
+                          ? h.span
+                              .class(cn("font-normal text-muted-foreground"))
+                              .children("No source")
+                          : source.source,
+                      ),
+                      TableCell(h, { align: "end" }).children(
+                        Format.count(source.received),
+                      ),
+                      TableCell(h, {
+                        align: "end",
+                        class: cn("text-muted-foreground"),
+                      }).children(Format.count(source.delivered)),
+                      TableCell(h, {
+                        align: "end",
+                        class: cn(
+                          source.failed > 0
+                            ? "font-medium text-destructive"
+                            : "text-muted-foreground",
+                        ),
+                      }).children(Format.count(source.failed)),
+                      TableCell(h, {
+                        align: "end",
+                        hideBelow: "sm",
+                        class: cn("text-muted-foreground"),
+                      }).children(Format.count(source.retried)),
+                    ),
+                ),
+              ),
+            ),
+      );
+
+    const deliveryRow = (delivery: OperatorDelivery) =>
+      TableRow(h)
+        .key(delivery.id)
+        .children(
+          TableCell(h, { class: cn("py-2") }).children(
+            h.div.class(cn("min-w-0 leading-snug")).children(
+              DeliveryState(h, delivery, now),
+              // A phone has no room for the source and the host.
+              h.div
+                .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
+                .children(
+                  `${delivery.source ?? "No source"} → ${delivery.destinationHost ?? "no host"}`,
+                ),
+            ),
+          ),
+          TableCell(h, { hideBelow: "sm" }).children(
+            delivery.source === null
+              ? h.span.class(cn("text-muted-foreground")).children("None")
+              : Badge(h).children(delivery.source),
+          ),
+          TableCell(h, { hideBelow: "sm" })
+            .attr("title", delivery.destinationHost ?? undefined)
+            .children(
+              delivery.destinationHost === null
+                ? h.span.class(cn("text-muted-foreground")).children("No host")
+                : Code(h).children(delivery.destinationHost),
+            ),
+          TableCell(h, {
+            hideBelow: "md",
+            class: cn("text-muted-foreground"),
+          }).children(via[delivery.via]),
+          TableCell(h, {
+            align: "end",
+            hideBelow: "md",
+            class: cn("text-muted-foreground"),
+          }).children(String(delivery.attemptCount)),
+          TableCell(h).children(LastResponse(h, delivery)),
+          TableCell(h, { align: "end", class: cn("text-muted-foreground") })
+            .attr("title", Format.moment(delivery.createdAt))
+            .children(Format.ago(now, delivery.createdAt)),
+        );
+
+    const deliveries = (environment: OperatorEnvironment) =>
+      Section(h).children(
+        SectionHeader(h, {
+          title: "Recent deliveries",
+          description:
+            "The newest, whatever the window. Of where each went, only the host is shown; no body or header ever is.",
+        }),
+        TableFrame(h).children(
+          environment.deliveries.length === 0
+            ? State(h, {
+                title: "No deliveries yet",
+                text: "A delivery is made for each destination a request's source is connected to.",
+              })
+            : Table(h).children(
+                TableHeader(h).children(
+                  h.tr.children(
+                    TableHead(h).children("Status"),
+                    TableHead(h, { hideBelow: "sm" }).children("Source"),
+                    TableHead(h, { hideBelow: "sm" }).children("Destination"),
+                    TableHead(h, { hideBelow: "md" }).children("Sent by"),
+                    TableHead(h, { align: "end", hideBelow: "md" }).children(
+                      "Attempts",
+                    ),
+                    TableHead(h).children("Last response"),
+                    TableHead(h, { align: "end" }).children("When"),
+                  ),
+                ),
+                TableBody(h).children(environment.deliveries.map(deliveryRow)),
+              ),
+        ),
+      );
+
+    const keyRow = (key: ApiKey) =>
+      TableRow(h)
+        .key(key.id)
+        .children(
+          TableCell(h, { class: cn("py-2") }).children(
+            h.div
+              .class(cn("min-w-0 leading-snug"))
+              .children(
+                h.div
+                  .class(cn("truncate font-medium"))
+                  .attr("title", key.name)
+                  .children(key.name),
+                h.div
+                  .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
+                  .children(
+                    `${key.hint}… · ${key.lastUsedAt === null ? "never used" : `used ${Format.ago(now, key.lastUsedAt)}`}`,
+                  ),
+              ),
+          ),
+          TableCell(h, {
+            hideBelow: "sm",
+            class: cn("text-muted-foreground"),
+          }).children(Code(h).children(`${key.hint}…`)),
+          TableCell(h, {
+            align: "end",
+            hideBelow: "md",
+            class: cn("text-muted-foreground"),
+          })
+            .attr("title", Format.moment(key.createdAt))
+            .children(Format.day(key.createdAt)),
+          TableCell(h, {
+            align: "end",
+            hideBelow: "sm",
+            class: cn("text-muted-foreground"),
+          }).children(
+            key.lastUsedAt === null ? "Never" : Format.ago(now, key.lastUsedAt),
+          ),
+          TableCell(h).children(
+            key.revokedAt === null
+              ? Status(h).children(Dot(h, { tone: "success" }), "Active")
+              : Status(h, { class: cn("text-muted-foreground") })
+                  .attr("title", Format.moment(key.revokedAt))
+                  .children(
+                    Dot(h, { tone: "none" }),
+                    `Revoked ${Format.day(key.revokedAt)}`,
+                  ),
+          ),
+          TableCell(h, { align: "end", class: cn("w-0 py-1.5") }).children(
+            key.revokedAt === null &&
+              Button(h, {
+                variant: "destructive-outline",
+                size: "sm",
+                onPress: EnvironmentPageMessage.ClickedRevokeKey({
+                  keyId: key.id,
+                }),
+              })
+                .attr("aria-label", `Revoke ${key.name}`)
+                .children("Revoke"),
+          ),
+        );
+
+    const keys = (environment: OperatorEnvironment) =>
+      Section(h).children(
+        SectionHeader(h, {
+          title: "API keys",
+          description:
+            "Newest first. Revoking one stops whatever uses it at once; its owners can make another.",
+        }),
+        TableFrame(h).children(
+          environment.record.keys.length === 0
+            ? State(h, {
+                title: "No API keys",
+                text: "Nobody has made a key for this environment.",
+              })
+            : Table(h).children(
+                TableHeader(h).children(
+                  h.tr.children(
+                    TableHead(h).children("Name"),
+                    TableHead(h, { hideBelow: "sm" }).children("Key"),
+                    TableHead(h, { align: "end", hideBelow: "md" }).children(
+                      "Created",
+                    ),
+                    TableHead(h, { align: "end", hideBelow: "sm" }).children(
+                      "Last used",
+                    ),
+                    TableHead(h).children("State"),
+                    TableHead(h, { align: "end" }).children(
+                      h.span.class(cn("sr-only")).children("Revoke"),
+                    ),
+                  ),
+                ),
+                TableBody(h).children(environment.record.keys.map(keyRow)),
+              ),
+        ),
+      );
+
+    const dialogs = (environment: OperatorEnvironment) => {
+      const { name, slug } = environment.record.environment;
+      const revoking =
+        model.revoking === null
+          ? undefined
+          : environment.record.keys.find((key) => key.id === model.revoking);
+      const cancel = EnvironmentPageMessage.CancelledAction();
+      return [
+        ReasonDialog(h, {
+          key: "suspend",
+          open: model.asking === "suspend",
+          title: `Suspend ${name}?`,
+          description: "Its webhooks stop until an operator resumes it.",
+          points: [
+            "Webhooks sent to its address are refused with 403 and not stored.",
+            "Nothing is sent, to a destination or to a machine listening.",
+            "Its tenants can still sign in and read what it holds.",
+            "A sender that retries delivers once it is resumed; one that does not retry loses what it sent meanwhile.",
+          ],
+          confirm: "Suspend environment",
+          reason: "required",
+          destructive: true,
+          busy: h.isRunning(SuspendEnvironment),
+          error: model.asking === "suspend" ? model.error : null,
+          onSubmit: (reason) =>
+            EnvironmentPageMessage.SubmittedSuspendForm({ reason }),
+          onCancel: cancel,
+        }),
+        ReasonDialog(h, {
+          key: "resume",
+          open: model.asking === "resume",
+          title: `Resume ${name}?`,
+          description: "It takes webhooks again, and sends what it holds.",
+          points: [
+            "Webhooks sent to its address are accepted again.",
+            "What was pending goes out, to its destinations and to a machine listening.",
+            "A delivery for a listening machine that is more than an hour old is failed, as it would have been.",
+          ],
+          confirm: "Resume environment",
+          reason: "required",
+          busy: h.isRunning(ResumeEnvironment),
+          error: model.asking === "resume" ? model.error : null,
+          onSubmit: (reason) =>
+            EnvironmentPageMessage.SubmittedResumeForm({ reason }),
+          onCancel: cancel,
+        }),
+        ReasonDialog(h, {
+          key: "delete",
+          open: model.asking === "delete",
+          title: `Delete ${name} for good?`,
+          description: "This cannot be undone.",
+          points: [
+            "Every request, delivery and attempt it holds is destroyed.",
+            "Its API keys stop working, and its address answers as one nobody has.",
+            "Its workspace and the workspace's other environments are not touched.",
+          ],
+          confirm: "Delete environment",
+          reason: "required",
+          destructive: true,
+          busy: h.isRunning(DeleteEnvironment),
+          error: model.asking === "delete" ? model.error : null,
+          confirmation: {
+            label: "To confirm, type its slug",
+            expected: slug,
+            typed: model.typedSlug,
+            onInput: (value) =>
+              EnvironmentPageMessage.UpdatedDeleteSlug({ value }),
+          },
+          onSubmit: (reason) =>
+            EnvironmentPageMessage.SubmittedDeleteForm({ reason }),
+          onCancel: cancel,
+        }),
+        ReasonDialog(h, {
+          key: "revoke",
+          open: model.revoking !== null,
+          title: `Revoke the key "${revoking?.name ?? "this key"}"?`,
+          description:
+            "Whatever uses it stops working at once. A revoked key cannot be brought back; the environment's owners can make another.",
+          confirm: "Revoke key",
+          reason: "required",
+          destructive: true,
+          busy: h.isRunning(RevokeKey),
+          error: model.revoking !== null ? model.error : null,
+          onSubmit: (reason) =>
+            EnvironmentPageMessage.SubmittedRevokeForm({ reason }),
+          onCancel: cancel,
+        }),
+      ];
+    };
+
+    const loaded = (environment: OperatorEnvironment) => {
+      const { record, activity } = environment;
+      return [
+        crumbs(record.workspace, record.environment.name),
+        PageHeader(h, {
+          title: record.environment.name,
+          beside: environment.suspended && SuspendedBadge(h),
+          actions: h.div
+            .class(cn("flex flex-wrap items-center gap-2"))
+            .children(
+              environment.suspended
+                ? Button(h, {
+                    onPress: EnvironmentPageMessage.ClickedResume(),
+                  }).children("Resume")
+                : Button(h, {
+                    variant: "outline",
+                    onPress: EnvironmentPageMessage.ClickedSuspend(),
+                  }).children("Suspend"),
+              Button(h, {
+                variant: "destructive-outline",
+                onPress: EnvironmentPageMessage.ClickedDelete(),
+              }).children("Delete"),
+            ),
+        }),
+        environment.suspended &&
+          Banner(h, { variant: "destructive", class: cn("items-start") })
+            .attr("role", "status")
+            .attr("data-slot", "suspended-banner")
+            .children(
+              Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
+              h.div
+                .class(cn("min-w-0 flex-1"))
+                .children(
+                  h.strong
+                    .class(cn("font-semibold"))
+                    .children(
+                      environment.suspendedAt === null
+                        ? "Suspended"
+                        : `Suspended ${Format.ago(now, environment.suspendedAt)}, since ${Format.moment(environment.suspendedAt)}`,
+                    ),
+                  h.p
+                    .class(cn("mt-0.5 text-muted-foreground"))
+                    .children(
+                      "Webhooks to its address are refused with 403 and nothing is sent. Its tenants can still read what it holds. Resume it to send what is pending.",
+                    ),
+                ),
+            ),
+        facts(environment),
+        Section(h).children(
+          SectionHeader(h, {
+            title: "Activity",
+            description: `${Format.moment(activity.from)} to ${Format.moment(activity.until)}`,
+            actions: [
+              Live(h),
+              Segmented(h, { label: "Window" }).children(
+                windows.map((each) =>
+                  SegmentedLink(h, {
+                    href: href(
+                      AdminRoute.Environment({
+                        params: route.params,
+                        search: { window: each.window },
+                      }),
+                    ),
+                    current: each.window === window,
+                  })
+                    .key(each.window)
+                    .children(each.label),
+                ),
+              ),
+            ],
+          }),
+          tiles(activity),
+          sources(activity),
+        ),
+        deliveries(environment),
+        keys(environment),
+        ...dialogs(environment),
+      ];
+    };
+
+    return Page(h).children(
+      AsyncResult.match(h.queries.environment, {
+        onInitial: () => [crumbs(null, "Environment"), Loading(h)],
+        onFailure: (failed) => {
+          const failure = failureOf(failed);
+          return [
+            crumbs(null, "Environment"),
+            TableFrame(h).children(
+              failure?.reason === "not-found"
+                ? State(h, {
+                    alert: true,
+                    title: "No such environment",
+                    text: "It does not exist, or it was deleted.",
+                    action: h.a
+                      .class(buttonVariants({ variant: "outline", size: "sm" }))
+                      .attr("href", list)
+                      .children("Open Workspaces"),
+                  })
+                : Problem(h, failure, EnvironmentPageMessage.ClickedRetry()),
+            ),
+          ];
+        },
+        onSuccess: ({ value }) => loaded(value),
+      }),
+    );
+  },
+});
+
+export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
+  Component.provide([
+    GetEnvironment.layer,
+    SuspendEnvironment.layer,
+    ResumeEnvironment.layer,
+    DeleteEnvironment.layer,
+    RevokeKey.layer,
+    ReadEnvironmentAgain.layer,
+  ]),
+);

@@ -195,6 +195,26 @@ export const oldestForMachineQuery = (
 };
 
 /**
+ * The query behind `pendingForMachine`, exported so a test can read its
+ * plan: the whole of `deliveries_pending_listen_id`, named for the reason
+ * `oldestForMachineQuery` gives.
+ */
+export const pendingForMachineQuery = (db: Database["Service"]) =>
+  db
+    .select()
+    .from(deliveries)
+    .where(
+      inArray(
+        deliveries.id,
+        sql`(
+          SELECT id FROM deliveries INDEXED BY deliveries_pending_listen_id
+          WHERE status = 'pending' AND via = 'listen'
+        )`,
+      ),
+    )
+    .orderBy(asc(deliveries.id));
+
+/**
  * The query behind `due`, exported so a test can read its plan.
  *
  * Only pending deliveries are in `deliveries_pending_due_at`, so the sweep
@@ -416,6 +436,15 @@ export const layer = Layer.effect(
       failAs("DeliveryRepository.oldestForMachine"),
     );
 
+    const pendingForMachine = Effect.gen(function* () {
+      const rows = yield* pendingForMachineQuery(db);
+      const decoded = yield* decodeDeliveryRows(rows);
+      return decoded.map(toDelivery);
+    }).pipe(
+      failAs("DeliveryRepository.pendingForMachine"),
+      Effect.withSpan("DeliveryRepository.pendingForMachine"),
+    );
+
     const nextDue = Effect.gen(function* () {
       const rows = yield* db.all<{ dueAt: unknown }>(nextDueStatement);
       return Option.fromNullishOr(yield* decodeMillis(rows[0]?.dueAt ?? null));
@@ -594,6 +623,7 @@ export const layer = Layer.effect(
       pendingCount,
       due,
       oldestForMachine,
+      pendingForMachine,
       nextDue,
       save,
       saveIfUnchanged,

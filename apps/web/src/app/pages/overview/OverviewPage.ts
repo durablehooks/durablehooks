@@ -46,7 +46,7 @@ import {
   Response,
   stateTones,
 } from "../../components/Parts.ts";
-import * as Format from "../../domain/Format.ts";
+import * as Format from "#lib/format";
 import { GetActivity } from "../../queries/GetActivity.ts";
 import { ListDeliveries } from "../../queries/ListDeliveries.ts";
 import { AppRoute, href } from "../../routes.ts";

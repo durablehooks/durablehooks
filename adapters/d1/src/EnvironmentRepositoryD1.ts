@@ -19,6 +19,7 @@ const Row = Schema.Struct({
   slug: EnvironmentSlug,
   name: DisplayName,
   createdAt: Schema.DateTimeUtcFromMillis,
+  suspendedAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
 });
 
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
@@ -42,6 +43,10 @@ export const layer = Layer.effect(
         slug: environment.slug,
         name: environment.name,
         createdAt: DateTime.toEpochMillis(environment.createdAt),
+        suspendedAt:
+          environment.suspendedAt === null
+            ? null
+            : DateTime.toEpochMillis(environment.suspendedAt),
       });
     }, failAs("EnvironmentRepository.add"));
 
@@ -79,11 +84,31 @@ export const layer = Layer.effect(
       failAs("EnvironmentRepository.listByWorkspace"),
     );
 
+    const setSuspendedAt = Effect.fn("EnvironmentRepository.setSuspendedAt")(
+      function* (id: EnvironmentId, at: DateTime.Utc | null) {
+        yield* db
+          .update(environments)
+          .set({
+            suspendedAt: at === null ? null : DateTime.toEpochMillis(at),
+          })
+          .where(eq(environments.id, id));
+      },
+      failAs("EnvironmentRepository.setSuspendedAt"),
+    );
+
+    const remove = Effect.fn("EnvironmentRepository.remove")(function* (
+      id: EnvironmentId,
+    ) {
+      yield* db.delete(environments).where(eq(environments.id, id));
+    }, failAs("EnvironmentRepository.remove"));
+
     return EnvironmentRepository.of({
       add,
       findById,
       findBySlug,
       listByWorkspace,
+      setSuspendedAt,
+      remove,
     });
   }),
 );

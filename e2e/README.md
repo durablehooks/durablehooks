@@ -84,6 +84,10 @@ Instances outlive runs, so nothing a run leaves may matter to the next:
   `e2e:up` for a new stage and a fresh pool. (A product change would remove
   the limit: an allowlist entry for a whole domain, such as
   `*@example.com`. It is not made here.)
+- The hosted stack has one operator, `operator@example.test`, whose
+  address is on its allowlist beside the pool's. The control plane's
+  journey makes its account if a run before it has not, and every address
+  it lets sign up is new.
 - Each journey's `dh` has its own config directory, so journeys that change
   what `dh` remembers (`dh use`, `dh logout`) cannot disturb each other.
 
@@ -102,8 +106,9 @@ printed.
 
 ### The real browser
 
-The journeys that open the dashboard (`journeys/local/dashboard`,
-`journeys/hosted/dashboard` and `journeys/hosted/sign-in-page`) drive
+The journeys that open a page (`journeys/local/dashboard`,
+`journeys/hosted/dashboard`, `journeys/hosted/sign-in-page` and
+`journeys/hosted/control-plane`) drive
 headless Chrome over the DevTools protocol (`support/Chrome.ts`), with no
 dependency. `support/InChrome.ts` holds what they share: `inChrome`, which
 runs a journey only where Chrome is, and `submit` and `press`, which fill a
@@ -116,9 +121,10 @@ the run instead, which is what CI should set.
 
 ### Against a stack that is already running
 
-`DURABLEHOOKS_E2E_HOSTED_API_URL`, `DURABLEHOOKS_E2E_HOSTED_INGEST_URL` and
-`DURABLEHOOKS_E2E_HOSTED_WEB_URL` point the hosted journeys at a stack this
-run does not start, such as a deployment; `DURABLEHOOKS_E2E_HOSTED_ALLOWLIST` lists the addresses they may
+`DURABLEHOOKS_E2E_HOSTED_API_URL`, `DURABLEHOOKS_E2E_HOSTED_INGEST_URL`,
+`DURABLEHOOKS_E2E_HOSTED_WEB_URL` and `DURABLEHOOKS_E2E_HOSTED_ADMIN_URL`
+point the hosted journeys at a stack this run does not start, such as a
+deployment; `DURABLEHOOKS_E2E_HOSTED_ALLOWLIST` lists the addresses they may
 sign up with. Only the service boundary exists so far: nothing else about
 running against a deployment has been built.
 

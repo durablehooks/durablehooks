@@ -25,6 +25,7 @@ const place = (
     slug: EnvironmentSlug.make(`sg000000000${n}`),
     name: DisplayName.make(name),
     createdAt: DateTime.makeUnsafe("2026-11-28T12:00:00Z"),
+    suspendedAt: null,
   }),
 });
 

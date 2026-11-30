@@ -40,6 +40,9 @@ process.env["DURABLEHOOKS_AUTH"] = "true";
 // workspace yet, whatever the other tests have given the owner.
 process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] =
   "Owner@Example.com, Newcomer@Example.com";
+// The control plane is built as it is deployed, with an operator. Nobody
+// here signs in to it: `admin.test.ts` does.
+process.env["DURABLEHOOKS_OPERATORS"] = "operator@example.test";
 
 const { test, stack } = Stack.make();
 const { timeout } = Stack;

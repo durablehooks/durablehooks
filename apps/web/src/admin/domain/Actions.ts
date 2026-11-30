@@ -1,0 +1,126 @@
+/**
+ * The operator log in words a person reads. The server names an action
+ * with a dotted name from its code (`environment.suspend`) and what it was
+ * done to with a kind (`environment`) and an identifier. Each known one has
+ * a phrase here; one this app does not know yet, from a newer server, is
+ * shown as the server named it, so nothing in the log is ever hidden.
+ *
+ * A phrase names the action, not its completion ("Suspend an environment",
+ * never "Suspended"): a row's outcome, beside it, says whether it was
+ * done, and a refused sign-in must not read as one that happened.
+ *
+ * Pure functions, so a view shows the same row for the same entry.
+ */
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import type {
+  Outcome,
+  Target,
+} from "@durablehooks/tenancy/domain/OperatorAction";
+import { UserId } from "@durablehooks/tenancy/domain/UserId";
+import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
+import { Schema } from "effect";
+import { environmentHref, personHref, workspaceHref } from "../routes.ts";
+
+/** Every action the server records, by the name it records it with. */
+const actions: Readonly<Record<string, string>> = {
+  "operator.sign-in": "Sign in",
+  "sign-up.allow": "Allow an address to sign up",
+  "sign-up.disallow": "Stop an address signing up",
+  "person.end-sessions": "End a person's sessions",
+  "person.disable": "Disable an account",
+  "person.enable": "Enable an account",
+  "api-key.revoke": "Revoke an API key",
+  "environment.suspend": "Suspend an environment",
+  "environment.resume": "Resume an environment",
+  "environment.delete": "Delete an environment",
+};
+
+/** An action's phrase, and whether it is one this app knows. */
+export const action = (
+  name: string,
+): { readonly text: string; readonly known: boolean } => {
+  const text = actions[name];
+  return text === undefined
+    ? { text: name, known: false }
+    : { text, known: true };
+};
+
+const kinds: Readonly<Record<string, string>> = {
+  user: "Person",
+  "sign-up-address": "Address",
+  "api-key": "API key",
+  environment: "Environment",
+  workspace: "Workspace",
+};
+
+/** What kind of thing a target is, as a word: the kind itself if unknown. */
+export const kind = (name: string): string => kinds[name] ?? name;
+
+/**
+ * What an action was done to, in a few words: its kind, and what it was
+ * called then if the log kept that, or else its identifier.
+ */
+export const target = (
+  target: Target,
+): { readonly kind: string; readonly name: string } => ({
+  kind: kind(target.kind),
+  name: target.label ?? target.id,
+});
+
+const isUserId = Schema.is(UserId);
+const isWorkspaceId = Schema.is(WorkspaceId);
+const isEnvironmentId = Schema.is(EnvironmentId);
+
+/**
+ * Where a target's own screen is, for a person, a workspace or an
+ * environment: `null` for anything else, or an identifier that is not one.
+ * An environment's link leads to it even after it was deleted, where its
+ * screen says it is gone.
+ */
+export const targetHref = (target: Target): string | null => {
+  switch (target.kind) {
+    case "user":
+      return isUserId(target.id) ? personHref(target.id) : null;
+    case "workspace":
+      return isWorkspaceId(target.id) ? workspaceHref(target.id) : null;
+    case "environment":
+      return isEnvironmentId(target.id) ? environmentHref(target.id) : null;
+    default:
+      return null;
+  }
+};
+
+/** How an action ended, as a status shows it. */
+export const outcomes: Readonly<
+  Record<
+    Outcome,
+    {
+      readonly text: string;
+      readonly tone: "success" | "destructive" | "warning" | "none";
+      /** What the word means, for a pointer that rests on it. */
+      readonly title: string;
+    }
+  >
+> = {
+  succeeded: {
+    text: "Succeeded",
+    tone: "success",
+    title: "It was done.",
+  },
+  failed: {
+    text: "Failed",
+    tone: "destructive",
+    title: "It was refused or went wrong, and was not done.",
+  },
+  interrupted: {
+    text: "Interrupted",
+    tone: "none",
+    title: "It was stopped part-way: whether it took effect is not known.",
+  },
+  started: {
+    text: "Never ended",
+    tone: "warning",
+    title:
+      "Its end could not be recorded: it may or may not have taken effect.",
+  },
+};

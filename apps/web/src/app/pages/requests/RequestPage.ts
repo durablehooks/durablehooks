@@ -47,8 +47,8 @@ import {
 } from "../../components/Parts.ts";
 import { why } from "../../domain/Attempts.ts";
 import * as Curl from "../../domain/Curl.ts";
+import * as Format from "#lib/format";
 import * as DeliveryState from "../../domain/DeliveryState.ts";
-import * as Format from "../../domain/Format.ts";
 import * as Json from "../../domain/Json.ts";
 import { GetRequest, GetRequestDeliveries } from "../../queries/GetRequest.ts";
 import { DeliveriesTag } from "../../queries/tags.ts";

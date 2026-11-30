@@ -7,6 +7,7 @@
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
+import { Pauses } from "@durablehooks/delivery/application/Pauses";
 import { Replays } from "@durablehooks/delivery/application/Replays";
 import { Destinations } from "@durablehooks/delivery/application/Destinations";
 import {
@@ -38,6 +39,7 @@ import {
 import { SecureRandom } from "effect/crypto";
 import * as BunDatabase from "../src/BunDatabase.ts";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
+import * as PauseRepositorySqlite from "../src/PauseRepositorySqlite.ts";
 import * as RequestRepositorySqlite from "../src/RequestRepositorySqlite.ts";
 import * as RoutingRepositorySqlite from "../src/RoutingRepositorySqlite.ts";
 import * as StatsRepositorySqlite from "../src/StatsRepositorySqlite.ts";
@@ -134,6 +136,7 @@ const WakeupTest = Layer.effect(
             ? set
             : Option.some(time),
         ),
+      cancel: Ref.set(wakeup.at, Option.none()),
     });
   }),
 );
@@ -174,6 +177,7 @@ const Repositories = Layer.mergeAll(
   DeliveryRepositorySqlite.layer,
   RoutingRepositorySqlite.layer,
   StatsRepositorySqlite.layer,
+  PauseRepositorySqlite.layer,
 );
 
 /**
@@ -186,10 +190,12 @@ export const testLayerWith = (waits: ReadonlyArray<Duration.Duration>) =>
     Deliveries.layer,
     DeliveryReads.layer,
     Replays.layer,
-    Sweep.layer,
+    Pauses.layer,
     Routing.layer,
     ActivityOverview.layer,
   ).pipe(
+    // Resuming asks the sweep for its wake-up, so it is one sweep for both.
+    Layer.provideMerge(Sweep.layer),
     Layer.provide(Repositories),
     Layer.provide(
       Layer.mergeAll(

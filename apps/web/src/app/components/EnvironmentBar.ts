@@ -10,6 +10,7 @@
  */
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import type { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { Command, Component, Router, UiSchema, type View } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Menu } from "@effect/ui-kit";
@@ -31,9 +32,9 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "#ui/menu";
-import { Dot } from "#ui/status";
+import { Dot, type Tone } from "#ui/status";
 import { field } from "../domain/Form.ts";
-import * as Format from "../domain/Format.ts";
+import * as Format from "#lib/format";
 import * as Identifier from "../domain/Identifier.ts";
 import { Viewer } from "../domain/Viewer.ts";
 import { find, Place } from "../queries/ListPlaces.ts";
@@ -42,6 +43,10 @@ import { AppRoute, href } from "../routes.ts";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
 import { SignIn } from "../services/SignIn.ts";
+
+/** An environment's dot: amber while an operator has it suspended. */
+const environmentTone = (environment: Environment): Tone =>
+  environment.suspendedAt === null ? "success" : "warning";
 
 /** The menus of the bar. One is open at a time, or none. */
 const BarMenu = Schema.Literals(["workspaces", "environments", "account"]);
@@ -313,7 +318,7 @@ export const EnvironmentBarNoDeps = Html.component({
           MenuTrigger(h, menu, { variant: "ghost", class: switcher })
             .attr("aria-label", `Environment: ${here.environment.name}`)
             .children(
-              Dot(h, { tone: "success" }),
+              Dot(h, { tone: environmentTone(here.environment) }),
               h.span
                 .class(cn("max-w-40 truncate max-sm:max-w-20"))
                 .children(here.environment.name),
@@ -334,7 +339,7 @@ export const EnvironmentBarNoDeps = Html.component({
                   environment.id === environmentId ? "true" : undefined,
                 )
                 .children(
-                  Dot(h, { tone: "success" }),
+                  Dot(h, { tone: environmentTone(environment) }),
                   environment.name,
                   Code(h, {
                     class: cn("ml-auto pl-4 text-faint-foreground"),

@@ -1,20 +1,24 @@
 /**
- * Builds what the web Worker serves that is not its own code, in two
- * places.
+ * Builds what a browser downloads, into two directories laid out as they
+ * are served, and the docs the web Worker renders. Each directory is one
+ * Worker's static assets, so `dist/assets/main.css` is `/assets/main.css`
+ * on the web Worker's origin.
  *
- * Into `dist/`, laid out as it is served: the web Worker's static assets
- * are this directory, so `dist/assets/main.css` is `/assets/main.css`.
- * There are four files: the stylesheet, which the public site, the docs and
- * the dashboard share; the dashboard's script; the docs' script
- * (`docs.js`, the kit's browser entry: search, copying code, the outline);
- * and the docs' search index (`docs-search.json`), which that script
- * fetches when search is first opened. The rest of the site has no script.
- *
- * Into `generated/docs-manifest.json`: the docs, compiled from the Markdown
- * in `content/docs/` by the docs kit, for the Worker to bundle and render
- * (`site/DocsManifest.ts`). A page that does not compile (a broken link, a
- * page missing from the navigation) fails the build, with its file and
- * line.
+ * - `dist/`, for the web Worker. There are four files: the stylesheet,
+ *   which the public site, the docs and the dashboard share; the
+ *   dashboard's script; the docs' script (`docs.js`, the kit's browser
+ *   entry: search, copying code, the outline); and the docs' search index
+ *   (`docs-search.json`), which that script fetches when search is first
+ *   opened. The rest of the site has no script.
+ * - `dist-admin/`, for the admin Worker: the control plane's script and the
+ *   same stylesheet, built again, as `admin.js` and `admin.css`. It is a
+ *   directory of its own so that nothing of the control plane can be
+ *   downloaded from the public origin: the web Worker never serves it.
+ * - `generated/docs-manifest.json`: the docs, compiled from the Markdown
+ *   in `content/docs/` by the docs kit, for the Worker to bundle and render
+ *   (`site/DocsManifest.ts`). A page that does not compile (a broken link,
+ *   a page missing from the navigation) fails the build, with its file and
+ *   line.
  *
  * `alchemy.run.ts` runs it before the stack is planned, so every way of
  * starting the stack (`bun run dev`, a deploy, each test layer) serves
@@ -38,7 +42,12 @@ import { site } from "./site/Docs.ts";
 
 const root = new URL("..", import.meta.url).pathname;
 const source = `${root}src`;
-const out = `${root}dist/assets`;
+
+/** The web Worker's static assets, under this package. */
+export const webDirectory = "dist";
+
+/** The admin Worker's static assets, under this package. */
+export const adminDirectory = "dist-admin";
 
 /** Where the docs' Markdown is. */
 export const docsContent = `${root}content/docs`;
@@ -46,25 +55,35 @@ export const docsContent = `${root}content/docs`;
 /** Where the compiled docs are written, for `site/DocsManifest.ts`. */
 export const docsManifest = `${root}generated/docs-manifest.json`;
 
-/** Where the docs' search index is written: `/assets/docs-search.json`. */
-export const docsSearchIndex = `${out}/docs-search.json`;
+/** The search index's name: `/assets/docs-search.json` on the web origin. */
+const searchIndexName = "docs-search.json";
+
+/** Where the docs' search index is written, in this package. */
+export const docsSearchIndex = `${root}${webDirectory}/assets/${searchIndexName}`;
 
 /** The docs script's source: the kit's browser entry. */
 const docsScript = new URL(
   import.meta.resolve("@durablehooks/docs-kit/client/docs"),
 ).pathname;
 
+/** The web Worker's assets directory under `into`. */
+const webAssets = (into: string) => `${into}/${webDirectory}/assets`;
+
 /**
- * Compiles the docs and writes their manifest. Rejects with the kit's
- * `CompileError` when a page does not compile.
+ * Compiles the docs and writes their manifest, and their search index
+ * among the web Worker's assets under `into` (this package unless given).
+ * Rejects with the kit's `CompileError` when a page does not compile.
  */
-export const buildDocs = (): Promise<number> =>
+export const buildDocs = (into: string = root): Promise<number> =>
   Effect.runPromise(
     Effect.gen(function* () {
       const manifest = yield* compileDirectory(site, docsContent);
       yield* writeManifest(manifest, docsManifest);
       yield* Effect.promise(() =>
-        Bun.write(docsSearchIndex, JSON.stringify(buildIndex(manifest))),
+        Bun.write(
+          `${webAssets(into.replace(/\/+$/, ""))}/${searchIndexName}`,
+          JSON.stringify(buildIndex(manifest)),
+        ),
       );
       return manifest.pages.length;
     }),
@@ -80,6 +99,8 @@ export interface Built {
   readonly searchIndex: number;
   /** How many docs pages were compiled. */
   readonly docs: number;
+  /** The control plane's script. */
+  readonly admin: number;
 }
 
 export interface Options {
@@ -88,24 +109,27 @@ export interface Options {
    * `DURABLEHOOKS_DEVTOOLS` says (`DevTools.ts`). Off unless set.
    */
   readonly devtools?: boolean;
+  /**
+   * Where the two directories are written: this package, unless a test
+   * builds somewhere of its own. The docs' manifest is always this
+   * package's, since the Worker bundles it from there.
+   */
+  readonly into?: string;
 }
 
-/**
- * Builds the docs' manifest, then the script and the stylesheet. Rejects
- * when either fails.
- */
-export const build = async (options: Options = {}): Promise<Built> => {
-  const docs = await buildDocs();
+/** One bundle: its scripts and the stylesheet, into one directory. */
+const bundle = async (options: {
+  readonly scripts: ReadonlyArray<string>;
+  readonly out: string;
+  readonly naming: string;
+  readonly devtools: boolean;
+}) => {
   const result = await Bun.build({
     // The stylesheet is an entry of its own: nothing imports it, so the
     // same source renders on a server and in a test with no CSS in sight.
-    entrypoints: [
-      `${source}/app/main.ts`,
-      docsScript,
-      `${source}/styles/main.css`,
-    ],
-    outdir: out,
-    naming: { entry: "[name].[ext]" },
+    entrypoints: [...options.scripts, `${source}/styles/main.css`],
+    outdir: options.out,
+    naming: { entry: options.naming },
     target: "browser",
     format: "esm",
     minify: true,
@@ -117,26 +141,53 @@ export const build = async (options: Options = {}): Promise<Built> => {
       "process.env.NODE_ENV": '"production"',
       // A constant, so the branch of `app/main.ts` it rules out is dropped.
       "process.env.DURABLEHOOKS_DEVTOOLS": JSON.stringify(
-        String(options.devtools === true),
+        String(options.devtools),
       ),
     },
   });
   if (!result.success) {
     throw new AggregateError(result.logs, "The web module did not build.");
   }
-
-  const size = async (name: string): Promise<number> => {
+  return async (name: string): Promise<number> => {
     const output = result.outputs.find((each) => each.path.endsWith(name));
     return Bun.gzipSync(new Uint8Array((await output?.arrayBuffer()) ?? []))
       .byteLength;
   };
+};
+
+/**
+ * Builds the docs' manifest, then both directories. Rejects when any of
+ * them fails.
+ */
+export const build = async (options: Options = {}): Promise<Built> => {
+  const into = (options.into ?? root).replace(/\/+$/, "");
+  const docs = await buildDocs(into);
+  const [web, admin] = await Promise.all([
+    bundle({
+      scripts: [`${source}/app/main.ts`, docsScript],
+      out: webAssets(into),
+      naming: "[name].[ext]",
+      devtools: options.devtools === true,
+    }),
+    bundle({
+      scripts: [`${source}/admin/main.ts`],
+      out: `${into}/${adminDirectory}/assets`,
+      // `admin.js` and `admin.css`, so neither is ever taken for the
+      // dashboard's files of the same names.
+      naming: "admin.[ext]",
+      // The control plane carries no devtools (`admin/main.ts`).
+      devtools: false,
+    }),
+  ]);
   return {
-    script: await size("main.js"),
-    styles: await size("main.css"),
-    docsScript: await size("docs.js"),
-    searchIndex: Bun.gzipSync(await Bun.file(docsSearchIndex).bytes())
-      .byteLength,
+    script: await web("main.js"),
+    styles: await web("main.css"),
+    docsScript: await web("docs.js"),
+    searchIndex: Bun.gzipSync(
+      await Bun.file(`${webAssets(into)}/${searchIndexName}`).bytes(),
+    ).byteLength,
     docs,
+    admin: await admin("admin.js"),
   };
 };
 
@@ -148,7 +199,7 @@ if (import.meta.main) {
         devtools: process.env.DURABLEHOOKS_DEVTOOLS === "true",
       });
       console.log(
-        `web: script ${(built.script / 1024).toFixed(0)} KB, styles ${(built.styles / 1024).toFixed(0)} KB, docs script ${(built.docsScript / 1024).toFixed(1)} KB, search index ${(built.searchIndex / 1024).toFixed(1)} KB, gzipped; ${built.docs} docs pages`,
+        `web: script ${(built.script / 1024).toFixed(0)} KB, styles ${(built.styles / 1024).toFixed(0)} KB, docs script ${(built.docsScript / 1024).toFixed(1)} KB, search index ${(built.searchIndex / 1024).toFixed(1)} KB, control plane ${(built.admin / 1024).toFixed(0)} KB, gzipped; ${built.docs} docs pages`,
       );
     } catch (error) {
       console.error(error);

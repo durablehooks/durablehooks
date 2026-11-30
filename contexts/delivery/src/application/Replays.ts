@@ -11,6 +11,10 @@
  * and its deliveries to destinations it no longer goes to are left alone.
  * Replaying a request lives here rather than in `Requests` because all but
  * the creating is reopening deliveries.
+ *
+ * A paused environment stores a replay and tells nobody (`Announce`): what
+ * it reopens or creates is due at once, so the sweep that `Pauses.resume`
+ * wakes sends it on as soon as the pause ends.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option } from "effect";
@@ -29,6 +33,7 @@ import {
 import * as Announce from "./Announce.ts";
 import { DeliveryNotFound } from "./DeliveryNotFound.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
+import { PauseRepository } from "./PauseRepository.ts";
 import {
   type ReplayDeliveriesQuery,
   type ReplayedBatch,
@@ -82,6 +87,7 @@ export class Replays extends Context.Service<
     Effect.gen(function* () {
       const deliveries = yield* DeliveryRepository;
       const requests = yield* RequestRepository;
+      const pauses = yield* PauseRepository;
       const announce = yield* Announce.make;
       const random = yield* SecureRandom.SecureRandom;
 
@@ -94,9 +100,15 @@ export class Replays extends Context.Service<
        */
       const reopen = Effect.fnUntraced(function* (
         existing: ReadonlyArray<Delivery>,
-        created: ReadonlyArray<Delivery>,
+        given: ReadonlyArray<Delivery>,
         now: DateTime.Utc,
       ) {
+        // Owed while nobody may be told of it: due at once, rather than
+        // after a check meant for a delivery whose sender was told.
+        const untold = Option.isSome(yield* pauses.pausedSince);
+        const owedNow = (delivery: Delivery) =>
+          untold ? delivery.untold(now) : delivery;
+        const created = given.map(owedNow);
         const reopened: Array<Delivery> = [];
         const events: Array<DeliveryEvent> = [];
         const owed: Array<Delivery> = [];
@@ -104,12 +116,14 @@ export class Replays extends Context.Service<
         for (const delivery of existing) {
           const replay = delivery.replay(now);
           switch (replay._tag) {
-            case "Reopened":
-              reopened.push(replay.delivery);
-              events.push(DeliveryReplayed.of(delivery, replay.delivery, now));
-              owed.push(replay.delivery);
-              result.push(replay.delivery);
+            case "Reopened": {
+              const reopenedNow = owedNow(replay.delivery);
+              reopened.push(reopenedNow);
+              events.push(DeliveryReplayed.of(delivery, reopenedNow, now));
+              owed.push(reopenedNow);
+              result.push(reopenedNow);
               break;
+            }
             // Already owed: its sender may be told again, which a claim
             // makes harmless. Nothing is stored for it.
             case "Owed":

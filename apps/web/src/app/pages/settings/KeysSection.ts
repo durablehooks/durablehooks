@@ -41,7 +41,7 @@ import {
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
 import { field } from "../../domain/Form.ts";
-import * as Format from "../../domain/Format.ts";
+import * as Format from "#lib/format";
 import { ListKeys } from "../../queries/ListKeys.ts";
 import { KeysTag } from "../../queries/tags.ts";
 import * as Failure from "../../services/Failure.ts";

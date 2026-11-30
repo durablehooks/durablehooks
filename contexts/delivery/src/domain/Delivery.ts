@@ -383,8 +383,9 @@ export class Delivery extends Schema.Class<Delivery>(
 
   /**
    * When a delivery for a machine stops waiting for one: `maxWaitForMachine`
-   * after it was last ready, when it was created or replayed. A machine's
-   * delivery is never retried, so nothing else moves its `readyAt`.
+   * after it was last ready, when it was created or replayed, or its
+   * environment was resumed after a pause (`resumed`). A machine's delivery
+   * is never retried, so nothing else moves its `readyAt`.
    */
   get waitEndsAt(): DateTime.Utc {
     return DateTime.addDuration(this.readyAt, maxWaitForMachine);
@@ -476,6 +477,31 @@ export class Delivery extends Schema.Class<Delivery>(
       retries: 0,
       dueAt: DateTime.addDuration(now, requeueAfter),
       claimedUntil: null,
+    });
+  }
+
+  /**
+   * The delivery owed while nobody may be told of it (its environment is
+   * paused): due at `now`, so the first sweep that runs once it may tells
+   * its sender, instead of waiting out a check meant for one already told.
+   */
+  untold(now: DateTime.Utc): Delivery {
+    return new Delivery({ ...this, dueAt: now });
+  }
+
+  /**
+   * A machine's delivery once its environment is resumed after a pause:
+   * ready again from `now`, and due a check as a new delivery is. No
+   * machine could take it while the environment was paused, so the hour it
+   * is given to be taken counts from when one can, not from before the
+   * pause. The machine listening is told of it as it is resumed, so the
+   * sweep need not tell it again at once.
+   */
+  resumed(now: DateTime.Utc): Delivery {
+    return new Delivery({
+      ...this,
+      readyAt: now,
+      dueAt: DateTime.addDuration(now, requeueAfter),
     });
   }
 

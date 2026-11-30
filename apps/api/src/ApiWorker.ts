@@ -36,16 +36,22 @@ import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
 import * as WorkspaceRepositoryD1 from "@durablehooks/d1/WorkspaceRepositoryD1";
-import { Environment } from "@durablehooks/environment/Environment";
+import {
+  Environment,
+  EnvironmentGone,
+} from "@durablehooks/environment/Environment";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { Access } from "@durablehooks/tenancy/application/Access";
+import {
+  Access,
+  noEnvironment,
+} from "@durablehooks/tenancy/application/Access";
 import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
 import { RuntimeContext, Stage } from "alchemy";
-import { Config, Effect, Layer, Option } from "effect";
+import { Config, Effect, Layer, Option, Schema } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import {
   Etag,
@@ -97,6 +103,8 @@ const named = Effect.serviceOption(Stage).pipe(
     Option.contains(stage, "prod") ? { name: "api" } : {},
   ),
 );
+
+const isGone = Schema.is(EnvironmentGone);
 
 /** Whether requests must carry credentials. On unless explicitly turned off. */
 const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
@@ -174,7 +182,10 @@ export default ApiWorker.make(
     /**
      * Gives `onEnvironment`, which runs `f` on the object of the
      * environment in `params`, only once the caller is known to be allowed
-     * to reach it, and reports a store that could not answer as 503.
+     * to reach it, and reports a store that could not answer as 503. An
+     * environment that was deleted is answered exactly as one that never
+     * existed: `Forbidden`, as `Access` answers for an identifier nobody
+     * may reach.
      */
     const reach = Effect.gen(function* () {
       const access = yield* Access;
@@ -186,7 +197,7 @@ export default ApiWorker.make(
           yield* access.toEnvironment(yield* caller, params.environmentId);
           return yield* f(
             EnvironmentClient.make(objects, params.environmentId),
-          );
+          ).pipe(Effect.catchIf(isGone, () => Effect.fail(noEnvironment)));
         }).pipe(unavailable);
     });
 

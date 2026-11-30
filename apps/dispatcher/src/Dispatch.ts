@@ -13,6 +13,10 @@
  *   will be.
  * - Nothing to claim, because the delivery is no longer pending: acked. A
  *   message can arrive more than once, and a repeat finds nothing to send.
+ *   A paused environment hands nothing out either, and its sweep queues
+ *   the delivery again once it is resumed.
+ * - The environment was deleted (`EnvironmentGone`): acked. It has nothing
+ *   to send, now or ever.
  * - Sent and recorded: acked.
  * - The environment could not be reached, or anything else failed or
  *   broke: retried. The queue sends it again, and the claim it may have
@@ -22,6 +26,7 @@ import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob
 import { DispatchMessage } from "@durablehooks/delivery/application/DispatchQueue";
 import type { RecordAttemptInput } from "@durablehooks/delivery/application/RecordAttemptInput";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { EnvironmentGone } from "@durablehooks/environment/Environment";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Effect, Option, Schema } from "effect";
 
@@ -44,6 +49,7 @@ export interface Environment<E, R> {
 }
 
 const decodeMessage = Schema.decodeUnknownOption(DispatchMessage);
+const isGone = Schema.is(EnvironmentGone);
 
 export const make = <E, R, ES, RS>(options: {
   readonly environment: (id: EnvironmentId) => Environment<E, R>;
@@ -60,7 +66,14 @@ export const make = <E, R, ES, RS>(options: {
       "durablehooks.delivery.id": message.deliveryId,
     });
     const environment = options.environment(message.environmentId);
-    const job = yield* environment.claimDelivery(message.deliveryId);
+    // A deleted environment has nothing to send, now or ever.
+    const job = yield* environment
+      .claimDelivery(message.deliveryId)
+      .pipe(
+        Effect.catchIf(isGone, () =>
+          Effect.succeed(Option.none<DispatchJob>()),
+        ),
+      );
     if (Option.isNone(job)) {
       return;
     }

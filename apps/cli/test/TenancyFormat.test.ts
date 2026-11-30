@@ -33,6 +33,7 @@ const environment = new Environment({
   slug: EnvironmentSlug.make("k3v8q2z5x7w9"),
   name: DisplayName.make("staging"),
   createdAt: at,
+  suspendedAt: null,
 });
 const key = (overrides: Partial<ApiKey> = {}) =>
   new ApiKey({

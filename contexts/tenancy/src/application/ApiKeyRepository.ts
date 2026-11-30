@@ -49,5 +49,10 @@ export class ApiKeyRepository extends Context.Service<
       id: ApiKeyId,
       at: DateTime.Utc,
     ) => Effect.Effect<Option.Option<ApiKey>, PersistenceError>;
+
+    /** Removes every key of an environment, revoked or not. */
+    readonly removeByEnvironment: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<void, PersistenceError>;
   }
 >()("@durablehooks/tenancy/application/ApiKeyRepository") {}

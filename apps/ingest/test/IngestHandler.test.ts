@@ -1,9 +1,12 @@
 /**
  * What a sender is answered: 200 once the webhook is kept, a refusal for
  * one that never will be as it is, and 503 with `Retry-After` for one that
- * was not stored this time, whether a store failed or something broke.
+ * was not stored this time, whether a store failed or something broke. A
+ * suspended environment is a 403, and a deleted one an address nobody has,
+ * which is forgotten.
  */
 import { describe, expect } from "bun:test";
+import { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
 import {
   type IncomingRequest,
   PayloadTooLarge,
@@ -12,11 +15,12 @@ import {
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { EnvironmentGone } from "@durablehooks/environment/Environment";
 import { EnvironmentUnreachable } from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { it } from "@durablehooks/testing/it";
-import { DateTime, Effect, Option } from "effect";
+import { DateTime, Effect, Option, Ref } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as IngestHandler from "../src/IngestHandler.ts";
 
@@ -43,21 +47,31 @@ type Receive = (
   input: IncomingRequest,
 ) => Effect.Effect<
   Received,
-  PayloadTooLarge | PersistenceError | EnvironmentUnreachable
+  | PayloadTooLarge
+  | EnvironmentPaused
+  | EnvironmentGone
+  | PersistenceError
+  | EnvironmentUnreachable
 >;
 
-/** Posts to ingest with `receive` standing in for the object. */
+/**
+ * Posts to ingest with `receive` standing in for the object, and answers
+ * what it was told, with the addresses it forgot.
+ */
 const post = (
   receive: Receive,
   init: { readonly path?: string; readonly method?: string } = {},
 ) =>
   Effect.gen(function* () {
+    const forgotten = yield* Ref.make<ReadonlyArray<string>>([]);
     const response = yield* IngestHandler.make({
       environmentAt: (address) =>
         Effect.succeed(
           address === "local" ? Option.some(environmentId) : Option.none(),
         ),
       receive,
+      forget: (address) =>
+        Ref.update(forgotten, (addresses) => [...addresses, address]),
     }).pipe(
       Effect.provideService(
         HttpServerRequest.HttpServerRequest,
@@ -74,6 +88,7 @@ const post = (
       status: web.status,
       retryAfter: web.headers.get("retry-after"),
       body: (yield* Effect.promise(() => web.json())) as unknown,
+      forgotten: yield* Ref.get(forgotten),
     };
   });
 
@@ -85,6 +100,7 @@ describe("IngestHandler", () => {
         status: 200,
         retryAfter: null,
         body: { id: requestId, deliveries: [deliveryId] },
+        forgotten: [],
       });
     }),
   );
@@ -120,6 +136,7 @@ describe("IngestHandler", () => {
           status: 503,
           retryAfter: IngestHandler.retryAfterSeconds,
           body: { error: "Could not store the request" },
+          forgotten: [],
         });
       }
     }),
@@ -131,5 +148,35 @@ describe("IngestHandler", () => {
       expect(answer.status).toBe(503);
       expect(answer.retryAfter).toBe("1");
     }),
+  );
+
+  it.effect(
+    "a suspended environment is a 403, and nothing is forgotten: it takes webhooks once resumed",
+    () =>
+      Effect.gen(function* () {
+        const answer = yield* post(() =>
+          Effect.fail(new EnvironmentPaused({})),
+        );
+        expect(answer).toEqual({
+          status: 403,
+          retryAfter: null,
+          body: { error: "This environment is suspended" },
+          forgotten: [],
+        });
+      }),
+  );
+
+  it.effect(
+    "a deleted environment is an address nobody has, and the address is forgotten",
+    () =>
+      Effect.gen(function* () {
+        const answer = yield* post(() => Effect.fail(new EnvironmentGone({})));
+        expect(answer).toEqual({
+          status: 404,
+          retryAfter: null,
+          body: { error: "No environment has this address" },
+          forgotten: ["local"],
+        });
+      }),
   );
 });

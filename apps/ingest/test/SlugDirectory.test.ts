@@ -1,6 +1,7 @@
 /**
  * How long an isolate remembers what a slug names: a hit for minutes, a
- * miss for seconds, a failure not at all.
+ * miss for seconds, a failure not at all, and a slug forgotten until it is
+ * asked for again.
  */
 import { describe, expect } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -21,13 +22,13 @@ const directory = (
   Effect.gen(function* () {
     const asked = yield* Ref.make(0);
     const answer = yield* Ref.make(initial);
-    const environmentAt = yield* SlugDirectory.make(() =>
+    const { find: environmentAt, forget } = yield* SlugDirectory.make(() =>
       Ref.update(asked, (n) => n + 1).pipe(
         Effect.andThen(Ref.get(answer)),
         Effect.flatten,
       ),
     );
-    return { environmentAt, asked, answer };
+    return { environmentAt, forget, asked, answer };
   });
 
 const failed = Effect.fail(
@@ -87,5 +88,24 @@ describe("SlugDirectory", () => {
       expect(yield* environmentAt(slug)).toEqual(Option.some(environmentId));
       expect(yield* Ref.get(asked)).toBe(2);
     }),
+  );
+
+  it.effect(
+    "a slug forgotten is asked of the directory again at once: its environment was deleted",
+    () =>
+      Effect.gen(function* () {
+        const { environmentAt, forget, asked, answer } = yield* directory(
+          Effect.succeed(Option.some(environmentId)),
+        );
+
+        expect(yield* environmentAt(slug)).toEqual(Option.some(environmentId));
+        // Deleted: the directory no longer has it.
+        yield* Ref.set(answer, Effect.succeed(Option.none()));
+        expect(yield* environmentAt(slug)).toEqual(Option.some(environmentId));
+
+        yield* forget(slug);
+        expect(yield* environmentAt(slug)).toEqual(Option.none());
+        expect(yield* Ref.get(asked)).toBe(2);
+      }),
   );
 });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DateTime } from "effect";
-import * as Format from "../../src/app/domain/Format.ts";
+import * as Format from "../../src/lib/format.ts";
 import * as Since from "../../src/app/domain/Since.ts";
 
 const at = (text: string) => DateTime.makeUnsafe(text);

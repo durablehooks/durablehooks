@@ -2,7 +2,7 @@
  * One Durablehooks stack for one run, as a scoped resource.
  *
  * `LocalStack.start` runs `bun alchemy dev --stage e2e_<random>` from the
- * checkout on three free ports, the way a person runs a second stack beside
+ * checkout on four free ports, the way a person runs a second stack beside
  * their own (CONTRIBUTING.md). It is ready only when all of these hold:
  *
  * 1. `alchemy dev` printed `Done`, with the ports it was given. A port taken
@@ -60,12 +60,18 @@ export interface Stack {
   readonly ingestUrl: string;
   /** Where the site and the dashboard are served. */
   readonly webUrl: string;
+  /**
+   * Where the control plane is served, on an origin of its own. Empty for
+   * a stack someone else runs that was not given one.
+   */
+  readonly adminUrl: string;
   /** Present when this run started the stack. */
   readonly local: Option.Option<{
     readonly stage: string;
     readonly apiPort: number;
     readonly ingestPort: number;
     readonly webPort: number;
+    readonly adminPort: number;
     readonly logFile: string;
     readonly pid: number;
   }>;
@@ -129,6 +135,7 @@ const StackOutput = Schema.fromJsonString(
     ingestUrl: Schema.String,
     apiUrl: Schema.String,
     webUrl: Schema.String,
+    adminUrl: Schema.String,
   }),
 );
 const Token = Schema.Struct({ token: Schema.String });
@@ -188,20 +195,28 @@ const cleanUp =
       ),
     );
 
-/** One attempt: a stage and three ports. Fails with `PortClash` to try again. */
+/**
+ * The operator the hosted stack's control plane has: an address made up
+ * for the tests, as every address here is.
+ */
+export const operatorAddress = "operator@example.test";
+
+/** One attempt: a stage and four ports. Fails with `PortClash` to try again. */
 const startOnce = (options: Options) =>
   Effect.gen(function* () {
     const acme = yield* Acme;
     const stage = `${Repository.stagePrefix}${yield* Names.word(8)}`;
     const ingestPort = yield* Ports.free;
     const apiPort = yield* Ports.free;
-    // Nothing here asks the site anything yet. It has a port of its own so two
-    // stacks never meet on the default one, 4402.
+    // The site and the control plane each have a port of their own, so two
+    // stacks never meet on the defaults, 4402 and 4403.
     const webPort = yield* Ports.free;
+    const adminPort = yield* Ports.free;
     const canaryEmail = `canary+${stage.replaceAll("_", "-")}@example.com`;
+    // The operator may sign up too: an operator is an ordinary account.
     const allowlist = [
       ...(options.allowlist ?? []),
-      ...(options.signIn ? [canaryEmail] : []),
+      ...(options.signIn ? [canaryEmail, operatorAddress] : []),
     ];
 
     const process = yield* Supervised.start({
@@ -214,7 +229,9 @@ const startOnce = (options: Options) =>
         DURABLEHOOKS_DEV_INGEST_PORT: String(ingestPort),
         DURABLEHOOKS_DEV_API_PORT: String(apiPort),
         DURABLEHOOKS_DEV_WEB_PORT: String(webPort),
+        DURABLEHOOKS_DEV_ADMIN_PORT: String(adminPort),
         DURABLEHOOKS_SIGNUP_ALLOWLIST: allowlist.join(","),
+        DURABLEHOOKS_OPERATORS: options.signIn ? operatorAddress : "",
         // Two retries a second apart, so a failing destination is tried
         // three times and settles in seconds, not a day.
         DURABLEHOOKS_RETRY_SECONDS: retrySeconds,
@@ -222,10 +239,14 @@ const startOnce = (options: Options) =>
       }),
       marker: `--stage ${stage}`,
       stage,
-      ports: [ingestPort, apiPort, webPort],
+      ports: [ingestPort, apiPort, webPort, adminPort],
       polite: "SIGINT",
       grace: "15 seconds",
-      afterStop: cleanUp(stage, [ingestPort, apiPort, webPort], Date.now()),
+      afterStop: cleanUp(
+        stage,
+        [ingestPort, apiPort, webPort, adminPort],
+        Date.now(),
+      ),
     });
 
     const notReady = (message: string) => new StackNotReady({ stage, message });
@@ -274,13 +295,15 @@ const startOnce = (options: Options) =>
     const apiUrl = `http://localhost:${apiPort}`;
     const ingestUrl = `http://localhost:${ingestPort}`;
     const webUrl = `http://localhost:${webPort}`;
+    const adminUrl = `http://localhost:${adminPort}`;
     if (
       served.apiUrl !== apiUrl ||
       served.ingestUrl !== ingestUrl ||
-      served.webUrl !== webUrl
+      served.webUrl !== webUrl ||
+      served.adminUrl !== adminUrl
     ) {
       return yield* new PortClash({
-        message: `Stage ${stage} was given ${ingestUrl}, ${apiUrl} and ${webUrl}, and serves on ${served.ingestUrl}, ${served.apiUrl} and ${served.webUrl}.`,
+        message: `Stage ${stage} was given ${ingestUrl}, ${apiUrl}, ${webUrl} and ${adminUrl}, and serves on ${served.ingestUrl}, ${served.apiUrl}, ${served.webUrl} and ${served.adminUrl}.`,
       });
     }
 
@@ -294,11 +317,12 @@ const startOnce = (options: Options) =>
         );
     yield* process
       .ready(
-        "the API, ingest and the site to answer",
+        "the API, ingest, the site and the control plane to answer",
         Effect.all([
           answers(`${apiUrl}${options.signIn ? "/api/auth/ok" : "/v1/whoami"}`),
           answers(`${ingestUrl}/`),
           answers(`${webUrl}/app`),
+          answers(`${adminUrl}/`),
         ]),
         "20 seconds",
       )
@@ -421,11 +445,13 @@ const startOnce = (options: Options) =>
       apiUrl,
       ingestUrl,
       webUrl,
+      adminUrl,
       local: Option.some({
         stage,
         apiPort,
         ingestPort,
         webPort,
+        adminPort,
         logFile: process.logFile,
         pid: process.pid,
       }),
@@ -458,8 +484,8 @@ export const start = Effect.fn("LocalStack.start")(function* (
 
 /**
  * A stack someone else runs, at `DURABLEHOOKS_E2E_<PREFIX>_API_URL`,
- * `..._INGEST_URL` and `..._WEB_URL`. Nothing is started, checked for
- * clean-up or removed.
+ * `..._INGEST_URL`, `..._WEB_URL` and, if it has one to test,
+ * `..._ADMIN_URL`. Nothing is started, checked for clean-up or removed.
  */
 export const attached = (prefix: string, signIn: boolean) =>
   Effect.gen(function* () {
@@ -468,12 +494,16 @@ export const attached = (prefix: string, signIn: boolean) =>
       `DURABLEHOOKS_E2E_${prefix}_INGEST_URL`,
     );
     const webUrl = yield* Config.String(`DURABLEHOOKS_E2E_${prefix}_WEB_URL`);
+    const adminUrl = yield* Config.String(
+      `DURABLEHOOKS_E2E_${prefix}_ADMIN_URL`,
+    ).pipe(Config.withDefault(""));
     const stack: Stack = {
       name: "attached",
       signIn,
       apiUrl: apiUrl.replace(/\/+$/, ""),
       ingestUrl: ingestUrl.replace(/\/+$/, ""),
       webUrl: webUrl.replace(/\/+$/, ""),
+      adminUrl: adminUrl.replace(/\/+$/, ""),
       local: Option.none(),
       tail: () => Effect.succeed(`(attached to ${apiUrl}: no output here)`),
     };

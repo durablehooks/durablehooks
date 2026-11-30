@@ -14,8 +14,8 @@ import { buttonVariants } from "#ui/button";
 import { Code } from "#ui/code";
 import { State } from "#ui/state";
 import { Dot, DotRow, Status, type Tone } from "#ui/status";
+import * as Format from "#lib/format";
 import * as DeliveryState from "../domain/DeliveryState.ts";
-import * as Format from "../domain/Format.ts";
 import { AppRoute, href } from "../routes.ts";
 import type { Failure } from "../services/Failure.ts";
 
