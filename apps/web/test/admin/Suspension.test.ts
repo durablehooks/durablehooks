@@ -30,8 +30,20 @@ describe("suspendedBy", () => {
     expect(suspendedBy([again, made, earlier], since)?.id).toBe(made.id);
   });
 
-  test("a repeat within a second is not taken for the one that made it", () => {
+  test("a repeat within a second of the pause leaves nobody named", () => {
+    // Either could have made it, on clocks a moment apart: with the admin
+    // Worker's half a second behind, the repeat is the one that fits them.
     const repeat = suspend(2, 500);
+    const made = suspend(1, -200);
+
+    expect(suspendedBy([repeat, made], since)).toBeUndefined();
+    expect(
+      suspendedBy([suspend(2, -100, 400), suspend(1, -700, 400)], since),
+    ).toBeUndefined();
+  });
+
+  test("a repeat more than a second later is not taken for it", () => {
+    const repeat = suspend(2, 1_500);
     const made = suspend(1, -200);
 
     expect(suspendedBy([repeat, made], since)?.id).toBe(made.id);

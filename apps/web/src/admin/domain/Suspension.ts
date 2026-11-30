@@ -11,11 +11,12 @@
  * action runs, between the row's start and its end.
  *
  * The row is stamped by the admin Worker and the pause by the object, on
- * clocks that can differ by a moment, so a row whose action ran within a
- * second of the pause may also be it. When more than one row fits, the
- * one that made the pause cannot be told from a repeat of it, and none is
- * named: a screen that named the wrong one would send whoever is handling
- * an incident to the wrong operator and the wrong reason.
+ * clocks that can differ by a moment, so "while it ran" is taken a second
+ * wide either side, always: a row that fits the clocks exactly is not
+ * preferred, since the clocks are what is in doubt. When more than one row
+ * fits, the one that made the pause cannot be told from a repeat of it,
+ * and none is named: a screen that named the wrong one would send whoever
+ * is handling an incident to the wrong operator and the wrong reason.
  */
 import type { OperatorAction } from "@durablehooks/tenancy/domain/OperatorAction";
 import { DateTime, Duration } from "effect";
@@ -32,36 +33,25 @@ const skew = Duration.seconds(1);
  */
 const longest = Duration.minutes(1);
 
-/** Whether `since` is while the action ran, give or take `slack`. */
-const ranAt = (
-  action: OperatorAction,
-  since: DateTime.Utc,
-  slack: Duration.Duration,
-): boolean => {
-  const from = DateTime.subtractDuration(action.at, slack);
+/** Whether `since` is while the action ran, give or take the clocks. */
+const ranAt = (action: OperatorAction, since: DateTime.Utc): boolean => {
+  const from = DateTime.subtractDuration(action.at, skew);
   const until = DateTime.addDuration(
     action.endedAt ?? DateTime.addDuration(action.at, longest),
-    slack,
+    skew,
   );
   return DateTime.between(since, { minimum: from, maximum: until });
 };
 
-/** The one item, or `undefined` for none and for several. */
-const only = <A>(items: ReadonlyArray<A>): A | undefined =>
-  items.length === 1 ? items[0] : undefined;
-
 /**
  * The suspend that made the pause begun at `since`, among an environment's
- * suspends: the one that was running then, by the clocks as they are or,
- * failing that, give or take their difference. `undefined` when none
- * could have, and when more than one could.
+ * suspends: the one that was running then, give or take the clocks.
+ * `undefined` when none could have, and when more than one could.
  */
 export const suspendedBy = (
   suspends: ReadonlyArray<OperatorAction>,
   since: DateTime.Utc,
 ): OperatorAction | undefined => {
-  const exact = suspends.filter((each) => ranAt(each, since, Duration.zero));
-  return exact.length > 0
-    ? only(exact)
-    : only(suspends.filter((each) => ranAt(each, since, skew)));
+  const fitting = suspends.filter((each) => ranAt(each, since));
+  return fitting.length === 1 ? fitting[0] : undefined;
 };
