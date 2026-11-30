@@ -10,6 +10,19 @@
  * wakes one. The object is told who was let in by a header set here
  * (`PrincipalHeader`), which replaces any of that name the caller sent.
  *
+ * The same upgrade carries both kinds of relay socket, a listener's and a
+ * watcher's; which one is the object's to tell, from the query.
+ *
+ * A browser cannot set a header on a WebSocket, so the dashboard's watcher
+ * is let in by its session cookie, and a cookie goes with the upgrade
+ * whichever page opens it. So an upgrade whose credential is not in an
+ * `Authorization` header (a cookie) must carry the dashboard's `Origin`, the
+ * web Worker's as the stack bound it (`TrustedOrigins.ts`), or it is
+ * refused 403 before the object is called. The admin origin, which sign-in
+ * also trusts, is not enough: the control plane is no way in to a tenant's
+ * relay. A bearer credential (`dh`) is not subject to it: no page can make
+ * a browser send one. With sign-in off there is nothing to check.
+ *
  * Every refusal is the JSON form of an error's Schema, as the API's own
  * are (`Refusal.ts`): 400 for an address that names no environment, 401,
  * 403, 426 for a request that is not an upgrade, and 503 when the object
@@ -28,6 +41,7 @@ import { Effect, Option, Schema } from "effect";
 import { HttpRouter, HttpServerRequest } from "effect/http";
 import * as Principals from "./Principals.ts";
 import { refusal } from "./Refusal.ts";
+import { isTrusted } from "./TrustedOrigins.ts";
 import { serviceUnavailable, unavailable } from "./Unavailable.ts";
 
 /** The path the upgrade is served at. */
@@ -50,6 +64,8 @@ const encodePrincipalHeader = Schema.encodeSync(PrincipalHeader);
 export const layer = <Stub extends EnvironmentClient.EnvironmentStub>(
   objects: EnvironmentClient.EnvironmentNamespace<Stub>,
   principals: Principals.Options,
+  /** The origins a session cookie may open the relay from: the dashboard's. */
+  trusted: ReadonlyArray<string>,
 ) =>
   HttpRouter.use((router) =>
     Effect.gen(function* () {
@@ -68,6 +84,16 @@ export const layer = <Stub extends EnvironmentClient.EnvironmentStub>(
             });
           }
           const who = yield* principal;
+          if (
+            who._tag !== "Anyone" &&
+            request.headers["authorization"] === undefined &&
+            !isTrusted(trusted, request.headers["origin"])
+          ) {
+            return yield* new Forbidden({
+              message:
+                "A session cookie opens the relay only from the dashboard.",
+            });
+          }
           yield* access
             .toEnvironment(who, environmentId.value)
             .pipe(unavailable);

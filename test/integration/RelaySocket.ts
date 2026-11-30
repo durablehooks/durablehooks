@@ -3,11 +3,17 @@
  * way `dh listen` opens it (the API's address as `ws://`, the credential as
  * a bearer header), with every message and the close kept so a test can
  * wait for them in order. It speaks the frames of `@durablehooks/api/Relay`
- * and nothing more: what a machine does with them is `dh listen`'s, tested
- * in its own layers.
+ * and nothing more, a listener's (`nextFrame`) or a watcher's
+ * (`nextWatch`): what a machine or a dashboard does with them is theirs,
+ * tested in their own layers.
  */
 import * as ListenerId from "@durablehooks/delivery/domain/ListenerId";
-import { type Down, DownFrame } from "@durablehooks/api/Relay";
+import {
+  type Down,
+  DownFrame,
+  type WatchDown,
+  WatchFrame,
+} from "@durablehooks/api/Relay";
 import { Deferred, Duration, Effect, Queue, Schema, type Scope } from "effect";
 
 export interface Closed {
@@ -26,6 +32,8 @@ export interface RelaySocket {
    * seconds: for one the object sends only when something falls due.
    */
   readonly nextFrameWithin: (wait: Duration.Duration) => Effect.Effect<Down>;
+  /** The next message, decoded as a frame to a watcher. */
+  readonly nextWatch: Effect.Effect<WatchDown>;
   /** Every message received so far and not yet taken, without waiting. */
   readonly pending: Effect.Effect<ReadonlyArray<string>>;
   /** How it was closed, once it is. */
@@ -52,6 +60,7 @@ export class NotOpened extends Schema.TaggedError<NotOpened>()("NotOpened", {
 }) {}
 
 const decodeDown = Schema.decodeUnknownSync(DownFrame);
+const decodeWatch = Schema.decodeUnknownSync(WatchFrame);
 
 /** The query a listener connects with. */
 export const query = (
@@ -59,6 +68,10 @@ export const query = (
   machine: string,
   protocol = "1",
 ): string => new URLSearchParams({ protocol, listener, machine }).toString();
+
+/** The query a watcher connects with: `now`, or a sequence. */
+export const watchQuery = (events: string | number, protocol = "1"): string =>
+  new URLSearchParams({ protocol, events: String(events) }).toString();
 
 /** Opens a socket, closed when the scope closes. */
 export const open = (
@@ -133,6 +146,7 @@ export const open = (
       raw,
       nextText,
       nextFrame: Effect.map(nextText, (text) => decodeDown(text)),
+      nextWatch: Effect.map(nextText, (text) => decodeWatch(text)),
       nextFrameWithin: (wait) =>
         Effect.map(within("message", Queue.take(messages), wait), (text) =>
           decodeDown(text),

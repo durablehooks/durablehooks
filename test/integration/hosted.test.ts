@@ -750,6 +750,142 @@ test(
 );
 
 test(
+  "a watcher is let in by a session cookie only from a trusted origin, by a bearer token without one, and never with another environment's key",
+  Effect.gen(function* () {
+    const { apiUrl, webUrl, adminUrl } = yield* stack;
+    const token = yield* ownerToken;
+    const owner = yield* apiAs(apiUrl, token);
+    const workspace = yield* owner.workspaces.create({
+      payload: { name: "Watchers" },
+    });
+    const [mine, other] = yield* Effect.all(
+      ["production", "staging"].map((name) =>
+        owner.environments.create({
+          params: { workspaceId: workspace.id },
+          payload: { name },
+        }),
+      ),
+    );
+    if (mine === undefined || other === undefined) {
+      return yield* Effect.die(new Error("environments were not created"));
+    }
+    const otherKey = yield* owner.keys.issue({
+      params: { environmentId: other.id },
+      payload: { name: "elsewhere" },
+    });
+    // Signed in on the dashboard's origin, as a browser is.
+    const signedIn = yield* HttpClient.execute(
+      HttpClientRequest.post(`${webUrl}/api/auth/sign-in/email`).pipe(
+        HttpClientRequest.setHeader("origin", webUrl),
+        HttpClientRequest.bodyJsonUnsafe({
+          email: "owner@example.com",
+          password,
+        }),
+      ),
+    );
+    const cookie = Object.entries(signedIn.cookies.cookies)
+      .map(([name, { value }]) => `${name}=${value}`)
+      .join("; ");
+    const path = `/v1/environments/${mine.id}/relay?${RelaySocket.watchQuery("now")}`;
+    const ws = (base: string) => `${base.replace(/^http/, "ws")}${path}`;
+    const elsewhere = "https://elsewhere.example";
+    const bearer = (secret: string) => ({ authorization: `Bearer ${secret}` });
+
+    // The dashboard's own socket: its cookie, from its own origin, through
+    // the web Worker.
+    const dashboard = yield* RelaySocket.open(ws(webUrl), {
+      headers: { cookie, origin: webUrl },
+    });
+    expect(yield* dashboard.nextWatch).toMatchObject({
+      _tag: "Watching",
+      missed: false,
+    });
+
+    // The same cookie from another page's origin, or from none, is refused
+    // before the object, in the API's own shape, whichever address it
+    // reaches the API through. The upgrade itself is answered so too.
+    const refusedOrigin = {
+      status: 403,
+      body: {
+        _tag: "Forbidden",
+        message: "A session cookie opens the relay only from the dashboard.",
+      },
+    };
+    const plain = (base: string, headers: Record<string, string>) =>
+      Effect.promise(async () => {
+        const response = await fetch(`${base}${path}`, { headers });
+        return {
+          status: response.status,
+          body: (await response.json()) as unknown,
+        };
+      });
+    expect(yield* plain(webUrl, { cookie, origin: elsewhere })).toEqual(
+      refusedOrigin,
+    );
+    expect(yield* plain(webUrl, { cookie })).toEqual(refusedOrigin);
+    // The control plane's origin, which sign-in trusts, is not the
+    // dashboard's: it does not open a tenant's relay.
+    expect(yield* plain(webUrl, { cookie, origin: adminUrl })).toEqual(
+      refusedOrigin,
+    );
+    expect(yield* plain(apiUrl, { cookie, origin: elsewhere })).toEqual(
+      refusedOrigin,
+    );
+    // From the dashboard's origin the check passes, and only the missing
+    // upgrade is left to refuse.
+    expect(yield* plain(webUrl, { cookie, origin: webUrl })).toMatchObject({
+      status: 426,
+    });
+    const upgradeFromElsewhere = yield* RelaySocket.handshake(
+      `${webUrl}${path}`,
+      { cookie, origin: elsewhere },
+    );
+    expect(upgradeFromElsewhere.status).toBe(403);
+    expect(JSON.parse(upgradeFromElsewhere.body)).toEqual(refusedOrigin.body);
+    const foreign = yield* RelaySocket.open(ws(webUrl), {
+      headers: { cookie, origin: elsewhere },
+    }).pipe(Effect.flip);
+    expect(foreign._tag).toBe("NotOpened");
+
+    // `dh`'s bearer token sends no `Origin`, and needs none.
+    const terminal = yield* RelaySocket.open(ws(apiUrl), {
+      headers: bearer(token),
+    });
+    expect((yield* terminal.nextWatch)._tag).toBe("Watching");
+
+    // Another environment's key is refused, as a listener's would be.
+    expect(
+      yield* plain(apiUrl, bearer(Redacted.value(otherKey.secret))),
+    ).toEqual({
+      status: 403,
+      body: {
+        _tag: "Forbidden",
+        message: "You do not have access to this environment.",
+      },
+    });
+    const stranger = yield* RelaySocket.open(ws(apiUrl), {
+      headers: bearer(Redacted.value(otherKey.secret)),
+    }).pipe(Effect.flip);
+    expect(stranger._tag).toBe("NotOpened");
+
+    // Both watchers are told what is written.
+    yield* owner.routing.apply({
+      params: { environmentId: mine.id },
+      payload: RoutingDefinition.empty,
+    });
+    expect(yield* dashboard.nextWatch).toMatchObject({
+      _tag: "Change",
+      kind: "RoutingApplied",
+    });
+    expect(yield* terminal.nextWatch).toMatchObject({
+      _tag: "Change",
+      kind: "RoutingApplied",
+    });
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
   "with sign-in on, a webhook sent to an environment's slug goes down a key holder's relay socket and is settled",
   Effect.gen(function* () {
     const { apiUrl, ingestUrl } = yield* stack;

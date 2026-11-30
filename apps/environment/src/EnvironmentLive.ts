@@ -15,6 +15,15 @@
  * `Take` and `Outcome`. So it is built first, and its message handler is
  * given the use cases once they exist.
  *
+ * **Watchers** (`WatcherSockets.ts`) are sent each row of the change log as
+ * it is written. Nothing in the contexts tells them: the rows are read back
+ * by sequence. So every call and handler here that can write to the log is
+ * wrapped in `published`, which runs `publish` after it, whether it
+ * succeeded or failed (a failure can come after a write), and never lets
+ * publishing fail or delay it beyond reading which watchers there are. A
+ * new call that writes must be wrapped too, or watchers see its rows only
+ * when something else writes.
+ *
  * **Paused.** An operator's suspension is the delivery context's pause
  * (`Pauses`), kept in the environment's own database, so the rule that a
  * paused environment takes nothing and sends nothing is decided and tested
@@ -74,6 +83,7 @@ import type {
   RoutingDefinition,
   Target,
 } from "@durablehooks/routing/domain/RoutingDefinition";
+import * as ChangeLog from "@durablehooks/sqlite/ChangeLog";
 import { Database } from "@durablehooks/sqlite/Database";
 import * as DeliveryRepositorySqlite from "@durablehooks/sqlite/DeliveryRepositorySqlite";
 import { migrationsFromWorkspaceRoot } from "@durablehooks/sqlite/migrations";
@@ -96,6 +106,7 @@ import { SecureRandom } from "effect/crypto";
 import { HttpServerResponse } from "effect/http";
 import { DeliveryDispatch } from "./DispatchQueueResource.ts";
 import * as RelaySockets from "./RelaySockets.ts";
+import * as WatcherSockets from "./WatcherSockets.ts";
 import {
   ActivityWire,
   AppliedRoutingWire,
@@ -334,8 +345,18 @@ export default Environment.make(
       // The wake-up is the object's one alarm.
       const WakeupLive = Layer.succeed(Wakeup, wakeup);
 
-      // The relay's socket: its own module, beside the typed calls.
-      const relay = yield* RelaySockets.make(state);
+      // Watchers read the change log of this instance's own database.
+      const watchers = WatcherSockets.make(state, {
+        latest: ChangeLog.latest.pipe(Effect.provideService(Database, db)),
+        after: (sequence, limit) =>
+          ChangeLog.after(sequence, limit).pipe(
+            Effect.provideService(Database, db),
+          ),
+      });
+
+      // The relay's socket: its own module, beside the typed calls. A
+      // watcher's upgrade is handed on to `watchers`.
+      const relay = yield* RelaySockets.make(state, watchers.accept);
 
       const ListenersLive = Layer.succeed(
         Listeners,
@@ -464,6 +485,23 @@ export default Environment.make(
           purged ? gone : live,
         );
 
+      /**
+       * Sends watchers what was written: after every call and handler that
+       * can write to the change log, however it ended. Never fails, and
+       * costs one `getWebSockets` when nobody watches.
+       */
+      const publish = Effect.suspend(() =>
+        purged ? Effect.void : watchers.publish,
+      ).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("could not send watchers the change log", cause),
+        ),
+        Effect.provideContext(runtime),
+      );
+      const published = <A, E, R>(
+        call: Effect.Effect<A, E, R>,
+      ): Effect.Effect<A, E, R> => Effect.ensuring(call, publish);
+
       return {
         // The runtime's handlers for the relay socket, which only the runtime
         // calls. Not type-checked against anything: see `RelaySockets.ts`.
@@ -477,9 +515,16 @@ export default Environment.make(
           Effect.suspend(() =>
             purged
               ? goneHandlers.webSocketMessage(socket, message)
-              : relay
-                  .webSocketMessage(socket, message)
-                  .pipe(Effect.provideService(Deliveries, deliveries)),
+              : Effect.flatMap(watchers.isWatcher(socket), (watcher) =>
+                  watcher
+                    ? watchers.webSocketMessage(socket, message)
+                    : // A listener's `Take` claims and its `Outcome` records.
+                      published(
+                        relay
+                          .webSocketMessage(socket, message)
+                          .pipe(Effect.provideService(Deliveries, deliveries)),
+                      ),
+                ),
           ),
         webSocketClose: relay.webSocketClose,
         webSocketError: relay.webSocketError,
@@ -487,11 +532,13 @@ export default Environment.make(
           refuseIfPurged(relay.presence.pipe(Effect.flatMap(encodePresence))),
         alarm: () =>
           Effect.suspend(() =>
-            purged ? goneHandlers.alarm() : sweepOnAlarm(),
+            purged ? goneHandlers.alarm() : published(sweepOnAlarm()),
           ),
         pause: () =>
-          refuseIfPurged(pauses.pause.pipe(Effect.flatMap(encodeSince))),
-        resume: () => refuseIfPurged(pauses.resume),
+          published(
+            refuseIfPurged(pauses.pause.pipe(Effect.flatMap(encodeSince))),
+          ),
+        resume: () => published(refuseIfPurged(pauses.resume)),
         pausedSince: () =>
           refuseIfPurged(
             pauses.pausedSince.pipe(
@@ -507,21 +554,23 @@ export default Environment.make(
             return purgeStorage;
           }),
         receive: (input: unknown) =>
-          refuseIfPurged(
-            Effect.gen(function* () {
-              const incoming = yield* decodeIncoming(input);
-              // Where this webhook goes, and who sends it there, is routing's
-              // answer, taken as it stands now. Who sends each delivery is
-              // fixed with it; where it goes is read again when it is sent.
-              const { definition } = yield* routing.current;
-              const source = Option.getOrNull(sourceOf(incoming.path));
-              const received = yield* requests.receive({
-                ...incoming,
-                source,
-                targets: targetsOf(definition, source),
-              });
-              return yield* encodeReceived(received);
-            }),
+          published(
+            refuseIfPurged(
+              Effect.gen(function* () {
+                const incoming = yield* decodeIncoming(input);
+                // Where this webhook goes, and who sends it there, is routing's
+                // answer, taken as it stands now. Who sends each delivery is
+                // fixed with it; where it goes is read again when it is sent.
+                const { definition } = yield* routing.current;
+                const source = Option.getOrNull(sourceOf(incoming.path));
+                const received = yield* requests.receive({
+                  ...incoming,
+                  source,
+                  targets: targetsOf(definition, source),
+                });
+                return yield* encodeReceived(received);
+              }),
+            ),
           ),
         listRequests: (query: unknown) =>
           refuseIfPurged(
@@ -573,69 +622,81 @@ export default Environment.make(
             ),
           ),
         claimDelivery: (id: unknown) =>
-          refuseIfPurged(
-            decodeDeliveryId(id).pipe(
-              Effect.flatMap(deliveries.claim),
-              Effect.flatMap(
-                Option.match({
-                  onNone: () => Effect.succeed(null),
-                  onSome: encodeJob,
-                }),
+          published(
+            refuseIfPurged(
+              decodeDeliveryId(id).pipe(
+                Effect.flatMap(deliveries.claim),
+                Effect.flatMap(
+                  Option.match({
+                    onNone: () => Effect.succeed(null),
+                    onSome: encodeJob,
+                  }),
+                ),
               ),
             ),
           ),
         recordAttempt: (input: unknown) =>
-          refuseIfPurged(
-            decodeAttempt(input).pipe(
-              // Only the dispatcher calls this; a machine reports over the
-              // relay's socket.
-              Effect.flatMap((attempt) =>
-                deliveries.recordAttempt(attempt, "dispatch"),
+          published(
+            refuseIfPurged(
+              decodeAttempt(input).pipe(
+                // Only the dispatcher calls this; a machine reports over the
+                // relay's socket.
+                Effect.flatMap((attempt) =>
+                  deliveries.recordAttempt(attempt, "dispatch"),
+                ),
+                Effect.flatMap(encodeDelivery),
               ),
-              Effect.flatMap(encodeDelivery),
             ),
           ),
         replayDelivery: (id: unknown) =>
-          refuseIfPurged(
-            decodeDeliveryId(id).pipe(
-              Effect.flatMap(replays.replay),
-              Effect.flatMap(encodeDelivery),
+          published(
+            refuseIfPurged(
+              decodeDeliveryId(id).pipe(
+                Effect.flatMap(replays.replay),
+                Effect.flatMap(encodeDelivery),
+              ),
             ),
           ),
         replayDeliveries: (query: unknown) =>
-          refuseIfPurged(
-            decodeReplayQuery(query).pipe(
-              Effect.flatMap(replays.replayMatching),
-              Effect.flatMap(encodeReplayed),
+          published(
+            refuseIfPurged(
+              decodeReplayQuery(query).pipe(
+                Effect.flatMap(replays.replayMatching),
+                Effect.flatMap(encodeReplayed),
+              ),
             ),
           ),
         replayRequest: (id: unknown, destination: unknown) =>
-          refuseIfPurged(
-            Effect.gen(function* () {
-              const requestId = yield* decodeRequestId(id);
-              const only = yield* decodeDestinationName(destination);
-              // Where the request goes now is routing's answer for the source
-              // it came from, as for a webhook received now.
-              const request = yield* requests.get(requestId);
-              const { definition } = yield* routing.current;
-              const targets = targetsOf(definition, request.source).filter(
-                (target) => only === null || target.destination === only,
-              );
-              const replayed = yield* replays.replayRequest({
-                id: requestId,
-                targets,
-              });
-              return yield* encodeDeliveries(replayed);
-            }),
+          published(
+            refuseIfPurged(
+              Effect.gen(function* () {
+                const requestId = yield* decodeRequestId(id);
+                const only = yield* decodeDestinationName(destination);
+                // Where the request goes now is routing's answer for the source
+                // it came from, as for a webhook received now.
+                const request = yield* requests.get(requestId);
+                const { definition } = yield* routing.current;
+                const targets = targetsOf(definition, request.source).filter(
+                  (target) => only === null || target.destination === only,
+                );
+                const replayed = yield* replays.replayRequest({
+                  id: requestId,
+                  targets,
+                });
+                return yield* encodeDeliveries(replayed);
+              }),
+            ),
           ),
         applyRouting: (environmentId: unknown, definition: unknown) =>
-          refuseIfPurged(
-            Effect.all({
-              environmentId: decodeEnvironmentId(environmentId),
-              definition: decodeDefinition(definition),
-            }).pipe(
-              Effect.flatMap(routing.apply),
-              Effect.flatMap(encodeRouting),
+          published(
+            refuseIfPurged(
+              Effect.all({
+                environmentId: decodeEnvironmentId(environmentId),
+                definition: decodeDefinition(definition),
+              }).pipe(
+                Effect.flatMap(routing.apply),
+                Effect.flatMap(encodeRouting),
+              ),
             ),
           ),
         getRouting: () =>

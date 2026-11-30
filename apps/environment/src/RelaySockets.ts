@@ -4,6 +4,14 @@
  * `webSocket*` handlers, and presence. `EnvironmentLive` returns what `make`
  * builds beside its typed calls.
  *
+ * Every upgrade arrives at `fetch`, which checks what holds for any relay
+ * socket (the principal the API Worker set, an upgrade, the protocol's
+ * version). A query with `events` is a watcher's, which is handed to
+ * `WatcherSockets.ts` from there; everything below is about listeners. A
+ * watcher's socket is tagged `watcher`, never `listener`, so `listener`
+ * never sees one, and `EnvironmentLive` sends a watcher's frames to
+ * `WatcherSockets.ts`, not to `webSocketMessage` here.
+ *
  * Sockets are accepted with the hibernation API, so the object may be
  * evicted while one stays open. Nothing about a socket is kept in memory:
  * who it is lives in its tag and attachment, and when it last pinged in the
@@ -63,6 +71,7 @@ import {
 import { Presence } from "@durablehooks/api/Presence";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import * as Listener from "@durablehooks/delivery/domain/Listener";
+import type { Principal } from "@durablehooks/tenancy/domain/Principal";
 import type { RuntimeContext } from "alchemy";
 import { DateTime, Duration, Effect, Option, Schema } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -115,8 +124,13 @@ const codeOf = (as: Listener.Retirement): number => {
  * Builds the relay's handlers on an instance's state. Runs when the
  * instance starts, before any handler: it turns the heartbeat on.
  */
-export const make = Effect.fn("RelaySockets.make")(function* (
+export const make = Effect.fn("RelaySockets.make")(function* <R>(
   state: Cloudflare.DurableObjectState["Service"],
+  /** Accepts a watcher's upgrade (`WatcherSockets.accept`). */
+  watch: (
+    principal: Principal,
+    query: Readonly<Record<string, string>>,
+  ) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, R>,
 ) {
   // Answered by the runtime, without waking the object (section 1).
   yield* state.setWebSocketAutoResponse(autoResponsePair(ping, pong));
@@ -341,6 +355,9 @@ export const make = Effect.fn("RelaySockets.make")(function* (
         `This environment speaks relay protocol ${protocolVersion}. Update dh.`,
       );
       return response;
+    }
+    if ("events" in query) {
+      return yield* watch(principal.value, query);
     }
     const connect = decodeConnect(query);
     if (Option.isNone(connect)) {

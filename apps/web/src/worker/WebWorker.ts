@@ -11,7 +11,10 @@
  *   served before this Worker runs.
  * - The management API and sign-in, `/v1` and `/api/auth`, passed on to the
  *   API Worker over a service binding (`Forwarded.ts`). The dashboard calls
- *   them on this origin, so its session cookie is this origin's own.
+ *   them on this origin, so its session cookie is this origin's own. The
+ *   relay's WebSocket upgrade, which the dashboard opens to watch an
+ *   environment, is passed on there too, as the request the runtime gave
+ *   (`passUpgrade`), so the API Worker's 101 and its socket come back whole.
  *
  * This file only turns those answers into responses.
  */
@@ -104,19 +107,8 @@ export const unavailable: Site.Reply = {
   body: null,
 };
 
-/**
- * The answer to a WebSocket upgrade on a path this origin passes on: the
- * relay is the API Worker's, at its own address (`Forwarded.ts`).
- */
-export const upgradeRefused: Site.Reply = {
-  status: 400,
-  headers: {
-    ...Security.base,
-    "content-type": "text/plain; charset=utf-8",
-    "cache-control": "no-store",
-  },
-  body: "A WebSocket is not passed on from this address. Give dh the API's own address (api.<domain>), not the dashboard's.",
-};
+/** The runtime's own service binding, as Alchemy adapts it. */
+type RawBinding = Parameters<typeof Cloudflare.fromCloudflareFetcher>[0];
 
 export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
   "Web",
@@ -144,6 +136,18 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
   })),
   Effect.gen(function* () {
     const api = yield* Cloudflare.Workers.Fetch(ApiWorker);
+    // The same service binding, unwrapped, for an upgrade. `Fetch` above
+    // registered it under the API Worker's logical id, and gives only an
+    // HTTP client, which would turn the 101 into an ordinary response and
+    // lose its socket. Read per request: the environment is filled in only
+    // once a request runs.
+    const env = yield* Cloudflare.Workers.WorkerEnvironment;
+    const passUpgrade = (request: HttpServerRequest.HttpServerRequest) =>
+      Effect.suspend(() =>
+        Cloudflare.fromCloudflareFetcher(
+          (env as Record<string, unknown>)[ApiWorker.LogicalId] as RawBinding,
+        ).fetch(request),
+      );
     const shell = AppShell.make({
       // Matches the bundle `alchemy.run.ts` built with the same switch.
       devtools: yield* DevTools.enabled,
@@ -159,7 +163,10 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
         const url = new URL(request.url, "http://web");
 
         if (isForwarded(url.pathname) && isUpgrade(request.headers)) {
-          return toResponse(upgradeRefused);
+          // As the runtime gave it: this origin's own address, which a
+          // service binding ignores for routing, and the browser's
+          // `Origin` and cookie, which the API Worker checks.
+          return yield* passUpgrade(request);
         }
         if (
           isForwarded(url.pathname) &&

@@ -5,9 +5,12 @@ the link, which is built straight after the dashboard (3b).
 
 **What is built.** Slices 1 to 3 of [the build plan](#8-the-build-plan): a
 destination can say `via: "listen"`, `dh listen` holds the socket, and
-deliveries travel over it to an app on the machine. Presence in the
-dashboard (slice 4) and events for `dh tail` and the dashboard (slice 5)
-are designed here and not built. None of it has run on Cloudflare.
+deliveries travel over it to an app on the machine. The server side of
+slice 5 is built too: a watcher's socket, the change log's rows pushed down
+it, the `Origin` check and the web Worker passing an upgrade through.
+`dh tail` and the dashboard's live deliveries, which use it, are not built
+yet. Presence in the dashboard (slice 4) is designed here and not built.
+None of it has run on Cloudflare.
 
 A spike came first and ran the parts a document cannot settle. It was
 removed when the relay was built; what it saw is kept in
@@ -41,7 +44,7 @@ marks:
 | Relay    | The whole mechanism: a socket from a machine to an environment's object, and its rules. |
 | Machine  | A computer running `dh listen`. It has a name, for people.                              |
 | Listener | The one machine an environment is handing deliveries to.                                |
-| Watcher  | A socket that is only told what happens: `dh tail`, the dashboard. Later.               |
+| Watcher  | A socket that is only told what happens: `dh tail`, the dashboard.                      |
 
 ## The decisions, in one table
 
@@ -59,6 +62,7 @@ marks:
 | Online                   | The object holds a listener's socket that was heard from in the last 75 seconds.                                                                                            |
 | Two machines             | One listener per environment. A newer one takes over; the older is told and stops.                                                                                          |
 | Timers                   | None of its own. Everything timed is a pending delivery's `dueAt`, so the object's one alarm stays with `Wakeup`.                                                           |
+| Watchers                 | Same endpoint, `events=` in the query. Sent each row of the change log after the call that wrote it. Up to 32 per environment.                                              |
 | The local stack          | `dh listen --local` means the same thing against `bun run dev`. It is how the tests reach the relay; a person rarely needs it there.                                        |
 
 ## 1. The wire protocol
@@ -275,33 +279,141 @@ error whose message text alone differs **[spike]**. So `dh listen` first
 makes an ordinary call to the API, which fails with the typed errors every
 other command already handles, and only then upgrades.
 
-### Watchers, later
+### Watchers
 
-`dh tail` and the dashboard use the same endpoint with `events=<sequence>`
-in the query instead of `listener` and `machine`. The object sends `Event`
-frames, each one row of the environment's change log with its sequence
-number, first everything after the sequence asked for and then each row as
-it is written. The change log already exists, is written in the same
-transaction as every change, and numbers its rows, so a watcher resumes by
-saying the last sequence it saw. A watcher's socket carries its sequence in
-its attachment, so the object keeps nothing in memory for it either.
+`dh tail` and the dashboard use the same endpoint with `events` in the
+query instead of `listener` and `machine`:
 
-A browser cannot set a header on a WebSocket, so the dashboard's upgrade is
-authenticated by its session cookie, and the upgrade route must then check
-`Origin`: a cookie alone would let any page open the socket. **[untested]**
+```
+GET /v1/environments/<environmentId>/relay?protocol=1&events=now
+GET /v1/environments/<environmentId>/relay?protocol=1&events=<sequence>
+```
 
-The dashboard reaches the API through the web Worker, which passes `/v1`
-on to the API Worker. An upgrade does not survive that hop today: the
-forwarder sends the request again with an HTTP client and streams the body
-back, so the handshake through it answered 500. It now refuses an upgrade
-with a 400 that says to use the API's own address
-(`test/integration/relay.test.ts` checks it). For the dashboard's socket the
-web Worker must pass an upgrade through as a raw fetch on its service
-binding. `dh` is unaffected: it is
-given the API Worker's own address.
+A query with `events` is a watcher's, whatever else it carries. `now`
+means nothing from before it connected; a sequence (digits, 0 or more)
+means every row of the change log after that one, then each row as it is
+written. The change log already exists, is written in the same transaction
+as every change, and numbers its rows, so a watcher resumes by saying the
+last sequence it saw. It is the only cursor: the object keeps nothing for a
+watcher in memory, and the sequence it has been sent up to is in its
+socket's attachment, beside the principal and when it connected.
 
-This is designed here so the endpoint, the framing and the tags are right
-the first time. It is built with milestone 6, not with the link.
+The frames are a union of their own (`WatchDown` in `Relay.ts`), so a
+listener's `Down` is unchanged and the protocol's version stays `1`:
+
+```ts
+/** The first frame on a watcher's socket. */
+export class Watching extends Schema.TaggedClass<Watching>()("Watching", {
+  heartbeatSeconds: Schema.Int,
+  reconnectWithinSeconds: Schema.Int,
+  /** The next `Change` is the row after this one. */
+  after: Sequence,
+  /** Rows it asked for will never be sent: read everything again. */
+  missed: Schema.Boolean,
+}) {}
+
+/** One row of the change log, as written. */
+export class Change extends Schema.TaggedClass<Change>()("Change", {
+  sequence: Sequence,
+  occurredAt: Schema.DateTimeUtc,
+  kind: Schema.String,
+  subjectId: Schema.String,
+  payload: Schema.Json,
+}) {}
+```
+
+`Change` is named so rather than `Event` because `Event` is a global a
+client already has. It carries the event as the JSON the log stored, not as
+a member of a closed union of today's events: the log holds rows written by
+older code, and a watcher built today must be able to skip a kind added
+tomorrow. `eventOf` in the contract reads a change as a `DeliveryEvent` or
+a `RoutingEvent`, or answers that it is not one this build knows, so no
+client parses a payload by hand.
+
+**How far back.** A watcher is replayed at most 500 rows (`replayLimit`).
+Asked for more, or for a sequence the log has not reached, the object sends
+none of them: `Watching` says `missed: true` and `after` is the newest row,
+and the watcher reads what it shows again over the API, then follows the
+stream from there. Replaying thousands of rows down a socket would cost
+more than the reads it saves, and a watcher that was away that long is
+better served by the API's own pages. `missed` is a field of the first
+frame, not a frame of its own, so a client cannot read the stream without
+having been told.
+
+**How rows reach watchers.** Nothing in the contexts tells anyone that a
+row was written; the rows are read back by sequence. The environment
+object runs `publish` after every call and handler that can write to the
+log (`receive`, `claimDelivery`, `recordAttempt`, the three replays,
+`applyRouting`, `pause`, `resume`, the alarm, and a listener's frames),
+however the call ended, since one can fail after it wrote. `publish` reads
+the watchers' sockets, reads the log from the lowest of their sequences, a
+page of 500 at a time, sends each watcher the rows after its own sequence
+and writes its new sequence into its attachment. With nobody watching it
+costs one `getWebSockets("watcher")`. It never fails the call it follows: a
+failure is logged, the watcher's sequence has not moved, and the next
+publish sends what this one could not. A watcher that connects is caught up
+the same way, from inside `fetch`, before the 101 is returned.
+
+Rejected: a port in the delivery and routing contexts that announces each
+event as it is saved. Every repository method that writes would have to
+call it, which moves the risk of a write path that forgets into two
+contexts instead of one file, and the rows would still have to be read
+back for a watcher that reconnects. Rejected too: an in-memory queue of
+rows, which eviction loses.
+
+Two publishes that overlap can send a row twice, so a watcher skips any
+sequence it has already seen. Rows reach watchers once the call that wrote
+them has finished, not while it runs.
+
+**What a watcher may send.** Only the heartbeat, `ping`. Anything else is
+closed with 1007, as an unreadable frame from a listener is.
+
+**How many.** Up to 32 watchers per environment (`watcherLimit`). One more
+is the one refused: its socket is opened and closed at once with 4005,
+since a client cannot read a refused upgrade's status. Each watcher costs
+the object a frame per row, written while it answers the call that wrote
+it, so the number is bounded; a dashboard tab or a `dh tail` is one each.
+
+**Its lifetime.** An hour, as a listener's: closed with 4003, the watcher
+connects again with its sequence, and access is checked again. A watcher
+sets no timer. A socket past its hour, or whose attachment does not read,
+is closed when `publish` or a newcomer comes across it.
+
+**Watchers are not listeners.** Their sockets are tagged `watcher`, and
+everything that picks the listener (presence, the nudge, the takeover, who
+may `Take`) reads only sockets tagged `listener`. The watcher's side is
+`WatcherSockets.ts`, beside `RelaySockets.ts`, and its rules are in
+`Watcher.ts`, tested in a table. They are not the delivery context's, as
+`Listener.ts` is: the change log is written by two contexts and owned by
+neither. Reading it back is `adapters/sqlite/src/ChangeLog.ts`, for the
+same reason, with no port.
+
+A paused environment still serves watchers, as it still serves reads.
+Purging closes every socket, watchers' too.
+
+**The cookie and `Origin`.** A browser cannot set a header on a WebSocket,
+so the dashboard's upgrade is authenticated by its session cookie. A
+cookie alone would let any page open the socket, so the API Worker refuses
+an upgrade whose credential is not in an `Authorization` header unless its
+`Origin` is the dashboard's: the web origin the stack bound into the
+Worker, compared as sign-in compares its own trusted origins
+(`TrustedOrigins.ts`). The admin origin, which sign-in also trusts, does
+not open the relay. The
+refusal is a 403 in the API's own shape, before the object is called. A
+bearer credential, which is what `dh` sends, is not subject to it: no page
+can make a browser send one. With sign-in off there is nothing to check.
+
+**Through the web Worker.** The dashboard reaches the API through the web
+Worker, which passes `/v1` on to the API Worker. Its forwarder re-sends an
+ordinary request through an HTTP client and streams the body back, which an
+upgrade does not survive (the handshake through it answered 500). So an
+upgrade on a forwarded path is handed to the service binding as the
+request the runtime gave, through Alchemy's `fromCloudflareFetcher`, the
+same adapter a Durable Object stub's `fetch` uses, and the API Worker's 101
+comes back with its socket. The request keeps this origin's address and
+the browser's `Origin`, which the check above compares. A listener's
+upgrade may pass through too, though `dh` is given the API Worker's own
+address.
 
 ### Rejected transports
 
@@ -534,8 +646,8 @@ be sent it. Sharing them out between two laptops at random helps nobody.
 Two people who each want every webhook each have an environment, which is
 what the mockup shows: the environment is the thing that is linked.
 
-Watchers are not listeners. Any number may watch, up to a limit set when
-milestone 6 builds them.
+Watchers are not listeners. Up to 32 may watch an environment, and none of
+them is ever the listener (section 1, "Watchers").
 
 **Where the dashboard reads it.** The object answers a new call,
 `presence`, with the listener's machine, principal and times, or nothing.
@@ -664,10 +776,14 @@ case" recipe: domain, use case, SQLite, `Environment`, `EnvironmentLive`,
    shows "Linked from a machine" and "online". _Runs:_ the mockup's screen,
    against a real `dh listen`. It waits for the dashboard's restructuring
    to land.
-5. **Events on the same socket** (milestone 6). Not built.
-   `events=<sequence>`, `Event` frames from the change log, `dh tail`
-   without polling, the dashboard's live deliveries, the `Origin` check,
-   and the web Worker passing an upgrade through.
+5. **Events on the same socket** (milestone 6). The server side is built:
+   `events=` in the query, `Watching` and `Change` frames from the change
+   log (`WatcherSockets.ts`, its rules in `Watcher.ts`, the log read back in
+   `adapters/sqlite/src/ChangeLog.ts`), `publish` after every write, the
+   watcher limit, the `Origin` check (`TrustedOrigins.ts`), and the web
+   Worker passing an upgrade through. `dh tail` without polling and the
+   dashboard's live deliveries are not built yet; they are being built on
+   this contract separately.
 
 No new Cloudflare resource or binding is added, so the token CI deploys
 `prod` with needs nothing new.
@@ -771,6 +887,18 @@ process with an app behind it. Between them, on the local runtime:
 - Through `dh`: a webhook arriving at an app, one sent while `dh listen`
   was stopped arriving when it starts, an address off the machine refused
   and then sent with `--allow-host`.
+- Watchers: `Watching` first; a webhook's rows in order with rising
+  sequences, written by ingest and by the dispatcher's attempt; the rows of
+  a listener's `Outcome`, with the listener undisturbed beside the watcher;
+  `events=<sequence>` replaying what was missed and going on live;
+  `missed` past the bound and from a sequence the log never reached, and
+  exactly the bound replayed in full; a watcher surviving eviction and sent
+  the next row; a frame from one closed with 1007; the 33rd refused with
+  4005 and the 32 kept; closed and cut watchers not stopping the rest; a
+  watcher through the web Worker; and with sign-in on, a session cookie
+  from the dashboard's origin let in, the same cookie from another origin
+  or none refused 403 before the object, a bearer token let in without
+  `Origin`, and another environment's key refused.
 
 The use cases (`take`, the sweep's nudge and its two waits, giving up at
 the hour, an attempt from the wrong sender) are tested on SQLite in
@@ -791,8 +919,14 @@ six in hand) are tables in `apps/environment/test` and `apps/cli/test`.
   since. It only logs.
 - **A `Take` from a socket that is not the listener.** The object closes a
   displaced socket at once, so only a race reaches that branch.
-- **Watchers**: `events=`, `Event` frames, the cookie, the `Origin` check
-  and the upgrade through the web Worker.
+- **A watcher at its hour.** The rule is a table in
+  `apps/environment/test/Watcher.test.ts`; no socket is left open an hour.
+- **`publish` when the log cannot be read**, and the 503 a connecting
+  watcher is then given: nothing in a test makes SQLite refuse a read.
+- **Overlapping publishes.** Nothing in a test makes two overlap. A
+  watcher is told to skip a sequence it has seen, in case they do.
+- **An upgrade through a service binding on Cloudflare.** It passes in
+  the local runtime; on Cloudflare it is **[read]** only.
 - **The directory's record of a machine**, and presence in the list of
   environments.
 
@@ -808,8 +942,13 @@ six in hand) are tables in `apps/environment/test` and `apps/cli/test`.
 - **A deploy that adds `via` is briefly ahead of its objects.** A delivery
   read from an object still on old code has no `via`, and a Worker on new
   code fails to decode it until the object wakes on the new code.
-- **The dashboard cannot open the socket yet.** An upgrade does not pass
-  through the web Worker's forwarder.
+- **A watcher away for more than 500 rows reads everything again.** It is
+  told so (`missed`), and is not replayed the rows.
+- **Rows reach a watcher when the call that wrote them ends,** not as each
+  transaction commits. A long call (a replay of many deliveries) sends its
+  rows together at its end.
+- **A watcher may be sent a row twice** if two publishes overlap. Each
+  carries its sequence, and a watcher skips one it has seen.
 - **Presence can be up to 75 seconds stale** after a machine vanishes
   without closing.
 - **Offline says nothing about when.** The directory remembers the
