@@ -501,7 +501,13 @@ tests set. The API, ingest and admin Workers all read that switch.
   in and is given none. Its receivers take an arrival only with the
   event's token beside the event's name (`x-acme-token`, an HMAC only
   Acme can make): an event's name can be worked out from the clock, and
-  without the token anybody could record arrivals. Its report
+  without the token anybody could record arrivals. What Acme itself failed
+  to do is never reported as the service's doing: an event whose send it
+  did not record is judged on what arrived, sent again by a later tick, or
+  forgotten, and only the tick whose insert made an event sends it. A
+  check's verdict is saved only over the event as that check read it (a
+  revision every arrival advances); `wrong` is for good, and an arrival
+  for an event already `right` opens it again. Its report
   (`CanaryApi`) is behind a bearer token of its own. The admin Worker
   reads that report server-side (`apps/admin/src/Canary.ts`), with a
   client derived from `CanaryApi`, sending the token and nothing of the
@@ -510,7 +516,8 @@ tests set. The API, ingest and admin Workers all read that switch.
   control plane's policy is unchanged. Reads are not logged, as no read
   is. Where the canary is and its token are two settings of the admin
   Worker, `DURABLEHOOKS_CANARY_URL` and `DURABLEHOOKS_CANARY_TOKEN`: both
-  or neither, an `https` origin when deployed. Neither is no canary:
+  or neither, and an `https` origin (plain `http` only to `localhost` or
+  `127.0.0.1`, since the token goes with every request). Neither is no canary:
   `{ report: null }`, and `CanaryNotConfigured` for its events. A canary
   that cannot be read is `CanaryUnreadable` (502: `unreachable`,
   `refused` or `unreadable`), which says nothing about the service.

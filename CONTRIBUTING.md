@@ -316,8 +316,9 @@ gh secret set DURABLEHOOKS_CANARY_TOKEN --env production
 Both or neither: one alone stops the deploy, and with neither the tab says
 the deployment has no canary. Changing either needs a deploy of `prod`,
 unlike the operators' list. Neither touches the bootstrap stack or CI's
-token. Under `bun run dev` the same two variables work, and
-`http://localhost` is accepted.
+token. Under `bun run dev` the same two variables work. Plain `http` is
+accepted only to `localhost` or `127.0.0.1`, deployed or not: the token is
+sent with every request.
 
 ### The bootstrap stack
 

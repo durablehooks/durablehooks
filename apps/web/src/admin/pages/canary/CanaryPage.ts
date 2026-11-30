@@ -269,7 +269,7 @@ export const CanaryPageNoDeps = Html.component({
         Stat(h, {
           label: "Open",
           value: Format.count(report.open),
-          note: "still inside their deadline",
+          note: "still being checked",
         }),
         Stat(h, {
           label: "Wrong",
@@ -444,7 +444,7 @@ export const CanaryPageNoDeps = Html.component({
               : verdict === "wrong"
                 ? "The ones that came out wrong, newest first. The canary keeps those that came out right for a week."
                 : verdict === "open"
-                  ? "The ones still inside their deadline, newest first."
+                  ? "The ones still being checked, newest first."
                   : "The ones that came out right, newest first. The canary keeps them for a week.",
         }),
         Filters(h).children(
@@ -485,7 +485,12 @@ export const CanaryPageNoDeps = Html.component({
               Problem(h, failureOf(failed), CanaryPageMessage.ClickedRetry()),
             onSuccess: ({ value: page }) =>
               page.events.length === 0
-                ? State(h, Canary.emptyEvents(search))
+                ? [
+                    State(h, Canary.emptyEvents(search)),
+                    // An older page that came back empty still leads back.
+                    search.before !== undefined &&
+                      Pager(h, { newest: listHref(search, {}), older: null }),
+                  ]
                 : [
                     Table(h).children(
                       TableHeader(h).children(

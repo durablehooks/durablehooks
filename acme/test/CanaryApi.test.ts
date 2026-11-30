@@ -4,11 +4,15 @@
  * Worker of the service does. Without the token nothing is said; with it,
  * the report, a page of events and one event decode with the contract's
  * own Schemas, and an event Acme does not keep is `CanaryEventNotFound`.
+ *
+ * The routes run on the test's clock, set to noon and moved only by the
+ * test, so the events the tick sent are still open when they are read.
  */
 import { expect } from "bun:test";
 import { CanaryApi, CanaryEventId } from "@durablehooks/api/Canary";
 import { it } from "@durablehooks/testing/it";
-import { DateTime, Effect, Layer } from "effect";
+import { Clock, Context, DateTime, Effect, Layer } from "effect";
+import { TestClock } from "effect/testing";
 import {
   FetchHttpClient,
   HttpClient,
@@ -20,14 +24,21 @@ import { HttpApiClient } from "effect/http-api";
 import * as CanaryHandlers from "../src/http/CanaryHandlers.ts";
 import * as Hooks from "../src/http/Hooks.ts";
 import { all } from "../src/scenarios/Scenarios.ts";
-import { reportToken } from "./support.ts";
+import * as Signing from "../src/domain/Signing.ts";
+import { at, CryptoAtOnce, reportToken, signingSecret } from "./support.ts";
 import { worldOf } from "./World.ts";
 
 const origin = "http://acme.test";
 
 /** Acme's routes as a web handler, on the services of a fresh world. */
 const served = Effect.gen(function* () {
-  const services = yield* Layer.build(worldOf({ waits: [1, 1], volume: 1 }));
+  yield* TestClock.setTime(DateTime.toEpochMillis(at("2026-11-30T12:00:00Z")));
+  // The routes are run apart from the test, so they are given its clock.
+  const services = Context.add(
+    yield* Layer.build(worldOf({ waits: [1, 1], volume: 1 })),
+    Clock.Clock,
+    yield* Clock.Clock,
+  );
   const app = Layer.mergeAll(CanaryHandlers.layer, Hooks.layer).pipe(
     HttpRouter.provideRequest(Layer.succeedContext(services)),
     Layer.provide(Layer.succeedContext(services)),
@@ -58,7 +69,7 @@ const served = Effect.gen(function* () {
 
 const bearer = { authorization: `Bearer ${reportToken}` };
 
-it.live("says nothing without the report token", () =>
+it.effect("says nothing without the report token", () =>
   Effect.gen(function* () {
     const acme = yield* served;
     for (const path of ["/report", "/events", "/events/x"]) {
@@ -81,7 +92,7 @@ it.live("says nothing without the report token", () =>
   }),
 );
 
-it.live(
+it.effect(
   "serves the report, the events and one event, in the contract's shapes",
   () =>
     Effect.gen(function* () {
@@ -97,6 +108,9 @@ it.live(
       };
       expect(did.routing).toBe("applied");
       expect(did.sent).toBeGreaterThan(0);
+      // Read just after the tick (the report counts what was sent before
+      // it), and before the model makes any attempt, a second after.
+      yield* TestClock.adjust("500 millis");
 
       const client = yield* acme.client(reportToken);
       const report = yield* client.report.get();
@@ -140,14 +154,21 @@ it.live(
     }),
 );
 
-it.live(
+it.effect(
   "a receiver answers an attempt for no event it knows 404, and keeps nothing",
   () =>
     Effect.gen(function* () {
       const acme = yield* served;
+      // Named with its own token, as Acme would name it: still no event.
+      const id = "20261130T1200Z-steady-00";
       const response = yield* acme.fetch("/hooks/steady", {
         method: "POST",
-        headers: { "x-acme-event": "20261130T1200Z-steady-00" },
+        headers: {
+          "x-acme-event": id,
+          "x-acme-token": yield* Signing.eventToken(signingSecret, id).pipe(
+            Effect.provide(CryptoAtOnce),
+          ),
+        },
         body: "hello",
       });
       expect(response.status).toBe(404);

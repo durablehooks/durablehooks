@@ -99,7 +99,7 @@ import {
   SignupPolicy,
 } from "@durablehooks/tenancy/domain/SignupPolicy";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
-import { AlchemyContext, RuntimeContext, Stage } from "alchemy";
+import { RuntimeContext, Stage } from "alchemy";
 import { Config, Effect, Layer, Option, Predicate, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import {
@@ -309,20 +309,12 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       ),
     );
     const db = yield* ControlDatabaseResource.bind;
-    // Read here, where Alchemy binds them. Only a stack being deployed to an
-    // account is held to `https`: under `alchemy dev` and the tests the
-    // stack is local, and while a deployed Worker runs there is no
-    // `AlchemyContext`, the settings having been checked when it was
-    // planned.
-    const deployed = Option.exists(
-      yield* Effect.serviceOption(AlchemyContext),
-      (alchemy) => !alchemy.dev,
-    );
+    // Read here, where Alchemy binds them.
     const canary = yield* Effect.gen(function* () {
       return yield* Canary.Canary;
     }).pipe(
       Effect.provide(
-        Canary.Canary.layer(yield* Canary.settings(deployed)).pipe(
+        Canary.Canary.layer(yield* Canary.settings).pipe(
           Layer.provide(FetchHttpClient.layer),
         ),
       ),

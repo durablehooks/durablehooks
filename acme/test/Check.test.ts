@@ -5,7 +5,12 @@
  */
 import { describe, expect, test } from "bun:test";
 import { DateTime, Duration } from "effect";
-import { answerFor, isSuccess } from "../src/domain/Answer.ts";
+import {
+  answerFor,
+  at as answer,
+  Fixed,
+  isSuccess,
+} from "../src/domain/Answer.ts";
 import { Arrival } from "../src/domain/Arrival.ts";
 import { check, type CheckInput, type Sent } from "../src/domain/Check.ts";
 import { deadlineOf, type Plan } from "../src/domain/Plan.ts";
@@ -303,6 +308,30 @@ describe("retry", () => {
     );
   });
 
+  test("an attempt without its delivery id", () => {
+    const result = run(plan, {
+      arrivals: perfect(plan).arrivals.map((one) =>
+        one.attempt === 2 ? new Arrival({ ...one, deliveryId: null }) : one,
+      ),
+    });
+    expect(result.finding).toBe(
+      "Intact (retry): attempt 2: x-durablehooks-delivery-id did not arrive.",
+    );
+  });
+
+  test("the API listing another delivery than the one that arrived", () => {
+    const world = perfect(plan);
+    const said = new Said({
+      readAt: world.said.readAt,
+      deliveries: world.said.deliveries.map(
+        (delivery) => new SaidDelivery({ ...delivery, id: "dlv_other" }),
+      ),
+    });
+    expect(run(plan, { said }).finding).toBe(
+      "Settled (retry): the service lists another delivery for retry than the one that arrived.",
+    );
+  });
+
   test("a body that changed on the way", () => {
     const arrivals = attempts([0, 32, 32 + 122]).map((one) =>
       one.attempt === 2 ? new Arrival({ ...one, bodyHash: "bbbb" }) : one,
@@ -442,16 +471,41 @@ describe("sent", () => {
     expect(result.steps[0]?.saw).toBe("Answered 403.");
   });
 
-  test("no answer from ingest is open for a minute, then wrong", () => {
+  test("ingest's answer not recorded, nothing arrived: open, never the service's fault", () => {
     const event = { ingestStatus: null, requestId: null, deliveryIds: null };
-    expect(
-      run(plan, { event, arrivals: [], said: null, now: plus(noon, 10) })
-        .verdict,
-    ).toBe("open");
-    expect(
-      run(plan, { event, arrivals: [], said: null, now: plus(noon, 90) })
-        .finding,
-    ).toBe("Sent: no answer from ingest was recorded.");
+    for (const seconds of [10, 90, 600]) {
+      const result = run(plan, {
+        event,
+        arrivals: [],
+        said: null,
+        now: plus(noon, seconds),
+      });
+      expect(result.verdict).toBe("open");
+      expect(result.finding).toBeNull();
+      // Looked at again within a minute, never at once in a loop.
+      expect(DateTime.toEpochMillis(result.wakeAt)).toBeGreaterThan(
+        DateTime.toEpochMillis(plus(noon, seconds)),
+      );
+    }
+  });
+
+  test("ingest's answer not recorded, but attempts arrived: judged on them", () => {
+    const world = perfect(plan);
+    const result = run(plan, {
+      event: { ingestStatus: null, requestId: "req_1", deliveryIds: null },
+    });
+    expect(result.verdict).toBe("right");
+    expect(result.steps[0]?.saw).toBe(
+      "Acme did not record ingest's answer, but attempts of it arrived.",
+    );
+    // What arrived is still held to everything else.
+    const late = run(plan, {
+      event: { ingestStatus: null, requestId: "req_1", deliveryIds: null },
+      arrivals: world.arrivals.map(
+        (one) => new Arrival({ ...one, arrivedAt: plus(noon, 100) }),
+      ),
+    });
+    expect(late.finding).toBe("Attempt 1 (steady): 55 s late.");
   });
 });
 
@@ -634,6 +688,53 @@ describe("replay", () => {
       now: plus(world.replayedAt ?? noon, 45 + 601),
     });
     expect(missing.finding).toBe("Attempt 2 (replay): never arrived.");
+  });
+
+  test("a replayed attempt that failed must not be called delivered", () => {
+    // Answered 200 the first time, and 500 when replayed.
+    const failing = planOf(
+      {
+        ...replay,
+        receivers: [
+          {
+            name: "replay",
+            answers: new Fixed({ answers: [answer(200)], then: answer(500) }),
+          },
+        ],
+      },
+      { body: "json", bodyHash, waits: [30, 120], readApi: true },
+    );
+    const world = perfect(failing);
+    const arrivals = world.arrivals.map((one) =>
+      one.attempt === 2 ? new Arrival({ ...one, answeredStatus: 500 }) : one,
+    );
+    const said = (status: string) =>
+      new Said({
+        readAt: world.said.readAt,
+        deliveries: [
+          new SaidDelivery({
+            id: "dlv_replay",
+            destination: "replay",
+            status,
+            attemptCount: 2,
+            attempts: [
+              new SaidAttempt({ number: 1, outcome: "Responded", status: 200 }),
+              new SaidAttempt({ number: 2, outcome: "Responded", status: 500 }),
+            ],
+          }),
+        ],
+      });
+    const delivered = run(failing, { arrivals, said: said("delivered") });
+    expect(delivered.verdict).toBe("wrong");
+    expect(delivered.finding).toBe(
+      "Settled (replay): the service says delivered, though the replayed attempt failed.",
+    );
+    // Retried, as it should be: not judged further, open to its deadline.
+    expect(run(failing, { arrivals, said: said("pending") }).verdict).toBe(
+      "open",
+    );
+    // And a timely 2xx still comes out right.
+    expect(run(plan).verdict).toBe("right");
   });
 
   test("a replay the service refused", () => {

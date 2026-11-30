@@ -5,6 +5,12 @@
  * what is due; check what is due; prune a batch of old events. Sending
  * comes before checking in the budget of fetches, but leaves the checker
  * a share, so a tick that has much to send still reads the API.
+ *
+ * A tick that could not send (its ledger failing midway) still checks and
+ * prunes, with what sending spent taken from the budget, and says why it
+ * could not send in `sendFailed`: the cron logs it as an error, and
+ * `POST /tick` answers 503 with the whole result. Sending that keeps
+ * failing never stops the checking.
  */
 import { Effect, Option } from "effect";
 import type { DateTime } from "effect";
@@ -30,6 +36,8 @@ const checkerShare = 0.25;
 export interface TickResult {
   readonly routing: RoutingState;
   readonly sent: number;
+  /** Why sending stopped, if it did; `null` when it did not. */
+  readonly sendFailed: string | null;
   readonly checked: number;
   readonly pruned: number;
   /** Fetches to the service the tick made. */
@@ -49,10 +57,19 @@ export const run = Effect.fn("Tick.run")(function* (now: DateTime.Utc) {
 
   const routing = yield* target.routing(sending);
   let sent = 0;
+  let sendFailed: string | null = null;
   if (routing !== "unknown") {
     const base = yield* target.base(sending);
     if (Option.isSome(base)) {
-      sent = yield* Sender.send(now, base.value, sending);
+      const outcome = yield* Sender.send(now, base.value, sending).pipe(
+        Effect.result,
+      );
+      if (outcome._tag === "Success") {
+        sent = outcome.success;
+      } else {
+        sendFailed = `${outcome.failure.operation}: ${outcome.failure.message}`;
+        yield* Effect.logError("could not send", outcome.failure);
+      }
     }
   }
   // What sending did not spend, the checker may.
@@ -72,6 +89,7 @@ export const run = Effect.fn("Tick.run")(function* (now: DateTime.Utc) {
   const result: TickResult = {
     routing,
     sent,
+    sendFailed,
     checked,
     pruned,
     fetches: yield* budget.spent,

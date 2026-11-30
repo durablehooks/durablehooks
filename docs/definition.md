@@ -177,7 +177,8 @@ edge).
   that times out, one that never succeeds, a replay), receives the
   deliveries itself, and checks each event three ways: what it expected,
   written when the event was sent; what arrived; and what the API says.
-  An event is open until its deadline, then right or wrong for good. It
+  An event is open until its deadline, then right or wrong; wrong is for
+  good, and a right one is opened again if anything more arrives for it. It
   is the tests' end-to-end layer run for ever against `prod`, and it
   reaches the service only as a customer can, so it also proves the
   public path. The control plane shows its report (the Canary tab); the

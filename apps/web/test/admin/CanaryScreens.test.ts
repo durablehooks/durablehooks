@@ -5,7 +5,7 @@
  * would have had.
  */
 import { describe, expect } from "bun:test";
-import { CanaryTarget } from "@durablehooks/api/Canary";
+import { CanaryEvent, CanaryTarget } from "@durablehooks/api/Canary";
 import { it } from "@durablehooks/testing/it";
 import { Component } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
@@ -113,7 +113,7 @@ describe("CanaryPage", () => {
         // The totals, and what a repeat is.
         s.expect(Locator.attr("data-slot", "stat-value")).toHaveCount(6);
         s.expect(Locator.text("13,440")).toExist();
-        s.expect(Locator.text("still inside their deadline")).toExist();
+        s.expect(Locator.text("still being checked")).toExist();
         s.expect(Locator.text("not wrong: at least once")).toExist();
         s.expect(Locator.text("212 ms")).toExist();
         s.expect(Locator.text("median; p99 812 ms")).toExist();
@@ -341,7 +341,7 @@ describe("CanaryPage", () => {
       open
         .expect(
           Locator.text(
-            "Every event of the scenario steady has been checked to the end.",
+            "No event of the scenario steady is still being checked.",
           ),
         )
         .toExist();
@@ -372,6 +372,22 @@ describe("CanaryPage", () => {
       back
         .expect(HtmlLocator.role("link", { name: "Newest" }))
         .toHaveAttribute("href", "/canary?verdict=all");
+
+      // An older page that comes back empty still leads back to the newest.
+      const empty = yield* list({ verdict: "all", before: eventId(6) });
+      empty.loaded("report", reading(report()));
+      empty.loaded("events", { events: [], next: null });
+      empty.expect(Locator.text("Nothing older")).toExist();
+      empty
+        .expect(HtmlLocator.role("link", { name: "Newest" }))
+        .toHaveAttribute("href", "/canary?verdict=all");
+      empty.expect(HtmlLocator.role("link", { name: "Older" })).toBeAbsent();
+
+      // The newest page, empty, has no way back to offer.
+      const none = yield* list({ verdict: "all" });
+      none.loaded("report", reading(report()));
+      none.loaded("events", { events: [], next: null });
+      none.expect(HtmlLocator.role("link", { name: "Newest" })).toBeAbsent();
     }),
   );
 
@@ -475,12 +491,23 @@ describe("CanaryEventPage", () => {
       const pending = yield* open(eventId(3));
       pending.loaded("report", reading(report()));
       pending.loaded("event", openEvent);
+      // Its deadline was 11:10; it is noon, and its checks are not done.
       pending
         .expect(HtmlLocator.role("heading", { level: 1 }))
-        .toHaveText("Still inside its deadline");
+        .toHaveText("Past its deadline, still being checked");
       pending.expect(Locator.text("Not yet")).toExist();
       pending.expect(Locator.text("Nothing yet")).toExist();
       pending.expect(Locator.attr("data-verdict", "open")).toHaveCount(2);
+
+      const early = yield* open(eventId(3));
+      early.loaded("report", reading(report()));
+      early.loaded(
+        "event",
+        new CanaryEvent({ ...openEvent, deadline: at("2026-11-27T12:05:00Z") }),
+      );
+      early
+        .expect(HtmlLocator.role("heading", { level: 1 }))
+        .toHaveText("Still inside its deadline");
     }),
   );
 
@@ -620,10 +647,21 @@ describe("Canary", () => {
 
   it.effect("heads an event by where it stands", () =>
     Effect.sync(() => {
-      expect(headline({ verdict: "wrong", finding: null })).toBe(
+      const deadline = at("2026-11-27T12:00:00Z");
+      expect(headline({ verdict: "wrong", finding: null, deadline }, now)).toBe(
         "The service did not do what it must",
       );
-      expect(headline(wrongEvent)).toBe("Attempt 3 arrived 94 s late");
+      expect(headline(wrongEvent, now)).toBe("Attempt 3 arrived 94 s late");
+      expect(
+        headline(
+          { verdict: "open", finding: null, deadline },
+          at("2026-11-27T11:59:59Z"),
+        ),
+      ).toBe("Still inside its deadline");
+      // At its deadline, or past it, the last checks are still to be made.
+      expect(headline({ verdict: "open", finding: null, deadline }, now)).toBe(
+        "Past its deadline, still being checked",
+      );
     }),
   );
 });

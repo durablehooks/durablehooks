@@ -48,6 +48,12 @@ export const events = sqliteTable(
     checkedAt: integer("checked_at"),
     /** While open, when it is next due a check. */
     nextCheckAt: integer("next_check_at").notNull(),
+    /**
+     * Counted up by every write a check reads: an arrival, ingest's answer,
+     * a send claimed again, a check saved. A check is saved only over the
+     * revision it read (`Ledger.save`).
+     */
+    revision: integer("revision").notNull().default(0),
     firstAttemptMillis: integer("first_attempt_millis"),
     repeats: integer("repeats").notNull().default(0),
   },

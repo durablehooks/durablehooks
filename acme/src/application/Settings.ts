@@ -32,3 +32,28 @@ export interface SettingsShape {
 export class Settings extends Context.Service<Settings, SettingsShape>()(
   "acme/application/Settings",
 ) {}
+
+/** Hosts a key may be sent to over plain `http`: a stack on this machine. */
+const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Why Acme must not start with this API and key, or `null` if it may. A
+ * key goes in every request's `Authorization` header, so it is sent only
+ * over `https`, or to a local stack (one with sign-in on is run with a key
+ * over `http://localhost`). With no key, any address will do.
+ */
+export const refusal = (apiUrl: string, hasKey: boolean): string | null => {
+  let url: URL;
+  try {
+    url = new URL(apiUrl);
+  } catch {
+    return `ACME_API_URL is not an address: ${apiUrl}`;
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    return `ACME_API_URL must be http or https: ${apiUrl}`;
+  }
+  if (hasKey && url.protocol === "http:" && !loopback.has(url.hostname)) {
+    return `ACME_API_URL must be https when ACME_API_KEY is set, or the key would cross the network in the clear (plain http is allowed only to localhost): ${apiUrl}`;
+  }
+  return null;
+};

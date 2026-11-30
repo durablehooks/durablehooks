@@ -127,15 +127,10 @@ const failureOf = <A, E>(effect: Effect.Effect<A, E>) =>
 const eventId = CanaryEventId.make("evt_A-1");
 
 describe("Canary.settingsOf", () => {
-  const read = (
-    url: string | undefined,
-    secret: string | undefined,
-    deployed = true,
-  ) =>
+  const read = (url: string | undefined, secret: string | undefined) =>
     Canary.settingsOf({
       url: Option.fromUndefinedOr(url),
       token: Option.map(Option.fromUndefinedOr(secret), Redacted.make),
-      deployed,
     });
 
   it.effect("neither, or both empty, is no canary", () =>
@@ -159,11 +154,18 @@ describe("Canary.settingsOf", () => {
     }),
   );
 
-  it.effect("deployed, only https will do, but for this machine", () =>
+  it.effect("only https will do, but to this machine", () =>
     Effect.sync(() => {
-      expect(Result.isFailure(read("http://canary.example.test", token))).toBe(
-        true,
-      );
+      for (const url of [
+        "http://canary.example.test",
+        "http://192.168.1.20:4500",
+        "http://localhost.example.test",
+      ]) {
+        const refused = read(url, token);
+        expect(Result.isFailure(refused) && refused.failure).toContain(
+          "http:// only to localhost or 127.0.0.1",
+        );
+      }
       for (const url of [
         "https://canary.example.test",
         "https://canary.example.test/",
@@ -172,9 +174,6 @@ describe("Canary.settingsOf", () => {
       ]) {
         expect(Result.isSuccess(read(url, token))).toBe(true);
       }
-      expect(
-        Result.isSuccess(read("http://canary.example.test", token, false)),
-      ).toBe(true);
     }),
   );
 
@@ -364,6 +363,52 @@ describe("Canary", () => {
           reason: "unreachable",
         });
         expect(failure.message).toContain("within 10 seconds");
+      });
+    },
+  );
+
+  it.effect(
+    "a body that never finishes is cut off at 10 seconds, its request aborted",
+    () => {
+      const signals: Array<AbortSignal> = [];
+      const client = HttpClient.make((request, _url, signal) => {
+        signals.push(signal);
+        // The status and headers arrive; the body never ends.
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            new Response(new ReadableStream({ start: () => {} }), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          ),
+        );
+      });
+      return Effect.gen(function* () {
+        const fiber = yield* Effect.flatMap(
+          Canary.Canary,
+          (reader) => reader.report,
+        ).pipe(
+          Effect.provide(
+            Canary.Canary.layer(settings).pipe(
+              Layer.provide(Layer.succeed(HttpClient.HttpClient, client)),
+            ),
+          ),
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("9 seconds");
+        expect(fiber.pollUnsafe()).toBeUndefined();
+        expect(signals[0]?.aborted).toBe(false);
+        yield* TestClock.adjust("1 second");
+        const failure = yield* failureOf(Fiber.join(fiber));
+
+        expect(failure).toMatchObject({
+          _tag: "CanaryUnreadable",
+          reason: "unreachable",
+        });
+        expect(failure.message).toContain("within 10 seconds");
+        expect(signals).toHaveLength(1);
+        expect(signals[0]?.aborted).toBe(true);
       });
     },
   );

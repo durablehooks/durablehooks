@@ -24,6 +24,12 @@ export interface Faults {
   readonly delaySeconds?: (destination: string, attempt: number) => number;
   /** Attempt `n` carries a body with one byte changed. */
   readonly corrupt?: (destination: string, attempt: number) => boolean;
+  /**
+   * After an attempt that succeeded, one more is made this many seconds
+   * later, as a service that forgot it had delivered would; `undefined`
+   * for none.
+   */
+  readonly againAfterSeconds?: (destination: string) => number | undefined;
 }
 
 interface Delivery {
@@ -51,6 +57,8 @@ export class FakeService {
   static readonly layer = (options: {
     readonly waits: ReadonlyArray<number>;
     readonly faults?: Faults;
+    /** Told of every webhook sent to ingest. */
+    readonly onSend?: (url: string) => void;
   }) =>
     Layer.effect(
       Service,
@@ -84,6 +92,8 @@ export class FakeService {
           deliveryId: string,
           number: number,
           retries: number,
+          /** Whether `againAfterSeconds` may still make one more. */
+          mayRepeat = true,
         ): Effect.Effect<void> =>
           Effect.gen(function* () {
             const delivery = (yield* Ref.get(deliveries)).get(deliveryId);
@@ -151,6 +161,14 @@ export class FakeService {
               yield* Effect.sleep(`${Math.round(wait * 1050)} millis`);
               yield* attempt(deliveryId, number + 1, retries + 1);
             }
+            const again =
+              succeeded && mayRepeat
+                ? faults.againAfterSeconds?.(delivery.destination)
+                : undefined;
+            if (again !== undefined) {
+              yield* Effect.sleep(`${again} seconds`);
+              yield* attempt(deliveryId, number + 1, retries, false);
+            }
           });
 
         const start = (effect: Effect.Effect<void>) =>
@@ -158,6 +176,7 @@ export class FakeService {
 
         const send = (url: string, webhook: Webhook) =>
           Effect.gen(function* () {
+            options.onSend?.(url);
             const source = url.split("/").pop() ?? "";
             const requestId = yield* nextId("req");
             yield* Ref.update(

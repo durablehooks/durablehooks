@@ -3,15 +3,36 @@
  * and records what each was promised and how ingest answered.
  *
  * What is due comes from the minute (`Schedule.ts`), and an event is named
- * by its minute and place (`EventIds.ts`), so a second tick in the same
- * minute sends nothing twice. Events of the last few minutes not yet sent
- * (a tick that ran out of budget, a missed cron) are sent first; older ones
- * are let go, and the report shows the gap through `lastSentAt`.
+ * by its minute and place (`EventIds.ts`). Events of the last few minutes
+ * not yet sent (a tick that ran out of budget, a missed cron) are sent
+ * first; older ones are let go, and the report shows the gap through
+ * `lastSentAt`.
  *
  * Each event is kept in the ledger, with its plan, before it is sent: its
- * first attempt can reach a receiver before ingest has answered Acme.
+ * first attempt can reach a receiver before ingest has answered Acme. The
+ * keeping is also what decides who sends it: a tick sends only the events
+ * its own write kept, so the cron and a `POST /tick` running at once never
+ * both send one. Ingest does not deduplicate, so an event sent twice would
+ * be two requests.
+ *
+ * A tick can stop between keeping an event and recording ingest's answer
+ * (the ledger failing, the invocation ending). Such an event is never
+ * blamed on the service:
+ *
+ * - if attempts of it arrived, it was sent: the check judges it on them
+ *   (`Check.ts`, the Sent step);
+ * - if nothing arrived and it is still due by the catch-up window, once its
+ *   tick is surely over (`abandonedMillis`), it is claimed by this tick and
+ *   sent, as an event of this tick, with this tick's moment, deadline and
+ *   plan, so its attempts are judged from when they could have started;
+ * - if nothing arrived and it has left the window, there is nothing to
+ *   judge it on, and the checker deletes it (`forgettable`).
+ *
+ * A tick starts no send later than `startWithinMillis` after its moment,
+ * and forgets what it kept and did not start, so a tick's sends are over
+ * long before another tick may take its events.
  */
-import { type DateTime, Effect, Redacted } from "effect";
+import { Clock, DateTime, Effect, Redacted } from "effect";
 import * as EventIds from "../domain/EventIds.ts";
 import { deadlineOf, type Plan } from "../domain/Plan.ts";
 import { planOf } from "../domain/Scenario.ts";
@@ -19,7 +40,12 @@ import * as Schedule from "../domain/Schedule.ts";
 import * as Webhook from "../domain/Webhook.ts";
 import { Scenarios } from "../scenarios/Scenarios.ts";
 import type { Budget } from "./Budget.ts";
-import { Ledger, type NewEvent, type Sending } from "./Ledger.ts";
+import {
+  Ledger,
+  type NewEvent,
+  type Reservation,
+  type Sending,
+} from "./Ledger.ts";
 import { type Ingested, Service } from "./Service.ts";
 import { Settings } from "./Settings.ts";
 
@@ -29,9 +55,37 @@ export const catchUpMinutes = 2;
 /** Cloudflare allows an invocation six outgoing connections at once. */
 const concurrency = 6;
 
-/** Whether ingest's answer says to send again: not stored, or no answer. */
-const sendAgain = (ingested: Ingested) =>
-  ingested.status === 0 || ingested.status === 503;
+const millisOf = DateTime.toEpochMillis;
+
+/** A tick starts no send, first or again, later than this after its moment. */
+export const startWithinMillis = 30_000;
+
+/**
+ * How old an event kept with no answer recorded must be before another
+ * tick may send it: its own tick's sends are over (each is bounded by the
+ * service adapter's 20 seconds), and an attempt of it, had it been sent
+ * and stored, would have arrived.
+ */
+export const abandonedMillis = 90_000;
+
+/** Whether an event kept at `sentAt`, with no answer and no arrival, may be sent by a tick at `now`. */
+export const abandoned = (sentAt: DateTime.Utc, now: DateTime.Utc): boolean =>
+  millisOf(now) - millisOf(sentAt) >= abandonedMillis;
+
+/**
+ * Whether such an event can no longer be sent by any tick: kept so long
+ * ago that its minute has left every tick's catch-up window.
+ */
+export const forgettable = (sentAt: DateTime.Utc, now: DateTime.Utc): boolean =>
+  Schedule.minuteOf(sentAt) < Schedule.minuteOf(now) - catchUpMinutes &&
+  abandoned(sentAt, now);
+
+/**
+ * Whether ingest's answer says to send again: it refused to store it, for
+ * now. Not when nothing answered: it may have stored it before the answer
+ * was lost, and ingest does not deduplicate.
+ */
+const sendAgain = (ingested: Ingested) => ingested.status === 503;
 
 /** Sends what is due by `now`, within the budget. Says how many were sent. */
 export const send = Effect.fn("Sender.send")(function* (
@@ -57,15 +111,23 @@ export const send = Effect.fn("Sender.send")(function* (
   if (due.length === 0) {
     return 0;
   }
-  const sent = yield* ledger.existing(due.map((item) => item.id));
-  // Each event's send is paid for before it is kept, so none is kept
-  // that will not be sent.
+  const kept = yield* ledger.existing(due.map((item) => item.id));
+  // An event kept already is another tick's, unless that tick never
+  // recorded sending it and is surely over: then it may be this one's.
+  const claimable = (reservation: Reservation) =>
+    !reservation.answered &&
+    !reservation.arrived &&
+    abandoned(reservation.sentAt, now);
+  // Only as many are kept as the budget can pay to send.
+  let left = yield* budget.left;
   const todo: Array<(typeof due)[number]> = [];
   for (const item of due) {
-    if (!sent.has(item.id)) {
-      if (!(yield* budget.take)) {
+    const reservation = kept.get(item.id);
+    if (reservation === undefined || claimable(reservation)) {
+      if (left === 0) {
         break;
       }
+      left--;
       todo.push(item);
     }
   }
@@ -109,33 +171,74 @@ export const send = Effect.fn("Sender.send")(function* (
         deadline: deadlineOf(plan, now),
         plan,
       };
-      return { event, webhook, url: `${base}/${item.scenario.source}` };
+      return {
+        event,
+        webhook,
+        url: `${base}/${item.scenario.source}`,
+        reservedAt: kept.get(item.id)?.sentAt ?? null,
+      };
     }),
   );
 
-  yield* ledger.insert(prepared.map((item) => item.event));
-
-  const sends = yield* Effect.forEach(
-    prepared,
+  // The writes decide: what another tick kept or claimed first is not
+  // this tick's to send.
+  const inserted = yield* ledger.insert(
+    prepared.flatMap((item) => (item.reservedAt === null ? [item.event] : [])),
+  );
+  const claimed = yield* ledger.reclaim(
+    prepared.flatMap((item) =>
+      item.reservedAt === null
+        ? []
+        : [{ event: item.event, reservedAt: item.reservedAt }],
+    ),
+  );
+  const mine = prepared.filter(
+    (item) => inserted.has(item.event.id) || claimed.has(item.event.id),
+  );
+  const startedAt = millisOf(now);
+  const inTime = Effect.map(
+    Clock.currentTimeMillis,
+    (current) => current - startedAt <= startWithinMillis,
+  );
+  const outcomes = yield* Effect.forEach(
+    mine,
     ({ event, webhook, url }) =>
       Effect.gen(function* () {
+        // Paid for when it starts: a send that never starts costs nothing.
+        if (!(yield* inTime) || !(yield* budget.take)) {
+          return { sent: false as const, event };
+        }
         let ingested = yield* service.send(url, webhook);
         // A provider sends again what was not stored, and so does Acme, once.
-        if (sendAgain(ingested) && (yield* budget.take)) {
+        if (sendAgain(ingested) && (yield* inTime) && (yield* budget.take)) {
           ingested = yield* service.send(url, webhook);
         }
         const sending: Sending = {
           id: event.id,
+          sentAt: event.sentAt,
           ingestStatus: ingested.status,
           ingestError: ingested.error,
           requestId: ingested.requestId,
           deliveryIds: ingested.deliveryIds,
         };
-        return sending;
+        return { sent: true as const, sending };
       }),
     { concurrency },
   );
+  const sends = outcomes.flatMap((outcome) =>
+    outcome.sent ? [outcome.sending] : [],
+  );
+  // Kept and never started: nothing of them reached ingest, so they go,
+  // and a later tick sends them as new if they are still due.
+  const unstarted = outcomes.flatMap((outcome) =>
+    outcome.sent
+      ? []
+      : [{ id: outcome.event.id, sentAt: outcome.event.sentAt }],
+  );
   yield* ledger.recordSends(sends);
-  yield* ledger.beat("sent", now);
+  yield* ledger.forget(unstarted);
+  if (sends.length > 0) {
+    yield* ledger.beat("sent", now);
+  }
   return sends.length;
 });

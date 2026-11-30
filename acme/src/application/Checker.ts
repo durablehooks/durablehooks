@@ -12,12 +12,22 @@
  * An event whose arrivals look wrong is read back from the API before it
  * is closed, sampled or not; if the budget is spent it waits for the next
  * tick, open, so its report says both sides.
+ *
+ * A check is saved only over the event as it was read (`Ledger.save`): an
+ * attempt that arrived while it ran leaves the event open and due, to be
+ * checked again with it. An event that came out right is opened again by
+ * any attempt that arrives later, so an attempt the service should not
+ * have made is still judged.
+ *
+ * An event kept and never sent (`Sender.ts`) is deleted here once no tick
+ * can send it any more, with nothing to judge it on.
  */
-import { DateTime, Effect, Option } from "effect";
+import { Clock, DateTime, Effect, Option } from "effect";
 import * as Check from "../domain/Check.ts";
 import { Said } from "../domain/Said.ts";
 import type { Budget } from "./Budget.ts";
 import { type Checked, Ledger, type StoredEvent } from "./Ledger.ts";
+import { forgettable } from "./Sender.ts";
 import { Service } from "./Service.ts";
 
 /** The most events one tick checks. */
@@ -25,6 +35,7 @@ export const checksPerTick = 100;
 
 const inputOf = (
   event: StoredEvent,
+  requestId: string | null,
   arrivals: Check.CheckInput["arrivals"],
   said: Said | null,
   replay: {
@@ -39,7 +50,7 @@ const inputOf = (
     plan: event.plan,
     ingestStatus: event.ingestStatus,
     ingestError: event.ingestError,
-    requestId: event.requestId,
+    requestId,
     deliveryIds: event.deliveryIds,
     replayedAt: replay.at,
     replayError: replay.error,
@@ -67,18 +78,31 @@ export const run = Effect.fn("Checker.run")(function* (
     event: StoredEvent,
   ) {
     const mine = arrivals.get(event.id) ?? [];
+    if (
+      event.ingestStatus === null &&
+      mine.length === 0 &&
+      forgettable(event.sentAt, now)
+    ) {
+      return { _tag: "Forget" as const, event };
+    }
+    // Ingest's answer may not have been recorded (the tick stopped first);
+    // then the request is the one its attempts name.
+    const requestId =
+      event.requestId ??
+      mine.find((arrival) => arrival.requestId !== null)?.requestId ??
+      null;
     let said = event.said;
     let replay = { at: event.replayedAt, error: event.replayError };
-    let result = Check.check(inputOf(event, mine, said, replay, now));
+    const inputNow = () => inputOf(event, requestId, mine, said, replay, now);
+    let result = Check.check(inputNow());
     let unread = false;
 
-    if (result.needsApi && event.requestId !== null) {
+    if (result.needsApi && requestId !== null) {
       if (yield* budget.take) {
-        const read = yield* service.deliveries(event.requestId).pipe(
-          Effect.map(
-            (deliveries) =>
-              new Said({ readAt: DateTime.toEpochMillis(now), deliveries }),
-          ),
+        // When the read starts: what arrived before it, it can account for.
+        const readAt = yield* Clock.currentTimeMillis;
+        const read = yield* service.deliveries(requestId).pipe(
+          Effect.map((deliveries) => new Said({ readAt, deliveries })),
           Effect.tapError((error) =>
             Effect.logWarning("could not read the API", error),
           ),
@@ -92,7 +116,7 @@ export const run = Effect.fn("Checker.run")(function* (
       } else {
         unread = true;
       }
-      result = Check.check(inputOf(event, mine, said, replay, now));
+      result = Check.check(inputNow());
     }
 
     if (result.needsReplay !== null && (yield* budget.take)) {
@@ -107,7 +131,7 @@ export const run = Effect.fn("Checker.run")(function* (
             replayed.failure.status === null || replayed.failure.status >= 500
             ? replay
             : { at: null, error: replayed.failure.message };
-      result = Check.check(inputOf(event, mine, said, replay, now));
+      result = Check.check(inputNow());
     }
 
     const pastDeadline =
@@ -118,6 +142,7 @@ export const run = Effect.fn("Checker.run")(function* (
       result.verdict === "wrong" && unread && said === null && !pastDeadline;
     const checked: Checked = {
       id: event.id,
+      revision: event.revision,
       verdict: hold ? "open" : result.verdict,
       finding: hold ? null : result.finding,
       steps: result.steps,
@@ -129,11 +154,22 @@ export const run = Effect.fn("Checker.run")(function* (
       firstAttemptMillis: result.firstAttemptMillis,
       repeats: result.repeats,
     };
-    return checked;
+    return { _tag: "Save" as const, checked };
   });
 
-  const checked = yield* Effect.forEach(due, checkOne, { concurrency: 6 });
-  yield* ledger.save(checked);
+  const outcomes = yield* Effect.forEach(due, checkOne, { concurrency: 6 });
+  yield* ledger.save(
+    outcomes.flatMap((outcome) =>
+      outcome._tag === "Save" ? [outcome.checked] : [],
+    ),
+  );
+  yield* ledger.forget(
+    outcomes.flatMap((outcome) =>
+      outcome._tag === "Forget"
+        ? [{ id: outcome.event.id, sentAt: outcome.event.sentAt }]
+        : [],
+    ),
+  );
   yield* ledger.beat("checked", now);
-  return checked.length;
+  return outcomes.length;
 });

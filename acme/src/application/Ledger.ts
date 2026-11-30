@@ -7,6 +7,12 @@
  * values and nothing holds a transaction, so many rows are written in one
  * statement each, and every read is by an index. The report reads only the
  * window it covers, the checker only the open events due a check.
+ *
+ * With no transaction, two ticks (the cron and `POST /tick`) can run at
+ * once, and an attempt can arrive while a check runs. So the writes that
+ * decide something are conditional: an event is sent only by the tick
+ * whose write made it (`insert`, `reclaim`), and a check is saved only
+ * over the event as the check read it (`revision`).
  */
 import type {
   CanaryEventId,
@@ -43,15 +49,30 @@ export interface NewEvent {
 /** How ingest answered an event. */
 export interface Sending {
   readonly id: CanaryEventId;
+  /** When the tick that sent it did: its answer is kept only over that tick's send. */
+  readonly sentAt: DateTime.Utc;
   readonly ingestStatus: number;
   readonly ingestError: string | null;
   readonly requestId: string | null;
   readonly deliveryIds: ReadonlyArray<string> | null;
 }
 
+/**
+ * An event already kept, as the sender sees it: whether ingest's answer to
+ * it was recorded, and whether anything arrived for it.
+ */
+export interface Reservation {
+  /** When the tick that kept it did. */
+  readonly sentAt: DateTime.Utc;
+  readonly answered: boolean;
+  readonly arrived: boolean;
+}
+
 /** An event as it is kept. */
 export interface StoredEvent {
   readonly id: CanaryEventId;
+  /** Counted up by every write a check reads; a check is saved only over the one it read. */
+  readonly revision: number;
   readonly scenario: string;
   readonly sentAt: DateTime.Utc;
   readonly deadline: DateTime.Utc;
@@ -72,6 +93,8 @@ export interface StoredEvent {
 /** What a check of an event came to. */
 export interface Checked {
   readonly id: CanaryEventId;
+  /** The event's revision when the check read it. */
+  readonly revision: number;
   readonly verdict: CanaryVerdict;
   readonly finding: string | null;
   readonly steps: ReadonlyArray<CanaryStep>;
@@ -118,23 +141,52 @@ export interface Heartbeat {
 export class Ledger extends Context.Service<
   Ledger,
   {
-    /** Which of these events have been sent already. */
+    /** Which of these events are kept already, and how each stands. */
     readonly existing: (
       ids: ReadonlyArray<CanaryEventId>,
-    ) => Effect.Effect<ReadonlySet<string>, LedgerError>;
-    /** Keeps events about to be sent, before they are: a receiver must know one when its first attempt arrives. */
+    ) => Effect.Effect<ReadonlyMap<string, Reservation>, LedgerError>;
+    /**
+     * Keeps events about to be sent, before they are: a receiver must know
+     * one when its first attempt arrives. Says which this call kept: one
+     * already kept, by another tick, is not, and is not this tick's to send.
+     */
     readonly insert: (
       events: ReadonlyArray<NewEvent>,
-    ) => Effect.Effect<void, LedgerError>;
+    ) => Effect.Effect<ReadonlySet<string>, LedgerError>;
+    /**
+     * Makes events kept by a tick that never recorded sending them this
+     * tick's: their moment, deadline and plan replaced. Only where each is
+     * still as `reservedAt` says, with no answer recorded and nothing
+     * arrived; says which it took.
+     */
+    readonly reclaim: (
+      events: ReadonlyArray<{
+        readonly event: NewEvent;
+        readonly reservedAt: DateTime.Utc;
+      }>,
+    ) => Effect.Effect<ReadonlySet<string>, LedgerError>;
+    /** Ingest's answers, each kept only over the send it answers. */
     readonly recordSends: (
       sends: ReadonlyArray<Sending>,
+    ) => Effect.Effect<void, LedgerError>;
+    /**
+     * Deletes events that were kept and never sent: each only while it is
+     * still as `sentAt` says, with no answer recorded and nothing arrived.
+     */
+    readonly forget: (
+      events: ReadonlyArray<{
+        readonly id: CanaryEventId;
+        readonly sentAt: DateTime.Utc;
+      }>,
     ) => Effect.Effect<void, LedgerError>;
     readonly find: (
       id: CanaryEventId,
     ) => Effect.Effect<Option.Option<StoredEvent>, LedgerError>;
     /**
-     * Keeps an arrival, or counts a repeat of one already kept, and makes
-     * its event due a check now if it is open.
+     * Keeps an arrival, or counts a repeat of one already kept, while its
+     * event is kept; counts the event's revision up and makes it due a
+     * check now. An event that came out right is opened again by it, so
+     * the attempt is judged; one that came out wrong stays wrong.
      */
     readonly arrive: (
       id: CanaryEventId,
@@ -151,6 +203,14 @@ export class Ledger extends Context.Service<
       now: DateTime.Utc,
       limit: number,
     ) => Effect.Effect<ReadonlyArray<StoredEvent>, LedgerError>;
+    /**
+     * Saves each check over the event as it read it: only where the event
+     * is still open and at the revision the check read. Anywhere else the
+     * verdict is not saved, and the event stays as it is, due again if
+     * something arrived. What the check learnt of the service (its API's
+     * account, a replay made or refused) is kept either way: a replay is
+     * made once.
+     */
     readonly save: (
       checks: ReadonlyArray<Checked>,
     ) => Effect.Effect<void, LedgerError>;

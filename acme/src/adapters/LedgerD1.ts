@@ -22,6 +22,7 @@ import {
   Ledger,
   LedgerError,
   type NewEvent,
+  type Reservation,
   type Sending,
   type StoredEvent,
 } from "../application/Ledger.ts";
@@ -69,6 +70,7 @@ type ArrivalRow = typeof arrivals.$inferSelect;
 // Our own rows failing to decode is a broken invariant: a defect.
 const toEvent = (row: EventRow): StoredEvent => ({
   id: decodeId(row.id),
+  revision: row.revision,
   scenario: row.scenario,
   sentAt: moment(row.sentAt),
   deadline: moment(row.deadline),
@@ -102,6 +104,15 @@ const toArrival = (row: ArrivalRow): Arrival =>
     repeats: row.repeats,
   });
 
+/** An event about to be sent, as a row of a JSON array to bind. */
+const eventJson = (row: NewEvent) => ({
+  id: row.id,
+  scenario: row.scenario,
+  sentAt: millis(row.sentAt),
+  deadline: millis(row.deadline),
+  plan: encodePlan(row.plan),
+});
+
 /** A list in pieces small enough to bind: D1 binds at most 100 values. */
 const chunks = <A>(items: ReadonlyArray<A>, size = 90): Array<Array<A>> => {
   const out: Array<Array<A>> = [];
@@ -111,8 +122,19 @@ const chunks = <A>(items: ReadonlyArray<A>, size = 90): Array<Array<A>> => {
   return out;
 };
 
-const Count = Schema.Struct({ count: Schema.Number });
-const Value = Schema.Struct({ value: Schema.Number });
+const Timing = Schema.Struct({
+  count: Schema.Number,
+  median: Schema.NullOr(Schema.Number),
+  p99: Schema.NullOr(Schema.Number),
+});
+const Ids = Schema.Array(Schema.Struct({ id: Schema.String }));
+const decodeIdRows = Schema.decodeUnknownSync(Ids);
+const ReservationRow = Schema.Struct({
+  id: Schema.String,
+  sentAt: Schema.Number,
+  answered: Schema.Number,
+  arrived: Schema.Number,
+});
 const WindowRow = Schema.Struct({
   scenario: Schema.String,
   hour: Schema.Number,
@@ -129,15 +151,23 @@ export const layer = Layer.effect(
     const existing = Effect.fn("Ledger.existing")(function* (
       ids: ReadonlyArray<CanaryEventId>,
     ) {
-      const found = new Set<string>();
+      const found = new Map<string, Reservation>();
       for (const chunk of chunks(ids)) {
         const rows = yield* db
-          .select({ id: events.id })
-          .from(events)
-          .where(inArray(events.id, chunk))
+          .all(
+            sql`select id, sent_at as sentAt, ingest_status is not null as answered,
+                exists (select 1 from arrivals where arrivals.event_id = events.id) as arrived
+              from events where id in (select value from json_each(${JSON.stringify(chunk)}))`,
+          )
           .pipe(failing("Ledger.existing"));
-        for (const row of rows) {
-          found.add(row.id);
+        for (const row of Schema.decodeUnknownSync(
+          Schema.Array(ReservationRow),
+        )(rows)) {
+          found.set(row.id, {
+            sentAt: moment(row.sentAt),
+            answered: row.answered !== 0,
+            arrived: row.arrived !== 0,
+          });
         }
       }
       return found;
@@ -147,26 +177,60 @@ export const layer = Layer.effect(
       rows: ReadonlyArray<NewEvent>,
     ) {
       if (rows.length === 0) {
-        return;
+        return new Set<string>();
+      }
+      const json = JSON.stringify(rows.map(eventJson));
+      // A row another tick kept first is skipped, and not returned.
+      const kept = yield* db
+        .all(
+          sql`insert into events (id, scenario, sent_at, deadline, plan, verdict, next_check_at, repeats)
+            select value ->> 'id', value ->> 'scenario', value ->> 'sentAt', value ->> 'deadline', value ->> 'plan', 'open', value ->> 'sentAt', 0
+            from json_each(${json}) where true
+            on conflict (id) do nothing
+            returning id`,
+        )
+        .pipe(failing("Ledger.insert"));
+      return new Set(decodeIdRows(kept).map((row) => row.id));
+    });
+
+    const reclaim = Effect.fn("Ledger.reclaim")(function* (
+      rows: ReadonlyArray<{
+        readonly event: NewEvent;
+        readonly reservedAt: DateTime.Utc;
+      }>,
+    ) {
+      if (rows.length === 0) {
+        return new Set<string>();
       }
       const json = JSON.stringify(
         rows.map((row) => ({
-          id: row.id,
-          scenario: row.scenario,
-          sentAt: millis(row.sentAt),
-          deadline: millis(row.deadline),
-          plan: encodePlan(row.plan),
-          nextCheckAt: millis(row.sentAt),
+          ...eventJson(row.event),
+          reservedAt: millis(row.reservedAt),
         })),
       );
-      yield* db
-        .run(
-          sql`insert into events (id, scenario, sent_at, deadline, plan, verdict, next_check_at, repeats)
-            select value ->> 'id', value ->> 'scenario', value ->> 'sentAt', value ->> 'deadline', value ->> 'plan', 'open', value ->> 'nextCheckAt', 0
-            from json_each(${json}) where true
-            on conflict (id) do nothing`,
+      // `sent_at` is the claim: of two ticks claiming the same row, only
+      // the first finds it as it read it.
+      const taken = yield* db
+        .all(
+          sql`update events set
+              sent_at = claimed.value ->> 'sentAt',
+              deadline = claimed.value ->> 'deadline',
+              plan = claimed.value ->> 'plan',
+              verdict = 'open',
+              finding = null,
+              steps = null,
+              checked_at = null,
+              next_check_at = claimed.value ->> 'sentAt',
+              revision = events.revision + 1
+            from json_each(${json}) as claimed
+            where events.id = claimed.value ->> 'id'
+              and events.sent_at = claimed.value ->> 'reservedAt'
+              and events.ingest_status is null
+              and not exists (select 1 from arrivals where arrivals.event_id = events.id)
+            returning events.id as id`,
         )
-        .pipe(failing("Ledger.insert"));
+        .pipe(failing("Ledger.reclaim"));
+      return new Set(decodeIdRows(taken).map((row) => row.id));
     });
 
     const recordSends = Effect.fn("Ledger.recordSends")(function* (
@@ -178,6 +242,7 @@ export const layer = Layer.effect(
       const json = JSON.stringify(
         sends.map((send) => ({
           id: send.id,
+          sentAt: millis(send.sentAt),
           status: send.ingestStatus,
           error: send.ingestError,
           requestId: send.requestId,
@@ -191,11 +256,35 @@ export const layer = Layer.effect(
               ingest_status = sent.value ->> 'status',
               ingest_error = sent.value ->> 'error',
               request_id = sent.value ->> 'requestId',
-              delivery_ids = sent.value ->> 'deliveryIds'
+              delivery_ids = sent.value ->> 'deliveryIds',
+              revision = events.revision + 1
             from json_each(${json}) as sent
-            where events.id = sent.value ->> 'id'`,
+            where events.id = sent.value ->> 'id'
+              and events.sent_at = sent.value ->> 'sentAt'`,
         )
         .pipe(failing("Ledger.recordSends"));
+    });
+
+    const forget = Effect.fn("Ledger.forget")(function* (
+      rows: ReadonlyArray<{
+        readonly id: CanaryEventId;
+        readonly sentAt: DateTime.Utc;
+      }>,
+    ) {
+      for (const chunk of chunks(rows)) {
+        const json = JSON.stringify(
+          chunk.map((row) => ({ id: row.id, sentAt: millis(row.sentAt) })),
+        );
+        yield* db
+          .run(
+            sql`delete from events
+              where id in (select value ->> 'id' from json_each(${json}))
+                and sent_at = (select value ->> 'sentAt' from json_each(${json}) where value ->> 'id' = events.id)
+                and ingest_status is null
+                and not exists (select 1 from arrivals where arrivals.event_id = events.id)`,
+          )
+          .pipe(failing("Ledger.forget"));
+      }
     });
 
     const find = Effect.fn("Ledger.find")(function* (id: CanaryEventId) {
@@ -213,37 +302,38 @@ export const layer = Layer.effect(
       arrival: Arrival,
     ) {
       const at = millis(arrival.arrivedAt);
-      yield* db
-        .insert(arrivals)
-        .values({
-          eventId: id,
-          receiver: arrival.receiver,
-          deliveryId: arrival.deliveryId ?? "",
-          attempt: arrival.attempt ?? 0,
-          requestId: arrival.requestId,
-          arrivedAt: at,
-          bodyHash: arrival.bodyHash,
-          signatureOk: arrival.signatureOk,
-          missingHeaders: JSON.stringify(arrival.missingHeaders),
-          hopArrived: arrival.hopArrived,
-          answeredStatus: arrival.answeredStatus,
-          answeredDelaySeconds: arrival.answeredDelaySeconds,
-          repeats: 0,
-        })
-        .onConflictDoUpdate({
-          target: [
-            arrivals.eventId,
-            arrivals.receiver,
-            arrivals.deliveryId,
-            arrivals.attempt,
-          ],
-          set: { repeats: sql`${arrivals.repeats} + 1` },
-        })
+      // Kept only while its event is: one pruned meanwhile leaves no row
+      // that nothing would ever delete.
+      const kept = yield* db
+        .all(
+          sql`insert into arrivals (event_id, receiver, delivery_id, attempt, request_id, arrived_at, body_hash,
+              signature_ok, missing_headers, hop_arrived, answered_status, answered_delay_seconds, repeats)
+            select ${id}, ${arrival.receiver}, ${arrival.deliveryId ?? ""}, ${arrival.attempt ?? 0},
+              ${arrival.requestId}, ${at}, ${arrival.bodyHash}, ${arrival.signatureOk ? 1 : 0},
+              ${JSON.stringify(arrival.missingHeaders)}, ${arrival.hopArrived ? 1 : 0},
+              ${arrival.answeredStatus}, ${arrival.answeredDelaySeconds}, 0
+            where exists (select 1 from events where id = ${id})
+            on conflict (event_id, receiver, delivery_id, attempt) do update set repeats = arrivals.repeats + 1
+            returning event_id as id`,
+        )
         .pipe(failing("Ledger.arrive"));
+      if (kept.length === 0) {
+        return;
+      }
+      // After the arrival, never before: a check that read the event
+      // before this write cannot be saved over it, and one that read it
+      // after also read the arrival.
       yield* db
-        .update(events)
-        .set({ nextCheckAt: sql`min(${events.nextCheckAt}, ${at})` })
-        .where(and(eq(events.id, id), eq(events.verdict, "open")))
+        .run(
+          sql`update events set
+              revision = revision + 1,
+              next_check_at = case verdict
+                when 'open' then min(next_check_at, ${at})
+                when 'right' then ${at}
+                else next_check_at end,
+              verdict = case verdict when 'right' then 'open' else verdict end
+            where id = ${id}`,
+        )
         .pipe(failing("Ledger.arrive"));
     });
 
@@ -291,6 +381,7 @@ export const layer = Layer.effect(
         const json = JSON.stringify(
           chunk.map((checked) => ({
             id: checked.id,
+            revision: checked.revision,
             verdict: checked.verdict,
             finding: checked.finding,
             steps: encodeSteps(checked.steps),
@@ -304,24 +395,31 @@ export const layer = Layer.effect(
             repeats: checked.repeats,
           })),
         );
-        // An attempt that arrived while the check ran made the event due
-        // again; a later wake-up does not undo that.
+        // `current`: the event is as the check read it. Every expression
+        // reads the row as it was before this statement, so they agree.
+        const current = `(events.verdict = 'open' and events.revision = (checked.value ->> 'revision'))`;
+        const ifCurrent = (column: string, field: string) =>
+          sql.raw(
+            `case when ${current} then checked.value ->> '${field}' else events.${column} end`,
+          );
         yield* db
           .run(
             sql`update events set
-                verdict = checked.value ->> 'verdict',
-                finding = checked.value ->> 'finding',
-                steps = checked.value ->> 'steps',
-                checked_at = checked.value ->> 'checkedAt',
-                next_check_at = case
-                  when events.next_check_at > (checked.value ->> 'checkedAt')
-                    then min(events.next_check_at, checked.value ->> 'nextCheckAt')
-                  else checked.value ->> 'nextCheckAt' end,
-                said = checked.value ->> 'said',
-                replayed_at = checked.value ->> 'replayedAt',
-                replay_error = checked.value ->> 'replayError',
-                first_attempt_millis = checked.value ->> 'firstAttemptMillis',
-                repeats = checked.value ->> 'repeats'
+                verdict = ${ifCurrent("verdict", "verdict")},
+                finding = ${ifCurrent("finding", "finding")},
+                steps = ${ifCurrent("steps", "steps")},
+                checked_at = ${ifCurrent("checked_at", "checkedAt")},
+                next_check_at = ${ifCurrent("next_check_at", "nextCheckAt")},
+                first_attempt_millis = ${ifCurrent("first_attempt_millis", "firstAttemptMillis")},
+                repeats = ${ifCurrent("repeats", "repeats")},
+                revision = case when ${sql.raw(current)} then events.revision + 1 else events.revision end,
+                said = case
+                  when checked.value ->> 'said' is null then events.said
+                  when events.said is null then checked.value ->> 'said'
+                  when (checked.value ->> 'said') ->> 'readAt' > events.said ->> 'readAt' then checked.value ->> 'said'
+                  else events.said end,
+                replayed_at = coalesce(events.replayed_at, checked.value ->> 'replayedAt'),
+                replay_error = coalesce(events.replay_error, checked.value ->> 'replayError')
               from json_each(${json}) as checked
               where events.id = checked.value ->> 'id'`,
           )
@@ -352,36 +450,30 @@ export const layer = Layer.effect(
         repeats: row.repeats ?? 0,
       }));
 
-      const timed = sql`${range} and first_attempt_millis is not null`;
-      const [total] = Schema.decodeUnknownSync(Schema.Array(Count))(
+      // The count and both ranks in one statement, so they are of one
+      // moment: a check saved between them cannot skew a rank.
+      const [timing] = Schema.decodeUnknownSync(Schema.Array(Timing))(
         yield* db
           .all(
-            sql`select count(*) as count from events indexed by events_window where ${timed}`,
+            sql`with timed as (
+                select first_attempt_millis as value,
+                  row_number() over (order by first_attempt_millis) - 1 as rank,
+                  count(*) over () as count
+                from events indexed by events_window
+                where ${range} and first_attempt_millis is not null
+              )
+              select count(*) as count,
+                (select value from timed where rank = (count - 1) / 2) as median,
+                (select value from timed where rank = min(count - 1, (count * 99 + 99) / 100 - 1)) as p99
+              from timed`,
           )
           .pipe(failing("Ledger.window")),
       );
-      const howMany = total?.count ?? 0;
-      if (howMany === 0) {
+      if (timing === undefined || timing.count === 0) {
         return { counts, firstAttemptMillis: null };
       }
-      const at = (rank: number) =>
-        db
-          .all(
-            sql`select first_attempt_millis as value from events indexed by events_window
-              where ${timed} order by first_attempt_millis limit 1 offset ${rank}`,
-          )
-          .pipe(
-            failing("Ledger.window"),
-            Effect.map(
-              (found) =>
-                Schema.decodeUnknownSync(Schema.Array(Value))(found)[0]
-                  ?.value ?? 0,
-            ),
-          );
-      const median = yield* at(Math.floor((howMany - 1) / 2));
-      const p99 = yield* at(
-        Math.min(howMany - 1, Math.ceil(howMany * 0.99) - 1),
-      );
+      const median = timing.median ?? 0;
+      const p99 = timing.p99 ?? 0;
       return {
         counts,
         firstAttemptMillis: { median, p99 },
@@ -486,7 +578,9 @@ export const layer = Layer.effect(
     return Ledger.of({
       existing,
       insert,
+      reclaim,
       recordSends,
+      forget,
       find,
       arrive,
       arrivals: arrivalsOf,

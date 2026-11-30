@@ -67,9 +67,13 @@ export class Target extends Context.Service<
         if (known !== null && now - known.at < keptMillis) {
           return Option.some(known.value);
         }
-        if (!(yield* budget.take) || !(yield* budget.take)) {
+        // Two lookups, paid for together or not at all: one paid for and
+        // never made would be counted as a fetch.
+        if ((yield* budget.left) < 2) {
           return Option.fromNullishOr(known?.value);
         }
+        yield* budget.take;
+        yield* budget.take;
         const found = yield* Effect.all([service.ingestOrigin, address]).pipe(
           Effect.map(
             ([origin, at]) => `${origin.replace(/\/+$/, "")}/in/${at}`,

@@ -21,7 +21,9 @@ on:
       - ".github/workflows/acme.yml"
   workflow_dispatch:
 
-# One run at a time, in order: an older run never deploys over a newer one.
+# One run at a time, in order: a run waiting is replaced by a newer one.
+# A re-run of an older run still checks out its own commit, so the deploy
+# also refuses a commit older than one on `main` that changes Acme.
 concurrency:
   group: acme-${{ github.ref }}
   cancel-in-progress: false
@@ -75,7 +77,22 @@ jobs:
       ACME_FETCH_BUDGET: ${{ vars.ACME_FETCH_BUDGET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The history, to tell whether `main` has moved on past this commit.
+          fetch-depth: 0
       - uses: ./.github/actions/setup
+      - name: Refuse to deploy over a newer commit
+        run: |
+          # A re-run of an older run deploys its own commit. Once `main` has
+          # a newer one that changes Acme, that one's run deploys it, and
+          # this one must not put the older back. A commit that changes
+          # nothing of Acme's is no reason to refuse.
+          git fetch --no-tags --quiet origin main
+          newer=$(git log --format=%h "$GITHUB_SHA..origin/main" -- acme packages/api/src/Canary.ts .github/workflows/acme.yml)
+          if [ -n "$newer" ]; then
+            echo "::error::main has newer commits that change Acme ($(echo $newer)): run the workflow on main instead of re-running this one"
+            exit 1
+          fi
       - name: Deploy
         id: deploy
         run: |

@@ -66,7 +66,7 @@ it.effect(
       // A second tick in the same minute keeps nothing twice.
       yield* ledger.insert([event]);
       expect([
-        ...(yield* ledger.existing([event.id, CanaryEventId.make("x")])),
+        ...(yield* ledger.existing([event.id, CanaryEventId.make("x")])).keys(),
       ]).toEqual([event.id]);
       const kept = Option.getOrThrow(yield* ledger.find(event.id));
       expect(kept.verdict).toBe("open");
@@ -76,6 +76,7 @@ it.effect(
       yield* ledger.recordSends([
         {
           id: event.id,
+          sentAt: noon,
           ingestStatus: 200,
           ingestError: null,
           requestId: "req_1",
@@ -99,6 +100,7 @@ it.effect(
       yield* ledger.save([
         {
           id: event.id,
+          revision: 0,
           verdict: "open",
           finding: null,
           steps: [],
@@ -150,6 +152,7 @@ it.effect("saves a check whole: steps, the API's account, the replay", () =>
     yield* ledger.save([
       {
         id: event.id,
+        revision: 0,
         verdict: "wrong",
         finding: "Attempt 2 (retry): 94 s late.",
         steps: [step],
@@ -254,6 +257,7 @@ it.effect(
         repeats: number,
       ) => ({
         id: nth(events, index).id,
+        revision: 0,
         verdict,
         finding: null,
         steps: [],
@@ -307,6 +311,7 @@ it.effect(
       yield* ledger.insert(events);
       const close = (index: number, verdict: "right" | "wrong") => ({
         id: nth(events, index).id,
+        revision: 0,
         verdict,
         finding: null,
         steps: [],
@@ -318,12 +323,13 @@ it.effect(
         firstAttemptMillis: null,
         repeats: 0,
       });
+      // An arrival before its event closed: after, it would open it again.
+      yield* ledger.arrive(nth(events, 0).id, arrival(1, old));
       yield* ledger.save([
-        close(0, "right"),
+        { ...close(0, "right"), revision: 1 },
         close(1, "wrong"),
         close(3, "right"),
       ]);
-      yield* ledger.arrive(nth(events, 0).id, arrival(1, old));
       const minute = Schedule.minuteOf(noon);
       const pruned = yield* ledger.prune({
         rightBefore: EventIds.before(minute - 7 * 24 * 60),
@@ -332,7 +338,7 @@ it.effect(
       });
       expect(pruned).toBe(1);
       const left = yield* ledger.existing(events.map((event) => event.id));
-      expect([...left].sort()).toEqual(
+      expect([...left.keys()].sort()).toEqual(
         [nth(events, 1).id, nth(events, 2).id, nth(events, 3).id].sort(),
       );
       expect((yield* ledger.arrivals([nth(events, 0).id])).size).toBe(0);
@@ -354,4 +360,206 @@ it.effect("remembers when it last sent and checked", () =>
       lastCheckedAt: plus(noon, 61),
     });
   }).pipe(Effect.provide(TestLedger)),
+);
+
+/** A check of an event, saved with the revision it read. */
+const checkOf = (
+  event: NewEvent,
+  revision: number,
+  verdict: "open" | "right" | "wrong",
+  checkedAt: DateTime.Utc,
+) => ({
+  id: event.id,
+  revision,
+  verdict,
+  finding: verdict === "wrong" ? "Attempt 1 (retry): never arrived." : null,
+  steps: [],
+  checkedAt,
+  nextCheckAt: plus(checkedAt, 3600),
+  said: null,
+  replayedAt: null,
+  replayError: null,
+  firstAttemptMillis: null,
+  repeats: 0,
+});
+
+it.effect("an event is kept by one call only, and says so", () =>
+  Effect.gen(function* () {
+    const ledger = yield* Ledger;
+    const event = eventAt(retry, noon);
+    const other = eventAt(steady, noon);
+    expect([...(yield* ledger.insert([event]))]).toEqual([event.id]);
+    // A second tick in the same minute keeps, and so sends, only the new one.
+    expect([...(yield* ledger.insert([event, other]))]).toEqual([other.id]);
+  }).pipe(Effect.provide(TestLedger)),
+);
+
+it.effect(
+  "an attempt that arrives while a check runs is not lost: the check is not saved over it",
+  () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger;
+      const event = eventAt(retry, noon);
+      yield* ledger.insert([event]);
+      const [read] = yield* ledger.due(plus(noon, 10), 10);
+      expect(read?.revision).toBe(0);
+      // It arrives after the check read the event and its arrivals.
+      yield* ledger.arrive(event.id, arrival(1, plus(noon, 11)));
+      yield* ledger.save([checkOf(event, 0, "right", plus(noon, 10))]);
+      const kept = Option.getOrThrow(yield* ledger.find(event.id));
+      expect(kept.verdict).toBe("open");
+      expect(kept.checkedAt).toBeNull();
+      // And it is due at once, to be checked with the attempt.
+      expect(
+        (yield* ledger.due(plus(noon, 12), 10)).map((one) => one.id),
+      ).toEqual([event.id]);
+      // A check that read it with the attempt is saved.
+      yield* ledger.save([checkOf(event, 1, "right", plus(noon, 12))]);
+      expect(Option.getOrThrow(yield* ledger.find(event.id)).verdict).toBe(
+        "right",
+      );
+    }).pipe(Effect.provide(TestLedger)),
+);
+
+it.effect(
+  "a check that read an older revision never overwrites a verdict, but keeps a replay it made",
+  () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger;
+      const event = eventAt(retry, noon);
+      yield* ledger.insert([event]);
+      yield* ledger.save([checkOf(event, 0, "right", plus(noon, 10))]);
+      // A check that overlapped it, and read the event as it was.
+      yield* ledger.save([
+        {
+          ...checkOf(event, 0, "wrong", plus(noon, 11)),
+          replayedAt: plus(noon, 11),
+        },
+      ]);
+      const kept = Option.getOrThrow(yield* ledger.find(event.id));
+      expect(kept.verdict).toBe("right");
+      expect(kept.finding).toBeNull();
+      expect(kept.checkedAt).toEqual(plus(noon, 10));
+      // The replay was made: it is never asked for again.
+      expect(kept.replayedAt).toEqual(plus(noon, 11));
+    }).pipe(Effect.provide(TestLedger)),
+);
+
+it.effect(
+  "an attempt after an event came out right opens it again; after wrong it stays wrong",
+  () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger;
+      const right = eventAt(retry, noon, 0);
+      const wrong = eventAt(retry, noon, 1);
+      yield* ledger.insert([right, wrong]);
+      yield* ledger.save([
+        checkOf(right, 0, "right", plus(noon, 60)),
+        checkOf(wrong, 0, "wrong", plus(noon, 60)),
+      ]);
+      expect(yield* ledger.due(plus(noon, 120), 10)).toHaveLength(0);
+      yield* ledger.arrive(right.id, arrival(2, plus(noon, 300)));
+      yield* ledger.arrive(wrong.id, arrival(2, plus(noon, 300)));
+      const due = yield* ledger.due(plus(noon, 300), 10);
+      expect(due.map((one) => [one.id, one.verdict])).toEqual([
+        [right.id, "open"],
+      ]);
+      expect(Option.getOrThrow(yield* ledger.find(wrong.id)).verdict).toBe(
+        "wrong",
+      );
+    }).pipe(Effect.provide(TestLedger)),
+);
+
+it.effect("an arrival for an event no longer kept is not kept either", () =>
+  Effect.gen(function* () {
+    const ledger = yield* Ledger;
+    const event = eventAt(retry, noon);
+    yield* ledger.arrive(event.id, arrival(1, plus(noon, 2)));
+    expect((yield* ledger.arrivals([event.id])).size).toBe(0);
+  }).pipe(Effect.provide(TestLedger)),
+);
+
+it.effect(
+  "an event kept and never answered is claimed by one tick only, and forgotten only as it was read",
+  () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger;
+      const event = eventAt(steady, noon);
+      const arrived = eventAt(steady, noon, 1);
+      const answered = eventAt(steady, noon, 2);
+      yield* ledger.insert([event, arrived, answered]);
+      yield* ledger.arrive(arrived.id, arrival(1, plus(noon, 5)));
+      yield* ledger.recordSends([
+        {
+          id: answered.id,
+          sentAt: noon,
+          ingestStatus: 200,
+          ingestError: null,
+          requestId: "req_1",
+          deliveryIds: ["dlv_1"],
+        },
+      ]);
+      const reservations = yield* ledger.existing([
+        event.id,
+        arrived.id,
+        answered.id,
+      ]);
+      expect(
+        [...reservations.values()].map((one) => [one.answered, one.arrived]),
+      ).toEqual([
+        [false, false],
+        [false, true],
+        [true, false],
+      ]);
+
+      const later = plus(noon, 120);
+      const again = (of: NewEvent) => ({
+        event: { ...of, sentAt: later, deadline: plus(later, 600) },
+        reservedAt: noon,
+      });
+      // Only the one that nothing shows was sent; and only once.
+      expect([
+        ...(yield* ledger.reclaim([
+          again(event),
+          again(arrived),
+          again(answered),
+        ])),
+      ]).toEqual([event.id]);
+      expect((yield* ledger.reclaim([again(event)])).size).toBe(0);
+      const claimed = Option.getOrThrow(yield* ledger.find(event.id));
+      expect(claimed.sentAt).toEqual(later);
+      expect(claimed.deadline).toEqual(plus(later, 600));
+      // The tick that kept it first, answered late, does not write over it.
+      yield* ledger.recordSends([
+        {
+          id: event.id,
+          sentAt: noon,
+          ingestStatus: 200,
+          ingestError: null,
+          requestId: "req_old",
+          deliveryIds: [],
+        },
+      ]);
+      expect(Option.getOrThrow(yield* ledger.find(event.id)).requestId).toBe(
+        null,
+      );
+
+      // Forgotten only as it was read, and never with an answer or an arrival.
+      yield* ledger.forget([
+        { id: event.id, sentAt: noon },
+        { id: arrived.id, sentAt: noon },
+        { id: answered.id, sentAt: noon },
+      ]);
+      expect(
+        [
+          ...(yield* ledger.existing([
+            event.id,
+            arrived.id,
+            answered.id,
+          ])).keys(),
+        ].sort(),
+      ).toEqual([event.id, arrived.id, answered.id].sort());
+      yield* ledger.forget([{ id: event.id, sentAt: later }]);
+      expect(Option.isNone(yield* ledger.find(event.id))).toBe(true);
+    }).pipe(Effect.provide(TestLedger)),
 );

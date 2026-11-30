@@ -21,6 +21,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { RuntimeContext, Stage } from "alchemy";
 import {
   Config,
+  ConfigProvider,
   DateTime,
   Effect,
   Layer,
@@ -33,7 +34,8 @@ import { Etag, FetchHttpClient, HttpPlatform, HttpRouter } from "effect/http";
 import * as LedgerD1 from "./adapters/LedgerD1.ts";
 import { LedgerDatabase } from "./adapters/LedgerDatabase.ts";
 import * as ServiceHttp from "./adapters/ServiceHttp.ts";
-import { Settings } from "./application/Settings.ts";
+import { FetchBudgetFromString } from "./application/Budget.ts";
+import { refusal, Settings } from "./application/Settings.ts";
 import { Target } from "./application/Target.ts";
 import * as Tick from "./application/Tick.ts";
 import { documentedSeconds, WaitsFromString } from "./domain/RetryWaits.ts";
@@ -57,7 +59,7 @@ const named = Effect.serviceOption(Stage).pipe(
   ),
 );
 
-const settings = Config.all({
+const read = Config.all({
   apiUrl: Config.String("ACME_API_URL"),
   environmentId: Config.String("ACME_ENVIRONMENT_ID"),
   apiKey: Config.option(Config.Redacted("ACME_API_KEY")),
@@ -67,8 +69,20 @@ const settings = Config.all({
   ),
   volume: Config.Number("ACME_VOLUME").pipe(Config.withDefault(1)),
   steadySample: Config.Int("ACME_STEADY_SAMPLE").pipe(Config.withDefault(10)),
-  fetchBudget: Config.Int("ACME_FETCH_BUDGET").pipe(Config.withDefault(40)),
+  fetchBudget: Config.schema(FetchBudgetFromString, "ACME_FETCH_BUDGET").pipe(
+    Config.withDefault(40),
+  ),
 });
+
+/** The settings, refused whole if the key would be sent in the clear. */
+const settings = read.pipe(
+  Config.flatMap((given) => {
+    const problem = refusal(given.apiUrl, Option.isSome(given.apiKey));
+    return problem === null
+      ? Config.succeed(given)
+      : Config.fail(new ConfigProvider.SourceError({ message: problem }));
+  }),
+);
 
 export default class AcmeWorker extends Cloudflare.Worker<AcmeWorker>()(
   "Acme",
@@ -78,7 +92,7 @@ export default class AcmeWorker extends Cloudflare.Worker<AcmeWorker>()(
     ...named,
   })),
   Effect.gen(function* () {
-    const read = yield* settings;
+    const given = yield* settings;
     const db = yield* LedgerResource.bind;
     const env = yield* Cloudflare.Workers.WorkerEnvironment;
     const secret: unknown = env[signingSecretBinding];
@@ -88,8 +102,8 @@ export default class AcmeWorker extends Cloudflare.Worker<AcmeWorker>()(
 
     const Base = Layer.mergeAll(
       Layer.succeed(Settings, {
-        ...read,
-        apiKey: Option.getOrNull(read.apiKey),
+        ...given,
+        apiKey: Option.getOrNull(given.apiKey),
         signingSecret: Redacted.make(typeof secret === "string" ? secret : ""),
         origin: typeof ownUrl === "string" ? ownUrl.replace(/\/+$/, "") : "",
       }),
@@ -107,7 +121,11 @@ export default class AcmeWorker extends Cloudflare.Worker<AcmeWorker>()(
     yield* Cloudflare.Workers.cron("* * * * *", () =>
       DateTime.now.pipe(
         Effect.flatMap(Tick.run),
-        Effect.tap((result) => Effect.logInfo("tick", result)),
+        Effect.tap((result) =>
+          result.sendFailed === null
+            ? Effect.logInfo("tick", result)
+            : Effect.logError("tick could not send", result),
+        ),
         Effect.tapCause((cause) => Effect.logError("tick failed", cause)),
         Effect.provideContext(services),
       ),

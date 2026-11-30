@@ -33,6 +33,7 @@ CREATE TABLE `events` (
 	`steps` text,
 	`checked_at` integer,
 	`next_check_at` integer NOT NULL,
+	`revision` integer DEFAULT 0 NOT NULL,
 	`first_attempt_millis` integer,
 	`repeats` integer DEFAULT 0 NOT NULL
 );

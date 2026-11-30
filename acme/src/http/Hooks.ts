@@ -1,7 +1,8 @@
 /**
  * Acme's own routes beside the contract: the receivers the service
  * delivers to, `/hooks/<receiver>`, and `POST /tick`, which runs one tick
- * now and says what it did (a local `alchemy dev` may not fire crons, and
+ * now and says what it did (503 if it could not send, or its ledger could
+ * not answer) (a local `alchemy dev` may not fire crons, and
  * after a deploy it is the quickest way to see Acme work).
  *
  * A receiver answers after the delay its plan says, so a slow answer is
@@ -63,7 +64,18 @@ const tick = Effect.gen(function* () {
     );
   }
   const result = yield* DateTime.now.pipe(Effect.flatMap(Tick.run));
-  return HttpServerResponse.jsonUnsafe(result);
+  // Checked and pruned, but could not send: a failure, said with what the
+  // tick did.
+  return result.sendFailed === null
+    ? HttpServerResponse.jsonUnsafe(result)
+    : HttpServerResponse.jsonUnsafe(
+        {
+          _tag: "CanaryUnavailable",
+          message: `Acme could not send: ${result.sendFailed}`,
+          tick: result,
+        },
+        { status: 503 },
+      );
 }).pipe(
   Effect.catchTag("LedgerError", (error) =>
     Effect.succeed(

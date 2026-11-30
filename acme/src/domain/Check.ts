@@ -16,7 +16,14 @@
  * they fell.
  *
  * An event is `open` until every step is right or one is wrong, or its
- * deadline passes, when whatever is still open is wrong. Every sentence
+ * deadline passes, when whatever is still open is wrong. A `wrong` stays
+ * wrong; a `right` is checked again if anything arrives for it later
+ * (`Ledger.arrive`), so an attempt that should not have been made is
+ * still judged.
+ *
+ * Acme's own failings are never the service's: an event whose sending Acme
+ * did not record is judged on what arrived for it, and is never wrong for
+ * the answer Acme lost (the Sent step). Every sentence
  * here is short and carries no clock time and no body or header value:
  * the moments are beside it, as times, for the reader to format.
  */
@@ -182,6 +189,8 @@ interface Chain {
   readonly deliveryId: string | null;
   readonly replayDue: string | null;
   readonly apiDue: boolean;
+  /** The replayed attempt arrived and did not succeed. */
+  readonly replayFailed: boolean;
   readonly lastAnswer: DateTime.Utc | null;
 }
 
@@ -342,6 +351,7 @@ const chainOf = (
   let done = settled !== null;
   let replayDue: string | null = null;
   let apiDue = false;
+  let replayFailed = false;
 
   // The replay, once the service agrees it was delivered.
   if (plan.replay && settled === "delivered") {
@@ -372,6 +382,14 @@ const chainOf = (
       );
       attempts = delivered + 1;
       done = replayed !== undefined;
+      // A replayed attempt that did not succeed leaves the delivery to be
+      // retried, so it must not be delivered. No scenario plans one, so
+      // what follows it is not judged: it stays open to its deadline.
+      if (replayed !== undefined && !succeededFor(replayed, destination)) {
+        settled = null;
+        done = false;
+        replayFailed = true;
+      }
     } else if (event.replayError !== null) {
       steps.push(
         replayStep({
@@ -439,6 +457,7 @@ const chainOf = (
     deliveryId,
     replayDue,
     apiDue,
+    replayFailed,
     lastAnswer,
   };
 };
@@ -474,9 +493,10 @@ const intactStep = (
     if (event.requestId !== null && arrival.requestId !== event.requestId) {
       problems.push(`${which}: it carries another request's id`);
     }
-    if (
+    if (arrival.deliveryId === null) {
+      problems.push(`${which}: x-durablehooks-delivery-id did not arrive`);
+    } else if (
       event.deliveryIds !== null &&
-      arrival.deliveryId !== null &&
       !event.deliveryIds.includes(arrival.deliveryId)
     ) {
       problems.push(`${which}: its delivery id is not one ingest made`);
@@ -556,6 +576,18 @@ const settledStep = (
     sawAt: chain.lastAnswer,
     said: saidText,
   };
+  if (
+    chain.replayFailed &&
+    said !== undefined &&
+    saidFresh &&
+    said.status === "delivered"
+  ) {
+    return step({
+      ...base,
+      verdict: "wrong",
+      finding: "the service says delivered, though the replayed attempt failed",
+    });
+  }
   if (!chain.done) {
     return step({
       ...base,
@@ -591,6 +623,14 @@ const settledStep = (
       finding: `the service says ${said.status}`,
     });
   }
+  // The delivery the API lists must be the one whose attempts arrived.
+  if (chain.deliveryId !== null && said.id !== chain.deliveryId) {
+    return step({
+      ...base,
+      verdict: "wrong",
+      finding: `the service lists another delivery for ${name} than the one that arrived`,
+    });
+  }
   if (said.attemptCount !== chain.attempts) {
     const beyond = said.attempts
       .map((attempt) => attempt.number)
@@ -608,7 +648,7 @@ const settledStep = (
 };
 
 const sentStep = (input: CheckInput): CanaryStep => {
-  const { event, now } = input;
+  const { event } = input;
   const base = {
     name: "Sent",
     expected: "Ingest stores it and answers 200.",
@@ -618,13 +658,21 @@ const sentStep = (input: CheckInput): CanaryStep => {
     return step({ ...base, saw: "Answered 200.", verdict: "right" });
   }
   if (event.ingestStatus === null) {
-    const silent =
-      millis(now) - millis(event.sentAt) > Duration.toMillis(ingestWithin);
+    // Acme did not record ingest's answer: its tick stopped first, or is
+    // still sending. Attempts that arrived show ingest stored it; without
+    // them nothing is known, and the sender sends it again or lets it go
+    // (`Sender.ts`). Neither is the service's doing.
+    if (input.arrivals.length > 0) {
+      return step({
+        ...base,
+        saw: "Acme did not record ingest's answer, but attempts of it arrived.",
+        verdict: "right",
+      });
+    }
     return step({
       ...base,
       expectedBy: plus(event.sentAt, Duration.toSeconds(ingestWithin)),
-      verdict: silent ? "wrong" : "open",
-      finding: silent ? "no answer from ingest was recorded" : null,
+      verdict: "open",
     });
   }
   if (event.ingestStatus === 0) {
@@ -729,10 +777,16 @@ export const check = (input: CheckInput): CheckResult => {
 
   const sent = sentStep(input);
   if (sent.verdict !== "right") {
+    const answerBy = plus(event.sentAt, Duration.toSeconds(ingestWithin));
     return finish(input, [sent], {
       firstAttemptMillis,
       repeats,
-      waits: [plus(event.sentAt, Duration.toSeconds(ingestWithin))],
+      // Still waiting for an answer that was not recorded: once a minute.
+      waits: [
+        millis(answerBy) > millis(input.now)
+          ? answerBy
+          : plus(input.now, Duration.toSeconds(ingestWithin)),
+      ],
       needsApi: false,
       needsReplay: null,
     });

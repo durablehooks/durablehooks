@@ -281,10 +281,26 @@ it.effect("with no signing secret, no token verifies", () =>
 it.effect("a receiver keeps nothing for an event it does not know", () =>
   Effect.gen(function* () {
     const ledger = yield* Ledger;
+    // Signed as Acme signs, with the event's own token: only the ledger
+    // can say it is not one Acme sent.
+    const webhook = yield* Webhook.build({
+      kind: "json",
+      provider: "stripe",
+      eventId: "19700101T0000Z-steady-00",
+      scenario: "steady",
+      sentAt: yield* DateTime.now,
+      secret: signingSecret,
+    });
+    expect(Option.isSome(yield* Receiver.claims(webhook.headers))).toBe(true);
     const answer = yield* Receiver.receive({
       receiver: "steady",
-      headers: { "x-acme-event": "19700101T0000Z-steady-00" },
-      body: new Uint8Array(),
+      headers: {
+        ...webhook.headers,
+        "x-durablehooks-delivery-id": "dlv_1",
+        "x-durablehooks-request-id": "req_1",
+        "x-durablehooks-attempt": "1",
+      },
+      body: webhook.body,
     });
     expect(answer.status).toBe(404);
     const malformed = yield* Receiver.receive({

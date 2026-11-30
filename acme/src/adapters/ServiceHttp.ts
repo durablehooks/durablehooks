@@ -71,6 +71,10 @@ const IngestRefusal = Schema.Struct({ error: Schema.String });
 /** The most of a refusal's words kept with an event. */
 const refusalLength = 200;
 
+/**
+ * How long a call may take, its whole answer read: a service that sends
+ * its headers and then never finishes its body must not hold a tick.
+ */
 const timeout = Duration.seconds(20);
 
 export const layer = Layer.effect(
@@ -114,33 +118,53 @@ export const layer = Layer.effect(
       request: HttpClientRequest.HttpClientRequest,
       schema: S,
     ) =>
-      client.execute(authorized(HttpClientRequest.acceptJson(request))).pipe(
-        Effect.timeout(timeout),
-        Effect.mapError(
-          (cause) =>
-            new ServiceError({
-              operation,
-              status: null,
-              message: cause.message,
+      Effect.suspend(() => {
+        // The status, once the headers are in: a body that never ends is
+        // still said to have come with it.
+        let status: number | null = null;
+        return client
+          .execute(authorized(HttpClientRequest.acceptJson(request)))
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ServiceError({
+                  operation,
+                  status: null,
+                  message: cause.message,
+                }),
+            ),
+            Effect.flatMap((response) => {
+              status = response.status;
+              return response.status >= 200 && response.status < 300
+                ? response.json.pipe(
+                    Effect.flatMap(Schema.decodeUnknownEffect(schema)),
+                    Effect.mapError(
+                      (cause) =>
+                        new ServiceError({
+                          operation,
+                          status: response.status,
+                          message: `its answer could not be read: ${cause.message}`,
+                        }),
+                    ),
+                  )
+                : refusal(operation, response);
             }),
-        ),
-        Effect.flatMap((response) =>
-          response.status >= 200 && response.status < 300
-            ? response.json.pipe(
-                Effect.flatMap(Schema.decodeUnknownEffect(schema)),
-                Effect.mapError(
-                  (cause) =>
-                    new ServiceError({
-                      operation,
-                      status: response.status,
-                      message: `its answer could not be read: ${cause.message}`,
-                    }),
+            Effect.timeoutOrElse({
+              duration: timeout,
+              orElse: () =>
+                Effect.fail(
+                  new ServiceError({
+                    operation,
+                    status,
+                    message:
+                      status === null
+                        ? `no answer within ${Duration.format(timeout)}`
+                        : `its answer did not finish within ${Duration.format(timeout)}`,
+                  }),
                 ),
-              )
-            : refusal(operation, response),
-        ),
-        Effect.withSpan(`Service.${operation}`),
-      );
+            }),
+          );
+      }).pipe(Effect.withSpan(`Service.${operation}`));
 
     const ingestOrigin = call(
       "addresses",
@@ -173,61 +197,75 @@ export const layer = Layer.effect(
       ).pipe(Effect.asVoid);
 
     const send = (url: string, webhook: Webhook): Effect.Effect<Ingested> =>
-      client
-        .execute(
-          HttpClientRequest.post(url).pipe(
-            HttpClientRequest.setHeaders(webhook.headers),
-            HttpClientRequest.bodyUint8Array(
-              webhook.body,
-              webhook.headers["content-type"] ?? "application/octet-stream",
+      Effect.suspend(() => {
+        // Once the headers are in, ingest has answered, whatever its body does.
+        let status: number | null = null;
+        return client
+          .execute(
+            HttpClientRequest.post(url).pipe(
+              HttpClientRequest.setHeaders(webhook.headers),
+              HttpClientRequest.bodyUint8Array(
+                webhook.body,
+                webhook.headers["content-type"] ?? "application/octet-stream",
+              ),
             ),
-          ),
-        )
-        .pipe(
-          Effect.timeout(timeout),
-          Effect.flatMap((response) =>
-            response.json.pipe(
-              Effect.flatMap(Schema.decodeUnknownEffect(IngestAnswer)),
-              Effect.map((answer): Ingested => ({
-                status: response.status,
-                error: null,
-                requestId: answer.id,
-                deliveryIds: answer.deliveries,
-              })),
-              Effect.catch(() =>
-                response.json.pipe(
-                  Effect.flatMap(Schema.decodeUnknownEffect(IngestRefusal)),
-                  Effect.map((refusal) =>
-                    refusal.error.trim().slice(0, refusalLength),
+          )
+          .pipe(
+            Effect.tap((response) =>
+              Effect.sync(() => {
+                status = response.status;
+              }),
+            ),
+            Effect.flatMap((response) =>
+              response.json.pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(IngestAnswer)),
+                Effect.map((answer): Ingested => ({
+                  status: response.status,
+                  error: null,
+                  requestId: answer.id,
+                  deliveryIds: answer.deliveries,
+                })),
+                Effect.catch(() =>
+                  response.json.pipe(
+                    Effect.flatMap(Schema.decodeUnknownEffect(IngestRefusal)),
+                    Effect.map((refusal) =>
+                      refusal.error.trim().slice(0, refusalLength),
+                    ),
+                    Effect.orElseSucceed(() => ""),
+                    Effect.map((said): Ingested => ({
+                      status: response.status,
+                      // What a refusal said, so the report can say why.
+                      error:
+                        response.status === 200
+                          ? null
+                          : said === ""
+                            ? `answered ${response.status}`
+                            : said,
+                      requestId: null,
+                      deliveryIds: null,
+                    })),
                   ),
-                  Effect.orElseSucceed(() => ""),
-                  Effect.map((said): Ingested => ({
-                    status: response.status,
-                    // What a refusal said, so the report can say why.
-                    error:
-                      response.status === 200
-                        ? null
-                        : said === ""
-                          ? `answered ${response.status}`
-                          : said,
-                    requestId: null,
-                    deliveryIds: null,
-                  })),
                 ),
               ),
             ),
-          ),
-          Effect.catch((cause) =>
-            Effect.succeed<Ingested>({
-              status: 0,
-              error: cause.message,
-              requestId: null,
-              deliveryIds: null,
-            }),
-          ),
-          Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-          Effect.withSpan("Service.send"),
-        );
+            // Over the answer read too: a body that never ends holds nothing.
+            Effect.timeout(timeout),
+            Effect.catch((cause) =>
+              Effect.succeed<Ingested>({
+                status: status ?? 0,
+                error:
+                  status === null
+                    ? cause.message
+                    : `its answer did not finish within ${Duration.format(timeout)}`,
+                requestId: null,
+                deliveryIds: null,
+              }),
+            ),
+          );
+      }).pipe(
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+        Effect.withSpan("Service.send"),
+      );
 
     const deliveries = (requestId: string) =>
       call(

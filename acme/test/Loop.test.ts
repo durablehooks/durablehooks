@@ -262,3 +262,49 @@ it.effect(
     ),
   { timeout: 30_000 },
 );
+
+it.effect(
+  "a service that makes an attempt after one succeeded: the event, right, is opened again and wrong",
+  () =>
+    Effect.gen(function* () {
+      yield* Tick.run(yield* DateTime.now);
+      yield* minute(1);
+      yield* Checker.run(yield* DateTime.now, yield* Budget.make(40));
+      yield* minute(1);
+      yield* Checker.run(yield* DateTime.now, yield* Budget.make(40));
+      const ledger = yield* Ledger;
+      const page = () =>
+        ledger
+          .list({
+            limit: 100,
+            before: undefined,
+            scenario: undefined,
+            verdict: undefined,
+          })
+          .pipe(Effect.map((found) => found.events));
+      // Delivered once, and judged right.
+      const before = yield* page();
+      expect(before.length).toBeGreaterThan(0);
+      allRight(before, 1);
+      // The unexpected attempts arrive four minutes after the first.
+      for (let index = 0; index < 4; index++) {
+        yield* minute(1);
+        yield* Checker.run(yield* DateTime.now, yield* Budget.make(40));
+      }
+      expect(new Set(verdicts(yield* page()))).toEqual(
+        new Set([
+          "steady wrong: Attempt 2 (steady): should not have been made.",
+        ]),
+      );
+    }).pipe(
+      Effect.provideService(Scenarios, [steady]),
+      Effect.provide(
+        worldOf({
+          waits: [1, 1],
+          volume: 1,
+          faults: { againAfterSeconds: () => 240 },
+        }),
+      ),
+    ),
+  { timeout: 30_000 },
+);

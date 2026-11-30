@@ -15,15 +15,17 @@
  *   `DURABLEHOOKS_CANARY_TOKEN`, the bearer token it was deployed with. An
  *   empty value is unset, as GitHub passes an unset variable. Both or
  *   neither: one alone stops the stack when it is planned, and so does a
- *   deployed URL that is not `https` (plain `http` only to this machine,
- *   under `alchemy dev` and the tests). Neither is no canary, which is not
- *   an error: the report is `null`, and the events are `CanaryNotConfigured`.
+ *   URL that is not `https`, deployed or not: the token goes with every
+ *   request. Plain `http` only to this machine (`localhost`, `127.0.0.1`),
+ *   for `alchemy dev` and the tests. Neither is no canary, which is not an
+ *   error: the report is `null`, and the events are `CanaryNotConfigured`.
  * - **Nothing of the operator's.** The canary is called by a client derived
  *   from `CanaryApi`, with the token and nothing else: no cookie, no header
  *   of the request that asked, and no trace context, since the canary is
  *   deployed apart and is not part of our traces.
  * - **Bounded.** Each call has 10 seconds, its answer read and decoded
- *   included.
+ *   included. The body is read inside the call, so the timeout interrupts
+ *   a body that never ends too, and the client aborts its request then.
  * - **Failing.** No answer, a timeout, a 5xx: `unreachable`. A 401:
  *   `refused`. Anything else it says that is not in the contract, or does
  *   not decode: `unreadable`. The canary's own `CanaryEventNotFound` is
@@ -73,13 +75,14 @@ export interface Settings {
 
 /**
  * The settings from what the stack was given: `None` for neither, or the
- * reason they cannot be used. `deployed` is whether the stack is being
- * deployed to an account, where only `https` will do.
+ * reason they cannot be used. Only `https` will do, but to this machine,
+ * whether the stack is deployed or not: a stack under `alchemy dev` can be
+ * pointed at another host too, and the token would cross the network in
+ * the clear.
  */
 export const settingsOf = (given: {
   readonly url: Option.Option<string>;
   readonly token: Option.Option<Redacted.Redacted<string>>;
-  readonly deployed: boolean;
 }): Result.Result<Option.Option<Settings>, string> => {
   const url = Option.filter(
     Option.map(given.url, (url) => url.trim()),
@@ -123,14 +126,9 @@ export const settingsOf = (given: {
   }
   const local =
     parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
-  if (
-    parsed.protocol !== "https:" &&
-    !(parsed.protocol === "http:" && (local || !given.deployed))
-  ) {
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && local)) {
     return Result.fail(
-      given.deployed
-        ? `${urlName} must be https:// on a deployed stack: the token is sent with every request.`
-        : `${urlName} must be an http:// or https:// address.`,
+      `${urlName} must be https://, or http:// only to localhost or 127.0.0.1: the token is sent with every request.`,
     );
   }
   return Result.succeed(
@@ -145,16 +143,15 @@ export const settingsOf = (given: {
  * `Redacted`, so it stays one while the Worker runs. Settings that cannot
  * be used stop the stack when it is planned, with the reason.
  */
-export const settings = (deployed: boolean) =>
-  Effect.gen(function* () {
-    const url = yield* Config.option(Config.String(urlName));
-    const token = yield* Config.option(Config.Redacted(tokenName));
-    const read = settingsOf({ url, token, deployed });
-    if (Result.isFailure(read)) {
-      return yield* Effect.die(new Error(read.failure));
-    }
-    return read.success;
-  });
+export const settings = Effect.gen(function* () {
+  const url = yield* Config.option(Config.String(urlName));
+  const token = yield* Config.option(Config.Redacted(tokenName));
+  const read = settingsOf({ url, token });
+  if (Result.isFailure(read)) {
+    return yield* Effect.die(new Error(read.failure));
+  }
+  return read.success;
+});
 
 /** What the canary is asked for a page of events. */
 export interface EventsQuery {

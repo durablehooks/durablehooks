@@ -55,7 +55,9 @@ export type CanaryEventId = typeof CanaryEventId.Type;
 
 /**
  * Where a check stands. `open` until the event's deadline has passed or
- * everything expected has been seen; then `right` or `wrong`, for good.
+ * everything expected has been seen; then `right` or `wrong`. `wrong` is
+ * for good. A `right` event is opened again if anything arrives for it
+ * later, so that it can be judged, and may then come out `wrong`.
  */
 export const CanaryVerdict = Schema.Literals(["open", "right", "wrong"]);
 export type CanaryVerdict = typeof CanaryVerdict.Type;

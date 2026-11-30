@@ -130,7 +130,7 @@ export const emptyEvents = (search: {
     case "open":
       return {
         title: "Nothing is open.",
-        text: `Every event${of} has been checked to the end.`,
+        text: `No event${of} is still being checked.`,
       };
     case "right":
       return {

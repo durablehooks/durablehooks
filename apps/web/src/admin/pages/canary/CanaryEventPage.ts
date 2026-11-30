@@ -16,7 +16,7 @@ import type {
 } from "@durablehooks/api/Canary";
 import { Component, Head } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { type DateTime, Schema } from "effect";
+import { DateTime, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
@@ -52,15 +52,22 @@ import { CanaryPageMessage, NoCanary, ReadCanaryAgain } from "./CanaryPage.ts";
 
 const CanaryEventRoute = AdminRoute.subset(["CanaryEvent"]);
 
-/** The heading line: what is wrong, or where the event stands. */
+/**
+ * The heading line: what is wrong, or where the event stands. An open event
+ * may be past its deadline, its last checks still to be made (the API still
+ * to be read, a late attempt's grace still running).
+ */
 export const headline = (
-  event: Pick<CanaryEvent, "verdict" | "finding">,
+  event: Pick<CanaryEvent, "verdict" | "finding" | "deadline">,
+  now: DateTime.Utc,
 ): string => {
   switch (event.verdict) {
     case "wrong":
       return event.finding ?? "The service did not do what it must";
     case "open":
-      return "Still inside its deadline";
+      return DateTime.isLessThan(now, event.deadline)
+        ? "Still inside its deadline"
+        : "Past its deadline, still being checked";
     case "right":
       return "The service did what it must";
   }
@@ -83,10 +90,10 @@ export const CanaryEventPageNoDeps = Html.component({
   update: {
     ClickedRetry: ($) => $.run(ReadCanaryAgain.make()),
   },
-  head: ({ queries }) => [
+  head: ({ queries, props }) => [
     Head.title(
       AsyncResult.isSuccess(queries.event)
-        ? `${queries.event.value.scenario}: ${headline(queries.event.value)}`
+        ? `${queries.event.value.scenario}: ${headline(queries.event.value, props.now)}`
         : "Canary event",
     ),
   ],
@@ -230,26 +237,31 @@ export const CanaryEventPageNoDeps = Html.component({
                 h.div
                   .class(cn("text-xs text-muted-foreground"))
                   .children("to ", Code(h).children(step.destination)),
-              // A phone has no columns for the three accounts: they go here.
+              // A phone has no columns for the three accounts, and a narrow
+              // window none for the API's: they go here, each below the
+              // width its column appears at.
               h.dl
                 .class(
                   cn(
-                    "mt-1 grid gap-0.5 text-xs whitespace-normal text-muted-foreground sm:hidden",
+                    "mt-1 grid gap-0.5 text-xs whitespace-normal text-muted-foreground md:hidden",
                   ),
                 )
                 .children(
-                  h.dt.class(cn("sr-only")).children("Expected"),
-                  h.dd.children(
-                    step.expected,
-                    window !== null && ` (${window})`,
-                  ),
-                  h.dt.class(cn("sr-only")).children("The canary saw"),
-                  h.dd.children(
-                    step.sawAt === null
-                      ? "Saw: "
-                      : `Saw at ${Format.clock(step.sawAt)}: `,
-                    step.saw ?? "nothing",
-                  ),
+                  h.dt.class(cn("sr-only sm:hidden")).children("Expected"),
+                  h.dd
+                    .class(cn("sm:hidden"))
+                    .children(step.expected, window !== null && ` (${window})`),
+                  h.dt
+                    .class(cn("sr-only sm:hidden"))
+                    .children("The canary saw"),
+                  h.dd
+                    .class(cn("sm:hidden"))
+                    .children(
+                      step.sawAt === null
+                        ? "Saw: "
+                        : `Saw at ${Format.clock(step.sawAt)}: `,
+                      step.saw ?? "nothing",
+                    ),
                   // Nothing to say is left out, not shown as a dash.
                   step.said !== null &&
                     h.dt.class(cn("sr-only")).children("Durablehooks says"),
@@ -331,7 +343,7 @@ export const CanaryEventPageNoDeps = Html.component({
               event.verdict === "wrong" && "text-destructive",
             ),
           )
-          .children(headline(event)),
+          .children(headline(event, now)),
         beside: VerdictMark(h, event.verdict),
         description: `An event of ${event.scenario}, sent ${Format.ago(now, event.sentAt)}.`,
       }),

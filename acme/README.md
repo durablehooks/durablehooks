@@ -17,12 +17,22 @@ Every minute a cron tick:
    the event when it was sent), what arrived at its receivers
    (`POST /hooks/<receiver>`, which answer as the event's scenario says),
    and what the service's API says. An event is `open` until all of it has
-   been seen or its deadline passes, then `right` or `wrong` for good;
+   been seen or its deadline passes, then `right` or `wrong`. `wrong` is for
+   good; an attempt that arrives for a `right` event opens it again, so an
+   attempt the service should not have made is judged too. A tick that
+   could not send still checks;
 4. prunes: events that came out right after 7 days, wrong ones after 90.
 
 It serves the report the control plane shows, behind a bearer token:
 `GET /report`, `GET /events`, `GET /events/:eventId`, and `POST /tick`, which
-runs a tick now and says what it did.
+runs a tick now and says what it did (a 503, with what it did, if it could
+not send).
+
+Two ticks may run at once (the cron and `POST /tick`): an event is sent
+only by the tick whose write to the ledger kept it. An event Acme kept and
+never recorded sending is never blamed on the service: judged on its
+attempts if any arrived, sent by a later tick if it is still due, deleted
+once it is not.
 
 The scenarios are in `src/scenarios/`, one file each; adding coverage is
 adding a file and listing it in `Scenarios.ts`. At volume 1 Acme sends about
@@ -30,16 +40,16 @@ adding a file and listing it in `Scenarios.ts`. At volume 1 Acme sends about
 
 ## Settings
 
-| Setting               | What it is                                                                               |
-| --------------------- | ---------------------------------------------------------------------------------------- |
-| `ACME_API_URL`        | The service's API, such as `https://api.durablehooks.workers.dev`.                       |
-| `ACME_ENVIRONMENT_ID` | The environment Acme sends to, `env_...`.                                                |
-| `ACME_API_KEY`        | A key of that environment (a secret). Leave it unset for a local stack with sign-in off. |
-| `ACME_REPORT_TOKEN`   | The token the report and `POST /tick` are read with (a secret).                          |
-| `ACME_RETRY_SECONDS`  | The service's retry waits, `30,120,...`. Unset: the documented schedule.                 |
-| `ACME_VOLUME`         | How many times the scenarios' rates to send. Unset: 1.                                   |
-| `ACME_STEADY_SAMPLE`  | One `steady` event in this many is read back from the API. Unset: 10.                    |
-| `ACME_FETCH_BUDGET`   | The most fetches to the service one tick makes. Unset: 40, under the free plan's 50.     |
+| Setting               | What it is                                                                                                 |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `ACME_API_URL`        | The service's API, such as `https://api.durablehooks.workers.dev`. `https` with a key, but to `localhost`. |
+| `ACME_ENVIRONMENT_ID` | The environment Acme sends to, `env_...`.                                                                  |
+| `ACME_API_KEY`        | A key of that environment (a secret). Leave it unset for a local stack with sign-in off.                   |
+| `ACME_REPORT_TOKEN`   | The token the report and `POST /tick` are read with (a secret).                                            |
+| `ACME_RETRY_SECONDS`  | The service's retry waits, `30,120,...`. Unset: the documented schedule.                                   |
+| `ACME_VOLUME`         | How many times the scenarios' rates to send. Unset: 1.                                                     |
+| `ACME_STEADY_SAMPLE`  | One `steady` event in this many is read back from the API. Unset: 10.                                      |
+| `ACME_FETCH_BUDGET`   | The most fetches to the service one tick makes, at least 8. Unset: 40, under the free plan's 50.           |
 
 The secret Acme signs its webhooks with is not a setting: the stack makes a
 random one and keeps it in its state.
