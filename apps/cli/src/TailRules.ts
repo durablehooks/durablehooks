@@ -221,3 +221,7 @@ export const stopMessage = (stop: Stop): string => {
 /** What tail says when rows it asked for will never be sent. */
 export const missedMessage =
   "Some of what happened while dh tail was connecting again is not shown: it was too much to catch up on. Run `dh requests list` or `dh deliveries list` to see it.";
+
+/** What tail says when more is happening than it can show as it happens. */
+export const behindMessage =
+  "More is happening than dh tail can show as it happens, so it is running behind. If it falls too far behind it skips ahead, and says so.";

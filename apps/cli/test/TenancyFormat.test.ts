@@ -84,6 +84,22 @@ describe("TenancyFormat", () => {
     );
   });
 
+  test("a machine's name is printed without its control characters", () => {
+    const linked = new Environment({
+      ...environment,
+      machine: new LinkedMachine({
+        // A newline would forge a row of the list, an escape rewrite it.
+        name: "mine\nenv_x  /in/y  production\u001B[2J",
+        connectedAt: later,
+      }),
+    });
+    const line = TenancyFormat.environmentLine(linked);
+    expect(line).toBe(
+      `${environmentId}  /in/k3v8q2z5x7w9  staging  linked from mine\uFFFDenv_x  /in/y  production\uFFFD[2J`,
+    );
+    expect(line.split("\n")).toHaveLength(1);
+  });
+
   test("a new environment says how to select it, by slug", () => {
     const text = TenancyFormat.environmentCreated(environment);
     expect(text).toStartWith("Created staging\n");

@@ -115,7 +115,8 @@ request as it arrives, for each attempt that failed and will be retried,
 with the time of the next one, and when each delivery settles, whoever sent
 it, `dh listen` included. If its connection drops, it connects again and
 carries on where it left off; if it was away too long to catch up, it says
-so. It ends on Ctrl-C with exit code 0. An environment can be followed
+so. When more happens than it can print as it happens, it says it is
+running behind, and skips ahead if it falls too far. It ends on Ctrl-C with exit code 0. An environment can be followed
 by up to 32 at once; one more stops at the start, saying so.
 
 A list shows up to 100 with `--limit`, and the next page with `--before`

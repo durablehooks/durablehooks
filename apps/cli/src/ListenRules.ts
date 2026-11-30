@@ -41,6 +41,7 @@ import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob
 import type { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { Option } from "effect";
+import { printable } from "./Printable.ts";
 import * as RelayRules from "./RelayRules.ts";
 
 /** What one connection has learnt so far. */
@@ -123,7 +124,8 @@ export const after = (
 export const stopMessage = (stop: Stop): string => {
   switch (stop._tag) {
     case "Superseded":
-      return `${Option.getOrElse(stop.machine, () => "Another machine")} is listening to this environment now, so this one has stopped.`;
+      // The other machine's name is its own choice: see `Printable.ts`.
+      return `${Option.match(stop.machine, { onNone: () => "Another machine", onSome: printable })} is listening to this environment now, so this one has stopped.`;
     case "Duplicate":
       return "Another dh listen is using this one's identifier, so this one has stopped.";
     case "Outdated":

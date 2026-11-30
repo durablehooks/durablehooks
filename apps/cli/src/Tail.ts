@@ -15,6 +15,16 @@
  *   could not answer (a 503, nothing answering) is asked again a few times,
  *   and then said on stderr not to be shown; any other failure is the
  *   command's, and stops it, as a refused credential stops any command.
+ * - What waits to be printed is bounded (`waitingAtMost`): reads under way,
+ *   reads waiting their turn, and lines behind them. A row is admitted only
+ *   when there is room, and the cursor moves with its admission, as one
+ *   step no interruption can split: a row is either queued and behind the
+ *   cursor, or neither. When there is no room, tail says it is behind and
+ *   stops reading the socket until there is. If that lasts, the heartbeat
+ *   goes unanswered and the socket is dropped; the next asks for the rows
+ *   after the last one admitted, and past the relay's replay bound is told
+ *   it `missed` some, which tail says. So a busy environment costs a line
+ *   on stderr, never memory without end.
  * - When it stops of its own accord, what was read is printed first.
  */
 import { protocolVersion, WatchFrame } from "@durablehooks/api/Relay";
@@ -48,7 +58,9 @@ export type Event =
   /** A line to print. */
   | { readonly _tag: "Show"; readonly event: TailRules.TailEvent }
   /** The API did not answer for what a row needed: it is not shown. */
-  | { readonly _tag: "Unread"; readonly show: TailRules.Show };
+  | { readonly _tag: "Unread"; readonly show: TailRules.Show }
+  /** More is happening than can be shown: rows wait until there is room. */
+  | { readonly _tag: "Behind" };
 
 export interface Options<E, R> {
   /** The API's base URL, `http://` or `https://`. */
@@ -63,10 +75,20 @@ export interface Options<E, R> {
     show: TailRules.Show,
   ) => Effect.Effect<Option.Option<TailRules.TailEvent>, E, R>;
   readonly report: (event: Event) => Effect.Effect<void>;
+  /** The most lines waiting to be printed; `waitingAtMost` when absent. */
+  readonly waitingAtMost?: number;
 }
 
 /** The most reads under way at once. */
 export const readsAtOnce = 8;
+
+/**
+ * The most lines waiting to be printed at once, read or not. Reads take
+ * about as long as a call to the API, eight at a time, so this is some
+ * tens of seconds of an environment busier than tail can show: enough to
+ * ride out a burst, and a bound on what a long-running tail holds.
+ */
+export const waitingAtMost = 1_000;
 
 /** How many times a read the API did not answer is made before giving up. */
 export const readTries = 4;
@@ -95,9 +117,14 @@ export const run = <E, R, E2, R2>(
     const scope = yield* Effect.scope;
     const cursor = yield* Ref.make(TailRules.start);
     const reading = yield* Semaphore.make(readsAtOnce);
+    // Room for the lines waiting to be printed: a permit is taken when a
+    // row is admitted, and given back when its line has been dealt with.
+    const limit = options.waitingAtMost ?? waitingAtMost;
+    const room = yield* Semaphore.make(limit);
+    let waiting = 0;
+    let saidBehind = false;
     // The reads in the order of their rows, then `None` once it stops.
-    // Unbounded, so the socket is never kept waiting by a slow read, and
-    // its `pong`s are read in time; the semaphore bounds the reads.
+    // The queue itself is unbounded; `room` is what bounds it.
     const lines =
       yield* Queue.unbounded<
         Option.Option<Fiber.Fiber<Option.Option<TailRules.TailEvent>, E>>
@@ -136,8 +163,41 @@ export const run = <E, R, E2, R2>(
         if (Option.isSome(shown)) {
           yield* options.report({ _tag: "Show", event: shown.value });
         }
+        waiting--;
+        // Said again only once it has caught up a good way.
+        if (waiting <= limit / 2) saidBehind = false;
+        yield* room.release(1);
       }
     }).pipe(Effect.forkIn(scope));
+
+    /**
+     * Admits a row: waits for room, then moves the cursor past it and
+     * queues its line, as one step. Interrupted while it waits (the socket
+     * was dropped), nothing has moved, and the row is asked for again.
+     */
+    const admit = (
+      next: TailRules.Cursor,
+      line: Effect.Effect<Option.Option<TailRules.TailEvent>, E, R>,
+    ) =>
+      Effect.gen(function* () {
+        if (waiting >= limit && !saidBehind) {
+          saidBehind = true;
+          yield* options.report({ _tag: "Behind" });
+        }
+        yield* Effect.uninterruptibleMask((restore) =>
+          Effect.gen(function* () {
+            yield* restore(room.take(1));
+            waiting++;
+            yield* Ref.set(cursor, next);
+            // Forked from a region that cannot be interrupted, the read
+            // itself still can be: Ctrl-C does not wait for it.
+            const fiber = yield* Effect.interruptible(line).pipe(
+              Effect.forkIn(scope),
+            );
+            yield* Queue.offer(lines, Option.some(fiber));
+          }),
+        );
+      });
 
     let watchedBefore = false;
     const connectOnce = Effect.gen(function* () {
@@ -150,9 +210,9 @@ export const run = <E, R, E2, R2>(
             yield* Ref.get(cursor),
             frame.value,
           );
-          yield* Ref.set(cursor, next);
           switch (step._tag) {
             case "Watching":
+              yield* Ref.set(cursor, next);
               watched = true;
               yield* session.beat(step.heartbeatSeconds);
               yield* options.report({ _tag: "Watching", again: watchedBefore });
@@ -161,23 +221,23 @@ export const run = <E, R, E2, R2>(
                 yield* options.report({ _tag: "Missed" });
               }
               return;
-            case "Print": {
+            case "Print":
               // Queued behind any read before it, so the order holds.
-              const fiber = yield* Effect.succeed(Option.some(step.event)).pipe(
-                Effect.forkIn(scope),
+              return yield* admit(
+                next,
+                Effect.succeed(Option.some(step.event)),
               );
-              return yield* Queue.offer(lines, Option.some(fiber));
-            }
-            case "Show": {
+            case "Show":
               // Read beside the socket, in the command's scope, so a read
               // outlives the connection it came on; printed in this order.
-              const fiber = yield* reading
-                .withPermits(1)(readOne(step.show))
-                .pipe(Effect.forkIn(scope));
-              return yield* Queue.offer(lines, Option.some(fiber));
-            }
+              return yield* admit(
+                next,
+                reading.withPermits(1)(readOne(step.show)),
+              );
             case "Skip":
-              return;
+              // A row already seen leaves the cursor where it is; one that
+              // prints nothing moves it on.
+              return yield* Ref.set(cursor, next);
           }
         });
       const ending = yield* RelaySocket.hold(

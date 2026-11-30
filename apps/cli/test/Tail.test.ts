@@ -47,10 +47,10 @@ const requestId = (n: number) =>
 const deliveryId = (n: number) =>
   DeliveryId.make(`dlv_01JDK3V8Q2Z5X7W9B4N6M0R1${String(n).padStart(2, "0")}`);
 
-const watching = (after: number, missed = false) =>
+const watching = (after: number, missed = false, heartbeatSeconds = 3600) =>
   encodeWatch(
     new Relay.Watching({
-      heartbeatSeconds: 3600,
+      heartbeatSeconds,
       reconnectWithinSeconds: 3600,
       after,
       missed,
@@ -162,6 +162,7 @@ const named = (show: TailRules.Show): string =>
 const tailing = <E>(
   url: string,
   read: (show: TailRules.Show) => Effect.Effect<string, E>,
+  waitingAtMost?: number,
 ) =>
   Effect.gen(function* () {
     const events: Array<Tail.Event> = [];
@@ -171,6 +172,7 @@ const tailing = <E>(
         apiUrl: url,
         environmentId,
         token: Option.none(),
+        ...(waitingAtMost === undefined ? {} : { waitingAtMost }),
         // The stand-in's lines are carried in a request summary's path, so
         // the loop is tested without building whole deliveries.
         read: (show) =>
@@ -322,6 +324,70 @@ describe("Tail.run", () => {
           "Show",
         ]);
         expect(events[3]).toEqual({ _tag: "Watching", again: true });
+        yield* Fiber.interrupt(fiber);
+      }),
+  );
+
+  it.effect(
+    "with no room for another line, a row waits unadmitted, and the next connection asks for it again",
+    () =>
+      Effect.gen(function* () {
+        const stand = yield* relay(({ socket }, index) => {
+          if (index === 0) {
+            // A heartbeat of a second: while a row waits for room the
+            // socket is not read, so its `pong` goes unseen.
+            socket.send(watching(10, false, 1));
+            socket.send(receivedRow(11, 1));
+            socket.send(receivedRow(12, 2));
+            socket.send(receivedRow(13, 3));
+            socket.send(receivedRow(14, 4));
+          } else {
+            socket.send(watching(12));
+            socket.send(receivedRow(13, 3));
+            socket.send(receivedRow(14, 4));
+          }
+        });
+        // No read finishes until the test lets it.
+        let open = false;
+        const asked: Array<string> = [];
+        const { events, printed, fiber } = yield* tailing(
+          stand.url,
+          (show) =>
+            Effect.gen(function* () {
+              asked.push(named(show));
+              while (!open) yield* realSleep(2);
+              return named(show);
+            }),
+          2,
+        );
+        // Two lines wait, which is all there is room for: the third row is
+        // not read, and tail says it is behind, once.
+        yield* until("it says it is behind", () =>
+          events.some((event) => event._tag === "Behind"),
+        );
+        expect(asked).toEqual([requestId(1), requestId(2)]);
+        // The socket is given up as silent while the third row waits. It
+        // was never admitted, so the next connection asks for the rows
+        // after the second.
+        yield* until(
+          "a second connection",
+          () => stand.connections.length === 2,
+          { tries: 1200 },
+        );
+        expect(stand.connections.map((each) => each.events)).toEqual([
+          "now",
+          "12",
+        ]);
+        expect(asked).toEqual([requestId(1), requestId(2)]);
+        open = true;
+        yield* until("four lines", () => printed.length === 4);
+        expect(printed).toEqual([
+          requestId(1),
+          requestId(2),
+          requestId(3),
+          requestId(4),
+        ]);
+        expect(tags(events).filter((tag) => tag === "Behind")).toHaveLength(1);
         yield* Fiber.interrupt(fiber);
       }),
   );

@@ -127,6 +127,8 @@ export const tail = Command.make(
           return Console.error(
             `The API did not answer for ${subjectOf(event.show)}, so it is not shown.`,
           );
+        case "Behind":
+          return Console.error(TailRules.behindMessage);
       }
     };
 

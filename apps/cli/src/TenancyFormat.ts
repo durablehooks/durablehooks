@@ -9,6 +9,7 @@ import type { Member } from "@durablehooks/tenancy/domain/Member";
 import type { Principal } from "@durablehooks/tenancy/domain/Principal";
 import type { Workspace } from "@durablehooks/tenancy/domain/Workspace";
 import { DateTime, Redacted } from "effect";
+import { printable } from "./Printable.ts";
 
 export const workspaceLine = (workspace: Workspace): string =>
   `${workspace.id}  ${workspace.name}`;
@@ -20,7 +21,8 @@ export const memberLine = (member: Member): string =>
 /**
  * One line per environment: identifier, ingest path, name, and the machine
  * `dh listen` last connected from, if one ever has. Only its name: whether
- * it is there now is `dh listener`'s to say.
+ * it is there now is `dh listener`'s to say. The name is the machine's own
+ * choice, so it is printed without its control characters (`Printable.ts`).
  */
 export const environmentLine = (environment: Environment): string =>
   [
@@ -29,7 +31,7 @@ export const environmentLine = (environment: Environment): string =>
     environment.name,
     ...(environment.machine === null
       ? []
-      : [`linked from ${environment.machine.name}`]),
+      : [`linked from ${printable(environment.machine.name)}`]),
   ].join("  ");
 
 /** A new environment, with what to do with it next. */
