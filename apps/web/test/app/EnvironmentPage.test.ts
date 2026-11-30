@@ -37,6 +37,7 @@ import {
 import { CountDeliveries } from "../../src/app/queries/CountDeliveries.ts";
 import { GetPresence } from "../../src/app/queries/GetPresence.ts";
 import { GetRouting } from "../../src/app/queries/GetRouting.ts";
+import { ListPlaces } from "../../src/app/queries/ListPlaces.ts";
 import { ListRequests } from "../../src/app/queries/ListRequests.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
@@ -497,6 +498,7 @@ describe("EnvironmentPage, watching the environment", () => {
             ),
           }),
         ).toBe(false);
+        expect(Query.invalidatesEntry(read, ListPlaces, {})).toBe(true);
         expect(
           Query.invalidatesEntry(read, ListRequests, {
             environmentId,

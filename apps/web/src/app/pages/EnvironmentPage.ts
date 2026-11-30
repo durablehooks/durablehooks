@@ -53,7 +53,7 @@ import { CountDeliveries } from "../queries/CountDeliveries.ts";
 import { GetAddresses } from "../queries/GetAddresses.ts";
 import { GetPresence } from "../queries/GetPresence.ts";
 import { find, ListPlaces } from "../queries/ListPlaces.ts";
-import { DeliveriesTag, RoutingTag } from "../queries/tags.ts";
+import { DeliveriesTag, PlacesTag, RoutingTag } from "../queries/tags.ts";
 import { AppRoute, EnvironmentRoute, href } from "../routes.ts";
 import { ConnectionsPage } from "./connections/ConnectionsPage.ts";
 import { DeliveriesPage } from "./deliveries/DeliveriesPage.ts";
@@ -118,8 +118,11 @@ export class ReadAgain extends Command.Service<ReadAgain>()(
     invalidates: ({ environmentId, deliveries, routing, presence }) => [
       ...(deliveries ? [DeliveriesTag] : []),
       ...(routing ? [RoutingTag] : []),
-      // This environment's presence only: the menu may hold others'.
-      ...(presence ? [GetPresence.entry({ environmentId })] : []),
+      // This environment's presence only: the menu may hold others'. And
+      // the directory, which remembers the machine once it has connected:
+      // read before it ever had, the list would still say none had, and a
+      // machine that leaves would read as never connected.
+      ...(presence ? [GetPresence.entry({ environmentId }), PlacesTag] : []),
     ],
   },
 ) {

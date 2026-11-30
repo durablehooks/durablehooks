@@ -480,7 +480,9 @@ export const EnvironmentBarNoDeps = Html.component({
     /**
      * The bar's compact form of it, on every tab. A region whose words are
      * read out when they change: it is there from the start, empty until
-     * presence answers, so the first answer is read out too.
+     * presence answers, so the first answer is read out too. A phone has
+     * no room for it, and a dot alone would say nothing: there the
+     * Overview's panel says it.
      */
     const connectionStatus = (connection: Local.Connection) =>
       h.span
@@ -491,7 +493,7 @@ export const EnvironmentBarNoDeps = Html.component({
         })
         .class(
           cn(
-            "flex min-w-0 items-center gap-2 text-xs font-normal text-faint-foreground",
+            "flex min-w-0 items-center gap-2 text-xs font-normal text-faint-foreground max-sm:hidden",
           ),
         )
         .children(
@@ -504,7 +506,7 @@ export const EnvironmentBarNoDeps = Html.component({
                 .attr("title", connection.machine)
                 .children(connection.machine),
             h.span
-              .class(cn("truncate max-sm:hidden"))
+              .class(cn("truncate"))
               .children(Local.connectionText(now, connection)),
           ],
         );
