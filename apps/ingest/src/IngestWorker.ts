@@ -6,7 +6,12 @@
  * object, and answers only once the object has stored it. A sender that
  * gets a 200 can rely on the webhook being kept; any other answer tells it
  * to send again. What it answers is decided in `IngestHandler.ts`; this
- * file joins that to the directory (`SlugDirectory.ts`) and the objects.
+ * file joins that to the directory and the objects.
+ *
+ * A slug is looked up in the directory on every webhook. An isolate keeps
+ * no answers: a cache shared by requests must never make one wait on a
+ * lookup another started, which workerd cancels as hung, and none is
+ * worth having until the lookup is measured to need it.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
@@ -22,7 +27,6 @@ import * as Alchemy from "alchemy";
 import { Config, Effect, Layer, Option } from "effect";
 import * as IngestAddress from "./IngestAddress.ts";
 import * as IngestHandler from "./IngestHandler.ts";
-import * as SlugDirectory from "./SlugDirectory.ts";
 
 /**
  * The port this Worker is served on locally: 4400, unless `DURABLEHOOKS_DEV_INGEST_PORT`
@@ -83,13 +87,6 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
         ),
       ),
     );
-    const slugs = yield* SlugDirectory.make((slug) =>
-      Effect.map(
-        directory.findBySlug(slug),
-        Option.map((found) => found.id),
-      ),
-    );
-
     /** The environment an address names, if it names one. */
     const environmentAt = (
       address: string,
@@ -100,15 +97,11 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
       const slug = IngestAddress.slugOf(address);
       return Option.isNone(slug)
         ? Effect.succeed(Option.none())
-        : slugs.find(slug.value);
+        : Effect.map(
+            directory.findBySlug(slug.value),
+            Option.map((found) => found.id),
+          );
     };
-
-    /** Forgets the slug an address is, if it is one. */
-    const forget = (address: string): Effect.Effect<void> =>
-      Option.match(signIn ? IngestAddress.slugOf(address) : Option.none(), {
-        onNone: () => Effect.void,
-        onSome: slugs.forget,
-      });
 
     return {
       fetch: IngestHandler.make({
@@ -117,7 +110,6 @@ export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
           EnvironmentClient.make(environments, input.environmentId).receive(
             input,
           ),
-        forget,
       }),
     };
   }).pipe(Effect.provide(Cloudflare.D1.QueryDatabaseBinding)),

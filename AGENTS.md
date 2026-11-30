@@ -403,7 +403,7 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    `purge` put on the usage queue before emptying storage and answers
    every time it is run, and answers every other call with
    `EnvironmentGone`:
-   ingest answers it as an unknown address and forgets the slug, the API
+   ingest answers it as an unknown address, the API
    as an environment that never existed, the dispatcher drops the message.
 10. Each step above that changes something writes its event to the
     environment's change log in the same transaction. When the call that
@@ -514,8 +514,9 @@ tests set. The API, ingest and admin Workers all read that switch.
   ingest is, `dh` is never told: it asks the API it talks to
   (`GET /v1/addresses`), as the dashboard does (`GetAddresses`).
 - **Ingest.** The address in `/in/<address>/<source>` is an environment's
-  slug, looked up in the directory and cached per isolate. With sign-in off
-  it is `local` or an environment identifier, and nothing is looked up.
+  slug, looked up in the directory on every webhook: nothing is cached
+  yet. With sign-in off it is `local` or an environment identifier, and
+  nothing is looked up.
 - **The control plane.** Whoever runs the hosted service works in the
   admin Worker (`apps/admin`), on an origin of its own, and only there:
   its API (`packages/api/src/AdminApi.ts`) is a separate `HttpApi` that
@@ -1053,6 +1054,15 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
 
 ## Things that will trip you up
 
+- **A request never waits on work another request started.** workerd
+  ties I/O to the request that began it, and cancels a request left
+  waiting on another's as hung, within milliseconds; its sender sees a 500. Anything a Worker keeps for the isolate (built in its outer
+  Effect) must not share work in flight: Effect's `Cache`, `Effect.cached`
+  and a `Deferred` all make a second caller wait on the first's. Ingest's
+  slug cache did this, and under a burst of webhooks most of them failed.
+  Keep only finished answers, and let each request that misses do its own
+  work, as `CachedOperatorList.ts` does. `alchemy dev` and the tests do not
+  enforce this, so nothing local catches it: look for it in review.
 - **Values lose their class across the Worker and object boundary.** Results,
   and any argument that is more than strings and bytes, are sent as the JSON
   form of their Schema (`Schema.toCodecJson`): `EnvironmentLive` and

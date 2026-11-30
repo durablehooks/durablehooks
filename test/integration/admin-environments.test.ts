@@ -8,7 +8,7 @@
  * answered `Nothing`, a replay stored but sent nowhere, resume nudging the
  * machine and sending what waited) and for a purge (the
  * socket closed, then every call refused by an instance constructed again
- * from the marker alone, ingest forgetting the slug it had cached).
+ * from the marker alone).
  *
  * And it reads what an operator is shown of an environment's own data: its
  * counts step by step and by destination host (never a destination's
@@ -437,7 +437,7 @@ test(
 );
 
 test(
-  "a deleted environment is gone everywhere, even to an ingest isolate that remembered its slug, and deleting it again succeeds",
+  "a deleted environment is gone everywhere, and deleting it again succeeds",
   Effect.gen(function* () {
     const { apiUrl } = yield* stack;
     const { cookie, token, api, environment } =
@@ -448,7 +448,6 @@ test(
       params,
       payload: { name: "ci" },
     });
-    // Ingest resolves the slug, and remembers it.
     const warm = yield* post(environment.slug);
     const socket = yield* listen(environment.id, token);
     const asOwner = () =>
@@ -477,10 +476,7 @@ test(
     const withKey = yield* send(`${apiUrl}/v1/environments/${environment.id}`, {
       headers: { authorization: `Bearer ${Redacted.value(issued.secret)}` },
     });
-    // The first from the isolate that remembered the slug, which reaches
-    // the object; the second after it forgot.
-    const remembered = yield* post(environment.slug);
-    const forgotten = yield* post(environment.slug);
+    const afterDelete = yield* post(environment.slug);
     const unknown = yield* post("nosuchslug00");
     const view = yield* admin(cookie, path);
     const again = yield* admin(cookie, `${path}/delete`, {
@@ -504,7 +500,7 @@ test(
     expect(refused.status).toBe(neverExisted.status);
     expect(refused.text).toBe(neverExisted.text);
     expect(withKey.status).toBe(401);
-    for (const answer of [remembered, forgotten, stillGone]) {
+    for (const answer of [afterDelete, stillGone]) {
       expect(answer.status).toBe(404);
       expect(answer.text).toBe(unknown.text);
     }
@@ -586,14 +582,14 @@ test(
     const purged = tablesOf(environment.id);
     // A timed wait is the point here: the local runtime evicts an idle
     // object after about 10 seconds (see `relay.test.ts`). The next call
-    // then constructs a fresh instance from what storage holds.
+    // then constructs a fresh instance from what storage holds: deleting
+    // again, which purges the object again, is that call.
     yield* Effect.sleep(Duration.seconds(12));
-    // Ingest still remembers the slug, so this reaches the new instance.
-    const woken = yield* post(environment.slug);
-    const afterWaking = tablesOf(environment.id);
     const again = yield* admin(cookie, `${path}/delete`, {
       reason: "making sure",
     });
+    const afterWaking = tablesOf(environment.id);
+    const woken = yield* post(environment.slug);
     const unknown = yield* post("nosuchslug00");
 
     expect(warm.status).toBe(200);
@@ -608,7 +604,6 @@ test(
     expect(afterWaking).not.toContain("deliveries");
     expect(afterWaking.some((name) => name.includes("migrations"))).toBe(false);
     expect(again.status).toBe(204);
-    expect(tablesOf(environment.id)).toEqual(afterWaking);
   }),
   timeout,
 );
