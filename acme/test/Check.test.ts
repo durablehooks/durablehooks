@@ -426,6 +426,22 @@ describe("sent", () => {
     expect(result.steps).toHaveLength(1);
   });
 
+  test("a refusal says what ingest said with it", () => {
+    const result = run(plan, {
+      event: {
+        ingestStatus: 403,
+        ingestError: "This environment is suspended",
+      },
+      arrivals: [],
+      said: null,
+    });
+    expect(result.verdict).toBe("wrong");
+    expect(result.finding).toBe(
+      "Sent: ingest answered 403: This environment is suspended.",
+    );
+    expect(result.steps[0]?.saw).toBe("Answered 403.");
+  });
+
   test("no answer from ingest is open for a minute, then wrong", () => {
     const event = { ingestStatus: null, requestId: null, deliveryIds: null };
     expect(

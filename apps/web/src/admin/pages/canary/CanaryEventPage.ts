@@ -104,8 +104,10 @@ export const CanaryEventPageNoDeps = Html.component({
       Breadcrumb(h).children(
         BreadcrumbLink(h, { href: list }).children("Canary"),
         BreadcrumbSeparator(h),
+        // The canary's names say when and what (`20261130T1201Z-retry-00`),
+        // so the whole of one is shown, cut only where the window is narrow.
         BreadcrumbCurrent(h).children(
-          Code(h).attr("title", eventId).children(Format.shortId(eventId)),
+          Code(h).attr("title", eventId).children(eventId),
         ),
       );
 
@@ -243,11 +245,15 @@ export const CanaryEventPageNoDeps = Html.component({
                   ),
                   h.dt.class(cn("sr-only")).children("The canary saw"),
                   h.dd.children(
-                    `Saw: ${step.saw ?? "nothing"}`,
-                    step.sawAt !== null && ` at ${Format.clock(step.sawAt)}`,
+                    step.sawAt === null
+                      ? "Saw: "
+                      : `Saw at ${Format.clock(step.sawAt)}: `,
+                    step.saw ?? "nothing",
                   ),
-                  h.dt.class(cn("sr-only")).children("Durablehooks says"),
-                  h.dd.children(`Says: ${step.said ?? "—"}`),
+                  // Nothing to say is left out, not shown as a dash.
+                  step.said !== null &&
+                    h.dt.class(cn("sr-only")).children("Durablehooks says"),
+                  step.said !== null && h.dd.children(`Says: ${step.said}`),
                 ),
             ),
           ),
@@ -316,8 +322,15 @@ export const CanaryEventPageNoDeps = Html.component({
     const loaded = (event: CanaryEvent) => [
       crumbs(),
       PageHeader(h, {
+        // A finding is a sentence of the canary's, often longer than a
+        // phone is wide: it wraps rather than being cut, as a name would be.
         title: h.span
-          .class(cn(event.verdict === "wrong" && "text-destructive"))
+          .class(
+            cn(
+              "whitespace-normal",
+              event.verdict === "wrong" && "text-destructive",
+            ),
+          )
           .children(headline(event)),
         beside: VerdictMark(h, event.verdict),
         description: `An event of ${event.scenario}, sent ${Format.ago(now, event.sentAt)}.`,

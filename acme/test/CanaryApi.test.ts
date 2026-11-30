@@ -8,7 +8,7 @@
 import { expect } from "bun:test";
 import { CanaryApi, CanaryEventId } from "@durablehooks/api/Canary";
 import { it } from "@durablehooks/testing/it";
-import { Effect, Layer } from "effect";
+import { DateTime, Effect, Layer } from "effect";
 import {
   FetchHttpClient,
   HttpClient,
@@ -106,7 +106,9 @@ it.live(
       expect(report.sent).toBe(did.sent);
       expect(report.lastSentAt).not.toBeNull();
       expect(report.target.api).toBe("https://api.example.test");
-      expect(report.scenarios[0]?.hours.length).toBeGreaterThanOrEqual(24);
+      // Exactly 24: 23 whole hours and the one under way, from the hour.
+      expect(report.scenarios[0]?.hours.length).toBe(24);
+      expect(DateTime.toEpochMillis(report.from) % 3_600_000).toBe(0);
 
       const page = yield* client.report.events({ query: { limit: 2 } });
       expect(page.events).toHaveLength(2);

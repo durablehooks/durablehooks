@@ -512,7 +512,9 @@ const intactStep = (
     saw:
       mine.length === 1
         ? "The attempt arrived intact."
-        : `All ${mine.length} attempts arrived intact.`,
+        : mine.length === 2
+          ? "Both attempts arrived intact."
+          : `All ${mine.length} attempts arrived intact.`,
     verdict: chainDone ? "right" : "open",
   });
 };
@@ -633,11 +635,21 @@ const sentStep = (input: CheckInput): CanaryStep => {
       finding: "ingest did not answer",
     });
   }
+  // What ingest said with a refusal, when it said anything of its own.
+  const said =
+    event.ingestError === null ||
+    event.ingestError === `answered ${event.ingestStatus}`
+      ? null
+      : event.ingestError.replace(/[.\s]+$/, "");
   return step({
     ...base,
     saw: `Answered ${event.ingestStatus}.`,
     verdict: "wrong",
-    finding: `ingest answered ${event.ingestStatus}`,
+    // What ingest said is kept with the finding, which a list shows.
+    finding:
+      said === null
+        ? `ingest answered ${event.ingestStatus}`
+        : `ingest answered ${event.ingestStatus}: ${said}`,
   });
 };
 

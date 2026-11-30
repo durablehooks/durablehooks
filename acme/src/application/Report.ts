@@ -17,14 +17,15 @@ import {
   CanaryTarget,
   type CanaryVerdict,
 } from "@durablehooks/api/Canary";
-import { DateTime, Duration, Effect, Option } from "effect";
+import { DateTime, Effect, Option } from "effect";
 import * as Check from "../domain/Check.ts";
 import { Scenarios } from "../scenarios/Scenarios.ts";
 import { Ledger } from "./Ledger.ts";
 import { Settings } from "./Settings.ts";
 
 const hourMillis = 3_600_000;
-const windowLength = Duration.hours(24);
+/** The hours a report covers: 23 whole ones and the one under way. */
+const windowHours = 24;
 
 const empty = () => ({ sent: 0, right: 0, open: 0, wrong: 0 });
 
@@ -37,27 +38,29 @@ const add = (
   counts[verdict] += count;
 };
 
-/** How every scenario stands over the 24 hours to `now`. */
+/**
+ * How every scenario stands over the last 24 hours by the clock: from the
+ * start of the hour 23 before the one under way, to `now`. The window
+ * starts on the hour so that it is exactly 24 `hours`, each whole but the
+ * last, and the counts are the sum of what the hours show.
+ */
 export const report = Effect.fn("Report.report")(function* (now: DateTime.Utc) {
   const ledger = yield* Ledger;
   const settings = yield* Settings;
   const scenarios = yield* Scenarios;
-  const from = DateTime.subtractDuration(now, windowLength);
+  const thisHour =
+    Math.floor(DateTime.toEpochMillis(now) / hourMillis) * hourMillis;
+  const firstHour = thisHour - (windowHours - 1) * hourMillis;
+  const from = DateTime.makeUnsafe(firstHour);
   const [window, heartbeat] = yield* Effect.all([
     ledger.window(from, now),
     ledger.heartbeat,
   ]);
 
-  const firstHour =
-    Math.floor(DateTime.toEpochMillis(from) / hourMillis) * hourMillis;
-  const hourStarts: Array<number> = [];
-  for (
-    let start = firstHour;
-    start <= DateTime.toEpochMillis(now);
-    start += hourMillis
-  ) {
-    hourStarts.push(start);
-  }
+  const hourStarts = Array.from(
+    { length: windowHours },
+    (_, index) => firstHour + index * hourMillis,
+  );
 
   const known = scenarios.map((scenario) => ({
     name: scenario.name,

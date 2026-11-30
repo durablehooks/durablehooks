@@ -277,12 +277,12 @@ export const CanaryPageNoDeps = Html.component({
           note:
             report.wrong === 0
               ? "Nothing wrong"
-              : "the service did not do what it must",
+              : `${Format.percent(report.wrong, report.sent)} of those sent`,
         }),
         Stat(h, {
           label: "Repeats",
           value: Format.count(report.repeats),
-          note: "counted, not wrong: delivery is at least once",
+          note: "not wrong: at least once",
         }),
         Stat(h, {
           label: "First attempt",

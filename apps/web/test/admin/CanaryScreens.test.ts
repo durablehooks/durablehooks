@@ -114,9 +114,7 @@ describe("CanaryPage", () => {
         s.expect(Locator.attr("data-slot", "stat-value")).toHaveCount(6);
         s.expect(Locator.text("13,440")).toExist();
         s.expect(Locator.text("still inside their deadline")).toExist();
-        s.expect(
-          Locator.text("counted, not wrong: delivery is at least once"),
-        ).toExist();
+        s.expect(Locator.text("not wrong: at least once")).toExist();
         s.expect(Locator.text("212 ms")).toExist();
         s.expect(Locator.text("median; p99 812 ms")).toExist();
 
@@ -451,6 +449,16 @@ describe("CanaryEventPage", () => {
         s.expect(Locator.attr("data-marked", "")).toHaveCount(1);
         s.expect(Locator.text("94 s late")).toExist();
         s.expect(Locator.attr("data-verdict", "right")).toHaveCount(3);
+
+        // The crumb names the event whole: its name says when and what.
+        s.expect(Locator.text(eventId(1))).toHaveCount(2);
+
+        // A phone's lines: the moment before what was seen, and nothing
+        // said by the API left out rather than shown as a dash.
+        s.expect(Locator.text("Saw at 11:04:52: answered 200")).toExist();
+        s.expect(Locator.text("Saw: sha256 matches")).toExist();
+        s.expect(Locator.text("Says: succeeded, 200")).toExist();
+        s.expect(Locator.text("Says: —")).toBeAbsent();
       }),
   );
 

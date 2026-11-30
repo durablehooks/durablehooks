@@ -90,7 +90,7 @@ export class CanaryScenario extends Schema.Class<CanaryScenario>(
   expects: Schema.String,
   /** Over the report's window. */
   ...counts,
-  /** Each hour of the window, oldest first. */
+  /** Each hour of the window, oldest first; the last is still under way. */
   hours: Schema.Array(CanaryHour),
 }) {}
 
@@ -114,7 +114,11 @@ export class CanaryReport extends Schema.Class<CanaryReport>(
 )({
   generatedAt: Schema.DateTimeUtc,
   target: CanaryTarget,
-  /** The window the counts cover: the 24 hours to `until`. */
+  /**
+   * The window the counts cover: the last 24 hours by the clock, from the
+   * start of the hour 23 before the one `until` is in, so it is exactly
+   * the 24 `hours` each scenario lists.
+   */
   from: Schema.DateTimeUtc,
   until: Schema.DateTimeUtc,
   /**

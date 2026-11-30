@@ -65,6 +65,12 @@ const IngestAnswer = Schema.Struct({
 /** A refusal's message, when the API gives one. */
 const Refusal = Schema.Struct({ message: Schema.String });
 
+/** What ingest says when it refuses a webhook: `{ "error": "..." }`. */
+const IngestRefusal = Schema.Struct({ error: Schema.String });
+
+/** The most of a refusal's words kept with an event. */
+const refusalLength = 200;
+
 const timeout = Duration.seconds(20);
 
 export const layer = Layer.effect(
@@ -188,15 +194,27 @@ export const layer = Layer.effect(
                 requestId: answer.id,
                 deliveryIds: answer.deliveries,
               })),
-              Effect.orElseSucceed((): Ingested => ({
-                status: response.status,
-                error:
-                  response.status === 200
-                    ? null
-                    : `answered ${response.status}`,
-                requestId: null,
-                deliveryIds: null,
-              })),
+              Effect.catch(() =>
+                response.json.pipe(
+                  Effect.flatMap(Schema.decodeUnknownEffect(IngestRefusal)),
+                  Effect.map((refusal) =>
+                    refusal.error.trim().slice(0, refusalLength),
+                  ),
+                  Effect.orElseSucceed(() => ""),
+                  Effect.map((said): Ingested => ({
+                    status: response.status,
+                    // What a refusal said, so the report can say why.
+                    error:
+                      response.status === 200
+                        ? null
+                        : said === ""
+                          ? `answered ${response.status}`
+                          : said,
+                    requestId: null,
+                    deliveryIds: null,
+                  })),
+                ),
+              ),
             ),
           ),
           Effect.catch((cause) =>
