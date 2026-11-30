@@ -2,12 +2,21 @@
  * The use cases for the directory of environments: create one in a
  * workspace, list a workspace's, find the one an ingest address names, and
  * remember the machine one was last listened to from.
+ *
+ * And a member's local environment (`local`): the one of their own they
+ * develop against with `dh listen`. It is made the first time its owner
+ * asks for it, not when they join, so nothing exists for people who never
+ * use it, and asking again (a second tab, a double click) answers the same
+ * one. A person makes only their own: the use case takes no one else's
+ * identifier. A key cannot, since a key belongs to an environment, not to
+ * a person, and with sign-in off there are no people: the stack's one
+ * environment is its local one.
  */
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option } from "effect";
 import { SecureRandom } from "effect/crypto";
-import { Environment } from "../domain/Environment.ts";
+import { Environment, localName } from "../domain/Environment.ts";
 import * as EnvironmentSlug from "../domain/EnvironmentSlug.ts";
 import { LinkedMachine, type MachineLabel } from "../domain/LinkedMachine.ts";
 import type { Principal } from "../domain/Principal.ts";
@@ -25,6 +34,16 @@ export class Environments extends Context.Service<
         readonly workspaceId: WorkspaceId;
         readonly name: DisplayName;
       },
+    ) => Effect.Effect<Environment, Forbidden | PersistenceError>;
+
+    /**
+     * The caller's local environment in a workspace they belong to, made
+     * now if they have none. Asked twice at once, both answer the same
+     * one. Only a person has one: a key and sign-in off are refused.
+     */
+    readonly local: (
+      principal: Principal,
+      workspaceId: WorkspaceId,
     ) => Effect.Effect<Environment, Forbidden | PersistenceError>;
 
     /** The environments of a workspace the caller belongs to, oldest first. */
@@ -96,9 +115,44 @@ export class Environments extends Context.Service<
           createdAt: yield* DateTime.now,
           suspendedAt: null,
           machine: null,
+          localTo: null,
         });
         yield* environments.add(environment);
         return environment;
+      });
+
+      const local = Effect.fn("Environments.local")(function* (
+        principal: Principal,
+        workspaceId: WorkspaceId,
+      ) {
+        const person = yield* access.toWorkspace(principal, workspaceId);
+        const existing = yield* environments.findLocal(
+          workspaceId,
+          person.userId,
+        );
+        if (Option.isSome(existing)) {
+          return existing.value;
+        }
+        yield* environments.addLocal(
+          new Environment({
+            id: yield* withRandom(EnvironmentId.generate),
+            workspaceId,
+            slug: yield* withRandom(EnvironmentSlug.generate),
+            name: localName,
+            createdAt: yield* DateTime.now,
+            suspendedAt: null,
+            machine: null,
+            localTo: person.userId,
+          }),
+        );
+        // Whichever was written first: this one, or one made meanwhile.
+        const made = yield* environments.findLocal(workspaceId, person.userId);
+        if (Option.isNone(made)) {
+          return yield* Effect.die(
+            "A local environment was added and then not found.",
+          );
+        }
+        return made.value;
       });
 
       const list = Effect.fn("Environments.list")(function* (
@@ -142,7 +196,14 @@ export class Environments extends Context.Service<
         );
       });
 
-      return Environments.of({ create, list, get, bySlug, recordMachine });
+      return Environments.of({
+        create,
+        local,
+        list,
+        get,
+        bySlug,
+        recordMachine,
+      });
     }),
   );
 }

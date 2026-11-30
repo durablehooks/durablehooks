@@ -26,10 +26,11 @@ export default defineConfig({
 
 Each key of `destinations` is a destination's name.
 
-| Field            | What it says                                                                                    |
-| ---------------- | ----------------------------------------------------------------------------------------------- |
-| `url`            | The `http` or `https` URL webhooks are delivered to.                                            |
-| `timeoutSeconds` | How long the destination has to answer, a whole number of seconds from 1 to 30. 30 if left out. |
+| Field            | What it says                                                                                                    |
+| ---------------- | --------------------------------------------------------------------------------------------------------------- |
+| `url`            | The `http` or `https` URL webhooks are delivered to.                                                            |
+| `timeoutSeconds` | How long the destination has to answer, a whole number of seconds from 1 to 30. 30 if left out.                 |
+| `via`            | `"listen"` to have the machine running `dh listen` send it, instead of the cloud. Left out, the cloud sends it. |
 
 ## Connections
 

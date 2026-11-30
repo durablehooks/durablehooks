@@ -36,6 +36,7 @@ const environment = new Environment({
   createdAt: at,
   suspendedAt: null,
   machine: null,
+  localTo: null,
 });
 const key = (overrides: Partial<ApiKey> = {}) =>
   new ApiKey({

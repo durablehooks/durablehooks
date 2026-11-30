@@ -6,7 +6,14 @@
 import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
 import * as WatchRules from "../../src/app/domain/WatchRules.ts";
-import { attempted, received, routed, unknown, watching } from "./frames.ts";
+import {
+  attempted,
+  listenerChanged,
+  received,
+  routed,
+  unknown,
+  watching,
+} from "./frames.ts";
 import { environmentId } from "./fixtures.ts";
 
 const at = (last: number, gap = false): WatchRules.Cursor => ({
@@ -14,8 +21,10 @@ const at = (last: number, gap = false): WatchRules.Cursor => ({
   gap,
 });
 
-const deliveries = { deliveries: true, routing: false };
-const routing = { deliveries: false, routing: true };
+const deliveries = { ...WatchRules.nothing, deliveries: true };
+const routing = { ...WatchRules.nothing, routing: true };
+const presence = { ...WatchRules.nothing, presence: true };
+const deliveriesAndRouting = { ...deliveries, routing: true };
 
 describe("where it connects", () => {
   test.each([
@@ -95,6 +104,20 @@ describe("what a frame leads to", () => {
       { _tag: "Read", reads: WatchRules.nothing },
     ],
     [
+      "a change of listener reads presence, and leaves the cursor where it is",
+      at(7),
+      listenerChanged(),
+      at(7),
+      { _tag: "Read", reads: presence },
+    ],
+    [
+      "a change of listener before any Watching reads presence too",
+      WatchRules.start,
+      listenerChanged(),
+      WatchRules.start,
+      { _tag: "Read", reads: presence },
+    ],
+    [
       "a row seen before is skipped",
       at(8),
       received(8),
@@ -171,8 +194,6 @@ describe("how long it waits", () => {
 });
 
 describe("one read at a time", () => {
-  const deliveries = { deliveries: true, routing: false };
-  const routing = { deliveries: false, routing: true };
   const reading = (owed: WatchRules.Reads): WatchRules.Reading => ({
     reading: true,
     owed,
@@ -192,7 +213,7 @@ describe("one read at a time", () => {
       read: WatchRules.nothing,
     });
     expect(WatchRules.ask(first.state, routing)).toEqual({
-      state: reading(WatchRules.everything),
+      state: reading(deliveriesAndRouting),
       read: WatchRules.nothing,
     });
   });
@@ -227,8 +248,8 @@ describe("what polling reads", () => {
   test.each([
     [1, deliveries],
     [2, deliveries],
-    [3, WatchRules.everything],
-    [6, WatchRules.everything],
+    [3, deliveriesAndRouting],
+    [6, deliveriesAndRouting],
   ])("tick %i", (tick, reads) => {
     expect(WatchRules.pollReads(tick)).toEqual(reads);
   });

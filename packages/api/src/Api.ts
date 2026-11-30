@@ -42,7 +42,7 @@ import {
   Workspace,
   WorkspaceId,
 } from "@durablehooks/tenancy/domain/Workspace";
-import { Context, Schema } from "effect";
+import { Context, Effect, Schema } from "effect";
 import {
   HttpApi,
   HttpApiEndpoint,
@@ -142,6 +142,16 @@ export class Addresses extends Schema.Class<Addresses>(
    * trailing slash. A sender posts to `<ingest>/in/<address>/<source>`.
    */
   ingest: Schema.String,
+  /**
+   * This API's own origin, such as `https://api.example.com`, with no
+   * trailing slash: the address `dh` is given with `--api-url`. A browser
+   * reaches the API through the web origin instead, which is not this.
+   * `null` when the Worker does not know its own address, and from an
+   * older server, which did not say it.
+   */
+  api: Schema.NullOr(Schema.String).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
 }) {}
 
 export class AddressesGroup extends HttpApiGroup.make("addresses")
@@ -197,6 +207,19 @@ export class EnvironmentsGroup extends HttpApiGroup.make("environments")
       success: Environment,
       error: refused,
     }).annotateMerge(summary("Create an environment in a workspace")),
+    HttpApiEndpoint.post(
+      "local",
+      "/workspaces/:workspaceId/environments/local",
+      {
+        params: { workspaceId: WorkspaceId },
+        success: Environment,
+        error: refused,
+      },
+    ).annotateMerge(
+      summary(
+        "Open your own local environment in a workspace, making it the first time",
+      ),
+    ),
     HttpApiEndpoint.get("get", "/environments/:environmentId", {
       params: { environmentId: EnvironmentId },
       success: Environment,

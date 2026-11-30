@@ -35,7 +35,9 @@ import {
   ReadAgain,
 } from "../../src/app/pages/EnvironmentPage.ts";
 import { CountDeliveries } from "../../src/app/queries/CountDeliveries.ts";
+import { GetPresence } from "../../src/app/queries/GetPresence.ts";
 import { GetRouting } from "../../src/app/queries/GetRouting.ts";
+import { ListPlaces } from "../../src/app/queries/ListPlaces.ts";
 import { ListRequests } from "../../src/app/queries/ListRequests.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
@@ -50,7 +52,10 @@ import {
   workspace,
 } from "./fixtures.ts";
 
-const addresses = { ingest: "https://in.acme.test" };
+const addresses = {
+  ingest: "https://in.acme.test",
+  api: "https://api.acme.test",
+};
 const production = environment();
 const staging = environment({
   id: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TD",
@@ -417,6 +422,7 @@ describe("EnvironmentPage, watching the environment", () => {
           EnvironmentPageMessage.HeardChanges({
             deliveries: true,
             routing: false,
+            presence: false,
           }),
         )
         .expectExact(ReadAgain);
@@ -425,6 +431,7 @@ describe("EnvironmentPage, watching the environment", () => {
         environmentId,
         deliveries: true,
         routing: false,
+        presence: false,
       });
       const list = { environmentId, since: "24h" } as const;
       expect(Query.invalidatesEntry(deliveries, ListRequests, list)).toBe(true);
@@ -450,6 +457,7 @@ describe("EnvironmentPage, watching the environment", () => {
           EnvironmentPageMessage.TickedPoll({
             deliveries: false,
             routing: true,
+            presence: false,
           }),
         )
         .expectExact(ReadAgain);
@@ -463,13 +471,56 @@ describe("EnvironmentPage, watching the environment", () => {
   );
 
   it.effect(
+    "reads who is listening again, for this environment only, when the listener changed",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* open(Viewer.Local());
+        story.loaded("addresses", addresses).loaded("failed", none);
+
+        story
+          .subscription(
+            watch,
+            EnvironmentPageMessage.HeardChanges({
+              deliveries: false,
+              routing: false,
+              presence: true,
+            }),
+          )
+          .expectExact(ReadAgain);
+        const read = story.pending[0]!.command;
+        expect(
+          Query.invalidatesEntry(read, GetPresence, { environmentId }),
+        ).toBe(true);
+        expect(
+          Query.invalidatesEntry(read, GetPresence, {
+            environmentId: EnvironmentId.EnvironmentId.make(
+              "env_01JDK3V8Q2Z5X7W9B4N6M0R1TD",
+            ),
+          }),
+        ).toBe(false);
+        expect(Query.invalidatesEntry(read, ListPlaces, {})).toBe(true);
+        expect(
+          Query.invalidatesEntry(read, ListRequests, {
+            environmentId,
+            since: "24h",
+          }),
+        ).toBe(false);
+        story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
+      }),
+  );
+
+  it.effect(
     "asks for one read at a time: what changes meanwhile is read when it lands",
     () =>
       Effect.gen(function* () {
         const story = yield* open(Viewer.Local());
         story.loaded("addresses", addresses).loaded("failed", none);
         const heard = (deliveries: boolean, routing: boolean) =>
-          EnvironmentPageMessage.HeardChanges({ deliveries, routing });
+          EnvironmentPageMessage.HeardChanges({
+            deliveries,
+            routing,
+            presence: false,
+          });
 
         story.subscription(watch, heard(true, false)).expectExact(ReadAgain);
         expect(story.model.reading).toBe(true);
@@ -482,10 +533,15 @@ describe("EnvironmentPage, watching the environment", () => {
           EnvironmentPageMessage.TickedPoll({
             deliveries: false,
             routing: true,
+            presence: false,
           }),
         );
         expect(story.pending).toHaveLength(1);
-        expect(story.model.owed).toEqual({ deliveries: true, routing: true });
+        expect(story.model.owed).toEqual({
+          deliveries: true,
+          routing: true,
+          presence: false,
+        });
 
         // The first has landed: what waited is read, and nothing waits.
         story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
@@ -494,10 +550,11 @@ describe("EnvironmentPage, watching the environment", () => {
           environmentId,
           deliveries: true,
           routing: true,
+          presence: false,
         });
         expect(story.model).toMatchObject({
           reading: true,
-          owed: { deliveries: false, routing: false },
+          owed: { deliveries: false, routing: false, presence: false },
         });
 
         // That one lands with nothing asked for meanwhile: it is idle, and
@@ -546,7 +603,7 @@ describe("the environment menu", () => {
       }),
       (s) =>
         s.given(
-          { menu: "environments", findError: null },
+          { menu: "environments", findError: null, localError: null },
           {
             presence: answers.map((answer) => ({
               args: {
@@ -563,14 +620,16 @@ describe("the environment menu", () => {
   const group = (name: string) => HtmlLocator.role("group", { name });
 
   it.effect(
-    "lists every environment as hosted when no machine linked one",
+    "lists the shared environments as hosted, and offers the person's own local one first under Linked, before it is made",
     () =>
       Effect.gen(function* () {
         const s = yield* opened(environmentId, places, [
           { environmentId, presence: presence(null) },
         ]);
         s.expect(group("Hosted")).toHaveText(/production.*staging/);
-        s.expect(group("Linked from a machine")).toBeAbsent();
+        s.expect(group("Linked from a machine")).toHaveText(
+          "Linked from a machinelocalnot connected",
+        );
         s.expect(Locator.text("online")).toBeAbsent();
       }),
   );
@@ -589,12 +648,9 @@ describe("the environment menu", () => {
         s.expect(group("Hosted")).toHaveText(
           "Hostedproductionp561ts4k0ercstagings7d2kq0vx9ab",
         );
-        s.expect(
-          Locator.inside(
-            group("Linked from a machine"),
-            HtmlLocator.role("menuitem"),
-          ),
-        ).toHaveText(/local.*Mara's MacBook.*online/);
+        s.expect(group("Linked from a machine")).toHaveText(
+          /^Linked from a machinelocalnot connectedlocalMara's MacBookonline$/,
+        );
       }),
   );
 
@@ -609,7 +665,7 @@ describe("the environment menu", () => {
         // Its name and when it was last there, and nothing else: not
         // online, and not who listened from it.
         s.expect(group("Linked from a machine")).toHaveText(
-          "Linked from a machinelocalMara's MacBooklast connected 3h ago",
+          "Linked from a machinelocalnot connectedlocalMara's MacBooklast connected 3h ago",
         );
         s.expect(Locator.text("online")).toBeAbsent();
       }),

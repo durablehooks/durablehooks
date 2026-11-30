@@ -163,6 +163,9 @@ export const onFrame = (
       const next: Cursor = { last: Option.some(frame.sequence) };
       return [next, toStep(frame)];
     }
+    case "ListenerChanged":
+      // Who is listening is `dh listener`'s to say, not tail's.
+      return [cursor, { _tag: "Skip" }];
   }
 };
 

@@ -627,6 +627,38 @@ test(
 );
 
 test(
+  "an operator is not told whose local environment one is: it reads as any other, by its name",
+  Effect.gen(function* () {
+    const { cookie, api, workspace } = yield* tenantEnvironment("local-env");
+    const local = yield* api.environments.local({
+      params: { workspaceId: workspace.id },
+    });
+    expect(local.localTo).not.toBeNull();
+
+    const shown = yield* admin(
+      cookie,
+      `/v1/directory/environments/${local.id}`,
+    );
+    const listed = yield* admin(
+      cookie,
+      `/v1/directory/workspaces/${workspace.id}`,
+    );
+    for (const answer of [shown, listed]) {
+      expect(answer.status).toBe(200);
+      expect(answer.text).not.toContain('"localTo"');
+    }
+    // The environment's own answer names nobody. The workspace's lists its
+    // members, as it always has, but no environment there says whose.
+    expect(shown.text).not.toContain(local.localTo ?? "");
+    expect(listed.text).toContain(local.id);
+    expect(json(shown)).toMatchObject({
+      record: { environment: { name: "local" } },
+    });
+  }),
+  timeout,
+);
+
+test(
   "an operator is shown whether a machine is listening, never which: the tenant's list names it, the control plane does not",
   Effect.gen(function* () {
     const { apiUrl } = yield* stack;

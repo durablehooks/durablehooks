@@ -29,6 +29,14 @@
  * delivery is a row, not a promise held here, so an `Outcome` that arrives
  * after the object was evicted is recorded all the same.
  *
+ * Watchers are told each time who is listening changes (`announce`, which
+ * sends them `ListenerChanged`): once a listener's socket is let in, which
+ * is also when one it replaced or took over from was retired, and when a
+ * listener's socket closes. So the dashboard shows a machine connect or
+ * leave as it happens, instead of at its next read of presence. A socket
+ * that goes silent without closing is not announced: nothing here notices
+ * it, and presence says so when next read.
+ *
  * The relay keeps no timer and never sets the alarm, which belongs to the
  * sweep (`Wakeup`): a delivery nobody took falls due, and the sweep nudges
  * again. A socket that reached its age is closed when `listener` comes
@@ -124,13 +132,18 @@ const codeOf = (as: Listener.Retirement): number => {
  * Builds the relay's handlers on an instance's state. Runs when the
  * instance starts, before any handler: it turns the heartbeat on.
  */
-export const make = Effect.fn("RelaySockets.make")(function* <R>(
+export const make = Effect.fn("RelaySockets.make")(function* <R, A>(
   state: Cloudflare.DurableObjectState["Service"],
   /** Accepts a watcher's upgrade (`WatcherSockets.accept`). */
   watch: (
     principal: Principal,
     query: Readonly<Record<string, string>>,
   ) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, R>,
+  /**
+   * Tells the watchers who is listening changed
+   * (`WatcherSockets.announceListener`). Never fails.
+   */
+  announce: Effect.Effect<void, never, A>,
 ) {
   // Answered by the runtime, without waking the object (section 1).
   yield* state.setWebSocketAutoResponse(autoResponsePair(ping, pong));
@@ -398,6 +411,8 @@ export const make = Effect.fn("RelaySockets.make")(function* <R>(
         reconnectWithinSeconds: Listener.socketLifetimeSeconds,
       }),
     );
+    // This socket is the listener now, and any it displaced is closing.
+    yield* announce;
     return response;
   }).pipe(Effect.withSpan("RelaySockets.fetch"));
 
@@ -440,15 +455,30 @@ export const make = Effect.fn("RelaySockets.make")(function* <R>(
       }
     });
 
+  /**
+   * Any socket's close, a watcher's too. Completes the closing handshake
+   * from this side: 1005 and 1006 are only ever reported, never sent, so
+   * they are answered with 1000. A listener's close is announced to the
+   * watchers, whether it was the listener or one already displaced: either
+   * way, presence is worth reading again.
+   */
   const webSocketClose = (
     socket: Cloudflare.WebSocket,
     code: number,
     reason: string,
     _wasClean: boolean,
   ) =>
-    // Completes the closing handshake from this side. 1005 and 1006 are
-    // only ever reported, never sent, so they are answered with 1000.
-    close(socket, code === 1005 || code === 1006 ? 1000 : code, reason);
+    Effect.gen(function* () {
+      yield* close(
+        socket,
+        code === 1005 || code === 1006 ? 1000 : code,
+        reason,
+      );
+      const tags = yield* state.getTags(socket.ws);
+      if (tags.includes(listenerTag)) {
+        yield* announce;
+      }
+    });
 
   const webSocketError = (_socket: Cloudflare.WebSocket, error: unknown) =>
     Effect.logWarning("relay: a socket failed", { error: String(error) });

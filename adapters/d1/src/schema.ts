@@ -1,6 +1,7 @@
 /**
  * The tables of the control database that Durablehooks owns: the directory
- * of environments (with the machine each was last listened to from), their
+ * of environments (with the machine each was last listened to from, and
+ * the member each is local to, if any), their
  * API keys, the operator log, the addresses operators
  * allowed to sign up, and the accounts they disabled.
  *
@@ -50,10 +51,20 @@ export const environments = sqliteTable(
     machineName: text("machine_name"),
     /** When that machine connected, in milliseconds since the Unix epoch. */
     machineConnectedAt: integer("machine_connected_at"),
+    /**
+     * The sign-in system's user whose local environment this is; `NULL`
+     * for one the workspace shares. Set when it is made, never changed.
+     */
+    localTo: text("local_to"),
   },
   (table) => [
     uniqueIndex("environments_slug").on(table.slug),
     index("environments_workspace_id").on(table.workspaceId),
+    // One local environment per member per workspace. Not partial: SQLite
+    // counts every `NULL` as distinct, so shared environments never meet
+    // here, and an insert can name this index as its conflict target,
+    // which Drizzle cannot write for a partial one.
+    uniqueIndex("environments_local_to").on(table.workspaceId, table.localTo),
   ],
 );
 

@@ -202,7 +202,11 @@ export const routing = (
   definition: {
     readonly destinations: Record<
       string,
-      { readonly url: string; readonly timeoutSeconds?: number }
+      {
+        readonly url: string;
+        readonly timeoutSeconds?: number;
+        readonly via?: "listen";
+      }
     >;
     readonly connections: ReadonlyArray<{
       readonly source: string;
@@ -244,6 +248,8 @@ export const environment = (
       readonly name: string;
       readonly connectedAt: string;
     } | null;
+    /** The member whose local environment it is. */
+    readonly localTo?: string | null;
   } = {},
 ): Environment =>
   Schema.decodeUnknownSync(Schema.toCodecJson(Environment))({

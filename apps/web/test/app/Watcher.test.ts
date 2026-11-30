@@ -188,10 +188,15 @@ const watchingFrom = (after: number, heartbeatSeconds = 3600) =>
 
 const live = { _tag: "Freshness", freshness: "live" } as const;
 const polling = { _tag: "Freshness", freshness: "polling" } as const;
-const pushed = (deliveries: boolean, routing: boolean) =>
-  ({ _tag: "Pushed", reads: { deliveries, routing } }) as const;
+const pushed = (deliveries: boolean, routing: boolean, presence = false) =>
+  ({ _tag: "Pushed", reads: { deliveries, routing, presence } }) as const;
+/** What a stream that starts with a gap behind it reads: everything. */
+const everything = pushed(true, true, true);
 const polled = (deliveries: boolean, routing: boolean) =>
-  ({ _tag: "Polled", reads: { deliveries, routing } }) as const;
+  ({
+    _tag: "Polled",
+    reads: { deliveries, routing, presence: false },
+  }) as const;
 
 describe("Watcher", () => {
   it.effect(
@@ -210,7 +215,7 @@ describe("Watcher", () => {
         yield* settle;
         socket(0).receive(Frames.text(Frames.watching(7)));
         yield* settle;
-        expect(told()).toEqual([live, pushed(true, true)]);
+        expect(told()).toEqual([live, everything]);
       }),
   );
 
@@ -223,6 +228,23 @@ describe("Watcher", () => {
       yield* pass("5 seconds");
       expect(told()).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "a change of listener reads presence at once, and moves no cursor",
+    () =>
+      Effect.gen(function* () {
+        const { socket, told, sockets } = yield* watchingFrom(7);
+        socket(0).receive(Frames.text(Frames.listenerChanged()));
+        yield* settle;
+        expect(told()).toEqual([pushed(false, false, true)]);
+
+        // The next connection still asks for the rows after 7.
+        socket(0).closeFromServer(4003);
+        yield* settle;
+        expect(sockets).toHaveLength(2);
+        expect(socket(1).url).toContain("events=7");
+      }),
   );
 
   it.effect(
@@ -321,7 +343,7 @@ describe("Watcher", () => {
         socket(2).receive(Frames.text(Frames.watching(8)));
         // Within the second a poll may have just taken.
         yield* pass("1 second");
-        expect(told()).toEqual([live, pushed(true, true)]);
+        expect(told()).toEqual([live, everything]);
       }),
   );
 
@@ -351,7 +373,7 @@ describe("Watcher", () => {
       yield* settle;
       socket(1).receive(Frames.text(Frames.watching(900, { missed: true })));
       yield* settle;
-      expect(told()).toEqual([polling, live, pushed(true, true)]);
+      expect(told()).toEqual([polling, live, everything]);
     }),
   );
 

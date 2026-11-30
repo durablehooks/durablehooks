@@ -6,8 +6,11 @@
  * Asking wakes the environment's object, so it is asked only for the
  * environment shown and for those the directory says a machine has linked
  * (`EnvironmentBar.ts`), never for every environment. Presence is not in
- * the change log, so nothing pushes it: it is read again now and then
- * while it is shown.
+ * the change log, but the environment shown is read again the moment its
+ * watcher hears `ListenerChanged` (`EnvironmentPage`'s `ReadAgain`
+ * invalidates this entry). It is also read every half minute, pushed or
+ * not: a machine that goes silent without closing is announced by nobody,
+ * and is offline only once presence is read again.
  */
 import { Presence } from "@durablehooks/api/Presence";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";

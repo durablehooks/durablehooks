@@ -38,6 +38,7 @@ export const site = {
         "deliveries",
         "inspecting",
         "environments",
+        "local-development",
         "api-keys",
       ],
     },

@@ -46,12 +46,14 @@ import { Dot } from "#ui/status";
 import { EnvironmentBar } from "../components/EnvironmentBar.ts";
 import { failureOf, Problem } from "../components/Parts.ts";
 import * as Format from "#lib/format";
+import * as Local from "../domain/Local.ts";
 import { Viewer } from "../domain/Viewer.ts";
 import * as WatchRules from "../domain/WatchRules.ts";
 import { CountDeliveries } from "../queries/CountDeliveries.ts";
 import { GetAddresses } from "../queries/GetAddresses.ts";
+import { GetPresence } from "../queries/GetPresence.ts";
 import { find, ListPlaces } from "../queries/ListPlaces.ts";
-import { DeliveriesTag, RoutingTag } from "../queries/tags.ts";
+import { DeliveriesTag, PlacesTag, RoutingTag } from "../queries/tags.ts";
 import { AppRoute, EnvironmentRoute, href } from "../routes.ts";
 import { ConnectionsPage } from "./connections/ConnectionsPage.ts";
 import { DeliveriesPage } from "./deliveries/DeliveriesPage.ts";
@@ -73,8 +75,15 @@ const tabs = [
 const tabOf = (route: EnvironmentRoute): (typeof tabs)[number][0] =>
   route._tag === "Request" ? "Requests" : route._tag;
 
-/** What the reads a change asks for say: which tags to read again. */
-const reads = { deliveries: Schema.Boolean, routing: Schema.Boolean };
+/**
+ * What the reads a change asks for say: which tags to read again, and
+ * whether to read who is listening.
+ */
+const reads = {
+  deliveries: Schema.Boolean,
+  routing: Schema.Boolean,
+  presence: Schema.Boolean,
+};
 
 export const EnvironmentPageMessage = UiSchema.TaggedEnum({
   /** The watcher says how fresh the screens are kept now. */
@@ -106,9 +115,14 @@ export class ReadAgain extends Command.Service<ReadAgain>()(
   {
     args: { environmentId: EnvironmentId.EnvironmentId, ...reads },
     success: EnvironmentPageMessage,
-    invalidates: ({ deliveries, routing }) => [
+    invalidates: ({ environmentId, deliveries, routing, presence }) => [
       ...(deliveries ? [DeliveriesTag] : []),
       ...(routing ? [RoutingTag] : []),
+      // This environment's presence only: the menu may hold others'. And
+      // the directory, which remembers the machine once it has connected:
+      // read before it ever had, the list would still say none had, and a
+      // machine that leaves would read as never connected.
+      ...(presence ? [GetPresence.entry({ environmentId }), PlacesTag] : []),
     ],
   },
 ) {
@@ -180,10 +194,11 @@ export const EnvironmentPageNoDeps = Html.component({
   init: () => ({ ...WatchRules.idle, freshness: "polling" as const }),
   update: {
     ChangedFreshness: ($, { freshness }) => $.evolve({ freshness }),
-    HeardChanges: ($, { deliveries, routing }) => {
+    HeardChanges: ($, { deliveries, routing, presence }) => {
       const { state, read } = WatchRules.ask($.model, {
         deliveries,
         routing,
+        presence,
       });
       return WatchRules.isNothing(read)
         ? $.evolve(state)
@@ -191,10 +206,11 @@ export const EnvironmentPageNoDeps = Html.component({
             readAgain($.props.route.params.environmentId, read),
           );
     },
-    TickedPoll: ($, { deliveries, routing }) => {
+    TickedPoll: ($, { deliveries, routing, presence }) => {
       const { state, read } = WatchRules.ask($.model, {
         deliveries,
         routing,
+        presence,
       });
       return WatchRules.isNothing(read)
         ? $.evolve(state)
@@ -256,6 +272,23 @@ export const EnvironmentPageNoDeps = Html.component({
       ? h.queries.addresses.value.ingest
       : "";
     const ingest = `${origin}/in/${address}`;
+    // What the Overview needs to say how to connect a machine, when this
+    // is the person's own local environment: every one, with sign-in off.
+    const api = AsyncResult.isSuccess(h.queries.addresses)
+      ? h.queries.addresses.value.api
+      : null;
+    const own = local
+      ? { signIn: false, slug: address, machine: null, api }
+      : here !== undefined &&
+          viewer._tag === "SignedIn" &&
+          Local.whose(here.environment, viewer.person.id) === "mine"
+        ? {
+            signIn: true,
+            slug: here.environment.slug,
+            machine: here.environment.machine,
+            api,
+          }
+        : null;
 
     const nav = TabNav(h, { label: "Environment" }).children(
       tabs.map(([tag, label]) =>
@@ -287,7 +320,7 @@ export const EnvironmentPageNoDeps = Html.component({
         case "Overview":
           return OverviewPage(h, {
             key,
-            props: { route, now, ingest, freshness },
+            props: { route, now, ingest, freshness, local: own },
           });
         case "Requests":
           return RequestsPage(h, { key, props: { route, now, freshness } });

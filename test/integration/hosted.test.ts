@@ -11,6 +11,10 @@
  * end-to-end journeys check it (`e2e/journeys/hosted/context.test.ts`,
  * `login-edge-cases.test.ts`).
  *
+ * A person's own local environment is made the first time they ask for it,
+ * once however often and however fast they ask, and is theirs alone to
+ * make: not a key's, not a stranger's, not anyone's with no credentials.
+ *
  * It still runs in local simulators, and no Cloudflare account is touched.
  */
 import {
@@ -183,6 +187,94 @@ test(
       byLocal.status,
     ]).toEqual([200, 404, 404, 404]);
     expect(page.items.map((item) => item.path)).toEqual(["/stripe"]);
+  }),
+  timeout,
+);
+
+test(
+  "a person's local environment is made the first time they ask, once, and is an ordinary environment",
+  Effect.gen(function* () {
+    const { ingestUrl, apiUrl } = yield* stack;
+    const owner = yield* apiAs(apiUrl, yield* ownerToken);
+    const client = yield* HttpClient.HttpClient;
+    const who = yield* owner.session.whoami();
+    const workspace = yield* owner.workspaces.create({
+      payload: { name: "Local" },
+    });
+    const production = yield* owner.environments.create({
+      params: { workspaceId: workspace.id },
+      payload: { name: "production" },
+    });
+    const ask = owner.environments.local({
+      params: { workspaceId: workspace.id },
+    });
+
+    // Asked twice at once, as two tabs or a double click would, and again.
+    const [one, two] = yield* Effect.all([ask, ask], { concurrency: 2 });
+    const again = yield* ask;
+    const listed = yield* owner.environments.list({
+      params: { workspaceId: workspace.id },
+    });
+
+    expect(who).toMatchObject({ _tag: "SignedInUser", userId: one.localTo });
+    expect(one.name).toBe("local");
+    expect(two).toEqual(one);
+    expect(again).toEqual(one);
+    expect(production.localTo).toBeNull();
+    expect(listed.map((environment) => environment.id)).toEqual([
+      production.id,
+      one.id,
+    ]);
+    expect(
+      yield* owner.environments.get({ params: { environmentId: one.id } }),
+    ).toEqual(one);
+
+    // Ordinary in every other way: its address, its keys, its routing.
+    const sent = yield* client.post(`${ingestUrl}/in/${one.slug}/stripe`);
+    expect(sent.status).toBe(200);
+    const key = yield* owner.keys.issue({
+      params: { environmentId: one.id },
+      payload: { name: "laptop" },
+    });
+    const asKey = yield* apiAs(apiUrl, key.secret);
+    expect(
+      (yield* asKey.requests.list({
+        params: { environmentId: one.id },
+        query: {},
+      })).items.map((item) => item.path),
+    ).toEqual(["/stripe"]);
+
+    // A key belongs to an environment, not a person: it cannot make one.
+    const byKey = yield* asKey.environments
+      .local({ params: { workspaceId: workspace.id } })
+      .pipe(Effect.flip);
+    const byNobody = yield* (yield* apiAs(apiUrl)).environments
+      .local({ params: { workspaceId: workspace.id } })
+      .pipe(Effect.flip);
+    expect(byKey._tag).toBe("Forbidden");
+    expect(byNobody._tag).toBe("Unauthorized");
+  }),
+  timeout,
+);
+
+test(
+  "nobody makes a local environment in a workspace they are not in",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const owner = yield* apiAs(apiUrl, yield* ownerToken);
+    const workspace = yield* owner.workspaces.create({
+      payload: { name: "Not theirs" },
+    });
+    const page = yield* newcomerBrowser;
+    const theirs = yield* page.post(
+      `/v1/workspaces/${workspace.id}/environments/local`,
+      {},
+    );
+
+    expect(theirs.status).toBe(403);
+    expect(
+      yield* owner.environments.list({ params: { workspaceId: workspace.id } }),
+    ).toEqual([]);
   }),
   timeout,
 );
@@ -584,6 +676,9 @@ test(
     // gave the ingest Worker, which the stack passed on to the API Worker.
     expect(told.ingest).toBe(ingestUrl);
     expect(toldThroughWeb.ingest).toBe(ingestUrl);
+    // And its own address, for `dh login --api-url`, on either origin.
+    expect(told.api).toBe(apiUrl);
+    expect(toldThroughWeb.api).toBe(apiUrl);
     expect(nobody._tag).toBe("Unauthorized");
     // The document names no address: there is one source for it.
     const page = yield* HttpClient.get(`${webUrl}/app`);

@@ -14,6 +14,10 @@
  * - A row is not shown, it is a reason to read: a delivery's event makes
  *   everything under `DeliveriesTag` read again, routing's makes routing
  *   read again, and a kind this build does not know makes nothing read.
+ * - `ListenerChanged` (a machine connected, was replaced, or left) makes
+ *   the environment's presence read again, at once, so "connected" is
+ *   shown as it happens rather than at presence's next half-minute read.
+ *   It has no sequence, so it moves no cursor and is never skipped.
  * - One read at a time: what is asked for while a read is under way is
  *   read when it lands, since asking sooner would start it over.
  * - It reads everything once when it starts to watch with a gap behind it:
@@ -92,22 +96,35 @@ export type Freshness = typeof Freshness.Type;
 
 // What to read again.
 
-/** What the screens must read again: their deliveries, their routing. */
+/**
+ * What the screens must read again: their deliveries, their routing, and
+ * who is listening to the environment.
+ */
 export interface Reads {
   readonly deliveries: boolean;
   readonly routing: boolean;
+  readonly presence: boolean;
 }
 
-export const nothing: Reads = { deliveries: false, routing: false };
-export const everything: Reads = { deliveries: true, routing: true };
+export const nothing: Reads = {
+  deliveries: false,
+  routing: false,
+  presence: false,
+};
+export const everything: Reads = {
+  deliveries: true,
+  routing: true,
+  presence: true,
+};
 
 export const merge = (one: Reads, other: Reads): Reads => ({
   deliveries: one.deliveries || other.deliveries,
   routing: one.routing || other.routing,
+  presence: one.presence || other.presence,
 });
 
 export const isNothing = (reads: Reads): boolean =>
-  !reads.deliveries && !reads.routing;
+  !reads.deliveries && !reads.routing && !reads.presence;
 
 /** What a row makes the screens read again. */
 export const readsOf = (change: Change): Reads =>
@@ -116,8 +133,8 @@ export const readsOf = (change: Change): Reads =>
     onNone: () => nothing,
     onSome: (event) =>
       event._tag === "RoutingApplied"
-        ? { deliveries: false, routing: true }
-        : { deliveries: true, routing: false },
+        ? { ...nothing, routing: true }
+        : { ...nothing, deliveries: true },
   });
 
 // One read at a time.
@@ -163,10 +180,14 @@ export const landed = (state: Reading): Turn =>
     ? { state: idle, read: nothing }
     : { state: { reading: true, owed: nothing }, read: state.owed };
 
-/** What tick `n` (from 1) of polling reads. */
+/**
+ * What tick `n` (from 1) of polling reads. Never presence: its query reads
+ * itself every half minute, pushed or not.
+ */
 export const pollReads = (tick: number): Reads => ({
   deliveries: true,
   routing: tick % routingEveryPolls === 0,
+  presence: false,
 });
 
 // Where it is.
@@ -247,6 +268,8 @@ export const onFrame = (
         { ...cursor, last: Option.some(frame.sequence) },
         { _tag: "Read", reads: readsOf(frame) },
       ];
+    case "ListenerChanged":
+      return [cursor, { _tag: "Read", reads: { ...nothing, presence: true } }];
   }
 };
 

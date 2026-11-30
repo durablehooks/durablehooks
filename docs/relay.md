@@ -320,7 +320,35 @@ export class Change extends Schema.TaggedClass<Change>()("Change", {
   subjectId: Schema.String,
   payload: Schema.Json,
 }) {}
+
+/** Who is listening changed: read presence again. */
+export class ListenerChanged extends Schema.TaggedClass<ListenerChanged>()(
+  "ListenerChanged",
+  {},
+) {}
 ```
+
+**Who is listening, pushed.** `ListenerChanged` is sent to every watcher
+when a listener's socket is let in (a new machine, one taking over, or the
+same `dh listen` replacing its socket), from `fetch` once `Welcome` is
+sent, and when a listener's socket closes, from `webSocketClose`, whichever
+socket it was (`WatcherSockets.announceListener`). A watcher's own close
+sends nothing. It is a nudge, not the presence: presence names the
+principal and the machine, which the API serves to whoever may read the
+environment, and a client reads it there with the rest of what it shows,
+through one path, rather than from a copy here that would have to keep in
+step with the API's. It is not a row of the log, has no sequence and is
+never replayed: a watcher that connects reads presence once, as it reads
+everything else, and one that missed a nudge reads it on its next
+connection or at the half-minute read. A send that fails is logged and
+passed over. A machine that goes silent without closing is never
+announced: nothing in the object notices, and it keeps no timer to (its
+one alarm is the sweep's); presence says offline once it has not been heard
+from for 75 seconds, when next read. Both clients skip a frame they cannot
+decode, so a `dh tail` or a dashboard built before the frame existed is
+untouched, and the protocol stays `1`. `dh tail` skips it; the dashboard
+reads that environment's presence, and the list of environments, which
+holds the directory's record of the machine, at once.
 
 `Change` is named so rather than `Event` because `Event` is a global a
 client already has. It carries the event as the JSON the log stored, not as
@@ -690,7 +718,9 @@ them is ever the listener (section 1, "Watchers").
 **Where the dashboard reads it.** The object answers a new call,
 `presence`, with the listener's machine, principal and times, or nothing.
 The API serves it as `GET /v1/environments/<id>/presence`, and `dh listener`
-prints it. For the list of environments, the directory must know which ones
+prints it. A dashboard watching the environment is told when it changes
+(`ListenerChanged`, section 1, "Watchers") and reads it again then, besides
+every half minute. For the list of environments, the directory must know which ones
 to ask without waking every object: the API Worker, which every upgrade
 passes through, records the machine's name and the time on the
 environment's row in the control database, in one statement
@@ -828,8 +858,9 @@ case" recipe: domain, use case, SQLite, `Environment`, `EnvironmentLive`,
    linked are grouped under "Linked from a machine", with the machine's
    name and "online" from presence, or when it last connected; presence is
    asked of the environment shown, and of the linked ones while the menu
-   is open, every half minute. With sign-in off the bar names the machine
-   presence reports. _Runs:_ end to end, the menu against a real
+   is open, every half minute, and the environment shown at once when its
+   watcher hears `ListenerChanged`. With sign-in off the bar names the
+   machine presence reports. _Runs:_ end to end, the menu against a real
    `dh listen`, hosted, and the bar with sign-in off
    (`e2e/journeys/*/dashboard.test.ts`).
 5. **Events on the same socket** (milestone 6). The server side is built:
@@ -857,6 +888,20 @@ case" recipe: domain, use case, SQLite, `Environment`, `EnvironmentLive`,
    the open Requests list within ten seconds once it says "Live", local
    and hosted, in Chrome, which also shows a same-origin socket passes
    `connect-src 'self'`.
+6. **The local environment, and presence pushed.** Built. Every member has
+   a local environment of their own in each workspace (`localTo` on the
+   directory's row, `Environments.local`, `POST
+/v1/workspaces/<id>/environments/local`), made the first time it is
+   opened; the menu always offers it first under "Linked from a machine";
+   its Overview shows the steps to connect a machine
+   (`app/components/ConnectMachine.ts`, its rules in `app/domain/Local.ts`)
+   and, once one has connected and left, the command that brings it back;
+   the bar says how its machine stands on every tab. `ListenerChanged` is
+   sent to watchers on every listener's arrival and close, and the
+   dashboard reads presence at once. _Runs:_ end to end, a new person picks
+   their local environment, runs the commands the page shows with `dh`,
+   and the page says the machine is online within ten seconds, without a
+   reload (`e2e/journeys/hosted/local-environment.test.ts`).
 
 No new Cloudflare resource or binding is added, so the token CI deploys
 `prod` with needs nothing new.
@@ -974,7 +1019,9 @@ process with an app behind it. Between them, on the local runtime:
   `events=<sequence>` replaying what was missed and going on live;
   `missed` past the bound and from a sequence the log never reached, and
   exactly the bound replayed in full; a watcher surviving eviction and sent
-  the next row; a frame from one closed with 1007; the 33rd refused with
+  the next row; `ListenerChanged` to every watcher when a listener is let
+  in, replaces its socket, is taken over from and closes, and not for a
+  watcher's own close; a frame from one closed with 1007; the 33rd refused with
   4005 and the 32 kept; closed and cut watchers not stopping the rest; a
   watcher through the web Worker; and with sign-in on, a session cookie
   from the dashboard's origin let in, the same cookie from another origin
@@ -1023,6 +1070,10 @@ does not answer or refuses.
   relay.** Both are tested against a stand-in socket with the test's clock
   (`apps/web/test/app/Watcher.test.ts`), as are 4005 and the closes that
   stop it; no real socket is held an hour, or filled to 32 by a browser.
+- **`ListenerChanged` on Cloudflare,** and its send failing: tested in the
+  local runtime (`relay.test.ts`, on arrival, replacement, takeover and
+  close, to every watcher), and in Chrome end to end; nothing in a test
+  makes a send to a watcher fail.
 - **A hidden tab.** The watcher holds what it owes while the tab is hidden
   or offline, from the query cache's own signals; that the browser host
   provides them to a Subscription is read, not run in a browser.
@@ -1071,6 +1122,11 @@ does not answer or refuses.
   keep filters, pages and counts right, rather than patch rows.
 - **The menu's linked machines are asked only while it is open,** so the
   first opening shows "last connected" for a moment before "online".
+- **A machine that vanishes without closing is not announced.** Watchers
+  are told of a listener's arrival and close at once (`ListenerChanged`),
+  but a laptop that sleeps keeps its socket open on the server until the
+  network gives up; the dashboard says offline only when it next reads
+  presence, within half a minute of the 75 seconds running out.
 - **Offline says nothing about when.** The directory remembers the
   machine's name and when it last connected, not when it left.
 - **The directory's record can be missing or late.** It is written once

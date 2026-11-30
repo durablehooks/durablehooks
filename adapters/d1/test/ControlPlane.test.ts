@@ -122,6 +122,7 @@ const acmeProduction = new Environment({
   createdAt: DateTime.makeUnsafe(start),
   suspendedAt: null,
   machine: null,
+  localTo: null,
 });
 
 /** Acme's environment, with one key. */
