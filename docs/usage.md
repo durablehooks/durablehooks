@@ -5,23 +5,26 @@ already names, "No SQL across environments", with the way out it names: a
 feed from each environment into a store that can be asked about all of
 them.
 
-**What is built.** Slices 1, 2 and the object's half of 3 of the build
-plan. The meter: `contexts/usage` (the domain, and `Metering`, the
-object's side), and in `adapters/sqlite` the `usage_hours` table with its
+**What is built.** Slices 1 to 3 of the build plan: the whole pipeline.
+The meter: `contexts/usage` (the domain, and `Metering`, the object's
+side), and in `adapters/sqlite` the `usage_hours` table with its
 backfill, the counts written beside the chart's (`MeterRows.ts`) and
 `MeterRepositorySqlite.ts`. The ledger: the `Usage` database in
 `adapters/d1` (`usageSchema.ts`, its own `usage-migrations/`,
 `UsageDatabaseResource.ts`), and its use cases in `contexts/usage`
 (`Ledger`, `UsageReads`, behind `LedgerRepository` and `Owners`) on
-`LedgerRepositoryD1.ts`. In the object (`apps/environment`): `Metering`
-runs, the alarm has two askers (`Alarm.ts`), reports go on the
-`UsageReportsEu` queue (`UsageReportQueueResource.ts`, with its dead-letter
-queue declared), `settleUsage` and `usageHours` are calls, and a purge
-keeps and answers the final reports. `test/integration/usage.test.ts`
-checks it on the local runtime. Nothing consumes the queue yet, nothing
-calls `settleUsage` but that test, and no Worker binds `Usage`: the meter
-Worker, the admin Worker's part of a delete and the stack are the rest of
-slice 3.
+`LedgerRepositoryD1.ts` and `OwnersD1.ts`. In the object
+(`apps/environment`): `Metering` runs, the alarm has two askers
+(`Alarm.ts`), reports go on the `UsageReportsEu` queue
+(`UsageReportQueueResource.ts`), `settleUsage` and `usageHours` are calls,
+and a purge keeps and answers the final reports. The meter Worker
+(`apps/meter`) consumes the queue and its dead letters. The admin Worker
+binds `Usage`: it keeps a deleted environment's usage, and answers one
+read, `GET /v1/directory/usage/environments/:environmentId`. Checked by
+`test/integration/usage.test.ts` (the pipeline, on the full stack) and
+`usage-object.test.ts` (the object's side, on a stack of its own). The
+control plane's other reads (slice 4) and its screens (slice 5) are not
+built.
 
 **What it is for.** Three things read one set of numbers:
 
@@ -248,7 +251,7 @@ kilobytes.
 
 `storageBytes` is `ctx.storage.sql.databaseSize`, which Alchemy's
 `DurableObjectState` passes through as `state.storage.sql.databaseSize`;
-the local runtime gives a size, which `usage.test.ts` checks. A reading
+the local runtime gives a size, which `usage-object.test.ts` checks. A reading
 that throws or is not a whole number is null.
 
 ### The queue
@@ -268,7 +271,14 @@ re-sending is.
 ### The meter Worker
 
 `apps/meter`, a queue consumer like the dispatcher, with batches of up to
-100 messages, the most a consumer is given **[read]**. For a batch:
+100 messages, the most a consumer is given **[read]**, gathered for at
+most two seconds, and tried five times before a batch is dead-lettered.
+What becomes of each message is decided in `Batches.ts`, tested without a
+queue; `MeterWorker.ts` joins it to the queues, the ledger and the
+objects. Each message is decoded on its own first: one that does not
+decode (our bug, or not one of ours) is kept as a dead letter, by the
+queue's identifier of it, and acknowledged, so it does not take the batch
+round the retries. The rest are one `Ledger.record`:
 
 1. **Attribute.** For an environment the ledger has no workspace for (not
    seen yet, or seen when the directory had no row for it), look its
@@ -278,7 +288,9 @@ re-sending is.
    still has an owner. With sign-in off there is no directory, and the
    workspace is null. A directory that cannot answer is logged and does
    not hold up the batch: the environment is asked about again with its
-   next one.
+   next one. The port is `OwnersD1.ts` on the control database, which the
+   meter binds: one statement per 500 environments, their identifiers one
+   JSON value. With sign-in off it answers nobody without a query.
 2. **Write the hours.** Each hour is written at the highest version the
    batch holds for it, whatever the batch's order, and a row is kept only
    if that version is newer than the one stored. Not "the larger number":
@@ -299,8 +311,12 @@ re-sending is.
 5. **Settle.** Tell each object which hours and versions are stored.
    `Ledger.record` answers, per environment, every hour its reports named,
    at the highest version they carried: the ledger holds that version or
-   a newer one, so it is safe to settle. A call that fails is logged and
-   nothing more: the object sends again.
+   a newer one, so it is safe to settle. Ten objects are told at a time.
+   A call that fails is logged and nothing more: the object sends again.
+   A deleted environment answers `EnvironmentGone`, which is ignored.
+
+If `record` fails, the batch fails, and the queue delivers again what was
+not acknowledged.
 
 Every step is one statement and harmless to repeat. A batch that fails
 part-way is delivered again and ends in the same state.
@@ -311,7 +327,8 @@ at once. The rows go as one JSON parameter, read with `json_each`
 on a database that refuses a statement binding more than 100. A list
 longer than 500 rows (tens of kilobytes) is split over several statements,
 so no one value grows large either. The zeroing statement is an
-`UPDATE ... FROM` (SQLite 3.33) **[untested]** on D1.
+`UPDATE ... FROM` (SQLite 3.33). Both run on the local D1 simulator, in
+`usage.test.ts`; on Cloudflare's D1 they are **[untested]**.
 
 The meter also consumes the dead-letter queue: each dead letter is logged
 as an error and kept in `usage_dead_letters`, so the control plane can say
@@ -332,9 +349,14 @@ breaks no rule.
    It answers them; purging again answers the same reports, from the
    marker. An object that never learned its environment, or has nothing
    unsettled, answers none.
-3. The admin Worker's `EnvironmentStore.purge` queues that report. If
-   queueing fails the delete fails, and running it again, which a delete
-   is already built for, sends it.
+3. The admin Worker's `EnvironmentStore.purge` records those reports
+   itself (`Ledger.record`), rather than queueing them: the object is gone,
+   so there is nobody to settle, and the delete should succeed only once
+   the usage is in the ledger. If recording fails the purge fails, the
+   delete fails, and running it again, which a delete is already built
+   for, purges again, gets the same reports from the marker and records
+   them. On that second run the directory's row is gone, so step 1 has
+   nothing to read: the first run stored the workspace.
 
 A purged object answers `settleUsage` as it answers everything:
 `EnvironmentGone`, which the meter ignores.
@@ -359,7 +381,10 @@ own schema file and migrations folder, bound through the same
 `RetryingD1`. A jurisdiction can only be set when a database is created
 **[read]**, so it is `eu` from the first deploy. A second database needs
 no new permission for CI: `D1 Write` and `Queues Write` are in
-`CiDeployToken.ts` already.
+`CiDeployToken.ts` already. Checked against what Alchemy's providers call
+**[read]**: a database is made, migrated and queried through D1's API, and
+a queue, its consumer and the consumer's dead-letter queue through the
+Queues API.
 
 | Table                 | Key                           | Holds                                                                                                        |
 | --------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -435,7 +460,13 @@ plane's (`24h` by the hour, `7d` and `30d` by the UTC day, each ending with
 the step `now` is in) into a range; a billing period will be its own.
 
 **The control plane** (`AdminApi`, served by the admin Worker, which binds
-`Usage` read-only in practice):
+`Usage` and only reads it, but for a deleted environment's final
+reports). One environment's usage is built, in slice 3:
+`GET /v1/directory/usage/environments/:environmentId?window=24h|7d|30d`,
+its totals, a series of every step, its newest storage reading and its
+last and final reports, from the ledger alone (`UsageReads.environment`),
+so a deleted environment is still answered; 404 only for one the ledger
+never heard of. The rest is slice 4:
 
 | Question                                                               | For                                   |
 | ---------------------------------------------------------------------- | ------------------------------------- |
@@ -497,10 +528,12 @@ Each slice is one pull request. The checks named are the ones to run, with
 3. **The pipeline.** The two-asker wake-up, report and settle in the
    object, the final report in the marker, the queue and its dead letters,
    `apps/meter`, the admin Worker's part of a delete, the stack. Checked
-   by a new `test/integration/usage.test.ts` (webhooks in, exact totals in
-   the ledger; a paused environment still reports; a deleted one's usage
-   stays), and by `deliver.test.ts`, `receive.test.ts`, `relay.test.ts`
-   and `admin-environments.test.ts`, which cross the paths it changes.
+   by `test/integration/usage.test.ts` (webhooks in, exact totals read
+   back by an operator; a deleted one's usage stays) and
+   `usage-object.test.ts` (the object's reports, re-sending and settling;
+   a paused environment still reports), and by `deliver.test.ts`,
+   `receive.test.ts`, `relay.test.ts` and `admin-environments.test.ts`,
+   which cross the paths it changes.
 4. **The control plane's API.** The reads of section 4 in `AdminApi` and
    the admin Worker, each copied into the admin contract's own Schemas.
    Checked by `admin-tenants.test.ts`, with the test that the public API
@@ -518,9 +551,11 @@ way out is taken), the architecture's list of Workers and stores, and
 
 ## Known gaps in this design
 
-- **Nothing here has run.** The marks say what was only read.
-- **`json_each` on D1** is assumed from SQLite. If D1 refuses it, a batch
-  is written in several statements of at most 100 parameters.
+- **Nothing here has run on Cloudflare.** The marks say what was only
+  read; the pipeline has run on the local simulators.
+- **`json_each` and `UPDATE ... FROM` on D1** run on the local simulator.
+  If Cloudflare's D1 refuses either, a batch is written in several
+  statements of at most 100 parameters.
 - **A purge that stops between emptying storage and writing the marker
   loses the final reports**, as it would the marker. The marker and the
   reports are one `put`, but `deleteAll` cannot join them: a storage
@@ -549,8 +584,12 @@ way out is taken), the architecture's list of Workers and stores, and
 - **The largest batch is hundreds of statements.** A hundred reports of a
   week of hours each is about 240 runs of 500 rows, two statements each.
   D1 allows 1,000 queries per Worker invocation on a paid plan
-  **[untested]**, from memory,
-  and the ordinary batch is a few statements; the meter Worker should
-  check this when it is built.
-- **`RetryingD1` names the control database** in its log and its
-  `ControlDatabaseUnavailable`, and the ledger uses it too.
+  **[untested]**, from memory, and the ordinary batch is a few
+  statements. The meter does not split a batch to stay under it: a batch
+  that hit it would fail, be retried and be dead-lettered, and the
+  objects would send their hours again.
+- **`ControlDatabaseUnavailable` is the Usage database's error too.** Its
+  message and `RetryingD1`'s log name the database; the class keeps the
+  control database's name.
+- **A settle the meter could not make** waits for the object's next
+  report, at most an hour away. Nothing retries it sooner.

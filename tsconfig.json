@@ -53,6 +53,9 @@
       "path": "apps/dispatcher"
     },
     {
+      "path": "apps/meter"
+    },
+    {
       "path": "apps/cli"
     },
     {

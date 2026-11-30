@@ -13,10 +13,11 @@
  * the operator calling. What an operator is shown is who the operators are
  * (the deployment's list, which Cloudflare's Secrets Store will not show
  * back, read-only, beside the account each address has), who may sign up,
- * the people with accounts, the directory and the operator log. What an
- * operator can change is who may sign up, people's sessions and accounts,
- * keys, and whether an environment is suspended or exists at all; each
- * change is in the operator log.
+ * the people with accounts, the directory, what each environment counted
+ * (the usage ledger: counts by meter, never a webhook) and the operator
+ * log. What an operator can change is who may sign up, people's sessions
+ * and accounts, keys, and whether an environment is suspended or exists at
+ * all; each change is in the operator log.
  *
  * **Never a tenant's webhooks.** This is the owner's decision, not a
  * default. Of an environment's data an operator sees only what the
@@ -73,6 +74,8 @@ import {
 import { Person, PersonDetail } from "@durablehooks/tenancy/domain/Person";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
+import { Grain } from "@durablehooks/usage/domain/UsageRange";
+import { UsageWindow } from "@durablehooks/usage/domain/UsageWindow";
 import { Context, Schema } from "effect";
 import {
   HttpApi,
@@ -218,6 +221,66 @@ export class OperatorEnvironment extends Schema.Class<OperatorEnvironment>(
   deliveries: Schema.Array(OperatorDelivery),
   presence: OperatorPresence,
 }) {}
+
+/**
+ * Counts by meter name (`requests`, `request_bytes`, `attempts`, …): a
+ * meter with nothing counted is left out. Only counts: a usage report
+ * carries nothing of a webhook.
+ */
+export const OperatorMeters = Schema.Record(Schema.String, Schema.Int);
+
+/** One step of a series: an hour or a UTC day, by its start. */
+export class OperatorUsageStep extends Schema.Class<OperatorUsageStep>(
+  "@durablehooks/api/OperatorUsageStep",
+)({
+  start: Schema.DateTimeUtc,
+  meters: OperatorMeters,
+}) {}
+
+/** A reading of an environment's database size. */
+export class OperatorStorageReading extends Schema.Class<OperatorStorageReading>(
+  "@durablehooks/api/OperatorStorageReading",
+)({
+  bytes: Schema.Int,
+  readAt: Schema.DateTimeUtc,
+}) {}
+
+/**
+ * One environment's usage over a window, from the ledger alone: minutes
+ * behind the environment itself, and still there after it is deleted.
+ */
+export class OperatorEnvironmentUsage extends Schema.Class<OperatorEnvironmentUsage>(
+  "@durablehooks/api/OperatorEnvironmentUsage",
+)({
+  environmentId: EnvironmentId,
+  /** Whose usage it is; `null` when no workspace is known for it. */
+  workspaceId: Schema.NullOr(WorkspaceId),
+  window: UsageWindow,
+  /** What a step of `series` is: an hour (`24h`) or a UTC day. */
+  grain: Grain,
+  /** The first moment in the window: the start of an hour or a day. */
+  from: Schema.DateTimeUtc,
+  /** The first moment after it. */
+  until: Schema.DateTimeUtc,
+  totals: OperatorMeters,
+  /** Every step of the window, oldest first, empty ones included. */
+  series: Schema.Array(OperatorUsageStep),
+  /** The newest reading of its database's size, whenever it was taken. */
+  storage: Schema.NullOr(OperatorStorageReading),
+  /** When the newest report it sent was sent. */
+  lastReportAt: Schema.NullOr(Schema.DateTimeUtc),
+  /** When its final report was sent, as it was deleted; `null` if it was not. */
+  finalReportAt: Schema.NullOr(Schema.DateTimeUtc),
+}) {}
+
+/** The ledger has never heard of the environment. */
+export class EnvironmentUsageNotFound extends Schema.TaggedError<EnvironmentUsageNotFound>()(
+  "EnvironmentUsageNotFound",
+  { environmentId: EnvironmentId },
+) {}
+
+/** The window usage covers when a caller does not ask. */
+export const defaultUsageWindow: typeof UsageWindow.Type = "24h";
 
 /** What a change to an account needs: why. */
 const Because = Schema.Struct({ reason: Reason });
@@ -503,6 +566,42 @@ export class DirectoryGroup extends HttpApiGroup.make("directory")
     }),
   ) {}
 
+/**
+ * What every environment counted, read from the usage ledger. Under
+ * `/v1/directory/usage`, which no public path is. Reads, so none is in the
+ * operator log.
+ */
+export class UsageGroup extends HttpApiGroup.make("usage")
+  .add(
+    HttpApiEndpoint.get(
+      "environment",
+      "/directory/usage/environments/:environmentId",
+      {
+        params: { environmentId: EnvironmentId },
+        query: { window: Schema.optional(UsageWindow) },
+        success: OperatorEnvironmentUsage,
+        error: [
+          EnvironmentUsageNotFound.pipe(HttpApiSchema.status(404)),
+          ...unavailable,
+        ],
+      },
+    ).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "Show an environment's usage over a window: its totals, a series, its storage and its reports",
+        description:
+          "From the usage ledger, minutes behind the environment, so a deleted environment's usage is still answered. 404 only for an environment the ledger has never heard of. Counts by meter name, and nothing of a webhook.",
+      }),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Usage",
+      description: "What environments counted, from the usage ledger.",
+    }),
+  ) {}
+
 // `middleware` covers only the groups added before it, so it comes last.
 export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(OperatorGroup)
@@ -510,6 +609,7 @@ export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(SignUpGroup)
   .add(PeopleGroup)
   .add(DirectoryGroup)
+  .add(UsageGroup)
   .middleware(OperatorAuthentication)
   .annotateMerge(
     OpenApi.annotations({ title: "Durablehooks control plane" }),

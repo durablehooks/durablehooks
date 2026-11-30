@@ -572,6 +572,7 @@ const oneOfEach = [
   "/v1/sign-up/addresses",
   "/v1/people",
   "/v1/directory/workspaces",
+  "/v1/directory/usage/environments/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
 ];
 
 test(

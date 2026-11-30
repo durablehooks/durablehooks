@@ -14,7 +14,7 @@ import { EnvironmentStorage } from "@durablehooks/usage/domain/EnvironmentStorag
 import { EnvironmentUsage } from "@durablehooks/usage/domain/EnvironmentUsage";
 import * as UsageScope from "@durablehooks/usage/domain/UsageScope";
 import { WorkspaceUsage } from "@durablehooks/usage/domain/WorkspaceUsage";
-import { DateTime, Effect, Layer, Ref } from "effect";
+import { DateTime, Effect, Layer, Option, Ref } from "effect";
 import {
   at,
   environment,
@@ -341,6 +341,52 @@ describe("Environments", () => {
         production({ requests: 35, failed: 1 }),
       ]);
     }).pipe(Effect.provide(Seeded)),
+  );
+
+  it.effect(
+    "one by itself: none if never heard of, and still there with nothing in the range or after its final report",
+    () =>
+      Effect.gen(function* () {
+        const reads = yield* UsageReads;
+        const ledger = yield* Ledger;
+        const deleted = environment(6);
+        yield* ledger.attribute(deleted, "org_acme");
+        yield* ledger.record([
+          report(deleted, [["2026-11-30T10:00:00Z", 2, { requests: 2 }]], {
+            sentAt: "2026-11-30T10:45:00Z",
+            final: true,
+          }),
+        ]);
+
+        expect(yield* reads.environment(unheardOf, twoDays)).toEqual(
+          Option.none(),
+        );
+        expect(yield* reads.environment(acmeProduction, twoDays)).toEqual(
+          Option.some(production({ requests: 35, failed: 1 })),
+        );
+        expect(
+          Option.map(
+            yield* reads.environment(
+              acmeStaging,
+              range("2026-11-29T00:00:00Z", "2026-11-30T00:00:00Z", "day"),
+            ),
+            (entry) => entry.meters,
+          ),
+        ).toEqual(Option.some({}));
+        expect(yield* reads.environment(deleted, twoDays)).toEqual(
+          Option.some(
+            new EnvironmentUsage({
+              environmentId: deleted,
+              workspaceId: "org_acme",
+              meters: { requests: 2 },
+              storageBytes: null,
+              storageReadAt: null,
+              lastReportAt: at("2026-11-30T10:45:00Z"),
+              finalReportAt: at("2026-11-30T10:45:00Z"),
+            }),
+          ),
+        );
+      }).pipe(Effect.provide(Seeded)),
   );
 
   it.effect("ranked by a meter across every tenant, limited", () =>

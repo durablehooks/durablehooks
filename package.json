@@ -69,6 +69,7 @@
     "@durablehooks/environment": "workspace:*",
     "@durablehooks/ingest": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/meter": "workspace:*",
     "@durablehooks/routing": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
     "@durablehooks/usage": "workspace:*",

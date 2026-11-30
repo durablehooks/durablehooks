@@ -13,8 +13,16 @@
  * and has no deliveries: an environment's live counts still come from its
  * object.
  */
+import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { Context, DateTime, Effect, Layer } from "effect";
+import {
+  Array as Arr,
+  Context,
+  DateTime,
+  Effect,
+  Layer,
+  type Option,
+} from "effect";
 import type { ActiveCounts } from "../domain/ActiveCounts.ts";
 import type { DeadLetters } from "../domain/DeadLetter.ts";
 import type { EnvironmentSelection } from "../domain/EnvironmentSelection.ts";
@@ -72,6 +80,17 @@ export class UsageReads extends Context.Service<
       range: UsageRange,
       selection: EnvironmentSelection,
     ) => Effect.Effect<ReadonlyArray<EnvironmentUsage>, PersistenceError>;
+
+    /**
+     * One environment's totals over a range, with its workspace, newest
+     * storage reading and reports, as `environments` answers a listed
+     * one; `None` only when the ledger has never heard of it. A deleted
+     * environment is still heard of: its usage stays.
+     */
+    readonly environment: (
+      environmentId: EnvironmentId,
+      range: UsageRange,
+    ) => Effect.Effect<Option.Option<EnvironmentUsage>, PersistenceError>;
 
     /** How many environments and workspaces counted anything in a scope over a range. */
     readonly active: (
@@ -165,6 +184,23 @@ export class UsageReads extends Context.Service<
         }
       });
 
+      const environment = Effect.fn("UsageReads.environment")(function* (
+        environmentId: EnvironmentId,
+        range: UsageRange,
+      ) {
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.environment.id": environmentId,
+        });
+        // The repository answers a listed environment only if it has its
+        // row or any of its hours: never one it has not heard of.
+        return Arr.head(
+          yield* repository.environments(range, {
+            _tag: "Listed",
+            environmentIds: [environmentId],
+          }),
+        );
+      });
+
       return UsageReads.of({
         totals: Effect.fn("UsageReads.totals")(function* (scope, range) {
           return yield* repository.totals(scope, range);
@@ -172,6 +208,7 @@ export class UsageReads extends Context.Service<
         series,
         workspaces,
         environments,
+        environment,
         active: Effect.fn("UsageReads.active")(function* (scope, range) {
           return yield* repository.active(scope, range);
         }),

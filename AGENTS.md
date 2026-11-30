@@ -29,9 +29,9 @@ are quicker still.
   `bootstrap/`, docs: nothing more. The unit tests cover them. Never run
   the bootstrap stack to check it: it changes the real account and
   repository.
-- `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/api`,
-  `apps/admin`, `packages/api`, `alchemy.run.ts`: the integration file for
-  that path.
+- `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/meter`,
+  `apps/api`, `apps/admin`, `packages/api`, `alchemy.run.ts`: the
+  integration file for that path.
   `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
   is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
   sign-in, workspaces, keys, slugs, local environments and `dh login`; `admin.test.ts` is the
@@ -39,6 +39,11 @@ are quicker still.
   `admin-tenants.test.ts` its work across tenants (sign-up, people, the
   directory, and what an operator is never shown). `admin.test.ts` also
   covers how the admin Worker serves the control plane's app.
+  `usage.test.ts` is usage through the whole pipeline (ingest, the
+  meter, the ledger, the admin API's usage read, a deleted environment's
+  last usage), and `usage-object.test.ts` the object's side alone (its
+  reports, re-sending, settling, a purge's final reports), on a stack of
+  its own with a probe Worker in the meter's place.
 - What a person sees (`dh`'s output or flags, an HTTP response, the
   `/device` page): the journey that covers it, in `e2e/journeys/local/` or
   `e2e/journeys/hosted/`.
@@ -110,11 +115,17 @@ apps/          thin deployables: wiring only, no business rules
                  listening changes (`WatcherSockets.ts`, its
                  rules in `Watcher.ts`)
   dispatcher/    Worker: takes deliveries off the queue and sends them
+  meter/         Worker: takes usage reports off their queue and its dead
+                 letters, writes them to the ledger and settles each
+                 environment (`Batches.ts` decides, `MeterWorker.ts`
+                 wires)
   admin/         Worker: the control plane, for whoever runs the hosted
                  service, on its own origin: the admin API, operators'
                  sign-in, the operator log, the narrowing of an
                  environment's data to what an operator may see
-                 (`OperatorView.ts`), and the control plane's app: its
+                 (`OperatorView.ts`) and of the usage ledger
+                 (`UsageView.ts`), a deleted environment's last usage
+                 recorded in the ledger, and the control plane's app: its
                  built files and its one document (`AdminShell.ts`)
   cli/           dh, a client of the API contract, and the config file's
                  types. `dh listen` is a dispatcher for one machine
@@ -149,7 +160,8 @@ adapters/      implementations of the contexts' ports
                  the operator log, sign-up and disabled accounts), and
                  the Usage database, the ledger (`usageSchema.ts`,
                  `usage-migrations/`, `UsageDatabaseResource.ts`,
-                 `LedgerRepositoryD1.ts`)
+                 `LedgerRepositoryD1.ts`); usage's `Owners` port on the
+                 directory (`OwnersD1.ts`)
   http/          sends a delivery over HTTP and reports the outcome, for the
                  dispatcher and `dh listen` alike
   secrets-store/ the operators' list: a Cloudflare Secrets Store secret,
@@ -340,6 +352,15 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     what is unconfirmed again, further apart, until the meter Worker
     calls `settleUsage` (docs/usage.md). A report names its environment,
     which the object keeps in storage the first time a call carries it.
+    The meter Worker takes reports off the queue a hundred at a time,
+    records them in the ledger (`Ledger.record`: the environment's
+    workspace from the directory the first time, the hours newest version
+    wins, the days recomputed) and then settles each environment. A
+    report that does not decode, and whatever the queue gives up on, is
+    kept in the ledger as a dead letter. When an operator deletes an
+    environment, the admin Worker stores its workspace in the ledger
+    before the directory's row goes, and records the final reports the
+    purge answers before the delete counts as done.
 12. Each member has a local environment of their own in each workspace
     (`localTo` on the directory's row, `Environments.local`), made the
     first time they open it from the dashboard's menu. It is an ordinary

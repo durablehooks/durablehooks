@@ -13,6 +13,19 @@
  * binding it suspends, resumes and purges an environment's object, as
  * `TenantDirectory`'s `EnvironmentStore`.
  *
+ * It binds the Usage database too, the ledger (docs/usage.md): to answer
+ * what an environment counted (`UsageReads`, copied into the admin
+ * contract by `UsageView.ts`), and to keep a deleted environment's usage.
+ * Before a delete removes the directory's row, the environment's workspace
+ * is stored in the ledger (`Ledger.attribute`); the object's purge answers
+ * the hours the ledger had not confirmed, as final reports, and they are
+ * recorded here (`Ledger.record`) before the purge counts as done. So a
+ * delete succeeds only once its usage is in the ledger, and a delete run
+ * again purges again, gets the same reports from the object's marker and
+ * records them again, which changes nothing. The tenancy context knows
+ * none of this: its `EnvironmentStore` port is the same, and the joining
+ * is here.
+ *
  * - **Who may.** An operator is a person whose account's address is on
  *   the operators' list (`Operators`): the `DURABLEHOOKS_OPERATORS` secret
  *   in the account's Secrets Store, bound here read-only
@@ -51,7 +64,9 @@ import {
   CurrentOperator,
   defaultDirectoryPageSize,
   defaultLogPageSize,
+  defaultUsageWindow,
   defaultWindow,
+  EnvironmentUsageNotFound,
   OperatorAuthentication,
   OperatorEnvironment,
   recentDeliveries,
@@ -63,6 +78,10 @@ import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as TransientFailure from "@durablehooks/d1/TransientFailure";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
+import * as LedgerRepositoryD1 from "@durablehooks/d1/LedgerRepositoryD1";
+import * as OwnersD1 from "@durablehooks/d1/OwnersD1";
+import { UsageDatabase } from "@durablehooks/d1/UsageDatabase";
+import * as UsageDatabaseResource from "@durablehooks/d1/UsageDatabaseResource";
 import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepositoryD1";
 import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
 import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
@@ -77,6 +96,7 @@ import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient"
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
+import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
 import { EnvironmentStore } from "@durablehooks/tenancy/application/EnvironmentStore";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
@@ -94,8 +114,20 @@ import {
   SignupPolicy,
 } from "@durablehooks/tenancy/domain/SignupPolicy";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
+import { Ledger } from "@durablehooks/usage/application/Ledger";
+import { UsageReads } from "@durablehooks/usage/application/UsageReads";
+import * as UsageScope from "@durablehooks/usage/domain/UsageScope";
+import * as UsageWindow from "@durablehooks/usage/domain/UsageWindow";
 import { RuntimeContext, Stage } from "alchemy";
-import { Config, Effect, Layer, Option, Predicate, Schema } from "effect";
+import {
+  Config,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  Predicate,
+  Schema,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 import {
   Etag,
@@ -112,6 +144,7 @@ import * as AdminShell from "./AdminShell.ts";
 import * as OperatorView from "./OperatorView.ts";
 import * as SameOrigin from "./SameOrigin.ts";
 import * as SignIn from "./SignIn.ts";
+import * as UsageView from "./UsageView.ts";
 
 /**
  * The port this Worker is served on locally: 4403, unless
@@ -302,6 +335,30 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       ),
     );
     const db = yield* ControlDatabaseResource.bind;
+    const usage = yield* UsageDatabaseResource.bind;
+
+    // The ledger and its reads, and the directory's rows, built here once
+    // per isolate. The ledger asks the directory for a workspace only for
+    // an environment it does not know one for.
+    const { ledger, usageReads, environmentRows } = yield* Effect.gen(
+      function* () {
+        return {
+          ledger: yield* Ledger,
+          usageReads: yield* UsageReads,
+          environmentRows: yield* EnvironmentRepository,
+        };
+      },
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(Ledger.layer, UsageReads.layer).pipe(
+          Layer.provide(LedgerRepositoryD1.layer),
+          Layer.provide(OwnersD1.layerFor(signIn)),
+          Layer.provide(Layer.succeed(UsageDatabase, usage)),
+          Layer.provideMerge(EnvironmentRepositoryD1.layer),
+          Layer.provide(Layer.succeed(ControlDatabase, db)),
+        ),
+      ),
+    );
     // This Worker's own address, which Alchemy binds into it, as `Auth.ts`
     // reads the API Worker's. While the stack is planned there is none.
     const bound = yield* (yield* Cloudflare.Worker.URL).pipe(
@@ -359,9 +416,12 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
             ),
         purge: (id) =>
           EnvironmentClient.make(objects, id).purge().pipe(
-            // The environment's final usage reports: slice 3b records them.
-            Effect.asVoid,
             store("purge"),
+            // The environment's last usage, as final reports: recorded
+            // before the purge counts as done. Nobody is told it is
+            // settled: the object is gone, and its marker keeps them.
+            Effect.flatMap(ledger.record),
+            Effect.asVoid,
             Effect.provide(RuntimeContext.phantom),
           ),
       }),
@@ -683,10 +743,25 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           )
           .handle("deleteEnvironment", ({ params, payload }) =>
             asOperator((operator) =>
-              directory.deleteEnvironment(operator, {
-                environmentId: params.environmentId,
-                slug: payload.slug,
-                reason: payload.reason,
+              Effect.gen(function* () {
+                // Its workspace goes into the ledger before the directory's
+                // row goes, so its usage keeps an owner. Run again once the
+                // row is gone, there is nothing to read: the first run
+                // stored it.
+                const row = yield* environmentRows.findById(
+                  params.environmentId,
+                );
+                if (Option.isSome(row) && row.value.slug === payload.slug) {
+                  yield* ledger.attribute(
+                    params.environmentId,
+                    row.value.workspaceId,
+                  );
+                }
+                yield* directory.deleteEnvironment(operator, {
+                  environmentId: params.environmentId,
+                  slug: payload.slug,
+                  reason: payload.reason,
+                });
               }),
             ),
           )
@@ -698,6 +773,34 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
               }),
             ),
           ),
+    );
+
+    const usageGroup = HttpApiBuilder.group(AdminApi, "usage", (handlers) =>
+      handlers.handle("environment", ({ params, query }) =>
+        Effect.gen(function* () {
+          const window = query.window ?? defaultUsageWindow;
+          const range = UsageWindow.rangeOf(window, yield* DateTime.now);
+          const found = yield* usageReads.environment(
+            params.environmentId,
+            range,
+          );
+          if (Option.isNone(found)) {
+            return yield* new EnvironmentUsageNotFound({
+              environmentId: params.environmentId,
+            });
+          }
+          const series = yield* usageReads.series(
+            UsageScope.environment(params.environmentId),
+            range,
+          );
+          return UsageView.environment({
+            window,
+            range,
+            usage: found.value,
+            series,
+          });
+        }).pipe(storesUnavailable),
+      ),
     );
 
     /** Signs an operator in, and records it; anyone else is turned away. */
@@ -840,7 +943,14 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         Guard,
         RetryAfter,
       ).pipe(
-        Layer.provide([operator, log, signUp, peopleGroup, directoryGroup]),
+        Layer.provide([
+          operator,
+          log,
+          signUp,
+          peopleGroup,
+          directoryGroup,
+          usageGroup,
+        ]),
         Layer.provide(AuthenticationLive),
         Layer.provide([HttpPlatform.layer, Etag.layer]),
         HttpRouter.toHttpEffect,

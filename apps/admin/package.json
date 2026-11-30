@@ -20,6 +20,7 @@
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/secrets-store": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
+    "@durablehooks/usage": "workspace:*",
     "alchemy": "catalog:",
     "effect": "catalog:"
   },

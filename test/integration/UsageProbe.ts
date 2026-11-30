@@ -1,14 +1,14 @@
 /**
- * A Worker for `usage.test.ts` alone, never part of the stack people run:
- * it calls an environment's object the way the Workers do, through
+ * A Worker for `usage-object.test.ts` alone, never part of the stack people
+ * run: it calls an environment's object the way the Workers do, through
  * `EnvironmentClient`, over plain HTTP the test can reach, and it is the
  * usage queue's consumer, keeping every message it is given, as sent.
  *
  * Usage has calls no public endpoint makes (`settleUsage`, `usageHours`,
- * the reports `purge` answers), and its reports leave on a queue nothing
- * else in the stack consumes yet. So the object's real handlers, which the
- * types do not check, are reached from here: its alarm, its calls, and
- * what it puts on the queue.
+ * the reports `purge` answers), and its reports leave on a queue the meter
+ * Worker would otherwise consume, settling them out of the test's sight.
+ * So the object's real handlers, which the types do not check, are reached
+ * from here: its alarm, its calls, and what it puts on the queue.
  *
  * Routes, each answering the JSON form of what the call answers, 410 for
  * an environment that is gone:
