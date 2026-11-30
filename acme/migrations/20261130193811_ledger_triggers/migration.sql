@@ -4,8 +4,10 @@
 --
 -- An arrival kept, or a repeat of one counted, advances its event in the
 -- same statement: its revision counted up, so no check that read the event
--- before it is saved over it; due a check now; and opened again if it had
--- come out right. One that came out wrong stays wrong.
+-- before it is saved over it; due a check at once, sorted among what is
+-- due by the arrival's time (a repeat's, by the first arrival's: the row
+-- keeps it); and opened again if it had come out right. One that came out
+-- wrong stays wrong.
 CREATE TRIGGER `arrivals_advance_on_insert` AFTER INSERT ON `arrivals`
 BEGIN
 	UPDATE `events` SET

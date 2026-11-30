@@ -25,7 +25,10 @@
  * did not record is judged on what arrived for it, and is never wrong for
  * the answer Acme lost (the Sent step): with nothing arrived it stays open,
  * past its deadline too, until the checker forgets it; nor is one whose replay Acme asked
- * for and did not record the outcome of (the Replay step). Every sentence
+ * for and kept no answer of that says whether it was made (the Replay step).
+ * But what the service failed to do is said: an event ingest gave no
+ * answer to at all is judged on its attempts if any arrived, and is wrong
+ * if none had by the time the first must have. Every sentence
  * here is short and carries no clock time and no body or header value:
  * the moments are beside it, as times, for the reader to format.
  */
@@ -103,6 +106,16 @@ const readsApi = (event: Sent): boolean =>
 const millis = DateTime.toEpochMillis;
 const plus = (moment: DateTime.Utc, seconds: number) =>
   DateTime.addDuration(moment, Duration.millis(Math.round(seconds * 1000)));
+
+/**
+ * Until when an event ingest gave no answer to is waited for: as long as
+ * its first attempt is, its window and the grace after it.
+ */
+const silentUntil = (event: Sent): DateTime.Utc =>
+  plus(
+    event.sentAt,
+    event.plan.limits.firstWithinSeconds + event.plan.limits.graceSeconds,
+  );
 const secondsBetween = (from: DateTime.Utc, to: DateTime.Utc) =>
   (millis(to) - millis(from)) / 1000;
 const earliest = (moments: ReadonlyArray<DateTime.Utc>) =>
@@ -216,6 +229,12 @@ interface Chain {
   readonly apiDue: boolean;
   /** The replayed attempt arrived and did not succeed. */
   readonly replayFailed: boolean;
+  /**
+   * Asked for, with no answer kept that says whether it was made, and no
+   * replayed attempt arrived: what the API says of it is not held against
+   * the service.
+   */
+  readonly replayUnobserved: boolean;
   readonly lastAnswer: DateTime.Utc | null;
 }
 
@@ -377,6 +396,7 @@ const chainOf = (
   let replayDue: string | null = null;
   let apiDue = false;
   let replayFailed = false;
+  let replayUnobserved = false;
 
   // The replay, once the service agrees it was delivered.
   if (plan.replay && settled === "delivered") {
@@ -391,8 +411,9 @@ const chainOf = (
           "Once the service says it was delivered, Acme replays it through the API.",
         ...fields,
       });
-    // A replay claimed and never recorded may have reached the service:
-    // if its attempt arrived, it did, and it is judged from the claim.
+    // A replay claimed with no outcome kept (no answer, a 5xx, or the tick
+    // stopped) may have reached the service: if its attempt arrived, it
+    // did, and it is judged from the claim.
     const claimed =
       event.replayedAt === null && event.replayError === null
         ? event.replayClaimedAt
@@ -408,7 +429,7 @@ const chainOf = (
           saw:
             event.replayedAt !== null
               ? "Replayed."
-              : "Acme did not record the service's answer to its replay, but the replayed attempt arrived.",
+              : "Acme kept no answer to its replay that says whether it was made, but the replayed attempt arrived.",
           sawAt: replayedAt,
           verdict: "right",
         }),
@@ -438,9 +459,10 @@ const chainOf = (
         }),
       );
     } else if (claimed !== null) {
-      // Asked for, and its outcome lost: never asked for again, and never
-      // the service's fault. Its attempt is waited for; if none comes, the
-      // replay is not judged.
+      // Asked for, and whether it was made not known: never asked for
+      // again, and never the service's fault. Its attempt is waited for;
+      // if none comes, the replay is not judged, nor anything the API says
+      // that only a replay would explain (the Settled step).
       const givenUp = plus(
         claimed,
         replayClaimSeconds + limits.firstWithinSeconds + limits.graceSeconds,
@@ -450,15 +472,16 @@ const chainOf = (
         waits.push(givenUp);
         steps.push(
           replayStep({
-            saw: "Asked for; Acme did not record the service's answer.",
+            saw: "Asked for; Acme kept no answer that says whether it was made.",
             sawAt: claimed,
             verdict: "open",
           }),
         );
       } else {
+        replayUnobserved = true;
         steps.push(
           replayStep({
-            saw: "Acme did not record the service's answer to its replay, and no replayed attempt arrived: the replay is not judged.",
+            saw: "Acme kept no answer to its replay that says whether it was made, and no replayed attempt arrived: the replay is not judged.",
             sawAt: claimed,
             verdict: "right",
           }),
@@ -524,6 +547,7 @@ const chainOf = (
     replayDue,
     apiDue,
     replayFailed,
+    replayUnobserved,
     lastAnswer,
   };
 };
@@ -675,6 +699,26 @@ const settledStep = (
         : null,
     });
   }
+  if (chain.replayUnobserved) {
+    // A replay may have been made, and nothing of it arrived: the API is
+    // held only to the automatic attempts. A later attempt it lists, or a
+    // status that only a replay would explain, is not the service's fault.
+    if (chain.deliveryId !== null && said.id !== chain.deliveryId) {
+      return step({
+        ...base,
+        verdict: "wrong",
+        finding: `the service lists another delivery for ${name} than the one that arrived`,
+      });
+    }
+    if (said.attemptCount < chain.attempts) {
+      return step({
+        ...base,
+        verdict: "wrong",
+        finding: `the service counts ${plural(said.attemptCount, "attempt")}`,
+      });
+    }
+    return step({ ...base, verdict: "right" });
+  }
   if (said.status === "pending") {
     return step({
       ...base,
@@ -765,11 +809,39 @@ const sentStep = (input: CheckInput): CanaryStep => {
     });
   }
   if (event.ingestStatus === 0) {
+    // Ingest did not answer at all: the connection ended first. It may
+    // have stored it before the answer was lost, so attempts that arrived
+    // say it did, and it is judged on them. With none by the time a first
+    // attempt must have come, it never took the webhook: an outage, and
+    // the service's.
+    const why = (event.ingestError ?? "the connection failed").replace(
+      /[.\s]+$/,
+      "",
+    );
+    if (input.arrivals.length > 0) {
+      return step({
+        ...base,
+        saw: `Ingest did not answer (${why}), but attempts of it arrived.`,
+        verdict: "right",
+      });
+    }
+    const givenUp = silentUntil(event);
+    if (
+      millis(input.now) < millis(givenUp) &&
+      millis(input.now) < millis(event.deadline)
+    ) {
+      return step({
+        ...base,
+        saw: `No answer: ${why}.`,
+        expectedBy: givenUp,
+        verdict: "open",
+      });
+    }
     return step({
       ...base,
-      saw: `No answer: ${event.ingestError ?? "the connection failed"}.`,
+      saw: `No answer: ${why}; and nothing arrived.`,
       verdict: "wrong",
-      finding: "ingest did not answer",
+      finding: "ingest did not answer, and nothing arrived",
     });
   }
   // What ingest said with a refusal, when it said anything of its own.
@@ -868,18 +940,22 @@ export const check = (input: CheckInput): CheckResult => {
   if (sent.verdict !== "right") {
     const answerBy = plus(event.sentAt, Duration.toSeconds(ingestWithin));
     if (sent.verdict === "open") {
-      // Acme lost ingest's answer and nothing arrived: never closed as
-      // wrong, past the deadline too. Looked at again within a minute, and
-      // at the deadline, when the checker may forget it.
+      // Ingest gave no answer and nothing has arrived yet: looked at again
+      // when a first attempt must have come, and judged then. Acme lost
+      // ingest's answer and nothing arrived: never closed as wrong, past
+      // the deadline too. Looked at again within a minute, and at the
+      // deadline, when the checker may forget it.
       return {
         verdict: "open",
         finding: null,
         steps: [sent],
         wakeAt: earliest(
           [
-            millis(answerBy) > millis(input.now)
-              ? answerBy
-              : plus(input.now, Duration.toSeconds(ingestWithin)),
+            event.ingestStatus === 0
+              ? silentUntil(event)
+              : millis(answerBy) > millis(input.now)
+                ? answerBy
+                : plus(input.now, Duration.toSeconds(ingestWithin)),
             event.deadline,
           ].filter((moment) => millis(moment) > millis(input.now)),
         ),
@@ -941,7 +1017,12 @@ export const check = (input: CheckInput): CheckResult => {
     waits.push(...chain.waits);
     needsApi ||=
       chain.apiDue ||
-      (chain.done && readsApi(event) && !saidSettled) ||
+      (chain.done &&
+        readsApi(event) &&
+        !saidSettled &&
+        // A pending the API says after an unobserved replay may be the
+        // replay's: what it says is read once, not waited on.
+        !(chain.replayUnobserved && saidFresh && said !== undefined)) ||
       // A replayed attempt that failed: what the service says of it now,
       // so the Settled step can say whether it still calls it delivered.
       (chain.replayFailed && !saidFresh);

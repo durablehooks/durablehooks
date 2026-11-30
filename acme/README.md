@@ -31,13 +31,16 @@ not send).
 Two ticks may run at once (the cron and `POST /tick`): an event is sent
 only by the tick whose write to the ledger kept it, and replayed only by
 the check whose write claimed the replay. A replay that may have reached
-the service and whose outcome Acme did not keep is never asked for again:
-judged on its attempt if one arrives, not judged if none does. Ingest does
-not deduplicate, so Acme never submits an event a second time: an event
-whose answer from ingest Acme did not record is judged on its attempts if
-any arrived, and otherwise kept open to its deadline and then deleted, never
-blamed on the service. Only an event a tick kept and certainly never began
-to submit is deleted at once, for a later tick to send as new.
+the service and whose outcome Acme does not know (no answer, a 5xx, or the
+tick stopped) is never asked for again: judged on its attempt if one
+arrives, not judged if none does. Ingest does not deduplicate, so Acme
+never submits an event a second time: an event whose answer from ingest
+Acme did not record is judged on its attempts if any arrived, and otherwise
+kept open to its deadline and then deleted, never blamed on the service.
+One ingest gave no answer to at all is judged on its attempts too, but is
+wrong if none arrived by the time the first must have: that is an outage.
+Only an event a tick kept and certainly never began to submit is deleted at
+once, for a later tick to send as new.
 
 The scenarios are in `src/scenarios/`, one file each; adding coverage is
 adding a file and listing it in `Scenarios.ts`. At volume 1 Acme sends about

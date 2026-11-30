@@ -39,6 +39,16 @@ export interface Faults {
    * lost, or it was `not made` at all. Either way Acme hears nothing.
    */
   readonly replayUnanswered?: "made" | "not made";
+  /**
+   * A replay is answered 503, as the API answers when its call to the
+   * environment was lost: the service `made` it or did `not make` it.
+   */
+  readonly replayUnavailable?: "made" | "not made";
+  /**
+   * Ingest gives no answer at all (the connection ends first): it `stored`
+   * the webhook and delivers it, or `not stored`, an outage.
+   */
+  readonly ingestUnanswered?: "stored" | "not stored";
 }
 
 interface Delivery {
@@ -190,6 +200,16 @@ export class FakeService {
         const send = (url: string, webhook: Webhook) =>
           Effect.gen(function* () {
             options.onSend?.(url, webhook);
+            const silence: Ingested = {
+              status: 0,
+              error: "the connection closed before an answer",
+              answer: null,
+              requestId: null,
+              deliveryIds: null,
+            };
+            if (faults.ingestUnanswered === "not stored") {
+              return silence;
+            }
             const source = url.split("/").pop() ?? "";
             const requestId = yield* nextId("req");
             yield* Ref.update(
@@ -238,6 +258,9 @@ export class FakeService {
                 ),
               );
             }
+            if (faults.ingestUnanswered === "stored") {
+              return silence;
+            }
             const ingested: Ingested = {
               status: 200,
               error: null,
@@ -278,12 +301,16 @@ export class FakeService {
           replay: (deliveryId) =>
             Effect.gen(function* () {
               options.onReplay?.(deliveryId);
+              const lost = faults.replayUnanswered ?? faults.replayUnavailable;
               const unanswered = new ServiceError({
                 operation: "replay",
-                status: null,
-                message: "no answer",
+                status: faults.replayUnavailable === undefined ? null : 503,
+                message:
+                  faults.replayUnavailable === undefined
+                    ? "no answer"
+                    : "The service is unavailable.",
               });
-              if (faults.replayUnanswered === "not made") {
+              if (lost === "not made") {
                 return yield* unanswered;
               }
               const delivery = (yield* Ref.get(deliveries)).get(deliveryId);
@@ -301,7 +328,7 @@ export class FakeService {
                   ),
                 ),
               );
-              if (faults.replayUnanswered === "made") {
+              if (lost === "made") {
                 return yield* unanswered;
               }
             }),

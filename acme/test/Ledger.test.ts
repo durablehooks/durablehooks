@@ -21,7 +21,7 @@ import { planOf, type Scenario } from "../src/domain/Scenario.ts";
 import * as Schedule from "../src/domain/Schedule.ts";
 import { retry } from "../src/scenarios/Retry.ts";
 import { steady } from "../src/scenarios/Steady.ts";
-import { at, nth, TestDatabase, TestLedger } from "./support.ts";
+import { at, nth, TestLedger, testDatabase } from "./support.ts";
 
 const noon = at("2026-11-30T12:00:00Z");
 const plus = (moment: DateTime.Utc, seconds: number) =>
@@ -114,7 +114,6 @@ it.effect(
           said: null,
           replayedAt: null,
           replayError: null,
-          releasedClaim: null,
           firstAttemptMillis: null,
           repeats: 0,
         },
@@ -168,7 +167,6 @@ it.effect("saves a check whole: steps, the API's account, the replay", () =>
         said,
         replayedAt: plus(noon, 100),
         replayError: null,
-        releasedClaim: null,
         firstAttemptMillis: 2000,
         repeats: 3,
       },
@@ -275,7 +273,6 @@ it.effect(
         said: null,
         replayedAt: null,
         replayError: null,
-        releasedClaim: null,
         firstAttemptMillis: first,
         repeats,
       });
@@ -331,7 +328,6 @@ it.effect(
         said: null,
         replayedAt: null,
         replayError: null,
-        releasedClaim: null,
         firstAttemptMillis: null,
         repeats: 0,
       });
@@ -392,7 +388,6 @@ const checkOf = (
   said: null,
   replayedAt: null,
   replayError: null,
-  releasedClaim: null,
   firstAttemptMillis: null,
   repeats: 0,
 });
@@ -662,7 +657,7 @@ it.effect(
 );
 
 it.effect(
-  "a replay is claimed by one check only, as it read the event; a claim given back may be claimed again",
+  "a replay is claimed by one check only, as it read the event, and never again, whatever the check saves",
   () =>
     Effect.gen(function* () {
       const ledger = yield* Ledger;
@@ -683,21 +678,17 @@ it.effect(
       expect(
         Option.getOrThrow(yield* ledger.find(event.id)).replayClaimedAt,
       ).toEqual(plus(noon, 10));
-      // The service refused it for now: the claim is given back.
+      // Its outcome not known (no answer, or a 5xx): the check saves with
+      // no outcome, and the claim stays.
+      yield* ledger.save([checkOf(event, 1, "open", plus(noon, 11))]);
+      const unknown = Option.getOrThrow(yield* ledger.find(event.id));
+      expect(unknown.replayClaimedAt).toEqual(plus(noon, 10));
+      expect(unknown.revision).toBe(2);
+      expect(Option.isNone(yield* claim(2, 70))).toBe(true);
+      // Once made, never claimed again either.
       yield* ledger.save([
         {
-          ...checkOf(event, 1, "open", plus(noon, 11)),
-          releasedClaim: plus(noon, 10),
-        },
-      ]);
-      const released = Option.getOrThrow(yield* ledger.find(event.id));
-      expect(released.replayClaimedAt).toBeNull();
-      expect(released.revision).toBe(2);
-      expect(Option.getOrThrow(yield* claim(2, 70))).toBe(3);
-      // Once made, never claimed again.
-      yield* ledger.save([
-        {
-          ...checkOf(event, 3, "open", plus(noon, 71)),
+          ...checkOf(event, 2, "open", plus(noon, 71)),
           replayedAt: plus(noon, 70),
         },
       ]);
@@ -709,35 +700,14 @@ it.effect(
 it.effect(
   "pruning is one statement: what it picks is what it deletes, with its arrivals, and an event opened again is kept",
   () => {
-    let statements = 0;
+    // Every statement the database executes, as it executes it.
+    const executed: Array<string> = [];
     let counting = false;
-    const counted = Layer.effect(
-      LedgerDatabase,
-      Effect.map(LedgerDatabase, (db) =>
-        LedgerDatabase.of(
-          new Proxy(db, {
-            get: (target, key, receiver) => {
-              if (
-                counting &&
-                [
-                  "all",
-                  "run",
-                  "get",
-                  "values",
-                  "select",
-                  "delete",
-                  "insert",
-                  "update",
-                ].includes(String(key))
-              ) {
-                statements++;
-              }
-              return Reflect.get(target, key, receiver) as unknown;
-            },
-          }),
-        ),
-      ),
-    );
+    const counted = testDatabase((statement) => {
+      if (counting) {
+        executed.push(statement);
+      }
+    });
     return Effect.gen(function* () {
       const ledger = yield* Ledger;
       const old = at("2026-11-01T12:00:00Z");
@@ -759,7 +729,8 @@ it.effect(
         limit: 50,
       });
       counting = false;
-      expect(statements).toBe(1);
+      expect(executed).toHaveLength(1);
+      expect(executed[0]).toMatch(/^delete from events/);
       expect(count).toBe(1);
       expect(Option.isNone(yield* ledger.find(pruned.id))).toBe(true);
       expect((yield* ledger.arrivals([pruned.id])).size).toBe(0);
@@ -769,12 +740,6 @@ it.effect(
       expect(
         (yield* ledger.arrivals([reopened.id])).get(reopened.id),
       ).toHaveLength(2);
-    }).pipe(
-      Effect.provide(
-        LedgerD1.layer.pipe(
-          Layer.provide(counted.pipe(Layer.provide(TestDatabase))),
-        ),
-      ),
-    );
+    }).pipe(Effect.provide(LedgerD1.layer.pipe(Layer.provide(counted))));
   },
 );

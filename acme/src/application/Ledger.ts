@@ -104,11 +104,6 @@ export interface Checked {
   readonly said: Said | null;
   readonly replayedAt: DateTime.Utc | null;
   readonly replayError: string | null;
-  /**
-   * The claim this check made, given back: the service refused the replay
-   * for now (a 5xx), so none was made and a later check may ask again.
-   */
-  readonly releasedClaim: DateTime.Utc | null;
   readonly firstAttemptMillis: number | null;
   readonly repeats: number;
 }
@@ -179,7 +174,9 @@ export class Ledger extends Context.Service<
     /**
      * Keeps an arrival, or counts a repeat of one already kept, while its
      * event is kept; counts the event's revision up and makes it due a
-     * check now. An event that came out right is opened again by it, so
+     * check at once, sorted among what is due by the arrival's time (a
+     * repeat's by the first arrival's). An event that came out right is
+     * opened again by it, so
      * the attempt is judged; one that came out wrong stays wrong.
      */
     readonly arrive: (
@@ -214,8 +211,8 @@ export class Ledger extends Context.Service<
      * of that `sentAt` is still open and at the revision the check read.
      * Anywhere else the verdict is not saved, and the event stays as it
      * is, due again if something arrived. What the check learnt of the
-     * service (its API's account, a replay made or refused, a claim given
-     * back) is kept either way, and a change to the replay counts the
+     * service (its API's account, a replay made or refused) is kept
+     * either way, and a change to the replay counts the
      * revision up, so no check that read the replay as it was is saved
      * over it.
      */

@@ -564,6 +564,70 @@ describe("sent", () => {
     });
     expect(late.finding).toBe("Attempt 1 (steady): 55 s late.");
   });
+
+  describe("ingest giving no answer at all", () => {
+    const silent = {
+      ingestStatus: 0,
+      ingestError: "the connection closed before an answer",
+      ingestAnswer: null,
+      requestId: null,
+      deliveryIds: null,
+    } as const;
+    // The first attempt's window (45 s) and the grace after it (600 s).
+    const givenUp = plus(noon, 45 + 600);
+
+    test("attempts arrived: it was stored, and is judged on them", () => {
+      // The request id is the one its attempts carry (`Checker.ts`).
+      const result = run(plan, { event: { ...silent, requestId: "req_1" } });
+      expect(wrongSteps(result)).toEqual([]);
+      expect(result.verdict).toBe("right");
+      expect(result.steps[0]?.verdict).toBe("right");
+      expect(result.steps[0]?.saw).toBe(
+        "Ingest did not answer (the connection closed before an answer), but attempts of it arrived.",
+      );
+      // And held to everything else.
+      const late = run(plan, {
+        event: { ...silent, requestId: "req_1" },
+        arrivals: perfect(plan).arrivals.map(
+          (one) => new Arrival({ ...one, arrivedAt: plus(noon, 100) }),
+        ),
+      });
+      expect(late.finding).toBe("Attempt 1 (steady): 55 s late.");
+    });
+
+    test("nothing arrived yet, the first attempt still awaited: open, until it must have come", () => {
+      for (const seconds of [1, 60, 644]) {
+        const result = run(plan, {
+          event: silent,
+          arrivals: [],
+          said: null,
+          now: plus(noon, seconds),
+        });
+        expect(result.verdict).toBe("open");
+        expect(result.finding).toBeNull();
+        expect(result.wakeAt).toEqual(givenUp);
+        expect(result.steps[0]?.expectedBy).toEqual(givenUp);
+      }
+    });
+
+    test("nothing arrived by the time a first attempt must have: wrong, the outage the canary is for", () => {
+      for (const now of [givenUp, plus(givenUp, 60), deadlineOf(plan, noon)]) {
+        const result = run(plan, {
+          event: silent,
+          arrivals: [],
+          said: null,
+          now,
+        });
+        expect(result.verdict).toBe("wrong");
+        expect(result.finding).toBe(
+          "Sent: ingest did not answer, and nothing arrived.",
+        );
+        expect(result.steps[0]?.saw).toBe(
+          "No answer: the connection closed before an answer; and nothing arrived.",
+        );
+      }
+    });
+  });
 });
 
 describe("steady", () => {
@@ -844,7 +908,7 @@ describe("replay", () => {
     expect(arrived.verdict).toBe("right");
     expect(arrived.needsReplay).toBeNull();
     expect(arrived.steps.find((step) => step.name === "Replay")?.saw).toBe(
-      "Acme did not record the service's answer to its replay, but the replayed attempt arrived.",
+      "Acme kept no answer to its replay that says whether it was made, but the replayed attempt arrived.",
     );
     // Nothing yet: waited for, never asked for again.
     const first = world.arrivals.slice(0, 1);
@@ -880,8 +944,86 @@ describe("replay", () => {
     expect(wrongSteps(lost)).toEqual([]);
     expect(lost.verdict).toBe("right");
     expect(lost.steps.find((step) => step.name === "Replay")?.saw).toBe(
-      "Acme did not record the service's answer to its replay, and no replayed attempt arrived: the replay is not judged.",
+      "Acme kept no answer to its replay that says whether it was made, and no replayed attempt arrived: the replay is not judged.",
     );
+  });
+
+  test("a replay whose outcome is not known and whose attempt never arrived: the API is held only to the automatic attempts", () => {
+    const world = perfect(plan);
+    const claimed = world.replayedAt ?? noon;
+    const first = world.arrivals.slice(0, 1);
+    const now = plus(claimed, 30 + 45 + 600);
+    const saidAs = (
+      status: string,
+      attempts: ReadonlyArray<SaidAttempt>,
+      attemptCount = attempts.length,
+    ) =>
+      new Said({
+        readAt: DateTime.toEpochMillis(plus(claimed, 700)),
+        deliveries: [
+          new SaidDelivery({
+            id: "dlv_replay",
+            destination: "replay",
+            status,
+            attemptCount,
+            attempts,
+          }),
+        ],
+      });
+    const delivered = new SaidAttempt({
+      number: 1,
+      outcome: "Responded",
+      status: 200,
+    });
+    const unreachable = new SaidAttempt({
+      number: 2,
+      outcome: "Unreachable",
+      status: null,
+    });
+    const judged = (said: Said) =>
+      run(plan, {
+        arrivals: first,
+        said,
+        event: { replayedAt: null, replayClaimedAt: claimed },
+        now,
+      });
+    // The replay made and its attempt lost on the way: a second attempt
+    // the API lists, a failed or pending status, are a replay's doing.
+    for (const said of [
+      saidAs("failed", [delivered, unreachable]),
+      saidAs("delivered", [delivered, unreachable]),
+      saidAs("pending", [delivered, unreachable]),
+      saidAs("delivered", [delivered], 2),
+    ]) {
+      const result = judged(said);
+      expect(wrongSteps(result)).toEqual([]);
+      expect(result.verdict).toBe("right");
+      expect(result.needsApi).toBe(false);
+    }
+    // What it says of the automatic attempts is still held to them.
+    expect(
+      judged(
+        saidAs("failed", [
+          new SaidAttempt({ number: 1, outcome: "Responded", status: 500 }),
+          unreachable,
+        ]),
+      ).finding,
+    ).toBe(
+      "Attempt 1 (replay): the service recorded it as responded 500; it responded 200.",
+    );
+    const none = judged(saidAs("delivered", [], 0));
+    expect(wrongSteps(none)).toEqual([
+      "Attempt 1 replay: the service has no record of it",
+      "Settled replay: the service counts 0 attempts",
+    ]);
+    // And an observed replay is judged as it always was.
+    const observed = run(plan, {
+      arrivals: first,
+      said: saidAs("delivered", [delivered, unreachable]),
+      event: { replayedAt: claimed },
+      now,
+    });
+    expect(observed.verdict).toBe("wrong");
   });
 
   test("a replay the service refused", () => {

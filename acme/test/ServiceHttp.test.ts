@@ -3,7 +3,8 @@
  * then never finishes its body: the call still ends at its deadline, with
  * the status it was given, and a webhook's send ends too. A replay
  * answered 2xx is accepted whatever its body does, and ingest's 200 says
- * whether its answer was cut off or came whole and wrong.
+ * whether its answer was cut off or came whole and wrong. Only a 200 names
+ * a request, whatever another status's body holds.
  */
 import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
@@ -30,15 +31,15 @@ const stalling = (status: number) =>
     Layer.provide(settingsLayer()),
   );
 
-/** Answers every request 200, with this body, whole. */
-const answering = (body: string) =>
+/** Answers every request `status` (200 unless given), with this body, whole. */
+const answering = (body: string, status = 200) =>
   ServiceHttp.layer.pipe(
     Layer.provide(FetchHttpClient.layer),
     Layer.provide(
       Layer.succeed(FetchHttpClient.Fetch, (() =>
         Promise.resolve(
           new Response(body, {
-            status: 200,
+            status,
             headers: { "content-type": "application/json" },
           }),
         )) as unknown as typeof globalThis.fetch),
@@ -161,6 +162,28 @@ it.effect(
         expect(malformed.error).toBe(
           "its answer had no request id and deliveries",
         );
+      }
+    }),
+);
+
+it.effect(
+  "a refusal whose body looks like a stored webhook's names no request",
+  () =>
+    Effect.gen(function* () {
+      for (const status of [500, 503, 202]) {
+        const refused = yield* Effect.provide(
+          Effect.flatMap(Service, (service) =>
+            service.send("https://in.example.test/in/x/steady", webhook),
+          ),
+          answering('{"id":"req_1","deliveries":["dlv_1"]}', status),
+        );
+        expect(refused).toEqual({
+          status,
+          error: `answered ${status}`,
+          answer: "read",
+          requestId: null,
+          deliveryIds: null,
+        });
       }
     }),
 );

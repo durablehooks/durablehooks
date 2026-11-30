@@ -1,8 +1,9 @@
 /**
  * Replaying, when checks overlap or stop midway, against the model of the
  * service on a `TestClock`. Two checks at once replay an event once. A
- * replay asked for and whose outcome was not kept is never asked for
- * again, and never blamed on the service: judged on its attempt if one
+ * replay asked for and whose outcome is not known (no answer, a 503, the
+ * tick stopped) is never asked for again, and never blamed on the
+ * service: judged on its attempt if one
  * arrives, not judged if none does. And the replayed attempt's window
  * opens when the replay is asked for, not when the tick began.
  */
@@ -113,6 +114,8 @@ it.effect(
       yield* checkFor(120);
       expect(replays).toBe(sent);
       const events = yield* all;
+      // Every event sent is still kept, so every one is judged below.
+      expect(events).toHaveLength(sent);
       expect(events.filter((event) => event.verdict !== "right")).toEqual([]);
     }).pipe(
       Effect.provide(
@@ -167,11 +170,12 @@ it.effect(
       yield* checkFor(120);
       expect(replays).toBe(sent);
       const events = yield* all;
+      expect(events).toHaveLength(sent);
       expect(events.filter((event) => event.verdict !== "right")).toEqual([]);
       const one = Option.getOrThrow(yield* ledger.find(nth(events, 0).id));
       expect(one.replayedAt).toBeNull();
       expect(one.steps?.find((step) => step.name === "Replay")?.saw).toBe(
-        "Acme did not record the service's answer to its replay, but the replayed attempt arrived.",
+        "Acme kept no answer to its replay that says whether it was made, but the replayed attempt arrived.",
       );
     }).pipe(
       Effect.provide(
@@ -188,39 +192,55 @@ it.effect(
   { timeout: 30_000 },
 );
 
-for (const made of ["made", "not made"] as const) {
-  it.effect(
-    `a replay that goes unanswered (${made}) is never asked for again, and never the service's fault`,
-    () => {
-      let replays = 0;
-      return Effect.gen(function* () {
-        const sent = yield* sentAndDelivered;
-        // Past the time an unanswered replay's attempt is waited for.
-        yield* checkFor(15 * 60, 30);
-        expect(replays).toBe(sent);
-        const events = yield* all;
-        expect(events.filter((event) => event.verdict !== "right")).toEqual([]);
-        const ledger = yield* Ledger;
-        const one = Option.getOrThrow(yield* ledger.find(nth(events, 0).id));
-        expect(one.steps?.find((step) => step.name === "Replay")?.saw).toBe(
-          made === "made"
-            ? "Acme did not record the service's answer to its replay, but the replayed attempt arrived."
-            : "Acme did not record the service's answer to its replay, and no replayed attempt arrived: the replay is not judged.",
+for (const answered of ["unanswered", "answered 503"] as const) {
+  for (const made of ["made", "not made"] as const) {
+    it.effect(
+      `a replay ${answered} (${made}) keeps its claim: never asked for again, and never the service's fault`,
+      () => {
+        let replays = 0;
+        return Effect.gen(function* () {
+          const sent = yield* sentAndDelivered;
+          // Past the time an unanswered replay's attempt is waited for.
+          yield* checkFor(15 * 60, 30);
+          expect(replays).toBe(sent);
+          const events = yield* all;
+          expect(events).toHaveLength(sent);
+          expect(events.filter((event) => event.verdict !== "right")).toEqual(
+            [],
+          );
+          const ledger = yield* Ledger;
+          const one = Option.getOrThrow(yield* ledger.find(nth(events, 0).id));
+          expect(one.replayClaimedAt).not.toBeNull();
+          expect([one.replayedAt, one.replayError]).toEqual([null, null]);
+          expect(one.steps?.find((step) => step.name === "Replay")?.saw).toBe(
+            made === "made"
+              ? "Acme kept no answer to its replay that says whether it was made, but the replayed attempt arrived."
+              : "Acme kept no answer to its replay that says whether it was made, and no replayed attempt arrived: the replay is not judged.",
+          );
+          // Judged on the replayed attempt, when one arrived.
+          expect(
+            one.steps
+              ?.filter((step) => step.name === "Attempt 2")
+              .map((step) => step.verdict),
+          ).toEqual(made === "made" ? ["right"] : []);
+        }).pipe(
+          Effect.provide(
+            world({
+              onReplay: () => {
+                replays++;
+              },
+              faults:
+                answered === "unanswered"
+                  ? { replayUnanswered: made }
+                  : { replayUnavailable: made },
+            }),
+          ),
+          Effect.provideService(Scenarios, [replay]),
         );
-      }).pipe(
-        Effect.provide(
-          world({
-            onReplay: () => {
-              replays++;
-            },
-            faults: { replayUnanswered: made },
-          }),
-        ),
-        Effect.provideService(Scenarios, [replay]),
-      );
-    },
-    { timeout: 60_000 },
-  );
+      },
+      { timeout: 60_000 },
+    );
+  }
 }
 
 it.effect(

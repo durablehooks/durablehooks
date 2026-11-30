@@ -352,10 +352,6 @@ export const layer = Layer.effect(
             replayedAt:
               checked.replayedAt === null ? null : millis(checked.replayedAt),
             replayError: checked.replayError,
-            released:
-              checked.releasedClaim === null
-                ? null
-                : millis(checked.releasedClaim),
             firstAttemptMillis: checked.firstAttemptMillis,
             repeats: checked.repeats,
           })),
@@ -364,14 +360,12 @@ export const layer = Layer.effect(
         // reads the row as it was before this statement, so they agree.
         const current = `(events.verdict = 'open' and events.revision = (checked.value ->> 'revision'))`;
         // What the check learnt of the replay, kept whatever else changed:
-        // an outcome where none is kept, and a claim given back by the
-        // check that made it, while no outcome is kept.
+        // an outcome where none is kept. A claim is never given back.
         const fillsReplayedAt = `(events.replayed_at is null and checked.value ->> 'replayedAt' is not null)`;
         const fillsReplayError = `(events.replay_error is null and checked.value ->> 'replayError' is not null)`;
-        const releases = `(events.replayed_at is null and events.replay_error is null and checked.value ->> 'replayedAt' is null and checked.value ->> 'replayError' is null and events.replay_claimed_at = (checked.value ->> 'released'))`;
         // A change to the replay is a change a check reads: a check that
         // read it as it was must not be saved over it.
-        const changesReplay = `(${fillsReplayedAt} or ${fillsReplayError} or ${releases})`;
+        const changesReplay = `(${fillsReplayedAt} or ${fillsReplayError})`;
         const ifCurrent = (column: string, field: string) =>
           sql.raw(
             `case when ${current} then checked.value ->> '${field}' else events.${column} end`,
@@ -399,10 +393,7 @@ export const layer = Layer.effect(
                   when (checked.value ->> 'said') ->> 'readAt' > events.said ->> 'readAt' then checked.value ->> 'said'
                   else events.said end,
                 replayed_at = coalesce(events.replayed_at, checked.value ->> 'replayedAt'),
-                replay_error = coalesce(events.replay_error, checked.value ->> 'replayError'),
-                replay_claimed_at = ${sql.raw(
-                  `case when ${releases} then null else events.replay_claimed_at end`,
-                )}
+                replay_error = coalesce(events.replay_error, checked.value ->> 'replayError')
               from json_each(${json}) as checked
               where events.id = checked.value ->> 'id'
                 and events.sent_at = checked.value ->> 'sentAt'`,

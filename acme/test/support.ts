@@ -6,6 +6,7 @@
  */
 import { createHash, createHmac } from "node:crypto";
 import { SqliteClient } from "@effect/sql-sqlite-bun";
+import { EffectLogger } from "drizzle-orm/effect-core";
 import * as BunDrizzle from "drizzle-orm/effect-sqlite-bun";
 import { migrate } from "drizzle-orm/effect-sqlite-bun/migrator";
 import { DateTime, Effect, Layer, Redacted } from "effect";
@@ -17,15 +18,30 @@ import { Settings, type SettingsShape } from "../src/application/Settings.ts";
 
 const migrationsFolder = new URL("../migrations", import.meta.url).pathname;
 
-/** A fresh ledger database with the migrations applied, and nothing in it. */
-export const TestDatabase = Layer.effect(
-  LedgerDatabase,
-  Effect.gen(function* () {
-    const db = yield* BunDrizzle.makeWithDefaults({ relations });
-    yield* migrate(db, { migrationsFolder }).pipe(Effect.orDie);
-    return db;
-  }),
-).pipe(Layer.provide(SqliteClient.layer({ filename: ":memory:" })));
+/**
+ * A fresh ledger database with the migrations applied, and nothing in it;
+ * `onStatement` is told of every statement it executes, as it executes it.
+ */
+export const testDatabase = (onStatement?: (statement: string) => void) =>
+  Layer.effect(
+    LedgerDatabase,
+    Effect.gen(function* () {
+      const db = yield* BunDrizzle.make({ relations }).pipe(
+        Effect.provideService(
+          EffectLogger,
+          EffectLogger.of({
+            logQuery: (statement) =>
+              Effect.sync(() => onStatement?.(statement)),
+          }),
+        ),
+        Effect.provide(BunDrizzle.DefaultServices),
+      );
+      yield* migrate(db, { migrationsFolder }).pipe(Effect.orDie);
+      return db;
+    }),
+  ).pipe(Layer.provide(SqliteClient.layer({ filename: ":memory:" })));
+
+export const TestDatabase = testDatabase();
 
 export const TestLedger = LedgerD1.layer.pipe(Layer.provideMerge(TestDatabase));
 

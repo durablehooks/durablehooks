@@ -21,15 +21,17 @@
  *
  * A replay is asked for only by the check whose write to the ledger
  * claimed it (`Ledger.claimReplay`), so two checks at once replay an event
- * once. A replay the service refused for now (a 5xx) is given back, to be
- * asked for again; one that may have reached the service and whose outcome
- * was not kept (no answer, or the tick stopped) is never asked for again,
- * and is judged on what arrived (`Check.ts`, the Replay step).
+ * once. Only a 4xx is a refusal, and the finding. A replay that may have
+ * reached the service and whose outcome is not known (no answer, a 5xx,
+ * which does not say none was made, or the tick stopped) is never asked
+ * for again, and is judged on what arrived (`Check.ts`, the Replay step).
  *
  * An event kept with no answer from ingest recorded and nothing arrived
  * for it (`Sender.ts`) stays open until its deadline, so a slow attempt
  * still finds it. Then it is deleted here, with nothing to judge it on and
- * never as wrong, and the log says so. It is never sent again.
+ * never as wrong, and the log says so. It is never sent again. One ingest
+ * gave no answer to at all (status `0`) is not: it is judged (`Check.ts`,
+ * the Sent step), and wrong if nothing arrived for it.
  */
 import { Clock, DateTime, Effect, Option } from "effect";
 import * as Check from "../domain/Check.ts";
@@ -112,7 +114,6 @@ export const run = Effect.fn("Checker.run")(function* (
     // The revision the check is saved over: the one it read, or the one
     // its claim of the replay made.
     let revision = event.revision;
-    let releasedClaim: DateTime.Utc | null = null;
     const inputNow = () => inputOf(event, requestId, mine, said, replay, now);
     let result = Check.check(inputNow());
     let unread = false;
@@ -159,17 +160,18 @@ export const run = Effect.fn("Checker.run")(function* (
           .pipe(Effect.result);
         if (replayed._tag === "Success") {
           replay = { ...replay, at: dispatchedAt };
-        } else if (replayed.failure.status === null) {
-          // It may have reached the service: never asked for again, and
+        } else if (
+          replayed.failure.status === null ||
+          replayed.failure.status >= 500
+        ) {
+          // It may have reached the service: a 5xx does not say none was
+          // made (the API answers 503 when its call to the environment was
+          // lost, which may have committed it). Never asked for again, and
           // judged on what arrives.
           yield* Effect.logWarning(
-            "a replay went unanswered; it is not asked for again",
+            "a replay went unanswered or was answered 5xx; whether it was made is not known, so it is not asked for again",
             replayed.failure,
           );
-        } else if (replayed.failure.status >= 500) {
-          // Refused for now: none was made, so a later check asks again.
-          releasedClaim = claimedAt;
-          replay = { ...replay, claimedAt: null };
         } else {
           // A refusal it gave: the finding.
           replay = { ...replay, error: replayed.failure.message };
@@ -198,7 +200,6 @@ export const run = Effect.fn("Checker.run")(function* (
       said,
       replayedAt: replay.at,
       replayError: replay.error,
-      releasedClaim,
       firstAttemptMillis: result.firstAttemptMillis,
       repeats: result.repeats,
     };

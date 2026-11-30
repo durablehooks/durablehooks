@@ -250,24 +250,25 @@ export const layer = Layer.effect(
                       deliveryIds: null,
                     };
                   }
-                  const answer = decodeAnswer(body.text);
-                  if (answer !== undefined) {
-                    return {
-                      status: response.status,
-                      error: null,
-                      answer: "read",
-                      requestId: answer.id,
-                      deliveryIds: answer.deliveries,
-                    };
-                  }
+                  // Only a 200 is a webhook stored: whatever another
+                  // status's body holds, it names no request of Acme's.
                   if (response.status === 200) {
-                    return {
-                      status: response.status,
-                      error: "its answer had no request id and deliveries",
-                      answer: "malformed",
-                      requestId: null,
-                      deliveryIds: null,
-                    };
+                    const answer = decodeAnswer(body.text);
+                    return answer !== undefined
+                      ? {
+                          status: response.status,
+                          error: null,
+                          answer: "read",
+                          requestId: answer.id,
+                          deliveryIds: answer.deliveries,
+                        }
+                      : {
+                          status: response.status,
+                          error: "its answer had no request id and deliveries",
+                          answer: "malformed",
+                          requestId: null,
+                          deliveryIds: null,
+                        };
                   }
                   // What a refusal said, so the report can say why.
                   const said =
