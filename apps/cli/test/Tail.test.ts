@@ -362,8 +362,13 @@ describe("Tail.run", () => {
         );
         // Two lines wait, which is all there is room for: the third row is
         // not read, and tail says it is behind, once.
-        yield* until("it says it is behind", () =>
-          events.some((event) => event._tag === "Behind"),
+        // Both waited for: tail says so as the third row arrives, which
+        // can be before the two reads it forked have begun.
+        yield* until(
+          "it says it is behind, with two reads begun",
+          () =>
+            events.some((event) => event._tag === "Behind") &&
+            asked.length >= 2,
         );
         expect(asked).toEqual([requestId(1), requestId(2)]);
         // The socket is given up as silent while the third row waits. It
