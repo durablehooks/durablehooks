@@ -162,6 +162,8 @@ export const ControlPlaneNoDeps = Html.component({
               spellcheck: "false",
             }),
         ),
+        // Enter sends it; a reader is told there is a button too.
+        h.button.class(cn("sr-only")).attr("type", "submit").children("Find"),
       );
 
     const bar = h.div

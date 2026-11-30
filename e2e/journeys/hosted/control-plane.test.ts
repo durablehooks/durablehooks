@@ -28,6 +28,12 @@
  * cannot be confirmed until its slug is typed, after which its address is
  * one nobody has (docs/definition.md, "Control plane").
  *
+ * The third is how an operator gets there from a support ticket: they
+ * paste a sender's ingest URL into the find and land on the environment,
+ * where a whole API key pasted instead is refused and nothing is looked
+ * up; narrow its deliveries to the failed one; suspend it, and read beside
+ * the suspension who suspended it and why, and the same in its history.
+ *
  * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
  * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
@@ -44,7 +50,11 @@ import {
   press,
   submit,
 } from "../../support/InChrome.ts";
-import { HostedStack, operatorAddress } from "../../support/LocalStack.ts";
+import {
+  attemptsUntilFailed,
+  HostedStack,
+  operatorAddress,
+} from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
 
@@ -286,7 +296,7 @@ inChrome(
       yield* follow(page, "shop");
 
       // Its delivery, with the destination's host and nothing more of it.
-      yield* page.says("Recent deliveries", "30 seconds");
+      yield* page.says("Deliveries per hour", "30 seconds");
       const host = new URL(hook).host;
       yield* page.says(host);
       const seen = String(yield* page.evaluate("document.body.innerText"));
@@ -351,7 +361,7 @@ inChrome(
 
       // Deleted, once its slug is typed exactly.
       yield* page.navigate(`${hosted.adminUrl}/environments/${environment.id}`);
-      yield* page.says("Recent deliveries", "30 seconds");
+      yield* page.says("Deliveries per hour", "30 seconds");
       yield* press(page, "Delete");
       yield* page.says("Delete shop for good?");
       yield* page.fill(
@@ -390,5 +400,127 @@ inChrome(
         },
       );
       expect(unknown.text).toContain("No environment has this address");
+    }),
+);
+
+inChrome(
+  "an operator pastes an ingest URL into the find, lands on the environment, narrows its deliveries to failed, and reads who suspended it and why",
+  (chromePath) =>
+    Effect.gen(function* () {
+      const hosted = yield* HostedStack;
+      const acme = yield* Acme;
+      const tenant = yield* owner;
+      const workspace = Schema.decodeUnknownSync(Created)(
+        Http.json(
+          yield* tenant.api("POST", "/v1/workspaces", {
+            name: `Initech ${yield* Names.word(6)}`,
+          }),
+        ),
+      );
+      const environment = Schema.decodeUnknownSync(Owner.Environment)(
+        Http.json(
+          yield* tenant.api(
+            "POST",
+            `/v1/workspaces/${workspace.id}/environments`,
+            { name: "billing" },
+          ),
+        ),
+      );
+      // One destination that takes what it is sent, one that never does.
+      const good = yield* Names.receiver("books");
+      const broken = yield* Names.receiver("ledger");
+      yield* acme.script(broken, { status: 500, body: "down for good" });
+      const dh = yield* tenant.cli({ environment });
+      yield* dh.write(
+        "durablehooks.config.ts",
+        `export default ${JSON.stringify({
+          destinations: {
+            books: { url: acme.hook(good) },
+            ledger: { url: acme.hook(broken) },
+          },
+          connections: [
+            { source: "stripe", destination: "books" },
+            { source: "stripe", destination: "ledger" },
+          ],
+        })};\n`,
+      );
+      expect((yield* dh.run("apply")).code).toBe(0);
+      const address = tenant.ingest(environment);
+      expect((yield* post(address)).status).toBe(200);
+      yield* acme.received(good, { wait: 1, timeout: 30_000 });
+      yield* acme.received(broken, {
+        wait: attemptsUntilFailed,
+        timeout: 30_000,
+      });
+
+      const page = yield* operatorPage(chromePath);
+      const find = "[data-slot=find-form]";
+
+      // A whole key, pasted by mistake: refused where it was typed, and
+      // nothing is looked up or opened.
+      yield* submit(
+        page,
+        { q: `dh_${yield* Names.word(12)}${yield* Names.word(12)}` },
+        find,
+      );
+      yield* page.says("That looks like an API key. Nothing was looked up.");
+      expect(yield* page.address).toBe("/workspaces");
+
+      // The sender's ingest URL, from a support ticket, opens its environment.
+      yield* submit(page, { q: `${address}/stripe` }, find);
+      yield* page.says("Deliveries per hour", "30 seconds");
+      yield* page.says("billing");
+      expect(yield* page.address).toBe(`/environments/${environment.id}`);
+
+      // Its deliveries, narrowed to the one that failed.
+      yield* page.click(
+        `[aria-label=State] a[href="/environments/${environment.id}?status=failed"]`,
+      );
+      const failedRows = yield* eventually(
+        Effect.flatMap(
+          page.evaluate(
+            `[...document.querySelectorAll("#deliveries tbody tr")].map((row) => row.textContent)`,
+          ),
+          (rows) =>
+            holds(
+              "one failed delivery, and only it",
+              rows as ReadonlyArray<string>,
+              (each) =>
+                Array.isArray(each) &&
+                each.length === 1 &&
+                String(each[0]).includes("Failed"),
+            ),
+        ),
+        { what: "the deliveries narrowed to failed", within: "30 seconds" },
+      );
+      expect(failedRows[0]).toContain("500");
+      expect(yield* page.address).toBe(
+        `/environments/${environment.id}?status=failed`,
+      );
+
+      // Suspended: beside since when, who did it and why; and in its history.
+      yield* press(page, "Suspend");
+      yield* page.says("Suspend billing?");
+      yield* answer(page, "Card declined three times");
+      yield* page.shows("[data-slot=suspended-banner]");
+      yield* page.says(
+        `By ${operatorAddress}: Card declined three times`,
+        "30 seconds",
+      );
+      const history = yield* page.shows("[data-slot=history]", "30 seconds");
+      yield* eventually(
+        Effect.flatMap(page.text("[data-slot=history]"), (text) =>
+          holds(
+            "the suspension in its history",
+            text,
+            (each) =>
+              each.includes("Suspend an environment") &&
+              each.includes("Card declined three times"),
+          ),
+        ),
+        { what: "the suspension in its history", within: "30 seconds" },
+      );
+      expect(history).toContain("History");
+      expect((yield* post(address)).status).toBe(403);
     }),
 );

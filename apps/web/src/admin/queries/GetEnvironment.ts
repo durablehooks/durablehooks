@@ -10,7 +10,8 @@ import { DirectoryTag } from "./tags.ts";
 /**
  * One environment as an operator sees it: its record and keys from the
  * directory, and from its object whether it is suspended, its counts over
- * the window, its newest deliveries and whether a machine is listening.
+ * the window and whether a machine is listening. Its deliveries are a
+ * query of their own (`ListEnvironmentDeliveries`), a page at a time.
  * Read again every few seconds while it is shown, so what an operator
  * decides on is current, and at once after anything here changes it.
  */
