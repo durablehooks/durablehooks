@@ -17,6 +17,7 @@
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/routing": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
         "@durablehooks/web": "workspace:*",
         "@effect/platform-bun": "catalog:",
         "@effect/platform-node": "catalog:",
@@ -83,6 +84,7 @@
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/routing": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
         "@effect/sql-sqlite-bun": "catalog:",
         "drizzle-orm": "catalog:",
         "effect": "catalog:",
@@ -297,6 +299,18 @@
         "@types/bun": "catalog:",
       },
     },
+    "contexts/usage": {
+      "name": "@durablehooks/usage",
+      "version": "0.0.0",
+      "dependencies": {
+        "@durablehooks/kernel": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "e2e": {
       "name": "@durablehooks/e2e",
       "version": "0.0.0",
@@ -484,6 +498,8 @@
     "@durablehooks/tenancy": ["@durablehooks/tenancy@workspace:contexts/tenancy"],
 
     "@durablehooks/testing": ["@durablehooks/testing@workspace:packages/testing"],
+
+    "@durablehooks/usage": ["@durablehooks/usage@workspace:contexts/usage"],
 
     "@durablehooks/web": ["@durablehooks/web@workspace:apps/web"],
 

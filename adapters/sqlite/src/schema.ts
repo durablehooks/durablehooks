@@ -275,6 +275,58 @@ export const deliveryStats = sqliteTable(
   ],
 );
 
+/** A meter's total for the hour: see `@durablehooks/usage/domain/Meter`. */
+const meter = (name: string) => integer(name).notNull().default(0);
+
+/**
+ * The environment's usage, one row per hour, a column per meter: what it
+ * reports to the ledger. A row is added to in the same transaction as what
+ * it counts, beside the chart's counts above. Unlike them it has no source
+ * or destination, and is never pruned: it is small, and it is money.
+ *
+ * The column names are the meters' names, so a row reads as a report's
+ * totals with no table between them.
+ */
+export const usageHours = sqliteTable(
+  "usage_hours",
+  {
+    /** The start of the hour, in UTC. Milliseconds since the Unix epoch. */
+    hour: integer("hour").primaryKey(),
+    requests: meter("requests"),
+    requestBytes: meter("request_bytes"),
+    attempts: meter("attempts"),
+    relayAttempts: meter("relay_attempts"),
+    delivered: meter("delivered"),
+    failed: meter("failed"),
+    /** Goes up by one with every count added to the row. */
+    version: integer("version").notNull(),
+    /** The newest version put in a report. Zero until one is. */
+    sentVersion: integer("sent_version").notNull().default(0),
+    /** The newest version the ledger confirmed it holds. Zero until one is. */
+    settledVersion: integer("settled_version").notNull().default(0),
+  },
+  (table) => [
+    // Only hours the ledger has not confirmed are in these, so reporting
+    // reads a few rows however many hours an environment has lived.
+    index("usage_hours_unsettled")
+      .on(table.hour)
+      .where(sql`version > settled_version`),
+    index("usage_hours_unsent")
+      .on(table.hour)
+      .where(sql`version > sent_version`),
+  ],
+);
+
+/** Where reporting stands as a whole: one row, once a report has been sent. */
+export const usageFlush = sqliteTable("usage_flush", {
+  /** Always 1. */
+  id: integer("id").primaryKey(),
+  /** When a report was last sent. Milliseconds since the Unix epoch. */
+  lastSentAt: integer("last_sent_at"),
+  /** Reports sent since nothing was last left unsettled. */
+  unconfirmedSends: integer("unconfirmed_sends").notNull().default(0),
+});
+
 export const relations = defineRelations({
   requests,
   changeLog,
@@ -284,4 +336,6 @@ export const relations = defineRelations({
   attempts,
   requestStats,
   deliveryStats,
+  usageHours,
+  usageFlush,
 });

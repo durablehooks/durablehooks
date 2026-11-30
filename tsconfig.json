@@ -23,6 +23,9 @@
       "path": "contexts/tenancy"
     },
     {
+      "path": "contexts/usage"
+    },
+    {
       "path": "adapters/sqlite"
     },
     {

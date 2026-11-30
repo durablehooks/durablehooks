@@ -130,8 +130,14 @@ contexts/      bounded contexts: pure domain and use cases
   tenancy/       workspaces, environments, API keys, who may reach what,
                  who may sign up and sign in, and the operators, their
                  use cases across tenants and their log
+  usage/         what an environment counts by the hour (its meters) and
+                 how it reports them to the ledger (`Metering`: report,
+                 settle, when to wake), docs/usage.md
 adapters/      implementations of the contexts' ports
-  sqlite/        Drizzle on SQLite: Durable Object storage, or a file
+  sqlite/        Drizzle on SQLite: Durable Object storage, or a file;
+                 the delivery, routing and usage contexts' ports. The
+                 usage meter is counted in the delivery repositories'
+                 transactions (`MeterRows.ts`, beside `StatsRows.ts`)
   d1/            Drizzle on D1: the control database (directory, keys,
                  the operator log, sign-up and disabled accounts)
   http/          sends a delivery over HTTP and reports the outcome, for the

@@ -14,6 +14,7 @@
     "@durablehooks/delivery": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/routing": "workspace:*",
+    "@durablehooks/usage": "workspace:*",
     "@effect/sql-sqlite-bun": "catalog:",
     "drizzle-orm": "catalog:",
     "effect": "catalog:"
