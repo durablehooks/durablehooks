@@ -17,7 +17,9 @@
  * Only the directory is read here. What an environment received and
  * delivered lives in its own object, which the admin Worker asks; this
  * context never sees a webhook. Of a key, an operator sees what its owners
- * see in a list: never the secret, which is not stored, nor its hash.
+ * see in a list: never the secret, which is not stored, nor its hash. Of
+ * an environment's record, everything but the machine it was last listened
+ * to from (`EnvironmentEntry`).
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
@@ -29,7 +31,7 @@ import { maxMembers } from "../domain/Member.ts";
 import type { Operator } from "../domain/Operator.ts";
 import { ActionName, type Reason } from "../domain/OperatorAction.ts";
 import { UserId } from "../domain/UserId.ts";
-import { WorkspaceId } from "../domain/Workspace.ts";
+import { DisplayName, WorkspaceId } from "../domain/Workspace.ts";
 import { WorkspaceSummary } from "../domain/WorkspaceSummary.ts";
 import { ApiKeyNotFound } from "./ApiKeys.ts";
 import { ApiKeyRepository } from "./ApiKeyRepository.ts";
@@ -54,6 +56,37 @@ export class WorkspaceMemberEntry extends Schema.Class<WorkspaceMemberEntry>(
   role: Schema.String,
 }) {}
 
+/**
+ * An environment's record as an operator sees it: the directory's
+ * `Environment` without the machine it was last listened to from. An
+ * operator may learn whether a machine is listening, from the object's
+ * presence, but not which, nor whose (docs/definition.md). Copied field by
+ * field (`entryOf`), so a field added to `Environment` does not reach an
+ * operator unless it is added here.
+ */
+export class EnvironmentEntry extends Schema.Class<EnvironmentEntry>(
+  "@durablehooks/tenancy/EnvironmentEntry",
+)({
+  id: EnvironmentId,
+  workspaceId: WorkspaceId,
+  slug: EnvironmentSlug,
+  name: DisplayName,
+  createdAt: Schema.DateTimeUtc,
+  /** The directory's copy of when it was suspended; `null` when it is not. */
+  suspendedAt: Schema.NullOr(Schema.DateTimeUtc),
+}) {}
+
+/** What of an environment's record an operator is shown. */
+export const entryOf = (environment: Environment): EnvironmentEntry =>
+  new EnvironmentEntry({
+    id: environment.id,
+    workspaceId: environment.workspaceId,
+    slug: environment.slug,
+    name: environment.name,
+    createdAt: environment.createdAt,
+    suspendedAt: environment.suspendedAt,
+  });
+
 export class WorkspaceDetail extends Schema.Class<WorkspaceDetail>(
   "@durablehooks/tenancy/WorkspaceDetail",
 )({
@@ -61,14 +94,14 @@ export class WorkspaceDetail extends Schema.Class<WorkspaceDetail>(
   /** In the order they joined. */
   members: Schema.Array(WorkspaceMemberEntry),
   /** Oldest first. */
-  environments: Schema.Array(Environment),
+  environments: Schema.Array(EnvironmentEntry),
 }) {}
 
 /** An environment's record in the directory, with its owner and its keys. */
 export class EnvironmentRecord extends Schema.Class<EnvironmentRecord>(
   "@durablehooks/tenancy/EnvironmentRecord",
 )({
-  environment: Environment,
+  environment: EnvironmentEntry,
   /** `null` only if the workspace is gone and the environment is not. */
   workspace: Schema.NullOr(WorkspaceSummary),
   /** Newest first, revoked ones included. */
@@ -236,7 +269,9 @@ export class TenantDirectory extends Context.Service<
                 role: member.role,
               }),
           ),
-          environments: yield* environments.listByWorkspace(workspaceId),
+          environments: (yield* environments.listByWorkspace(workspaceId)).map(
+            entryOf,
+          ),
         });
       });
 
@@ -254,7 +289,7 @@ export class TenantDirectory extends Context.Service<
       const recordOf = Effect.fnUntraced(function* (environment: Environment) {
         const workspace = yield* workspaces.find(environment.workspaceId);
         return new EnvironmentRecord({
-          environment,
+          environment: entryOf(environment),
           workspace: Option.getOrNull(workspace),
           keys: yield* keys.listByEnvironment(environment.id),
         });

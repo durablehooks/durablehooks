@@ -4,6 +4,7 @@ import { IssuedApiKey } from "@durablehooks/tenancy/application/ApiKeys";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
+import { LinkedMachine } from "@durablehooks/tenancy/domain/LinkedMachine";
 import { Member } from "@durablehooks/tenancy/domain/Member";
 import {
   Anyone,
@@ -34,6 +35,7 @@ const environment = new Environment({
   name: DisplayName.make("staging"),
   createdAt: at,
   suspendedAt: null,
+  machine: null,
 });
 const key = (overrides: Partial<ApiKey> = {}) =>
   new ApiKey({
@@ -66,6 +68,19 @@ describe("TenancyFormat", () => {
     );
     expect(TenancyFormat.environmentLabel(environment)).toBe(
       `staging (${environmentId})`,
+    );
+  });
+
+  test("an environment a machine has listened to says which, by name only", () => {
+    const linked = new Environment({
+      ...environment,
+      machine: new LinkedMachine({
+        name: "Mara's MacBook",
+        connectedAt: later,
+      }),
+    });
+    expect(TenancyFormat.environmentLine(linked)).toBe(
+      `${environmentId}  /in/k3v8q2z5x7w9  staging  linked from Mara's MacBook`,
     );
   });
 

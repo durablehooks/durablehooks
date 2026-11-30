@@ -343,6 +343,14 @@ tests set. The API, ingest and admin Workers all read that switch.
   Workers, not the client's), replacing any the caller sent. A refusal is
   a 401 or 403 with the API's own error body and never wakes the object. A
   socket lives at most an hour, so access is checked again within one.
+  When the object accepts a listener's socket (a 101 for a `Connect`
+  query, never a watcher's), the API Worker records the machine's name and
+  the time on the environment's row in the directory
+  (`Environments.recordMachine`) before passing the 101 on, bounded, and
+  logs and passes over a control database that cannot answer: the upgrade
+  never fails for it. Every answer that carries an environment carries it
+  as `machine` ("linked from a machine"). It is never cleared; whether the
+  machine is online is the object's `presence`.
 - **The CLI's target.** Which API, credential and environment a command
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
   environment variables and the file `dh` keeps (`Credentials.ts`). Change
@@ -377,7 +385,12 @@ tests set. The API, ingest and admin Workers all read that switch.
   the object, as the API Worker does, and copies into the admin contract's
   own Schemas field by field (`apps/admin/src/OperatorView.ts`): an operator
   is never shown a webhook's body or headers, nor any of a destination's URL
-  but its host. Never pass a public API type through to `AdminApi`.
+  but its host, nor which machine listens (only whether one does). Never
+  pass a public API type through to `AdminApi`. The directory's record
+  reaches an operator as `EnvironmentEntry` (`TenantDirectory.ts`), copied
+  field by field from tenancy's `Environment` by `entryOf`, so a field added
+  to `Environment`, such as its `machine`, reaches the control plane only
+  if it is added there too.
   An operator suspends, resumes and deletes an environment through
   `TenantDirectory`, which reaches the object through the
   `EnvironmentStore` port (the admin Worker implements it on
@@ -407,7 +420,9 @@ tests set. The API, ingest and admin Workers all read that switch.
 - **The control database** is one D1 database. Better Auth owns its tables
   (users, sessions, organizations, members, device codes) and migrates them
   when the stack deploys. Ours (`environments`, `api_keys`, `operator_log`,
-  `sign_up_allowlist`, `disabled_accounts`) are in `adapters/d1`. A
+  `sign_up_allowlist`, `disabled_accounts`) are in `adapters/d1`;
+  `environments` also keeps the machine each was last listened to from
+  (`machine_name`, `machine_connected_at`). A
   workspace is a Better Auth organization: it is created through Better
   Auth, and membership is read from its `member` table. The admin Worker
   binds it too, for the operator log and its use cases, and reads Better

@@ -625,3 +625,48 @@ test(
   }),
   timeout,
 );
+
+test(
+  "an operator is shown whether a machine is listening, never which: the tenant's list names it, the control plane does not",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const { cookie, token, api, workspace, environment } =
+      yield* tenantEnvironment("linked");
+    const machine = "Linked-Laptop-7f3a";
+    const listener = yield* RelaySocket.newListener.pipe(
+      Effect.provide(SecureRandom.layerWebCrypto),
+    );
+    const socket = yield* RelaySocket.open(
+      `${apiUrl.replace(/^http/, "ws")}/v1/environments/${environment.id}/relay?${RelaySocket.query(listener, machine)}`,
+      { headers: { authorization: `Bearer ${token}` } },
+    );
+    expect((yield* socket.nextFrame)._tag).toBe("Welcome");
+
+    // The tenant's own list carries the machine's name.
+    const listed = yield* api.environments.list({
+      params: { workspaceId: workspace.id },
+    });
+    expect(listed.map((each) => each.machine?.name)).toEqual([machine]);
+
+    // Every answer of the admin API that carries the environment: listening,
+    // and nothing that names the machine.
+    const path = `/v1/directory/environments/${environment.id}`;
+    const shown = yield* admin(cookie, path);
+    expect(shown.status).toBe(200);
+    expect(json(shown)).toMatchObject({
+      presence: { listening: true, online: true },
+    });
+    const answers = [
+      shown,
+      yield* admin(cookie, `/v1/directory/workspaces/${workspace.id}`),
+      yield* admin(cookie, `${path}/suspend`, { reason: "checking" }),
+      yield* admin(cookie, `${path}/resume`, { reason: "checking" }),
+    ];
+    for (const answer of answers) {
+      expect(answer.status).toBe(200);
+      expect(answer.text).not.toContain(machine);
+      expect(answer.text).not.toContain('"machine"');
+    }
+  }).pipe(Effect.scoped),
+  timeout,
+);

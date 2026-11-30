@@ -7,10 +7,10 @@ the link, which is built straight after the dashboard (3b).
 destination can say `via: "listen"`, `dh listen` holds the socket, and
 deliveries travel over it to an app on the machine. The server side of
 slice 5 is built too: a watcher's socket, the change log's rows pushed down
-it, the `Origin` check and the web Worker passing an upgrade through.
-`dh tail` and the dashboard's live deliveries, which use it, are not built
-yet. Presence in the dashboard (slice 4) is designed here and not built.
-None of it has run on Cloudflare.
+it, the `Origin` check and the web Worker passing an upgrade through, and
+`dh tail` follows an environment on it. The dashboard's live deliveries,
+which use it too, are not built yet. Presence in the dashboard (slice 4)
+is designed here and not built. None of it has run on Cloudflare.
 
 A spike came first and ran the parts a document cannot settle. It was
 removed when the relay was built; what it saw is kept in
@@ -391,6 +391,29 @@ same reason, with no port.
 A paused environment still serves watchers, as it still serves reads.
 Purging closes every socket, watchers' too.
 
+**What `dh tail` does with it.** It connects with `events=now`, so what was
+there before it started is not shown, and says it is watching once
+`Watching` arrives. A row does not hold all a line shows, so on a
+`RequestReceived` it reads the request, and on an `AttemptRecorded` the
+delivery, over the API, and prints from what it read: `Retrying` when the
+attempt left the delivery pending, `Settled` when it settled it. Every
+attempt is recorded through one path (`settle`), a sender's report and the
+sweep giving up a machine's delivery alike, so every way a delivery
+settles reaches it as an `AttemptRecorded`. A delivery read after it moved
+on (another attempt, a replay) prints nothing for that row, since the row
+that moved it on follows. The reads run beside the socket, eight at a
+time, and print in the order of the rows. Other kinds print nothing.
+
+It holds the socket as `dh listen` does, with the same code
+(`apps/cli/src/RelaySocket.ts`, its rules in `RelayRules.ts`): the
+ordinary API call before every connection, the heartbeat, the backoff. It
+connects again with `events=<the last sequence it saw>`, or the `after` of
+its last `Watching` when no `Change` has come since, and skips a sequence it
+has seen. `missed` is said on stderr, once, and it carries on from `after`.
+Its closes are a listener's (the table above) but for its own: 4005, the
+environment's watchers are full, stops it, saying so. 4001 and 4004 are a
+listener's and mean nothing to it.
+
 **The cookie and `Origin`.** A browser cannot set a header on a WebSocket,
 so the dashboard's upgrade is authenticated by its session cookie. A
 cookie alone would let any page open the socket, so the API Worker refuses
@@ -425,8 +448,8 @@ address.
   authentication. But an open response keeps the object in memory and
   billed for as long as `dh listen` runs, and is cut when the object is
   evicted.
-- **Long polling**, which is what `dh tail` does now, at a second's delay
-  and a request a second.
+- **Long polling**, which is what `dh tail` did before it held a watcher's
+  socket, at a second's delay and a request a second.
 - **A queue the machine pulls from.** It would need Cloudflare credentials
   on the laptop, and says nothing about who is online.
 
@@ -652,12 +675,22 @@ them is ever the listener (section 1, "Watchers").
 **Where the dashboard reads it.** The object answers a new call,
 `presence`, with the listener's machine, principal and times, or nothing.
 The API serves it as `GET /v1/environments/<id>/presence`, and `dh listener`
-prints it. That much is built. For the list of
-environments, the directory must know which ones to ask without waking
-every object: the API Worker, which every upgrade passes through, records
-the machine's name and the time on the environment's row in the control
-database, in one statement. An environment with a recorded machine is
-"linked from a machine"; whether it is online is asked of its object.
+prints it. For the list of environments, the directory must know which ones
+to ask without waking every object: the API Worker, which every upgrade
+passes through, records the machine's name and the time on the
+environment's row in the control database, in one statement
+(`RelayUpgrade.ts`, `Environments.recordMachine`). It does so only for a
+listener's query (`Connect`, never a watcher's `events`), only once the
+object has answered 101, and only with sign-in on, where there is a
+directory. It writes before passing the 101 on, bounded to two seconds, and
+a failure is logged and the socket opens all the same: the record is a
+courtesy to a list, and nothing in the stack does work after a response.
+It is never cleared. Every answer that carries an environment carries it,
+as `machine`: `{ name, connectedAt }`, or `null` when no machine has ever
+listened. An environment with a recorded machine is "linked from a
+machine"; whether it is online is asked of its object. An operator is not
+given the field (`EnvironmentEntry` in `TenantDirectory.ts`): the control
+plane says whether a machine is listening, not which.
 
 ## 6. Hibernation and the one alarm
 
@@ -771,19 +804,25 @@ case" recipe: domain, use case, SQLite, `Environment`, `EnvironmentLive`,
    _Runs:_ end to end, hosted and local, a webhook posted to ingest arrives
    at an app through `dh listen`, `dh deliveries` shows it delivered, and
    one posted while `dh listen` was stopped arrives when it starts.
-4. **Presence where people see it.** Not built. The directory records the
-   machine; the list of environments carries it; the dashboard's switcher
-   shows "Linked from a machine" and "online". _Runs:_ the mockup's screen,
-   against a real `dh listen`. It waits for the dashboard's restructuring
-   to land.
+4. **Presence where people see it.** The server side is built: the
+   directory records the machine (`machine_name`, `machine_connected_at`
+   on `environments`), every answer that carries an environment carries it
+   as `machine`, and `dh environments list` names it. The dashboard's
+   switcher, showing "Linked from a machine" and "online", is not built
+   yet. _Runs:_ the mockup's screen, against a real `dh listen`.
 5. **Events on the same socket** (milestone 6). The server side is built:
    `events=` in the query, `Watching` and `Change` frames from the change
    log (`WatcherSockets.ts`, its rules in `Watcher.ts`, the log read back in
    `adapters/sqlite/src/ChangeLog.ts`), `publish` after every write, the
    watcher limit, the `Origin` check (`TrustedOrigins.ts`), and the web
-   Worker passing an upgrade through. `dh tail` without polling and the
-   dashboard's live deliveries are not built yet; they are being built on
-   this contract separately.
+   Worker passing an upgrade through. `dh tail` is built on it: it holds a
+   watcher's socket instead of polling, shares the socket's handling with
+   `dh listen` (`RelaySocket.ts`, `RelayRules.ts`), and reads over the API
+   what a row does not carry (`Tail.ts`, its rules in `TailRules.ts`).
+   _Runs:_ end to end, a request, its retries and its outcome, and a
+   delivery `dh listen` sends, each shown by `dh tail`. The dashboard's
+   live deliveries are not built yet; they are being built on this
+   contract separately.
 
 No new Cloudflare resource or binding is added, so the token CI deploys
 `prod` with needs nothing new.
@@ -884,9 +923,17 @@ process with an app behind it. Between them, on the local runtime:
 - With sign-in on: a session and the environment's own key let in, no
   credential and another environment's key refused before the object, and
   a principal header sent by the client replaced.
+- The directory's record, with sign-in on: a listener let in is in the
+  list of environments by the time its socket is open, with its name and a
+  time; a watcher, and a listener refused with another environment's key,
+  record nothing; a second machine replaces the first; closing clears
+  nothing; and the control plane's answers never name it.
 - Through `dh`: a webhook arriving at an app, one sent while `dh listen`
   was stopped arriving when it starts, an address off the machine refused
-  and then sent with `--allow-host`.
+  and then sent with `--allow-host`; and `dh tail` showing a request
+  arrive, each retry of a failing delivery and its outcome, a delivery
+  `dh listen` sends settle, and nothing from before it started
+  (`e2e/journeys/local/send-and-tail.test.ts`).
 - Watchers: `Watching` first; a webhook's rows in order with rising
   sequences, written by ingest and by the dispatcher's attempt; the rows of
   a listener's `Outcome`, with the listener undisturbed beside the watcher;
@@ -903,8 +950,13 @@ process with an app behind it. Between them, on the local runtime:
 The use cases (`take`, the sweep's nudge and its two waits, giving up at
 the hour, an attempt from the wrong sender) are tested on SQLite in
 `adapters/sqlite/test`, and the rules on both ends (which socket is the
-listener, a socket's age, what `dh listen` does on each frame and close,
-six in hand) are tables in `apps/environment/test` and `apps/cli/test`.
+listener, a socket's age, what `dh listen` and `dh tail` do on each frame
+and close, six in hand, which row `dh tail` prints and where it resumes)
+are tables in `apps/environment/test` and `apps/cli/test`. `dh tail`'s
+loop runs against a stand-in relay in `apps/cli/test/Tail.test.ts`: lines
+in the order of the rows when reads finish out of order, a drop resumed
+from the last row, a row sent twice, `missed`, 4005, and a read the API
+does not answer or refuses.
 
 ### Untested
 
@@ -927,8 +979,10 @@ six in hand) are tables in `apps/environment/test` and `apps/cli/test`.
   watcher is told to skip a sequence it has seen, in case they do.
 - **An upgrade through a service binding on Cloudflare.** It passes in
   the local runtime; on Cloudflare it is **[read]** only.
-- **The directory's record of a machine**, and presence in the list of
-  environments.
+- **The directory failing to record a machine.** Nothing in a test makes
+  the control database refuse or stall the write, so the socket opening
+  all the same, and the two-second bound, are read, not run.
+- **Presence in the dashboard's list of environments**, which is not built.
 
 ## Known gaps in this design
 
@@ -949,10 +1003,22 @@ six in hand) are tables in `apps/environment/test` and `apps/cli/test`.
   rows together at its end.
 - **A watcher may be sent a row twice** if two publishes overlap. Each
   carries its sequence, and a watcher skips one it has seen.
+- **`dh tail` makes a call to the API per request and per attempt** it
+  shows, since a row carries less than a line prints. Reading a request
+  reads its body too.
+- **`dh tail` can miss an outcome that is replayed at once.** It reads the
+  delivery after the row: one replayed in between, and not yet attempted
+  again, is pending with the same attempts, and its outcome is not
+  printed. Its next attempt is.
 - **Presence can be up to 75 seconds stale** after a machine vanishes
   without closing.
 - **Offline says nothing about when.** The directory remembers the
   machine's name and when it last connected, not when it left.
+- **The directory's record can be missing or late.** It is written once
+  per connection, so a write that failed or ran out of time stays missing
+  until the machine next connects, within the hour a socket lives. A
+  machine that reconnects quietly (the same `dh listen`) writes it again
+  each time.
 - **Only `prod` will show what Cloudflare does.** There is no staging
   stage, so everything marked **[read]** or **[untested]** is first seen
   there.

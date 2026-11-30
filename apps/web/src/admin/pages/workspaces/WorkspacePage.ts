@@ -5,8 +5,10 @@
  *
  * Environments come first: they are what an operator comes here for.
  */
-import type { WorkspaceMemberEntry } from "@durablehooks/tenancy/application/TenantDirectory";
-import type { Environment } from "@durablehooks/tenancy/domain/Environment";
+import type {
+  EnvironmentEntry,
+  WorkspaceMemberEntry,
+} from "@durablehooks/tenancy/application/TenantDirectory";
 import { Component, Head } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Schema } from "effect";
@@ -73,7 +75,7 @@ export const WorkspacePageNoDeps = Html.component({
         BreadcrumbCurrent(h).children(current),
       );
 
-    const environmentRow = (environment: Environment) =>
+    const environmentRow = (environment: EnvironmentEntry) =>
       TableRow(h, { link: true })
         .key(environment.id)
         .attr(

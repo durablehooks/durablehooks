@@ -4,6 +4,7 @@ import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { Environment } from "../domain/Environment.ts";
 import type { EnvironmentSlug } from "../domain/EnvironmentSlug.ts";
+import type { LinkedMachine } from "../domain/LinkedMachine.ts";
 import type { WorkspaceId } from "../domain/Workspace.ts";
 
 export class EnvironmentRepository extends Context.Service<
@@ -33,6 +34,16 @@ export class EnvironmentRepository extends Context.Service<
     readonly setSuspendedAt: (
       id: EnvironmentId,
       at: DateTime.Utc | null,
+    ) => Effect.Effect<void, PersistenceError>;
+
+    /**
+     * Writes the machine the environment was last listened to from, in
+     * place of any before it, in one statement. Nothing for an environment
+     * not there.
+     */
+    readonly setMachine: (
+      id: EnvironmentId,
+      machine: LinkedMachine,
     ) => Effect.Effect<void, PersistenceError>;
 
     /** Removes the environment's record. Nothing if it is not there. */

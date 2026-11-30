@@ -8,10 +8,16 @@
  * directory and for its tenants to see. The environment's own object holds
  * the truth and enforces it; this copy is written after it, and agrees with
  * it once the action that wrote both has succeeded.
+ *
+ * And the machine it was last listened to from (`LinkedMachine`), for its
+ * tenants' list of environments. Operators are never shown which machine:
+ * the control plane is given `EnvironmentEntry` (`TenantDirectory.ts`),
+ * which does not have the field.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Effect, Schema } from "effect";
 import { EnvironmentSlug } from "./EnvironmentSlug.ts";
+import { LinkedMachine } from "./LinkedMachine.ts";
 import { DisplayName, WorkspaceId } from "./Workspace.ts";
 
 export class Environment extends Schema.Class<Environment>(
@@ -29,6 +35,15 @@ export class Environment extends Schema.Class<Environment>(
    * is read as `null`.
    */
   suspendedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  ),
+  /**
+   * The machine `dh listen` last connected from, and when, or `null` when
+   * none ever has. Not whether it is connected now: ask the environment's
+   * presence. Absent from an older server's answer, which is read as
+   * `null`.
+   */
+  machine: Schema.NullOr(LinkedMachine).pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(null)),
   ),
 }) {}

@@ -28,7 +28,7 @@ import { principalHeader } from "@durablehooks/environment/PrincipalHeader";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { local as localEnvironment } from "@durablehooks/kernel/EnvironmentId";
-import { Effect, Redacted, Schema } from "effect";
+import { DateTime, Effect, Redacted, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
@@ -745,6 +745,104 @@ test(
       listener,
       principal: { _tag: "SignedInUser" },
     });
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "the directory remembers the machine an environment was last listened to from, and only a listener let in is recorded",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const token = yield* ownerToken;
+    const owner = yield* apiAs(apiUrl, token);
+    const workspace = yield* owner.workspaces.create({
+      payload: { name: "Linked" },
+    });
+    const [mine, other] = yield* Effect.all(
+      ["production", "staging"].map((name) =>
+        owner.environments.create({
+          params: { workspaceId: workspace.id },
+          payload: { name },
+        }),
+      ),
+    );
+    if (mine === undefined || other === undefined) {
+      return yield* Effect.die(new Error("environments were not created"));
+    }
+    const otherKey = yield* owner.keys.issue({
+      params: { environmentId: other.id },
+      payload: { name: "elsewhere" },
+    });
+    const newListener = RelaySocket.newListener.pipe(
+      Effect.provide(SecureRandom.layerWebCrypto),
+    );
+    const base = `${apiUrl.replace(/^http/, "ws")}/v1/environments/${mine.id}/relay`;
+    const asListener = (listener: string, machine: string) =>
+      `${base}?${RelaySocket.query(listener, machine)}`;
+    const bearer = (secret: string) => ({ authorization: `Bearer ${secret}` });
+    const listed = Effect.map(
+      owner.environments.list({ params: { workspaceId: workspace.id } }),
+      (all) => all.find((environment) => environment.id === mine.id)?.machine,
+    );
+
+    expect(mine.machine).toBeNull();
+    expect(yield* listed).toBeNull();
+
+    // A watcher is not a machine listening: nothing is recorded.
+    const watcher = yield* RelaySocket.open(
+      `${base}?${RelaySocket.watchQuery("now")}`,
+      { headers: bearer(token) },
+    );
+    expect((yield* watcher.nextWatch)._tag).toBe("Watching");
+    expect(yield* listed).toBeNull();
+
+    // Nor is a listener refused before the object: another environment's key.
+    const refused = yield* RelaySocket.open(
+      asListener(yield* newListener, "intruder"),
+      { headers: bearer(Redacted.value(otherKey.secret)) },
+    ).pipe(Effect.flip);
+    expect(refused._tag).toBe("NotOpened");
+    expect(yield* listed).toBeNull();
+
+    // A listener let in is recorded by the time its socket is open.
+    const before = Date.now();
+    const desk = yield* RelaySocket.open(
+      asListener(yield* newListener, "Mara's MacBook"),
+      { headers: bearer(token) },
+    );
+    expect((yield* desk.nextFrame)._tag).toBe("Welcome");
+    const first = yield* listed;
+    expect(first?.name).toBe("Mara's MacBook");
+    const firstAt = first ? DateTime.toEpochMillis(first.connectedAt) : 0;
+    expect(firstAt).toBeGreaterThanOrEqual(before - 1_000);
+    expect(firstAt).toBeLessThanOrEqual(Date.now() + 1_000);
+    // Every answer that carries the environment carries it.
+    expect(
+      (yield* owner.environments.get({ params: { environmentId: mine.id } }))
+        .machine,
+    ).toEqual(first ?? null);
+    // The other environment, where nobody listened, has none.
+    expect(
+      (yield* owner.environments.get({ params: { environmentId: other.id } }))
+        .machine,
+    ).toBeNull();
+
+    // A second machine takes over, and replaces the first in the directory.
+    const runner = yield* RelaySocket.open(
+      asListener(yield* newListener, "ci runner"),
+      { headers: bearer(token) },
+    );
+    expect((yield* runner.nextFrame)._tag).toBe("Welcome");
+    const second = yield* listed;
+    expect(second?.name).toBe("ci runner");
+    expect(
+      second ? DateTime.toEpochMillis(second.connectedAt) : 0,
+    ).toBeGreaterThanOrEqual(firstAt);
+
+    // Leaving clears nothing: the directory says who connected, not who
+    // is there now.
+    yield* runner.close();
+    expect((yield* listed)?.name).toBe("ci runner");
   }).pipe(Effect.scoped),
   timeout,
 );

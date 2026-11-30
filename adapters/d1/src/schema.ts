@@ -1,6 +1,7 @@
 /**
  * The tables of the control database that Durablehooks owns: the directory
- * of environments, their API keys, the operator log, the addresses operators
+ * of environments (with the machine each was last listened to from), their
+ * API keys, the operator log, the addresses operators
  * allowed to sign up, and the accounts they disabled.
  *
  * The same database holds the sign-in system's tables (users, sessions,
@@ -40,6 +41,15 @@ export const environments = sqliteTable(
      * written first.
      */
     suspendedAt: integer("suspended_at"),
+    /**
+     * The name of the machine `dh listen` last connected from, as it sent
+     * it; `NULL` when none ever has. Written with `machineConnectedAt`, in
+     * one statement, each time the relay lets a listener in, and never
+     * cleared: whether it is connected now is the object's to say.
+     */
+    machineName: text("machine_name"),
+    /** When that machine connected, in milliseconds since the Unix epoch. */
+    machineConnectedAt: integer("machine_connected_at"),
   },
   (table) => [
     uniqueIndex("environments_slug").on(table.slug),
