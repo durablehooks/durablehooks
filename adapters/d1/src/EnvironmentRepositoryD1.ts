@@ -154,6 +154,24 @@ export const layer = Layer.effect(
       failAs("EnvironmentRepository.listByWorkspace"),
     );
 
+    const listByWorkspaces = Effect.fn(
+      "EnvironmentRepository.listByWorkspaces",
+    )(function* (workspaceIds: ReadonlyArray<WorkspaceId>) {
+      if (workspaceIds.length === 0) {
+        return [];
+      }
+      // One JSON text value, as `findMany` sends its list: a person's
+      // workspaces are as many as they are, and D1 binds at most 100.
+      const rows = yield* db
+        .select()
+        .from(environments)
+        .where(
+          sql`${environments.workspaceId} IN (SELECT value FROM json_each(${JSON.stringify(workspaceIds)}))`,
+        )
+        .orderBy(asc(environments.id));
+      return yield* toEnvironments(rows);
+    }, failAs("EnvironmentRepository.listByWorkspaces"));
+
     const findMany = Effect.fn("EnvironmentRepository.findMany")(function* (
       ids: ReadonlyArray<EnvironmentId>,
     ) {
@@ -167,7 +185,8 @@ export const layer = Layer.effect(
         .from(environments)
         .where(
           sql`${environments.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
-        );
+        )
+        .orderBy(asc(environments.id));
       return yield* toEnvironments(rows);
     }, failAs("EnvironmentRepository.findMany"));
 
@@ -218,6 +237,7 @@ export const layer = Layer.effect(
       findById,
       findBySlug,
       listByWorkspace,
+      listByWorkspaces,
       findMany,
       count,
       setSuspendedAt,

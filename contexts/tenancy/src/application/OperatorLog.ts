@@ -23,10 +23,13 @@ import {
   Schema,
 } from "effect";
 import { SecureRandom } from "effect/crypto";
-import type { Operator } from "../domain/Operator.ts";
+import { normalizeAddress, type Operator } from "../domain/Operator.ts";
 import * as OperatorAction from "../domain/OperatorAction.ts";
 import type { UserId } from "../domain/UserId.ts";
-import { OperatorLogRepository } from "./OperatorLogRepository.ts";
+import {
+  type LogFilter,
+  OperatorLogRepository,
+} from "./OperatorLogRepository.ts";
 
 /** The largest page `list` returns, whatever the caller asks for. */
 export const maxPageSize = 100;
@@ -81,11 +84,17 @@ export class OperatorLog extends Context.Service<
       accountOf: (result: A) => Option.Option<UserId>,
     ) => Effect.Effect<A, E | PersistenceError, R>;
 
-    /** A page of the log, newest first. */
-    readonly list: (query: {
-      readonly limit: number;
-      readonly before?: OperatorAction.OperatorActionId | undefined;
-    }) => Effect.Effect<OperatorLogPage, PersistenceError>;
+    /**
+     * A page of the log, newest first, narrowed by `filter` if given: one
+     * operator's address (without regard to case), one action, one
+     * outcome, one target. `before` pages through whatever it narrows to.
+     */
+    readonly list: (
+      query: {
+        readonly limit: number;
+        readonly before?: OperatorAction.OperatorActionId | undefined;
+      } & LogFilter,
+    ) => Effect.Effect<OperatorLogPage, PersistenceError>;
   }
 >()("@durablehooks/tenancy/application/OperatorLog") {
   static readonly layer = Layer.effect(
@@ -189,15 +198,25 @@ export class OperatorLog extends Context.Service<
           }),
         );
 
-      const list = Effect.fn("OperatorLog.list")(function* (query: {
-        readonly limit: number;
-        readonly before?: OperatorAction.OperatorActionId | undefined;
-      }) {
+      const list = Effect.fn("OperatorLog.list")(function* (
+        query: {
+          readonly limit: number;
+          readonly before?: OperatorAction.OperatorActionId | undefined;
+        } & LogFilter,
+      ) {
         const limit = Math.min(Math.max(1, query.limit), maxPageSize);
+        const operator =
+          query.operator === undefined
+            ? undefined
+            : normalizeAddress(query.operator);
         // One more than asked for says whether another page exists.
         const rows = yield* repository.list({
           limit: limit + 1,
           before: query.before,
+          operator: operator === "" ? undefined : operator,
+          action: query.action,
+          outcome: query.outcome,
+          target: query.target,
         });
         const items = rows.slice(0, limit);
         const last = items.at(-1);

@@ -1,7 +1,10 @@
 /**
  * One workspace: what it did over a window, its environments, each of
  * which opens the screen an operator acts on, with a clear mark on one
- * that is suspended, and its members, each of which opens that person.
+ * that is suspended, and its members, each of which opens that person,
+ * with the marks an account is judged by: when they were last active, no
+ * more precisely than that is known, and whether an operator disabled
+ * them.
  *
  * It reads twice, and neither waits for the other: the directory (the
  * workspace, its environments and members, as they are now) and the
@@ -19,10 +22,8 @@ import type {
   OperatorWorkspaceEnvironmentUsage,
   OperatorWorkspaceUsageDetail,
 } from "@durablehooks/api/AdminApi";
-import type {
-  EnvironmentEntry,
-  WorkspaceMemberEntry,
-} from "@durablehooks/tenancy/application/TenantDirectory";
+import type { EnvironmentEntry } from "@durablehooks/tenancy/domain/EnvironmentEntry";
+import type { WorkspaceMemberEntry } from "@durablehooks/tenancy/domain/WorkspaceMemberEntry";
 import { Command, Component, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Effect, Schema } from "effect";
@@ -51,7 +52,7 @@ import {
   TableHeader,
   TableRow,
 } from "#ui/table";
-import { SuspendedBadge } from "../../components/Marks.ts";
+import { DisabledBadge, SuspendedBadge } from "../../components/Marks.ts";
 import { failureOf, Problem } from "../../components/Problem.ts";
 import {
   Unread,
@@ -59,6 +60,7 @@ import {
   UsageFigures,
   UsageUnread,
 } from "../../components/Usage.ts";
+import { lastActive, lastActiveMeans } from "../../domain/People.ts";
 import * as Usage from "../../domain/Usage.ts";
 import { GetWorkspace } from "../../queries/GetWorkspace.ts";
 import { GetWorkspaceUsage } from "../../queries/GetWorkspaceUsage.ts";
@@ -292,15 +294,37 @@ export const WorkspacePageNoDeps = Html.component({
     const memberRow = (member: WorkspaceMemberEntry) =>
       TableRow(h, { link: true })
         .key(member.userId)
+        .attr("data-disabled", member.disabledAt === null ? undefined : "")
         .children(
-          TableCell(h).children(
-            RowLink(h, {
-              href: personHref(member.userId),
-              class: cn("font-medium"),
-            })
-              .attr("title", member.email)
-              .children(member.email),
+          TableCell(h, { class: cn("py-2") }).children(
+            h.div.class(cn("min-w-0 leading-snug")).children(
+              h.div.class(cn("flex min-w-0 items-center gap-1.5")).children(
+                RowLink(h, {
+                  href: personHref(member.userId),
+                  class: cn("truncate font-medium"),
+                })
+                  .attr("title", member.email)
+                  .children(member.email),
+                member.disabledAt !== null && DisabledBadge(h),
+              ),
+              // A phone has no room for the column of last active.
+              h.div
+                .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
+                .children(lastActive(now, member.lastActiveAt)),
+            ),
           ),
+          TableCell(h, {
+            align: "end",
+            hideBelow: "sm",
+            class: cn("text-muted-foreground"),
+          })
+            .attr(
+              "title",
+              member.lastActiveAt === null
+                ? undefined
+                : Format.moment(member.lastActiveAt),
+            )
+            .children(lastActive(now, member.lastActiveAt)),
           TableCell(h, {
             align: "end",
             class: cn("text-muted-foreground capitalize"),
@@ -466,6 +490,9 @@ export const WorkspacePageNoDeps = Html.component({
                       TableHeader(h).children(
                         h.tr.children(
                           TableHead(h).children("Address"),
+                          TableHead(h, { align: "end", hideBelow: "sm" })
+                            .attr("title", lastActiveMeans)
+                            .children("Last active"),
                           TableHead(h, { align: "end" }).children("Role"),
                         ),
                       ),

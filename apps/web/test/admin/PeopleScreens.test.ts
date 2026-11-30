@@ -9,6 +9,10 @@ import { it } from "@durablehooks/testing/it";
 import { Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
+import { ActionName } from "@durablehooks/tenancy/domain/OperatorAction";
+import { PersonWorkspace } from "@durablehooks/tenancy/domain/Person";
 import { DateTime, Effect } from "effect";
 import { lastActive } from "../../src/admin/domain/People.ts";
 import {
@@ -25,7 +29,17 @@ import {
 import { LogTag, PeopleTag } from "../../src/admin/queries/tags.ts";
 import { AdminRoute } from "../../src/admin/routes.ts";
 import { Failure } from "../../src/admin/services/Failure.ts";
-import { now, person, personDetail, tenant, workspaceId } from "./fixtures.ts";
+import {
+  entry,
+  environment,
+  environmentId,
+  now,
+  person,
+  personDetail,
+  slug,
+  tenant,
+  workspaceId,
+} from "./fixtures.ts";
 
 const disabledAt = DateTime.makeUnsafe("2026-11-27T09:00:00Z");
 
@@ -137,11 +151,13 @@ describe("PersonPage", () => {
     route: AdminRoute.Person({ params: { userId: tenant.userId } }),
     now,
   };
+  const none = { items: [], next: null };
 
   it.effect("shows the account, its workspaces and its sessions", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(PersonPageNoDeps, props);
       s.loaded("person", personDetail());
+      s.loaded("history", none);
 
       s.expect(
         HtmlLocator.role("heading", { name: "mara@example.test" }),
@@ -163,10 +179,95 @@ describe("PersonPage", () => {
     }),
   );
 
+  it.effect(
+    "lists each workspace's environments as links, marking a suspended one",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(PersonPageNoDeps, props);
+        s.loaded("person", {
+          ...personDetail(),
+          workspaces: [
+            new PersonWorkspace({
+              workspaceId,
+              name: "Acme",
+              role: "owner",
+              environments: [
+                environment(),
+                environment({
+                  id: EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TD"),
+                  slug: EnvironmentSlug.make("p7w2c9z1n5qe"),
+                  name: "staging",
+                  suspendedAt: disabledAt,
+                }),
+              ],
+            }),
+          ],
+        });
+        s.loaded("history", none);
+
+        const list = HtmlLocator.role("list", {
+          name: "Environments of Acme",
+        });
+        s.expect(list).toExist();
+        s.expect(
+          HtmlLocator.role("link", { name: "production" }),
+        ).toHaveAttribute("href", `/environments/${environmentId}`);
+        s.expect(Locator.text(slug)).toExist();
+        s.expect(Locator.attr("data-slot", "suspended")).toHaveCount(1);
+        s.expect(Locator.attr("data-suspended", "")).toHaveText(
+          /staging.*p7w2c9z1n5qe.*Suspended/,
+        );
+      }),
+  );
+
+  it.effect(
+    "shows what operators did to the account, and leads to the Log narrowed to it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(PersonPageNoDeps, props);
+        s.loaded("person", personDetail({ disabledAt }));
+        s.loaded("history", {
+          items: [
+            entry(2, {
+              action: ActionName.make("person.disable"),
+              target: { kind: "user", id: tenant.userId },
+              reason: "Abusing the free tier",
+            }),
+          ],
+          next: null,
+        });
+
+        s.expect(Locator.attr("data-slot", "history")).toHaveText(
+          /History.*Disable an account.*Abusing the free tier.*operator@example.test.*Succeeded.*3m ago/,
+        );
+        s.expect(
+          HtmlLocator.role("link", { name: "Open in the Log" }),
+        ).toHaveAttribute(
+          "href",
+          `/log?targetKind=user&targetId=${tenant.userId}`,
+        );
+      }),
+  );
+
+  it.effect("asks for the account's own history, from the log", () =>
+    Effect.gen(function* () {
+      const story = yield* Story.make(PersonPageNoDeps, props);
+      story.loaded("person", personDetail());
+      story.loaded("history", none);
+      expect(
+        story.queryInfo.find((each) => each.name === "history"),
+      ).toMatchObject({
+        query: "log/ListLog",
+        args: { target: { kind: "user", id: tenant.userId }, limit: 10 },
+      });
+    }),
+  );
+
   it.effect("marks a disabled account, and says what that does not stop", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(PersonPageNoDeps, props);
       s.loaded("person", personDetail({ disabledAt }));
+      s.loaded("history", none);
 
       s.expect(Locator.attr("data-slot", "disabled")).toHaveText("Disabled");
       s.expect(Locator.attr("data-slot", "disabled-banner")).toHaveText(
@@ -183,6 +284,7 @@ describe("PersonPage", () => {
       Effect.gen(function* () {
         const story = yield* Story.make(PersonPageNoDeps, props);
         story.loaded("person", personDetail());
+        story.loaded("history", none);
         story
           .send(PersonPageMessage.ClickedEndSessions())
           .send(PersonPageMessage.SubmittedEndSessionsForm({}))
@@ -209,6 +311,7 @@ describe("PersonPage", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(PersonPageNoDeps, props);
       s.loaded("person", personDetail());
+      s.loaded("history", none);
       s.click(
         HtmlLocator.role("button", { name: "End sessions" }),
       ).expectNone();
@@ -231,6 +334,7 @@ describe("PersonPage", () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(PersonPageNoDeps, props);
         s.loaded("person", personDetail());
+        s.loaded("history", none);
         s.click(HtmlLocator.role("button", { name: "Disable" })).expectNone();
         s.expect(Locator.text("Disable mara@example.test?")).toExist();
         s.expect(Locator.attr("data-slot", "consequences")).toHaveText(
@@ -272,6 +376,7 @@ describe("PersonPage", () => {
     Effect.gen(function* () {
       const story = yield* Story.make(PersonPageNoDeps, props);
       story.loaded("person", personDetail({ disabledAt }));
+      story.loaded("history", none);
       story
         .send(PersonPageMessage.ClickedEnable())
         .send(PersonPageMessage.SubmittedEnableForm({ reason: "Appealed" }))
@@ -296,10 +401,12 @@ describe("PersonPage", () => {
         "person",
         new Failure({ reason: "not-found", message: "Not here." }),
       );
+      s.loaded("history", none);
       s.expect(HtmlLocator.role("alert")).toHaveText(/No such person/);
 
       const loading = yield* HtmlScene.make(PersonPageNoDeps, props);
       loading.keepPending("person");
+      loading.keepPending("history");
       loading.expect(Locator.text("Loading…")).toExist();
     }),
   );

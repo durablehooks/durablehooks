@@ -44,8 +44,8 @@ export class EnvironmentRepository extends Context.Service<
     ) => Effect.Effect<Option.Option<Environment>, PersistenceError>;
 
     /**
-     * The environments among `ids` that the directory has, in no order. One
-     * the directory no longer has is left out.
+     * The environments among `ids` that the directory has, oldest first. One
+     * the directory no longer has is left out. One statement, however many.
      */
     readonly findMany: (
       ids: ReadonlyArray<EnvironmentId>,
@@ -63,6 +63,15 @@ export class EnvironmentRepository extends Context.Service<
     /** A workspace's environments, oldest first. */
     readonly listByWorkspace: (
       workspaceId: WorkspaceId,
+    ) => Effect.Effect<ReadonlyArray<Environment>, PersistenceError>;
+
+    /**
+     * The environments of every workspace `workspaceIds` names, oldest
+     * first. One statement, however many workspaces, never one per
+     * workspace.
+     */
+    readonly listByWorkspaces: (
+      workspaceIds: ReadonlyArray<WorkspaceId>,
     ) => Effect.Effect<ReadonlyArray<Environment>, PersistenceError>;
 
     /**

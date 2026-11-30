@@ -17,8 +17,8 @@ import { PeopleCount } from "@durablehooks/tenancy/application/People";
 import {
   DirectoryLookup,
   DirectorySizes,
-  EnvironmentEntry,
 } from "@durablehooks/tenancy/application/TenantDirectory";
+import { EnvironmentEntry } from "@durablehooks/tenancy/domain/EnvironmentEntry";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { WorkspaceSummary } from "@durablehooks/tenancy/domain/WorkspaceSummary";

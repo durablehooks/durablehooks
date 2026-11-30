@@ -1,0 +1,1 @@
+CREATE INDEX `operator_log_target` ON `operator_log` (`target_kind`,`target_id`,`id`);

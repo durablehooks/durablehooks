@@ -9,14 +9,23 @@
  * and a field the object gains later stays out until it is named here. Of
  * a URL only its host is kept: a chat webhook's URL has its secret in the
  * path, and a query can carry a token.
+ *
+ * What the object counts by destination it counts by the destination's
+ * name, which is the tenant's: an operator is shown the same counts by the
+ * host of each destination's URL instead, read from the environment's
+ * routing, with destinations that share a host added together.
  */
 import {
   OperatorActivity,
   OperatorDelivery,
+  type OperatorDeliveryPage,
   OperatorPresence,
 } from "@durablehooks/api/AdminApi";
 import type { Presence } from "@durablehooks/api/Presence";
-import type { Activity } from "@durablehooks/delivery/application/Activity";
+import type {
+  Activity,
+  DestinationActivity,
+} from "@durablehooks/delivery/application/Activity";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 
 /**
@@ -49,18 +58,78 @@ export const delivery = (from: Delivery): OperatorDelivery =>
     responseStatus: from.responseStatus,
   });
 
-/** The counts, without the destinations' names. */
-export const activity = (from: Activity): OperatorActivity =>
+/**
+ * An environment's destinations as its routing has them now: each name and
+ * its URL. Only the URL's host is ever kept.
+ */
+export type Destinations = Readonly<Record<string, { readonly url: string }>>;
+
+/** What was delivered to one host, all its destinations together. */
+type HostCounts = {
+  host: string | null;
+  delivered: number;
+  failed: number;
+  retried: number;
+};
+
+/**
+ * The counts by destination, by host instead: each name mapped to its URL's
+ * host in `destinations`, or `null` for a name routing no longer has, and
+ * names sharing a host added together. Most failures first, then most
+ * retried; otherwise in the order the object gave them.
+ */
+export const byHost = (
+  counts: ReadonlyArray<DestinationActivity>,
+  destinations: Destinations,
+): Array<HostCounts> => {
+  const hosts = new Map<string | null, HostCounts>();
+  for (const each of counts) {
+    const url = Object.hasOwn(destinations, each.destination)
+      ? destinations[each.destination]?.url
+      : undefined;
+    const host = url === undefined ? null : hostOf(url);
+    const sum = hosts.get(host) ?? {
+      host,
+      delivered: 0,
+      failed: 0,
+      retried: 0,
+    };
+    sum.delivered += each.delivered;
+    sum.failed += each.failed;
+    sum.retried += each.retried;
+    hosts.set(host, sum);
+  }
+  return [...hosts.values()].sort(
+    (a, b) => b.failed - a.failed || b.retried - a.retried,
+  );
+};
+
+/** The counts, by host, without the destinations' names. */
+export const activity = (
+  from: Activity,
+  destinations: Destinations,
+): OperatorActivity =>
   new OperatorActivity({
     window: from.window,
     from: from.from,
     until: from.until,
+    stepMillis: from.stepMillis,
     received: from.received,
+    receivedBefore: from.receivedBefore,
     delivered: from.delivered,
     failed: from.failed,
     retried: from.retried,
     pending: from.pending,
-    responseMillis: from.responseMillis,
+    responseMillis:
+      from.responseMillis === null
+        ? null
+        : { median: from.responseMillis.median, p95: from.responseMillis.p95 },
+    steps: from.steps.map((step) => ({
+      at: step.at,
+      delivered: step.delivered,
+      failed: step.failed,
+      retried: step.retried,
+    })),
     sources: from.sources.map((source) => ({
       source: source.source,
       received: source.received,
@@ -68,7 +137,22 @@ export const activity = (from: Activity): OperatorActivity =>
       failed: source.failed,
       retried: source.retried,
     })),
+    destinations: byHost(from.destinations, destinations).map((each) => ({
+      host: each.host,
+      delivered: each.delivered,
+      failed: each.failed,
+      retried: each.retried,
+    })),
   });
+
+/** A page of deliveries, each as an operator may see it. */
+export const deliveryPage = (from: {
+  readonly items: ReadonlyArray<Delivery>;
+  readonly next: OperatorDeliveryPage["next"];
+}): OperatorDeliveryPage => ({
+  items: from.items.map(delivery),
+  next: from.next,
+});
 
 /** Whether a machine is listening: not its name, nor who connected it. */
 export const presence = (from: Presence): OperatorPresence =>

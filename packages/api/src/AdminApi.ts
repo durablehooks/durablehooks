@@ -13,21 +13,23 @@
  * the operator calling. What an operator is shown is who the operators are
  * (the deployment's list, which Cloudflare's Secrets Store will not show
  * back, read-only, beside the account each address has), who may sign up,
- * the people with accounts, the directory, what each environment counted
- * (the usage ledger: counts by meter, never a webhook), every tenant's
- * usage at once (the Overview, workspaces ranked or listed, one
- * workspace's) and the operator log. What an operator can change is who
- * may sign up, people's sessions and accounts, keys, and whether an
- * environment is suspended or exists at all; each change is in the
- * operator log. An operator is also shown the canary's report, if the
- * deployment has one (`CanaryGroup`): that is the canary's own account of
- * the events it made up and sent, not a tenant's data.
+ * the people with accounts, the directory, what an operator pasted into
+ * the find, what each environment counted (the usage ledger: counts by
+ * meter, never a webhook), every tenant's usage at once (the Overview,
+ * workspaces ranked or listed, one workspace's) and the operator log,
+ * narrowed as asked. What an operator can change is who may sign up,
+ * people's sessions and accounts, keys, and whether an environment is
+ * suspended or exists at all; each change is in the operator log. An
+ * operator is also shown the canary's report, if the deployment has one
+ * (`CanaryGroup`): that is the canary's own account of the events it made
+ * up and sent, not a tenant's data.
  *
  * **Never a tenant's webhooks.** This is the owner's decision, not a
  * default. Of an environment's data an operator sees only what the
  * Schemas below list: identifiers, times, a source's name, a delivery's
  * status, how many attempts, the last attempt's response status, duration
- * and kind of failure, and of a destination only the host of its URL. No
+ * and kind of failure, counts (by destination only by host), and of a
+ * destination only the host of its URL, never its name. No
  * body, no header, no path or query of a URL (a chat webhook's URL carries
  * its secret in the path). The public API's types are not passed through:
  * the admin Worker builds these from them, so a field added there does not
@@ -44,6 +46,7 @@ import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import { ApiKeyNotFound } from "@durablehooks/tenancy/application/ApiKeys";
+import { FindResult } from "@durablehooks/tenancy/application/Find";
 import {
   maxPageSize,
   OperatorLogPage,
@@ -72,8 +75,11 @@ import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { Operator } from "@durablehooks/tenancy/domain/Operator";
 import { OperatorAddress } from "@durablehooks/tenancy/domain/OperatorAddress";
 import {
+  ActionName,
   OperatorActionId,
+  Outcome,
   Reason,
+  TargetKind,
 } from "@durablehooks/tenancy/domain/OperatorAction";
 import { Person, PersonDetail } from "@durablehooks/tenancy/domain/Person";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
@@ -105,8 +111,11 @@ export const defaultLogPageSize = 50;
 /** The page size of people and workspaces when a caller does not ask. */
 export const defaultDirectoryPageSize = 50;
 
-/** How many of an environment's newest deliveries an operator is shown. */
-export const recentDeliveries = 20;
+/** The page size of an environment's deliveries when a caller does not ask. */
+export const defaultDeliveryPageSize = 50;
+
+/** The longest text the find reads: far more than anything it recognises. */
+export const maxFindLength = 512;
 
 /** The window an environment's counts cover when a caller does not ask. */
 export const defaultWindow: typeof Window.Type = "24h";
@@ -173,6 +182,42 @@ export class OperatorDelivery extends Schema.Class<OperatorDelivery>(
   responseStatus: Schema.NullOr(Schema.Int),
 }) {}
 
+/** One page of an environment's deliveries, as an operator may see them. */
+export const OperatorDeliveryPage = Schema.Struct({
+  items: Schema.Array(OperatorDelivery),
+  /** Pass as `before` for the next page. `null` on the last page. */
+  next: Schema.NullOr(DeliveryId),
+});
+export type OperatorDeliveryPage = typeof OperatorDeliveryPage.Type;
+
+/** One step of the window: what settled in it, and attempts retried. */
+export const OperatorActivityStep = Schema.Struct({
+  /** When the step starts. */
+  at: Schema.DateTimeUtc,
+  delivered: Schema.Int,
+  failed: Schema.Int,
+  retried: Schema.Int,
+});
+
+/**
+ * What was delivered to one host over the window: every destination whose
+ * URL has that host, together. Never a destination's name, which is the
+ * tenant's, nor its URL's path or query.
+ */
+export const OperatorHostActivity = Schema.Struct({
+  /**
+   * The host (and port) of the destinations' URL; `null` for destinations
+   * the environment's routing no longer has, whose URL is not known now.
+   * It is the host each has in routing now: the object counts by
+   * destination, so one pointed at another host since carries the counts
+   * from before with it.
+   */
+  host: Schema.NullOr(Schema.String),
+  delivered: Schema.Int,
+  failed: Schema.Int,
+  retried: Schema.Int,
+});
+
 /** What one source received and had delivered over the window. */
 export const OperatorSourceActivity = Schema.Struct({
   source: Schema.NullOr(Schema.String),
@@ -188,8 +233,13 @@ export class OperatorActivity extends Schema.Class<OperatorActivity>(
 )({
   window: Window,
   from: Schema.DateTimeUtc,
+  /** The end of the newest step, which is still filling. */
   until: Schema.DateTimeUtc,
+  /** The width of one step of `steps`, in milliseconds. */
+  stepMillis: Schema.Int,
   received: Schema.Int,
+  /** Requests received in the window of the same length before this one. */
+  receivedBefore: Schema.Int,
   delivered: Schema.Int,
   failed: Schema.Int,
   /** Attempts in the window that failed and are to be tried again. */
@@ -199,8 +249,12 @@ export class OperatorActivity extends Schema.Class<OperatorActivity>(
   responseMillis: Schema.NullOr(
     Schema.Struct({ median: Schema.Int, p95: Schema.Int }),
   ),
+  /** Every step of the window, oldest first, empty ones included. */
+  steps: Schema.Array(OperatorActivityStep),
   /** Busiest first. */
   sources: Schema.Array(OperatorSourceActivity),
+  /** By host, most failures first, then most attempts retried. */
+  destinations: Schema.Array(OperatorHostActivity),
 }) {}
 
 /** Whether a machine is listening through the relay: not which, nor whose. */
@@ -229,8 +283,6 @@ export class OperatorEnvironment extends Schema.Class<OperatorEnvironment>(
   suspendedAt: Schema.NullOr(Schema.DateTimeUtc),
   record: EnvironmentRecord,
   activity: OperatorActivity,
-  /** Newest first, at most `recentDeliveries`. */
-  deliveries: Schema.Array(OperatorDelivery),
   presence: OperatorPresence,
 }) {}
 
@@ -587,17 +639,41 @@ export class OperatorGroup extends HttpApiGroup.make("operator")
     }),
   ) {}
 
+/**
+ * What narrows the log. A target is named by its kind and identifier
+ * together, or not at all.
+ */
+export const LogQuery = Schema.Struct({
+  limit: Schema.optional(PageSize),
+  before: Schema.optional(OperatorActionId),
+  /** One operator's address, matched without regard to case. */
+  operator: Schema.optional(Schema.String),
+  action: Schema.optional(ActionName),
+  outcome: Schema.optional(Outcome),
+  /** What kind of thing, such as `environment` or `user`: with `targetId`. */
+  targetKind: Schema.optional(TargetKind),
+  /** That thing's identifier: with `targetKind`. */
+  targetId: Schema.optional(Schema.String),
+}).check(
+  Schema.makeFilter(
+    (query) =>
+      (query.targetKind === undefined) === (query.targetId === undefined),
+    { expected: "targetKind and targetId together, or neither" },
+  ),
+);
+
 export class LogGroup extends HttpApiGroup.make("log")
   .add(
     HttpApiEndpoint.get("list", "/log", {
-      query: {
-        limit: Schema.optional(PageSize),
-        before: Schema.optional(OperatorActionId),
-      },
+      query: LogQuery,
       success: OperatorLogPage,
       error: ServiceUnavailable,
     }).annotateMerge(
-      summary("List what operators did, and their sign-ins, newest first"),
+      OpenApi.annotations({
+        summary: "List what operators did, and their sign-ins, newest first",
+        description:
+          "Narrowed, if asked, to one operator, one action, one outcome, or one target (`targetKind` and `targetId` together): the history of an environment or a person. `before` pages through whatever it is narrowed to.",
+      }),
     ),
   )
   .prefix("/v1")
@@ -719,6 +795,21 @@ export class PeopleGroup extends HttpApiGroup.make("people")
 
 export class DirectoryGroup extends HttpApiGroup.make("directory")
   .add(
+    HttpApiEndpoint.get("find", "/directory/find", {
+      query: {
+        /** Whatever was pasted: an identifier, an address, a fragment. */
+        q: Schema.String.check(Schema.isMaxLength(maxFindLength)),
+      },
+      success: FindResult,
+      error: unavailable,
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "Find a person, a workspace or an environment by whatever was pasted",
+        description:
+          "An environment's or a key's identifier, a key's hint, an ingest URL or path, or a slug answers that environment; any other text a few people by address and workspaces by name, and the sign-in system's identifier of either. An API key's secret is never looked up: it is answered with no hits, and `reading` says so.",
+      }),
+    ),
     HttpApiEndpoint.get("workspaces", "/directory/workspaces", {
       query: {
         limit: Schema.optional(PageSize),
@@ -754,9 +845,33 @@ export class DirectoryGroup extends HttpApiGroup.make("directory")
     ).annotateMerge(
       OpenApi.annotations({
         summary:
-          "Show an environment: its record, keys, counts, newest deliveries and whether a machine is listening",
+          "Show an environment: its record, keys, counts and whether a machine is listening",
         description:
           "Never a webhook's body or headers, and of a destination only its URL's host.",
+      }),
+    ),
+    HttpApiEndpoint.get(
+      "environmentDeliveries",
+      "/directory/environments/:environmentId/deliveries",
+      {
+        params: { environmentId: EnvironmentId },
+        query: {
+          status: Schema.optional(DeliveryStatus),
+          limit: Schema.optional(PageSize),
+          before: Schema.optional(DeliveryId),
+        },
+        success: OperatorDeliveryPage,
+        error: [
+          EnvironmentNotFound.pipe(HttpApiSchema.status(404)),
+          ...unavailable,
+        ],
+      },
+    ).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "List an environment's deliveries, newest first, optionally only those in one state",
+        description:
+          "Of a destination only its URL's host; never a webhook's body or headers. `before` is the last delivery of the page before.",
       }),
     ),
     HttpApiEndpoint.post(

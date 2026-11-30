@@ -434,6 +434,9 @@ test(
         "/v1/canary",
         "/v1/canary/events",
         "/v1/canary/events/x",
+        "/v1/log?targetKind=environment&targetId=env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+        "/v1/directory/find?q=acme",
+        "/v1/directory/environments/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC/deliveries",
       ]) {
         const sent = yield* send(`${origin}${path}`, { headers: { cookie } });
         expect(sent.status).toBe(unknown.status);

@@ -29,6 +29,16 @@ export class ApiKeyRepository extends Context.Service<
       id: ApiKeyId,
     ) => Effect.Effect<Option.Option<ApiKey>, PersistenceError>;
 
+    /**
+     * Keys whose hint starts with `hint`, newest first, revoked ones
+     * included, up to `limit`. What an operator pastes from a list of keys,
+     * where the hint is all of a secret anyone is shown.
+     */
+    readonly findByHint: (
+      hint: string,
+      limit: number,
+    ) => Effect.Effect<ReadonlyArray<ApiKey>, PersistenceError>;
+
     /** An environment's keys, newest first, revoked ones included. */
     readonly listByEnvironment: (
       environmentId: EnvironmentId,

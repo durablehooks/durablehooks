@@ -14,7 +14,7 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator } from "@effect/ui/testing";
 import { Tabs, TabsEvents } from "@effect/ui-kit";
 import { DateTime, Effect } from "effect";
-import { Filter, FilterEvents } from "../../src/app/components/Filter.ts";
+import { Filter, FilterEvents } from "#ui/filter";
 import { responseText } from "../../src/app/components/Parts.ts";
 import { ConnectionsPageNoDeps } from "../../src/app/pages/connections/ConnectionsPage.ts";
 import { DeliveriesPageNoDeps } from "../../src/app/pages/deliveries/DeliveriesPage.ts";

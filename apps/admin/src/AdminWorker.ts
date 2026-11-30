@@ -6,8 +6,9 @@
  * served here and nowhere else: the public API Worker does not have it, and
  * the web Worker's forwarder cannot reach it. It binds the control database
  * itself, for the operator log and the control plane's use cases
- * (`SignUpAllowlist`, `People`, `TenantDirectory`), and the environment
- * objects, to ask one for its counts, newest deliveries and listener. What
+ * (`SignUpAllowlist`, `People`, `TenantDirectory`, `Find`), and the
+ * environment objects, to ask one for its counts, deliveries, routing (for
+ * its destinations' hosts) and listener. What
  * those answer is narrowed to what an operator may see (`OperatorView.ts`)
  * before it leaves here: never a webhook's body or headers. Through the same
  * binding it suspends, resumes and purges an environment's object, as
@@ -70,6 +71,7 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
   AdminApi,
   CurrentOperator,
+  defaultDeliveryPageSize,
   defaultDirectoryPageSize,
   defaultLogPageSize,
   defaultUsageWindow,
@@ -81,7 +83,6 @@ import {
   overviewDeadLetters,
   overviewStorage,
   overviewWorkspaces,
-  recentDeliveries,
   WorkspaceUsageNotFound,
 } from "@durablehooks/api/AdminApi";
 import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
@@ -110,6 +111,7 @@ import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
+import { Find } from "@durablehooks/tenancy/application/Find";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
 import { EnvironmentStore } from "@durablehooks/tenancy/application/EnvironmentStore";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
@@ -460,13 +462,14 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
     );
 
     // The control plane's use cases, all writing to the one operator log.
-    const { operatorLog, signUpAllowlist, people, directory } =
+    const { operatorLog, signUpAllowlist, people, directory, find } =
       yield* Effect.gen(function* () {
         return {
           operatorLog: yield* OperatorLog,
           signUpAllowlist: yield* SignUpAllowlist,
           people: yield* People,
           directory: yield* TenantDirectory,
+          find: yield* Find,
         };
       }).pipe(
         Effect.provide(
@@ -474,6 +477,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
             SignUpAllowlist.layer(yield* signUpList),
             People.layer,
             TenantDirectory.layer,
+            Find.layer,
           ).pipe(
             Layer.provideMerge(OperatorLog.layer),
             Layer.provide(Layer.succeed(Operators, operators)),
@@ -627,6 +631,14 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           .list({
             limit: query.limit ?? defaultLogPageSize,
             before: query.before,
+            operator: query.operator,
+            action: query.action,
+            outcome: query.outcome,
+            // The query's own check makes these both given or neither.
+            target:
+              query.targetKind === undefined || query.targetId === undefined
+                ? undefined
+                : { kind: query.targetKind, id: query.targetId },
           })
           .pipe(storesUnavailable),
       ),
@@ -687,8 +699,8 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
 
     /**
      * One environment as an operator sees it: its record, and from its
-     * object whether it is suspended, its counts, newest deliveries and
-     * listener, narrowed by `OperatorView`. An object that says it is gone
+     * object whether it is suspended, its counts and listener, narrowed by
+     * `OperatorView`. An object that says it is gone
      * was deleted since its record was read.
      */
     const operatorView = (
@@ -699,16 +711,17 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         const object = EnvironmentClient.make(objects, record.environment.id);
         const suspendedAt = yield* object.pausedSince();
         const activity = yield* object.activity(window ?? defaultWindow);
-        const page = yield* object.listDeliveries({
-          limit: recentDeliveries,
-        });
+        // Only to turn the counts' destination names into hosts.
+        const routing = yield* object.getRouting();
         const presence = yield* object.presence();
         return new OperatorEnvironment({
           suspended: Option.isSome(suspendedAt),
           suspendedAt: Option.getOrNull(suspendedAt),
           record,
-          activity: OperatorView.activity(activity),
-          deliveries: page.items.map(OperatorView.delivery),
+          activity: OperatorView.activity(
+            activity,
+            routing.definition.destinations,
+          ),
           presence: OperatorView.presence(presence),
         });
       }).pipe(
@@ -726,6 +739,9 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       "directory",
       (handlers) =>
         handlers
+          .handle("find", ({ query }) =>
+            asOperator((operator) => find.find(operator, query.q)),
+          )
           .handle("workspaces", ({ query }) =>
             asOperator((operator) =>
               directory.listWorkspaces(operator, {
@@ -751,6 +767,34 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
                 );
                 return yield* operatorView(record, query.window);
               }),
+            ),
+          )
+          .handle("environmentDeliveries", ({ params, query }) =>
+            asOperator((operator) =>
+              Effect.gen(function* () {
+                // The directory first, as for the environment itself.
+                const record = yield* directory.getEnvironment(
+                  operator,
+                  params.environmentId,
+                );
+                const page = yield* EnvironmentClient.make(
+                  objects,
+                  record.environment.id,
+                ).listDeliveries({
+                  limit: query.limit ?? defaultDeliveryPageSize,
+                  before: query.before,
+                  status: query.status,
+                });
+                return OperatorView.deliveryPage(page);
+              }).pipe(
+                Effect.catchTag("EnvironmentGone", () =>
+                  Effect.fail(
+                    new EnvironmentNotFound({
+                      environmentId: params.environmentId,
+                    }),
+                  ),
+                ),
+              ),
             ),
           )
           .handle("suspendEnvironment", ({ params, payload }) =>

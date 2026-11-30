@@ -4,7 +4,7 @@ import { Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator } from "@effect/ui/testing";
 import { Effect } from "effect";
-import { Filter, FilterEvents } from "../../src/app/components/Filter.ts";
+import { Filter, FilterEvents } from "#ui/filter";
 import type { Freshness } from "../../src/app/domain/WatchRules.ts";
 import { RequestsPageNoDeps } from "../../src/app/pages/requests/RequestsPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";

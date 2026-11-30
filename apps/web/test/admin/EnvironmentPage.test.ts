@@ -8,9 +8,16 @@ import { it } from "@durablehooks/testing/it";
 import { Component, Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
-import { OperatorActivity, OperatorPresence } from "@durablehooks/api/AdminApi";
+import {
+  OperatorActivity,
+  type OperatorDeliveryPage,
+  type OperatorEnvironment,
+  OperatorPresence,
+} from "@durablehooks/api/AdminApi";
+import type { OperatorLogPage } from "@durablehooks/tenancy/application/OperatorLog";
 import { EnvironmentRecord } from "@durablehooks/tenancy/application/TenantDirectory";
 import { DateTime, Effect } from "effect";
+import { ActionName } from "@durablehooks/tenancy/domain/OperatorAction";
 import {
   DeleteEnvironment,
   EnvironmentPageMessage,
@@ -29,6 +36,8 @@ import {
 import { AdminRoute } from "../../src/admin/routes.ts";
 import { Failure } from "../../src/admin/services/Failure.ts";
 import {
+  deliveryPage,
+  entry,
   environment,
   environmentId,
   environmentUsage,
@@ -53,14 +62,59 @@ const props = { route: route(), now };
 const suspendedAt = DateTime.makeUnsafe("2026-11-27T10:00:00Z");
 const suspended = operatorEnvironment({ suspended: true, suspendedAt });
 
+const none: OperatorLogPage = { items: [], next: null };
+
+interface Given {
+  readonly route?: ReturnType<typeof route>;
+  readonly deliveries?: OperatorDeliveryPage;
+  readonly history?: OperatorLogPage;
+  readonly suspension?: OperatorLogPage;
+}
+
+/**
+ * The screen with each of its reads answered: the environment, a page of
+ * its deliveries, its history, and while it is suspended, who suspended it.
+ * Its usage is a read of its own, left unanswered here.
+ */
+const open = (environment: OperatorEnvironment, given: Given = {}) =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(EnvironmentPageNoDeps, {
+      route: given.route ?? route(),
+      now,
+    });
+    s.keepPending("usage");
+    s.loaded("environment", environment);
+    s.loaded("deliveries", given.deliveries ?? deliveryPage);
+    s.loaded("history", given.history ?? none);
+    if (environment.suspended) {
+      s.loaded("suspension", given.suspension ?? none);
+    }
+    return s;
+  });
+
+/** The same, as a story. */
+const tell = (environment: OperatorEnvironment, given: Given = {}) =>
+  Effect.gen(function* () {
+    const story = yield* Story.make(EnvironmentPageNoDeps, {
+      route: given.route ?? route(),
+      now,
+    });
+    story.keepPending("usage");
+    story.loaded("environment", environment);
+    story.loaded("deliveries", given.deliveries ?? deliveryPage);
+    story.loaded("history", given.history ?? none);
+    if (environment.suspended) {
+      story.loaded("suspension", given.suspension ?? none);
+    }
+    return story;
+  });
+
 describe("EnvironmentPage", () => {
   it.effect(
     "shows whose it is, its state, its activity, its deliveries and its keys",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
-        s.keepPending("usage");
-        s.loaded("environment", operatorEnvironment());
+        const s = yield* open(operatorEnvironment());
 
         s.expect(HtmlLocator.role("heading", { name: "production" })).toExist();
         s.expect(HtmlLocator.role("link", { name: "Acme" })).toHaveCount(2);
@@ -77,6 +131,8 @@ describe("EnvironmentPage", () => {
         // The activity, over the window in the address.
         s.expect(Locator.attr("data-slot", "stat-value")).toHaveCount(5);
         s.expect(Locator.text("1,204")).toExist();
+        // Received, against the window before, as the dashboard says it.
+        s.expect(Locator.text("+9.5% on the day before")).toExist();
         s.expect(Locator.text("61 ms")).toExist();
         s.expect(Locator.text("p95 412 ms")).toExist();
         s.expect(HtmlLocator.role("link", { name: "24h" })).toHaveAttribute(
@@ -111,9 +167,7 @@ describe("EnvironmentPage", () => {
     "makes a suspended environment impossible to miss, from the object's answer",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
-        s.keepPending("usage");
-        s.loaded("environment", suspended);
+        const s = yield* open(suspended);
 
         s.expect(Locator.attr("data-slot", "suspended")).toHaveText(
           "Suspended",
@@ -130,11 +184,8 @@ describe("EnvironmentPage", () => {
     "says a delivery waiting to be retried is retrying, and when it is tried next",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
-        s.keepPending("usage");
         const { activity } = operatorEnvironment();
-        s.loaded(
-          "environment",
+        const s = yield* open(
           operatorEnvironment({
             activity: new OperatorActivity({
               ...activity,
@@ -144,26 +195,31 @@ describe("EnvironmentPage", () => {
                 retried: source.source === "stripe" ? 3 : 0,
               })),
             }),
-            deliveries: [
-              operatorDelivery(5, {
-                status: "pending",
-                completedAt: null,
-                attemptCount: 2,
-                lastOutcome: "Responded",
-                responseStatus: 503,
-                readyAt: DateTime.makeUnsafe("2026-11-27T12:04:00Z"),
-              }),
-              // Its wait is over: it is owed an attempt now.
-              operatorDelivery(6, {
-                status: "pending",
-                completedAt: null,
-                attemptCount: 1,
-                lastOutcome: "TimedOut",
-                responseStatus: null,
-                readyAt: DateTime.makeUnsafe("2026-11-27T11:59:00Z"),
-              }),
-            ],
           }),
+          {
+            deliveries: {
+              items: [
+                operatorDelivery(5, {
+                  status: "pending",
+                  completedAt: null,
+                  attemptCount: 2,
+                  lastOutcome: "Responded",
+                  responseStatus: 503,
+                  readyAt: DateTime.makeUnsafe("2026-11-27T12:04:00Z"),
+                }),
+                // Its wait is over: it is owed an attempt now.
+                operatorDelivery(6, {
+                  status: "pending",
+                  completedAt: null,
+                  attemptCount: 1,
+                  lastOutcome: "TimedOut",
+                  responseStatus: null,
+                  readyAt: DateTime.makeUnsafe("2026-11-27T11:59:00Z"),
+                }),
+              ],
+              next: null,
+            },
+          },
         );
 
         s.expect(Locator.text("Retrying")).toHaveCount(1);
@@ -180,11 +236,8 @@ describe("EnvironmentPage", () => {
 
   it.effect("goes by the object's answer, not the directory's copy", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
-      s.keepPending("usage");
       // The directory says suspended; the object, which enforces it, does not.
-      s.loaded(
-        "environment",
+      const s = yield* open(
         operatorEnvironment({
           record: new EnvironmentRecord({
             environment: environment({ suspendedAt }),
@@ -203,11 +256,8 @@ describe("EnvironmentPage", () => {
     "says when nobody is listening, and when nothing was received",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
-        s.keepPending("usage");
         const { activity } = operatorEnvironment();
-        s.loaded(
-          "environment",
+        const s = yield* open(
           operatorEnvironment({
             presence: new OperatorPresence({
               listening: false,
@@ -223,17 +273,20 @@ describe("EnvironmentPage", () => {
               pending: 0,
               responseMillis: null,
               sources: [],
+              steps: [],
+              destinations: [],
             }),
-            deliveries: [],
             record: new EnvironmentRecord({
               environment: environment(),
               workspace: null,
               keys: [],
             }),
           }),
+          { deliveries: { items: [], next: null } },
         );
 
         s.expect(Locator.text("No machine is listening")).toExist();
+        s.expect(Locator.text("Nothing sent")).toExist();
         s.expect(Locator.text("Nothing received")).toExist();
         s.expect(Locator.text("No deliveries yet")).toExist();
         s.expect(Locator.text("No API keys")).toExist();
@@ -247,18 +300,19 @@ describe("EnvironmentPage", () => {
       const loading = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
       loading.keepPending("usage");
       loading.keepPending("environment");
+      loading.keepPending("deliveries");
+      loading.keepPending("history");
       loading.expect(Locator.text("Loading…")).toExist();
 
       const gone = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
-
-      gone.loadFailed(
-        "environment",
-        new Failure({ reason: "not-found", message: "No such environment." }),
-      );
-      gone.loadFailed(
-        "usage",
-        new Failure({ reason: "not-found", message: "No such environment." }),
-      );
+      const missing = new Failure({
+        reason: "not-found",
+        message: "No such environment.",
+      });
+      gone.loadFailed("environment", missing);
+      gone.loadFailed("deliveries", missing);
+      gone.loaded("history", none);
+      gone.loadFailed("usage", missing);
       gone
         .expect(HtmlLocator.role("alert"))
         .toHaveText(/No such environment.*deleted/);
@@ -266,13 +320,13 @@ describe("EnvironmentPage", () => {
       // A 503 for the whole view: the object could not be reached.
       const unreachable = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
       unreachable.keepPending("usage");
-      unreachable.loadFailed(
-        "environment",
-        new Failure({
-          reason: "unreachable",
-          message: "The environment could not be reached. Try again.",
-        }),
-      );
+      const down = new Failure({
+        reason: "unreachable",
+        message: "The environment could not be reached. Try again.",
+      });
+      unreachable.loadFailed("environment", down);
+      unreachable.loadFailed("deliveries", down);
+      unreachable.loaded("history", none);
       unreachable
         .expect(HtmlLocator.role("alert"))
         .toHaveText(/This could not be loaded.*could not be reached/);
@@ -290,9 +344,7 @@ describe("EnvironmentPage", () => {
     "suspends only once asked and given a reason, and the log hears of it",
     () =>
       Effect.gen(function* () {
-        const story = yield* Story.make(EnvironmentPageNoDeps, props);
-        story.keepPending("usage");
-        story.loaded("environment", operatorEnvironment());
+        const story = yield* tell(operatorEnvironment());
         story.send(EnvironmentPageMessage.ClickedSuspend());
         expect(story.model.asking).toBe("suspend");
         story.expectNone();
@@ -327,9 +379,7 @@ describe("EnvironmentPage", () => {
 
   it.effect("asks before it suspends, in plain words", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
-      s.keepPending("usage");
-      s.loaded("environment", operatorEnvironment());
+      const s = yield* open(operatorEnvironment());
       s.expect(HtmlLocator.role("alertdialog")).toBeAbsent();
       s.click(HtmlLocator.role("button", { name: "Suspend" })).expectNone();
 
@@ -347,9 +397,7 @@ describe("EnvironmentPage", () => {
     "resumes, saying what goes out and what is failed, and keeps asking if it fails",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
-        s.keepPending("usage");
-        s.loaded("environment", suspended);
+        const s = yield* open(suspended);
         s.click(HtmlLocator.role("button", { name: "Resume" })).expectNone();
         s.expect(Locator.attr("data-slot", "consequences")).toHaveText(
           /What was pending goes out.*more than an hour old is failed/,
@@ -383,9 +431,7 @@ describe("EnvironmentPage", () => {
     "will not confirm a delete until the slug is typed exactly, and looks destructive",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
-        s.keepPending("usage");
-        s.loaded("environment", operatorEnvironment());
+        const s = yield* open(operatorEnvironment());
         s.click(HtmlLocator.role("button", { name: "Delete" })).expectNone();
 
         const confirm = HtmlLocator.role("button", {
@@ -442,9 +488,7 @@ describe("EnvironmentPage", () => {
     "refuses a delete whose slug does not match, without asking the API",
     () =>
       Effect.gen(function* () {
-        const story = yield* Story.make(EnvironmentPageNoDeps, props);
-        story.keepPending("usage");
-        story.loaded("environment", operatorEnvironment());
+        const story = yield* tell(operatorEnvironment());
         story
           .send(EnvironmentPageMessage.ClickedDelete())
           .send(EnvironmentPageMessage.UpdatedDeleteSlug({ value: "nope" }))
@@ -465,9 +509,7 @@ describe("EnvironmentPage", () => {
 
   it.effect("goes to the workspace once the environment is deleted", () =>
     Effect.gen(function* () {
-      const story = yield* Story.make(EnvironmentPageNoDeps, props);
-      story.keepPending("usage");
-      story.loaded("environment", operatorEnvironment());
+      const story = yield* tell(operatorEnvironment());
       story
         .send(EnvironmentPageMessage.ClickedDelete())
         .send(EnvironmentPageMessage.UpdatedDeleteSlug({ value: slug }))
@@ -488,9 +530,7 @@ describe("EnvironmentPage", () => {
 
   it.effect("revokes a key with a reason, after naming it", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
-      s.keepPending("usage");
-      s.loaded("environment", operatorEnvironment());
+      const s = yield* open(operatorEnvironment());
       s.click(HtmlLocator.role("button", { name: "Revoke ci" })).expectNone();
       s.expect(Locator.text('Revoke the key "ci"?')).toExist();
 
@@ -509,17 +549,241 @@ describe("EnvironmentPage", () => {
 
   it.effect("shows the window the address names", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(EnvironmentPageNoDeps, {
-        route: route("7d"),
-        now,
-      });
-      s.keepPending("usage");
-      s.loaded("environment", operatorEnvironment());
+      const s = yield* open(operatorEnvironment(), { route: route("7d") });
       s.expect(HtmlLocator.role("link", { name: "7d" })).toHaveAttribute(
         "aria-current",
         "true",
       );
-      s.expect(Locator.text("requests in the last week")).toExist();
+      s.expect(Locator.text("+9.5% on the week before")).toExist();
+      s.expect(Locator.text("Deliveries per 6 hours")).toExist();
+    }),
+  );
+
+  it.effect("draws what settled in each step of the window", () =>
+    Effect.gen(function* () {
+      const s = yield* open(operatorEnvironment());
+
+      s.expect(Locator.text("Deliveries per hour")).toExist();
+      s.expect(
+        HtmlLocator.role("list", { name: "Deliveries per hour" }),
+      ).toExist();
+      s.expect(HtmlLocator.role("listitem")).toHaveCount(2);
+      s.expect(
+        Locator.attr("aria-label", "11:00 UTC: 590 delivered, 10 failed"),
+      ).toExist();
+    }),
+  );
+
+  it.effect(
+    "counts by host, and never names a destination routing no longer has",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(operatorEnvironment());
+
+        s.expect(Locator.text("Destinations")).toExist();
+        s.expect(HtmlLocator.role("columnheader", { name: "Host" })).toExist();
+        s.expect(Locator.text("hooks.acme.test:8443")).toExist();
+        s.expect(Locator.text("No longer in routing")).toExist();
+        s.expect(Locator.text("1,000")).toExist();
+        s.expect(Locator.text("190")).toExist();
+      }),
+  );
+
+  it.effect(
+    "narrows its deliveries to a state and pages them, in the address",
+    () =>
+      Effect.gen(function* () {
+        const last = deliveryPage.items[1]!.id;
+        const s = yield* open(operatorEnvironment(), {
+          deliveries: { ...deliveryPage, next: last },
+        });
+
+        const state = HtmlLocator.role("group", { name: "State" });
+        s.expect(state).toExist();
+        s.expect(HtmlLocator.role("link", { name: "All" })).toHaveAttribute(
+          "aria-current",
+          "true",
+        );
+        s.expect(HtmlLocator.role("link", { name: "Failed" })).toHaveAttribute(
+          "href",
+          `/environments/${environmentId}?status=failed`,
+        );
+        s.expect(HtmlLocator.role("link", { name: "Older" })).toHaveAttribute(
+          "href",
+          `/environments/${environmentId}?before=${last}`,
+        );
+        s.expect(HtmlLocator.role("link", { name: "Newest" })).toBeAbsent();
+
+        // A page of failed ones keeps the state and the window as it pages.
+        const failed = yield* open(operatorEnvironment(), {
+          route: AdminRoute.Environment({
+            params: { environmentId },
+            search: { window: "7d", status: "failed", before: last },
+          }),
+        });
+        failed
+          .expect(HtmlLocator.role("link", { name: "Failed" }))
+          .toHaveAttribute("aria-current", "true");
+        failed
+          .expect(HtmlLocator.role("link", { name: "Newest" }))
+          .toHaveAttribute(
+            "href",
+            `/environments/${environmentId}?window=7d&status=failed`,
+          );
+
+        const none = yield* open(operatorEnvironment(), {
+          route: AdminRoute.Environment({
+            params: { environmentId },
+            search: { status: "pending" },
+          }),
+          deliveries: { items: [], next: null },
+        });
+        none.expect(Locator.text("No deliveries match")).toExist();
+
+        // A page that emptied while it was shown still leads back.
+        const emptied = yield* open(operatorEnvironment(), {
+          route: AdminRoute.Environment({
+            params: { environmentId },
+            search: { status: "pending", before: last },
+          }),
+          deliveries: { items: [], next: null },
+        });
+        emptied.expect(Locator.text("No older deliveries")).toExist();
+        emptied
+          .expect(HtmlLocator.role("link", { name: "Newest" }))
+          .toHaveAttribute(
+            "href",
+            `/environments/${environmentId}?status=pending`,
+          );
+
+        // Another window keeps the state and the page of the deliveries.
+        failed
+          .expect(HtmlLocator.role("link", { name: "1h" }))
+          .toHaveAttribute(
+            "href",
+            `/environments/${environmentId}?window=1h&status=failed&before=${last}`,
+          );
+      }),
+  );
+
+  it.effect("asks for the deliveries the address names", () =>
+    Effect.gen(function* () {
+      const story = yield* tell(operatorEnvironment(), {
+        route: AdminRoute.Environment({
+          params: { environmentId },
+          search: { status: "pending" },
+        }),
+      });
+      expect(
+        story.queryInfo.find((each) => each.name === "deliveries")?.args,
+      ).toEqual({ environmentId, status: "pending", before: undefined });
+    }),
+  );
+
+  it.effect("says who suspended it and why, beside since when", () =>
+    Effect.gen(function* () {
+      const s = yield* open(suspended, {
+        suspension: {
+          items: [
+            // Suspended again since, while it already was: the pause, and
+            // its time, are still the first one's.
+            entry(5, {
+              action: ActionName.make("environment.suspend"),
+              target: { kind: "environment", id: environmentId },
+              reason: "Still sending spam",
+              operatorEmail: "ben@example.test",
+              at: DateTime.add(suspendedAt, { minutes: 30 }),
+              endedAt: DateTime.add(suspendedAt, { minutes: 30 }),
+            }),
+            // The one that made the pause; its end could not be recorded.
+            entry(4, {
+              action: ActionName.make("environment.suspend"),
+              target: { kind: "environment", id: environmentId },
+              reason: "Sending spam",
+              operatorEmail: "ana@example.test",
+              at: DateTime.subtract(suspendedAt, { seconds: 1 }),
+              outcome: "started",
+              endedAt: null,
+            }),
+            // An earlier suspension, long since resumed.
+            entry(3, {
+              action: ActionName.make("environment.suspend"),
+              target: { kind: "environment", id: environmentId },
+              reason: "A runaway destination",
+              operatorEmail: "cy@example.test",
+              at: DateTime.subtract(suspendedAt, { days: 3 }),
+              endedAt: DateTime.subtract(suspendedAt, { days: 3 }),
+            }),
+          ],
+          next: null,
+        },
+      });
+
+      s.expect(Locator.attr("data-slot", "suspended-by")).toHaveText(
+        "By ana@example.test: Sending spam",
+      );
+      s.expect(Locator.attr("data-slot", "suspended-banner")).toHaveText(
+        /Suspended 2h ago, since 27 Nov, 10:00:00 UTC.*By ana@example.test: Sending spam/,
+      );
+    }),
+  );
+
+  it.effect(
+    "shows what operators did to it, and leads to the Log narrowed to it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(operatorEnvironment(), {
+          history: {
+            items: [
+              entry(3, {
+                action: ActionName.make("environment.resume"),
+                target: { kind: "environment", id: environmentId },
+                reason: "Cleared with the owner",
+              }),
+              entry(2, {
+                action: ActionName.make("environment.suspend"),
+                target: { kind: "environment", id: environmentId },
+                reason: "Sending spam",
+                outcome: "failed",
+              }),
+            ],
+            next: null,
+          },
+        });
+
+        const history = Locator.attr("data-slot", "history");
+        s.expect(history).toHaveText(
+          /History.*Resume an environment.*Cleared with the owner.*Succeeded.*Suspend an environment.*Sending spam.*Failed/,
+        );
+        s.expect(
+          HtmlLocator.role("link", { name: "Open in the Log" }),
+        ).toHaveAttribute(
+          "href",
+          `/log?targetKind=environment&targetId=${environmentId}`,
+        );
+      }),
+  );
+
+  it.effect("reads its history, and who suspended it only while it is", () =>
+    Effect.gen(function* () {
+      const args = (
+        story: {
+          readonly queryInfo: ReadonlyArray<{ name: string; args: unknown }>;
+        },
+        name: string,
+      ) => story.queryInfo.find((each) => each.name === name)?.args;
+      const target = { kind: "environment", id: environmentId };
+
+      const active = yield* tell(operatorEnvironment());
+      expect(args(active, "history")).toEqual({ target, limit: 10 });
+      expect(args(active, "suspension")).toBeUndefined();
+
+      const stopped = yield* tell(suspended);
+      expect(args(stopped, "suspension")).toEqual({
+        target,
+        action: "environment.suspend",
+        limit: 10,
+      });
     }),
   );
 
@@ -528,6 +792,8 @@ describe("EnvironmentPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        s.loaded("deliveries", deliveryPage);
+        s.loaded("history", none);
         s.loaded("environment", operatorEnvironment());
         s.loaded("usage", environmentUsage());
 
@@ -560,13 +826,15 @@ describe("EnvironmentPage", () => {
         s.expect(Locator.text("5m ago, 27 Nov, 11:55:00 UTC")).toExist();
         s.expect(Locator.text("Final report")).toBeAbsent();
         // The activity is still the object's, over its own window.
-        s.expect(Locator.text("requests in the last day")).toExist();
+        s.expect(Locator.text("+9.5% on the day before")).toExist();
       }),
   );
 
   it.effect("says when nothing was reported or measured yet", () =>
     Effect.gen(function* () {
       const never = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      never.loaded("deliveries", deliveryPage);
+      never.loaded("history", none);
       never.loaded("environment", operatorEnvironment());
       never.loadFailed(
         "usage",
@@ -575,6 +843,8 @@ describe("EnvironmentPage", () => {
       never.expect(Locator.text("Nothing reported yet")).toExist();
 
       const unmeasured = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      unmeasured.loaded("deliveries", deliveryPage);
+      unmeasured.loaded("history", none);
       unmeasured.loaded("environment", operatorEnvironment());
       unmeasured.loaded(
         "usage",
@@ -590,6 +860,8 @@ describe("EnvironmentPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        s.loaded("deliveries", deliveryPage);
+        s.loaded("history", none);
         s.loaded("environment", operatorEnvironment());
         s.loadFailed(
           "usage",
@@ -618,6 +890,8 @@ describe("EnvironmentPage", () => {
     Effect.gen(function* () {
       const gone = new Failure({ reason: "not-found", message: "Gone." });
       const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      s.loadFailed("deliveries", gone);
+      s.loaded("history", none);
       s.loadFailed("environment", gone);
       s.loaded(
         "usage",
@@ -637,6 +911,8 @@ describe("EnvironmentPage", () => {
 
       // Never heard of by either: no such environment, and nothing more.
       const nowhere = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      nowhere.loadFailed("deliveries", gone);
+      nowhere.loaded("history", none);
       nowhere.loadFailed("environment", gone);
       nowhere.loadFailed("usage", gone);
       nowhere
@@ -655,6 +931,8 @@ describe("EnvironmentPage", () => {
 
         // The ledger has not answered yet.
         const reading = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        reading.loadFailed("deliveries", gone);
+        reading.loaded("history", none);
         reading.loadFailed("environment", gone);
         reading.keepPending("usage");
         reading
@@ -668,6 +946,8 @@ describe("EnvironmentPage", () => {
         // The ledger could not answer: said in the Usage section, with a
         // retry, never as no such environment.
         const failed = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        failed.loadFailed("deliveries", gone);
+        failed.loaded("history", none);
         failed.loadFailed("environment", gone);
         failed.loadFailed(
           "usage",

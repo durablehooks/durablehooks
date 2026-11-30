@@ -2,9 +2,15 @@
  * `OperatorLogRepository` on the control database. Every method is one
  * statement: D1 holds no transaction, which is why the log writes an
  * action before it is done and ends it after.
+ *
+ * A page can be narrowed to one operator, action, outcome or target; the
+ * history of one target reads `operator_log_target`.
  */
 import { failAs } from "@durablehooks/kernel/PersistenceError";
-import { OperatorLogRepository } from "@durablehooks/tenancy/application/OperatorLogRepository";
+import {
+  type LogFilter,
+  OperatorLogRepository,
+} from "@durablehooks/tenancy/application/OperatorLogRepository";
 import {
   ActionName,
   OperatorAction,
@@ -14,7 +20,7 @@ import {
   TargetKind,
 } from "@durablehooks/tenancy/domain/OperatorAction";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
-import { desc, eq, lt, sql } from "drizzle-orm";
+import { and, desc, eq, lt, type SQL, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { ControlDatabase } from "./ControlDatabase.ts";
 import { operatorLog } from "./schema.ts";
@@ -96,18 +102,39 @@ export const layer = Layer.effect(
         .where(eq(operatorLog.id, input.id));
     }, failAs("OperatorLogRepository.end"));
 
-    const list = Effect.fn("OperatorLogRepository.list")(function* (query: {
-      readonly limit: number;
-      readonly before: OperatorActionId | undefined;
-    }) {
+    const list = Effect.fn("OperatorLogRepository.list")(function* (
+      query: {
+        readonly limit: number;
+        readonly before: OperatorActionId | undefined;
+      } & LogFilter,
+    ) {
+      const conditions: Array<SQL> = [];
+      if (query.before !== undefined) {
+        conditions.push(lt(operatorLog.id, query.before));
+      }
+      if (query.operator !== undefined) {
+        conditions.push(
+          sql`lower(${operatorLog.operatorEmail}) = ${query.operator}`,
+        );
+      }
+      if (query.action !== undefined) {
+        conditions.push(eq(operatorLog.action, query.action));
+      }
+      if (query.outcome !== undefined) {
+        conditions.push(eq(operatorLog.outcome, query.outcome));
+      }
+      if (query.target !== undefined) {
+        // With `id` last in `operator_log_target`, one thing's history is
+        // read from that index in the order it is listed.
+        conditions.push(
+          eq(operatorLog.targetKind, query.target.kind),
+          eq(operatorLog.targetId, query.target.id),
+        );
+      }
       const rows = yield* db
         .select()
         .from(operatorLog)
-        .where(
-          query.before === undefined
-            ? undefined
-            : lt(operatorLog.id, query.before),
-        )
+        .where(and(...conditions))
         .orderBy(desc(operatorLog.id))
         .limit(query.limit);
       return yield* toActions(rows);

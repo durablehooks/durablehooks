@@ -55,10 +55,14 @@ export type Transience = "NotApplied" | "OutcomeUnknown";
  * A bare `internal error; reference = ...` is not here: it can mean
  * anything, including a statement that ran.
  */
-const notApplied: ReadonlyArray<RegExp> = [
+const locked: ReadonlyArray<RegExp> = [
   /Failed to get session commit token/,
   /SQLITE_BUSY/,
   /database is locked/,
+];
+
+const notApplied: ReadonlyArray<RegExp> = [
+  ...locked,
   /D1 DB is overloaded/,
   /Cannot resolve D1 DB due to transient issue/,
 ];
@@ -96,17 +100,23 @@ const messagesOf = (error: unknown): ReadonlyArray<string> => {
   return messages;
 };
 
+const matches = (error: unknown, patterns: ReadonlyArray<RegExp>): boolean =>
+  messagesOf(error).some((message) =>
+    patterns.some((pattern) => pattern.test(message)),
+  );
+
 /** Whether a failure is transient, and if so what it says. */
 export const classify = (error: unknown): Transience | undefined => {
-  const messages = messagesOf(error);
-  const matches = (patterns: ReadonlyArray<RegExp>) =>
-    messages.some((message) =>
-      patterns.some((pattern) => pattern.test(message)),
-    );
-  if (matches(notApplied)) return "NotApplied";
-  if (matches(outcomeUnknown)) return "OutcomeUnknown";
+  if (matches(error, notApplied)) return "NotApplied";
+  if (matches(error, outcomeUnknown)) return "OutcomeUnknown";
   return undefined;
 };
+
+/**
+ * Whether a failure is another process holding the database's lock: the
+ * first three of `notApplied`, which only the local stack gives.
+ */
+export const isLocked = (error: unknown): boolean => matches(error, locked);
 
 /**
  * Whether a statement only reads, so that running it twice changes nothing.
@@ -124,17 +134,34 @@ export const mayRepeat = (
   transience === "NotApplied" || (transience === "OutcomeUnknown" && read);
 
 /**
- * How many times a statement is sent again, at most.
+ * How many times a statement is sent again, at most, after a failure that
+ * is not a held lock.
  *
  * With the delays below, the last one is sent within 0.8 seconds of the
  * first (1.2 at the most, with jitter): well inside a Worker request, and
- * short enough that a caller still waiting is not kept long. Most locks
- * last milliseconds, but under load the local stack was seen to hold one
- * for longer than an earlier budget of 0.3 seconds.
+ * short enough that a caller still waiting is not kept long.
  */
 export const retries = 5;
 
-/** The first delay, which doubles each time: 25, 50, 100, 200, 400 ms. */
+/**
+ * How many times a statement is sent again while the database is locked
+ * (`isLocked`): the last within 3.2 seconds of the first, 4.8 at the most.
+ *
+ * A lock is another local `workerd` process's, held for the whole of one
+ * request to the simulator, and it always passes: but how soon depends on
+ * when that process next runs. Most last milliseconds. On a machine with
+ * every core busy (CI's end-to-end run, with several browsers starting) one
+ * was seen to outlast six tries over 0.8 seconds, and an operator's sign-in
+ * was refused for it. Waiting longer is right for a lock and for nothing
+ * else: the failures Cloudflare gives keep the shorter bound above.
+ */
+export const lockRetries = 7;
+
+/** How many times a statement that failed this way may be sent again. */
+export const retriesFor = (error: unknown): number =>
+  isLocked(error) ? lockRetries : retries;
+
+/** The first delay, which doubles each time: 25, 50, 100, 200, 400 ms, and on. */
 export const firstDelay = Duration.millis(25);
 
 /**
@@ -149,10 +176,12 @@ const schedule = Schedule.exponential(firstDelay, 2).pipe(
   ),
 );
 
-/** The longest a statement can spend waiting between its tries. */
-export const longestWait = Duration.millis(
-  Duration.toMillis(firstDelay) * (2 ** retries - 1) * 1.5,
-);
+/** The longest a statement can spend waiting between this many tries. */
+export const longestWaitOver = (times: number): Duration.Duration =>
+  Duration.millis(Duration.toMillis(firstDelay) * (2 ** times - 1) * 1.5);
+
+/** The longest any statement can spend waiting between its tries. */
+export const longestWait = longestWaitOver(Math.max(retries, lockRetries));
 
 /**
  * The control database could not run a statement, for a reason that should
@@ -221,7 +250,8 @@ export const controlDatabase = "control database";
 
 /**
  * Sends a statement, and again after a transient failure that allows it, up
- * to `retries` more times. A transient failure that is left at the end, or
+ * to `retries` more times, or `lockRetries` while what it meets is a held
+ * lock. A transient failure that is left at the end, or
  * that does not allow sending again, fails as `ControlDatabaseUnavailable`;
  * any other failure fails unchanged, after one try.
  *
@@ -248,7 +278,7 @@ export const retrying = <A, E, R>(
       Effect.tapError((error) => {
         const transience = classify(error);
         return transience !== undefined &&
-          attempts <= retries &&
+          attempts <= retriesFor(error) &&
           mayRepeat(transience, statement.read)
           ? Effect.logWarning(
               `${database}: a statement failed transiently; sending it again`,
@@ -264,8 +294,11 @@ export const retrying = <A, E, R>(
       }),
       Effect.retry({
         schedule,
-        times: retries,
-        while: (error) => mayRepeat(classify(error), statement.read),
+        times: Math.max(retries, lockRetries),
+        // By the failure just met: a lock is waited for longer.
+        while: (error) =>
+          attempts <= retriesFor(error) &&
+          mayRepeat(classify(error), statement.read),
       }),
       Effect.mapError((error) => {
         const transience = classify(error);
