@@ -178,6 +178,15 @@ export const CloseCode = {
    */
   full: 4005,
   /**
+   * WebSocket's code for a server that could not do what was asked. A
+   * watcher is closed with it when it could not be sent the rows it is
+   * owed (the log could not be read, or the send failed), so it connects
+   * again and asks from the last row it was told, instead of waiting,
+   * unaware, for a later change to bring them. A client that does not know
+   * it connects again, backing off, as after any drop.
+   */
+  failed: 1011,
+  /**
    * WebSocket's general code for a broken rule. The object does not send
    * it today, but a runtime or proxy between the two may, and `dh` reads it
    * as `unreadable`: this side broke a rule of the other's, and sending

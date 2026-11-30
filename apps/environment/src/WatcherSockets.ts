@@ -19,10 +19,13 @@
  * Rows reach watchers "as written" because `EnvironmentLive` runs `publish`
  * after every call and handler that can write to the change log, whether
  * it succeeded or not. With nobody watching it costs one
- * `getWebSockets("watcher")`. It never fails the call it follows: a
- * failure is logged, the watcher's sequence did not move, and the next
- * publish sends what this one could not. Two publishes that overlap may
- * send a row twice; a watcher skips a sequence it has seen.
+ * `getWebSockets("watcher")`. It never fails the call it follows. A
+ * watcher it could not send its rows to (the log could not be read, or
+ * the send failed) is closed with 1011: its sequence did not move, so it
+ * connects again and asks from where it was. Left open it would look
+ * healthy, its heartbeat answered, and be owed rows until some later
+ * change happened to bring them. Two publishes that overlap may send a
+ * row twice; a watcher skips a sequence it has seen.
  *
  * Watchers set no timer, and the object's one alarm stays with `Wakeup`. A
  * socket past its hour, or whose attachment does not read, is closed with
@@ -32,7 +35,8 @@
  * in, refused for its query, refused as one too many), a watcher's `ping`
  * sent as bytes, any other frame from one (closed with 1007) and its close
  * are each reached by `test/integration/relay.test.ts`. The 503 for a log
- * that cannot be read is not: nothing in a test makes SQLite refuse a read.
+ * that cannot be read is not, nor the 1011 for rows that could not be
+ * sent: nothing in a test makes SQLite refuse a read, or a send fail.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import {
@@ -128,10 +132,18 @@ export const make = (
     return sorted.live;
   });
 
+  /** Closes a watcher that could not be sent what it is owed. */
+  const fail = (socket: Cloudflare.WebSocket) =>
+    close(
+      socket,
+      CloseCode.failed,
+      "Could not send the changes. Connect again.",
+    );
+
   /**
    * Sends one watcher the rows it is owed of those read, and moves its
    * sequence on. Answers its new sequence; one that could not be sent to
-   * keeps its old one, and is left out of later pages of this publish.
+   * is closed, and is left out of later pages of this publish.
    */
   const sendDue = (
     watcher: Watcher.Live<Cloudflare.WebSocket>,
@@ -159,7 +171,10 @@ export const make = (
         Effect.logWarning(
           "relay: could not send a watcher its rows",
           cause,
-        ).pipe(Effect.as(Option.none<number>())),
+        ).pipe(
+          Effect.andThen(fail(watcher.socket)),
+          Effect.as(Option.none<number>()),
+        ),
       ),
     );
   };
@@ -167,7 +182,8 @@ export const make = (
   /**
    * Sends every watcher the rows written after its sequence, a page at a
    * time, until each has all there is. Fails only if the log cannot be
-   * read; the caller logs that, and the next publish tries again.
+   * read: then every watcher still owed rows is closed, and the caller
+   * logs the failure.
    */
   const publish = Effect.gen(function* () {
     const live = yield* watchers;
@@ -182,7 +198,15 @@ export const make = (
     }));
     let from = Watcher.from(live);
     for (;;) {
-      const rows = yield* log.after(from, replayLimit);
+      const rows = yield* log
+        .after(from, replayLimit)
+        .pipe(
+          Effect.tapError(() =>
+            Effect.forEach(at, ({ watcher, sequence }) =>
+              Option.isSome(sequence) ? fail(watcher.socket) : Effect.void,
+            ),
+          ),
+        );
       at = yield* Effect.forEach(at, ({ watcher, sequence }) =>
         Option.match(sequence, {
           onNone: () => Effect.succeed({ watcher, sequence }),
