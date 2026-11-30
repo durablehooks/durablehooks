@@ -62,7 +62,7 @@ describe("OperatorsPage", () => {
         );
         s.expect(where).toHaveText(/cannot be changed here/);
         s.expect(where).toHaveText(
-          /a change made in the Cloudflare dashboard is undone by the next run/,
+          /an edit made in the Cloudflare dashboard stays until the bootstrap runs with a different list/,
         );
         s.expect(where).toHaveText(/within about 30 seconds, with no deploy/);
         // Read-only: nothing on the screen changes anything.

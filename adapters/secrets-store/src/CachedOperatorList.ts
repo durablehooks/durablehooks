@@ -1,8 +1,9 @@
 /**
  * `OperatorList` as a running Worker reads it: through a cache that keeps
  * a list it read for 30 seconds. A change made in Cloudflare is seen within
- * that, with no deploy, and a Worker asked on every request reads the
- * secret at most twice a minute.
+ * that, with no deploy. Requests that find the list stale at the same
+ * moment each read the secret, so an isolate can read it more than once
+ * in 30 seconds; the bound on how stale the list is still holds.
  *
  * The cache is the Worker's own, built once where the Worker is built, so
  * it lasts as long as the isolate. Each request that finds it stale reads

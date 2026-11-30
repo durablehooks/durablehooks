@@ -6,7 +6,8 @@
  * Store, which Cloudflare keeps and will not show back, so whoever runs the
  * service could otherwise not tell who is on it. It is set by running the
  * bootstrap stack (`bun run bootstrap`) with the whole list, never here,
- * and an edit made in the Cloudflare dashboard is undone by its next run.
+ * and an edit made in the Cloudflare dashboard is not undone by it until
+ * it runs with a different list.
  * The screen says so above the list, with how soon a change applies. Each
  * address says whether an account has been made with it, and opens that
  * person; an address with none yet is still an operator's, and may sign
@@ -163,7 +164,7 @@ export const OperatorsPageNoDeps = Html.component({
             named(bootstrapCommand),
             " with the whole list in ",
             named(secretName),
-            ": it cannot be changed here, and a change made in the Cloudflare dashboard is undone by the next run.",
+            ": it cannot be changed here. Change it only that way: an edit made in the Cloudflare dashboard stays until the bootstrap runs with a different list.",
           ),
           h.p
             .class(cn("mt-1"))

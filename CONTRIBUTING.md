@@ -282,9 +282,9 @@ DURABLEHOOKS_OPERATORS=you@example.com,them@example.com bun run bootstrap
 
 The Workers see the change within 30 seconds, with no deploy of `prod`,
 and taking an address off ends that operator's access the same way. The
-bootstrap writes the whole list each time, so an edit made in the
-Cloudflare dashboard is overwritten by its next run: change the list only
-this way.
+bootstrap compares the list with the one it last wrote, not with what the
+store holds, so an edit made in the Cloudflare dashboard stays until the
+bootstrap runs with a different list: change the list only this way.
 
 The deploy needs no Worker's address: the stack gives each Worker the
 addresses of the others that Alchemy reports, `workers.dev` ones without a

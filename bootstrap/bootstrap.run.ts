@@ -16,8 +16,9 @@
  *   address, it stops the run before anything is planned, so a run without
  *   it can never empty the list. Running it again with another list
  *   changes the list; the Workers see it within 30 seconds, with no deploy.
- *   The bootstrap writes the whole list each time, so a change made in the
- *   Cloudflare dashboard is overwritten by the next run.
+ *   Alchemy compares the list with the one it last wrote, not with what
+ *   the store holds, so a change made in the Cloudflare dashboard stays
+ *   until the bootstrap is run with a different list. Change it only here.
  * - CI's Cloudflare token, an account token with exactly what a deploy of
  *   `prod` needs (`CiDeployToken`). Cloudflare shows its value once, when
  *   it is made; Alchemy keeps it in this stack's state and gives it to
@@ -55,6 +56,8 @@ import {
   storeName,
 } from "@durablehooks/secrets-store/OperatorListSecretName";
 import { OperatorListValue } from "@durablehooks/tenancy/domain/OperatorListValue";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as Alchemy from "alchemy";
 import {
   Config,
@@ -76,13 +79,42 @@ const repository = { owner: "durablehooks", repository: "durablehooks" };
 /** How to run it, for every message that stops it. */
 const usage = `${secretName}=you@example.com,them@example.com bun run bootstrap`;
 
+/** The workspace root, where Bun looks for `.env` files. */
+const root = new URL("..", import.meta.url).pathname;
+
+/**
+ * The `.env` files at the root that set the list. Bun loads them into the
+ * environment before any code runs, `bun run` included, so the variable
+ * alone cannot say it was typed in the shell: a local file left with a
+ * development list would otherwise be written over the real one.
+ */
+const filesSettingTheList = (): ReadonlyArray<string> => {
+  const sets = new RegExp(`^\\s*(export\\s+)?${secretName}\\s*=`, "m");
+  return readdirSync(root)
+    .filter((name) => name === ".env" || name.startsWith(".env."))
+    .filter((name) => sets.test(readFileSync(join(root, name), "utf8")));
+};
+
 /**
  * The operators' list, from the environment of the process running the
- * bootstrap, never from a file: read past Alchemy's own configuration,
- * which would also read a `.env`. Checked, and written in the form the
- * Workers compare it in.
+ * bootstrap, never from a file: a `.env` that sets it stops the run, and
+ * it is read past Alchemy's own configuration, which would also read one.
+ * Checked, and written in the form the Workers compare it in.
  */
 const operators = Effect.gen(function* () {
+  const files = filesSettingTheList();
+  if (files.length > 0) {
+    return yield* Effect.die(
+      new Error(
+        [
+          `${files.join(", ")} at the workspace root sets ${secretName}, and Bun loads it into every command, so the list could have come from it instead of your shell.`,
+          `Remove ${secretName} from it, and run the bootstrap again:`,
+          `  ${usage}`,
+          "Nothing was changed.",
+        ].join("\n"),
+      ),
+    );
+  }
   const text = yield* Effect.gen(function* () {
     return yield* Config.String(secretName).pipe(Config.withDefault(""));
   }).pipe(
@@ -140,7 +172,7 @@ export default Alchemy.Stack(
       value: list,
       scopes: ["workers"],
       comment:
-        "Who may use the control plane. Set by the bootstrap stack: a change made here is overwritten by its next run.",
+        "Who may use the control plane. Set by the bootstrap stack (bun run bootstrap): change it there, not here.",
     }).pipe(Alchemy.AdoptPolicy.adopt(true));
 
     const token = yield* Cloudflare.ApiToken.AccountApiToken("CiDeployToken", {
