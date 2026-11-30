@@ -277,7 +277,13 @@ export const make = <Stub extends EnvironmentStub>(
      * same reports.
      */
     purge: () =>
-      reachable(stub.purge()).pipe(Effect.flatMap(decodeUsageReports)),
+      reachable(stub.purge()).pipe(
+        // An object still running the code from before purge answered
+        // anything answers nothing: a deploy replaces the Workers one
+        // after another, and by then its data is gone. It had no meter
+        // either, so nothing is no reports, not a failure.
+        Effect.flatMap((answer: unknown) => decodeUsageReports(answer ?? [])),
+      ),
 
     /**
      * Passes a relay upgrade to the object and gives back its answer: the
