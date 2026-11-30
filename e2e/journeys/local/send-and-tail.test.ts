@@ -26,6 +26,7 @@ import { Effect, Schema } from "effect";
 import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
+import { eventually, holds } from "../../support/Eventually.ts";
 import { journey } from "../../support/Journey.ts";
 import { attemptsUntilFailed, OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
@@ -49,6 +50,13 @@ const TailLine = Schema.fromJsonString(
     }),
   ]),
 );
+
+/** A page of `dh deliveries list --json`: only what a journey waits on. */
+const Deliveries = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({ id: Schema.String, status: Schema.String }),
+  ),
+});
 
 /** A fresh environment whose `stripe` goes to one Acme receiver. */
 const routed = Effect.gen(function* () {
@@ -252,6 +260,23 @@ journey(
   Effect.gen(function* () {
     const { dh } = yield* routed;
     const before = yield* dh.json(Accepted.Accepted, "send", "stripe");
+    // `dh send` answers once the webhook is stored; its delivery is sent
+    // after. Until that has settled it is not yet "before": a tail started
+    // meanwhile is rightly shown it settle, naming the request.
+    yield* eventually(
+      Effect.flatMap(dh.json(Deliveries, "deliveries", "list"), (page) =>
+        holds("the earlier webhook's delivery to be settled", page, (p) =>
+          p.items.some(
+            (item) =>
+              before.deliveries.includes(item.id) && item.status !== "pending",
+          ),
+        ),
+      ),
+      {
+        what: "the earlier webhook's delivery settled",
+        within: "15 seconds",
+      },
+    );
     const tail = yield* tailing(dh);
     const after = yield* dh.json(Accepted.Accepted, "send", "stripe");
     yield* tail.line(new RegExp(`-->  ${after.id}`), "15 seconds");
