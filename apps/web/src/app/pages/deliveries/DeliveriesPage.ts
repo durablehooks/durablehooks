@@ -38,7 +38,6 @@ import { Hint } from "#ui/label";
 import { Page, PageHeader } from "#ui/page";
 import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Loading, State } from "#ui/state";
-import { Live } from "#ui/status";
 import {
   RowLink,
   Table,
@@ -54,9 +53,11 @@ import { Filters, Pager } from "#ui/listing";
 import {
   DeliveryStatus,
   failureOf,
+  Freshness,
   Problem,
   Response,
 } from "../../components/Parts.ts";
+import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Format from "#lib/format";
 import * as DeliveryState from "../../domain/DeliveryState.ts";
 import * as Since from "../../domain/Since.ts";
@@ -155,7 +156,12 @@ export class ReplayFailed extends Command.Service<ReplayFailed>()(
 
 export const DeliveriesPageNoDeps = Html.component({
   name: "DeliveriesPage",
-  props: Schema.Struct({ route: DeliveriesRoute, now: Schema.DateTimeUtc }),
+  props: Schema.Struct({
+    route: DeliveriesRoute,
+    now: Schema.DateTimeUtc,
+    /** How fresh the environment's screens are kept (`EnvironmentPage`). */
+    freshness: WatchRules.Freshness,
+  }),
   model: Schema.Struct({
     /** The person has asked to replay the failed ones, and not yet answered. */
     confirming: Schema.Boolean,
@@ -430,7 +436,10 @@ export const DeliveriesPageNoDeps = Html.component({
       PageHeader(h, {
         title: "Deliveries",
         description: "Each request, once per destination it was sent to.",
-        actions: [search.before === undefined && Live(h), replayButton],
+        actions: [
+          search.before === undefined && Freshness(h, h.props.freshness),
+          replayButton,
+        ],
       }),
       model.outcome !== null &&
         (model.outcome.error === null

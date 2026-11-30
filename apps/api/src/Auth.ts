@@ -79,9 +79,8 @@ import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { RuntimeContext } from "alchemy";
 import { APIError } from "better-auth/api";
 import { bearer, deviceAuthorization, organization } from "better-auth/plugins";
-import { Config, Context, Effect, Exit, Layer, Option } from "effect";
-import { adminOrigin } from "./AdminOrigin.ts";
-import { webOrigin } from "./WebOrigin.ts";
+import { Config, Context, Effect, Exit, Layer } from "effect";
+import { trustedOrigins } from "./TrustedOrigins.ts";
 
 /** Where Better Auth's own endpoints are served. */
 export const basePath = "/api/auth";
@@ -176,11 +175,9 @@ const make = Effect.gen(function* () {
     // browser asked.
     baseURL: typeof self === "string" && self !== "" ? self : undefined,
     // Exactly the web Worker's origin and the admin Worker's, as the stack
-    // bound them: nothing a request carries can add to either.
-    trustedOrigins: [
-      ...Option.toArray(yield* webOrigin),
-      ...Option.toArray(yield* adminOrigin),
-    ],
+    // bound them: nothing a request carries can add to either. The relay's
+    // upgrade trusts the same ones (`TrustedOrigins.ts`).
+    trustedOrigins: [...(yield* trustedOrigins)],
     emailAndPassword: { enabled: true },
     // Better Auth compares the database's tables with what it expects
     // before it serves an endpoint, and keeps the answer on the instance.

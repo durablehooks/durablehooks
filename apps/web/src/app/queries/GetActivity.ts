@@ -1,6 +1,7 @@
 /**
  * An environment's activity over a window, the figures Overview draws.
- * Polled, because an environment cannot yet push what it receives.
+ * Read again when the environment says something changed
+ * (`services/Watcher.ts`).
  */
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import { Window } from "@durablehooks/delivery/domain/Stats";
@@ -9,12 +10,13 @@ import { Query } from "@effect/ui";
 import { Effect, Layer } from "effect";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
+import * as WatchRules from "../domain/WatchRules.ts";
 import { DeliveriesTag } from "./tags.ts";
 
 /**
  * What an environment received and delivered over a window. Read again
- * every few seconds while a screen shows it: that is what "Live" means
- * until an environment can push.
+ * when the environment says something changed, every few seconds while it
+ * cannot, and on its own now and then in case a change was missed.
  */
 export class GetActivity extends Query.Service<GetActivity>()(
   "activity/GetActivity",
@@ -23,7 +25,7 @@ export class GetActivity extends Query.Service<GetActivity>()(
     success: Activity,
     error: Failure.Failure,
     staleTime: "3 seconds",
-    refetchInterval: "5 seconds",
+    refetchInterval: WatchRules.safetyRead,
     tags: [DeliveriesTag],
   },
 ) {

@@ -1,378 +1,518 @@
-import { describe, expect, test } from "bun:test";
-import { RequestListItem } from "@durablehooks/delivery/application/RequestPage";
-import { Delivery } from "@durablehooks/delivery/domain/Delivery";
+/**
+ * `Tail.run`, the loop that holds `dh tail`'s watcher socket, against a
+ * relay stood in for by `Bun.serve`: rows in, lines out, in the order of
+ * the rows however the reads finish; a request's row that carries its
+ * summary printed with no read, and one that does not read; a drop and the resume from the last
+ * row seen; a row sent twice; `missed`; a full environment; and a read
+ * the API does not answer, or refuses.
+ *
+ * The sockets are real and the clock is the test's, as in `Listen.test.ts`:
+ * `until` lets the sockets work, a little at a time, and moves the clock.
+ */
+import { describe, expect } from "bun:test";
+import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
+import * as Relay from "@durablehooks/api/Relay";
+import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
+import {
+  AttemptRecorded,
+  DeliveryEvent,
+  RequestReceived,
+} from "@durablehooks/delivery/domain/DeliveryEvent";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { DateTime, Effect, Schema } from "effect";
+import { it } from "@durablehooks/testing/it";
+import type { ServerWebSocket } from "bun";
+import {
+  DateTime,
+  type Duration,
+  Effect,
+  Exit,
+  Fiber,
+  Option,
+  Schema,
+} from "effect";
+import { TestClock } from "effect/testing";
 import * as Tail from "../src/Tail.ts";
+import * as TailRules from "../src/TailRules.ts";
+
+const encodeWatch = Schema.encodeSync(Relay.WatchFrame);
+const encodeEvent = Schema.encodeSync(Schema.toCodecJson(DeliveryEvent));
 
 const environmentId = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
-const at = (second: number) =>
-  DateTime.makeUnsafe(`2026-11-28T12:00:${String(second).padStart(2, "0")}Z`);
-
-/** Identifiers that sort in the order of `n`. */
+const at = DateTime.makeUnsafe("2026-11-28T12:00:00Z");
 const requestId = (n: number) =>
   RequestId.make(`req_01JDK3V8Q2Z5X7W9B4N6M0R1${String(n).padStart(2, "0")}`);
 const deliveryId = (n: number) =>
   DeliveryId.make(`dlv_01JDK3V8Q2Z5X7W9B4N6M0R1${String(n).padStart(2, "0")}`);
 
-const request = (n: number) =>
-  new ReceivedRequestSummary({
-    id: requestId(n),
-    environmentId,
-    receivedAt: at(n),
-    method: "POST",
-    path: "/stripe",
-    query: "",
-    source: "stripe",
-    contentType: "application/json",
-    bodySize: 2,
-  });
+const watching = (after: number, missed = false, heartbeatSeconds = 3600) =>
+  encodeWatch(
+    new Relay.Watching({
+      heartbeatSeconds,
+      reconnectWithinSeconds: 3600,
+      after,
+      missed,
+    }),
+  );
 
-const delivery = (
-  n: number,
-  status: Delivery["status"],
-  completedSecond?: number,
-) =>
-  new Delivery({
-    id: deliveryId(n),
-    environmentId,
-    requestId: requestId(n),
-    source: "stripe",
-    destination: "app",
-    url: "http://localhost:3000/hooks/app",
-    timeoutSeconds: 30,
-    status,
-    createdAt: at(n),
-    completedAt: status === "pending" ? null : at(completedSecond ?? n),
-    readyAt: at(n),
-    attemptCount: status === "pending" ? 0 : 1,
-    retries: 0,
-    lastOutcome: status === "delivered" ? "Responded" : null,
-    lastDurationMillis: status === "delivered" ? 12 : null,
-    responseStatus: status === "delivered" ? 200 : null,
-    dueAt: status === "pending" ? at(n) : null,
-    claimedUntil: null,
-  });
+const row = (sequence: number, event: DeliveryEvent) =>
+  encodeWatch(
+    new Relay.Change({
+      sequence,
+      occurredAt: at,
+      kind: event._tag,
+      subjectId: "subject",
+      payload: encodeEvent(event) as Schema.Json,
+    }),
+  );
 
-/** Delivery `n` waiting for a retry, after `attempts` attempts. */
-const retrying = (n: number, attempts: number) =>
-  new Delivery({
-    ...delivery(n, "pending"),
-    attemptCount: attempts,
-    retries: attempts,
-    lastOutcome: "Responded",
-    responseStatus: 503,
-    readyAt: at(n + 30),
-    dueAt: at(n + 30),
-  });
+/** Row `sequence`: request `n` received. */
+const receivedRow = (sequence: number, n: number) =>
+  row(
+    sequence,
+    new RequestReceived({
+      requestId: requestId(n),
+      environmentId,
+      occurredAt: at,
+      method: "POST",
+      path: "/stripe",
+      bodySize: 2,
+    }),
+  );
 
-const shown = (events: ReadonlyArray<Tail.TailEvent>) =>
-  events.map((event) => {
-    switch (event._tag) {
-      case "Received":
-        return `received ${event.request.id}`;
-      case "Retrying":
-        return `retrying ${event.delivery.id} after ${event.delivery.attemptCount}`;
-      case "Settled":
-        return `${event.delivery.status} ${event.delivery.id}`;
-    }
-  });
+/**
+ * Row `sequence`: request `n` received, carrying its whole summary, as a
+ * server writes it now. Its path is the line the test expects printed.
+ */
+const receivedWholeRow = (sequence: number, n: number) =>
+  row(
+    sequence,
+    new RequestReceived({
+      requestId: requestId(n),
+      environmentId,
+      occurredAt: at,
+      method: "POST",
+      path: `whole-${n}`,
+      bodySize: 2,
+      query: "",
+      source: "stripe",
+      contentType: null,
+    }),
+  );
 
-describe("Tail.start", () => {
-  test("starts after the newest of each, and waits for nothing", () => {
-    expect(
-      Tail.start([request(3), request(2)], [delivery(3, "pending")]),
-    ).toEqual({
-      lastRequest: requestId(3),
-      lastDelivery: deliveryId(3),
-      pending: [],
-    });
-  });
+/** Row `sequence`: delivery `n` delivered at its first attempt. */
+const deliveredRow = (sequence: number, n: number) =>
+  row(
+    sequence,
+    new AttemptRecorded({
+      attemptId: AttemptId.make("att_01JDK3V8Q2Z5X7W9B4N6M0R101"),
+      deliveryId: deliveryId(n),
+      environmentId,
+      occurredAt: at,
+      number: 1,
+      succeeded: true,
+      responseStatus: 200,
+      deliveryStatus: "delivered",
+      nextAttemptAt: null,
+    }),
+  );
 
-  test("in an empty environment, everything that comes is new", () => {
-    expect(Tail.start([], [])).toEqual({
-      lastRequest: null,
-      lastDelivery: null,
-      pending: [],
-    });
-  });
-});
+interface Connection {
+  readonly socket: ServerWebSocket<unknown>;
+  /** The query the watcher connected with. */
+  readonly events: string | null;
+}
 
-describe("Tail.newer", () => {
-  test("keeps what comes after the mark, and knows it reached it", () => {
-    const page = [request(5), request(4), request(3)];
-    const { fresh, reachedMark } = Tail.newer(page, requestId(3));
-    expect(fresh.map((r) => r.id)).toEqual([requestId(5), requestId(4)]);
-    expect(reachedMark).toBe(true);
-  });
-
-  test("a page of only new items may have more behind it", () => {
-    expect(Tail.newer([request(5), request(4)], requestId(3)).reachedMark).toBe(
-      false,
-    );
-  });
-
-  test("with no mark, every item is new", () => {
-    const { fresh, reachedMark } = Tail.newer([request(1)], null);
-    expect(fresh).toHaveLength(1);
-    expect(reachedMark).toBe(false);
-  });
-});
-
-describe("Tail.observe", () => {
-  const empty = Tail.start([], []);
-
-  test("shows new requests oldest first, and moves past them", () => {
-    const { seen, events } = Tail.observe(empty, [request(2), request(1)], []);
-    expect(shown(events)).toEqual([
-      `received ${requestId(1)}`,
-      `received ${requestId(2)}`,
-    ]);
-    expect(seen.lastRequest).toBe(requestId(2));
-    // The same page again shows nothing.
-    expect(Tail.observe(seen, [request(2), request(1)], []).events).toEqual([]);
-  });
-
-  test("a list's item is shown as the request alone, and can be printed", () => {
-    // What the API lists: the request, and where its deliveries stood.
-    const listed = new RequestListItem({
-      ...request(4),
-      deliveries: { pending: 1, delivered: 0, failed: 0 },
-    });
-    const { events } = Tail.observe(Tail.start([], []), [listed], []);
-
-    const [printed] = events.map((event) =>
-      Schema.encodeSync(Schema.toCodecJson(Tail.TailEvent))(event),
-    );
-    expect(printed).toMatchObject({
-      _tag: "Received",
-      request: { id: requestId(4), path: "/stripe" },
-    });
-    expect(printed).not.toHaveProperty("request.deliveries");
-  });
-
-  test("shows nothing from before it started", () => {
-    const seen = Tail.start([request(5)], [delivery(5, "pending")]);
-    const { events } = Tail.observe(
-      seen,
-      [request(5), request(4)],
-      [delivery(5, "delivered"), delivery(4, "failed")],
-    );
-    expect(events).toEqual([]);
-  });
-
-  test("a delivery seen pending is shown once it settles, and only then", () => {
-    const first = Tail.observe(empty, [request(1)], [delivery(1, "pending")]);
-    expect(shown(first.events)).toEqual([`received ${requestId(1)}`]);
-    expect(first.seen.pending).toEqual([
-      { id: deliveryId(1), attemptCount: 0 },
-    ]);
-    expect(first.seen.lastDelivery).toBe(deliveryId(1));
-
-    // Still pending: nothing to show, still waiting.
-    const second = Tail.observe(first.seen, [], [delivery(1, "pending")]);
-    expect(second.events).toEqual([]);
-    expect(second.seen.pending).toEqual([
-      { id: deliveryId(1), attemptCount: 0 },
-    ]);
-
-    const third = Tail.observe(second.seen, [], [delivery(1, "delivered")]);
-    expect(shown(third.events)).toEqual([`delivered ${deliveryId(1)}`]);
-    expect(third.seen.pending).toEqual([]);
-
-    // Seen again, it is not shown again.
-    expect(
-      Tail.observe(third.seen, [], [delivery(1, "delivered")]).events,
-    ).toEqual([]);
-  });
-
-  test("a delivery already settled when first seen is shown at once", () => {
-    const { seen, events } = Tail.observe(
-      empty,
-      [request(1)],
-      [delivery(1, "failed")],
-    );
-    expect(shown(events)).toEqual([
-      `received ${requestId(1)}`,
-      `failed ${deliveryId(1)}`,
-    ]);
-    expect(seen.pending).toEqual([]);
-  });
-
-  test("outcomes are shown in the order they came", () => {
-    const { events } = Tail.observe(
-      empty,
-      [],
-      [delivery(1, "delivered", 30), delivery(2, "failed", 10)],
-    );
-    expect(shown(events)).toEqual([
-      `failed ${deliveryId(2)}`,
-      `delivered ${deliveryId(1)}`,
-    ]);
-  });
-
-  test("a delivery from before it started is not followed", () => {
-    const seen = Tail.start([], [delivery(3, "pending")]);
-    const { seen: after, events } = Tail.observe(
-      seen,
-      [],
-      [delivery(3, "pending"), delivery(4, "pending")],
-    );
-    expect(events).toEqual([]);
-    expect(after.pending).toEqual([{ id: deliveryId(4), attemptCount: 0 }]);
-    expect(after.lastDelivery).toBe(deliveryId(4));
-  });
-
-  test("each failed attempt a watched delivery has is shown, until it settles", () => {
-    const first = Tail.observe(empty, [request(1)], [delivery(1, "pending")]);
-    const once = Tail.observe(first.seen, [], [retrying(1, 1)]);
-    expect(shown(once.events)).toEqual([`retrying ${deliveryId(1)} after 1`]);
-    expect(once.seen.pending).toEqual([{ id: deliveryId(1), attemptCount: 1 }]);
-
-    // Looked at again while it waits: nothing new.
-    expect(Tail.observe(once.seen, [], [retrying(1, 1)]).events).toEqual([]);
-
-    // Two attempts failed between two looks: one line, with both counted.
-    const twice = Tail.observe(once.seen, [], [retrying(1, 3)]);
-    expect(shown(twice.events)).toEqual([`retrying ${deliveryId(1)} after 3`]);
-
-    const failed = Tail.observe(twice.seen, [], [delivery(1, "failed")]);
-    expect(shown(failed.events)).toEqual([`failed ${deliveryId(1)}`]);
-    expect(failed.seen.pending).toEqual([]);
-  });
-
-  test("a delivery first seen already retrying is shown retrying, after its request", () => {
-    const { events } = Tail.observe(empty, [request(1)], [retrying(1, 1)]);
-    expect(shown(events)).toEqual([
-      `received ${requestId(1)}`,
-      `retrying ${deliveryId(1)} after 1`,
-    ]);
-  });
-
-  test("a retrying event can be printed, and read back", () => {
-    const { events } = Tail.observe(empty, [], [retrying(1, 2)]);
-    const codec = Schema.toCodecJson(Tail.TailEvent);
-    const printed = events.map((event) => Schema.encodeSync(codec)(event));
-    expect(printed).toMatchObject([
-      {
-        _tag: "Retrying",
-        delivery: {
-          id: deliveryId(1),
-          status: "pending",
-          attemptCount: 2,
-          responseStatus: 503,
+/** The relay's stand-in, stopped when the test's scope closes. */
+const relay = (onOpen: (connection: Connection, index: number) => void) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const connections: Array<Connection> = [];
+      const server = Bun.serve<{ readonly events: string | null }>({
+        port: 0,
+        fetch(request, server) {
+          const events = new URL(request.url).searchParams.get("events");
+          return server.upgrade(request, { data: { events } })
+            ? undefined
+            : new Response("not a socket", { status: 400 });
         },
-      },
-    ]);
-    expect(
-      printed.map((each) => Schema.decodeUnknownSync(codec)(each)),
-    ).toEqual([...events]);
-  });
-});
-
-describe("Tail.toFollow", () => {
-  const waiting = (count: number): Tail.Seen => ({
-    lastRequest: null,
-    lastDelivery: null,
-    pending: Array.from({ length: count }, (_, n) => ({
-      id: deliveryId(n + 1),
-      attemptCount: 0,
-    })),
-  });
-
-  test("asks about at most a few each look, and the rest the next", () => {
-    const first = Tail.toFollow(waiting(10));
-    expect(first.ask).toEqual(
-      Array.from({ length: Tail.followPerLook }, (_, n) => deliveryId(n + 1)),
-    );
-    const second = Tail.toFollow(first.seen);
-    expect(second.ask).toEqual([
-      deliveryId(9),
-      deliveryId(10),
-      ...Array.from({ length: Tail.followPerLook - 2 }, (_, n) =>
-        deliveryId(n + 1),
-      ),
-    ]);
-  });
-
-  test("asks about all of them when there are few", () => {
-    const { ask, seen } = Tail.toFollow(waiting(3));
-    expect(ask).toEqual([deliveryId(1), deliveryId(2), deliveryId(3)]);
-    expect(seen.pending.map((watched) => watched.id)).toEqual([...ask]);
-  });
-
-  test("a delivery still pending keeps its place; a settled one goes", () => {
-    const { seen } = Tail.toFollow(waiting(3));
-    const after = Tail.observe(
-      seen,
-      [],
-      [delivery(2, "delivered"), delivery(1, "pending")],
-    );
-    expect(after.seen.pending).toEqual([
-      { id: deliveryId(1), attemptCount: 0 },
-      { id: deliveryId(3), attemptCount: 0 },
-    ]);
-  });
-});
-
-describe("Tail.observe follows at most maxFollowed", () => {
-  test("past the limit, lets go of those waiting longest", () => {
-    const idAt = (n: number) =>
-      DeliveryId.make(`dlv_01JDK3V8Q2Z5X7W9B4N6M${String(n).padStart(5, "0")}`);
-    const count = Tail.maxFollowed + 2;
-    const many = Array.from(
-      { length: count },
-      (_, n) => new Delivery({ ...delivery(1, "pending"), id: idAt(n) }),
-    );
-    const { seen } = Tail.observe(Tail.start([], []), [], many);
-    const followed = seen.pending.map((watched) => watched.id);
-    expect(followed).toHaveLength(Tail.maxFollowed);
-    expect(followed).not.toContain(idAt(0));
-    expect(followed).not.toContain(idAt(1));
-    expect(followed).toContain(idAt(2));
-    expect(followed).toContain(idAt(count - 1));
-  });
-});
-
-describe("Tail.newerThan", () => {
-  /** Pages of a newest-first list, two at a time, as the API gives them. */
-  const pages = (ids: ReadonlyArray<number>) => {
-    const asked: Array<string | undefined> = [];
-    const page = (before: RequestId | undefined) =>
-      Effect.sync(() => {
-        asked.push(before);
-        const start =
-          before === undefined
-            ? 0
-            : ids.findIndex((n) => requestId(n) === before) + 1;
-        const items = ids.slice(start, start + 2).map(request);
-        const last = items.at(-1);
-        return {
-          items,
-          next: start + 2 < ids.length && last !== undefined ? last.id : null,
-        };
+        websocket: {
+          open(socket) {
+            const connection = { socket, events: socket.data.events };
+            connections.push(connection);
+            onOpen(connection, connections.length - 1);
+          },
+          message(socket, message) {
+            if (String(message) === Relay.ping) socket.send(Relay.pong);
+          },
+        },
       });
-    return { asked, page };
-  };
+      return { server, connections, url: `http://localhost:${server.port}` };
+    }),
+    ({ server }) => Effect.promise(() => server.stop(true)),
+  );
 
-  test("reads pages until one reaches the mark", () => {
-    const { asked, page } = pages([9, 8, 7, 6, 5, 4]);
-    const found = Effect.runSync(Tail.newerThan(page, requestId(6)));
-    expect(found.map((item) => item.id)).toEqual([
-      requestId(9),
-      requestId(8),
-      requestId(7),
-    ]);
-    expect(asked).toEqual([undefined, requestId(8)]);
+/** What a read stands in for: the line it would print, named by what it read. */
+const named = (show: TailRules.Show): string =>
+  show._tag === "Request" ? show.requestId : show.deliveryId;
+
+/** Runs `Tail.run` in a fiber of its own, recording what it reports. */
+const tailing = <E>(
+  url: string,
+  read: (show: TailRules.Show) => Effect.Effect<string, E>,
+  waitingAtMost?: number,
+) =>
+  Effect.gen(function* () {
+    const events: Array<Tail.Event> = [];
+    const printed: Array<string> = [];
+    const fiber = yield* Tail.run(
+      {
+        apiUrl: url,
+        environmentId,
+        token: Option.none(),
+        ...(waitingAtMost === undefined ? {} : { waitingAtMost }),
+        // The stand-in's lines are carried in a request summary's path, so
+        // the loop is tested without building whole deliveries.
+        read: (show) =>
+          Effect.map(read(show), (line) =>
+            Option.some<TailRules.TailEvent>({
+              _tag: "Received",
+              request: new ReceivedRequestSummary({
+                id: requestId(0),
+                environmentId,
+                receivedAt: at,
+                method: "POST",
+                path: line,
+                query: "",
+                source: null,
+                contentType: null,
+                bodySize: 0,
+              }),
+            }),
+          ),
+        report: (event) =>
+          Effect.sync(() => {
+            events.push(event);
+            if (event._tag === "Show" && event.event._tag === "Received") {
+              printed.push(event.event.request.path);
+            }
+          }),
+      },
+      Effect.void,
+    ).pipe(Effect.forkChild);
+    return { events, printed, fiber };
   });
 
-  test("with no mark, reads to the last page", () => {
-    const { asked, page } = pages([3, 2, 1]);
-    const found = Effect.runSync(Tail.newerThan(page, null));
-    expect(found).toHaveLength(3);
-    expect(asked).toEqual([undefined, requestId(2)]);
+const until = (
+  what: string,
+  done: () => boolean,
+  options: { readonly step?: Duration.Input; readonly tries?: number } = {},
+): Effect.Effect<void, never, TestClock.TestClock> =>
+  Effect.gen(function* () {
+    for (let n = 0; n < (options.tries ?? 600); n++) {
+      if (done()) return;
+      yield* Effect.promise(() => Bun.sleep(2));
+      yield* TestClock.adjust(options.step ?? "50 millis");
+    }
+    return yield* Effect.die(new Error(`Never happened: ${what}`));
   });
+
+const realSleep = (millis: number) => Effect.promise(() => Bun.sleep(millis));
+
+const tags = (events: ReadonlyArray<Tail.Event>) =>
+  events.map((event) => event._tag);
+
+describe("Tail.run", () => {
+  it.effect(
+    "prints in the order of the rows, though the reads finish out of order",
+    () =>
+      Effect.gen(function* () {
+        const stand = yield* relay(({ socket }) => {
+          socket.send(watching(10));
+          socket.send(receivedRow(11, 1));
+          socket.send(deliveredRow(12, 1));
+          socket.send(receivedRow(13, 2));
+        });
+        // The first read is the slowest, the last the quickest.
+        const delays: Record<string, number> = {
+          [requestId(1)]: 60,
+          [deliveryId(1)]: 30,
+          [requestId(2)]: 0,
+        };
+        const finished: Array<string> = [];
+        const { printed, fiber } = yield* tailing(stand.url, (show) =>
+          realSleep(delays[named(show)] ?? 0).pipe(
+            Effect.tap(() => Effect.sync(() => finished.push(named(show)))),
+            Effect.as(named(show)),
+          ),
+        );
+        yield* until("three lines", () => printed.length === 3, {
+          step: "1 millis",
+        });
+        expect(finished).toEqual([requestId(2), deliveryId(1), requestId(1)]);
+        expect(printed).toEqual([requestId(1), deliveryId(1), requestId(2)]);
+        expect(stand.connections[0]?.events).toBe("now");
+        yield* Fiber.interrupt(fiber);
+      }),
+  );
+
+  it.effect(
+    "a request's row that carries its summary prints with no read; an older one is read",
+    () =>
+      Effect.gen(function* () {
+        const stand = yield* relay(({ socket }) => {
+          socket.send(watching(10));
+          socket.send(receivedRow(11, 1));
+          socket.send(receivedWholeRow(12, 2));
+          socket.send(deliveredRow(13, 1));
+          socket.send(receivedWholeRow(14, 3));
+        });
+        const asked: Array<string> = [];
+        const { printed, fiber } = yield* tailing(stand.url, (show) =>
+          Effect.sync(() => asked.push(named(show))).pipe(
+            // The older row's read is slow: the rows after it wait for it.
+            Effect.andThen(realSleep(named(show) === requestId(1) ? 40 : 0)),
+            Effect.as(named(show)),
+          ),
+        );
+        yield* until("four lines", () => printed.length === 4, {
+          step: "1 millis",
+        });
+        expect(asked).toEqual([requestId(1), deliveryId(1)]);
+        expect(printed).toEqual([
+          requestId(1),
+          "whole-2",
+          deliveryId(1),
+          "whole-3",
+        ]);
+        yield* Fiber.interrupt(fiber);
+      }),
+  );
+
+  it.effect(
+    "a drop connects again after the last row seen, and skips a row sent twice",
+    () =>
+      Effect.gen(function* () {
+        const stand = yield* relay(({ socket }, index) => {
+          if (index === 0) {
+            socket.send(watching(10));
+            socket.send(receivedRow(11, 1));
+            setTimeout(() => socket.terminate(), 20);
+          } else {
+            socket.send(watching(11));
+            // Sent again by an overlapping publish, then the next.
+            socket.send(receivedRow(11, 1));
+            socket.send(receivedRow(12, 2));
+          }
+        });
+        const { events, printed, fiber } = yield* tailing(stand.url, (show) =>
+          Effect.succeed(named(show)),
+        );
+        yield* until("two lines", () => printed.length === 2);
+        expect(stand.connections.map((each) => each.events)).toEqual([
+          "now",
+          "11",
+        ]);
+        expect(printed).toEqual([requestId(1), requestId(2)]);
+        expect(tags(events)).toEqual([
+          "Watching",
+          "Show",
+          "Lost",
+          "Watching",
+          "Show",
+        ]);
+        expect(events[3]).toEqual({ _tag: "Watching", again: true });
+        yield* Fiber.interrupt(fiber);
+      }),
+  );
+
+  it.effect(
+    "with no room for another line, a row waits unadmitted, and the next connection asks for it again",
+    () =>
+      Effect.gen(function* () {
+        const stand = yield* relay(({ socket }, index) => {
+          if (index === 0) {
+            // A heartbeat of a second: while a row waits for room the
+            // socket is not read, so its `pong` goes unseen.
+            socket.send(watching(10, false, 1));
+            socket.send(receivedRow(11, 1));
+            socket.send(receivedRow(12, 2));
+            socket.send(receivedRow(13, 3));
+            socket.send(receivedRow(14, 4));
+          } else {
+            socket.send(watching(12));
+            socket.send(receivedRow(13, 3));
+            socket.send(receivedRow(14, 4));
+          }
+        });
+        // No read finishes until the test lets it.
+        let open = false;
+        const asked: Array<string> = [];
+        const { events, printed, fiber } = yield* tailing(
+          stand.url,
+          (show) =>
+            Effect.gen(function* () {
+              asked.push(named(show));
+              while (!open) yield* realSleep(2);
+              return named(show);
+            }),
+          2,
+        );
+        // Two lines wait, which is all there is room for: the third row is
+        // not read, and tail says it is behind, once.
+        // Both waited for: tail says so as the third row arrives, which
+        // can be before the two reads it forked have begun.
+        yield* until(
+          "it says it is behind, with two reads begun",
+          () =>
+            events.some((event) => event._tag === "Behind") &&
+            asked.length >= 2,
+        );
+        expect(asked).toEqual([requestId(1), requestId(2)]);
+        // The socket is given up as silent while the third row waits. It
+        // was never admitted, so the next connection asks for the rows
+        // after the second.
+        yield* until(
+          "a second connection",
+          () => stand.connections.length === 2,
+          { tries: 1200 },
+        );
+        expect(stand.connections.map((each) => each.events)).toEqual([
+          "now",
+          "12",
+        ]);
+        expect(asked).toEqual([requestId(1), requestId(2)]);
+        open = true;
+        yield* until("four lines", () => printed.length === 4);
+        expect(printed).toEqual([
+          requestId(1),
+          requestId(2),
+          requestId(3),
+          requestId(4),
+        ]);
+        expect(tags(events).filter((tag) => tag === "Behind")).toHaveLength(1);
+        yield* Fiber.interrupt(fiber);
+      }),
+  );
+
+  it.effect(
+    "with no row yet, it connects again after the row Watching named",
+    () =>
+      Effect.gen(function* () {
+        const stand = yield* relay(({ socket }, index) => {
+          socket.send(watching(25));
+          if (index === 0) socket.close(Relay.CloseCode.aged, "aged");
+        });
+        const { events, fiber } = yield* tailing(stand.url, (show) =>
+          Effect.succeed(named(show)),
+        );
+        yield* until("watching twice", () => stand.connections.length === 2);
+        expect(stand.connections.map((each) => each.events)).toEqual([
+          "now",
+          "25",
+        ]);
+        // 4003 connects again at once: nothing was lost.
+        yield* until("watching again", () => events.length === 2);
+        expect(tags(events)).toEqual(["Watching", "Watching"]);
+        yield* Fiber.interrupt(fiber);
+      }),
+  );
+
+  it.effect("missed is reported, and the stream carries on from there", () =>
+    Effect.gen(function* () {
+      const stand = yield* relay(({ socket }, index) => {
+        if (index === 0) {
+          socket.send(watching(10));
+          socket.send(receivedRow(11, 1));
+          socket.close(4003, "aged");
+        } else {
+          socket.send(watching(900, true));
+          socket.send(receivedRow(901, 2));
+        }
+      });
+      const { events, printed, fiber } = yield* tailing(stand.url, (show) =>
+        Effect.succeed(named(show)),
+      );
+      yield* until("two lines", () => printed.length === 2);
+      expect(tags(events)).toEqual([
+        "Watching",
+        "Show",
+        "Watching",
+        "Missed",
+        "Show",
+      ]);
+      expect(printed).toEqual([requestId(1), requestId(2)]);
+      yield* Fiber.interrupt(fiber);
+    }),
+  );
+
+  it.effect(
+    "a full environment (4005) stops it, after printing what it read",
+    () =>
+      Effect.gen(function* () {
+        const stand = yield* relay(({ socket }) => {
+          socket.send(watching(10));
+          socket.send(receivedRow(11, 1));
+          socket.close(Relay.CloseCode.full, "full");
+        });
+        const { printed, fiber } = yield* tailing(stand.url, (show) =>
+          realSleep(30).pipe(Effect.as(named(show))),
+        );
+        yield* until("it stopped", () => fiber.pollUnsafe() !== undefined, {
+          step: "1 millis",
+        });
+        expect(yield* Fiber.join(fiber)).toEqual({ _tag: "Full" });
+        expect(printed).toEqual([requestId(1)]);
+        expect(stand.connections).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
+    "a read the API does not answer is asked again, then said not to be shown",
+    () =>
+      Effect.gen(function* () {
+        const stand = yield* relay(({ socket }) => {
+          socket.send(watching(10));
+          socket.send(receivedRow(11, 1));
+          socket.send(receivedRow(12, 2));
+        });
+        let asked = 0;
+        const { events, printed, fiber } = yield* tailing(stand.url, (show) =>
+          named(show) === requestId(1)
+            ? Effect.suspend(() => {
+                asked++;
+                return Effect.fail(new ServiceUnavailable({ message: "busy" }));
+              })
+            : Effect.succeed(named(show)),
+        );
+        yield* until("the next line", () => printed.length === 1, {
+          step: "500 millis",
+        });
+        expect(asked).toBe(Tail.readTries);
+        expect(events).toContainEqual({
+          _tag: "Unread",
+          show: { _tag: "Request", requestId: requestId(1) },
+        });
+        expect(printed).toEqual([requestId(2)]);
+        yield* Fiber.interrupt(fiber);
+      }),
+  );
+
+  it.effect("a read refused stops it with the refusal", () =>
+    Effect.gen(function* () {
+      const stand = yield* relay(({ socket }) => {
+        socket.send(watching(10));
+        socket.send(receivedRow(11, 1));
+      });
+      const { fiber } = yield* tailing(stand.url, () =>
+        Effect.fail(new Unauthorized({ message: "revoked" })),
+      );
+      yield* until("it stopped", () => fiber.pollUnsafe() !== undefined);
+      const exit = yield* Fiber.await(fiber);
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(String(exit)).toContain("revoked");
+    }),
+  );
 });

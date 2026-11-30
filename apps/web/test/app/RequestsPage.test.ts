@@ -5,6 +5,7 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator } from "@effect/ui/testing";
 import { Effect } from "effect";
 import { Filter, FilterEvents } from "../../src/app/components/Filter.ts";
+import type { Freshness } from "../../src/app/domain/WatchRules.ts";
 import { RequestsPageNoDeps } from "../../src/app/pages/requests/RequestsPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
@@ -22,10 +23,54 @@ const route = (
 
 const routing = makeRouting();
 
-const open = (search?: Parameters<typeof route>[0]) =>
-  HtmlScene.make(RequestsPageNoDeps, { route: route(search), now });
+const open = (
+  search?: Parameters<typeof route>[0],
+  freshness: Freshness = "live",
+) =>
+  HtmlScene.make(RequestsPageNoDeps, {
+    route: route(search),
+    now,
+    freshness,
+  });
 
 describe("RequestsPage", () => {
+  it.effect(
+    "says Live, with its pulse, only while what happens is pushed, and otherwise what is true",
+    () =>
+      Effect.gen(function* () {
+        const pushed = yield* open({}, "live");
+        pushed.loaded("routing", routing).loaded("page", {
+          items: [request(1)],
+          next: null,
+        });
+        pushed.expect(Locator.text("Live")).toExist();
+        pushed
+          .expect(Locator.attr("data-live", "true"))
+          .toHaveAttribute("aria-live", "polite");
+        pushed.expect(Locator.text("Refreshing")).toBeAbsent();
+
+        const polled = yield* open({}, "polling");
+        polled.loaded("routing", routing).loaded("page", {
+          items: [request(1)],
+          next: null,
+        });
+        polled.expect(Locator.text("Live")).toBeAbsent();
+        polled
+          .expect(Locator.attr("data-live", "false"))
+          .toHaveText("Refreshing every 5s");
+
+        const outdated = yield* open({}, "reload");
+        outdated.loaded("routing", routing).loaded("page", {
+          items: [request(1)],
+          next: null,
+        });
+        outdated.expect(Locator.text("Live")).toBeAbsent();
+        outdated
+          .expect(Locator.attr("data-live", "false"))
+          .toHaveText("Refreshing every 5s. Reload for live updates");
+      }),
+  );
+
   it.effect("lists each request with where its deliveries stand", () =>
     Effect.gen(function* () {
       const s = yield* open();

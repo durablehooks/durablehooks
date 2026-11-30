@@ -5,8 +5,16 @@
  * open and what the find box last said to itself, so the screen under it
  * holds none of that.
  *
+ * The environment menu groups environments as the mockup does: "Hosted",
+ * and "Linked from a machine" for those a machine has run `dh listen`
+ * against, each with the machine's name and whether it is online now
+ * (`domain/Linked.ts`). It asks the presence of the environment shown, and
+ * while the menu is open of the others a machine has linked, and of no
+ * other: asking wakes an environment's object.
+ *
  * A stack with sign-in off has one environment and no accounts, so there
- * the bar names it and offers nothing to switch to.
+ * the bar names it and offers nothing to switch to, and says beside it
+ * which machine is listening, if one is.
  */
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -14,7 +22,8 @@ import type { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { Command, Component, Router, UiSchema, type View } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Menu } from "@effect/ui-kit";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Option, Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { Avatar, avatarVariants } from "#ui/avatar";
 import { Badge } from "#ui/badge";
@@ -36,7 +45,9 @@ import { Dot, type Tone } from "#ui/status";
 import { field } from "../domain/Form.ts";
 import * as Format from "#lib/format";
 import * as Identifier from "../domain/Identifier.ts";
+import * as Linked from "../domain/Linked.ts";
 import { Viewer } from "../domain/Viewer.ts";
+import { GetPresence } from "../queries/GetPresence.ts";
 import { find, Place } from "../queries/ListPlaces.ts";
 import { SessionTag } from "../queries/tags.ts";
 import { AppRoute, href } from "../routes.ts";
@@ -44,9 +55,19 @@ import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
 import { SignIn } from "../services/SignIn.ts";
 
-/** An environment's dot: amber while an operator has it suspended. */
-const environmentTone = (environment: Environment): Tone =>
-  environment.suspendedAt === null ? "success" : "warning";
+/**
+ * An environment's dot: amber while an operator has it suspended, and
+ * hollow while the machine it is linked from is not online.
+ */
+const environmentTone = (
+  environment: Environment,
+  link: Linked.Link | undefined,
+): Tone =>
+  environment.suspendedAt !== null
+    ? "warning"
+    : link !== undefined && !link.online
+      ? "none"
+      : "success";
 
 /** The menus of the bar. One is open at a time, or none. */
 const BarMenu = Schema.Literals(["workspaces", "environments", "account"]);
@@ -145,6 +166,7 @@ export const EnvironmentBarNoDeps = Html.component({
      * Empty while they load, and on a stack with sign-in off.
      */
     places: Schema.Array(Place),
+    now: Schema.DateTimeUtc,
   }),
   model: Schema.Struct({
     menu: Schema.NullOr(BarMenu),
@@ -152,6 +174,22 @@ export const EnvironmentBarNoDeps = Html.component({
     findError: Schema.NullOr(Schema.String),
   }),
   message: EnvironmentBarMessage,
+  queries: {
+    presence: {
+      queryMany: GetPresence,
+      args: ({ props, model }) =>
+        Linked.asked(
+          props.environmentId,
+          props.viewer._tag === "SignedIn"
+            ? (find(props.places, props.environmentId)?.place.environments ??
+                [])
+            : [],
+          model.menu === "environments",
+        ).map((environmentId) => ({
+          environmentId: EnvironmentId.EnvironmentId.make(environmentId),
+        })),
+    },
+  },
   // An open menu and an old complaint are not worth restoring.
   restore: false,
 }).make({
@@ -186,9 +224,27 @@ export const EnvironmentBarNoDeps = Html.component({
     FailedFind: ($, { message }) => $.evolve({ findError: message }),
   },
   view: (h, model) => {
-    const { environmentId, viewer, places } = h.props;
+    const { environmentId, viewer, places, now } = h.props;
     const here =
       viewer._tag === "SignedIn" ? find(places, environmentId) : undefined;
+
+    /** What presence said of an environment, if it was asked and answered. */
+    const presenceOf = (id: EnvironmentId.EnvironmentId) =>
+      Option.match(h.queries.presence.get({ environmentId: id }), {
+        onNone: () => undefined,
+        onSome: ({ result }) =>
+          AsyncResult.isSuccess(result) ? result.value : undefined,
+      });
+    const linkOf = (environment: Environment) =>
+      Linked.linkOf(environment.machine, presenceOf(environment.id));
+
+    /** The machine's name as a tag, and whether it is online. */
+    const machineTag = (link: Linked.Link) =>
+      Badge(h, { class: cn("max-w-40 truncate") }).children(link.machine);
+    const linkWords = (link: Linked.Link) =>
+      h.span
+        .class(cn("ml-auto pl-4 text-xs text-faint-foreground"))
+        .children(Linked.linkText(now, link));
 
     const overview = (id: EnvironmentId.EnvironmentId) =>
       href(AppRoute.Overview({ params: { environmentId: id } }));
@@ -256,6 +312,24 @@ export const EnvironmentBarNoDeps = Html.component({
           ),
       });
 
+    // The environments of the workspace shown, hosted first and then those
+    // a machine has linked, as the menu lists them.
+    const withLinks = (here?.place.environments ?? []).map((environment) => ({
+      environment,
+      link: linkOf(environment),
+    }));
+    const hosted = withLinks.filter(({ link }) => link === undefined);
+    const linked = withLinks.flatMap(({ environment, link }) =>
+      link === undefined ? [] : [{ environment, link }],
+    );
+
+    // With sign-in off there is no directory: the environment is linked
+    // while a machine is listening to it.
+    const localLink =
+      viewer._tag === "SignedIn"
+        ? undefined
+        : Linked.linkOf(null, presenceOf(environmentId));
+
     const switchers = here !== undefined && [
       barMenu("workspaces", {
         label: "Workspaces",
@@ -308,7 +382,7 @@ export const EnvironmentBarNoDeps = Html.component({
         label: "Environments",
         align: "start",
         items: [
-          ...here.place.environments.map((environment) => ({
+          ...[...hosted, ...linked].map(({ environment }) => ({
             value: environment.id,
             label: environment.name,
           })),
@@ -318,46 +392,66 @@ export const EnvironmentBarNoDeps = Html.component({
           MenuTrigger(h, menu, { variant: "ghost", class: switcher })
             .attr("aria-label", `Environment: ${here.environment.name}`)
             .children(
-              Dot(h, { tone: environmentTone(here.environment) }),
+              Dot(h, {
+                tone: environmentTone(
+                  here.environment,
+                  linkOf(here.environment),
+                ),
+              }),
               h.span
                 .class(cn("max-w-40 truncate max-sm:max-w-20"))
                 .children(here.environment.name),
               Icons.Chevrons(h),
             ),
-        popup: (menu) => [
-          MenuGroup(h, menu, { group: "hosted" }).children(
-            MenuLabel(h, menu, { group: "hosted" }).children("Hosted"),
-            here.place.environments.map((environment) =>
-              MenuLinkItem(h, menu, {
-                value: environment.id,
-                href: overview(environment.id),
-                class: cn(environment.id === environmentId && "font-medium"),
-              })
-                .key(environment.id)
-                .attr(
-                  "aria-current",
-                  environment.id === environmentId ? "true" : undefined,
-                )
-                .children(
-                  Dot(h, { tone: environmentTone(environment) }),
-                  environment.name,
-                  Code(h, {
-                    class: cn("ml-auto pl-4 text-faint-foreground"),
-                  }).children(environment.slug),
+        popup: (menu) => {
+          const item = (
+            environment: Environment,
+            link: Linked.Link | undefined,
+          ) =>
+            MenuLinkItem(h, menu, {
+              value: environment.id,
+              href: overview(environment.id),
+              class: cn(environment.id === environmentId && "font-medium"),
+            })
+              .key(environment.id)
+              .attr(
+                "aria-current",
+                environment.id === environmentId ? "true" : undefined,
+              )
+              .children(
+                Dot(h, { tone: environmentTone(environment, link) }),
+                environment.name,
+                link === undefined
+                  ? Code(h, {
+                      class: cn("ml-auto pl-4 text-faint-foreground"),
+                    }).children(environment.slug)
+                  : [machineTag(link), linkWords(link)],
+              );
+          return [
+            hosted.length > 0 &&
+              MenuGroup(h, menu, { group: "hosted" }).children(
+                MenuLabel(h, menu, { group: "hosted" }).children("Hosted"),
+                hosted.map(({ environment }) => item(environment, undefined)),
+              ),
+            linked.length > 0 &&
+              MenuGroup(h, menu, { group: "linked" }).children(
+                MenuLabel(h, menu, { group: "linked" }).children(
+                  "Linked from a machine",
                 ),
-            ),
-          ),
-          MenuSeparator(h, menu),
-          MenuLinkItem(h, menu, {
-            value: "new",
-            href: href(
-              AppRoute.Settings({
-                params: { environmentId },
-                search: { section: "environments" },
-              }),
-            ),
-          }).children(Icons.Plus(h), "New environment"),
-        ],
+                linked.map(({ environment, link }) => item(environment, link)),
+              ),
+            MenuSeparator(h, menu),
+            MenuLinkItem(h, menu, {
+              value: "new",
+              href: href(
+                AppRoute.Settings({
+                  params: { environmentId },
+                  search: { section: "environments" },
+                }),
+              ),
+            }).children(Icons.Plus(h), "New environment"),
+          ];
+        },
       }),
     ];
 
@@ -415,6 +509,12 @@ export const EnvironmentBarNoDeps = Html.component({
                 Dot(h, { tone: "warning" }),
                 "local",
                 Badge(h).children("Sign-in off"),
+                localLink !== undefined && [
+                  machineTag(localLink),
+                  h.span
+                    .class(cn("text-xs font-normal text-faint-foreground"))
+                    .children(Linked.linkText(now, localLink)),
+                ],
               ),
           h.span.class(cn("flex-1")),
           h.form
@@ -464,5 +564,5 @@ export const EnvironmentBarNoDeps = Html.component({
 });
 
 export const EnvironmentBar = EnvironmentBarNoDeps.pipe(
-  Component.provide([SignOut.layer, FindRequest.layer]),
+  Component.provide([SignOut.layer, FindRequest.layer, GetPresence.layer]),
 );

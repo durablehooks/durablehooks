@@ -1,9 +1,22 @@
 /**
- * Turns a context's events into rows of the change log. Each repository
- * inserts the rows in the same transaction as the change they record.
+ * The environment's change log, both ways. Each repository turns a
+ * context's events into rows (`rows`) and inserts them in the same
+ * transaction as the change they record. The relay's watchers read them
+ * back (`latest`, `after`), in the order they were written, by their
+ * sequence (docs/relay.md, section 1, "Watchers").
+ *
+ * The reads are here rather than behind a port in a context. The log is
+ * written by two contexts, delivery and routing, and read whole, row by
+ * row, by the environment object, which forwards each row as stored and
+ * decides nothing from it: no use case reads it, so no context owns it.
+ * A context that one day needs to read its own history would get a port
+ * of its own.
  */
-import { DateTime, Effect, type Schema } from "effect";
-import type { changeLog } from "./schema.ts";
+import { asc, gt, max } from "drizzle-orm";
+import { DateTime, Effect, Schema } from "effect";
+import { Database } from "./Database.ts";
+import { failAs } from "./failAs.ts";
+import { changeLog } from "./schema.ts";
 
 type ChangeLogRow = typeof changeLog.$inferInsert;
 
@@ -27,3 +40,55 @@ export const rows = <
       payload,
     })),
   );
+
+/** One row of the log, as it was written. */
+export const Logged = Schema.Struct({
+  /** Counts up from 1, one per row, never reused. */
+  seq: Schema.Int,
+  occurredAt: Schema.DateTimeUtcFromMillis,
+  /** The event's tag, such as `RequestReceived`. */
+  kind: Schema.String,
+  subjectId: Schema.String,
+  /** The event's JSON form, as its Schema encoded it then. */
+  payload: Schema.Json,
+});
+export type Logged = typeof Logged.Type;
+
+const decodeLogged = Schema.decodeUnknownEffect(Schema.Array(Logged));
+const decodeLatest = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ seq: Schema.NullOr(Schema.Int) })),
+);
+
+/** The sequence of the newest row, or 0 when nothing was ever written. */
+export const latest = Effect.gen(function* () {
+  const db = yield* Database;
+  const found = yield* decodeLatest(
+    yield* db.select({ seq: max(changeLog.seq) }).from(changeLog),
+  );
+  return found[0]?.seq ?? 0;
+}).pipe(failAs("ChangeLog.latest"), Effect.withSpan("ChangeLog.latest"));
+
+/**
+ * At most `limit` rows written after the row `sequence`, oldest first. The
+ * sequence is the primary key, so this reads only what it returns.
+ */
+export const after = Effect.fn("ChangeLog.after")(function* (
+  sequence: number,
+  limit: number,
+) {
+  const db = yield* Database;
+  return yield* decodeLogged(
+    yield* db
+      .select({
+        seq: changeLog.seq,
+        occurredAt: changeLog.occurredAt,
+        kind: changeLog.kind,
+        subjectId: changeLog.subjectId,
+        payload: changeLog.payload,
+      })
+      .from(changeLog)
+      .where(gt(changeLog.seq, sequence))
+      .orderBy(asc(changeLog.seq))
+      .limit(limit),
+  );
+}, failAs("ChangeLog.after"));

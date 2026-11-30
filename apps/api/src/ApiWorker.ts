@@ -13,7 +13,9 @@
  * `dh login`; those are how a caller gets credentials, so they are not
  * behind it. Also beside them, and authenticated as the API is, is the
  * relay's upgrade (`RelayUpgrade.ts`), whose answer is the environment
- * object's raw 101 carrying a WebSocket. A store that cannot answer for now
+ * object's raw 101 carrying a WebSocket, for a listener or a watcher; one
+ * let in by a session cookie must come from the dashboard's origin
+ * (`TrustedOrigins.ts`). A store that cannot answer for now
  * is a 503 with `Retry-After` (`Unavailable.ts`, `RetryAfter.ts`); one that
  * failed for good is a 500. This file is the wiring. Sign-in is on unless
  * `DURABLEHOOKS_AUTH=false`, which `bun run dev` sets: with it off, every
@@ -423,7 +425,9 @@ export default ApiWorker.make(
         HttpApiBuilder.layer(Api),
         signInRoutes,
         devicePage,
-        RelayUpgrade.layer(objects, principals),
+        // The dashboard's origin only: an operator's page has no business
+        // on a tenant's relay.
+        RelayUpgrade.layer(objects, principals, Option.toArray(web)),
         RetryAfter.layer,
       ).pipe(
         Layer.provide([

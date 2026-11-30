@@ -29,6 +29,7 @@ import { exitWith } from "../Failures.ts";
 import * as Listen from "../Listen.ts";
 import * as ListenRules from "../ListenRules.ts";
 import * as MachineName from "../MachineName.ts";
+import * as RelayRules from "../RelayRules.ts";
 import * as Stopping from "../Stopping.ts";
 
 /** The JSON form of an `Outcome`, as the relay's contract encodes it. */
@@ -61,18 +62,6 @@ const warnIfNothingGoesHere = Effect.fnUntraced(function* (
     ].join("\n"),
   );
 });
-
-/** How a connection ended, as the line that says it was lost. */
-const endingText = (ending: ListenRules.Ending): string => {
-  switch (ending._tag) {
-    case "Closed":
-      return `closed with ${ending.code}`;
-    case "Silent":
-      return "no answer to the heartbeat";
-    case "NotOpened":
-      return ending.why;
-  }
-};
 
 export const listen = Command.make(
   "listen",
@@ -120,7 +109,7 @@ export const listen = Command.make(
           );
         case "Lost":
           return Console.error(
-            `The connection was lost (${endingText(event.ending)}). Connecting again in ${Math.ceil(event.retryInMillis / 1000)}s.`,
+            `The connection was lost (${RelayRules.endingText(event.ending)}). Connecting again in ${Math.ceil(event.retryInMillis / 1000)}s.`,
           );
         case "Settled":
           return Console.log(

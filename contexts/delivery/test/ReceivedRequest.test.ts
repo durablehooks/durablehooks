@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { DateTime, Schema } from "effect";
+import { DateTime, Option, Schema } from "effect";
 import { RequestReceived } from "../src/domain/DeliveryEvent.ts";
 import {
   maxBodyBytes,
@@ -71,5 +71,38 @@ describe("RequestReceived", () => {
       RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
     );
     expect(event.bodySize).toBe(3);
+  });
+
+  test("carries the rest of the request's summary", () => {
+    const received = request(new Uint8Array(3), {
+      "content-type": "application/json",
+    });
+    const event = RequestReceived.of(received);
+
+    expect(event.query).toBe("");
+    expect(event.source).toBe("stripe");
+    expect(event.contentType).toBe("application/json");
+    expect(Option.getOrThrow(event.summary)).toEqual(received.summary);
+  });
+
+  test("an event recorded before the summary's fields still decodes, with no summary", () => {
+    const codec = Schema.toCodecJson(RequestReceived);
+    const encoded = Schema.encodeSync(codec)(
+      RequestReceived.of(request(new Uint8Array(3))),
+    ) as Record<string, unknown>;
+    const { query: _q, source: _s, contentType: _c, ...old } = encoded;
+
+    const decoded = Schema.decodeUnknownSync(codec)(old);
+
+    expect(decoded.query).toBeUndefined();
+    expect(decoded.bodySize).toBe(3);
+    expect(Option.isNone(decoded.summary)).toBe(true);
+  });
+
+  test("one with some of them but not all has no summary", () => {
+    const event = RequestReceived.of(request(new Uint8Array(3)));
+    const { contentType: _c, ...rest } = event;
+
+    expect(Option.isNone(new RequestReceived(rest).summary)).toBe(true);
   });
 });

@@ -1,9 +1,17 @@
-/** `EnvironmentRepository` on the control database. */
+/**
+ * `EnvironmentRepository` on the control database. A row's machine is two
+ * nullable columns, read back as one `LinkedMachine` or `null`, and written
+ * together in one `UPDATE`.
+ */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { failAs } from "@durablehooks/kernel/PersistenceError";
 import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
+import {
+  LinkedMachine,
+  MachineLabel,
+} from "@durablehooks/tenancy/domain/LinkedMachine";
 import {
   DisplayName,
   WorkspaceId,
@@ -20,13 +28,28 @@ const Row = Schema.Struct({
   name: DisplayName,
   createdAt: Schema.DateTimeUtcFromMillis,
   suspendedAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
+  machineName: Schema.NullOr(MachineLabel),
+  machineConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
 });
 
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
 
 const toEnvironments = (rows: ReadonlyArray<unknown>) =>
   Effect.map(decodeRows(rows), (decoded) =>
-    decoded.map((row) => new Environment(row)),
+    decoded.map(
+      ({ machineName, machineConnectedAt, ...row }) =>
+        new Environment({
+          ...row,
+          // Both are written together, so either both are there or neither.
+          machine:
+            machineName === null || machineConnectedAt === null
+              ? null
+              : new LinkedMachine({
+                  name: machineName,
+                  connectedAt: machineConnectedAt,
+                }),
+        }),
+    ),
   );
 
 export const layer = Layer.effect(
@@ -47,6 +70,11 @@ export const layer = Layer.effect(
           environment.suspendedAt === null
             ? null
             : DateTime.toEpochMillis(environment.suspendedAt),
+        machineName: environment.machine?.name ?? null,
+        machineConnectedAt:
+          environment.machine === null
+            ? null
+            : DateTime.toEpochMillis(environment.machine.connectedAt),
       });
     }, failAs("EnvironmentRepository.add"));
 
@@ -96,6 +124,19 @@ export const layer = Layer.effect(
       failAs("EnvironmentRepository.setSuspendedAt"),
     );
 
+    const setMachine = Effect.fn("EnvironmentRepository.setMachine")(function* (
+      id: EnvironmentId,
+      machine: LinkedMachine,
+    ) {
+      yield* db
+        .update(environments)
+        .set({
+          machineName: machine.name,
+          machineConnectedAt: DateTime.toEpochMillis(machine.connectedAt),
+        })
+        .where(eq(environments.id, id));
+    }, failAs("EnvironmentRepository.setMachine"));
+
     const remove = Effect.fn("EnvironmentRepository.remove")(function* (
       id: EnvironmentId,
     ) {
@@ -108,6 +149,7 @@ export const layer = Layer.effect(
       findBySlug,
       listByWorkspace,
       setSuspendedAt,
+      setMachine,
       remove,
     });
   }),

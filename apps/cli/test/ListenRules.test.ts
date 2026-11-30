@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
 import { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
 import * as Relay from "@durablehooks/api/Relay";
 import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
@@ -7,9 +6,9 @@ import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Option } from "effect";
-import { HttpClientError, HttpClientRequest } from "effect/http";
 import * as Listen from "../src/Listen.ts";
 import * as ListenRules from "../src/ListenRules.ts";
+import * as RelayRules from "../src/RelayRules.ts";
 
 const welcomed: ListenRules.Connection = {
   ...ListenRules.fresh,
@@ -19,7 +18,7 @@ const superseded: ListenRules.Connection = {
   welcomed: true,
   supersededBy: Option.some("desk"),
 };
-const closed = (code: number): ListenRules.Ending => ({
+const closed = (code: number): RelayRules.Ending => ({
   _tag: "Closed",
   code,
   reason: "",
@@ -30,7 +29,7 @@ describe("ListenRules.after", () => {
     readonly [
       string,
       ListenRules.Connection,
-      ListenRules.Ending,
+      RelayRules.Ending,
       ListenRules.Next,
     ]
   > = [
@@ -155,25 +154,6 @@ describe("ListenRules.onFrame", () => {
   });
 });
 
-describe("ListenRules.backoffMillis", () => {
-  test("starts at a second and doubles to 30, jittered within 20%", () => {
-    const low = [0, 1, 2, 3, 4, 5, 6].map((n) =>
-      ListenRules.backoffMillis(n, 0),
-    );
-    const middle = [0, 1, 2, 3, 4, 5, 6].map((n) =>
-      ListenRules.backoffMillis(n, 0.5),
-    );
-    const high = [0, 1, 2, 3, 4, 5, 6].map((n) =>
-      ListenRules.backoffMillis(n, 0.999),
-    );
-    expect(middle).toEqual([1000, 2000, 4000, 8000, 16000, 30000, 30000]);
-    expect(low).toEqual([800, 1600, 3200, 6400, 12800, 25600, 30000]);
-    expect(high.every((wait) => wait <= 30000)).toBe(true);
-    expect(high[0]).toBe(1200);
-    expect(ListenRules.backoffMillis(1000, 0.5)).toBe(30000);
-  });
-});
-
 describe("ListenRules.stopMessage", () => {
   test("names the machine that took over", () => {
     expect(
@@ -191,49 +171,6 @@ describe("ListenRules.stopMessage, for a frame not read", () => {
       "The environment could not read what this dh sent (closed with 1007), so it has stopped. Update dh, then run `dh listen` again.",
     );
   });
-});
-
-describe("ListenRules.failuresAfter", () => {
-  const cases: ReadonlyArray<
-    readonly [string, number, ListenRules.Connection, number]
-  > = [
-    ["a connection never welcomed keeps the count", 3, ListenRules.fresh, 3],
-    ["a welcomed one starts it over", 3, welcomed, 0],
-    ["superseded still counts as welcomed", 2, superseded, 0],
-  ];
-  for (const [name, failures, connection, expected] of cases) {
-    test(name, () => {
-      expect(ListenRules.failuresAfter(failures, connection)).toBe(expected);
-    });
-  }
-});
-
-describe("ListenRules.isPassing", () => {
-  const request = HttpClientRequest.get("http://localhost:4401/v1/whoami");
-  const cases: ReadonlyArray<readonly [string, unknown, boolean]> = [
-    ["a 503", new ServiceUnavailable({ message: "busy" }), true],
-    [
-      "nothing answered",
-      new HttpClientError.HttpClientError({
-        reason: new HttpClientError.TransportError({ request }),
-      }),
-      true,
-    ],
-    [
-      "a request that could not be encoded",
-      new HttpClientError.HttpClientError({
-        reason: new HttpClientError.EncodeError({ request }),
-      }),
-      false,
-    ],
-    ["a refused credential", new Unauthorized({ message: "no" }), false],
-    ["anything else", new Error("boom"), false],
-  ];
-  for (const [name, error, expected] of cases) {
-    test(name, () => {
-      expect(ListenRules.isPassing(error)).toBe(expected);
-    });
-  }
 });
 
 describe("Listen.relayUrl", () => {

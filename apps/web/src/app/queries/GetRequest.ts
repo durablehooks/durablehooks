@@ -11,6 +11,7 @@ import { Effect, Layer, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
+import * as WatchRules from "../domain/WatchRules.ts";
 import { DeliveriesTag } from "./tags.ts";
 
 const args = { environmentId: EnvironmentId, requestId: RequestId };
@@ -53,9 +54,10 @@ const refused = (result: Deliveries): boolean =>
 
 /**
  * The deliveries a request was given, each with its attempts. Read again
- * every few seconds for as long as one of them is still pending, which a
- * delivery waiting for a retry is, and not once a read was refused or
- * found nothing: asking again would only be refused again. A read that
+ * when the environment says something changed (`services/Watcher.ts`), and
+ * on its own now and then for as long as one of them is still pending,
+ * which a delivery waiting for a retry is, but not once a read was refused
+ * or found nothing: asking again would only be refused again. A read that
  * could not reach the API is tried again.
  */
 export class GetRequestDeliveries extends Query.Service<GetRequestDeliveries>()(
@@ -66,7 +68,7 @@ export class GetRequestDeliveries extends Query.Service<GetRequestDeliveries>()(
     error: Failure.Failure,
     staleTime: "2 seconds",
     refetchInterval: (result) =>
-      settled(result) || refused(result) ? undefined : "3 seconds",
+      settled(result) || refused(result) ? undefined : WatchRules.safetyRead,
     tags: [DeliveriesTag],
   },
 ) {

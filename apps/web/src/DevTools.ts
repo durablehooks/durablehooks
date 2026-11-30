@@ -65,5 +65,15 @@ export const fields = [
  * What is not recorded. The App's clock ticks every five seconds to keep
  * "5s ago" current, and would soon be most of the log. Leaving it out also
  * leaves out the prop changes it causes below; every Model stays accurate.
+ *
+ * So does the environment's poll, every five seconds while nothing is
+ * pushed (`EnvironmentPage`'s `TickedPoll`). What the watcher says that
+ * matters stays: `ChangedFreshness` when the socket is up, lost or given
+ * up on, and `HeardChanges`, at most one a second, when something
+ * happened. A frame is never a message of its own.
  */
-export const exclude = [{ tag: "Ticked", component: "App" }];
+export const exclude = [
+  { tag: "Ticked", component: "App" },
+  { tag: "TickedPoll", component: "EnvironmentPage" },
+  { tag: "FinishedReading", component: "EnvironmentPage" },
+];

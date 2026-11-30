@@ -3,11 +3,17 @@
  * a workspace and an environment made for them, the address to send
  * webhooks to, and the settings that go with it.
  *
- * The documented promises: an account in no workspace gets a workspace,
+ * The documented promises: what happens in an environment is pushed to
+ * the dashboard, which says "Live" while it is (docs/relay.md, section 1,
+ * "Watchers"); an account in no workspace gets a workspace,
  * "Personal", with an environment, "production" (docs/definition.md,
  * "First login"); an API key works in one environment, and its secret is
  * shown once (docs/definition.md, "API keys"); the dashboard runs on the
  * API contract the CLI uses (docs/definition.md, "Dashboard").
+ *
+ * An environment a machine has run `dh listen` against is listed in the
+ * environment menu under "Linked from a machine", with the machine's name,
+ * and "online" while it listens (docs/relay.md, section 5).
  *
  * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
  * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
@@ -18,6 +24,7 @@ import * as Chrome from "../../support/Chrome.ts";
 import * as Http from "../../support/Http.ts";
 import { inChrome, signOut, submit } from "../../support/InChrome.ts";
 import { HostedStack } from "../../support/LocalStack.ts";
+import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
 import { Accounts } from "../../support/World.ts";
 
@@ -54,12 +61,17 @@ inChrome(
       const ingest = /curl -X POST (\S+)\/hello/.exec(command)?.[1] ?? "";
       expect(ingest).toStartWith(`${hosted.ingestUrl}/in/`);
 
-      // A webhook sent there is counted, with no reload.
+      // The page holds the environment's socket, opened with the session
+      // cookie from the dashboard's own origin: it says "Live", and from
+      // then on is not polled. A webhook sent there is counted, with no
+      // reload, well inside the minute a screen waits before reading again
+      // on its own: it was pushed.
+      yield* page.says("Live");
       const sent = yield* Http.send("POST", `${ingest}/hello`, {
         json: { hello: "world" },
       });
       expect(sent.status).toBe(200);
-      yield* page.says("Deliveries per hour", "30 seconds");
+      yield* page.says("Deliveries per hour", "10 seconds");
       expect(yield* page.shows("[data-slot=stat-value]")).toBe("1");
 
       // They make a key for the environment. Its secret is shown, and it
@@ -117,4 +129,38 @@ inChrome(
         ),
       ).toEqual([]);
     }),
+);
+
+inChrome(
+  "the environment menu lists an environment dh listen runs against as linked from that machine, online",
+  (chromePath) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const hosted = yield* HostedStack;
+        const owner = yield* Owner.signUp;
+        const place = yield* owner.environment("laptop");
+        const dh = yield* owner.cli({ environment: place });
+        const machine = `laptop-${yield* Names.word(6)}`;
+        const listening = yield* dh.start("listen", "--name", machine);
+        yield* listening.line(/^Listening to /, "30 seconds");
+
+        const page = yield* Chrome.launch(chromePath);
+        yield* page.navigate(`${hosted.webUrl}/app/env/${owner.production.id}`);
+        yield* page.says("Sign in to Durablehooks");
+        yield* submit(page, { email: owner.email, password: Owner.password });
+        const trigger = 'button[aria-label^="Environment:"]';
+        yield* page.shows(trigger);
+        yield* page.click(trigger);
+        yield* page.says("Linked from a machine");
+        // Its presence is asked once the menu is open: until it answers,
+        // the machine is said to have connected, never to be online.
+        yield* page.says("online");
+        const linked = yield* page.shows(
+          `[data-menu=environments] a[href$="/env/${place.id}"]`,
+        );
+        expect(linked).toContain(place.name);
+        expect(linked).toContain(machine);
+        expect(linked).toContain("online");
+      }),
+    ),
 );

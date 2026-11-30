@@ -1,4 +1,7 @@
-/** How workspaces, environments and API keys are shown in a terminal. */
+/**
+ * How workspaces, environments and API keys are shown in a terminal. With
+ * `--json` none of this is used: the API's encoding is printed as it is.
+ */
 import type { IssuedApiKey } from "@durablehooks/tenancy/application/ApiKeys";
 import type { ApiKey } from "@durablehooks/tenancy/domain/ApiKey";
 import type { Environment } from "@durablehooks/tenancy/domain/Environment";
@@ -6,6 +9,7 @@ import type { Member } from "@durablehooks/tenancy/domain/Member";
 import type { Principal } from "@durablehooks/tenancy/domain/Principal";
 import type { Workspace } from "@durablehooks/tenancy/domain/Workspace";
 import { DateTime, Redacted } from "effect";
+import { printable } from "./Printable.ts";
 
 export const workspaceLine = (workspace: Workspace): string =>
   `${workspace.id}  ${workspace.name}`;
@@ -14,9 +18,21 @@ export const workspaceLine = (workspace: Workspace): string =>
 export const memberLine = (member: Member): string =>
   [member.role.padEnd(6), member.email, member.name].join("  ");
 
-/** One line per environment: identifier, ingest path, name. */
+/**
+ * One line per environment: identifier, ingest path, name, and the machine
+ * `dh listen` last connected from, if one ever has. Only its name: whether
+ * it is there now is `dh listener`'s to say. The name is the machine's own
+ * choice, so it is printed without its control characters (`Printable.ts`).
+ */
 export const environmentLine = (environment: Environment): string =>
-  [environment.id, `/in/${environment.slug}`, environment.name].join("  ");
+  [
+    environment.id,
+    `/in/${environment.slug}`,
+    environment.name,
+    ...(environment.machine === null
+      ? []
+      : [`linked from ${printable(environment.machine.name)}`]),
+  ].join("  ");
 
 /** A new environment, with what to do with it next. */
 export const environmentCreated = (environment: Environment): string =>

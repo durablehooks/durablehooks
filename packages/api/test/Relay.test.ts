@@ -1,13 +1,15 @@
 /**
  * The relay's frames as text and back, the heartbeat, and the `Connect`
- * query: the codec `dh` and the environment object share.
+ * and `Watch` queries: the codec `dh`, the dashboard and the environment
+ * object share. And `eventOf`, which reads a watcher's `Change` as an
+ * event this build knows, or as none.
  */
 import { describe, expect, test } from "bun:test";
 import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
-import { Option, Schema } from "effect";
+import { DateTime, Option, Schema } from "effect";
 import * as Relay from "../src/Relay.ts";
 
 const deliveryId = DeliveryId.make("dlv_01M8F0TE5CYABT9AWXMDS4RYV2");
@@ -92,5 +94,168 @@ describe("Relay frames", () => {
     expect(
       Option.isSome(connect({ ...query, protocol: "1", listener: "lsn_x" })),
     ).toBe(false);
+  });
+});
+
+const at = DateTime.makeUnsafe(Date.UTC(2026, 10, 30, 9, 0, 0));
+
+const attemptRecorded = {
+  _tag: "AttemptRecorded",
+  attemptId: "att_01M8F0TE5CYABT9AWXMDS4RYV2",
+  deliveryId,
+  environmentId: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+  occurredAt: "2026-11-30T09:00:00.000Z",
+  number: 1,
+  succeeded: true,
+  responseStatus: 200,
+  deliveryStatus: "delivered",
+};
+
+/** A request received, as a row written before it carried the summary's rest. */
+const requestReceivedBefore = {
+  _tag: "RequestReceived",
+  requestId: "req_01M8F0TE5CYABT9AWXMDS4RYV2",
+  environmentId: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+  occurredAt: "2026-11-30T09:00:00.000Z",
+  method: "POST",
+  path: "/stripe",
+  bodySize: 2,
+};
+
+/** The same, as written since. */
+const requestReceived = {
+  ...requestReceivedBefore,
+  query: "a=1",
+  source: "stripe",
+  contentType: null,
+};
+
+const change = (kind: string, payload: Schema.Json) =>
+  new Relay.Change({
+    sequence: 7,
+    occurredAt: at,
+    kind,
+    subjectId: deliveryId,
+    payload,
+  });
+
+describe("a watcher's frames", () => {
+  const frames: ReadonlyArray<Relay.WatchDown> = [
+    new Relay.Watching({
+      heartbeatSeconds: 30,
+      reconnectWithinSeconds: 3600,
+      after: 6,
+      missed: false,
+    }),
+    change("AttemptRecorded", attemptRecorded),
+  ];
+  for (const frame of frames) {
+    test(`${frame._tag} goes down as text and comes back the same`, () => {
+      const text = Schema.encodeSync(Relay.WatchFrame)(frame);
+      expect(Schema.decodeUnknownSync(Relay.WatchFrame)(text)).toEqual(frame);
+    });
+  }
+
+  test("a change of a kind nobody here knows still decodes, as data", () => {
+    const text = JSON.stringify({
+      _tag: "Change",
+      sequence: 8,
+      occurredAt: "2026-11-30T09:00:00.000Z",
+      kind: "DeliveryTeleported",
+      subjectId: deliveryId,
+      payload: { _tag: "DeliveryTeleported", to: "the moon" },
+    });
+    const frame = Schema.decodeUnknownSync(Relay.WatchFrame)(text);
+
+    expect(frame).toMatchObject({ _tag: "Change", kind: "DeliveryTeleported" });
+  });
+
+  test("a listener's frames and a watcher's are apart", () => {
+    const watching = Schema.encodeSync(Relay.WatchFrame)(frames[0]!);
+    const welcome = Schema.encodeSync(Relay.DownFrame)(down[0]!);
+
+    expect(
+      Option.isNone(Schema.decodeUnknownOption(Relay.DownFrame)(watching)),
+    ).toBe(true);
+    expect(
+      Option.isNone(Schema.decodeUnknownOption(Relay.WatchFrame)(welcome)),
+    ).toBe(true);
+  });
+
+  test("the Watch query takes now or a sequence that is a whole number", () => {
+    const watch = Schema.decodeUnknownOption(Relay.Watch);
+    const events = (value: string) =>
+      Option.map(watch({ protocol: "1", events: value }), (q) => q.events);
+
+    expect(events("now")).toEqual(Option.some("now"));
+    expect(events("0")).toEqual(Option.some(0));
+    expect(events("42")).toEqual(Option.some(42));
+    for (const bad of ["-1", "1.5", "later", "", " 3", "0x10", "1e2", "007"]) {
+      expect(Option.isNone(events(bad))).toBe(true);
+    }
+    expect(Option.isNone(watch({ protocol: "2", events: "now" }))).toBe(true);
+  });
+});
+
+describe("eventOf", () => {
+  test("reads a change as the event it carries", () => {
+    const event = Relay.eventOf(change("AttemptRecorded", attemptRecorded));
+
+    expect(Option.getOrThrow(event)).toMatchObject({
+      _tag: "AttemptRecorded",
+      deliveryId,
+      deliveryStatus: "delivered",
+    });
+  });
+
+  test("reads an event written before a field was added", () => {
+    // `nextAttemptAt` was added with retries; the log is never rewritten.
+    expect(
+      Option.isSome(Relay.eventOf(change("AttemptRecorded", attemptRecorded))),
+    ).toBe(true);
+    expect(
+      Option.isSome(
+        Relay.eventOf(
+          change("AttemptRecorded", {
+            ...attemptRecorded,
+            nextAttemptAt: null,
+          }),
+        ),
+      ),
+    ).toBe(true);
+  });
+
+  test("reads a request received with the summary's rest, and one written before it", () => {
+    const now = Option.getOrThrow(
+      Relay.eventOf(change("RequestReceived", requestReceived)),
+    );
+    const before = Option.getOrThrow(
+      Relay.eventOf(change("RequestReceived", requestReceivedBefore)),
+    );
+
+    expect(now).toMatchObject({
+      _tag: "RequestReceived",
+      query: "a=1",
+      source: "stripe",
+      contentType: null,
+    });
+    expect(before._tag).toBe("RequestReceived");
+    expect(before).not.toHaveProperty("query");
+    expect(before).not.toHaveProperty("source");
+    expect(before).not.toHaveProperty("contentType");
+  });
+
+  test("says none for a kind it does not know, a payload that does not read, or one that is not its kind", () => {
+    expect(
+      Relay.eventOf(
+        change("DeliveryTeleported", { _tag: "DeliveryTeleported" }),
+      ),
+    ).toEqual(Option.none());
+    expect(
+      Relay.eventOf(change("AttemptRecorded", { _tag: "AttemptRecorded" })),
+    ).toEqual(Option.none());
+    expect(Relay.eventOf(change("RequestReceived", attemptRecorded))).toEqual(
+      Option.none(),
+    );
   });
 });

@@ -293,12 +293,18 @@ describe("DeliveriesPage", () => {
     next: null,
   });
   const open = () =>
-    Effect.tap(HtmlScene.make(DeliveriesPageNoDeps, { route, now }), (s) =>
-      Effect.sync(() => {
-        s.loaded("routing", routing())
-          .loaded("pending", counted(0))
-          .loaded("page", { items: [retrying(3).delivery], next: null });
+    Effect.tap(
+      HtmlScene.make(DeliveriesPageNoDeps, {
+        route,
+        now,
+        freshness: "live",
       }),
+      (s) =>
+        Effect.sync(() => {
+          s.loaded("routing", routing())
+            .loaded("pending", counted(0))
+            .loaded("page", { items: [retrying(3).delivery], next: null });
+        }),
     );
 
   it.effect("a row waiting for a retry says so, and when", () =>
@@ -421,7 +427,11 @@ describe("DeliveriesPage", () => {
     "a bulk replay cancelled asks for nothing, and one cut short says how far it got",
     () =>
       Effect.gen(function* () {
-        const story = yield* Story.make(DeliveriesPageNoDeps, { route, now });
+        const story = yield* Story.make(DeliveriesPageNoDeps, {
+          route,
+          now,
+          freshness: "live",
+        });
         story
           .loaded("routing", routing())
           .loaded("pending", counted(0))
@@ -505,6 +515,7 @@ describe("OverviewPage", () => {
       route: AppRoute.Overview({ params }),
       now,
       ingest,
+      freshness: "live",
     });
 
   it.effect(

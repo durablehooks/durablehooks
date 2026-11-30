@@ -26,11 +26,13 @@ import {
 import {
   EnvironmentNotFound,
   EnvironmentSlugMismatch,
+  entryOf,
   TenantDirectory,
   WorkspaceNotFound,
 } from "@durablehooks/tenancy/application/TenantDirectory";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
+import { LinkedMachine } from "@durablehooks/tenancy/domain/LinkedMachine";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { Reason } from "@durablehooks/tenancy/domain/OperatorAction";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
@@ -119,6 +121,7 @@ const acmeProduction = new Environment({
   name: "production",
   createdAt: DateTime.makeUnsafe(start),
   suspendedAt: null,
+  machine: null,
 });
 
 /** Acme's environment, with one key. */
@@ -615,7 +618,7 @@ describe("The directory across tenants", () => {
           ["tomas_100%@example.test", "member"],
         ],
       );
-      expect(acme.environments).toEqual([acmeProduction]);
+      expect(acme.environments).toEqual([entryOf(acmeProduction)]);
       expect(missing).toBeInstanceOf(WorkspaceNotFound);
     }).pipe(Effect.provide(controlPlaneLayer)),
   );
@@ -638,11 +641,52 @@ describe("The directory across tenants", () => {
           )
           .pipe(Effect.flip);
 
-        expect(record.environment).toEqual(acmeProduction);
+        expect(record.environment).toEqual(entryOf(acmeProduction));
         expect(record.workspace?.name).toBe("Acme");
         expect(record.keys).toEqual([key]);
         expect(JSON.stringify(record)).not.toContain("nobody-sees");
         expect(missing).toBeInstanceOf(EnvironmentNotFound);
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
+  it.effect(
+    "an operator is never shown which machine an environment was listened to from",
+    () =>
+      Effect.gen(function* () {
+        const directory = yield* TenantDirectory;
+        const environments = yield* EnvironmentRepository;
+        yield* acmeEnvironment;
+        yield* environments.setMachine(
+          acmeProduction.id,
+          new LinkedMachine({
+            name: "Mara's MacBook",
+            connectedAt: DateTime.makeUnsafe(start),
+          }),
+        );
+
+        const shown = [
+          yield* directory.getWorkspace(operator, WorkspaceId.make("org_acme")),
+          yield* directory.getEnvironment(operator, acmeProduction.id),
+          yield* directory.suspendEnvironment(operator, {
+            environmentId: acmeProduction.id,
+            reason,
+          }),
+          yield* directory.resumeEnvironment(operator, {
+            environmentId: acmeProduction.id,
+            reason,
+          }),
+        ];
+
+        // The tenant's own record has it; nothing an operator is given does.
+        expect(
+          Option.getOrThrow(yield* environments.findById(acmeProduction.id))
+            .machine?.name,
+        ).toBe("Mara's MacBook");
+        for (const answer of shown) {
+          const encoded = JSON.stringify(answer);
+          expect(encoded).not.toContain("MacBook");
+          expect(encoded).not.toContain("machine");
+        }
       }).pipe(Effect.provide(controlPlaneLayer)),
   );
 
@@ -713,7 +757,9 @@ describe("Suspending, resuming and deleting an environment", () => {
           })
           .pipe(Effect.flip);
 
-        const at = (environment: Environment) =>
+        const at = (environment: {
+          readonly suspendedAt: DateTime.Utc | null;
+        }) =>
           environment.suspendedAt &&
           DateTime.toEpochMillis(environment.suspendedAt);
         expect(at(suspended.environment)).toBe(start + hour);

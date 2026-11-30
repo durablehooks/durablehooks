@@ -12,11 +12,12 @@ import * as Since from "../domain/Since.ts";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
 import { pageSize } from "./ListRequests.ts";
+import * as WatchRules from "../domain/WatchRules.ts";
 import { DeliveriesTag } from "./tags.ts";
 
 /**
- * One page of an environment's deliveries, newest first. Read again every
- * few seconds while it is shown.
+ * One page of an environment's deliveries, newest first. Read again when
+ * the environment says something changed (`services/Watcher.ts`).
  */
 export class ListDeliveries extends Query.Service<ListDeliveries>()(
   "deliveries/ListDeliveries",
@@ -32,7 +33,7 @@ export class ListDeliveries extends Query.Service<ListDeliveries>()(
     success: DeliveryPage,
     error: Failure.Failure,
     staleTime: "3 seconds",
-    refetchInterval: "5 seconds",
+    refetchInterval: WatchRules.safetyRead,
     tags: [DeliveriesTag],
   },
 ) {

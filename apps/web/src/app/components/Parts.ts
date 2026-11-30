@@ -1,7 +1,7 @@
 /**
  * The pieces every screen says the same things with: a delivery's state,
- * a summary of a request's deliveries, what a destination answered, and
- * what a list shows when it could not be read. The look of each is the
+ * a summary of a request's deliveries, what a destination answered, what
+ * a list shows when it could not be read, and how fresh it is kept. The look of each is the
  * component library's; what they say is the dashboard's.
  */
 import type { DeliveryCounts } from "@durablehooks/delivery/domain/DeliveryCounts";
@@ -13,9 +13,10 @@ import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
 import { Code } from "#ui/code";
 import { State } from "#ui/state";
-import { Dot, DotRow, Status, type Tone } from "#ui/status";
+import { Dot, DotRow, Live, Status, type Tone } from "#ui/status";
 import * as Format from "#lib/format";
 import * as DeliveryState from "../domain/DeliveryState.ts";
+import * as WatchRules from "../domain/WatchRules.ts";
 import { AppRoute, href } from "../routes.ts";
 import type { Failure } from "../services/Failure.ts";
 
@@ -169,4 +170,19 @@ export const Problem = <M>(h: Html.H<M>, failure: Failure | undefined) =>
             .attrs({ href: href(AppRoute.Home()), target: "_top" })
             .children("Sign in again")
         : undefined,
+  });
+
+/**
+ * How fresh a screen is kept, in its header: "Live", with its pulse, only
+ * while the environment pushes what happens (`services/Watcher.ts`), and
+ * otherwise what is true instead, that the screen is read again every few
+ * seconds, or that a reload is needed to be pushed to again.
+ */
+export const Freshness = <M>(h: Html.H<M>, freshness: WatchRules.Freshness) =>
+  Live(h, {
+    live: freshness === "live",
+    quiet:
+      freshness === "reload"
+        ? `Refreshing every ${WatchRules.pollEverySeconds}s. Reload for live updates`
+        : `Refreshing every ${WatchRules.pollEverySeconds}s`,
   });

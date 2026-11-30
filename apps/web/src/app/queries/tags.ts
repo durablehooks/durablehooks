@@ -16,3 +16,5 @@ export const KeysTag = Query.Tag("keys");
  * the counts. A replay changes all of them.
  */
 export const DeliveriesTag = Query.Tag("deliveries");
+/** The routing an environment has applied. */
+export const RoutingTag = Query.Tag("routing");

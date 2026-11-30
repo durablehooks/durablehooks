@@ -11,14 +11,16 @@ import { DateTime, Effect, Layer, Schema } from "effect";
 import * as Since from "../domain/Since.ts";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
+import * as WatchRules from "../domain/WatchRules.ts";
 import { DeliveriesTag } from "./tags.ts";
 
 /** How many rows a page of a list shows. */
 export const pageSize = 25;
 
 /**
- * One page of an environment's requests, newest first. Read again every
- * few seconds while it is shown, so new webhooks appear as they arrive.
+ * One page of an environment's requests, newest first. Read again when
+ * the environment says something changed (`services/Watcher.ts`), so new
+ * webhooks appear as they arrive.
  */
 export class ListRequests extends Query.Service<ListRequests>()(
   "requests/ListRequests",
@@ -34,7 +36,7 @@ export class ListRequests extends Query.Service<ListRequests>()(
     success: RequestPage,
     error: Failure.Failure,
     staleTime: "3 seconds",
-    refetchInterval: "5 seconds",
+    refetchInterval: WatchRules.safetyRead,
     tags: [DeliveriesTag],
   },
 ) {

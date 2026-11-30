@@ -10,7 +10,10 @@ arrived.
 
 **Requests** lists every webhook the environment received, newest first,
 with its source, path, size and when it arrived, and how its deliveries
-went. It stays up to date while it is open (**Live**). Narrow it with:
+went. It stays up to date while it is open: **Live** means a new webhook
+shows the moment it arrives, without a reload. If the dashboard cannot keep
+its connection to the environment, it says **Refreshing every 5s** instead,
+and reads the list again every five seconds until it can. Narrow it with:
 
 | Filter         | Choices                                                          |
 | -------------- | ---------------------------------------------------------------- |

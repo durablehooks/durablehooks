@@ -8,6 +8,17 @@
  * web address `bun run dev` prints. A list is "Live": it shows a new
  * webhook within a few seconds, with no reload.
  *
+ * "Live" means pushed (docs/relay.md, section 1, "Watchers"): it says so
+ * only while the page holds the environment's socket, and then the lists
+ * are not polled, only read again now and then (once a minute) in case
+ * something was missed. So a webhook shown within ten seconds of being
+ * sent, once the page says "Live", was pushed. The socket is the page's
+ * own origin, which its content security policy (`connect-src 'self'`)
+ * allows: "Live" is said only once the first frame has come over it.
+ *
+ * The bar names the machine `dh listen` runs on while it listens, with
+ * sign-in off as with it on (docs/relay.md, section 5).
+ *
  * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
  * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
@@ -15,6 +26,7 @@ import { expect } from "bun:test";
 import { Effect } from "effect";
 import { Acme } from "../../support/Acme.ts";
 import * as Chrome from "../../support/Chrome.ts";
+import * as Dh from "../../support/Dh.ts";
 import * as Http from "../../support/Http.ts";
 import { fontOrigins, inChrome } from "../../support/InChrome.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
@@ -89,4 +101,57 @@ inChrome(
         ),
       ).toEqual([]);
     }),
+);
+
+inChrome(
+  "a webhook shows in the open Requests list as it arrives, pushed, not polled",
+  (chromePath) =>
+    Effect.gen(function* () {
+      const open = yield* OpenStack;
+      const environment = yield* Names.environment;
+      const page = yield* Chrome.launch(chromePath);
+      yield* page.navigate(`${open.webUrl}/app/env/${environment}/requests`);
+      yield* page.says("No requests yet");
+      // Live once the socket is up: from then on nothing is polled.
+      yield* page.says("Live");
+      expect(yield* page.shows("[data-live]")).toBe("Live");
+
+      const path = `/stripe/pushed-${yield* Names.word(6)}`;
+      const sent = yield* Http.send(
+        "POST",
+        `${open.ingestUrl}/in/${environment}${path}`,
+        { json: { type: "invoice.paid" } },
+      );
+      expect(sent.status).toBe(200);
+      // Well inside the minute a list waits before reading again on its
+      // own: only the push can have shown it.
+      yield* page.says(path, "10 seconds");
+      expect(yield* page.shows("[data-live]")).toBe("Live");
+    }),
+);
+
+inChrome(
+  "the bar names the machine dh listen runs on, while it listens",
+  (chromePath) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const open = yield* OpenStack;
+        const environment = yield* Names.environment;
+        const dh = yield* Dh.make({ local: open, environment });
+        const machine = `box-${yield* Names.word(6)}`;
+        const listening = yield* dh.start(
+          "listen",
+          "--local",
+          "--name",
+          machine,
+        );
+        yield* listening.line(/^Listening to /, "30 seconds");
+
+        const page = yield* Chrome.launch(chromePath);
+        yield* page.navigate(`${open.webUrl}/app/env/${environment}`);
+        yield* page.says("Sign-in off");
+        yield* page.says(machine);
+        yield* page.says("online");
+      }),
+    ),
 );

@@ -1,6 +1,7 @@
 /**
  * Workspaces, environments and API keys, run for real against SQLite in
- * memory: who can create what, and who is refused.
+ * memory: who can create what, and who is refused; and the machine an
+ * environment was last listened to from, as the directory keeps it.
  */
 import { describe, expect } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -10,15 +11,18 @@ import {
   ApiKeyNotFound,
   ApiKeys,
 } from "@durablehooks/tenancy/application/ApiKeys";
+import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
 import { useRecordedEvery } from "@durablehooks/tenancy/domain/ApiKey";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
+import { LinkedMachine } from "@durablehooks/tenancy/domain/LinkedMachine";
 import { Anyone, KeyHolder } from "@durablehooks/tenancy/domain/Principal";
-import { DateTime, Effect, Option, Redacted } from "effect";
+import { DateTime, Effect, Layer, Option, Redacted } from "effect";
 import { TestClock } from "effect/testing";
 import { ControlDatabase } from "../src/ControlDatabase.ts";
-import { apiKeys } from "../src/schema.ts";
+import * as EnvironmentRepositoryD1 from "../src/EnvironmentRepositoryD1.ts";
+import { apiKeys, environments as environmentsTable } from "../src/schema.ts";
 import { mara, TestLayer, tomas } from "./support.ts";
 
 const start = Date.UTC(2026, 10, 27, 12, 0, 0);
@@ -151,6 +155,133 @@ describe("Workspaces and environments", () => {
         const refusal = yield* workspaces.list(anyone).pipe(Effect.flip);
 
         expect(refusal).toBeInstanceOf(Forbidden);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+describe("The machine an environment was last listened to from", () => {
+  const machineOf = (id: EnvironmentId) =>
+    Effect.gen(function* () {
+      const environments = yield* Environments;
+      return (yield* environments.get(mara, id)).machine;
+    });
+
+  /** The tenancy use cases, and the repository itself on the same database. */
+  const WithRepository = EnvironmentRepositoryD1.layer.pipe(
+    Layer.provideMerge(TestLayer),
+  );
+
+  it.effect("a new environment has none", () =>
+    Effect.gen(function* () {
+      const { environment } = yield* maraEnvironment;
+
+      expect(environment.machine).toBeNull();
+      expect(yield* machineOf(environment.id)).toBeNull();
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "the write is read back with the environment, and a second replaces the first",
+    () =>
+      Effect.gen(function* () {
+        const repository = yield* EnvironmentRepository;
+        const db = yield* ControlDatabase;
+        const { workspace, environment } = yield* maraEnvironment;
+        const desk = new LinkedMachine({
+          name: "desk",
+          connectedAt: DateTime.makeUnsafe(start),
+        });
+        const laptop = new LinkedMachine({
+          name: "Mara's MacBook",
+          connectedAt: DateTime.makeUnsafe(start + 60_000),
+        });
+
+        yield* repository.setMachine(environment.id, desk);
+        const first = yield* machineOf(environment.id);
+        yield* repository.setMachine(environment.id, laptop);
+        const rows = yield* db.select().from(environmentsTable);
+
+        expect(first).toEqual(desk);
+        expect(yield* machineOf(environment.id)).toEqual(laptop);
+        expect(
+          (yield* repository.listByWorkspace(workspace.id))[0]?.machine,
+        ).toEqual(laptop);
+        // Only the machine changed: the rest of the row is as it was.
+        expect(rows).toEqual([
+          {
+            id: environment.id,
+            workspaceId: workspace.id,
+            slug: environment.slug,
+            name: "production",
+            createdAt: DateTime.toEpochMillis(environment.createdAt),
+            suspendedAt: null,
+            machineName: "Mara's MacBook",
+            machineConnectedAt: start + 60_000,
+          },
+        ]);
+      }).pipe(Effect.provide(WithRepository)),
+  );
+
+  it.effect("writing one for an environment not there changes nothing", () =>
+    Effect.gen(function* () {
+      const repository = yield* EnvironmentRepository;
+      const { environment } = yield* maraEnvironment;
+
+      yield* repository.setMachine(
+        unknownEnvironment,
+        new LinkedMachine({
+          name: "desk",
+          connectedAt: DateTime.makeUnsafe(start),
+        }),
+      );
+
+      expect(yield* repository.findById(unknownEnvironment)).toEqual(
+        Option.none(),
+      );
+      expect(yield* machineOf(environment.id)).toBeNull();
+    }).pipe(Effect.provide(WithRepository)),
+  );
+
+  it.effect(
+    "the use case records the machine and the time it connected, for whoever was let in",
+    () =>
+      Effect.gen(function* () {
+        const environments = yield* Environments;
+        const keys = yield* ApiKeys;
+        yield* TestClock.setTime(start);
+        const { environment, secret } = yield* maraKey;
+        const holder = Option.getOrThrow(yield* keys.authenticate(secret));
+
+        yield* environments.recordMachine(mara, environment.id, "desk");
+        const bySession = yield* environments.get(mara, environment.id);
+        yield* TestClock.adjust("5 minutes");
+        yield* environments.recordMachine(holder, environment.id, "ci runner");
+
+        expect(bySession.machine).toEqual(
+          new LinkedMachine({
+            name: "desk",
+            connectedAt: DateTime.makeUnsafe(start),
+          }),
+        );
+        expect((yield* environments.get(mara, environment.id)).machine).toEqual(
+          new LinkedMachine({
+            name: "ci runner",
+            connectedAt: DateTime.makeUnsafe(start + 5 * 60_000),
+          }),
+        );
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "with sign-in off there is no directory, and nothing is written",
+    () =>
+      Effect.gen(function* () {
+        const environments = yield* Environments;
+        const { environment } = yield* maraEnvironment;
+
+        yield* environments.recordMachine(new Anyone(), environment.id, "desk");
+
+        expect(yield* machineOf(environment.id)).toBeNull();
       }).pipe(Effect.provide(TestLayer)),
   );
 });

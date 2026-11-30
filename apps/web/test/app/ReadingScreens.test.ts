@@ -41,6 +41,7 @@ describe("OverviewPage", () => {
       route: AppRoute.Overview({ params }),
       now,
       ingest,
+      freshness: "live",
     });
 
   it.effect("sums up the window: received, delivered, failed, response", () =>
@@ -145,6 +146,7 @@ describe("DeliveriesPage", () => {
       const s = yield* HtmlScene.make(DeliveriesPageNoDeps, {
         route: AppRoute.Deliveries({ params, search: { status: "failed" } }),
         now,
+        freshness: "live",
       });
       s.loaded("routing", routing())
         .loaded("failed", { count: 40, more: false })
@@ -191,6 +193,7 @@ describe("DeliveriesPage", () => {
           search: { status: "failed", before: deliveryId(9) },
         }),
         now,
+        freshness: "live",
       });
       s.loaded("routing", routing())
         .loaded("failed", { count: 0, more: false })

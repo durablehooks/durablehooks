@@ -97,11 +97,14 @@ configuration, and none needs a Cloudflare account:
 apps/          thin deployables: wiring only, no business rules
   ingest/        Worker: the public endpoint senders post to
   api/           Worker: serves the management API contract, sign-in, and the
-                 relay's upgrade
+                 relay's upgrade, with the origins a session cookie may act
+                 from (`TrustedOrigins.ts`)
   environment/   the environment Durable Object, the Worker that hosts it,
                  the dispatch queue, and the object's side of the relay's
                  socket (`RelaySockets.ts`, `ListenerAttachment.ts`,
-                 `PrincipalHeader.ts`)
+                 `PrincipalHeader.ts`), and of a watcher's, which is sent
+                 the change log as it is written (`WatcherSockets.ts`, its
+                 rules in `Watcher.ts`)
   dispatcher/    Worker: takes deliveries off the queue and sends them
   admin/         Worker: the control plane, for whoever runs the hosted
                  service, on its own origin: the admin API, operators'
@@ -197,8 +200,11 @@ DevTools.ts  the switch for Effect UI's devtools, in development only
 
 Inside the dashboard (`src/app`): `pages/` has one component per screen, in
 folders that follow the address; `queries/` the reads, one `Query` each;
-`services/` the two things it talks to (the API client and the sign-in
-system's endpoints); `domain/` pure helpers; `components/` what screens
+`services/` the three things it talks to (the API client, the sign-in
+system's endpoints, and `Watcher`, the environment's socket that says what
+changed); `domain/` pure helpers (`WatchRules.ts` is what the socket's
+frames and closes lead to, and every timing of how fresh the screens are
+kept); `components/` what screens
 share that knows about webhooks (a delivery's status, a list's filter);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
@@ -296,6 +302,11 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    `EnvironmentLive.ts`) and answers every call with `EnvironmentGone`:
    ingest answers it as an unknown address and forgets the slug, the API
    as an environment that never existed, the dispatcher drops the message.
+10. Each step above that changes something writes its event to the
+    environment's change log in the same transaction. When the call that
+    wrote it ends, the object sends every watcher's socket (`dh tail`, the
+    dashboard) the rows after the sequence that socket was last sent
+    (`publish`, docs/relay.md, "Watchers").
 
 Contexts never import each other. `EnvironmentLive.ts` hosts both and joins
 them: it is the only place that knows routing's answer becomes delivery's
@@ -325,21 +336,40 @@ tests set. The API, ingest and admin Workers all read that switch.
 - **The dashboard.** A browser never calls the API Worker's address. It
   calls the web Worker's, which passes `/v1` and `/api/auth` on over a
   service binding (`apps/web/src/worker/Forwarded.ts`), so the session cookie
-  belongs to the dashboard's own origin. The dashboard asks who is looking
+  belongs to the dashboard's own origin. A WebSocket upgrade on those paths
+  (the relay's) is passed on too, as the raw request, so the API Worker's
+  101 and its socket come back whole. The dashboard asks who is looking
   first (`GetViewer`): `Local` when sign-in is off, and otherwise a person
   or nobody, and someone signed out is shown the way in at whatever address
-  they opened.
+  they opened. While it shows an environment it holds that environment's
+  watcher socket (`services/Watcher.ts`, docs/relay.md, section 1), on its
+  own origin with the scheme made `ws`/`wss`: the browser sends the
+  session cookie, the API Worker lets it in only from the dashboard's
+  `Origin`, and script holds no credential for it.
 - **The relay.** `dh listen` upgrades
   `/v1/environments/<id>/relay` on the API Worker, beside the `HttpApi`
-  router, with the credential every command sends, as a bearer token. The
+  router, with the credential every command sends, as a bearer token. A
+  watcher (`dh tail`, the dashboard) upgrades the same path with `events`
+  in the query; the dashboard's goes through the web Worker and carries its
+  session cookie, since a browser cannot set a header on a WebSocket. The
   API Worker resolves the principal exactly as `Authentication` does (one
-  piece of code, `apps/api/src/Principals.ts`), checks
-  `Access.toEnvironment`, and passes the upgrade to the object with the
-  principal in a header it sets itself
+  piece of code, `apps/api/src/Principals.ts`), refuses a credential that
+  is not in an `Authorization` header (a cookie) unless the `Origin` is the
+  dashboard's (the web origin alone, never the admin origin's:
+  `apps/api/src/TrustedOrigins.ts`), checks `Access.toEnvironment`, and passes the upgrade to the object
+  with the principal in a header it sets itself
   (`apps/environment/src/PrincipalHeader.ts`, a contract between our own
   Workers, not the client's), replacing any the caller sent. A refusal is
-  a 401 or 403 with the API's own error body and never wakes the object. A socket lives at most an
-  hour, so access is checked again within one.
+  a 401 or 403 with the API's own error body and never wakes the object. A
+  socket lives at most an hour, so access is checked again within one.
+  When the object accepts a listener's socket (a 101 for a `Connect`
+  query, never a watcher's), the API Worker records the machine's name and
+  the time on the environment's row in the directory
+  (`Environments.recordMachine`) before passing the 101 on, bounded, and
+  logs and passes over a control database that cannot answer: the upgrade
+  never fails for it. Every answer that carries an environment carries it
+  as `machine` ("linked from a machine"). It is never cleared; whether the
+  machine is online is the object's `presence`.
 - **The CLI's target.** Which API, credential and environment a command
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
   environment variables and the file `dh` keeps (`Credentials.ts`). Change
@@ -389,7 +419,12 @@ tests set. The API, ingest and admin Workers all read that switch.
   the object, as the API Worker does, and copies into the admin contract's
   own Schemas field by field (`apps/admin/src/OperatorView.ts`): an operator
   is never shown a webhook's body or headers, nor any of a destination's URL
-  but its host. Never pass a public API type through to `AdminApi`.
+  but its host, nor which machine listens (only whether one does). Never
+  pass a public API type through to `AdminApi`. The directory's record
+  reaches an operator as `EnvironmentEntry` (`TenantDirectory.ts`), copied
+  field by field from tenancy's `Environment` by `entryOf`, so a field added
+  to `Environment`, such as its `machine`, reaches the control plane only
+  if it is added there too.
   An operator suspends, resumes and deletes an environment through
   `TenantDirectory`, which reaches the object through the
   `EnvironmentStore` port (the admin Worker implements it on
@@ -420,7 +455,9 @@ tests set. The API, ingest and admin Workers all read that switch.
 - **The control database** is one D1 database. Better Auth owns its tables
   (users, sessions, organizations, members, device codes) and migrates them
   when the stack deploys. Ours (`environments`, `api_keys`, `operator_log`,
-  `sign_up_allowlist`, `disabled_accounts`) are in `adapters/d1`. A
+  `sign_up_allowlist`, `disabled_accounts`) are in `adapters/d1`;
+  `environments` also keeps the machine each was last listened to from
+  (`machine_name`, `machine_connected_at`). A
   workspace is a Better Auth organization: it is created through Better
   Auth, and membership is read from its `member` table. The admin Worker
   binds it too, for the operator log and its use cases, and reads Better
@@ -560,7 +597,11 @@ what a screen looks like; the devtools show what it holds and why.
   and look at it. The Commands are real: a message that issues a key
   issues one, on whatever stack the page is on.
 - **Keep the log readable.** The App's five-second clock is not recorded
-  (`exclude` in `DevTools.ts`). While investigating, `set_recording`
+  (`exclude` in `DevTools.ts`), nor is `EnvironmentPage`'s `TickedPoll`,
+  the five-second poll while nothing is pushed, nor its `FinishedReading`,
+  which follows every read. What the watcher says that
+  matters is: `ChangedFreshness` (the socket up, lost, given up on) and
+  `HeardChanges` (at most one a second), each with its `ReadAgain`. While investigating, `set_recording`
   stops more, by message, component or subtree, until the tab closes.
   Give a new identifier field one of the names in `fields` there, or add
   its name, so its value shows beside its entries.
@@ -962,6 +1003,28 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   (`...dialogs(environment)`).
 - **A count shown beside a label needs a space of its own,** or a screen
   reader hears "Failed40". Give the space as a child, not as CSS.
+- **A dashboard query does not poll on its own.** What happens in an
+  environment is pushed (`services/Watcher.ts`): `EnvironmentPage` turns
+  it into `ReadAgain`, which invalidates `DeliveriesTag` or `RoutingTag`,
+  and while the socket is down the watcher asks every five seconds the
+  same way. A query of an environment's data carries the tag of what it
+  reads and `refetchInterval: WatchRules.safetyRead`, a minute, as a
+  safety net. Give it a five-second interval and it polls even while the
+  page says **Live**; give it no tag and nothing pushed ever reaches it.
+  Only presence (`GetPresence`) polls, because it is not in the change log.
+- **Invalidating a query restarts a read of it in flight.** The cache
+  interrupts the fetch and starts another, so a tag invalidated more often
+  than its reads take is never read to the end. `EnvironmentPage` asks for
+  one `ReadAgain` at a time for that reason: it is issued with
+  `Command.afterRefetch`, and what is asked for meanwhile waits for
+  `FinishedReading` (`WatchRules.ask`, `landed`). Do not run `ReadAgain`
+  past that, and in a story end its wait with `loaded` on a query of the
+  page's own that it invalidated.
+- **"Live" is said only while the socket is up.** Screens draw it with
+  `Freshness` (`components/Parts.ts`) from the `freshness` prop
+  `EnvironmentPage` passes them, never with `Live` from `#ui/status`
+  directly. A journey that waits for "Live" before it sends a webhook
+  proves the push: then nothing else would show it within a minute.
 - **A Worker that must name another's address is given it by the stack.**
   `alchemy.run.ts` binds the web Worker's `url` into the API Worker
   (`apps/api/src/WebOrigin.ts`: trusted origin, where `/device` sends
@@ -1046,7 +1109,8 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   pause and a purge take it back through too): a second caller would move
   the sweep's wake-up. The relay sets
   none: everything it must do later is a pending delivery's `dueAt`, which
-  the sweep already wakes for. Alchemy's `makeCallback` and `scheduleEvent`
+  the sweep already wakes for, and a watcher's old socket is closed when
+  `publish` next comes across it. Alchemy's `makeCallback` and `scheduleEvent`
   keep their jobs on the same native alarm, so they are out too.
 - **The object's runtime handlers are not checked by the types.** `fetch`,
   `alarm` and the `webSocket*` handlers are returned beside the calls of
@@ -1057,15 +1121,29 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   replaced socket stays listed for a while, and a closed laptop's stays
   open on the server until the network gives up. Pick the listener's
   socket only through `listener` in `RelaySockets.ts`: presence, the
-  nudge, the takeover and who may `Take` all go through it.
+  nudge, the takeover and who may `Take` all go through it. Watchers go
+  through `watchers` in `WatcherSockets.ts` the same way.
 - **The heartbeat is the runtime's auto-response,** a text `ping` answered
   `pong` without waking the object. Alchemy's RPC-over-WebSocket transport
   insists on owning that pair, so it cannot share the environment object
   with the relay.
-- **An upgrade does not pass through the web Worker.** Its forwarder passes
-  `/v1` on as ordinary requests, so it refuses a relay upgrade with a 400
-  (`upgradeRefused`). Give `dh` the API Worker's address (`api.<domain>`),
-  not the site's.
+- **An upgrade through the web Worker is not forwarded like a request.**
+  Its forwarder re-sends a request through an HTTP client, which turns a
+  101 into an ordinary response and loses the socket. So an upgrade on a
+  forwarded path goes to the service binding raw (`passUpgrade` in
+  `WebWorker.ts`, through Alchemy's `fromCloudflareFetcher`). Keep it so if
+  you change the forwarder. `dh` is still given the API Worker's own
+  address (`api.<domain>`).
+- **Every call of the environment object that writes to the change log is
+  followed by `publish`,** which sends watchers the rows written since
+  each was last sent any (`published` in `EnvironmentLive.ts`). Nothing in
+  the contexts announces a write: a new call, alarm path or socket frame
+  that can write must be wrapped too, or watchers see its rows only when
+  something else writes. `publish` never fails the call it follows.
+- **A watcher's socket is never a listener's.** It is tagged `watcher`,
+  and everything about listeners reads only sockets tagged `listener`.
+  `webSocketMessage` in `EnvironmentLive.ts` sends a watcher's frames to
+  `WatcherSockets.ts` by its tag; a watcher may send only `ping`.
 - **CI deploys `prod` with a token that can do only what the stack does
   today.** A new kind of Cloudflare resource or binding (an R2 bucket, a KV
   namespace, a custom domain) needs its permission added to that token

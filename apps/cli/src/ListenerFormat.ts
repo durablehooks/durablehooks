@@ -1,10 +1,13 @@
 /**
  * How `dh listener` shows who is listening to an environment through the
- * relay, for a person. `--json` prints the API's own encoding instead.
+ * relay, for a person. `--json` prints the API's own encoding instead. The
+ * machine's name is its own choice, so it is printed without its control
+ * characters (`Printable.ts`).
  */
 import type { Presence } from "@durablehooks/api/Presence";
 import type { Principal } from "@durablehooks/tenancy/domain/Principal";
 import { DateTime } from "effect";
+import { printable } from "./Printable.ts";
 
 const who = (principal: Principal): string => {
   switch (principal._tag) {
@@ -23,7 +26,7 @@ export const presence = (found: Presence): string => {
     return "Nobody is listening to this environment. Start `dh listen` to receive its deliveries here.";
   }
   return [
-    `${listening.machine} is listening${
+    `${printable(listening.machine)} is listening${
       listening.online
         ? ", online."
         : `, but has not been heard from since ${DateTime.formatIso(listening.heardAt)}.`

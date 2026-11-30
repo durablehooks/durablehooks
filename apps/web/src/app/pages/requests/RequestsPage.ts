@@ -11,7 +11,6 @@ import { AsyncResult } from "effect/reactivity";
 import { Code, Method } from "#ui/code";
 import { Page, PageHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
-import { Live } from "#ui/status";
 import {
   RowLink,
   Table,
@@ -24,7 +23,13 @@ import {
 } from "#ui/table";
 import { Filter } from "../../components/Filter.ts";
 import { Filters, Pager } from "#ui/listing";
-import { DeliverySummary, failureOf, Problem } from "../../components/Parts.ts";
+import {
+  DeliverySummary,
+  failureOf,
+  Freshness,
+  Problem,
+} from "../../components/Parts.ts";
+import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Format from "#lib/format";
 import * as Since from "../../domain/Since.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
@@ -52,7 +57,12 @@ const deliveriesChoices = [
 
 export const RequestsPageNoDeps = Html.component({
   name: "RequestsPage",
-  props: Schema.Struct({ route: RequestsRoute, now: Schema.DateTimeUtc }),
+  props: Schema.Struct({
+    route: RequestsRoute,
+    now: Schema.DateTimeUtc,
+    /** How fresh the environment's screens are kept (`EnvironmentPage`). */
+    freshness: WatchRules.Freshness,
+  }),
   // The address is the only copy of what narrows the list, and the list
   // itself is the query's result: there is nothing left to keep.
   model: Schema.Struct({}),
@@ -164,7 +174,7 @@ export const RequestsPageNoDeps = Html.component({
       PageHeader(h, {
         title: "Requests",
         description: "Every webhook this environment received, as it arrived.",
-        actions: search.before === undefined && Live(h),
+        actions: search.before === undefined && Freshness(h, h.props.freshness),
       }),
       Filters(h).children(
         Filter(h, {

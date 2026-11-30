@@ -136,7 +136,7 @@ describe("the paths passed on to the API", () => {
     expect(isForwarded("/assets/main.css")).toBe(false);
   });
 
-  it("are never asked to upgrade: a WebSocket is told apart by its header", () => {
+  it("tell a WebSocket upgrade apart by its header, to pass it on whole", () => {
     expect(isUpgrade({ upgrade: "websocket" })).toBe(true);
     expect(isUpgrade({ upgrade: "WebSocket" })).toBe(true);
     expect(isUpgrade({ upgrade: "h2c" })).toBe(false);

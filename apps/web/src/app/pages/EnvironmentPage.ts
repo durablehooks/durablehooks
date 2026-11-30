@@ -4,14 +4,36 @@
  * among the person's workspaces, and says so when it is not there. One an
  * operator suspended says so above every screen.
  *
+ * It holds the environment's watcher (`services/Watcher.ts`) for as long
+ * as the environment is shown, whichever tab is open: one socket per
+ * environment, not one per list, closed when the environment is left or
+ * the person signs out, since then this is no longer drawn. What the
+ * watcher says becomes reads: a change makes everything it touches read
+ * again through the queries' tags (`ReadAgain`), so filters, pages and
+ * counts stay right, and how fresh that keeps the screens is passed to
+ * each, for its "Live".
+ *
+ * It asks for one read at a time: a change that arrives while a read is
+ * under way is read when that one lands (`FinishedReading`), because
+ * asking sooner restarts the read in flight, and a list slower than the
+ * changes would never be brought up to date.
+ *
+ * That freshness is kept in the Model, with whether a read is under way
+ * and what waits for it, though the Model is otherwise
+ * what the person did. It is not fetched data, and not part of the
+ * address: it is what this page's own Subscription reported about the
+ * socket this page holds, and it ends with the page. Kept here, the
+ * devtools show each change of it, and a story can drive it. It is not
+ * restored: after Back, the socket is a new one.
+ *
  * A stack with sign-in off has one environment and no accounts, so there
  * it shows the environment the address names, and looks nothing up.
  */
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import type { Environment } from "@durablehooks/tenancy/domain/Environment";
-import { Component } from "@effect/ui";
+import { Command, Component, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { Schema } from "effect";
+import { Effect, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { Badge } from "#ui/badge";
@@ -25,9 +47,11 @@ import { EnvironmentBar } from "../components/EnvironmentBar.ts";
 import { failureOf, Problem } from "../components/Parts.ts";
 import * as Format from "#lib/format";
 import { Viewer } from "../domain/Viewer.ts";
+import * as WatchRules from "../domain/WatchRules.ts";
 import { CountDeliveries } from "../queries/CountDeliveries.ts";
 import { GetAddresses } from "../queries/GetAddresses.ts";
 import { find, ListPlaces } from "../queries/ListPlaces.ts";
+import { DeliveriesTag, RoutingTag } from "../queries/tags.ts";
 import { AppRoute, EnvironmentRoute, href } from "../routes.ts";
 import { ConnectionsPage } from "./connections/ConnectionsPage.ts";
 import { DeliveriesPage } from "./deliveries/DeliveriesPage.ts";
@@ -35,6 +59,7 @@ import { OverviewPage } from "./overview/OverviewPage.ts";
 import { RequestPage } from "./requests/RequestPage.ts";
 import { RequestsPage } from "./requests/RequestsPage.ts";
 import { SettingsPage } from "./settings/SettingsPage.ts";
+import { type Signal, Watcher } from "../services/Watcher.ts";
 
 const tabs = [
   ["Overview", "Overview"],
@@ -48,6 +73,72 @@ const tabs = [
 const tabOf = (route: EnvironmentRoute): (typeof tabs)[number][0] =>
   route._tag === "Request" ? "Requests" : route._tag;
 
+/** What the reads a change asks for say: which tags to read again. */
+const reads = { deliveries: Schema.Boolean, routing: Schema.Boolean };
+
+export const EnvironmentPageMessage = UiSchema.TaggedEnum({
+  /** The watcher says how fresh the screens are kept now. */
+  ChangedFreshness: { freshness: WatchRules.Freshness },
+  /** Something happened in the environment: read what it touched. */
+  HeardChanges: reads,
+  /**
+   * Nothing is pushed, and it is time to ask again. Every few seconds, so
+   * the devtools leave it out (`DevTools.ts`).
+   */
+  TickedPoll: reads,
+  /**
+   * The reads `ReadAgain` asked for have landed, or took too long to wait
+   * for. One for every read, so the devtools leave it out too.
+   */
+  FinishedReading: {},
+});
+type EnvironmentPageMessage = typeof EnvironmentPageMessage.Type;
+
+/**
+ * Reads again what a change touched, on every screen that shows it: its
+ * body does nothing, and its run invalidates the tags. It is issued with
+ * `Command.afterRefetch`, so `FinishedReading` arrives when those reads
+ * have landed: the page asks for one read at a time
+ * (`WatchRules.ask`), because asking again restarts a read in flight.
+ */
+export class ReadAgain extends Command.Service<ReadAgain>()(
+  "environment/ReadAgain",
+  {
+    args: { environmentId: EnvironmentId.EnvironmentId, ...reads },
+    success: EnvironmentPageMessage,
+    invalidates: ({ deliveries, routing }) => [
+      ...(deliveries ? [DeliveriesTag] : []),
+      ...(routing ? [RoutingTag] : []),
+    ],
+  },
+) {
+  static readonly layer = this.toLayer(() =>
+    Effect.succeed(EnvironmentPageMessage.FinishedReading()),
+  );
+}
+
+/** `ReadAgain`, answered once what it invalidated has been read. */
+const readAgain = (
+  environmentId: EnvironmentId.EnvironmentId,
+  asked: WatchRules.Reads,
+) =>
+  ReadAgain.make({ environmentId, ...asked }).pipe(
+    Command.afterRefetch(WatchRules.readWithin),
+  );
+
+const toMessage = (signal: Signal): EnvironmentPageMessage => {
+  switch (signal._tag) {
+    case "Freshness":
+      return EnvironmentPageMessage.ChangedFreshness({
+        freshness: signal.freshness,
+      });
+    case "Pushed":
+      return EnvironmentPageMessage.HeardChanges(signal.reads);
+    case "Polled":
+      return EnvironmentPageMessage.TickedPoll(signal.reads);
+  }
+};
+
 export const EnvironmentPageNoDeps = Html.component({
   name: "EnvironmentPage",
   props: Schema.Struct({
@@ -55,8 +146,18 @@ export const EnvironmentPageNoDeps = Html.component({
     viewer: Viewer,
     now: Schema.DateTimeUtc,
   }),
-  model: Schema.Struct({}),
-  message: Schema.Never,
+  model: Schema.Struct({
+    freshness: WatchRules.Freshness,
+    /** A read is under way: what is asked for meanwhile waits in `owed`. */
+    reading: Schema.Boolean,
+    owed: Schema.Struct(reads),
+  }),
+  message: EnvironmentPageMessage,
+  restore: (model) => ({
+    ...model,
+    ...WatchRules.idle,
+    freshness: "polling" as const,
+  }),
   queries: {
     // Where ingest is served, which begins every address shown here.
     addresses: { query: GetAddresses, args: () => ({}) },
@@ -76,9 +177,63 @@ export const EnvironmentPageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({}),
-  update: {},
-  view: (h) => {
+  init: () => ({ ...WatchRules.idle, freshness: "polling" as const }),
+  update: {
+    ChangedFreshness: ($, { freshness }) => $.evolve({ freshness }),
+    HeardChanges: ($, { deliveries, routing }) => {
+      const { state, read } = WatchRules.ask($.model, {
+        deliveries,
+        routing,
+      });
+      return WatchRules.isNothing(read)
+        ? $.evolve(state)
+        : $.evolve(state).run(
+            readAgain($.props.route.params.environmentId, read),
+          );
+    },
+    TickedPoll: ($, { deliveries, routing }) => {
+      const { state, read } = WatchRules.ask($.model, {
+        deliveries,
+        routing,
+      });
+      return WatchRules.isNothing(read)
+        ? $.evolve(state)
+        : $.evolve(state).run(
+            readAgain($.props.route.params.environmentId, read),
+          );
+    },
+    FinishedReading: ($) => {
+      const { state, read } = WatchRules.landed($.model);
+      return WatchRules.isNothing(read)
+        ? $.evolve(state)
+        : $.evolve(state).run(
+            readAgain($.props.route.params.environmentId, read),
+          );
+    },
+  },
+  // The watcher runs while an environment is shown: with sign-in off,
+  // always, and otherwise once it is found to be the person's. A socket to
+  // someone else's would only be refused.
+  subscriptions: ({ props, queries }) => {
+    const { environmentId } = props.route.params;
+    const shown =
+      props.viewer._tag !== "SignedIn" ||
+      (AsyncResult.isSuccess(queries.places) &&
+        find(queries.places.value, environmentId) !== undefined);
+    return [
+      shown &&
+        Subscription.make("watch", environmentId, (id) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              const watcher = yield* Watcher;
+              return watcher.watch(id);
+            }),
+          ).pipe(Stream.map(toMessage)),
+        ),
+    ];
+  },
+  view: (h, model) => {
+    const { freshness } = model;
     const { route, viewer, now } = h.props;
     const { environmentId } = route.params;
     const local = viewer._tag !== "SignedIn";
@@ -130,13 +285,19 @@ export const EnvironmentPageNoDeps = Html.component({
       const key = AppRoute.printPath(route);
       switch (route._tag) {
         case "Overview":
-          return OverviewPage(h, { key, props: { route, now, ingest } });
+          return OverviewPage(h, {
+            key,
+            props: { route, now, ingest, freshness },
+          });
         case "Requests":
-          return RequestsPage(h, { key, props: { route, now } });
+          return RequestsPage(h, { key, props: { route, now, freshness } });
         case "Request":
           return RequestPage(h, { key, props: { route, now, ingest } });
         case "Deliveries":
-          return DeliveriesPage(h, { key, props: { route, now } });
+          return DeliveriesPage(h, {
+            key,
+            props: { route, now, freshness },
+          });
         case "Connections":
           return ConnectionsPage(h, {
             key,
@@ -193,7 +354,7 @@ export const EnvironmentPageNoDeps = Html.component({
     return h.div.class(cn("min-h-screen bg-background")).children(
       h.header.children(
         EnvironmentBar(h, {
-          props: { environmentId, viewer, places },
+          props: { environmentId, viewer, places, now },
         }),
         nav,
       ),
@@ -238,5 +399,7 @@ export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
     GetAddresses.layer,
     ListPlaces.layer,
     CountDeliveries.layer,
+    ReadAgain.layer,
+    Watcher.layer,
   ]),
 );

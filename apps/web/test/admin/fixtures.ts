@@ -9,13 +9,13 @@ import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import {
+  EnvironmentEntry,
   EnvironmentRecord,
   WorkspaceDetail,
   WorkspaceMemberEntry,
 } from "@durablehooks/tenancy/application/TenantDirectory";
 import { AllowedAddress } from "@durablehooks/tenancy/domain/AllowedAddress";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
-import { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { Operator } from "@durablehooks/tenancy/domain/Operator";
 import {
@@ -100,9 +100,9 @@ export const environmentId = EnvironmentId.make(
 export const slug = EnvironmentSlug.make("k3v8q2x9m4ab");
 
 export const environment = (
-  overrides: Partial<ConstructorParameters<typeof Environment>[0]> = {},
-): Environment =>
-  new Environment({
+  overrides: Partial<ConstructorParameters<typeof EnvironmentEntry>[0]> = {},
+): EnvironmentEntry =>
+  new EnvironmentEntry({
     id: environmentId,
     workspaceId,
     slug,

@@ -4,19 +4,12 @@
  * pure, so every case is tested in a table; `Listen.ts` holds the socket and
  * does what these rules say.
  *
- * - A close it did not ask for is followed by a new connection: at once
- *   after 4003 (the socket reached its age), otherwise after a wait that
- *   starts at 1 second and doubles to 30, jittered, and starts over once a
- *   connection has been welcomed.
- * - It stops on 4001 or after `Superseded` (another machine took over), on
- *   4002 (this `dh` is too old), on 4004 read on the socket it is using
- *   (another process has its listener identifier), and on 1007 or 1008 (the
- *   object could not read a frame this `dh` sent, so it is out of step with
- *   the protocol). Restarting would take the environment back and forth for
- *   ever, or send the same unreadable frame again.
- * - Before each connection the API is asked first (`Listen.ts`). A failure
- *   that may pass, such as a 503 or nothing answering, is waited out on the
- *   same backoff as a dropped socket (`isPassing`); any other stops it.
+ * What every relay socket does on a close (connect again, at once after
+ * 4003 and otherwise backing off; stop on 4002, 1007 and 1008) is shared
+ * with `dh tail`, in `RelayRules.ts`. A listener adds its own: it stops on
+ * 4001 or after `Superseded` (another machine took over), and on 4004 read
+ * on the socket it is using (another process has its listener identifier).
+ * Restarting would take the environment back and forth for ever.
  *
  * Deliveries over the socket are kept in `Hands`, which outlives every
  * connection: `onFrame` hands their frames (`Waiting`, `Job`, `Nothing`,
@@ -47,7 +40,9 @@ import {
 import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import type { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import { Option, Predicate } from "effect";
+import { Option } from "effect";
+import { printable } from "./Printable.ts";
+import * as RelayRules from "./RelayRules.ts";
 
 /** What one connection has learnt so far. */
 export interface Connection {
@@ -98,38 +93,18 @@ export const onFrame = (
   }
 };
 
-/** How a connection ended. */
-export type Ending =
-  /** The socket was closed, with this code. */
-  | { readonly _tag: "Closed"; readonly code: number; readonly reason: string }
-  /** No `pong` came in time: the connection is dead, and was dropped. */
-  | { readonly _tag: "Silent" }
-  /** It never opened, or the API could not be asked first. */
-  | { readonly _tag: "NotOpened"; readonly why: string };
-
 /** Why `dh listen` stops of its own accord. */
 export type Stop =
   | { readonly _tag: "Superseded"; readonly machine: Option.Option<string> }
-  | { readonly _tag: "Outdated" }
   | { readonly _tag: "Duplicate" }
-  /** The object could not read a frame this `dh` sent. */
-  | { readonly _tag: "Unreadable"; readonly code: number };
+  | RelayRules.ProtocolStop;
 
-export type Next =
-  | { readonly _tag: "Stop"; readonly stop: Stop }
-  | { readonly _tag: "Reconnect"; readonly at: "once" | "backoff" };
+export type Next = RelayRules.Next<Stop>;
 
-/**
- * The standard closes for a frame that could not be read (RFC 6455: 1007,
- * data not as the protocol says; 1008, a policy broken). The object gives
- * the first to a socket that sends what `Up` does not decode.
- */
-const unreadable: ReadonlySet<number> = new Set([
-  CloseCode.unreadable,
-  CloseCode.violation,
-]);
-
-export const after = (connection: Connection, ending: Ending): Next => {
+export const after = (
+  connection: Connection,
+  ending: RelayRules.Ending,
+): Next => {
   if (
     Option.isSome(connection.supersededBy) ||
     (ending._tag === "Closed" && ending.code === CloseCode.superseded)
@@ -139,71 +114,24 @@ export const after = (connection: Connection, ending: Ending): Next => {
       stop: { _tag: "Superseded", machine: connection.supersededBy },
     };
   }
-  if (ending._tag !== "Closed") {
-    return { _tag: "Reconnect", at: "backoff" };
+  if (ending._tag === "Closed" && ending.code === CloseCode.replaced) {
+    return { _tag: "Stop", stop: { _tag: "Duplicate" } };
   }
-  if (unreadable.has(ending.code)) {
-    return { _tag: "Stop", stop: { _tag: "Unreadable", code: ending.code } };
-  }
-  switch (ending.code) {
-    case CloseCode.unsupported:
-      return { _tag: "Stop", stop: { _tag: "Outdated" } };
-    case CloseCode.replaced:
-      return { _tag: "Stop", stop: { _tag: "Duplicate" } };
-    case CloseCode.aged:
-      return { _tag: "Reconnect", at: "once" };
-    default:
-      return { _tag: "Reconnect", at: "backoff" };
-  }
+  return RelayRules.afterClose(ending);
 };
 
 /** What `dh listen` says when it stops of its own accord. */
 export const stopMessage = (stop: Stop): string => {
   switch (stop._tag) {
     case "Superseded":
-      return `${Option.getOrElse(stop.machine, () => "Another machine")} is listening to this environment now, so this one has stopped.`;
-    case "Outdated":
-      return "This environment speaks a newer relay protocol than this dh. Update dh, then run `dh listen` again.";
+      // The other machine's name is its own choice: see `Printable.ts`.
+      return `${Option.match(stop.machine, { onNone: () => "Another machine", onSome: printable })} is listening to this environment now, so this one has stopped.`;
     case "Duplicate":
       return "Another dh listen is using this one's identifier, so this one has stopped.";
+    case "Outdated":
     case "Unreadable":
-      return `The environment could not read what this dh sent (closed with ${stop.code}), so it has stopped. Update dh, then run \`dh listen\` again.`;
+      return RelayRules.protocolStopMessage(stop, "listen");
   }
-};
-
-/**
- * How many connections in a row have failed, once one has ended: the count
- * starts over when that one was welcomed, so the next wait is the shortest.
- */
-export const failuresAfter = (
-  failures: number,
-  connection: Connection,
-): number => (connection.welcomed ? 0 : failures);
-
-/**
- * Whether a failure of the check made before a connection may pass if it is
- * asked again later: the API answered 503, or nothing answered. Any other
- * failure (a refused credential, an environment that is not the caller's)
- * is the command's, and stops it.
- */
-export const isPassing = (error: unknown): boolean =>
-  Predicate.isTagged(error, "ServiceUnavailable") ||
-  (Predicate.isTagged(error, "HttpClientError") &&
-    Predicate.hasProperty(error, "reason") &&
-    Predicate.isTagged(error.reason, "TransportError"));
-
-export const backoffBaseMillis = 1_000;
-export const backoffMaxMillis = 30_000;
-
-/**
- * How long to wait before the connection after `failures` consecutive
- * failed ones (0 for the first wait). `jitter` is uniform in [0, 1); it
- * spreads the wait over 80% to 120% of the doubling, never above the cap.
- */
-export const backoffMillis = (failures: number, jitter: number): number => {
-  const doubled = backoffBaseMillis * 2 ** Math.min(failures, 16);
-  const jittered = Math.round(doubled * (0.8 + 0.4 * jitter));
-  return Math.min(backoffMaxMillis, jittered);
 };
 
 /** The most deliveries in hand at once, as the dispatcher's limit. */

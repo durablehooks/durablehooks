@@ -1,20 +1,11 @@
 /**
  * `dh listen`'s connection: one WebSocket at a time to an environment's
  * object, through the API, held for as long as the command runs. What it
- * does on each frame and each close is decided in `ListenRules.ts`; this
- * module holds the socket, the heartbeat and the waits.
+ * does on each frame and each close is decided in `ListenRules.ts`; the
+ * socket, the heartbeat, the check before each connection and the waits
+ * are `RelaySocket.ts`, shared with `dh tail`. The heartbeat starts once
+ * welcomed.
  *
- * - Before every connection it makes an ordinary call to the API (`check`),
- *   because a refused upgrade cannot be told apart from a network failure
- *   on Bun: a bad credential or a forbidden environment fails there, with
- *   the typed errors every command handles, and stops `dh listen`. The
- *   first check's every failure is the command's; later, a failure that may
- *   pass (nothing answered, a 503) is waited out like a dropped socket.
- * - The socket is opened with `BunSocket.layerWebSocketConstructor`, the
- *   one that sends headers, so the credential goes as a bearer token.
- * - It sends `ping` every `heartbeatSeconds` once welcomed, and drops the
- *   socket when no `pong` comes within `pongWithinSeconds`.
- * - Interrupting it (Ctrl-C) closes the socket with 1000.
  * - Deliveries are taken, sent and reported as `ListenRules.onDelivery`
  *   says; this module only performs it. A delivery is sent with the
  *   dispatcher's own sender (`HttpSender`), so an outcome is classified
@@ -31,9 +22,6 @@ import type { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
 import {
   DownFrame,
   Outcome,
-  ping,
-  pong,
-  pongWithinSeconds,
   protocolVersion,
   UpFrame,
 } from "@durablehooks/api/Relay";
@@ -43,22 +31,19 @@ import { Unreachable } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import * as HttpSender from "@durablehooks/http/HttpSender";
-import * as BunSocket from "@effect/platform-bun/BunSocket";
 import {
   Cause,
-  Deferred,
-  Duration,
   Effect,
   Option,
   Predicate,
-  Random,
-  Redacted,
+  type Redacted,
   Ref,
   Schema,
 } from "effect";
 import { HttpClient } from "effect/http";
-import * as Socket from "effect/socket/Socket";
 import * as ListenRules from "./ListenRules.ts";
+import * as RelayRules from "./RelayRules.ts";
+import * as RelaySocket from "./RelaySocket.ts";
 import * as SendTo from "./SendTo.ts";
 
 /** What happened, for `dh listen` to tell its user. */
@@ -66,7 +51,7 @@ export type Event =
   | { readonly _tag: "Welcomed"; readonly again: boolean }
   | {
       readonly _tag: "Lost";
-      readonly ending: ListenRules.Ending;
+      readonly ending: RelayRules.Ending;
       readonly retryInMillis: number;
     }
   /** The environment recorded what came of sending a delivery. */
@@ -109,75 +94,20 @@ interface Desk {
 /** The relay's address: the API's, as `ws://` or `wss://`, with the query. */
 export const relayUrl = (
   options: Pick<Options, "apiUrl" | "environmentId" | "listener" | "machine">,
-): string => {
-  const url = new URL(
-    `/v1/environments/${encodeURIComponent(options.environmentId)}/relay`,
-    options.apiUrl.replace(/^http/, "ws"),
-  );
-  url.search = new URLSearchParams({
+): string =>
+  RelayRules.relayUrl(options.apiUrl, options.environmentId, {
     protocol: protocolVersion,
     listener: options.listener,
     machine: options.machine,
-  }).toString();
-  return url.toString();
-};
-
-/** The text an open that failed gives, as far as the client can tell. */
-const openFailure = (error: Socket.SocketError): string => {
-  const reason = error.reason;
-  if (reason._tag === "SocketOpenError") {
-    const cause: unknown = reason.cause;
-    return Predicate.hasProperty(cause, "message")
-      ? String(cause.message)
-      : "the connection could not be opened";
-  }
-  return error.message;
-};
-
-class Silent extends Schema.TaggedError<Silent>()("Silent", {}) {}
+  });
 
 /** One connection, from opening it to how it ended. */
 const connectOnce = (options: Options, welcomedBefore: boolean, desk: Desk) =>
   Effect.gen(function* () {
-    const socket = yield* Socket.makeWebSocket(relayUrl(options), {
-      headers: Option.match(options.token, {
-        onNone: () => undefined,
-        onSome: (token) => ({
-          authorization: `Bearer ${Redacted.value(token)}`,
-        }),
-      }),
-      openTimeout: Duration.seconds(10),
-    });
     const connection = yield* Ref.make(ListenRules.fresh);
-    const opened = yield* Socket.readerString(socket).pipe(Effect.result);
-    if (opened._tag === "Failure") {
-      return {
-        connection: ListenRules.fresh,
-        ending: {
-          _tag: "NotOpened",
-          why: openFailure(opened.failure),
-        } satisfies ListenRules.Ending,
-      };
-    }
-    const pull = opened.success;
-    const writer = yield* socket.writer;
-    const write = (text: string) => writer.write(text).pipe(Effect.ignore);
-    // However the connection ends, nothing more is written on it, and the
-    // takes it carried are gone with it.
-    yield* Effect.addFinalizer(() =>
-      Ref.set(desk.writer, Option.none()).pipe(
-        Effect.andThen(desk.perform({ _tag: "Disconnected" })),
-      ),
-    );
-    const welcomed = yield* Deferred.make<number>();
-    let answered: Deferred.Deferred<void> | undefined;
 
-    const handle = (text: string) =>
+    const handle = (text: string, session: RelaySocket.Session) =>
       Effect.gen(function* () {
-        if (text === pong) {
-          if (answered !== undefined) yield* Deferred.succeed(answered, void 0);
-          return;
-        }
         const frame = decodeDown(text);
         if (Option.isNone(frame)) return;
         const [next, step] = ListenRules.onFrame(
@@ -187,9 +117,9 @@ const connectOnce = (options: Options, welcomedBefore: boolean, desk: Desk) =>
         yield* Ref.set(connection, next);
         switch (step._tag) {
           case "Welcomed":
-            yield* Deferred.succeed(welcomed, step.heartbeatSeconds);
+            yield* session.beat(step.heartbeatSeconds);
             yield* options.report({ _tag: "Welcomed", again: welcomedBefore });
-            yield* Ref.set(desk.writer, Option.some(write));
+            yield* Ref.set(desk.writer, Option.some(session.write));
             return yield* desk.perform({ _tag: "Connected" });
           case "Superseded":
             return;
@@ -198,46 +128,26 @@ const connectOnce = (options: Options, welcomedBefore: boolean, desk: Desk) =>
         }
       });
 
-    const reading = Effect.gen(function* () {
-      while (true) {
-        for (const text of yield* pull) yield* handle(text);
-      }
-    });
-
-    const heartbeat = Effect.gen(function* () {
-      const seconds = yield* Deferred.await(welcomed);
-      while (true) {
-        yield* Effect.sleep(Duration.seconds(seconds));
-        const pongCame = yield* Deferred.make<void>();
-        answered = pongCame;
-        yield* write(ping);
-        yield* Deferred.await(pongCame).pipe(
-          Effect.timeoutOrElse({
-            duration: Duration.seconds(pongWithinSeconds),
-            orElse: () => Effect.fail(new Silent()),
-          }),
-        );
-      }
-    });
-
-    const ending = yield* Effect.raceFirst(reading, heartbeat).pipe(
-      Effect.as<ListenRules.Ending>({ _tag: "Silent" }),
-      Effect.catch((error): Effect.Effect<ListenRules.Ending> =>
-        Effect.succeed(
-          error._tag === "Silent"
-            ? { _tag: "Silent" }
-            : error.reason._tag === "SocketCloseError"
-              ? {
-                  _tag: "Closed",
-                  code: error.reason.code,
-                  reason: error.reason.closeReason ?? "",
-                }
-              : { _tag: "Closed", code: 1006, reason: error.message },
+    const ending = yield* RelaySocket.hold(
+      relayUrl(options),
+      options.token,
+      handle,
+    ).pipe(
+      // However the connection ends, nothing more is written on it, and the
+      // takes it carried are gone with it.
+      Effect.ensuring(
+        Ref.set(desk.writer, Option.none()).pipe(
+          Effect.andThen(desk.perform({ _tag: "Disconnected" })),
         ),
       ),
     );
-    return { connection: yield* Ref.get(connection), ending };
-  }).pipe(Effect.scoped, Effect.provide(BunSocket.layerWebSocketConstructor));
+    const last = yield* Ref.get(connection);
+    return {
+      answered: last.welcomed,
+      ending,
+      next: ListenRules.after(last, ending),
+    } satisfies RelaySocket.Connected<ListenRules.Stop>;
+  });
 
 /**
  * Makes one delivery's request, where `SendTo` allows, as the dispatcher
@@ -356,48 +266,19 @@ export const run = <E, R>(options: Options, check: Effect.Effect<void, E, R>) =>
       });
     const desk: Desk = { perform, writer };
 
-    yield* check;
-    let failures = 0;
     let welcomedBefore = false;
-    while (true) {
-      const { connection, ending } = yield* connectOnce(
-        options,
-        welcomedBefore,
-        desk,
-      );
-      if (connection.welcomed) {
-        welcomedBefore = true;
-      }
-      failures = ListenRules.failuresAfter(failures, connection);
-      const next = ListenRules.after(connection, ending);
-      if (next._tag === "Stop") {
-        return next.stop;
-      }
-      if (next.at === "backoff") {
-        const wait = ListenRules.backoffMillis(failures, yield* Random.next);
-        failures++;
-        yield* options.report({ _tag: "Lost", ending, retryInMillis: wait });
-        yield* Effect.sleep(Duration.millis(wait));
-      }
-      // Asked again before every connection, so access is checked again;
-      // what may pass is waited out like a dropped socket.
-      let checked = false;
-      while (!checked) {
-        const result = yield* Effect.result(check);
-        if (result._tag === "Success") {
-          checked = true;
-        } else if (ListenRules.isPassing(result.failure)) {
-          const wait = ListenRules.backoffMillis(failures, yield* Random.next);
-          failures++;
-          yield* options.report({
-            _tag: "Lost",
-            ending: { _tag: "NotOpened", why: "the API did not answer" },
-            retryInMillis: wait,
-          });
-          yield* Effect.sleep(Duration.millis(wait));
-        } else {
-          return yield* Effect.fail(result.failure);
-        }
-      }
-    }
+    return yield* RelaySocket.keep({
+      connect: Effect.suspend(() =>
+        connectOnce(options, welcomedBefore, desk),
+      ).pipe(
+        Effect.tap(({ answered }) =>
+          Effect.sync(() => {
+            welcomedBefore ||= answered;
+          }),
+        ),
+      ),
+      check,
+      lost: (ending, retryInMillis) =>
+        options.report({ _tag: "Lost", ending, retryInMillis }),
+    });
   }).pipe(Effect.scoped);

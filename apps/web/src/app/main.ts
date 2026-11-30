@@ -3,13 +3,14 @@
  * Worker serves under `/app`.
  *
  * It provides what only a browser has, and nothing of the dashboard's own:
- * the address bar and `fetch`. Every screen provides the queries and
- * commands it uses itself.
+ * the address bar, `fetch` and `WebSocket`. Every screen provides the
+ * queries, commands and services it uses itself.
  */
 import { Router } from "@effect/ui";
 import { BrowserHost, BrowserRouter } from "@effect/ui/html";
 import { DateTime, Effect, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
+import * as Socket from "effect/socket/Socket";
 import { App } from "./App.ts";
 import { AppRoute } from "./routes.ts";
 
@@ -48,6 +49,8 @@ const Main = Layer.unwrap(
 ).pipe(
   Layer.provide(BrowserRouter.layer({ routes: AppRoute, base })),
   Layer.provide(FetchHttpClient.layer),
+  // The environment's watcher opens the browser's own sockets.
+  Layer.provide(Socket.layerWebSocketConstructorGlobal),
   // The app's message log: the devtools record what every instance does.
   Layer.provide(DevTools),
 );

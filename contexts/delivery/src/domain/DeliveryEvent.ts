@@ -8,16 +8,23 @@
  * about the delivery: it ends in an attempt, which is recorded, or lapses.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { type DateTime, Schema } from "effect";
+import { type DateTime, Option, Schema } from "effect";
 import { type Attempt, responseStatus, succeeded } from "./Attempt.ts";
 import { AttemptId } from "./AttemptId.ts";
 import { type Delivery, DeliveryStatus } from "./Delivery.ts";
 import { DeliveryId } from "./DeliveryId.ts";
 import { HttpMethod } from "./HttpMethod.ts";
-import type { ReceivedRequest } from "./ReceivedRequest.ts";
+import {
+  type ReceivedRequest,
+  ReceivedRequestSummary,
+} from "./ReceivedRequest.ts";
 import { RequestId } from "./RequestId.ts";
 
-/** A sender delivered a webhook and it was stored. */
+/**
+ * A sender delivered a webhook and it was stored. It carries every field of
+ * the request's summary, under the event's own names, so a watcher can say
+ * what arrived without reading the request (and its body) back.
+ */
 export class RequestReceived extends Schema.TaggedClass<RequestReceived>()(
   "RequestReceived",
   {
@@ -27,17 +34,58 @@ export class RequestReceived extends Schema.TaggedClass<RequestReceived>()(
     method: HttpMethod,
     path: Schema.String,
     bodySize: Schema.Int,
+    /**
+     * The summary's `query`, `source` and `contentType`. Missing from
+     * events recorded before they were added, so optional: the log is
+     * never rewritten. A reader that needs them reads the request.
+     */
+    query: Schema.optionalKey(Schema.String),
+    source: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    contentType: Schema.optionalKey(Schema.NullOr(Schema.String)),
   },
 ) {
   static of(request: ReceivedRequest): RequestReceived {
+    const summary = request.summary;
     return new RequestReceived({
-      requestId: request.id,
-      environmentId: request.environmentId,
-      occurredAt: request.receivedAt,
-      method: request.method,
-      path: request.path,
-      bodySize: request.body.byteLength,
+      requestId: summary.id,
+      environmentId: summary.environmentId,
+      occurredAt: summary.receivedAt,
+      method: summary.method,
+      path: summary.path,
+      bodySize: summary.bodySize,
+      query: summary.query,
+      source: summary.source,
+      contentType: summary.contentType,
     });
+  }
+
+  /**
+   * The request's summary, exactly as `ReceivedRequest.summary` gives it,
+   * when the event carries all of it: `None` for one recorded before
+   * `query`, `source` and `contentType` were.
+   */
+  get summary(): Option.Option<ReceivedRequestSummary> {
+    const { query, source, contentType } = this;
+    if (
+      query === undefined ||
+      source === undefined ||
+      contentType === undefined
+    ) {
+      return Option.none();
+    }
+    return Option.some(
+      new ReceivedRequestSummary({
+        id: this.requestId,
+        environmentId: this.environmentId,
+        receivedAt: this.occurredAt,
+        method: this.method,
+        path: this.path,
+        query,
+        source,
+        contentType,
+        bodySize: this.bodySize,
+      }),
+    );
   }
 }
 

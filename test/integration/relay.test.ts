@@ -13,6 +13,15 @@
  * close, one with no code, a cut) and `alarm` (a delivery that falls due).
  * A delivery for the machine replayed through the API is offered to it
  * again over the same socket.
+ *
+ * Watchers too: the first frame, the change log's rows as they are written
+ * (by ingest, the dispatcher's attempt, routing, and a listener's `Outcome`
+ * over its own socket), what was missed replayed from a sequence, the
+ * answer past the replay bound, the limit on watchers, a frame from one
+ * (1007), closed and cut ones that do not stop the rest, the eviction, a
+ * listener beside a watcher, and a watcher through the web Worker. A
+ * socket reaching its hour is a rule tested in a table
+ * (`apps/environment/test/Watcher.test.ts`); no test waits an hour.
  * The object's own refusals of a request with no principal header, or one
  * that is not an upgrade, cannot be reached: only the API Worker calls its
  * `fetch`, and it checks both first.
@@ -26,20 +35,26 @@ import {
   expect,
 } from "bun:test";
 import {
+  type Change,
   CloseCode,
   type Down,
+  eventOf,
   type Job,
   Outcome,
   ping,
   pong,
+  replayLimit,
   Take,
   UpFrame,
+  watcherLimit,
+  type WatchDown,
+  type Watching,
 } from "@durablehooks/api/Relay";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import * as Test from "@alchemy.run/test/Bun";
-import { DateTime, Duration, Effect, Schedule, Schema } from "effect";
+import { DateTime, Duration, Effect, Option, Schedule, Schema } from "effect";
 import * as RelaySocket from "./RelaySocket.ts";
 import * as Stack from "./Stack.ts";
 
@@ -66,10 +81,53 @@ const setUp = Effect.gen(function* () {
     RelaySocket.open(
       `${base}?${RelaySocket.query(listener, machine, protocol)}`,
     );
+  /** A watcher's socket, from `now` or after a sequence. */
+  const watch = (events: string | number = "now") =>
+    RelaySocket.open(`${base}?${RelaySocket.watchQuery(events)}`);
   /** How many instances of this environment's object have started. */
   const starts = Stack.startsOf(objectLog, environmentId);
-  return { environmentId, address, presence, connect, starts };
+  return { environmentId, address, presence, connect, watch, starts };
 });
+
+/** The first frame on a watcher's socket, which must be `Watching`. */
+const welcomed = (socket: RelaySocket.RelaySocket) =>
+  Effect.gen(function* () {
+    const first: WatchDown = yield* socket.nextWatch;
+    expect(first._tag).toBe("Watching");
+    return first as Watching;
+  });
+
+/** The next `count` frames on a watcher's socket, each a `Change`. */
+const changes = (socket: RelaySocket.RelaySocket, count: number) =>
+  Effect.gen(function* () {
+    const found: Array<Change> = [];
+    while (found.length < count) {
+      const frame: WatchDown = yield* socket.nextWatch;
+      expect(frame._tag).toBe("Change");
+      found.push(frame as Change);
+    }
+    return found;
+  });
+
+/** `Change` frames up to and including the first of `kind`. */
+const changesUntil = (socket: RelaySocket.RelaySocket, kind: string) =>
+  Effect.gen(function* () {
+    const found: Array<Change> = [];
+    for (;;) {
+      const frame: WatchDown = yield* socket.nextWatch;
+      expect(frame._tag).toBe("Change");
+      found.push(frame as Change);
+      if ((frame as Change).kind === kind) return found;
+    }
+  });
+
+const kinds = (found: ReadonlyArray<Change>) =>
+  found.map((change) => change.kind);
+const sequences = (found: ReadonlyArray<Change>) =>
+  found.map((change) => change.sequence);
+/** `from` up to `to`, both included. */
+const range = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, index) => from + index);
 
 /**
  * Waits out an idle object's eviction: the local runtime evicts one after
@@ -642,20 +700,21 @@ test(
 );
 
 test(
-  "an upgrade through the web origin is refused with 400, saying to use the API's address",
+  "an upgrade through the web origin is passed on to the API Worker whole",
   Effect.gen(function* () {
     const { webUrl } = yield* stack;
     const { address, presence } = yield* setUp;
     const listener = yield* random(RelaySocket.newListener);
 
-    const refused = yield* RelaySocket.handshake(
-      `${webUrl}${address}?${RelaySocket.query(listener, "desk")}`,
+    const socket = yield* RelaySocket.open(
+      `${webUrl.replace(/^http/, "ws")}${address}?${RelaySocket.query(listener, "desk")}`,
     );
 
-    expect(refused.status).toBe(400);
-    expect(refused.body).toContain("the API's own address");
-    expect(yield* presence).toBeNull();
-  }),
+    expect((yield* socket.nextFrame)._tag).toBe("Welcome");
+    expect(yield* presence).toMatchObject({ listener, online: true });
+    yield* socket.send(ping);
+    expect(yield* socket.nextText).toBe(pong);
+  }).pipe(Effect.scoped),
   timeout,
 );
 
@@ -701,5 +760,332 @@ test(
     expect(settled).toMatchObject({ _tag: "Settled", status: "delivered" });
     expect(after.attempts.map((attempt) => attempt.number)).toEqual([1, 2]);
   }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "a watcher is welcomed with Watching, after the newest row, and is not a listener",
+  Effect.gen(function* () {
+    const { presence, watch } = yield* setUp;
+
+    const socket = yield* watch();
+    const first = yield* welcomed(socket);
+
+    expect(first).toMatchObject({
+      heartbeatSeconds: 30,
+      reconnectWithinSeconds: 3600,
+      after: 0,
+      missed: false,
+    });
+    expect(yield* presence).toBeNull();
+    // `ping` as the runtime answers it, and as bytes, as the handler does.
+    yield* socket.send(ping);
+    expect(yield* socket.nextText).toBe(pong);
+    yield* socket.send(new TextEncoder().encode(ping));
+    expect(yield* socket.nextText).toBe(pong);
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "a webhook's rows reach a watcher as they are written, in order: received, deliveries created, the dispatcher's attempt",
+  Effect.gen(function* () {
+    const { post, watch } = yield* setUpRouted({ alsoDispatched: true });
+    const socket = yield* watch();
+    // The routing applied is row 1.
+    expect((yield* welcomed(socket)).after).toBe(1);
+
+    const received = yield* post(new TextEncoder().encode("{}"));
+    const [forMachine, forDispatcher] = received.deliveries;
+    if (forMachine === undefined || forDispatcher === undefined) {
+      throw new Error("two deliveries were expected");
+    }
+    const found = yield* changesUntil(socket, "AttemptRecorded");
+
+    expect(kinds(found)).toEqual([
+      "RequestReceived",
+      "DeliveryCreated",
+      "DeliveryCreated",
+      "AttemptRecorded",
+    ]);
+    expect(sequences(found)).toEqual([2, 3, 4, 5]);
+    expect(found.map((change) => change.subjectId)).toEqual([
+      received.id,
+      forMachine,
+      forDispatcher,
+      forDispatcher,
+    ]);
+    // Every one reads as an event this build knows.
+    for (const change of found) {
+      expect(Option.isSome(eventOf(change))).toBe(true);
+    }
+    expect(Option.getOrThrow(eventOf(found[3]!))).toMatchObject({
+      _tag: "AttemptRecorded",
+      deliveryId: forDispatcher,
+      deliveryStatus: "delivered",
+    });
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "events=<sequence> replays the rows written since, then goes on live",
+  Effect.gen(function* () {
+    const { post, watch } = yield* setUpRouted();
+    const first = yield* post(new TextEncoder().encode("{}"));
+
+    // Away since the routing, row 1: the webhook's two rows are owed.
+    const socket = yield* watch(1);
+    expect(yield* welcomed(socket)).toMatchObject({ after: 1, missed: false });
+    const missed = yield* changes(socket, 2);
+    const second = yield* post(new TextEncoder().encode("{}"));
+    const live = yield* changes(socket, 2);
+    // A watcher from `now` starts after all of them.
+    const late = yield* watch("now");
+
+    expect(kinds(missed)).toEqual(["RequestReceived", "DeliveryCreated"]);
+    expect(sequences(missed)).toEqual([2, 3]);
+    expect(missed[0]!.subjectId).toBe(first.id);
+    expect(sequences(live)).toEqual([4, 5]);
+    expect(live[0]!.subjectId).toBe(second.id);
+    expect(yield* welcomed(late)).toMatchObject({ after: 5, missed: false });
+    expect(yield* socket.pending).toEqual([]);
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "past the replay bound a watcher is told it missed rows, and where the stream resumes; a live one is sent every row",
+  Effect.gen(function* () {
+    const { environmentId, watch } = yield* setUp;
+    const { apiUrl, ingestUrl } = yield* stack;
+    const api = yield* Stack.client(apiUrl);
+    // Each webhook makes a row for itself and one for each of its five
+    // deliveries, which no machine takes. Rows past the bound, written
+    // well inside the 30 seconds before the sweep would add its own.
+    const names = ["a", "b", "c", "d", "e"];
+    yield* api.routing.apply({
+      params: { environmentId },
+      payload: Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: Object.fromEntries(
+          names.map((name) => [name, { url: machineApp, via: "listen" }]),
+        ),
+        connections: names.map((name) => ({
+          source: "stripe",
+          destination: name,
+        })),
+      }),
+    });
+    const live = yield* watch();
+    expect((yield* welcomed(live)).after).toBe(1);
+
+    const webhooks = Math.ceil((replayLimit + 1) / 6);
+    for (const _ of range(1, webhooks)) {
+      yield* Stack.post(ingestUrl, environmentId, "/stripe");
+    }
+    const latest = 1 + webhooks * 6;
+    // A live watcher is sent every one, in order.
+    const all = yield* changes(live, latest - 1);
+    expect(sequences(all)).toEqual(range(2, latest));
+
+    const behind = yield* watch(0);
+    const ahead = yield* watch(latest + 1000);
+    const atTheBound = yield* watch(latest - replayLimit);
+
+    expect(yield* welcomed(behind)).toMatchObject({
+      after: latest,
+      missed: true,
+    });
+    expect(yield* welcomed(ahead)).toMatchObject({
+      after: latest,
+      missed: true,
+    });
+    expect(yield* welcomed(atTheBound)).toMatchObject({
+      after: latest - replayLimit,
+      missed: false,
+    });
+    expect(sequences(yield* changes(atTheBound, replayLimit))).toEqual(
+      range(latest - replayLimit + 1, latest),
+    );
+    // The stream resumes where `Watching` said: the next row is the next
+    // one written.
+    yield* api.routing.apply({
+      params: { environmentId },
+      payload: RoutingDefinition.empty,
+    });
+    const [next] = yield* changes(behind, 1);
+    expect(next).toMatchObject({
+      sequence: latest + 1,
+      kind: "RoutingApplied",
+    });
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "after the object is evicted, a watcher's socket is open and is sent the next row",
+  Effect.gen(function* () {
+    const { environmentId, watch, starts } = yield* setUp;
+    const { ingestUrl } = yield* stack;
+    const socket = yield* watch();
+    yield* welcomed(socket);
+    const before = yield* starts;
+
+    yield* Effect.sleep(evictionWait);
+
+    expect(socket.raw.readyState).toBe(WebSocket.OPEN);
+    // The webhook wakes a fresh instance, which finds the watcher by its
+    // tag and where it is by its attachment.
+    const received = yield* Stack.post(ingestUrl, environmentId, "/stripe");
+    const [change] = yield* changes(socket, 1);
+
+    expect(yield* starts).toBe(before + 1);
+    expect(change).toMatchObject({
+      sequence: 1,
+      kind: "RequestReceived",
+      subjectId: received.id,
+    });
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "a watcher sends nothing but ping: any frame closes it with 1007",
+  Effect.gen(function* () {
+    const { watch } = yield* setUp;
+    const socket = yield* watch();
+    yield* welcomed(socket);
+
+    yield* socket.send(JSON.stringify({ _tag: "Take" }));
+
+    expect(yield* socket.closed).toEqual({
+      code: CloseCode.unreadable,
+      reason: "A watcher sends nothing but ping in relay protocol 1.",
+    });
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  `an environment holds ${watcherLimit} watchers; one more is opened only to be closed with 4005`,
+  Effect.gen(function* () {
+    const { environmentId, watch } = yield* setUp;
+    const { ingestUrl } = yield* stack;
+    const watching = yield* Effect.forEach(range(1, watcherLimit), () =>
+      Effect.tap(watch(), welcomed),
+    );
+
+    const refused = yield* watch();
+    const closed = yield* refused.closed;
+    yield* Stack.post(ingestUrl, environmentId, "/stripe");
+
+    expect(closed.code).toBe(CloseCode.full);
+    expect(closed.reason).toContain(`${watcherLimit} watchers`);
+    // Those already there are left alone, every one.
+    for (const socket of watching) {
+      expect((yield* changes(socket, 1))[0]!.kind).toBe("RequestReceived");
+    }
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "a watcher that closed, or was cut, does not stop the rest being sent rows",
+  Effect.gen(function* () {
+    const { environmentId, watch } = yield* setUp;
+    const { ingestUrl } = yield* stack;
+    const [closing, cut, staying] = yield* Effect.forEach([1, 2, 3], () =>
+      Effect.tap(watch(), welcomed),
+    );
+
+    // The object completes the closing handshake (`webSocketClose`).
+    expect((yield* closing!.close(1000)).code).toBe(1000);
+    yield* cut!.cut;
+    const received = yield* Stack.post(ingestUrl, environmentId, "/stripe");
+
+    expect(yield* changes(staying!, 1)).toMatchObject([
+      { sequence: 1, kind: "RequestReceived", subjectId: received.id },
+    ]);
+    // And the object is none the worse: the next watcher is welcomed.
+    const next = yield* watch(0);
+    expect(yield* welcomed(next)).toMatchObject({ after: 0, missed: false });
+    expect(sequences(yield* changes(next, 1))).toEqual([1]);
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "a listener and a watcher on one environment: each keeps to its own, and the watcher sees the machine's attempt",
+  Effect.gen(function* () {
+    const { post, presence, listen, watch } = yield* setUpRouted();
+    const listener = yield* listen;
+    const watcher = yield* watch();
+    yield* welcomed(watcher);
+    // A watcher arriving takes nothing from the listener.
+    expect(yield* presence).toMatchObject({ machine: "desk", online: true });
+
+    const received = yield* post(new TextEncoder().encode("{}"));
+    const deliveryId = received.deliveries[0]!;
+    expect((yield* listener.nextFrame)._tag).toBe("Waiting");
+    const job = yield* takeJob(listener);
+    yield* listener.send(outcomeFor(deliveryId));
+    expect(yield* listener.nextFrame).toMatchObject({
+      _tag: "Settled",
+      deliveryId,
+      status: "delivered",
+    });
+    const found = yield* changesUntil(watcher, "AttemptRecorded");
+
+    expect(job.deliveryId).toBe(deliveryId);
+    expect(kinds(found)).toEqual([
+      "RequestReceived",
+      "DeliveryCreated",
+      "AttemptRecorded",
+    ]);
+    expect(Option.getOrThrow(eventOf(found[2]!))).toMatchObject({
+      deliveryId,
+      deliveryStatus: "delivered",
+    });
+    // The listener was never sent a watcher's frame, nor the watcher a
+    // listener's.
+    expect(yield* listener.pending).toEqual([]);
+    expect(yield* watcher.pending).toEqual([]);
+    expect(yield* presence).toMatchObject({ machine: "desk", online: true });
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "a watcher connects through the web origin as through the API",
+  Effect.gen(function* () {
+    const { webUrl, ingestUrl } = yield* stack;
+    const { environmentId, address } = yield* setUp;
+
+    const socket = yield* RelaySocket.open(
+      `${webUrl.replace(/^http/, "ws")}${address}?${RelaySocket.watchQuery("now")}`,
+    );
+    expect(yield* welcomed(socket)).toMatchObject({ after: 0 });
+    yield* Stack.post(ingestUrl, environmentId, "/stripe");
+
+    expect((yield* changes(socket, 1))[0]!.kind).toBe("RequestReceived");
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "a watcher's query that is not the relay's is refused with 400 by the object",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const { address } = yield* setUp;
+
+    const refused = yield* RelaySocket.handshake(
+      `${apiUrl}${address}?${RelaySocket.watchQuery("later")}`,
+    );
+
+    expect(refused).toEqual({
+      status: 400,
+      body: "The relay's query is not valid.",
+    });
+  }),
   timeout,
 );

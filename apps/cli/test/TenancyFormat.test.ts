@@ -4,6 +4,7 @@ import { IssuedApiKey } from "@durablehooks/tenancy/application/ApiKeys";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
+import { LinkedMachine } from "@durablehooks/tenancy/domain/LinkedMachine";
 import { Member } from "@durablehooks/tenancy/domain/Member";
 import {
   Anyone,
@@ -34,6 +35,7 @@ const environment = new Environment({
   name: DisplayName.make("staging"),
   createdAt: at,
   suspendedAt: null,
+  machine: null,
 });
 const key = (overrides: Partial<ApiKey> = {}) =>
   new ApiKey({
@@ -67,6 +69,35 @@ describe("TenancyFormat", () => {
     expect(TenancyFormat.environmentLabel(environment)).toBe(
       `staging (${environmentId})`,
     );
+  });
+
+  test("an environment a machine has listened to says which, by name only", () => {
+    const linked = new Environment({
+      ...environment,
+      machine: new LinkedMachine({
+        name: "Mara's MacBook",
+        connectedAt: later,
+      }),
+    });
+    expect(TenancyFormat.environmentLine(linked)).toBe(
+      `${environmentId}  /in/k3v8q2z5x7w9  staging  linked from Mara's MacBook`,
+    );
+  });
+
+  test("a machine's name is printed without its control characters", () => {
+    const linked = new Environment({
+      ...environment,
+      machine: new LinkedMachine({
+        // A newline would forge a row of the list, an escape rewrite it.
+        name: "mine\nenv_x  /in/y  production\u001B[2J",
+        connectedAt: later,
+      }),
+    });
+    const line = TenancyFormat.environmentLine(linked);
+    expect(line).toBe(
+      `${environmentId}  /in/k3v8q2z5x7w9  staging  linked from mine\uFFFDenv_x  /in/y  production\uFFFD[2J`,
+    );
+    expect(line.split("\n")).toHaveLength(1);
   });
 
   test("a new environment says how to select it, by slug", () => {

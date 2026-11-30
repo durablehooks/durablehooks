@@ -4,10 +4,13 @@
  * so the session cookie is this origin's own and the browser needs no
  * permission to send it across origins.
  *
- * A WebSocket upgrade is not passed on. The forwarder passes requests on
- * as ordinary requests, so the relay's upgrade through it could never be
- * upgraded, and the runtime answered it with a bare 500. It is refused
- * instead, saying where the relay is.
+ * A WebSocket upgrade on one of these paths (the relay's, which the
+ * dashboard opens to watch an environment) is passed on too, but not the
+ * way an ordinary request is. The forwarder re-sends an ordinary request
+ * through an HTTP client and streams the body back, which an upgrade does
+ * not survive. So `WebWorker.ts` hands an upgrade to the service binding
+ * as the request the runtime gave it, and returns the API Worker's 101,
+ * with its socket, as it came.
  */
 
 /** Whether a request for this path belongs to the API Worker. */

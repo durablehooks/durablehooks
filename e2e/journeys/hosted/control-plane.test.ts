@@ -108,6 +108,29 @@ const gone = (page: Chrome.Page, selector: string) =>
     { what: `${selector} to be gone`, within: "15 seconds" },
   );
 
+/**
+ * The newest row of the log that holds every one of `words`, once there is
+ * one. Not simply the first row: the log is everyone's, and the other
+ * journey here signs the same operator in and acts while this one reads,
+ * so the newest row may be its.
+ */
+const logRow = (page: Chrome.Page, ...words: ReadonlyArray<string>) =>
+  eventually(
+    Effect.flatMap(
+      page.evaluate(
+        `(() => { const words = ${JSON.stringify(words)}; const row = [...document.querySelectorAll("main tbody tr")].find((each) => words.every((word) => each.textContent.includes(word))); return row ? row.textContent : null; })()`,
+      ),
+      (row) =>
+        typeof row === "string"
+          ? Effect.succeed(row)
+          : Effect.fail(new Error("no row of the log holds them yet")),
+    ),
+    {
+      what: `the log to have a row with ${words.join(", ")}`,
+      within: "15 seconds",
+    },
+  );
+
 const Created = Schema.Struct({ id: Schema.String, name: Schema.String });
 
 /** A webhook posted to an environment's address, and what it was answered. */
@@ -155,13 +178,10 @@ inChrome(
       yield* page.says("Sign out");
       expect(yield* page.address).toBe("/workspaces");
 
-      // The newest entry of the log is that sign-in, which succeeded.
+      // The log has that sign-in, which succeeded.
       yield* page.click('a[href="/log"]');
       yield* page.says("Everything done in the control plane");
-      const newest = yield* page.shows("main tbody tr");
-      expect(newest).toContain("Sign in");
-      expect(newest).toContain(operatorAddress);
-      expect(newest).toContain("Succeeded");
+      yield* logRow(page, "Sign in", operatorAddress, "Succeeded");
 
       // An address nobody has allowed cannot make an account...
       const invited = `invited-${yield* Names.word(8)}@example.test`;
@@ -187,9 +207,8 @@ inChrome(
 
       // Which the log records, with the reason given.
       yield* page.click('a[href="/log"]');
-      yield* page.says("Allow an address to sign up");
-      const allowed = yield* page.shows("main tbody tr");
-      expect(allowed).toContain(invited);
+      const allowed = yield* logRow(page, invited);
+      expect(allowed).toContain("Allow an address to sign up");
       expect(allowed).toContain("Starting on Monday");
 
       // Everything the page fetched came from its own origin, or the font.
