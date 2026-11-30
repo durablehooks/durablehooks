@@ -451,5 +451,6 @@ export default ApiWorker.make(
   }).pipe(
     Effect.provide(Auth.layer),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
+    Effect.provide(Cloudflare.SecretsStore.ReadSecretBinding),
   ),
 );

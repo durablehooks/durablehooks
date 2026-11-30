@@ -46,16 +46,28 @@ export const entryFor = (stage: string) =>
  * What the local simulators share between every stage: the first stage a
  * checkout ever runs makes them (in CI, every run's first), and every
  * stage after uses them. They are no stage's to remove, so their arrival
- * is not a leftover.
+ * is not a leftover: the folders of D1, email and the Secrets Store, the
+ * folder of the object namespace each of D1 and the Secrets Store keeps
+ * its data in, and the `metadata.sqlite` each such namespace keeps beside
+ * the files of its objects.
  */
 const local = join(StageFiles.alchemy, "local");
 const d1Namespace = join(local, "d1", "cloudflare-runtime-D1DatabaseObject");
+const secretsStoreNamespace = join(
+  local,
+  "secrets-store",
+  StageFiles.secretsStoreNamespace,
+);
 const sharedBySimulators = new Set([
   join(local, "cache"),
   join(local, "d1"),
   join(local, "email"),
-  ...["", "-shm", "-wal"].map((suffix) =>
-    join(d1Namespace, `metadata.sqlite${suffix}`),
+  join(local, "secrets-store"),
+  secretsStoreNamespace,
+  ...[d1Namespace, secretsStoreNamespace].flatMap((namespace) =>
+    ["", "-shm", "-wal"].map((suffix) =>
+      join(namespace, `metadata.sqlite${suffix}`),
+    ),
   ),
 ]);
 
@@ -104,7 +116,7 @@ export const gather = (options: {
         !otherFiles.has(path) &&
         !sharedBySimulators.has(path) &&
         // SQLite's journal beside a database that was already there, such
-        // as the D1 namespace's shared `metadata.sqlite`, open by someone.
+        // as a namespace's shared `metadata.sqlite`, open by someone.
         !options.before.has(path.replace(/-(shm|wal)$/, "")),
     );
     const leftovers: Leftovers = { processes, openPorts, added };

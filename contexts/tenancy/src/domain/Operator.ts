@@ -20,3 +20,15 @@ export class Operator extends Schema.Class<Operator>(
 /** An address as the list of operators compares it. */
 export const normalizeAddress = (address: string): string =>
   address.trim().toLowerCase();
+
+/**
+ * The addresses in a list separated by commas, as they are compared, in the
+ * list's order. Empty entries, such as a trailing comma, are left out. The
+ * one reading of the list: the Workers ask it (`Operators`), and so does
+ * whatever sets it (`OperatorListValue`).
+ */
+export const splitAddresses = (text: string): ReadonlyArray<string> =>
+  text
+    .split(",")
+    .map(normalizeAddress)
+    .filter((address) => address !== "");

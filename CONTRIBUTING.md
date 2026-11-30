@@ -82,11 +82,16 @@ operator's account, and sign in at the admin address:
 
 ```bash
 DURABLEHOOKS_AUTH=true DURABLEHOOKS_OPERATORS=operator@example.test \
-DURABLEHOOKS_SIGNUP_ALLOWLIST=operator@example.test \
 DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601 \
 DURABLEHOOKS_DEV_WEB_PORT=4602 DURABLEHOOKS_DEV_ADMIN_PORT=4603 \
 bun alchemy dev --stage dev_operator
 ```
+
+Deployed, the operators' list is a secret in the account's Secrets Store
+(see "Deploying"). Locally the stack makes that secret itself, in
+Alchemy's simulator, from `DURABLEHOOKS_OPERATORS`, and the Workers read
+it the way a deployed stack does. An operator's address may always sign
+up, so it needs no sign-up allowlist.
 
 Its script and stylesheet are built into `apps/web/dist-admin`, apart from
 the site's and the dashboard's, when the stack starts; `bun run build`
@@ -182,8 +187,10 @@ account the first time and approve the code the terminal shows.
 
 The allowlist is addresses separated by commas, compared without case. An
 entry that is not an address is an error where the API Worker reads the
-list, rather than being skipped. It is deployment configuration: never write a real address
-into a file that is committed.
+list, rather than being skipped. It is optional, and the hosted service
+does not set it: an operator's address may always sign up, and operators
+let others in from the control plane. It is deployment configuration:
+never write a real address into a file that is committed.
 
 Any well-formed environment identifier works: an environment's database is
 created the first time it is used. Local data is kept in `.alchemy/` and
@@ -243,7 +250,7 @@ name decides which, so a deploy of `prod` from a laptop reads the same
 state as CI:
 
 ```bash
-bun alchemy deploy --stage prod
+bun alchemy deploy --stage prod --profile durablehooks
 ```
 
 `prod`'s Workers are named `www`, `api`, `in` and `admin`, so until there
@@ -255,45 +262,117 @@ With `DURABLEHOOKS_DOMAIN` the control plane is `admin.<domain>`. Each
 Worker takes its short name from the stage, so no other stage can take
 `prod`'s, and `prod` can never lose them.
 
-It still needs `DURABLEHOOKS_SIGNUP_ALLOWLIST` in its environment, or only
-an address an operator adds in the control plane can sign up, and the first
-operator cannot. Once someone is in, operators let others in from the
-control plane, without a deploy. `DURABLEHOOKS_OPERATORS` says who may sign in to the
-control plane: addresses separated by commas, compared without regard to
-case, each the address of an ordinary account. Unset, nobody is an
-operator and the control plane refuses everyone. Removing an address and
-deploying again ends that operator's access with their next request. Like
-the allowlist, it is never written in a committed file.
+Who may sign in to the control plane is a secret, `DURABLEHOOKS_OPERATORS`,
+in the account's Secrets Store: addresses separated by commas, compared
+without regard to case, each the address of an ordinary account. The
+deploy does not set it and CI does not hold it: the bootstrap stack does
+(below). The admin and API Workers read it while they run and keep what
+they read for 30 seconds. A deploy to an account without the secret stops
+and says to run the bootstrap. An operator's address may always sign up,
+so the first operator makes their account on the site like anyone else;
+after that, operators let others sign up from the control plane, also
+without a deploy. `DURABLEHOOKS_SIGNUP_ALLOWLIST` is optional and the
+hosted service does not set it.
+
+To change the operators, run the bootstrap again with the whole new list:
+
+```bash
+DURABLEHOOKS_OPERATORS=you@example.com,them@example.com bun run bootstrap
+```
+
+The Workers see the change within 30 seconds, with no deploy of `prod`,
+and taking an address off ends that operator's access the same way. The
+bootstrap compares the list with the one it last wrote, not with what the
+store holds, so an edit made in the Cloudflare dashboard stays until the
+bootstrap runs with a different list: change the list only this way.
 
 The deploy needs no Worker's address: the stack gives each Worker the
 addresses of the others that Alchemy reports, `workers.dev` ones without a
 domain and the domain's with `DURABLEHOOKS_DOMAIN`.
 
+### The bootstrap stack
+
+What `prod` is deployed into, and cannot make for itself, is a stack of
+its own, `bootstrap/bootstrap.run.ts`, run by hand from a laptop, never by
+CI. It owns the operators' list; CI's Cloudflare token, an account API
+token named `durablehooks-ci-deploy`; and the repository's `production`
+environment, from which only `main` may deploy, with the secrets
+`CLOUDFLARE_API_TOKEN` (that token) and `CLOUDFLARE_ACCOUNT_ID`. Its state
+is in Cloudflare's state store, beside `prod`'s, so any laptop signed in
+to the account can run it.
+
+`bun run bootstrap` deploys it, and `bun run bootstrap:plan` shows what it
+would change; both name the `durablehooks` profile themselves, as the
+default one is someone's own account, and the stage, `prod`, the only one
+it has. Both need the operators in the shell, as `DURABLEHOOKS_OPERATORS`:
+it is read from there and from no file. Unset, empty, or with an entry
+that is not an address, the run stops before anything is planned, so a
+run can never empty the list. Alchemy prefers `CLOUDFLARE_API_TOKEN` and
+`GITHUB_TOKEN` in the shell to the profile, so leave them unset unless
+they are meant.
+
+CI's token can do exactly what a deploy of `prod` does, on the one
+account: Workers Scripts, D1, Queues and Secrets Store, each Write. The
+list, and why each is there, is in `bootstrap/src/CiDeployToken.ts`. A
+change to the stack that needs a new kind of Cloudflare resource or
+binding (an R2 bucket, a KV namespace, a custom domain) adds its
+permission there, in the same pull request, and the bootstrap is run
+before the pull request merges: the token is changed in place, its value
+stays the same, and the deploy after the merge has what it needs. CI
+cannot use the OAuth sign-in a laptop does: there is no browser, and with
+`CI` set Alchemy reads `CLOUDFLARE_API_TOKEN` instead.
+
+Every resource of the bootstrap is protected: a plan that would delete or
+replace one, `alchemy destroy` included, stops before anything is applied.
+
 ### Setting it up, once
 
 1. Provision the state store, signed in to the account with Alchemy. A
    deploy in CI refuses to create it. Name the backend: the command has no
-   stage, and without one the stack's choice is local state:
+   stage, and without one the stack's choice is local state. It also makes
+   the account's Secrets Store, if it has none:
 
    ```bash
-   bun alchemy state bootstrap --backend cloudflare
+   bun alchemy state bootstrap --backend cloudflare --profile durablehooks
    ```
 
-2. Make an account API token for CI in the Cloudflare dashboard (Manage
-   Account, Account API Tokens, a custom token) on the one account, with
-   Workers Scripts, D1 and Queues (edit) and Secrets Store (read). CI cannot
-   use the OAuth sign-in a laptop does: there is no browser, and with `CI`
-   set Alchemy reads `CLOUDFLARE_API_TOKEN` instead. Secrets Store is read
-   because the state store keeps its own credentials there, and CI reads
-   them on every deploy. The database and the queue are in the EU
-   jurisdiction, and D1 and Queues (edit) cover making them there: there
-   is no separate permission for a jurisdiction.
-3. In the repository's settings, make an environment named `production`
-   that only `main` may deploy from, and give it the secrets
-   `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and
-   `DURABLEHOOKS_SIGNUP_ALLOWLIST`. The deploy fails without the
-   allowlist rather than close sign-up. Add `DURABLEHOOKS_OPERATORS` to
-   let anyone into the control plane; the deploy does not need it.
+2. Let the `durablehooks` profile do what the bootstrap does. For
+   Cloudflare, sign in again with OAuth, choose All Scopes, and on
+   Cloudflare's consent page turn on Account API Token Provisioning, under
+   Sensitive scopes, which is off by default; whoever signs in must be
+   allowed to make the account's API tokens. For GitHub, add it to the
+   profile and choose GitHub CLI, which uses `gh auth token` (run
+   `gh auth login` first), as someone who administers the repository:
+
+   ```bash
+   bun alchemy profile edit --profile durablehooks --reconfigure Cloudflare
+   bun alchemy profile edit --profile durablehooks --add GitHub --config bootstrap/bootstrap.run.ts
+   ```
+
+3. Run the bootstrap, with the operators' addresses:
+
+   ```bash
+   DURABLEHOOKS_OPERATORS=you@example.com,them@example.com bun run bootstrap
+   ```
+
+   Then sign up on the site with an operator's address: it needs no
+   allowlist.
+
+   An account and a repository set up by hand, before the bootstrap
+   existed, need nothing more for its first run. It takes the
+   `DURABLEHOOKS_OPERATORS` secret over, writing the list it was given;
+   it writes the `production` environment's settings and secrets over
+   theirs, as GitHub creates and replaces them alike; and it makes a new
+   token, as Cloudflare never shows an existing token's value again. Once
+   it has run, revoke the old token in the Cloudflare dashboard (Manage
+   Account, Account API Tokens), and delete the two environment secrets
+   the deploy no longer reads, which the bootstrap does not own:
+
+   ```bash
+   gh secret delete DURABLEHOOKS_OPERATORS --env production --repo durablehooks/durablehooks
+   gh secret delete DURABLEHOOKS_SIGNUP_ALLOWLIST --env production --repo durablehooks/durablehooks
+   ```
+
 4. Require the `CI` check on `main`.
 
 No Worker's address is set by hand: the stack gives each Worker the ones it

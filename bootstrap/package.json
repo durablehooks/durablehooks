@@ -1,0 +1,19 @@
+{
+  "name": "@durablehooks/bootstrap",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The Cloudflare account's and the GitHub repository's setup that the Durablehooks stack deploys into, as a stack of its own, run by hand: the operators' list, CI's Cloudflare token, and the environment CI deploys from.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/github": "catalog:",
+    "@durablehooks/secrets-store": "workspace:*",
+    "@durablehooks/tenancy": "workspace:*",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}

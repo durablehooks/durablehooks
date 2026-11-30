@@ -14,6 +14,7 @@ import { Environments } from "@durablehooks/tenancy/application/Environments";
 import { EnvironmentStore } from "@durablehooks/tenancy/application/EnvironmentStore";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
 import { OperatorLogRepository } from "@durablehooks/tenancy/application/OperatorLogRepository";
+import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
 import { Operators } from "@durablehooks/tenancy/application/Operators";
 import { People } from "@durablehooks/tenancy/application/People";
 import { SignInPolicy } from "@durablehooks/tenancy/application/SignInPolicy";
@@ -221,8 +222,11 @@ export const operatorLogLayer = (
 export const mara = new SignedInUser({ userId: UserId.make("user_mara") });
 export const tomas = new SignedInUser({ userId: UserId.make("user_tomas") });
 
-/** The operators' list, and the deployment's sign-up list, in these tests. */
-export const operatorsList = "operator@example.test";
+/**
+ * The operators' list, and the deployment's sign-up list, in these tests.
+ * The founder is an operator on no sign-up list.
+ */
+export const operatorsList = "operator@example.test, Founder@example.test";
 export const configuredAllowlist = Schema.decodeSync(SignupAllowlist)(
   "listed@example.test, operator@example.test",
 );
@@ -302,28 +306,37 @@ const EnvironmentStoreTest = Layer.effect(
 
 /**
  * The control plane's use cases, and what the sign-in system asks, on the
- * real repositories and the real operator log, on one database.
+ * real repositories and the real operator log, on one database, with the
+ * operators a list says.
  */
-export const controlPlaneLayer = Layer.mergeAll(
-  SignUpAllowlist.layer(configuredAllowlist),
-  SignInPolicy.layer(configuredAllowlist),
-  People.layer,
-  TenantDirectory.layer,
-).pipe(
-  Layer.provideMerge(OperatorLog.layer),
-  Layer.provide(Operators.layer(operatorsList)),
-  Layer.provideMerge(
-    Layer.mergeAll(
-      SignUpAllowlistRepositoryD1.layer,
-      PeopleRepositoryD1.layer,
-      WorkspaceDirectoryRepositoryD1.layer,
-      OperatorLogRepositoryD1.layer,
-      EnvironmentRepositoryD1.layer,
-      ApiKeyRepositoryD1.layer,
-      EnvironmentStoreTest,
+export const controlPlaneLayerWith = (
+  operatorList: Layer.Layer<OperatorList>,
+) =>
+  Layer.mergeAll(
+    SignUpAllowlist.layer(configuredAllowlist),
+    SignInPolicy.layer(configuredAllowlist),
+    People.layer,
+    TenantDirectory.layer,
+  ).pipe(
+    Layer.provideMerge(OperatorLog.layer),
+    Layer.provide(Operators.layer.pipe(Layer.provide(operatorList))),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        SignUpAllowlistRepositoryD1.layer,
+        PeopleRepositoryD1.layer,
+        WorkspaceDirectoryRepositoryD1.layer,
+        OperatorLogRepositoryD1.layer,
+        EnvironmentRepositoryD1.layer,
+        ApiKeyRepositoryD1.layer,
+        EnvironmentStoreTest,
+      ),
     ),
-  ),
-  Layer.provideMerge(TestStore.layer),
-  Layer.provideMerge(TestDatabaseWithSignIn),
-  Layer.provide(SecureRandom.layerWebCrypto),
+    Layer.provideMerge(TestStore.layer),
+    Layer.provideMerge(TestDatabaseWithSignIn),
+    Layer.provide(SecureRandom.layerWebCrypto),
+  );
+
+/** The control plane, with the operators in `operatorsList`. */
+export const controlPlaneLayer = controlPlaneLayerWith(
+  OperatorList.fixed(operatorsList),
 );

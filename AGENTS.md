@@ -25,8 +25,10 @@ are quicker still.
 
 **Then the slow layers, only where you touched them, one file at a time:**
 
-- `contexts/`, `adapters/`, `packages/kernel`, `packages/testing`, docs:
-  nothing more. The unit tests cover them.
+- `contexts/`, `adapters/`, `packages/kernel`, `packages/testing`,
+  `bootstrap/`, docs: nothing more. The unit tests cover them. Never run
+  the bootstrap stack to check it: it changes the real account and
+  repository.
 - `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/api`,
   `apps/admin`, `packages/api`, `alchemy.run.ts`: the integration file for
   that path.
@@ -133,6 +135,10 @@ adapters/      implementations of the contexts' ports
                  the operator log, sign-up and disabled accounts)
   http/          sends a delivery over HTTP and reports the outcome, for the
                  dispatcher and `dh listen` alike
+  secrets-store/ the operators' list: a Cloudflare Secrets Store secret,
+                 made locally and looked up when deployed
+                 (`OperatorListSecret.ts`), read through a 30-second
+                 cache (`CachedOperatorList.ts`)
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
   api/           the HttpApi contract, the control plane's own contract
@@ -143,6 +149,12 @@ packages/      shared primitives and contracts
                  build time, rendered with replaceable views. Knows nothing
                  of Durablehooks, so it can become a package of its own
 alchemy.run.ts the one stack that wires every Worker
+bootstrap/     the bootstrap stack (`bootstrap.run.ts`, `bun run bootstrap`):
+               what `prod` is deployed into and cannot make for itself, run
+               by hand: the operators' list, CI's Cloudflare token and its
+               permissions (`src/CiDeployToken.ts`), the GitHub
+               environment CI deploys from. Its own package, which nothing
+               imports
 durablehooks.config.ts  the routing this checkout develops against
 t3.json        T3 Code's project file: leaves `repos/` out of the project
 .mcp.json      the Effect UI devtools' MCP server, for agents (`bun run devtools`)
@@ -372,10 +384,25 @@ tests set. The API, ingest and admin Workers all read that switch.
   its API (`packages/api/src/AdminApi.ts`) is a separate `HttpApi` that
   the public API Worker never serves, under paths the web Worker's
   forwarder passes on only to the API Worker, which does not have them.
-  An operator is an ordinary account whose address is on
-  `DURABLEHOOKS_OPERATORS` (`contexts/tenancy/src/application/Operators.ts`),
-  deployment configuration only, checked on every request; nothing stored
-  makes anyone one. Operators sign in on the admin origin, so its cookie is
+  An operator is an ordinary account whose address is on the operators'
+  list (`contexts/tenancy/src/application/Operators.ts`, read through the
+  `OperatorList` port), checked on every request; nothing stored makes
+  anyone one. The list is a secret, `DURABLEHOOKS_OPERATORS`, in the
+  account's Secrets Store, which whoever runs the service sets by running
+  the bootstrap stack (`bootstrap/`) with the whole list, checked first
+  (`OperatorListValue`). The Durablehooks stack never sets it on a deployed
+  stage: it looks it up and binds it, read-only, to the admin and API
+  Workers (`adapters/secrets-store/src/OperatorListSecret.ts`), and a
+  deploy that cannot find it stops. The two stacks take its name from one
+  module (`OperatorListSecretName.ts`). Under `alchemy dev` and the tests
+  the stack makes it in the simulator from the `DURABLEHOOKS_OPERATORS`
+  variable instead, so the same binding and code run. A Worker keeps what it read for 30
+  seconds (`CachedOperatorList.ts`), so a change applies within that with
+  no deploy; a list that cannot be read lets nobody in, as a 503.
+  Cloudflare never shows a secret back, so the control plane's Operators
+  screen (`pages/operators/OperatorsPage.ts`, `GET /v1/operators`,
+  `People.operators`) shows the list as the Worker reads it, read-only,
+  each address beside its account; it is never changed from there. Operators sign in on the admin origin, so its cookie is
   its own: it passes exactly sign-in, sign-out and the session on to the
   API Worker (`apps/admin/src/SignIn.ts`), answers a sign-in for any other
   address as a wrong password without passing it on, and resolves the
@@ -418,12 +445,13 @@ tests set. The API, ingest and admin Workers all read that switch.
 - **Who may sign up, and who may sign in.** Better Auth asks
   `SignInPolicy` (`contexts/tenancy`) from two hooks in
   `apps/api/src/Auth.ts`. Sign-up: an address on
-  `DURABLEHOOKS_SIGNUP_ALLOWLIST`, or one an operator added
-  (`sign_up_allowlist`). A new session: any account an operator has not
-  disabled (`disabled_accounts`). Disabling writes that row, then deletes
-  the account's sessions; with no session cached in a cookie, nothing else
-  is checked per request. A database that cannot answer is a 503 from the
-  hook, never a yes.
+  `DURABLEHOOKS_SIGNUP_ALLOWLIST` (optional; the hosted service does not
+  set it), one an operator added (`sign_up_allowlist`), or an operator's
+  own, which is how the first operator gets in. A new session: any account
+  an operator has not disabled (`disabled_accounts`). Disabling writes that
+  row, then deletes the account's sessions; with no session cached in a
+  cookie, nothing else is checked per request. A database or an operators'
+  list that cannot answer is a 503 from the hook, never a yes.
 - **The control database** is one D1 database. Better Auth owns its tables
   (users, sessions, organizations, members, device codes) and migrates them
   when the stack deploys. Ours (`environments`, `api_keys`, `operator_log`,
@@ -470,6 +498,9 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
   joins it to our look; the kit never reaches back.
 - `e2e/` imports nothing from `contexts/`, `adapters/`, `apps/` or
   `packages/`: it runs Durablehooks, the way a person does.
+- `bootstrap/` may import a context or an adapter, as `alchemy.run.ts`
+  does, and nothing imports it: neither the service, nor its tests, nor
+  its deploy run the bootstrap.
 - Another app may import `@durablehooks/environment` (the object's contract,
   host class and client) to bind to it. Apps do not otherwise import each
   other.
@@ -741,10 +772,10 @@ As "Add a dashboard screen", in `apps/web/src/admin`:
 The admin app carries no devtools. Run a stack of your own with sign-in on
 and an operator (free ports and a stage of your own, as "Two
 `alchemy dev` processes must not share a stage" says), with
-`DURABLEHOOKS_AUTH=true`, `DURABLEHOOKS_OPERATORS` and
-`DURABLEHOOKS_SIGNUP_ALLOWLIST` naming `@example.test` addresses, make the
-operator's account on the API (`POST /api/auth/sign-up/email`), and open
-the admin port. After changing the app, `bun run build` and reload: the
+`DURABLEHOOKS_AUTH=true` and `DURABLEHOOKS_OPERATORS` naming
+`@example.test` addresses (an operator's address needs no sign-up
+allowlist), make the operator's account on the API
+(`POST /api/auth/sign-up/email`), and open the admin port. After changing the app, `bun run build` and reload: the
 running stack does not build it again. Look at each screen in light and
 dark and at a phone's width.
 
@@ -1119,8 +1150,17 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   before the merge, or the deploy after it fails with a 403, possibly
   after applying the rest. No test catches this: the tests run in local
   simulators, and pull requests never see the token. The permissions are
-  listed in CONTRIBUTING.md, under "Deploying"; update that list in the
-  same change, and say in the pull request that the token needs it.
+  the bootstrap stack's, in `bootstrap/src/CiDeployToken.ts`: add the new
+  one there in the same change, say in the pull request that the
+  bootstrap must run before it merges, and have whoever runs the service
+  run it (`bun run bootstrap`, which updates the token in place).
+- **`DURABLEHOOKS_OPERATORS` is a variable only locally.** On a deployed
+  stage it is a Secrets Store secret the stack looks up, and setting the
+  variable there does nothing. Never read it through `Config` in a
+  Worker's code: Alchemy would bind what it read as plain text, under the
+  name the secret is bound with. `OperatorListSecret.ts` reads it past
+  that, for the local secret only. A deploy to an account without the
+  secret stops and says to run the bootstrap, which makes it.
 - **Two `alchemy dev` processes must not share a stage.** They share state
   and the environments' SQLite files. If a dev stack is already running in
   this checkout (check who holds port 4400 before starting one), give yours

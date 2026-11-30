@@ -101,29 +101,25 @@ jobs:
     env:
       # With `CI` set (GitHub sets it), Alchemy signs in to Cloudflare with
       # these, and reads the state store's credentials from the account.
+      # The bootstrap stack sets both, and the token's permissions.
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       # Read when the stack is built and bound to the Workers, so each
-      # deploy sets them again. Sign-in is on by default; it is set here so
+      # deploy sets it again. Sign-in is on by default; it is set here so
       # no repository variable can turn it off on a deployed stack.
       DURABLEHOOKS_AUTH: "true"
-      DURABLEHOOKS_SIGNUP_ALLOWLIST: ${{ secrets.DURABLEHOOKS_SIGNUP_ALLOWLIST }}
-      # Who may sign in to the control plane, the admin Worker. Unlike the
-      # allowlist it may be unset: then nobody is an operator, which is safe.
-      DURABLEHOOKS_OPERATORS: ${{ secrets.DURABLEHOOKS_OPERATORS }}
+      # Who the operators are is not here. It is the DURABLEHOOKS_OPERATORS
+      # secret in the account's Secrets Store, which the bootstrap stack
+      # sets and the Workers read while they run, so it changes without a
+      # deploy (CONTRIBUTING.md, "The bootstrap stack"). An operator may
+      # always sign up, so no sign-up allowlist is needed either; operators
+      # let others in from the control plane. The deploy stops if the
+      # secret is missing.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
       - name: Check the credentials are set
         run: bun alchemy provider check-env
-      # Unset, the allowlist is empty and the deploy closes sign-up to
-      # everyone, which is never what a merge meant.
-      - name: Check the sign-up allowlist is set
-        run: |
-          if [ -z "$DURABLEHOOKS_SIGNUP_ALLOWLIST" ]; then
-            echo "::error::DURABLEHOOKS_SIGNUP_ALLOWLIST is not set in the production environment"
-            exit 1
-          fi
       # No address is passed: the stack gives each Worker the ones it needs.
       - name: Deploy
         run: bun alchemy deploy --stage prod --yes

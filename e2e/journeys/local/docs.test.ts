@@ -75,9 +75,9 @@ inChrome("a reader searches the docs and copies a command", (chromePath) =>
     );
     yield* page.says("ten attempts in just under a day");
 
-    // A word nothing has, said in words. Enter loaded a new document, whose
-    // words are in its markup but whose script runs after: a key pressed
-    // before it has is heard by nobody, so wait for the control it shows.
+    // A word nothing has, said in words. This is a new page, and its
+    // script is deferred: its words show before the script listens for
+    // keys, so wait for the script's own sign, as on the first page.
     yield* page.shows("[data-docs-search-open]:not([hidden])");
     yield* page.press("k", { ctrl: true });
     yield* page.shows("dialog[data-docs-search][open]");

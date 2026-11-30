@@ -7,6 +7,9 @@
  * marked and cannot be removed here. An operator can add one here, with no
  * deploy, and take it back. Taking one back stops new sign-ups only: an
  * account already made with it is untouched, and the question says so.
+ * An operator's own address may sign up as well, whatever this screen
+ * lists; the operators' list is kept in Cloudflare, and shown on the
+ * Operators screen.
  */
 import {
   type AllowedAddress,
@@ -194,7 +197,7 @@ export const SignUpPageNoDeps = Html.component({
         removing: null,
         notice: {
           tone: "default",
-          text: `${email} can no longer create an account. Any account already made with it is unchanged.`,
+          text: `${email} can no longer create an account, unless it is an operator's. Any account already made with it is unchanged.`,
         },
       }),
     // The question stays open, with what went wrong under the field.
@@ -333,7 +336,7 @@ export const SignUpPageNoDeps = Html.component({
             value.length === 0
               ? State(h, {
                   title: "Nobody may sign up",
-                  text: "No address is on the deployment's list, and none has been added here. Add one above to let that person create an account.",
+                  text: "No address is on the deployment's list, and none has been added here, so only an operator's own address may sign up. Add one above to let that person create an account.",
                 })
               : Table(h).children(
                   TableHeader(h).children(
@@ -353,7 +356,7 @@ export const SignUpPageNoDeps = Html.component({
         open: model.removing !== null,
         title: `Stop ${model.removing ?? "this address"} from signing up?`,
         description:
-          "No new account can be made with this address. An account already made with it is not affected: to stop that person, disable their account.",
+          "No new account can be made with this address, unless it is an operator's, which may always sign up. An account already made with it is not affected: to stop that person, disable their account.",
         confirm: "Stop sign-up",
         reason: "optional",
         destructive: true,
