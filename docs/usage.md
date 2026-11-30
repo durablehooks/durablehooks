@@ -600,7 +600,11 @@ way out is taken), the architecture's list of Workers and stores, and
   leaves no marker**: a storage transaction has no `deleteAll` **[read]**,
   so the two cannot be one write. Its usage is not lost, as it went on
   the queue first; the object starts again empty, and purging again
-  writes the marker, with nothing to report.
+  writes the marker, with nothing to report. Only two failures at once
+  lose it from the ledger: the object stops there, and the ledger cannot
+  be written for longer than the queue's retries. A purged object cannot
+  send again, so that report stays a dead letter, kept with its text, to
+  be put right by hand.
 - **The ledger keeps an hour's version on its meter rows, and no row for
   zero.** So an hour corrected to nothing at all by a newer version leaves
   no row, and an older report arriving after it would be stored. Nothing
