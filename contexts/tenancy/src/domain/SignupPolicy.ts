@@ -1,8 +1,10 @@
 /**
- * Who may create an account. Sign-up is closed: only an address on the
- * allowlist can. The allowlist is deployment configuration, addresses
- * separated by commas, so no address is ever written in this repository,
- * and with none given nobody can sign up.
+ * The deployment's own sign-up list. Sign-up is closed: only an address
+ * that something allows can create an account, and this list is one of
+ * those things (`SignInPolicy` has the others). The list is deployment
+ * configuration, addresses separated by commas, so no address is ever
+ * written in this repository. It is optional: with none given, it allows
+ * nobody.
  *
  * An address is compared without case and without surrounding space,
  * because that is how people type both the list and the form. An entry

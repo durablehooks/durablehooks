@@ -208,6 +208,7 @@ describe("ControlPlane", () => {
           ["Workspaces", "/workspaces"],
           ["People", "/people"],
           ["Sign-up", "/sign-up"],
+          ["Operators", "/operators"],
           ["Log", "/log"],
         ] as const) {
           s.expect(HtmlLocator.role("link", { name })).toHaveAttribute(

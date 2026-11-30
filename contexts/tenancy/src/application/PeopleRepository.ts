@@ -34,6 +34,14 @@ export class PeopleRepository extends Context.Service<
       id: UserId,
     ) => Effect.Effect<Option.Option<Person>, PersistenceError>;
 
+    /**
+     * The people whose address is one of `emails`, compared in lower case.
+     * `emails` are given in lower case. In no particular order.
+     */
+    readonly findByEmails: (
+      emails: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<Person>, PersistenceError>;
+
     /** The workspaces a person is in, oldest first. */
     readonly workspacesOf: (
       id: UserId,

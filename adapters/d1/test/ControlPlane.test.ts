@@ -6,10 +6,12 @@
  */
 import { describe, expect } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { it } from "@durablehooks/testing/it";
 import { ApiKeyNotFound } from "@durablehooks/tenancy/application/ApiKeys";
 import { ApiKeyRepository } from "@durablehooks/tenancy/application/ApiKeyRepository";
 import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
+import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
 import {
   OperatorAccount,
@@ -33,10 +35,11 @@ import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { Reason } from "@durablehooks/tenancy/domain/OperatorAction";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
-import { DateTime, Effect, Option, Redacted, Ref } from "effect";
+import { DateTime, Effect, Layer, Option, Redacted, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import {
   controlPlaneLayer,
+  controlPlaneLayerWith,
   operator,
   signInSystem,
   TestStore,
@@ -45,6 +48,12 @@ import {
 const start = Date.UTC(2026, 10, 28, 12, 0, 0);
 const hour = 3_600_000;
 const reason = Reason.make("support ticket 7");
+
+/** What an operators' list that cannot be read fails with. */
+const unreadable = new PersistenceError({
+  operation: "OperatorList.read",
+  cause: new Error("the secret could not be read"),
+});
 
 /** The newest entry of the operator log. */
 const lastLogged = Effect.gen(function* () {
@@ -186,6 +195,50 @@ describe("Who may sign up", () => {
       }).pipe(Effect.provide(controlPlaneLayer)),
   );
 
+  it.effect(
+    "an operator's address may sign up though no sign-up list names it",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* SignInPolicy;
+
+        expect(yield* policy.mayCreateAccount(" FOUNDER@example.test")).toBe(
+          true,
+        );
+        expect(yield* policy.mayCreateAccount("stranger@example.test")).toBe(
+          false,
+        );
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
+  it.effect(
+    "an operators' list that cannot be read is never a yes, and the other lists still answer",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* SignInPolicy;
+        const allowlist = yield* SignUpAllowlist;
+        yield* allowlist.allow(operator, { email: "new@example.test" });
+
+        const founder = yield* policy
+          .mayCreateAccount("founder@example.test")
+          .pipe(Effect.flip);
+
+        expect(founder).toBe(unreadable);
+        expect(yield* policy.mayCreateAccount("listed@example.test")).toBe(
+          true,
+        );
+        expect(yield* policy.mayCreateAccount("new@example.test")).toBe(true);
+      }).pipe(
+        Effect.provide(
+          controlPlaneLayerWith(
+            Layer.succeed(
+              OperatorList,
+              OperatorList.of({ read: Effect.fail(unreadable) }),
+            ),
+          ),
+        ),
+      ),
+  );
+
   it.effect("allowing an address twice keeps the first addition", () =>
     Effect.gen(function* () {
       const allowlist = yield* SignUpAllowlist;
@@ -271,6 +324,62 @@ describe("People", () => {
         expect(first.items[0]?.lastActiveAt).toBeNull();
         expect(mara?.disabledAt).toBeNull();
       }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
+  it.effect(
+    "the operators are shown in the list's order, each with their account if they have one, and which is the one asking",
+    () =>
+      Effect.gen(function* () {
+        const people = yield* People;
+        yield* threePeople;
+
+        const before = yield* people.operators(operator);
+        // The founder signs up, with the address written as they like.
+        yield* signInSystem.user({
+          id: "user_founder",
+          email: "Founder@Example.test",
+          at: start + 3 * hour,
+        });
+        const after = yield* people.operators(operator);
+
+        expect(
+          before.map((entry) => [entry.email, entry.person?.id ?? null]),
+        ).toEqual([
+          ["operator@example.test", "user_operator"],
+          ["founder@example.test", null],
+        ]);
+        expect(before.map((entry) => entry.you)).toEqual([true, false]);
+        expect(after[1]?.person?.id).toBe(UserId.make("user_founder"));
+        expect(after[1]?.you).toBe(false);
+        // Reading who the operators are is not an action: nothing is logged.
+        expect(yield* lastLogged).toBeUndefined();
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
+  it.effect(
+    "with no operators' list there is nobody to show, and one that cannot be read fails",
+    () =>
+      Effect.gen(function* () {
+        const empty = yield* Effect.gen(function* () {
+          return yield* (yield* People).operators(operator);
+        }).pipe(Effect.provide(controlPlaneLayerWith(OperatorList.fixed(""))));
+        const failed = yield* Effect.gen(function* () {
+          return yield* (yield* People).operators(operator);
+        }).pipe(
+          Effect.provide(
+            controlPlaneLayerWith(
+              Layer.succeed(
+                OperatorList,
+                OperatorList.of({ read: Effect.fail(unreadable) }),
+              ),
+            ),
+          ),
+          Effect.flip,
+        );
+
+        expect(empty).toEqual([]);
+        expect(failed).toBe(unreadable);
+      }),
   );
 
   it.effect(

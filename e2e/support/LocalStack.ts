@@ -213,10 +213,11 @@ const startOnce = (options: Options) =>
     const webPort = yield* Ports.free;
     const adminPort = yield* Ports.free;
     const canaryEmail = `canary+${stage.replaceAll("_", "-")}@example.com`;
-    // The operator may sign up too: an operator is an ordinary account.
+    // The operator is on no sign-up list: an operator's address may always
+    // sign up, which is how the first operator of a hosted stack gets in.
     const allowlist = [
       ...(options.allowlist ?? []),
-      ...(options.signIn ? [canaryEmail, operatorAddress] : []),
+      ...(options.signIn ? [canaryEmail] : []),
     ];
 
     const process = yield* Supervised.start({
@@ -231,6 +232,7 @@ const startOnce = (options: Options) =>
         DURABLEHOOKS_DEV_WEB_PORT: String(webPort),
         DURABLEHOOKS_DEV_ADMIN_PORT: String(adminPort),
         DURABLEHOOKS_SIGNUP_ALLOWLIST: allowlist.join(","),
+        // Made into the stack's own Secrets Store secret, in the simulator.
         DURABLEHOOKS_OPERATORS: options.signIn ? operatorAddress : "",
         // Two retries a second apart, so a failing destination is tried
         // three times and settles in seconds, not a day.

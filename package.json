@@ -11,12 +11,14 @@
       "contexts/*",
       "adapters/*",
       "packages/*",
-      "e2e"
+      "e2e",
+      "bootstrap"
     ],
     "catalog": {
       "@alchemy.run/better-auth": "2.0.0-beta.87",
       "@alchemy.run/cloudflare": "2.0.0-beta.87",
       "@alchemy.run/drizzle": "2.0.0-beta.87",
+      "@alchemy.run/github": "2.0.0-beta.87",
       "@alchemy.run/test": "2.0.0-beta.87",
       "@cloudflare/workers-types": "5.20261026.1",
       "@effect/platform-bun": "4.1.5",
@@ -48,6 +50,8 @@
     "e2e:status": "bun e2e/status.ts",
     "e2e:reap": "bun e2e/reap.ts",
     "dev": "DURABLEHOOKS_AUTH=false DURABLEHOOKS_DEVTOOLS=true alchemy dev",
+    "bootstrap": "alchemy deploy bootstrap/bootstrap.run.ts --stage prod --profile durablehooks",
+    "bootstrap:plan": "alchemy plan bootstrap/bootstrap.run.ts --stage prod --profile durablehooks",
     "devtools": "bun run --filter @durablehooks/web devtools",
     "devtools:dispatch": "bun run --filter @durablehooks/web devtools:dispatch",
     "build": "bun run --filter @durablehooks/web build",

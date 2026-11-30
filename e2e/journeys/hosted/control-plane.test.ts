@@ -14,9 +14,10 @@
  * plane", "Sign-up").
  *
  * The hosted stack's operator is `operator@example.test`
- * (`support/LocalStack.ts`), which the stack lets sign up. An operator is
- * an ordinary account, so it is made the way any account is, once: on a
- * stack that outlives runs it is already there.
+ * (`support/LocalStack.ts`), on no sign-up list: an operator's address may
+ * always sign up (docs/definition.md, "Sign-up"). An operator is an
+ * ordinary account, so it is made the way any account is, once: on a stack
+ * that outlives runs it is already there.
  *
  * The second journey is what an operator does about a tenant: they find
  * its workspace, open an environment and see its deliveries with only the

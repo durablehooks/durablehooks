@@ -1,9 +1,10 @@
 /**
  * An address that may sign up. Sign-up is closed to everyone else, and an
  * address is allowed in one of two ways: it is on the list the deployment
- * was given (`DURABLEHOOKS_SIGNUP_ALLOWLIST`), which is how the first person
- * gets in, or an operator added it in the control plane, which needs no
- * deploy. An address can be both.
+ * was given (`DURABLEHOOKS_SIGNUP_ALLOWLIST`, which may be empty), or an
+ * operator added it in the control plane, which needs no deploy. An address
+ * can be both. An operator's own address needs neither (`SignInPolicy`):
+ * that is how the first operator gets in.
  *
  * Only an operator's addition is stored, and only it can be taken back from
  * the control plane. Taking an address back stops it signing up; it does

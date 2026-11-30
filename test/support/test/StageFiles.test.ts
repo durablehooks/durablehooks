@@ -32,9 +32,17 @@ const folder = (path: string) =>
 const d1 = "local/d1/cloudflare-runtime-D1DatabaseObject";
 const databaseFile = (id: string) =>
   StageFiles.durableObjectFile("cloudflare-runtime-D1DatabaseObject", id);
+const kv = `local/secrets-store/${StageFiles.secretsStoreNamespace}`;
+const storeFile = (id: string) =>
+  StageFiles.durableObjectFile(StageFiles.secretsStoreNamespace, id);
 
-/** A stage's state naming one Worker and one database. */
-const stateOf = (stage: string, worker: string, database: string) => {
+/** A stage's state naming one Worker, one database and one store. */
+const stateOf = (
+  stage: string,
+  worker: string,
+  database: string,
+  store?: string,
+) => {
   file(
     `state/Durablehooks/${stage}/EnvironmentHost.json`,
     JSON.stringify({ attr: { workerName: worker } }),
@@ -43,6 +51,12 @@ const stateOf = (stage: string, worker: string, database: string) => {
     `state/Durablehooks/${stage}/Control.json`,
     JSON.stringify({ attr: { databaseId: database } }),
   );
+  if (store !== undefined) {
+    file(
+      `state/Durablehooks/${stage}/OperatorsStore.json`,
+      JSON.stringify({ attr: { storeId: store, storeName: "default" } }),
+    );
+  }
 };
 
 const footprint = (stage: string, remembered?: StageFiles.Names) =>
@@ -91,6 +105,61 @@ describe("footprint", () => {
       "local/cache/durablehooks-api-earlier",
       "local/durablehooks-api-earlier-Environment",
     ]);
+  });
+
+  test("lists the secrets store's files by its id, and nothing of another store's", () => {
+    stateOf("dev_mine", "durablehooks-api-mine1", "db-mine", "dev:mine-1");
+    stateOf("dev_theirs", "durablehooks-api-theirs1", "db-theirs", "dev:th-2");
+    for (const store of ["dev:mine-1", "dev:th-2"]) {
+      const dashed = store.replace(":", "-");
+      folder(`local/cache/alchemy-secrets-store-gateway-${dashed}`);
+      folder(`local/secrets-store/${store.replace(":", "_")}/blobs`);
+      for (const suffix of ["", "-shm", "-wal"]) {
+        file(`${kv}/${storeFile(store)}.sqlite${suffix}`);
+      }
+    }
+    // Every store's namespace shares its metadata.
+    file(`${kv}/metadata.sqlite`);
+
+    const mine = footprint("dev_mine").filter(
+      (path) => path.includes("secrets-store") || path.startsWith(kv),
+    );
+    expect(mine.sort()).toEqual(
+      [
+        "local/cache/alchemy-secrets-store-gateway-dev-mine-1",
+        "local/secrets-store/dev_mine-1",
+        `${kv}/${storeFile("dev:mine-1")}.sqlite`,
+        `${kv}/${storeFile("dev:mine-1")}.sqlite-shm`,
+        `${kv}/${storeFile("dev:mine-1")}.sqlite-wal`,
+      ].sort(),
+    );
+  });
+
+  test("names a store's object as the runtime does", () => {
+    // Read from a stage's files on disk: the object of the store whose id
+    // is `dev:678f0622-ca19-4b7d-b6de-58ee793eedb7`.
+    expect(storeFile("dev:678f0622-ca19-4b7d-b6de-58ee793eedb7")).toBe(
+      "44ee28f10a3b87f5527a176b653b8e3c774de7db330878af2e51fba0704b0618",
+    );
+    expect(StageFiles.storeFolder("dev:678f0622-ca19-4b7d")).toBe(
+      "dev_678f0622-ca19-4b7d",
+    );
+  });
+
+  test("includes a remembered store's files, once the state has gone", () => {
+    folder("local/cache/alchemy-secrets-store-gateway-dev-earlier");
+    folder("local/secrets-store/dev_earlier/blobs");
+    file(`${kv}/${storeFile("dev:earlier")}.sqlite`);
+    const remembered = StageFiles.noNames();
+    remembered.stores.add("dev:earlier");
+
+    expect(footprint("dev_mine", remembered).sort()).toEqual(
+      [
+        "local/cache/alchemy-secrets-store-gateway-dev-earlier",
+        "local/secrets-store/dev_earlier",
+        `${kv}/${storeFile("dev:earlier")}.sqlite`,
+      ].sort(),
+    );
   });
 
   test("lists no path that does not exist", () => {

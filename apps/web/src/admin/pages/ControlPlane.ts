@@ -24,6 +24,7 @@ import { AdminRoute, href, ScreenRoute, tabOf } from "../routes.ts";
 import { SignIn } from "../services/SignIn.ts";
 import { EnvironmentPage } from "./environments/EnvironmentPage.ts";
 import { LogPage } from "./log/LogPage.ts";
+import { OperatorsPage } from "./operators/OperatorsPage.ts";
 import { PeoplePage } from "./people/PeoplePage.ts";
 import { PersonPage } from "./people/PersonPage.ts";
 import { SignUpPage } from "./signup/SignUpPage.ts";
@@ -58,6 +59,7 @@ export const tabs = [
   ["Workspaces", "Workspaces"],
   ["People", "People"],
   ["SignUp", "Sign-up"],
+  ["Operators", "Operators"],
   ["Log", "Log"],
 ] as const;
 
@@ -143,6 +145,8 @@ export const ControlPlaneNoDeps = Html.component({
           return PersonPage(h, { key, props: { route, now } });
         case "SignUp":
           return SignUpPage(h, { key, props: { now } });
+        case "Operators":
+          return OperatorsPage(h, { key, props: { now } });
         case "Log":
           return LogPage(h, { key, props: { route, now } });
         case "NotFound":

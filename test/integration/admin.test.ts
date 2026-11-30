@@ -1,8 +1,12 @@
 /**
  * The control plane, run as it is deployed: sign-in on, an operator's
- * address in `DURABLEHOOKS_OPERATORS`. An operator signs in on the admin
- * Worker's own origin and is told who they are, and the sign-in is in the
- * operator log. Everyone else is refused, and the admin API exists nowhere
+ * address on the operators' list. Locally that list is the
+ * `DURABLEHOOKS_OPERATORS` secret the stack makes in the simulator from the
+ * variable set below, read by the Workers through the same binding a
+ * deployed stack has. The operators are on no sign-up list: an operator's
+ * address may always sign up. An operator signs in on the admin
+ * Worker's own origin and is told who they are, and who the operators
+ * are, and the sign-in is in the operator log. Everyone else is refused, and the admin API exists nowhere
  * but there. So does its app: the document at every address, under its
  * own policy, and its script, which the public origin does not serve.
  *
@@ -15,9 +19,9 @@ import { Effect, Schema } from "effect";
 import * as Stack from "./Stack.ts";
 
 process.env["DURABLEHOOKS_AUTH"] = "true";
-process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] =
-  "operator@example.test, tenant@example.test";
-process.env["DURABLEHOOKS_OPERATORS"] = " Operator@Example.test ";
+process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] = "tenant@example.test";
+process.env["DURABLEHOOKS_OPERATORS"] =
+  " Operator@Example.test , founder@example.test";
 
 const { test, stack } = Stack.make();
 
@@ -151,6 +155,92 @@ test(
 );
 
 test(
+  "an operator's address may sign up though no sign-up list names it, and a stranger's may not",
+  Effect.gen(function* () {
+    const { apiUrl, adminUrl } = yield* stack;
+    yield* accounts;
+
+    const founder = yield* send(`${apiUrl}/api/auth/sign-up/email`, {
+      headers: { origin: apiUrl },
+      json: { name: "Founder", email: "Founder@Example.test", password },
+    });
+    const stranger = yield* send(`${apiUrl}/api/auth/sign-up/email`, {
+      headers: { origin: apiUrl },
+      json: { name: "Stranger", email: "stranger@example.test", password },
+    });
+    const signedIn = yield* signIn(adminUrl, "founder@example.test");
+
+    expect(founder.status).toBe(200);
+    expect(stranger.status).toBe(403);
+    expect(signedIn.status).toBe(200);
+  }),
+  Stack.timeout,
+);
+
+const OperatorAddresses = Schema.Array(
+  Schema.Struct({
+    email: Schema.String,
+    person: Schema.NullOr(
+      Schema.Struct({ id: Schema.String, email: Schema.String }),
+    ),
+    you: Schema.Boolean,
+  }),
+);
+
+test(
+  "an operator is shown who the operators are, each with their account, and anyone else is refused",
+  Effect.gen(function* () {
+    const { apiUrl, adminUrl, webUrl } = yield* stack;
+    const cookie = yield* operatorCookie;
+    // The founder signs up, if no test has yet: an operator's address may.
+    yield* send(`${apiUrl}/api/auth/sign-up/email`, {
+      headers: { origin: apiUrl },
+      json: { name: "Founder", email: "founder@example.test", password },
+    });
+    const before = yield* Schema.decodeUnknownEffect(LogPage)(
+      json(yield* send(`${adminUrl}/v1/log?limit=1`, { headers: { cookie } })),
+    );
+
+    const listed = yield* send(`${adminUrl}/v1/operators`, {
+      headers: { cookie },
+    });
+    const operators = yield* Schema.decodeUnknownEffect(OperatorAddresses)(
+      json(listed),
+    );
+    const me = yield* Schema.decodeUnknownEffect(Operator)(
+      json(yield* send(`${adminUrl}/v1/operator`, { headers: { cookie } })),
+    );
+    const after = yield* Schema.decodeUnknownEffect(LogPage)(
+      json(yield* send(`${adminUrl}/v1/log?limit=1`, { headers: { cookie } })),
+    );
+
+    expect(listed.status).toBe(200);
+    // In the secret's order, as compared: trimmed and in lower case.
+    expect(operators.map((entry) => entry.email)).toEqual([
+      operatorEmail,
+      "founder@example.test",
+    ]);
+    expect(operators.map((entry) => entry.you)).toEqual([true, false]);
+    expect(operators[0]?.person?.id).toBe(me.userId);
+    expect(operators[1]?.person?.email.toLowerCase()).toBe(
+      "founder@example.test",
+    );
+    // A read: nothing is logged.
+    expect(after.items[0]?.id).toBe(before.items[0]?.id);
+
+    // A tenant signed in on the web origin is refused, as everywhere here.
+    const onWeb = yield* signIn(webUrl, tenantEmail);
+    const tenant = yield* send(`${adminUrl}/v1/operators`, {
+      headers: { cookie: onWeb.cookie },
+    });
+    expect(tenant.status).toBe(403);
+    expect(json(tenant)).toMatchObject({ _tag: "Forbidden" });
+    expect(tenant.text).not.toContain("founder@example.test");
+  }),
+  Stack.timeout,
+);
+
+test(
   "an operator's wrong password is logged as a failed sign-in",
   Effect.gen(function* () {
     const { adminUrl } = yield* stack;
@@ -177,7 +267,7 @@ test(
     const { adminUrl } = yield* stack;
     yield* accounts;
 
-    for (const path of ["/v1/operator", "/v1/log"]) {
+    for (const path of ["/v1/operator", "/v1/operators", "/v1/log"]) {
       const sent = yield* send(`${adminUrl}${path}`);
       expect(sent.status).toBe(401);
       expect(json(sent)).toMatchObject({ _tag: "Unauthorized" });
@@ -311,7 +401,7 @@ test(
       const unknown = yield* send(`${origin}/v1/no-such-path`, {
         headers: { cookie },
       });
-      for (const path of ["/v1/operator", "/v1/log"]) {
+      for (const path of ["/v1/operator", "/v1/operators", "/v1/log"]) {
         const sent = yield* send(`${origin}${path}`, { headers: { cookie } });
         expect(sent.status).toBe(unknown.status);
         expect(sent.text).toBe(unknown.text);

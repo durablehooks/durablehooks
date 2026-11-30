@@ -32,6 +32,9 @@
       "path": "adapters/http"
     },
     {
+      "path": "adapters/secrets-store"
+    },
+    {
       "path": "apps/environment"
     },
     {
@@ -54,6 +57,9 @@
     },
     {
       "path": "e2e"
+    },
+    {
+      "path": "bootstrap"
     },
     {
       "path": "tsconfig.stack.json"

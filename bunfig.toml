@@ -42,6 +42,7 @@ plugins = ["@shadcn/lint", "./apps/web/lint/plugin.js"]
     { target = "./packages/docs-kit", from = ["./apps", "./contexts", "./adapters", "./packages/api", "./packages/kernel", "./packages/testing", "./e2e", "./test", "./alchemy.run.ts"], message = "The docs kit knows nothing of Durablehooks, so that it can become a package of its own: it imports only effect, Effect UI and its highlighter." },
     { target = "./e2e", from = ["./contexts", "./adapters", "./apps", "./packages"], message = "The end-to-end tests use Durablehooks from outside, as a person does: run it, never import it." },
     { target = "./test/support", from = ["./contexts", "./adapters", "./apps", "./packages", "./e2e", "./test/integration", "./alchemy.run.ts"], message = "Shared test support reads what a stage leaves in .alchemy/; both test layers import it, so it imports nothing of Durablehooks or of either layer." },
+    { target = ["./contexts", "./adapters", "./apps", "./packages", "./e2e", "./test", "./scripts", "./alchemy.run.ts", "./durablehooks.config.ts"], from = "./bootstrap", message = "The bootstrap stack is run by hand, with `bun run bootstrap`, and only so: nothing the service, its tests or its deploy runs may import it." },
   ] },
 ]
 

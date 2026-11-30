@@ -10,8 +10,10 @@
  * web Worker answer them as they answer any path they do not have.
  *
  * Every endpoint is behind `OperatorAuthentication`, which gives the handler
- * the operator calling. What an operator is shown is who may sign up, the
- * people with accounts, the directory and the operator log. What an
+ * the operator calling. What an operator is shown is who the operators are
+ * (the deployment's list, which Cloudflare's Secrets Store will not show
+ * back, read-only, beside the account each address has), who may sign up,
+ * the people with accounts, the directory and the operator log. What an
  * operator can change is who may sign up, people's sessions and accounts,
  * keys, and whether an environment is suspended or exists at all; each
  * change is in the operator log.
@@ -63,6 +65,7 @@ import {
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { Operator } from "@durablehooks/tenancy/domain/Operator";
+import { OperatorAddress } from "@durablehooks/tenancy/domain/OperatorAddress";
 import {
   OperatorActionId,
   Reason,
@@ -229,12 +232,23 @@ export class OperatorGroup extends HttpApiGroup.make("operator")
     HttpApiEndpoint.get("whoami", "/operator", {
       success: Operator,
     }).annotateMerge(summary("Say which operator is signed in")),
+    HttpApiEndpoint.get("list", "/operators", {
+      success: Schema.Array(OperatorAddress),
+      error: unavailable,
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "List the operators: the addresses on the deployment's list, each with its account if one has been made",
+        description:
+          "The list is the DURABLEHOOKS_OPERATORS secret in the account's Secrets Store, which Cloudflare does not show back. It is shown here as the service reads it now, and is changed only in Cloudflare; a change applies within 30 seconds, with no deploy.",
+      }),
+    ),
   )
   .prefix("/v1")
   .annotateMerge(
     OpenApi.annotations({
       title: "Operator",
-      description: "The operator calling.",
+      description: "The operator calling, and who the operators are.",
     }),
   ) {}
 

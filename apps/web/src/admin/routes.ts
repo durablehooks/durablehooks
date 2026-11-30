@@ -48,6 +48,7 @@ export const AdminRoute = Route.union({
     params: { userId: UserId },
   }),
   SignUp: Route.make("/sign-up"),
+  Operators: Route.make("/operators"),
   Log: Route.make("/log", {
     search: { before: Schema.optional(OperatorActionId) },
   }),
@@ -63,6 +64,7 @@ export const ScreenRoute = AdminRoute.subset([
   "People",
   "Person",
   "SignUp",
+  "Operators",
   "Log",
   "NotFound",
 ]);
@@ -74,7 +76,7 @@ export const href = (route: AdminRoute): string => AdminRoute.print(route);
 /** The tab a screen is under: a workspace or an environment is under Workspaces. */
 export const tabOf = (
   route: ScreenRoute,
-): "Workspaces" | "People" | "SignUp" | "Log" | null => {
+): "Workspaces" | "People" | "SignUp" | "Operators" | "Log" | null => {
   switch (route._tag) {
     case "Workspaces":
     case "Workspace":
@@ -84,6 +86,7 @@ export const tabOf = (
     case "Person":
       return "People";
     case "SignUp":
+    case "Operators":
     case "Log":
       return route._tag;
     case "NotFound":

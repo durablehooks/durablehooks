@@ -143,7 +143,7 @@ describe("SignUpPage", () => {
       );
       expect(story.model.removing).toBeNull();
       expect(story.model.notice?.text).toMatch(
-        /no longer create an account\. Any account already made with it is unchanged/,
+        /no longer create an account, unless it is an operator's\. Any account already made with it is unchanged/,
       );
     }),
   );
