@@ -604,7 +604,8 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
 
     /**
      * One environment as an operator sees it: its record, and from its
-     * object whether it is suspended, its counts and listener, narrowed by `OperatorView`. An object that says it is gone
+     * object whether it is suspended, its counts and listener, narrowed by
+     * `OperatorView`. An object that says it is gone
      * was deleted since its record was read.
      */
     const operatorView = (
