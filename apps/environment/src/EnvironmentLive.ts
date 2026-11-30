@@ -43,10 +43,28 @@
  * `state.abort`: a reset breaks the stubs other Workers hold for it, and
  * their next calls fail as unreachable instead of being refused.
  *
+ * **Usage** (docs/usage.md) is counted by the repositories, in the
+ * transaction that stores what is counted. Here, each call that can count
+ * (`receive`, `recordAttempt`, a machine's frames, a sweep that gave up on
+ * a delivery) tells `Metering` after it, which asks to be woken within the
+ * flush interval, and never fails the call. The alarm reports
+ * (`Metering.report`), and the meter Worker confirms with `settleUsage`.
+ * A report names its environment, which an alarm does not carry, so the
+ * object keeps its identifier in storage the first time a call carries it
+ * (`receive`, `applyRouting`), and an environment from before that is
+ * found from its stored requests (`RecordedEnvironmentId`). One that knows
+ * neither has stored nothing, so it has counted nothing to report.
+ *
+ * **The alarm** has two askers, the sweep and usage, and `Alarm.ts` keeps
+ * it for both: the only code that touches it. A purge takes it back, and
+ * keeps the environment's last usage in the marker (`purgeStorage`).
+ *
  * The retry schedule is the default unless the deployment sets
  * `DURABLEHOOKS_RETRY_SECONDS`: whole seconds, one wait per retry, separated
  * by commas (`30,120,600`). Empty means no retries. The tests set it to
- * waits of a second or two.
+ * waits of a second or two. Likewise the flush schedule, with
+ * `DURABLEHOOKS_USAGE_FLUSH_SECONDS`: the flush interval in whole seconds,
+ * with the waits to send again in proportion (`FlushSchedule`).
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Cloudflare";
@@ -73,6 +91,7 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import * as RetrySchedule from "@durablehooks/delivery/domain/RetrySchedule";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Routing } from "@durablehooks/routing/application/Routing";
 import {
   DestinationName,
@@ -90,10 +109,23 @@ import { migrationsFromWorkspaceRoot } from "@durablehooks/sqlite/migrations";
 import * as PauseRepositorySqlite from "@durablehooks/sqlite/PauseRepositorySqlite";
 import * as RequestRepositorySqlite from "@durablehooks/sqlite/RequestRepositorySqlite";
 import * as RoutingRepositorySqlite from "@durablehooks/sqlite/RoutingRepositorySqlite";
+import * as MeterRepositorySqlite from "@durablehooks/sqlite/MeterRepositorySqlite";
+import * as RecordedEnvironmentId from "@durablehooks/sqlite/RecordedEnvironmentId";
 import * as StatsRepositorySqlite from "@durablehooks/sqlite/StatsRepositorySqlite";
 import { relations } from "@durablehooks/sqlite/schema";
+import { FlushPolicy } from "@durablehooks/usage/application/FlushPolicy";
+import { Metering } from "@durablehooks/usage/application/Metering";
+import { StorageSize } from "@durablehooks/usage/application/StorageSize";
+import {
+  UsageReports,
+  UsageReportsError,
+} from "@durablehooks/usage/application/UsageReports";
+import { UsageWakeup } from "@durablehooks/usage/application/UsageWakeup";
+import * as FlushSchedule from "@durablehooks/usage/domain/FlushSchedule";
+import type { UsageReport } from "@durablehooks/usage/domain/UsageReport";
 import type { RuntimeContext } from "alchemy";
 import {
+  Array as Arr,
   Config,
   Context,
   DateTime,
@@ -104,8 +136,13 @@ import {
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { HttpServerResponse } from "effect/http";
+import * as Alarm from "./Alarm.ts";
 import { DeliveryDispatch } from "./DispatchQueueResource.ts";
 import * as RelaySockets from "./RelaySockets.ts";
+import {
+  UsageReportMessage,
+  UsageReportQueue,
+} from "./UsageReportQueueResource.ts";
 import * as WatcherSockets from "./WatcherSockets.ts";
 import {
   ActivityWire,
@@ -127,12 +164,16 @@ import {
   RecordAttemptWire,
   DeliveriesWire,
   ReplayedBatchWire,
+  MeterHoursWire,
   ReplayQueryWire,
   RequestPageWire,
   RequestsQueryWire,
   RequestWire,
   RoutingDefinitionWire,
+  SettledHoursWire,
   SinceWire,
+  UsageHoursLimit,
+  UsageReportsWire,
 } from "./Environment.ts";
 
 // Arguments arrive from another Worker as plain data, so they are checked
@@ -160,6 +201,11 @@ const decodeAttempt = decode(RecordAttemptWire);
 const decodeDefinition = decode(RoutingDefinitionWire);
 const decodeReplayQuery = decode(ReplayQueryWire);
 const decodeDestinationName = decode(Schema.NullOr(Schema.String));
+const decodeSettledHours = decode(SettledHoursWire);
+const decodeUsageHoursLimit = decode(UsageHoursLimit);
+// What a marker holds was written by this code: one that does not decode
+// is a defect, as any other value of ours that does not.
+const decodeUsageReports = decode(UsageReportsWire);
 
 const encodeReceived = encode(ReceivedWire);
 const encodeRequest = encode(RequestWire);
@@ -177,12 +223,29 @@ const encodeReplayed = encode(ReplayedBatchWire);
 const encodeDeliveries = encode(DeliveriesWire);
 const encodeSince = encode(SinceWire);
 const encodePausedSince = encode(PausedSinceWire);
+const encodeMeterHours = encode(MeterHoursWire);
+const encodeUsageReports = encode(UsageReportsWire);
+const encodeUsageReportMessage = encode(UsageReportMessage);
+
+const decodeStoredEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 
 /**
  * The one key a deleted environment's storage keeps. Its presence is what
  * makes an instance refuse everything instead of opening a database.
  */
 const goneKey = "durablehooks.gone";
+
+/**
+ * Kept beside `goneKey`, written in the same `put`: the environment's last
+ * usage, as final reports in their JSON form, which every purge answers.
+ */
+const finalReportsKey = "durablehooks.final_reports";
+
+/** Which environment this object is, once a call has said so. */
+const environmentIdKey = "durablehooks.environment_id";
+
+/** The most messages one `sendBatch` may carry. */
+const maxBatch = 100;
 
 const gone = Effect.fail(new EnvironmentGone({}));
 
@@ -220,6 +283,12 @@ const retrySeconds = Config.schema(
   "DURABLEHOOKS_RETRY_SECONDS",
 ).pipe(Config.option);
 
+/** The deployment's flush interval, if it sets one. Read as the above. */
+const flushSeconds = Config.schema(
+  FlushSchedule.IntervalSecondsFromString,
+  "DURABLEHOOKS_USAGE_FLUSH_SECONDS",
+).pipe(Config.option);
+
 export default Environment.make(
   Effect.gen(function* () {
     // Read while the Worker is deployed, and embedded in its bundle.
@@ -227,6 +296,7 @@ export default Environment.make(
       migrationsFromWorkspaceRoot,
     );
     const dispatch = yield* Cloudflare.Queues.WriteQueue(DeliveryDispatch);
+    const usageQueue = yield* Cloudflare.Queues.WriteQueue(UsageReportQueue);
     const state = yield* Cloudflare.DurableObjectState;
     // A setting that is not a list of whole seconds is a broken deployment.
     const RetryPolicyLive = Option.match(yield* Effect.orDie(retrySeconds), {
@@ -234,42 +304,57 @@ export default Environment.make(
       onSome: (seconds) =>
         RetryPolicy.layerWith(RetrySchedule.fromSeconds(seconds)),
     });
+    // So is a flush interval that is not a whole number of seconds.
+    const flushSchedule = Option.match(yield* Effect.orDie(flushSeconds), {
+      onNone: () => FlushSchedule.defaults,
+      onSome: FlushSchedule.fromIntervalSeconds,
+    });
 
     return Effect.gen(function* () {
       // Captured here so the adapters need nothing from their caller.
       const runtime = yield* Effect.context<RuntimeContext>();
 
-      // An object has one alarm, and this is the only code that touches
-      // it: the sweep's wake-up, moved earlier when asked, never later, and
-      // taken back when the environment is paused or purged.
-      const wakeup = Wakeup.of({
-        noLaterThan: (time) =>
-          Effect.gen(function* () {
-            const at = DateTime.toEpochMillis(time);
-            const set = yield* state.storage.getAlarm();
-            if (set === null || set > at) {
-              yield* state.storage.setAlarm(at);
-            }
-          }).pipe(Effect.provideContext(runtime)),
-        cancel: state.storage
-          .deleteAlarm()
-          .pipe(Effect.provideContext(runtime)),
-      });
+      // An object has one alarm, and `Alarm.ts` is the only code that
+      // touches it, for both of its askers: the sweep's wake-up here, and
+      // usage's below. Pausing takes back only the sweep's.
+      const alarm = Alarm.make(state.storage, runtime);
+      const wakeup = Wakeup.of(alarm.sweep);
 
       /**
        * Empties the object for good: closes every socket, takes back the
-       * alarm, deletes all of storage, then writes the marker. Each step
-       * is harmless to repeat, so a purge that stopped part-way is
-       * finished by purging again.
+       * alarm, reads the environment's last usage (`final`), deletes all
+       * of storage, then writes the marker with that usage in one `put`,
+       * so the two land together. Answers that usage.
+       *
+       * Each step is harmless to repeat. A purge that finds the marker
+       * answers the usage it keeps, never reading again from storage that
+       * is gone; one that stopped before the marker was written is
+       * finished by purging again. One that stopped between emptying
+       * storage and writing the marker loses the usage with it: the two
+       * cannot be one write (docs/usage.md, known gaps).
        */
-      const purgeStorage = Effect.gen(function* () {
-        for (const socket of yield* state.getWebSockets()) {
-          yield* closeSocket(socket, "This environment was deleted.");
-        }
-        yield* wakeup.cancel;
-        yield* state.storage.deleteAll();
-        yield* state.storage.put(goneKey, true);
-      }).pipe(Effect.withSpan("Environment.purge"));
+      const purgeStorage = (
+        final: Effect.Effect<ReadonlyArray<UsageReport>, PersistenceError>,
+      ) =>
+        Effect.gen(function* () {
+          for (const socket of yield* state.getWebSockets()) {
+            yield* closeSocket(socket, "This environment was deleted.");
+          }
+          yield* alarm.clear;
+          if ((yield* state.storage.get<boolean>(goneKey)) === true) {
+            const kept = yield* state.storage.get<unknown>(finalReportsKey);
+            return yield* encodeUsageReports(
+              yield* decodeUsageReports(kept ?? []),
+            );
+          }
+          const reports = yield* encodeUsageReports(yield* final);
+          yield* state.storage.deleteAll();
+          yield* state.storage.put({
+            [goneKey]: true,
+            [finalReportsKey]: reports,
+          });
+          return reports;
+        }).pipe(Effect.withSpan("Environment.purge"));
 
       /**
        * What a purged object answers: `EnvironmentGone` to every call, a
@@ -295,7 +380,7 @@ export default Environment.make(
         ) => closeSocket(socket, "This environment was deleted."),
         webSocketError: (_socket: Cloudflare.WebSocket, _error: unknown) =>
           Effect.void,
-        alarm: () => wakeup.cancel,
+        alarm: () => alarm.clear,
         presence: () => gone,
         receive: (_input: unknown) => gone,
         listRequests: (_query: unknown) => gone,
@@ -315,7 +400,10 @@ export default Environment.make(
         pause: () => gone,
         resume: () => gone,
         pausedSince: () => gone,
-        purge: () => purgeStorage,
+        settleUsage: (_hours: unknown) => gone,
+        usageHours: (_limit: unknown) => gone,
+        // The marker is there, so this answers what it keeps.
+        purge: () => purgeStorage(Effect.succeed([])),
       } satisfies Record<keyof EnvironmentRpc | RuntimeHandler, unknown>;
 
       // Read before the database is opened: a purged object must not run
@@ -342,8 +430,46 @@ export default Environment.make(
         }),
       );
 
-      // The wake-up is the object's one alarm.
+      // The sweep's wake-up, and usage's: two askers of the one alarm.
       const WakeupLive = Layer.succeed(Wakeup, wakeup);
+      const UsageWakeupLive = Layer.succeed(
+        UsageWakeup,
+        UsageWakeup.of(alarm.usage),
+      );
+
+      // One message per report, in batches of the most one call may send.
+      const UsageReportsLive = Layer.succeed(
+        UsageReports,
+        UsageReports.of({
+          send: (reports) =>
+            Effect.gen(function* () {
+              const bodies = yield* Effect.forEach(
+                reports,
+                encodeUsageReportMessage,
+              );
+              for (const batch of Arr.chunksOf(bodies, maxBatch)) {
+                yield* usageQueue.sendBatch(batch.map((body) => ({ body })));
+              }
+            }).pipe(
+              Effect.mapError((cause) => new UsageReportsError({ cause })),
+              Effect.provideContext(runtime),
+            ),
+        }),
+      );
+
+      // The size of this object's SQLite database. A reading, so one that
+      // cannot be taken is null, never a failure.
+      const StorageSizeLive = Layer.succeed(
+        StorageSize,
+        StorageSize.of({
+          bytes: Effect.try(() => state.storage.sql.databaseSize).pipe(
+            Effect.map((bytes) =>
+              Number.isSafeInteger(bytes) && bytes >= 0 ? bytes : null,
+            ),
+            Effect.orElseSucceed(() => null),
+          ),
+        }),
+      );
 
       // Watchers read the change log of this instance's own database.
       const watchers = WatcherSockets.make(state, {
@@ -397,6 +523,7 @@ export default Environment.make(
           Replays.layer,
           Pauses.layer,
           ActivityOverview.layer,
+          Metering.layer,
         ).pipe(
           // Resuming asks the sweep for its wake-up: one sweep for both.
           Layer.provideMerge(Sweep.layer),
@@ -411,6 +538,7 @@ export default Environment.make(
               RoutingRepositorySqlite.layer,
               StatsRepositorySqlite.layer,
               PauseRepositorySqlite.layer,
+              MeterRepositorySqlite.layer,
             ),
           ),
           Layer.provide(
@@ -419,6 +547,10 @@ export default Environment.make(
               ListenersLive,
               WakeupLive,
               RetryPolicyLive,
+              UsageReportsLive,
+              UsageWakeupLive,
+              StorageSizeLive,
+              FlushPolicy.layerWith(flushSchedule),
             ),
           ),
           Layer.provide(Layer.succeed(Database, db)),
@@ -433,6 +565,93 @@ export default Environment.make(
       const pauses = Context.get(services, Pauses);
       const routing = Context.get(services, Routing);
       const activity = Context.get(services, ActivityOverview);
+      const metering = Context.get(services, Metering);
+
+      /**
+       * Something may have been counted: asks for usage's wake-up. Never
+       * fails, and touches no storage when the wake-up is already asked
+       * for (`Alarm.ts`), so it can follow every webhook.
+       */
+      const counted = metering.counted.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("could not ask to report usage", cause),
+        ),
+      );
+
+      /** Which environment this is, as this instance last knew it. */
+      let knownId: EnvironmentId | undefined;
+
+      /** Keeps the identifier a call carried, once per instance. */
+      const rememberId = (id: EnvironmentId) =>
+        Effect.suspend(() =>
+          knownId === id
+            ? Effect.void
+            : state.storage.put(environmentIdKey, id).pipe(
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    knownId = id;
+                  }),
+                ),
+                Effect.provideContext(runtime),
+              ),
+        );
+
+      /**
+       * Which environment this is: as kept, or else as its stored requests
+       * say (an environment from before it was kept). `None` for one that
+       * has stored nothing, and so counted nothing.
+       */
+      const environmentId = Effect.gen(function* () {
+        if (knownId !== undefined) {
+          return Option.some(knownId);
+        }
+        const kept = decodeStoredEnvironmentId(
+          yield* state.storage
+            .get<unknown>(environmentIdKey)
+            .pipe(Effect.provideContext(runtime)),
+        );
+        const found = Option.isSome(kept)
+          ? kept
+          : yield* RecordedEnvironmentId.read.pipe(
+              Effect.provideService(Database, db),
+            );
+        if (Option.isSome(found)) {
+          yield* rememberId(found.value);
+        }
+        return found;
+      });
+
+      /**
+       * Usage's part of the alarm: one report if one is due. Nothing here
+       * fails the alarm, which Cloudflare runs again only six times: a
+       * report that could not be made is logged, and usage asks to be
+       * woken again after the flush interval.
+       */
+      const reportUsage = Effect.gen(function* () {
+        const id = yield* environmentId;
+        if (Option.isNone(id)) {
+          yield* Effect.logInfo(
+            "usage not reported: the object has stored nothing yet",
+          );
+          return;
+        }
+        const reported = yield* metering.report(id.value);
+        yield* Effect.annotateCurrentSpan({
+          "durablehooks.usage.hours": reported.sent.length,
+          "durablehooks.usage.refused": reported.refused,
+        });
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.gen(function* () {
+            yield* Effect.logError("could not report usage", cause);
+            const now = yield* DateTime.now;
+            yield* alarm.usage.noLaterThan(
+              DateTime.addDuration(now, flushSchedule.interval),
+            );
+          }),
+        ),
+        Effect.withSpan("Environment.reportUsage"),
+      );
 
       // The wake-up asked for through `Wakeup`, which the runtime calls as
       // `alarm`: one sweep, and a line for each kind of thing it did. A
@@ -459,6 +678,8 @@ export default Environment.make(
           yield* Effect.logInfo("sweep failed deliveries no machine took", {
             count: swept.givenUp.length,
           });
+          // A delivery given up on is counted as failed.
+          yield* counted;
         }
       });
 
@@ -474,6 +695,13 @@ export default Environment.make(
       yield* sweep.schedule.pipe(
         Effect.catch((error) =>
           Effect.logError("could not schedule the sweep on start", error),
+        ),
+      );
+      // And usage's: hours an earlier instance counted, or sent and never
+      // heard back about, are reported.
+      yield* metering.schedule.pipe(
+        Effect.catch((error) =>
+          Effect.logError("could not schedule usage on start", error),
         ),
       );
 
@@ -522,11 +750,15 @@ export default Environment.make(
               : Effect.flatMap(watchers.isWatcher(socket), (watcher) =>
                   watcher
                     ? watchers.webSocketMessage(socket, message)
-                    : // A listener's `Take` claims and its `Outcome` records.
+                    : // A listener's `Take` claims and its `Outcome` records,
+                      // and counts.
                       published(
                         relay
                           .webSocketMessage(socket, message)
-                          .pipe(Effect.provideService(Deliveries, deliveries)),
+                          .pipe(
+                            Effect.provideService(Deliveries, deliveries),
+                            Effect.ensuring(counted),
+                          ),
                       ),
                 ),
           ),
@@ -534,9 +766,14 @@ export default Environment.make(
         webSocketError: relay.webSocketError,
         presence: () =>
           refuseIfPurged(relay.presence.pipe(Effect.flatMap(encodePresence))),
+        // The sweep every time, usage's report when its time has come.
         alarm: () =>
           Effect.suspend(() =>
-            purged ? goneHandlers.alarm() : published(sweepOnAlarm()),
+            purged
+              ? goneHandlers.alarm()
+              : published(
+                  alarm.fired({ sweep: sweepOnAlarm(), report: reportUsage }),
+                ),
           ),
         pause: () =>
           published(
@@ -555,13 +792,31 @@ export default Environment.make(
             // Before anything is awaited, so no call that comes after it
             // is answered from the storage being emptied.
             purged = true;
-            return purgeStorage;
+            return purgeStorage(
+              Effect.flatMap(environmentId, (id) =>
+                Option.isNone(id)
+                  ? Effect.succeed([])
+                  : metering.final(id.value),
+              ),
+            );
           }),
+        settleUsage: (hours: unknown) =>
+          refuseIfPurged(
+            decodeSettledHours(hours).pipe(Effect.flatMap(metering.settle)),
+          ),
+        usageHours: (limit: unknown) =>
+          refuseIfPurged(
+            decodeUsageHoursLimit(limit).pipe(
+              Effect.flatMap(metering.recent),
+              Effect.flatMap(encodeMeterHours),
+            ),
+          ),
         receive: (input: unknown) =>
           published(
             refuseIfPurged(
               Effect.gen(function* () {
                 const incoming = yield* decodeIncoming(input);
+                yield* rememberId(incoming.environmentId);
                 // Where this webhook goes, and who sends it there, is routing's
                 // answer, taken as it stands now. Who sends each delivery is
                 // fixed with it; where it goes is read again when it is sent.
@@ -572,6 +827,7 @@ export default Environment.make(
                   source,
                   targets: targetsOf(definition, source),
                 });
+                yield* counted;
                 return yield* encodeReceived(received);
               }),
             ),
@@ -648,6 +904,7 @@ export default Environment.make(
                 Effect.flatMap((attempt) =>
                   deliveries.recordAttempt(attempt, "dispatch"),
                 ),
+                Effect.tap(() => counted),
                 Effect.flatMap(encodeDelivery),
               ),
             ),
@@ -698,6 +955,7 @@ export default Environment.make(
                 environmentId: decodeEnvironmentId(environmentId),
                 definition: decodeDefinition(definition),
               }).pipe(
+                Effect.tap((input) => rememberId(input.environmentId)),
                 Effect.flatMap(routing.apply),
                 Effect.flatMap(encodeRouting),
               ),

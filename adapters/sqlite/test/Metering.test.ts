@@ -58,6 +58,41 @@ const settle = (hour: number, version: number) =>
 
 describe("Metering", () => {
   it.effect(
+    "reads the newest hours back, newest first, with where each stands",
+    () =>
+      Effect.gen(function* () {
+        const metering = yield* Metering;
+        yield* TestClock.setTime(noon);
+        yield* receive;
+        yield* TestClock.adjust("1 hour");
+        yield* receive;
+        yield* receive;
+        yield* report;
+        yield* settle(noon, 1);
+
+        const all = yield* metering.recent(10);
+        const newest = yield* metering.recent(1);
+
+        expect(all.map((hour) => DateTime.toEpochMillis(hour.hour))).toEqual([
+          noon + hours(1),
+          noon,
+        ]);
+        expect(
+          all.map((hour) => [
+            hour.version,
+            hour.sentVersion,
+            hour.settledVersion,
+            hour.meters["requests"],
+          ]),
+        ).toEqual([
+          [2, 2, 0, 2],
+          [1, 1, 1, 1],
+        ]);
+        expect(newest).toEqual(all.slice(0, 1));
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
     "asks to be woken within the flush interval, and sends nothing before",
     () =>
       Effect.gen(function* () {

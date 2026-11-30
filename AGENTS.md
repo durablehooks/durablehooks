@@ -100,7 +100,10 @@ apps/          thin deployables: wiring only, no business rules
                  relay's upgrade, with the origins a session cookie may act
                  from (`TrustedOrigins.ts`)
   environment/   the environment Durable Object, the Worker that hosts it,
-                 the dispatch queue, and the object's side of the relay's
+                 the dispatch queue, the usage queue and its dead letters
+                 (`UsageReportQueueResource.ts`), the object's one alarm
+                 for its two askers (`Alarm.ts`, its rules in
+                 `AlarmTimes.ts`), and the object's side of the relay's
                  socket (`RelaySockets.ts`, `ListenerAttachment.ts`,
                  `PrincipalHeader.ts`), and of a watcher's, which is sent
                  the change log as it is written, and told when who is
@@ -308,14 +311,17 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    with `EnvironmentPaused`, which ingest answers 403, and nothing is
    stored. `claim` and `take` hand nothing out, and the sweep queues
    nothing (a retry whose wait is over included), nudges nobody, fails
-   nothing and takes the alarm back. A replay is stored but told to
+   nothing and takes back the sweep's wake-up (usage keeps its own, and
+   still reports). A replay is stored but told to
    nobody (`Announce.ts`), due at once, so it waits for the pause to end.
    Reads and routing still work, and an attempt already under way is
    recorded. `Pauses.resume` gives a machine's deliveries their hour
    again, sets the wake-up again and nudges the listener, and what waited
    goes out.
 9. A deleted environment's object holds only a marker (`goneKey` in
-   `EnvironmentLive.ts`) and answers every call with `EnvironmentGone`:
+   `EnvironmentLive.ts`), with its last usage as final reports, which
+   `purge` answers every time it is run, and answers every other call
+   with `EnvironmentGone`:
    ingest answers it as an unknown address and forgets the slug, the API
    as an environment that never existed, the dispatcher drops the message.
 10. Each step above that changes something writes its event to the
@@ -325,7 +331,16 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     (`publish`, docs/relay.md, "Watchers"). And when a listener's socket is
     let in or closes, every watcher is sent `ListenerChanged`, a nudge with
     no sequence, so the dashboard reads presence again at once.
-11. Each member has a local environment of their own in each workspace
+11. Usage is counted in the transactions above (a request stored, an
+    attempt recorded, a delivery settled) into the hour's row of
+    `usage_hours`. After each call that can count, the object asks for
+    usage's wake-up within the flush interval (`Metering.counted`, cheap:
+    `Alarm.ts` keeps what was asked in memory). When it comes, the alarm
+    sends one report on the usage queue (`Metering.report`), and sends
+    what is unconfirmed again, further apart, until the meter Worker
+    calls `settleUsage` (docs/usage.md). A report names its environment,
+    which the object keeps in storage the first time a call carries it.
+12. Each member has a local environment of their own in each workspace
     (`localTo` on the directory's row, `Environments.local`), made the
     first time they open it from the dashboard's menu. It is an ordinary
     environment: none of the steps above changes for it.
@@ -1175,10 +1190,14 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   class instance (a `DateTime`) fails the call with a `DataCloneError`,
   which arrives as `RpcCallError`. Give an error in `errors` only strings,
   numbers and plain values.
-- **An object has one alarm.** Never call `setAlarm` or `deleteAlarm`
-  outside the `Wakeup` adapter (`alarm` in `EnvironmentLive.ts`, which a
-  pause and a purge take it back through too): a second caller would move
-  the sweep's wake-up. The relay sets
+- **An object has one alarm, and two askers.** Never call `setAlarm`,
+  `getAlarm` or `deleteAlarm` outside `apps/environment/src/Alarm.ts`: a
+  second caller would move another's wake-up. The sweep asks through
+  `Wakeup` and usage through `UsageWakeup`; each has its own time, kept
+  in storage, and the alarm is the earlier. A pause takes back only the
+  sweep's, a purge both. When it fires the sweep runs every time, and the
+  usage report only once usage's own time has come. A third asker gets a
+  time of its own there (`AlarmTimes.ts`), never a call of its own. The relay sets
   none: everything it must do later is a pending delivery's `dueAt`, which
   the sweep already wakes for, and a watcher's old socket is closed when
   `publish` next comes across it. Alchemy's `makeCallback` and `scheduleEvent`

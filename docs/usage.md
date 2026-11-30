@@ -5,16 +5,23 @@ already names, "No SQL across environments", with the way out it names: a
 feed from each environment into a store that can be asked about all of
 them.
 
-**What is built.** Slices 1 and 2 of the build plan. The meter:
-`contexts/usage` (the domain, and `Metering`, the object's side), and in
-`adapters/sqlite` the `usage_hours` table with its backfill, the counts
-written beside the chart's (`MeterRows.ts`) and `MeterRepositorySqlite.ts`.
-The ledger: the `Usage` database in `adapters/d1` (`usageSchema.ts`, its
-own `usage-migrations/`, `UsageDatabaseResource.ts`), and its use cases in
-`contexts/usage` (`Ledger`, `UsageReads`, behind `LedgerRepository` and
-`Owners`) on `LedgerRepositoryD1.ts`. Nothing runs either yet: the object
-does not call `Metering`, no report leaves it, and no Worker binds `Usage`.
-The rest is a plan.
+**What is built.** Slices 1, 2 and the object's half of 3 of the build
+plan. The meter: `contexts/usage` (the domain, and `Metering`, the
+object's side), and in `adapters/sqlite` the `usage_hours` table with its
+backfill, the counts written beside the chart's (`MeterRows.ts`) and
+`MeterRepositorySqlite.ts`. The ledger: the `Usage` database in
+`adapters/d1` (`usageSchema.ts`, its own `usage-migrations/`,
+`UsageDatabaseResource.ts`), and its use cases in `contexts/usage`
+(`Ledger`, `UsageReads`, behind `LedgerRepository` and `Owners`) on
+`LedgerRepositoryD1.ts`. In the object (`apps/environment`): `Metering`
+runs, the alarm has two askers (`Alarm.ts`), reports go on the
+`UsageReportsEu` queue (`UsageReportQueueResource.ts`, with its dead-letter
+queue declared), `settleUsage` and `usageHours` are calls, and a purge
+keeps and answers the final reports. `test/integration/usage.test.ts`
+checks it on the local runtime. Nothing consumes the queue yet, nothing
+calls `settleUsage` but that test, and no Worker binds `Usage`: the meter
+Worker, the admin Worker's part of a delete and the stack are the rest of
+slice 3.
 
 **What it is for.** Three things read one set of numbers:
 
@@ -156,9 +163,12 @@ was last left unsettled, which the wait before sending again doubles with.
    `DeliveryRepositorySqlite` add to the hour's row in the transaction they
    already hold, beside `StatsRows` (a new `MeterRows.ts`, in the same
    form).
-2. **Ask to be woken.** After a call that counted, the object asks for a
-   wake-up no later than five minutes from now.
-3. **Report.** On the alarm, after the sweep, it sends one message if an
+2. **Ask to be woken.** After a call that can count (`receive`,
+   `recordAttempt`, a machine's frames on the relay, a sweep that gave up
+   on a delivery), the object asks for a wake-up no later than five
+   minutes from now. It never fails the call it follows.
+3. **Report.** On the alarm, after the sweep, once usage's own time has
+   come, it sends one message if an
    hour needs it: one counted since it was last sent, or any unsettled one
    once the wait to send again is over. The report holds the oldest
    unsettled hours (at most a week's worth), so hours waiting for the
@@ -176,7 +186,19 @@ was last left unsettled, which the wait before sending again doubles with.
 
 A report that cannot be queued fails nothing. The alarm does not throw for
 it: an alarm is retried only six times **[read]**, so the object logs and
-asks to be woken again, as the sweep does for the dispatch queue.
+asks to be woken again, as the sweep does for the dispatch queue. Nor for
+a report that could not be read from storage: that is logged, and usage
+asks again after the flush interval.
+
+**Which environment.** A report names its environment, and an alarm
+carries no argument. Whether `ctx.id.name` is set inside the object, on
+Cloudflare and in local workerd alike, was not checked, so the object does
+not rely on it: it keeps its identifier in its own storage
+(`durablehooks.environment_id`) the first time a call carries it
+(`receive`, `applyRouting`), and an environment from before that reads it
+from its stored requests (`RecordedEnvironmentId.ts`). An object that
+knows neither has stored nothing, so it has counted nothing: its alarm
+logs that and reports nothing.
 
 ### The one alarm, two askers
 
@@ -184,14 +206,28 @@ Today only the sweep asks for the alarm, and a paused environment takes it
 back (`Sweep.run`, `Pauses.pause`). A paused environment may still hold
 unsettled hours, so that would strand them.
 
-The `Wakeup` adapter in `EnvironmentLive.ts` keeps one time per asker, in
-the object's storage, and sets the alarm to the earlier. `cancel` by the
-sweep clears only the sweep's. When the alarm fires both run, and each asks
-again for what it still needs. It stays the only code that touches the
-alarm, which is the rule already (AGENTS.md, and Cloudflare's "Avoid
-letting independent timer owners overwrite the same object's alarm"
-**[read]**). When an instance starts it asks for both, as it does for the
-sweep today.
+`apps/environment/src/Alarm.ts` keeps one time per asker, in the object's
+storage, and sets the alarm to the earlier; the rules are pure, in
+`AlarmTimes.ts`. An asker's ask only moves its own time earlier, and
+`cancel` by the sweep clears only the sweep's. When the alarm fires the
+sweep runs, as it always has, and the report runs only if usage's own time
+has come, so an environment busy with retries does not report on every
+sweep. Each one's time is cleared before it runs, and each asks again for
+what it still needs. It is the only code that touches the alarm, which is
+the rule already (AGENTS.md, and Cloudflare's "Avoid letting independent
+timer owners overwrite the same object's alarm" **[read]**). When an
+instance starts it asks for both (`Sweep.schedule`, `Metering.schedule`).
+
+Metering asks after every webhook, so asking is cheap: the instance keeps
+the two times and the alarm's in memory, and an ask that changes nothing
+touches no storage. An instance that is evicted loses that memory; the
+next reads the times and the alarm again when first asked, and asks for
+both when it starts.
+
+The flush interval is five minutes unless `DURABLEHOOKS_USAGE_FLUSH_SECONDS`
+says otherwise; then the waits to send again are two intervals, doubling
+to twelve, so a test that reports every second also sends again within
+seconds (`FlushSchedule.fromIntervalSeconds`).
 
 ### The report
 
@@ -210,12 +246,20 @@ UsageReport {
 A queue message may be 128 KB **[read]**; a week of hours is a few
 kilobytes.
 
+`storageBytes` is `ctx.storage.sql.databaseSize`, which Alchemy's
+`DurableObjectState` passes through as `state.storage.sql.databaseSize`;
+the local runtime gives a size, which `usage.test.ts` checks. A reading
+that throws or is not a whole number is null.
+
 ### The queue
 
 `UsageReportsEu`, in the EU jurisdiction as the dispatch queue is, with a
-dead-letter queue in the same jurisdiction, which Cloudflare requires
-**[read]**. Without one, a message that runs out of retries is deleted
-**[read]**. Alchemy's consumer takes `deadLetterQueue` **[read]**.
+dead-letter queue in the same jurisdiction, `UsageReportsDeadEu`, which
+Cloudflare requires **[read]**. Without one, a message that runs out of
+retries is deleted **[read]**. Alchemy's consumer takes `deadLetterQueue`
+**[read]**. Both are declared in `UsageReportQueueResource.ts`, beside
+`UsageReportMessage`, a report's JSON form, one message per report, sent
+in batches of at most 100.
 
 The queue is there to take bursts and to let the meter write many reports
 as one statement. It is not what makes delivery sure: the object's own
@@ -284,7 +328,10 @@ breaks no rule.
 2. `purge` reads the unsettled hours before it empties storage, and writes
    them into the marker as final reports (`Metering.final`, chunked a week
    to a report, with no storage reading: the database is about to be
-   emptied). Purging again answers the same reports.
+   emptied), in the same `put` as the marker, so the two land together.
+   It answers them; purging again answers the same reports, from the
+   marker. An object that never learned its environment, or has nothing
+   unsettled, answers none.
 3. The admin Worker's `EnvironmentStore.purge` queues that report. If
    queueing fails the delete fails, and running it again, which a delete
    is already built for, sends it.
@@ -474,9 +521,11 @@ way out is taken), the architecture's list of Workers and stores, and
 - **Nothing here has run.** The marks say what was only read.
 - **`json_each` on D1** is assumed from SQLite. If D1 refuses it, a batch
   is written in several statements of at most 100 parameters.
-- **The size of an object's database** is `storage.sql.databaseSize` on
-  Cloudflare; whether Alchemy's `DurableObjectState` passes it through is
-  not checked. Without it the reading is null and the rest stands.
+- **A purge that stops between emptying storage and writing the marker
+  loses the final reports**, as it would the marker. The marker and the
+  reports are one `put`, but `deleteAll` cannot join them: a storage
+  transaction has no `deleteAll` **[read]**. Purging again then finds an
+  empty object with nothing to report.
 - **A scheduled run is not in this plan.** When billing adds one, check
   that CI's token may deploy a Cron Trigger before it merges: no test
   would say.
@@ -492,9 +541,9 @@ way out is taken), the architecture's list of Workers and stores, and
   machine's delivery, `Unreachable` for one of the sweep's two reasons, in
   no time). A machine that reported exactly that would not be counted as a
   relay attempt; relay attempts are not billed.
-- **An alarm that fires for the sweep runs the report too**, so hours
-  counted since the last report may go before the five minutes are up.
-  The interval is the longest a count waits, not the shortest.
+- **The interval is the longest a count waits, not the shortest.** A
+  count asks to be woken within it, and an earlier ask by usage itself
+  (a report that did not hold every hour) is kept.
 - **A report that never decodes is sent for ever**, at most once an hour.
   It is visible, and stops when the bug is fixed.
 - **The largest batch is hundreds of statements.** A hundred reports of a

@@ -13,7 +13,7 @@ import { MeterCount } from "@durablehooks/usage/domain/Meter";
 import { MeterHour } from "@durablehooks/usage/domain/MeterHour";
 import type { SettledHour } from "@durablehooks/usage/domain/SettledHour";
 import { Version } from "@durablehooks/usage/domain/UsageReport";
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import { asc, desc, eq, inArray, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { Database } from "./Database.ts";
 import { failAs } from "./failAs.ts";
@@ -197,6 +197,18 @@ export const layer = Layer.effect(
       );
     }, failAs("MeterRepository.settle"));
 
+    // By the primary key, newest first: never more than `limit` rows.
+    const recent = Effect.fn("MeterRepository.recent")(function* (
+      limit: number,
+    ) {
+      const rows = yield* db
+        .select()
+        .from(usageHours)
+        .orderBy(desc(usageHours.hour))
+        .limit(limit);
+      return (yield* decodeHourRows(rows)).map(toMeterHour);
+    }, failAs("MeterRepository.recent"));
+
     const flushState = Effect.gen(function* () {
       const rows = yield* db
         .select({
@@ -218,6 +230,7 @@ export const layer = Layer.effect(
       unsent,
       recordSent,
       settle,
+      recent,
       flushState,
     });
   }),

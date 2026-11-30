@@ -54,6 +54,9 @@ import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { MeterHour } from "@durablehooks/usage/domain/MeterHour";
+import { SettledHour } from "@durablehooks/usage/domain/SettledHour";
+import { UsageReport } from "@durablehooks/usage/domain/UsageReport";
 import type { RuntimeContext } from "alchemy";
 import { type Effect, Schema } from "effect";
 
@@ -83,6 +86,14 @@ export const PausedSinceWire = Schema.toCodecJson(
   Schema.NullOr(Schema.DateTimeUtc),
 );
 export const SinceWire = Schema.toCodecJson(Schema.DateTimeUtc);
+export const SettledHoursWire = Schema.toCodecJson(Schema.Array(SettledHour));
+export const MeterHoursWire = Schema.toCodecJson(Schema.Array(MeterHour));
+export const UsageReportsWire = Schema.toCodecJson(Schema.Array(UsageReport));
+/** How many hours `usageHours` answers at most. */
+export const UsageHoursLimit = Schema.Int.check(
+  Schema.isGreaterThanOrEqualTo(1),
+  Schema.isLessThanOrEqualTo(1000),
+);
 
 /**
  * The environment was deleted: its object holds none of its data, accepts
@@ -227,14 +238,40 @@ export interface EnvironmentRpc {
   readonly pausedSince: () => Call<typeof PausedSinceWire>;
 
   /**
+   * The ledger holds these hours at these versions (docs/usage.md,
+   * "Settle"): each is marked settled up to that version, and a count
+   * added since leaves it to be reported again. Called by the meter
+   * Worker. Writes nothing to the change log.
+   */
+  readonly settleUsage: (
+    hours: (typeof SettledHoursWire)["Encoded"],
+  ) => Effect.Effect<void, EnvironmentGone | PersistenceError, RuntimeContext>;
+
+  /**
+   * The newest hours of the environment's own meter, newest first, at
+   * most `limit` (1 to 1000), each with its version and the versions sent
+   * and settled. Changes nothing.
+   */
+  readonly usageHours: (limit: number) => Call<typeof MeterHoursWire>;
+
+  /**
    * Deletes everything the environment holds, for good: closes the relay's
    * socket, takes back the alarm, empties storage and leaves only the
-   * marker that it is gone. From then on every call fails with
-   * `EnvironmentGone`. Purging a purged object succeeds and changes
-   * nothing, so a delete that stopped part-way is finished by running it
-   * again.
+   * marker that it is gone, with the environment's last usage. From then
+   * on every call fails with `EnvironmentGone`.
+   *
+   * Answers that last usage: every hour the ledger had not confirmed, as
+   * reports marked `final`, which the marker keeps. None if nothing was
+   * unsettled, or the object never learned which environment it is (it
+   * then counted nothing). Purging a purged object succeeds, changes
+   * nothing and answers the same reports, so a delete that stopped
+   * part-way is finished by running it again.
    */
-  readonly purge: () => Effect.Effect<void, PersistenceError, RuntimeContext>;
+  readonly purge: () => Effect.Effect<
+    (typeof UsageReportsWire)["Encoded"],
+    PersistenceError,
+    RuntimeContext
+  >;
 }
 
 /**

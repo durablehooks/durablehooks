@@ -76,6 +76,14 @@ export class Metering extends Context.Service<
     readonly schedule: Effect.Effect<void, PersistenceError>;
 
     /**
+     * The newest hours of the meter, newest first, with where each stands
+     * with the ledger. Changes nothing: for a reader, not for reporting.
+     */
+    readonly recent: (
+      limit: number,
+    ) => Effect.Effect<ReadonlyArray<MeterHour>, PersistenceError>;
+
+    /**
      * Every unsettled hour, as reports marked `final`, each no larger than
      * a report may be. Changes nothing: for an environment about to be
      * deleted, whose host keeps these and sends them itself.
@@ -253,7 +261,14 @@ export class Metering extends Context.Service<
         return all;
       });
 
-      return Metering.of({ counted, report, settle, schedule, final });
+      return Metering.of({
+        counted,
+        report,
+        settle,
+        schedule,
+        recent: repository.recent,
+        final,
+      });
     }),
   );
 }

@@ -3,7 +3,7 @@
  * hours one report holds.
  */
 import { describe, expect, test } from "bun:test";
-import { DateTime, Duration } from "effect";
+import { DateTime, Duration, Exit, Schema } from "effect";
 import * as FlushSchedule from "../src/domain/FlushSchedule.ts";
 import { FlushState } from "../src/domain/FlushState.ts";
 import { MeterHour } from "../src/domain/MeterHour.ts";
@@ -133,6 +133,34 @@ describe("FlushSchedule", () => {
           resendIsDue: false,
         }),
       ).toEqual([beyond]);
+    });
+  });
+
+  describe("a deployment's own interval", () => {
+    const decode = Schema.decodeUnknownExit(
+      FlushSchedule.IntervalSecondsFromString,
+    );
+
+    test("is whole seconds, at least one", () => {
+      expect(Exit.isSuccess(decode("1"))).toBe(true);
+      expect(Exit.isSuccess(decode("300"))).toBe(true);
+      for (const bad of ["0", "-5", "1.5", "five", ""]) {
+        expect(Exit.isFailure(decode(bad))).toBe(true);
+      }
+    });
+
+    test("sends again after two intervals, growing to twelve, and holds a week", () => {
+      const own = FlushSchedule.fromIntervalSeconds(1);
+
+      expect(Duration.toSeconds(own.interval)).toBe(1);
+      expect(Duration.toSeconds(own.resendAfter)).toBe(2);
+      expect(Duration.toSeconds(own.resendCap)).toBe(12);
+      expect(own.maxHoursPerReport).toBe(schedule.maxHoursPerReport);
+      expect(
+        [1, 2, 3, 4, 5].map((sends) =>
+          Duration.toSeconds(FlushSchedule.resendWait(own, sends)),
+        ),
+      ).toEqual([2, 4, 8, 12, 12]);
     });
   });
 });

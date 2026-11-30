@@ -9,7 +9,7 @@
  * still within the cap once it is back. The queue is not what makes
  * delivery sure: this re-sending is (docs/usage.md, "When an hour is done").
  */
-import { DateTime, Duration } from "effect";
+import { DateTime, Duration, Schema } from "effect";
 import type { FlushState } from "./FlushState.ts";
 import type { MeterHour } from "./MeterHour.ts";
 
@@ -31,6 +31,27 @@ export const defaults: FlushSchedule = {
   resendCap: Duration.hours(1),
   maxHoursPerReport: 168,
 };
+
+/**
+ * The deployment setting `DURABLEHOOKS_USAGE_FLUSH_SECONDS`: the flush
+ * interval in whole seconds, at least 1.
+ */
+export const IntervalSecondsFromString = Schema.NumberFromString.pipe(
+  Schema.decodeTo(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+);
+
+/**
+ * The schedule for a deployment that sets its own interval. The waits to
+ * send again keep the default's proportions to it (two intervals, growing
+ * to twelve), so a test that reports every second also sends again within
+ * seconds, not ten minutes.
+ */
+export const fromIntervalSeconds = (seconds: number): FlushSchedule => ({
+  ...defaults,
+  interval: Duration.seconds(seconds),
+  resendAfter: Duration.seconds(seconds * 2),
+  resendCap: Duration.seconds(seconds * 12),
+});
 
 /**
  * How soon to report again when a report could not hold every hour that

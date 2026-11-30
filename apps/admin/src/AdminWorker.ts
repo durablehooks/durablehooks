@@ -358,9 +358,12 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
               Effect.provide(RuntimeContext.phantom),
             ),
         purge: (id) =>
-          EnvironmentClient.make(objects, id)
-            .purge()
-            .pipe(store("purge"), Effect.provide(RuntimeContext.phantom)),
+          EnvironmentClient.make(objects, id).purge().pipe(
+            // The environment's final usage reports: slice 3b records them.
+            Effect.asVoid,
+            store("purge"),
+            Effect.provide(RuntimeContext.phantom),
+          ),
       }),
     );
 

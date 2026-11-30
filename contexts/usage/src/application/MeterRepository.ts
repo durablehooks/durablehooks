@@ -54,6 +54,15 @@ export class MeterRepository extends Context.Service<
       hours: ReadonlyArray<SettledHour>,
     ) => Effect.Effect<void, PersistenceError>;
 
+    /**
+     * The newest hours, settled or not, newest first, no more than
+     * `limit`: what the meter holds now, for a reader that is not
+     * reporting (a test, or an operator's look at one environment).
+     */
+    readonly recent: (
+      limit: number,
+    ) => Effect.Effect<ReadonlyArray<MeterHour>, PersistenceError>;
+
     /** Where reporting stands: `FlushState.initial` until a report is sent. */
     readonly flushState: Effect.Effect<FlushState, PersistenceError>;
   }
