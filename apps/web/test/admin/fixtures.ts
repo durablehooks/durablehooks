@@ -9,13 +9,12 @@ import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import {
-  EnvironmentEntry,
   EnvironmentRecord,
   WorkspaceDetail,
-  WorkspaceMemberEntry,
 } from "@durablehooks/tenancy/application/TenantDirectory";
 import { AllowedAddress } from "@durablehooks/tenancy/domain/AllowedAddress";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
+import { EnvironmentEntry } from "@durablehooks/tenancy/domain/EnvironmentEntry";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { Operator } from "@durablehooks/tenancy/domain/Operator";
 import {
@@ -31,6 +30,7 @@ import {
 } from "@durablehooks/tenancy/domain/Person";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
+import { WorkspaceMemberEntry } from "@durablehooks/tenancy/domain/WorkspaceMemberEntry";
 import { WorkspaceSummary } from "@durablehooks/tenancy/domain/WorkspaceSummary";
 import { DateTime } from "effect";
 
@@ -116,6 +116,8 @@ export const tenant = new WorkspaceMemberEntry({
   userId: UserId.make("usr_mara"),
   email: "mara@example.test",
   role: "owner",
+  disabledAt: null,
+  lastActiveAt: DateTime.makeUnsafe("2026-11-27T08:00:00Z"),
 });
 
 export const workspaceDetail = new WorkspaceDetail({
@@ -126,6 +128,8 @@ export const workspaceDetail = new WorkspaceDetail({
       userId: UserId.make("usr_jo"),
       email: "jo@example.test",
       role: "member",
+      disabledAt: null,
+      lastActiveAt: null,
     }),
   ],
   environments: [
@@ -200,7 +204,9 @@ export const operatorEnvironment = (
       window: "24h",
       from: DateTime.makeUnsafe("2026-11-26T12:00:00Z"),
       until: DateTime.makeUnsafe("2026-11-27T12:00:00Z"),
+      stepMillis: 3_600_000,
       received: 1204,
+      receivedBefore: 1100,
       delivered: 1190,
       failed: 12,
       retried: 0,
@@ -219,6 +225,15 @@ export const operatorEnvironment = (
           received: 204,
           delivered: 200,
           failed: 2,
+          retried: 0,
+        },
+      ],
+      steps: [],
+      destinations: [
+        {
+          host: "hooks.acme.test:8443",
+          delivered: 1190,
+          failed: 12,
           retried: 0,
         },
       ],
@@ -264,7 +279,12 @@ export const personDetail = (
   new PersonDetail({
     person: person(overrides),
     workspaces: [
-      new PersonWorkspace({ workspaceId, name: "Acme", role: "owner" }),
+      new PersonWorkspace({
+        workspaceId,
+        name: "Acme",
+        role: "owner",
+        environments: [environment()],
+      }),
     ],
     sessions: [
       new PersonSession({

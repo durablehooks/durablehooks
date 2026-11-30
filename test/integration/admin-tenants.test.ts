@@ -468,6 +468,14 @@ test(
     );
     const people = yield* admin(cookie, "/v1/people?limit=100");
     const person = yield* admin(cookie, `/v1/people/${owner.userId}`);
+    const deliveries = yield* admin(
+      cookie,
+      `/v1/directory/environments/${environment.id}/deliveries?status=delivered`,
+    );
+    const found = yield* admin(
+      cookie,
+      `/v1/directory/find?q=${encodeURIComponent(`${ingestUrl}/in/${environment.slug}/stripe`)}`,
+    );
     yield* logged(cookie);
 
     expect(posted.status).toBe(200);
@@ -483,8 +491,28 @@ test(
       ],
     });
     expect(json(detail)).toMatchObject({
-      members: [{ userId: owner.userId, email: owner.email, role: "owner" }],
+      members: [
+        {
+          userId: owner.userId,
+          email: owner.email,
+          role: "owner",
+          disabledAt: null,
+        },
+      ],
       environments: [{ id: environment.id, slug: environment.slug }],
+    });
+    // Signed in, so active: the member's mark is the person's.
+    expect(
+      (json(detail) as { members: ReadonlyArray<{ lastActiveAt: unknown }> })
+        .members[0]?.lastActiveAt,
+    ).not.toBeNull();
+    expect(json(person)).toMatchObject({
+      workspaces: [
+        {
+          workspaceId: workspace.id,
+          environments: [{ id: environment.id, slug: environment.slug }],
+        },
+      ],
     });
     expect(json(view)).toMatchObject({
       record: {
@@ -492,7 +520,19 @@ test(
         workspace: { id: workspace.id, name },
         keys: [{ id: issued.key.id, hint: issued.key.hint, revokedAt: null }],
       },
-      activity: { window: "1h", received: 1, delivered: 1 },
+      activity: {
+        window: "1h",
+        received: 1,
+        delivered: 1,
+        destinations: [
+          {
+            host: `localhost:${destination.port}`,
+            delivered: 1,
+            failed: 0,
+            retried: 0,
+          },
+        ],
+      },
       deliveries: [
         {
           source: "stripe",
@@ -505,13 +545,86 @@ test(
       ],
       presence: { listening: false },
     });
+    expect(json(deliveries)).toMatchObject({
+      items: [
+        {
+          status: "delivered",
+          destinationHost: `localhost:${destination.port}`,
+        },
+      ],
+      next: null,
+    });
+    expect(json(found)).toMatchObject({
+      reading: "IngestAddress",
+      hits: [{ environmentId: environment.id, workspaceName: name }],
+    });
     expect(view.text).not.toContain(Redacted.value(issued.secret));
-    for (const answer of [view, listed, detail, people, person]) {
+    for (const answer of [
+      view,
+      listed,
+      detail,
+      people,
+      person,
+      deliveries,
+      found,
+    ]) {
       expect(answer.status).toBe(200);
     }
     for (const answer of adminAnswers) {
       expect(answer).not.toContain(marker);
     }
+  }),
+  Stack.timeout,
+);
+
+test(
+  "an operator finds a person by a fragment of their address, a workspace by its name, and either by its identifier",
+  Effect.gen(function* () {
+    const cookie = yield* operatorCookie;
+    const person = yield* tenant("findable");
+    const api = yield* apiAs(person.token);
+    const name = `Findable ${crypto.randomUUID().slice(0, 8)}`;
+    const workspace = yield* api.workspaces.create({ payload: { name } });
+    const find = (text: string) =>
+      admin(cookie, `/v1/directory/find?q=${encodeURIComponent(text)}`);
+    const personHit = {
+      _tag: "Person",
+      userId: person.userId,
+      email: person.email,
+    };
+    const workspaceHit = {
+      _tag: "Workspace",
+      workspaceId: workspace.id,
+      name,
+    };
+
+    const byAddress = yield* find(person.email.slice(0, 16).toUpperCase());
+    const byName = yield* find(name.slice(-8));
+    const byUserId = yield* find(person.userId);
+    const byWorkspaceId = yield* find(workspace.id);
+    const empty = yield* find("   ");
+    const tooLong = yield* find("x".repeat(600));
+
+    expect(json(byAddress)).toMatchObject({
+      reading: "Text",
+      hits: [personHit],
+    });
+    expect(json(byName)).toMatchObject({
+      reading: "Text",
+      hits: [workspaceHit],
+    });
+    expect(json(byUserId)).toMatchObject({ hits: [personHit] });
+    expect(json(byWorkspaceId)).toMatchObject({ hits: [workspaceHit] });
+    expect(json(empty)).toEqual({ reading: "Empty", hits: [] });
+    expect(tooLong.status).toBe(400);
+    // A read: nothing in the log names what was looked for.
+    expect(
+      (yield* logged(cookie)).some(
+        (entry) =>
+          entry.target?.id === person.userId ||
+          entry.target?.id === workspace.id,
+      ),
+    ).toBe(false);
   }),
   Stack.timeout,
 );
@@ -572,6 +685,8 @@ const oneOfEach = [
   "/v1/sign-up/addresses",
   "/v1/people",
   "/v1/directory/workspaces",
+  "/v1/directory/find?q=acme",
+  "/v1/directory/environments/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC/deliveries",
 ];
 
 test(

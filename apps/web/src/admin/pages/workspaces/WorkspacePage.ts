@@ -5,10 +5,8 @@
  *
  * Environments come first: they are what an operator comes here for.
  */
-import type {
-  EnvironmentEntry,
-  WorkspaceMemberEntry,
-} from "@durablehooks/tenancy/application/TenantDirectory";
+import type { EnvironmentEntry } from "@durablehooks/tenancy/domain/EnvironmentEntry";
+import type { WorkspaceMemberEntry } from "@durablehooks/tenancy/domain/WorkspaceMemberEntry";
 import { Component, Head } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Schema } from "effect";

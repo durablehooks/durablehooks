@@ -401,7 +401,14 @@ test(
       const unknown = yield* send(`${origin}/v1/no-such-path`, {
         headers: { cookie },
       });
-      for (const path of ["/v1/operator", "/v1/operators", "/v1/log"]) {
+      for (const path of [
+        "/v1/operator",
+        "/v1/operators",
+        "/v1/log",
+        "/v1/log?targetKind=environment&targetId=env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+        "/v1/directory/find?q=acme",
+        "/v1/directory/environments/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC/deliveries",
+      ]) {
         const sent = yield* send(`${origin}${path}`, { headers: { cookie } });
         expect(sent.status).toBe(unknown.status);
         expect(sent.text).toBe(unknown.text);
