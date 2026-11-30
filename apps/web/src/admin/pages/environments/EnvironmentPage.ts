@@ -9,8 +9,8 @@
  *
  * Whether it is suspended is the object's answer (`suspended`,
  * `suspendedAt`), which is what is enforced, never the directory's copy;
- * who suspended it and why is the newest suspend of it in the operator
- * log. Of its deliveries an operator is shown no body, no header and of a
+ * who suspended it and why is the suspend in the operator log that made
+ * the pause it is under now, picked by its time (`domain/Suspension.ts`). Of its deliveries an operator is shown no body, no header and of a
  * destination only its host: the API gives no more, and nothing here
  * links to more. A destination is never named: what routing calls it is
  * the tenant's.
@@ -88,6 +88,7 @@ import {
 import { DeliveryState, LastResponse, via } from "../../components/Delivery.ts";
 import { SuspendedBadge } from "../../components/Marks.ts";
 import { History, historyLength } from "../../components/History.ts";
+import { suspendedBy, suspendsRead } from "../../domain/Suspension.ts";
 import { failureOf, Problem } from "../../components/Problem.ts";
 import {
   maxReasonLength,
@@ -365,9 +366,10 @@ export const EnvironmentPageNoDeps = Html.component({
                 kind: "environment",
                 id: props.route.params.environmentId,
               },
+              // Whatever their outcome, and more than the newest: which
+              // one made this pause is told by its time (`Suspension.ts`).
               action: suspendAction,
-              outcome: "succeeded" as const,
-              limit: 1,
+              limit: suspendsRead,
             }
           : undefined,
     },
@@ -1148,12 +1150,16 @@ export const EnvironmentPageNoDeps = Html.component({
     };
 
     /**
-     * Who suspended it and why, from the newest suspend of it in the log;
-     * nothing while that is read, or if the log has none.
+     * Who suspended it and why: the suspend in the log that made the pause
+     * it is under now. Nothing while that is read, or if the log has none
+     * that could have.
      */
-    const suspendedBy = () => {
+    const suspendedByLine = (since: DateTime.Utc | null) => {
       const result = h.queries.suspension;
-      const [last] = AsyncResult.isSuccess(result) ? result.value.items : [];
+      const last =
+        since !== null && AsyncResult.isSuccess(result)
+          ? suspendedBy(result.value.items, since)
+          : undefined;
       return (
         last !== undefined &&
         h.p
@@ -1207,7 +1213,7 @@ export const EnvironmentPageNoDeps = Html.component({
                         ? "Suspended"
                         : `Suspended ${Format.ago(now, environment.suspendedAt)}, since ${Format.moment(environment.suspendedAt)}`,
                     ),
-                  suspendedBy(),
+                  suspendedByLine(environment.suspendedAt),
                   h.p
                     .class(cn("mt-0.5 text-muted-foreground"))
                     .children(

@@ -104,9 +104,14 @@ const cases: ReadonlyArray<readonly [string, string, FindQuery.FindQuery]> = [
     { _tag: "Text", text: "hooks.example.test" },
   ],
   [
-    "a URL in a sentence keeps only its host, and the sentence",
+    "text with a URL in it is read as the URL's host alone",
     "failing: https://hooks.example.test/services/T0/B0/s3cr3t for Acme",
-    { _tag: "Text", text: "failing: hooks.example.test for Acme" },
+    { _tag: "Text", text: "hooks.example.test" },
+  ],
+  [
+    "a URL pasted with spaces in it keeps nothing after its host",
+    "https://hooks.example.test/path with spaces?token=t0p",
+    { _tag: "Text", text: "hooks.example.test" },
   ],
   [
     "a name with a colon is text",

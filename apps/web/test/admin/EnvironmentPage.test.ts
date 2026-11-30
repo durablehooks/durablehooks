@@ -672,11 +672,32 @@ describe("EnvironmentPage", () => {
       const s = yield* open(suspended, {
         suspension: {
           items: [
+            // Suspended again since, while it already was: the pause, and
+            // its time, are still the first one's.
+            entry(5, {
+              action: ActionName.make("environment.suspend"),
+              target: { kind: "environment", id: environmentId },
+              reason: "Still sending spam",
+              operatorEmail: "ben@example.test",
+              at: DateTime.add(suspendedAt, { minutes: 30 }),
+            }),
+            // The one that made the pause; its end could not be recorded.
             entry(4, {
               action: ActionName.make("environment.suspend"),
               target: { kind: "environment", id: environmentId },
               reason: "Sending spam",
               operatorEmail: "ana@example.test",
+              at: DateTime.subtract(suspendedAt, { seconds: 1 }),
+              outcome: "started",
+              endedAt: null,
+            }),
+            // An earlier suspension, long since resumed.
+            entry(3, {
+              action: ActionName.make("environment.suspend"),
+              target: { kind: "environment", id: environmentId },
+              reason: "A runaway destination",
+              operatorEmail: "cy@example.test",
+              at: DateTime.subtract(suspendedAt, { days: 3 }),
             }),
           ],
           next: null,
@@ -746,8 +767,7 @@ describe("EnvironmentPage", () => {
       expect(args(stopped, "suspension")).toEqual({
         target,
         action: "environment.suspend",
-        outcome: "succeeded",
-        limit: 1,
+        limit: 10,
       });
     }),
   );

@@ -1,9 +1,10 @@
 /**
  * What an operator pasted into the control plane's find, read as what it
  * most likely is: an environment's identifier, a key's, a key's hint, an
- * ingest address, a slug, or text to search people and workspaces by. Of a
- * URL that is not an ingest address only the host is read: the rest of one
- * can be a credential, and names nothing the find looks up.
+ * ingest address, a slug, or text to search people and workspaces by. Of
+ * text with a URL in it that is not an ingest address only the URL's host
+ * is read: the rest can be a credential, and names nothing the find looks
+ * up.
  *
  * It is one pure function so the browser reads text exactly as the admin
  * Worker does: the screen refuses a whole API key before it is ever sent,
@@ -146,10 +147,16 @@ export const read = (input: string): FindQuery => {
   }
   // Any other URL (a destination's, pasted from a ticket, alone or in a
   // sentence) names nothing the find knows, and its path or query can be a
-  // credential: a chat webhook's URL has its secret in the path. Only its
-  // host is kept.
-  const reduced = text.replace(urlInText, hostOf).trim();
-  return reduced === "" ? Empty.make({}) : ByText.make({ text: reduced });
+  // credential: a chat webhook's URL has its secret in the path. Text with
+  // a URL in it is read as that URL's host and nothing else: where a URL
+  // pasted with spaces in it ends cannot be told, so none of the rest is
+  // kept either.
+  const [url] = text.match(urlInText) ?? [];
+  if (url !== undefined) {
+    const host = hostOf(url);
+    return host === "" ? Empty.make({}) : ByText.make({ text: host });
+  }
+  return ByText.make({ text });
 };
 
 /**
