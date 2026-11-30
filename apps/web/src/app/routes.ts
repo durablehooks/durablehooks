@@ -34,8 +34,27 @@ export type SettingsSection = typeof SettingsSection.Type;
 
 export const AppRoute = Route.union({
   Home: Route.make("/"),
-  SignIn: Route.make("/sign-in"),
+  SignIn: Route.make("/sign-in", {
+    search: {
+      /** Set after a reset, so the form says the new password is in place. */
+      password: Schema.optional(Schema.Literal("changed")),
+    },
+  }),
   SignUp: Route.make("/sign-up"),
+  /**
+   * The code that confirms an address, on a deployment that sends mail.
+   * The address it went to is in the search, so a reload keeps the step;
+   * the code never is.
+   */
+  ConfirmEmail: Route.make("/sign-in/confirm", {
+    search: { email: Schema.optional(Schema.String) },
+  }),
+  /** Asking for a code to set a new password, by mail. */
+  ForgotPassword: Route.make("/sign-in/forgot-password"),
+  /** The code and a new password, for the address the code went to. */
+  ResetPassword: Route.make("/sign-in/reset-password", {
+    search: { email: Schema.optional(Schema.String) },
+  }),
   /** Where `dh login` sends a person to approve its code. */
   Device: Route.make("/device", {
     search: { user_code: Schema.optional(Schema.String) },

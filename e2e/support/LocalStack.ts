@@ -15,9 +15,16 @@
  *    canary webhook is routed to Acme and sent until one arrives within
  *    seconds of being sent, which only the queue can do.
  *
+ * The stack with sign-in on sends account mail, as the hosted service does:
+ * it is given a sender, signing up sends a code that must be entered
+ * before the account has a session, and a password is reset by a code.
+ * The local simulator writes each mail to a file (`Mailbox.ts`). Every
+ * address the stack lets sign up, its operator's and its canary's carry
+ * the stage's name (`addressFor`), so the mail to them is the stage's own.
+ *
  * Closing the scope stops the whole process tree, checks that its ports
  * are closed, and removes every file the stage left in `.alchemy/`
- * (`StageFiles`). The run's ledger keeps the stage listed until all of that
+ * (`StageFiles`), the mail it sent included. The run's ledger keeps the stage listed until all of that
  * is done, so a run killed part-way is cleaned up by the next.
  *
  * `attached` is the same service for a stack this run did not start: it
@@ -46,6 +53,7 @@ import {
 } from "effect/http";
 import { Acme } from "./Acme.ts";
 import type { Handle } from "./Ledger.ts";
+import * as Mailbox from "./Mailbox.ts";
 import * as Names from "./Names.ts";
 import * as Ports from "./Ports.ts";
 import * as Repository from "./Repository.ts";
@@ -107,8 +115,11 @@ export class LeftBehind extends Schema.TaggedError<LeftBehind>()("LeftBehind", {
 
 export interface Options {
   readonly signIn: boolean;
-  /** Addresses that may create an account. The canary's own is added. */
-  readonly allowlist?: ReadonlyArray<string>;
+  /**
+   * Addresses that may create an account, given the stage's name, which
+   * each should carry (`addressFor`). The canary's own is added.
+   */
+  readonly allowlist?: (stage: string) => ReadonlyArray<string>;
   /** Extra variables for the stack: only for tests of the harness itself. */
   readonly env?: Readonly<Record<string, string>>;
   /** How long `alchemy dev` gets to print `Done`. */
@@ -116,6 +127,26 @@ export interface Options {
 }
 
 const password = "correct horse battery staple";
+
+/**
+ * Where the stack with sign-in on sends account mail from. Any address
+ * will do: the local simulator delivers nothing, it writes a file.
+ */
+const mailFrom = "noreply@mail.example.test";
+
+/** The part of an address that names the stage: `+e2e-abcdefgh@`. */
+export const mailTag = (stage: string) => `+${stage.replaceAll("_", "-")}@`;
+
+/**
+ * An address of the stage's own, such as
+ * `person-0001+e2e-abcdefgh@example.com`: the mail to it is found, and
+ * removed, by the stage's name.
+ */
+export const addressFor = (
+  stage: string,
+  name: string,
+  domain = "example.com",
+) => `${name}${mailTag(stage)}${domain}`;
 
 /**
  * The retry schedule every stack this starts is given: the waits before each
@@ -178,6 +209,7 @@ export const verifyGone = (
     const files = [
       ...new Set([
         ...(yield* StageFiles.footprint(stage)),
+        ...Mailbox.filesFor(mailTag(stage)),
         ...removed.filter((path) => existsSync(path)),
       ]),
     ];
@@ -192,12 +224,20 @@ export const verifyGone = (
     }
   });
 
-/** Removes the stage's files, then checks nothing is left; logs if not. */
+/**
+ * Removes the stage's files and the mail it sent, then checks nothing is
+ * left; logs if not.
+ */
 const cleanUp =
   (stage: string, ports: ReadonlyArray<number>, startedAt: number) =>
   (entry: Handle) =>
-    StageFiles.remove(stage, startedAt).pipe(
-      Effect.flatMap((removed) => verifyGone(stage, ports, removed)),
+    Effect.all([
+      StageFiles.remove(stage, startedAt),
+      Mailbox.removeFor(mailTag(stage)),
+    ]).pipe(
+      Effect.flatMap(([removed, mailed]) =>
+        verifyGone(stage, ports, [...removed, ...mailed]),
+      ),
       Effect.catchTag("LeftBehind", (error) =>
         Effect.andThen(entry.abandon, Effect.logError(error.message)),
       ),
@@ -205,9 +245,10 @@ const cleanUp =
 
 /**
  * The operator the hosted stack's control plane has: an address made up
- * for the tests, as every address here is.
+ * for the tests, as every address here is, and the stage's own.
  */
-export const operatorAddress = "operator@example.test";
+export const operatorAddress = (stage: string) =>
+  addressFor(stage, "operator", "example.test");
 
 /** One attempt: a stage and four ports. Fails with `PortClash` to try again. */
 const startOnce = (options: Options) =>
@@ -220,11 +261,11 @@ const startOnce = (options: Options) =>
     // stacks never meet on the defaults, 4402 and 4403.
     const webPort = yield* Ports.free;
     const adminPort = yield* Ports.free;
-    const canaryEmail = `canary+${stage.replaceAll("_", "-")}@example.com`;
+    const canaryEmail = addressFor(stage, "canary");
     // The operator is on no sign-up list: an operator's address may always
     // sign up, which is how the first operator of a hosted stack gets in.
     const allowlist = [
-      ...(options.allowlist ?? []),
+      ...(options.allowlist?.(stage) ?? []),
       ...(options.signIn ? [canaryEmail] : []),
     ];
 
@@ -241,7 +282,10 @@ const startOnce = (options: Options) =>
         DURABLEHOOKS_DEV_ADMIN_PORT: String(adminPort),
         DURABLEHOOKS_SIGNUP_ALLOWLIST: allowlist.join(","),
         // Made into the stack's own Secrets Store secret, in the simulator.
-        DURABLEHOOKS_OPERATORS: options.signIn ? operatorAddress : "",
+        DURABLEHOOKS_OPERATORS: options.signIn ? operatorAddress(stage) : "",
+        // Account mail, as the hosted service sends it: a code to confirm
+        // an address, and one to reset a password.
+        DURABLEHOOKS_MAIL_FROM: options.signIn ? mailFrom : "",
         // Two retries a second apart, so a failing destination is tried
         // three times and settles in seconds, not a day.
         DURABLEHOOKS_RETRY_SECONDS: retrySeconds,
@@ -367,14 +411,28 @@ const startOnce = (options: Options) =>
         );
         return `${ingestUrl}/in/${environment}/canary`;
       }
-      const { token } = yield* json(
-        Token,
+      // Signing up gives no session until the code mailed to the address
+      // is entered; entering it gives one.
+      yield* json(
+        Schema.Unknown,
         HttpClientRequest.post(`${apiUrl}/api/auth/sign-up/email`).pipe(
           HttpClientRequest.setHeader("origin", apiUrl),
           HttpClientRequest.bodyJsonUnsafe({
             name: "Canary",
             email: canaryEmail,
             password,
+          }),
+        ),
+      );
+      const { token } = yield* json(
+        Token,
+        HttpClientRequest.post(
+          `${apiUrl}/api/auth/email-otp/verify-email`,
+        ).pipe(
+          HttpClientRequest.setHeader("origin", apiUrl),
+          HttpClientRequest.bodyJsonUnsafe({
+            email: canaryEmail,
+            otp: yield* Mailbox.code(canaryEmail, "confirm"),
           }),
         ),
       );
@@ -524,8 +582,9 @@ export const attached = (prefix: string, signIn: boolean) =>
 
 export const openLocal = Layer.effect(OpenStack, start({ signIn: false }));
 
-export const hostedLocal = (allowlist: ReadonlyArray<string>) =>
-  Layer.effect(HostedStack, start({ signIn: true, allowlist }));
+export const hostedLocal = (
+  allowlist: (stage: string) => ReadonlyArray<string>,
+) => Layer.effect(HostedStack, start({ signIn: true, allowlist }));
 
 export const hostedAttached = Layer.effect(
   HostedStack,

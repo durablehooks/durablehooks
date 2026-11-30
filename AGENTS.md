@@ -274,6 +274,23 @@ filter, `ConnectMachine.ts`'s steps);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
 
+The way in (`pages/signin/`) is what `App.ts` shows anyone signed out, at
+any address. `SignInPage.ts` asks how the deployment signs people in
+(`GetSignInMethods`, `GET /v1/sign-in`) and shows one step at a time
+(`domain/WayIn.ts`): the form (`SignInForm.ts`), and with mail on the code
+that confirms an address (`confirm/`), asking for a reset
+(`forgot-password/`) and the code with a new password (`reset-password/`).
+Each step is a component of its own with its own Commands, and asks the
+way in for the next step (`RequestedStep`); the way in decides where that
+is. On its own addresses (`/`, `/sign-in`, `/sign-up`, `/sign-in/*`) each
+step has an address, the address a code went to in its search; anywhere
+else (`/device?user_code=...`, an environment's page) the address is left
+alone and the step is the way in's Model, so once signed in the person is
+where they were going. `Fields.ts` is what the steps draw alike (the code's
+field, the alert and status lines). With mail off it is the form alone,
+as it was before mail. A new way in (an invitation, a passkey) is a step,
+or a part of the form, added the same way.
+
 Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
 the way in, the way out for an account that is not an operator's, or
@@ -498,7 +515,10 @@ tests set. The API, ingest and admin Workers all read that switch.
   setting, a password sign-in and a sign-up, and with mail every code
   path, are limited per `cf-connecting-ip` in Better Auth's `rateLimit`
   table (429 with `Retry-After`); every other path is never counted, so
-  reading a session writes nothing.
+  reading a session writes nothing. The dashboard offers the code, its
+  sending again and a reset only where `GET /v1/sign-in` says `mail`
+  (`pages/signin/`); a code and a password are `Schema.Redacted` from the
+  moment the form is read, and the address may be in the address bar.
 - **The dashboard.** A browser never calls the API Worker's address. It
   calls the web Worker's, which passes `/v1` and `/api/auth` on over a
   service binding (`apps/web/src/worker/Forwarded.ts`), so the session cookie
@@ -932,6 +952,15 @@ site and the dashboard, and the linter holds every file to them.
   run's world, and writes its expectations from the documentation, with its
   own small schemas. Never a bare sleep: wait with `eventually`, Acme's
   long poll, or a process's next line.
+- The hosted end-to-end stack sends account mail, as the hosted service
+  does: signing up there takes the code from the mail
+  (`e2e/support/Mailbox.ts` reads what the local simulator writes under
+  `.alchemy/local/email/`). A journey that is not about signing up makes
+  its owner with `Browser.signUpConfirmed` (`Owner.ts` does), one in Chrome
+  enters the code with `confirmOnPage`. Every address a hosted stage lets
+  sign up carries the stage's name (`LocalStack.addressFor`), which is how
+  its mail is told apart and removed with it: make a new address that
+  way.
 
 ## Recipes
 
@@ -1551,6 +1580,18 @@ bun alchemy dev --stage dev_<name>`.
   there.
 - **The integration layer removes what its stage left** in `.alchemy/`
   when it ends (`test/integration/preload.ts`), and only what it created.
+- **A second code to one address within a minute is not sent, and nothing
+  says so.** Signing up and then asking for a reset at once leaves the
+  reset's mail unsent; the earlier code still works. "Send the code again"
+  on the way in therefore never promises a mail (`WayIn.sentAgain`), and a
+  journey that needs a second mail within the minute asks again until it
+  comes, as the page tells a person to (`hosted/sign-in-page`).
+- **The way in never moves an address it does not own.** A person signed
+  out at `/device?user_code=...` who signs up is asked for the code on the
+  same address, so `dh login`'s approval follows. A step pushed onto the
+  history there would lose where they were going: add a step to
+  `SignInPage.ts`'s `stepAt` and `addressOf`, never a `Router.push` of
+  your own from a step.
 
 ## Vendored repositories
 

@@ -93,11 +93,12 @@ export const AppNoDeps = Html.component({
       onSuccess: ({ value: viewer }) => {
         if (viewer._tag === "SignedOut") {
           return SignInPage(h, {
-            // One way in, kept while the address changes under it. The
-            // address says which form to start on, and no more than that.
+            // One way in, kept while the address changes under it: its own
+            // addresses name its steps, and any other is where the person
+            // was going, kept for when they are in.
             key: "way-in",
             props: {
-              initialMode: route._tag === "SignUp" ? "sign-up" : "sign-in",
+              route,
               ...(route._tag === "Device"
                 ? { reason: "Sign in to approve the code from your terminal." }
                 : {}),
@@ -110,6 +111,9 @@ export const AppNoDeps = Html.component({
           case "Home":
           case "SignIn":
           case "SignUp":
+          case "ConfirmEmail":
+          case "ForgotPassword":
+          case "ResetPassword":
             return HomePage(h, { key: "home", props: { viewer } });
           case "Device":
             return viewer._tag === "SignedIn"

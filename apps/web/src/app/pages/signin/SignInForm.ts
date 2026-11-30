@@ -1,0 +1,240 @@
+/**
+ * The form of the way in: sign in with an email and a password, or make an
+ * account. Which of the two is the way in's to say (`mode`); the form asks
+ * for the other when the person switches.
+ *
+ * Sign-up is closed: only an address on the deployment's allowlist can
+ * make an account, and the sign-in system says so when one is not.
+ *
+ * On a deployment that sends mail, an address is confirmed before its
+ * account is signed in: a sign-up, or a sign-in to an account not
+ * confirmed yet, sends a code, and the form asks the way in for the step
+ * that takes it. It also offers a reset of a forgotten password, which
+ * only mail can carry.
+ */
+import { Command, Component, Head, UiSchema } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { Effect, Layer, Redacted, Schema } from "effect";
+import { cn } from "#lib/cn";
+import { Button } from "#ui/button";
+import {
+  Centered,
+  CenteredMark,
+  CenteredNote,
+  CenteredText,
+  CenteredTitle,
+} from "#ui/centered";
+import { Hint } from "#ui/label";
+import { field } from "../../domain/Form.ts";
+import { common, Mode, Step } from "../../domain/WayIn.ts";
+import { SessionTag } from "../../queries/tags.ts";
+import { SignIn, type SignInRefused } from "../../services/SignIn.ts";
+import { Field, Problem, TextButton } from "./Fields.ts";
+
+const Password = Schema.Redacted(Schema.String);
+
+export const SignInFormEvents = UiSchema.TaggedEnum({
+  /** The person switched between signing in and making an account. */
+  RequestedMode: { mode: Mode },
+  /** The way in should move on: to a code, or to a forgotten password. */
+  RequestedStep: { step: Step },
+});
+
+export const SignInFormMessage = UiSchema.TaggedEnum({
+  SubmittedForm: {
+    name: Schema.String,
+    email: Schema.String,
+    password: Password,
+  },
+  FailedSignIn: { message: Schema.String },
+  /** The address is not confirmed yet, and a code went to it. */
+  SucceededSendCode: { email: Schema.String },
+  ClickedSwitchMode: { mode: Mode },
+  ClickedForgotPassword: {},
+  // Signing in sends nothing: the session's query is read again, and the
+  // dashboard shows what the person came for.
+});
+
+const refusal = (mode: Mode, error: SignInRefused): string =>
+  (error.code === "MAIL_NOT_SENT" && mode === "sign-in"
+    ? "Your address is not confirmed yet, and the mail with a code to confirm it could not be sent. Try again in a moment."
+    : common(error)) ??
+  error.message ??
+  (mode === "sign-in"
+    ? "That email and password did not work."
+    : "The account could not be created.");
+
+export class SubmitCredentials extends Command.Service<SubmitCredentials>()(
+  "session/SubmitCredentials",
+  {
+    args: {
+      mode: Mode,
+      name: Schema.String,
+      email: Schema.String,
+      password: Password,
+    },
+    success: Schema.Union([SignInFormMessage, Component.Noop]),
+    invalidates: () => [SessionTag],
+  },
+) {
+  /** The work, given the sign-in system: a test gives a stand-in. */
+  static readonly layerNoDeps = this.toLayer(
+    Effect.gen(function* () {
+      const signIn = yield* SignIn;
+      const codeSent = (email: string) =>
+        SignInFormMessage.SucceededSendCode({ email });
+      return ({ mode, name, email, password }) =>
+        (mode === "sign-in"
+          ? signIn.signIn({ email, password }).pipe(Effect.as(Component.noop))
+          : signIn
+              .signUp({ name, email, password })
+              .pipe(
+                Effect.map((signedUp) =>
+                  signedUp === "confirm" ? codeSent(email) : Component.noop,
+                ),
+              )
+        ).pipe(
+          Effect.match({
+            onSuccess: (outcome) => outcome,
+            // Signing in to an account whose address is not confirmed sends
+            // a code (or holds one back, when one went within the minute):
+            // either way, the next step is to enter it.
+            onFailure: (error) =>
+              error.code === "EMAIL_NOT_VERIFIED"
+                ? codeSent(email)
+                : SignInFormMessage.FailedSignIn({
+                    message: refusal(mode, error),
+                  }),
+          }),
+        );
+    }),
+  );
+
+  static readonly layer = this.layerNoDeps.pipe(Layer.provide(SignIn.layer));
+}
+
+export const SignInFormNoDeps = Html.component({
+  name: "SignInForm",
+  props: Schema.Struct({
+    mode: Mode,
+    /** Shown above the form when the person was going somewhere else. */
+    reason: Schema.optional(Schema.String),
+    /** Whether the deployment sends mail, and so can reset a password. */
+    mail: Schema.Boolean,
+    /** Set after a reset: the new password is in place. */
+    passwordChanged: Schema.Boolean,
+  }),
+  // The fields are read when the form is submitted and never kept: a
+  // password does not belong in the Model, the log or the history.
+  model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
+  message: SignInFormMessage,
+  events: SignInFormEvents,
+  restore: false,
+}).make({
+  init: () => ({ error: null }),
+  update: {
+    SubmittedForm: ($, credentials) =>
+      $.evolve({ error: null }).run(
+        SubmitCredentials.make({ mode: $.props.mode, ...credentials }),
+      ),
+    FailedSignIn: ($, { message }) => $.evolve({ error: message }),
+    SucceededSendCode: ($, { email }) =>
+      $.emit(SignInFormEvents.RequestedStep({ step: Step.Confirm({ email }) })),
+    ClickedSwitchMode: ($, { mode }) =>
+      $.evolve({ error: null }).emit(SignInFormEvents.RequestedMode({ mode })),
+    ClickedForgotPassword: ($) =>
+      $.emit(SignInFormEvents.RequestedStep({ step: Step.ForgotPassword() })),
+  },
+  head: ({ props }) => [
+    Head.title(props.mode === "sign-in" ? "Sign in" : "Create an account"),
+  ],
+  view: (h, model) => {
+    const { reason, mode, mail, passwordChanged } = h.props;
+    const signingUp = mode === "sign-up";
+    const busy = h.isRunning(SubmitCredentials);
+
+    const switchTo = (other: Mode, label: string) =>
+      TextButton(
+        h,
+        label,
+        SignInFormMessage.ClickedSwitchMode({ mode: other }),
+      );
+
+    return Centered(h).children(
+      CenteredMark(h),
+      CenteredTitle(h).children(
+        signingUp ? "Create your account" : "Sign in to Durablehooks",
+      ),
+      CenteredText(h).children(reason ?? "Webhooks on Durable Objects."),
+      passwordChanged &&
+        !signingUp &&
+        Hint(h, { class: cn("-mt-3 mb-4 text-sm text-foreground") })
+          .attr("role", "status")
+          .children("Your password was changed. Sign in with the new one."),
+      h.form
+        // A new form for each mode, so nothing typed in one is sent by
+        // the other.
+        .key(mode)
+        .class(cn("flex flex-col gap-3 text-left"))
+        .on("submit", ({ entries }) =>
+          SignInFormMessage.SubmittedForm({
+            name: field(entries, "name"),
+            email: field(entries, "email"),
+            // Redacted the moment it is read, so no message carries it in
+            // clear.
+            password: Redacted.make(field(entries, "password")),
+          }),
+        )
+        .children(
+          signingUp &&
+            Field(h, "name", "Name", { type: "text", autocomplete: "name" }),
+          Field(h, "email", "Email", {
+            type: "email",
+            autocomplete: "email",
+            placeholder: "you@company.com",
+          }),
+          Field(h, "password", "Password", {
+            type: "password",
+            autocomplete: signingUp ? "new-password" : "current-password",
+            minlength: "8",
+          }),
+          mail &&
+            !signingUp &&
+            h.div
+              .key("forgot")
+              .class(cn("-mt-1 flex justify-end text-xs"))
+              .children(
+                TextButton(
+                  h,
+                  "Forgot your password?",
+                  SignInFormMessage.ClickedForgotPassword(),
+                ),
+              ),
+          model.error !== null && Problem(h, model.error),
+          Button(h, {
+            size: "lg",
+            class: cn("mt-1 w-full"),
+            loading: busy,
+            props: { type: "submit" },
+          }).children(
+            busy
+              ? signingUp
+                ? "Creating your account…"
+                : "Signing in…"
+              : signingUp
+                ? "Create account"
+                : "Sign in",
+          ),
+        ),
+      CenteredNote(h).children(
+        signingUp
+          ? ["Already have an account? ", switchTo("sign-in", "Sign in")]
+          : ["New here? ", switchTo("sign-up", "Create an account")],
+      ),
+    );
+  },
+});
+
+export const SignInForm = SignInFormNoDeps.pipe(
+  Component.provide(SubmitCredentials.layer),
+);

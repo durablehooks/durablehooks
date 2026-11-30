@@ -8,8 +8,15 @@ description: Receive your first webhook, connect its source to your app, and see
 ### Sign in
 
 Open the dashboard at [/app](/app) and sign in, or choose **Create an
-account** the first time. Your first sign-in gives you a workspace,
+account** the first time. A new account confirms its email address first:
+we mail it a six-digit code, and **Check your email** asks for it. The code
+works for 10 minutes; **Send the code again** if it has not come, after a
+minute. Entering it signs you in. Your first sign-in gives you a workspace,
 `Personal`, with one environment, `production`, and opens its **Overview**.
+
+Forgotten your password? Choose **Forgot your password?** under the
+password, give your address, and enter the code we mail to it with a new
+password. Setting it signs you out everywhere you were signed in.
 
 ### Find your ingest address
 

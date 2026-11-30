@@ -15,11 +15,12 @@
  * a few minutes behind at most, which the stacks here make a second
  * (docs/usage.md, "What reads it").
  *
- * The hosted stack's operator is `operator@example.test`
+ * The hosted stack's operator is `operator+<stage>@example.test`
  * (`support/LocalStack.ts`), on no sign-up list: an operator's address may
  * always sign up (docs/definition.md, "Sign-up"). An operator is an
- * ordinary account, so it is made the way any account is, once: on a stack
- * that outlives runs it is already there.
+ * ordinary account, so it is made the way any account is, once, its
+ * address confirmed with the code mailed to it: on a stack that outlives
+ * runs it is already there.
  *
  * The second journey is what an operator does about a tenant: they open
  * the Overview, and see the tenant's webhook counted on its workspace's
@@ -59,24 +60,42 @@ import {
 import {
   attemptsUntilFailed,
   HostedStack,
-  operatorAddress,
+  addressFor,
+  operatorAddress as operatorOf,
 } from "../../support/LocalStack.ts";
+import * as Mailbox from "../../support/Mailbox.ts";
 import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
 
 const owner = Owner.once();
 
-/** The operator's account, made unless a run before this one made it. */
+/**
+ * The operator's account, made unless a run before this one made it, and
+ * its address confirmed with the code mailed to it, as any account's is.
+ * Made once for the file: its journeys run at once, and one code confirms
+ * the address.
+ */
 const operatorAccount = Effect.gen(function* () {
   const hosted = yield* HostedStack;
-  const made = yield* (yield* Browser.make(hosted.apiUrl)).signUp({
+  const email = operatorOf(hosted.name);
+  const browser = yield* Browser.make(hosted.apiUrl);
+  const made = yield* browser.signUp({
     name: "Operator",
-    email: operatorAddress,
+    email,
     password: Owner.password,
   });
-  // 422 is the sign-in system's "that account already exists".
-  expect([200, 422]).toContain(made.status);
-});
+  // A sign-up answers the same whether or not the account was there.
+  expect(made.status).toBe(200);
+  const signedIn = yield* browser.signIn({ email, password: Owner.password });
+  if (signedIn.status !== 200) {
+    // Not confirmed yet: the sign-up, or this sign-in, mailed the code.
+    const confirmed = yield* browser.confirmEmail(
+      email,
+      yield* Mailbox.code(email, "confirm"),
+    );
+    expect(confirmed.status).toBe(200);
+  }
+}).pipe(Effect.cached, Effect.runSync);
 
 /** Signs the operator in to the control plane, on a page of its own. */
 const operatorPage = (chromePath: string) =>
@@ -86,7 +105,10 @@ const operatorPage = (chromePath: string) =>
     const page = yield* Chrome.launch(chromePath);
     yield* page.navigate(`${hosted.adminUrl}/`);
     yield* page.says("Sign in to the control plane");
-    yield* submit(page, { email: operatorAddress, password: Owner.password });
+    yield* submit(page, {
+      email: operatorOf(hosted.name),
+      password: Owner.password,
+    });
     yield* page.says("Every tenant at once", "30 seconds");
     return page;
   });
@@ -179,7 +201,7 @@ inChrome(
       const asTenant = yield* tryToSignIn(page, tenant.email, Owner.password);
       const wrongPassword = yield* tryToSignIn(
         page,
-        operatorAddress,
+        operatorOf(hosted.name),
         "not the password",
       );
       expect(asTenant).toBe(wrongPassword);
@@ -188,7 +210,10 @@ inChrome(
       // The operator signs in, and is shown the control plane.
       yield* page.navigate(`${hosted.adminUrl}/`);
       yield* page.says("Sign in to the control plane");
-      yield* submit(page, { email: operatorAddress, password: Owner.password });
+      yield* submit(page, {
+        email: operatorOf(hosted.name),
+        password: Owner.password,
+      });
       // It opens on the Overview, at the root, with the tabs beside it.
       yield* page.says("Every tenant at once", "30 seconds");
       yield* page.says("Control plane");
@@ -199,10 +224,16 @@ inChrome(
       // The log has that sign-in, which succeeded.
       yield* page.click('a[href="/log"]');
       yield* page.says("Everything done in the control plane");
-      yield* logRow(page, "Sign in", operatorAddress, "Succeeded");
+      yield* logRow(page, "Sign in", operatorOf(hosted.name), "Succeeded");
 
       // An address nobody has allowed cannot make an account...
-      const invited = `invited-${yield* Names.word(8)}@example.test`;
+      // The stage's own address, so the mail its sign-up sends is the
+      // stage's, and is removed with it.
+      const invited = addressFor(
+        hosted.name,
+        `invited-${yield* Names.word(8)}`,
+        "example.test",
+      );
       const site = yield* Browser.make(hosted.webUrl);
       const account = {
         name: "Invited",
@@ -220,7 +251,7 @@ inChrome(
         "[data-slot=allow-form]",
       );
       yield* page.says(`${invited} can now create an account.`);
-      yield* page.says(`Added by ${operatorAddress}`);
+      yield* page.says(`Added by ${operatorOf(hosted.name)}`);
       expect((yield* site.signUp(account)).status).toBe(200);
 
       // Which the log records, with the reason given.
@@ -545,7 +576,7 @@ inChrome(
       yield* answer(page, "Card declined three times");
       yield* page.shows("[data-slot=suspended-banner]");
       yield* page.says(
-        `By ${operatorAddress}: Card declined three times`,
+        `By ${operatorOf(hosted.name)}: Card declined three times`,
         "30 seconds",
       );
       const history = yield* page.shows("[data-slot=history]", "30 seconds");

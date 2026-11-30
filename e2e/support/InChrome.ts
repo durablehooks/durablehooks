@@ -9,6 +9,7 @@ import { test } from "bun:test";
 import { Effect, type Scope } from "effect";
 import * as Chrome from "./Chrome.ts";
 import { journey, type WorldServices } from "./Journey.ts";
+import * as Mailbox from "./Mailbox.ts";
 
 const chrome = Chrome.find();
 
@@ -18,6 +19,7 @@ export const inChrome = (
   effect: (
     path: string,
   ) => Effect.Effect<void, unknown, WorldServices | Scope.Scope>,
+  options: { readonly timeout?: number } = {},
 ) => {
   if (chrome._tag === "Missing" && Chrome.required()) {
     test(name, () => {
@@ -30,7 +32,10 @@ export const inChrome = (
     chrome._tag === "Missing"
       ? Effect.die(new Error(chrome.reason))
       : effect(chrome.path),
-    { skip: chrome._tag === "Missing" ? chrome.reason : undefined },
+    {
+      skip: chrome._tag === "Missing" ? chrome.reason : undefined,
+      ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
+    },
   );
 };
 
@@ -73,3 +78,16 @@ export const fontOrigins = [
   "https://fonts.googleapis.com",
   "https://fonts.gstatic.com",
 ];
+
+/**
+ * On "Check your email", after signing up or signing in to an account
+ * whose address is not confirmed: reads the code from the newest mail to
+ * the address and enters it, as a person does.
+ */
+export const confirmOnPage = (page: Chrome.Page, email: string) =>
+  Effect.gen(function* () {
+    yield* page.says("Check your email");
+    yield* page.says(email);
+    const code = yield* Mailbox.code(email, "confirm");
+    yield* submit(page, { code });
+  });

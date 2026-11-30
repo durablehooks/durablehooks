@@ -75,7 +75,9 @@ Instances outlive runs, so nothing a run leaves may matter to the next:
   the open stack, a new environment on the hosted one) and receivers with
   random names. Nothing counts what is in a shared place.
 - The hosted stack's sign-up allowlist is fixed when it starts. It is given
-  a pool of 2000 addresses (`person-0001@example.com` ...), handed out in
+  a pool of 2000 addresses (`person-0001+e2e-<stage>@example.com` ...,
+  each carrying the stage's name, so the mail to it is the stage's: see
+  "Account mail" below), handed out in
   order by a counter beside the instances file, under a lock, so workers
   and consecutive runs never reuse one. Most hosted journeys share one
   account per file (`support/Owner.ts`: signed up over HTTP, no device
@@ -84,12 +86,35 @@ Instances outlive runs, so nothing a run leaves may matter to the next:
   `e2e:up` for a new stage and a fresh pool. (A product change would remove
   the limit: an allowlist entry for a whole domain, such as
   `*@example.com`. It is not made here.)
-- The hosted stack has one operator, `operator@example.test`, whose
-  address is on its allowlist beside the pool's. The control plane's
+- The hosted stack has one operator, `operator+e2e-<stage>@example.test`. The control plane's
   journey makes its account if a run before it has not, and every address
   it lets sign up is new.
 - Each journey's `dh` has its own config directory, so journeys that change
   what `dh` remembers (`dh use`, `dh logout`) cannot disturb each other.
+
+### Account mail
+
+The hosted stack sends account mail, as the hosted service does: it is
+started with a sender (`DURABLEHOOKS_MAIL_FROM`), so signing up sends a
+six-digit code and gives no session until it is entered, and a forgotten
+password is reset with a code. The local simulator writes each mail to
+`.alchemy/local/email/` (its text under `text/`, its HTML under `html/`),
+before the request that sent it is answered. `support/Mailbox.ts` reads
+them as a person reads an inbox: the newest mail to an address, and the
+six digits on a line of their own. It knows a mail only by its words: its
+first line names the address it went to.
+
+The folder is every stage's, and nothing in a file names the stage that
+wrote it. So every address a hosted stage lets sign up, its operator's and
+its canary's carry the stage's name (`LocalStack.addressFor`,
+`+e2e-<stage>@`), and the mail that names it is removed with the stage,
+when it stops and by the reaper. A journey that is not about signing up
+makes its owner through the sign-in system's endpoints, the code included
+(`Browser.signUpConfirmed`, `Owner.ts`); one in Chrome enters the code on
+the page (`InChrome.confirmOnPage`). No address is sent more than one code
+a minute, and nothing says when one is held back: a journey that needs a
+second code within the minute asks again, as the page tells a person to,
+until it comes (`hosted/sign-in-page`, the reset).
 
 ### Readiness, and when a journey fails
 
@@ -186,7 +211,8 @@ after `alchemy dev --stage <stage>`: its state
 (`state/Durablehooks/<stage>/`), the Workers' bundles
 (`bundles/Durablehooks-<stage>-*`), each Worker's cache
 (`local/cache/<worker>/`), the environment objects' SQLite
-(`local/<environment host>-Environment/`), the control database
+(`local/<environment host>-Environment/`), the mail it sent
+(`local/email/`, found by the stage's name in its addresses), the control database
 (`local/d1/cloudflare-runtime-D1DatabaseObject/<id>.sqlite*`) and its
 gateway's cache (`local/cache/alchemy-d1-gateway-<database>/`), and the
 run log (`log/*-pid<pid>.ndjson`). Worker and database names are random and
@@ -299,10 +325,10 @@ be seen from outside are written this way too.
 | `local/listen`              | connects their machine with `dh listen`; a webhook `via: "listen"` reaches their app through it; one sent while it was stopped; a host off the machine refused, then `--allow-host` |
 | `local/dashboard`           | watches a webhook arrive and be delivered in the local dashboard, in Chrome: the live list, the request, the overview, connections                                                  |
 | `local/docs`                | a reader searches the docs from the keyboard, lands on a page and heading, and copies a command, in Chrome                                                                          |
-| `hosted/first-login`        | an owner's first `dh login`                                                                                                                                                         |
-| `hosted/sign-in-page`       | approving `dh login` in the dashboard, in Chrome: sign-up, a stranger, Deny, a bad code, signing out, its headers                                                                   |
+| `hosted/first-login`        | an owner's first `dh login`, confirming their address with the mailed code                                                                                                          |
+| `hosted/sign-in-page`       | approving `dh login` in the dashboard, in Chrome: sign-up and the mailed code, a stranger, Deny, a bad code, signing out, its headers; a forgotten password reset by a code         |
 | `hosted/dashboard`          | a new person signs up in the dashboard, in Chrome: the workspace and environment made for them, a first webhook, a key, members, signing out                                        |
-| `hosted/login-edge-cases`   | deny, a code approved twice, another client id, signed in already, sign-in off, password reset                                                                                      |
+| `hosted/login-edge-cases`   | deny, a code approved twice, another client id, signed in already, sign-in off                                                                                                      |
 | `hosted/closed-door`        | no credentials and made-up ones on every route `dh` uses; ingest's own door                                                                                                         |
 | `hosted/api-keys`           | a key shown once, used by a program, refused elsewhere, unable to manage, revoked                                                                                                   |
 | `hosted/tenant-isolation`   | two owners: every refusal the same as for a made-up identifier                                                                                                                      |
