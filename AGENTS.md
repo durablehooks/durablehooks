@@ -431,15 +431,23 @@ tests set. The API, ingest and admin Workers all read that switch.
   `OperatorLog.record`, which writes the action before doing it; sign-ins
   are recorded too. With sign-in off it refuses everything. Its use cases
   are in `contexts/tenancy` (`SignUpAllowlist`, `People`,
-  `TenantDirectory`), each taking the `Operator`, so none can run without
+  `TenantDirectory`, `Find`), each taking the `Operator`, so none can run without
   one; reads are not logged, changes are, with a dotted action name
-  (`person.disable`) and a target. An environment's own data it gets from
+  (`person.disable`) and a target. The log is read narrowed, if asked, to
+  an operator, an action, an outcome or a target (`GET /v1/log`), which is
+  a thing's history. `Find` (`GET /v1/directory/find`) takes whatever an
+  operator pasted, read by `FindQuery.read` (`contexts/tenancy/src/domain`),
+  which the control plane's app runs too, to refuse an API key's secret
+  before sending it; the Worker looks nothing up for one, and puts the
+  text in no span. An environment's own data it gets from
   the object, as the API Worker does, and copies into the admin contract's
   own Schemas field by field (`apps/admin/src/OperatorView.ts`): an operator
   is never shown a webhook's body or headers, nor any of a destination's URL
-  but its host, nor which machine listens (only whether one does). Never
+  but its host, nor a destination's name (the object's counts by
+  destination are added up by host, from the object's routing), nor which
+  machine listens (only whether one does). Never
   pass a public API type through to `AdminApi`. The directory's record
-  reaches an operator as `EnvironmentEntry` (`TenantDirectory.ts`), copied
+  reaches an operator as `EnvironmentEntry` (`domain/EnvironmentEntry.ts`), copied
   field by field from tenancy's `Environment` by `entryOf`, so a field added
   to `Environment`, such as its `machine`, reaches the control plane only
   if it is added there too.
@@ -908,7 +916,8 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   inside the transaction you hold, and split a list with
   `BoundParameters.chunks`. `BunDatabase` refuses past the same limit, so
   a unit test given the most a use case allows catches a statement that
-  would fail deployed. D1 has the same limit.
+  would fail deployed. D1 has the same limit: split a read by a list there with
+  `BoundValues.readAll` (`adapters/d1/src/BoundValues.ts`).
 - **D1 has no transactions and no `db.batch` in this Drizzle build.** Every
   method of a control-database repository is one statement. Do not call
   `db.transaction` there: it dies at runtime.
