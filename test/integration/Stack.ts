@@ -52,8 +52,9 @@ export const make = (
     delete process.env["DURABLEHOOKS_CANARY_URL"];
     delete process.env["DURABLEHOOKS_CANARY_TOKEN"];
   } else {
-    process.env["DURABLEHOOKS_CANARY_URL"] = options.canary.url;
-    process.env["DURABLEHOOKS_CANARY_TOKEN"] = options.canary.token;
+    // Put back when the file ends, as every variable a file sets is.
+    setting("DURABLEHOOKS_CANARY_URL", options.canary.url);
+    setting("DURABLEHOOKS_CANARY_TOKEN", options.canary.token);
   }
   const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
     providers: Cloudflare.providers(),
