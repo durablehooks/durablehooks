@@ -11,8 +11,9 @@
  *
  * An environment an operator suspended is answered 403 and keeps nothing:
  * a sender that tries again later delivers once it is resumed. One that was
- * deleted is answered as an address nobody has, and the address is
- * forgotten (`forget`), so an environment that later takes it is found.
+ * deleted is answered as an address nobody has: the directory can still
+ * have named it a moment before, or, with sign-in off, the address is its
+ * identifier.
  */
 import { HttpMethod } from "@durablehooks/delivery/domain/HttpMethod";
 import { maxBodyBytes } from "@durablehooks/delivery/domain/ReceivedRequest";
@@ -60,11 +61,6 @@ export const make = <R>(options: {
     | EnvironmentUnreachable,
     R
   >;
-  /**
-   * Forgets what is remembered of an address whose environment turned out
-   * to be gone, so the next webhook to it asks the directory again.
-   */
-  readonly forget: (address: string) => Effect.Effect<void, never, R>;
 }) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
@@ -107,13 +103,9 @@ export const make = <R>(options: {
             deliveries: received.deliveries,
           }),
         ),
-        // The directory no longer has it, but this isolate remembered the
-        // address: forget it, and answer as for an address nobody has.
-        Effect.catchTag("EnvironmentGone", () =>
-          options
-            .forget(route.value.address)
-            .pipe(Effect.andThen(refuse(404, noEnvironment))),
-        ),
+        // Deleted since the directory was asked, or never in it: answer as
+        // for an address nobody has.
+        Effect.catchTag("EnvironmentGone", () => refuse(404, noEnvironment)),
       );
   }).pipe(
     Effect.catchTag("EnvironmentPaused", () =>
