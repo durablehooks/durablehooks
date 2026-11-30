@@ -207,6 +207,13 @@ describe("TailRules.onFrame", () => {
       { _tag: "Skip" },
     ],
     [
+      "a change of listener prints nothing and leaves the cursor where it is",
+      cursorAt(41),
+      new Relay.ListenerChanged({}),
+      cursorAt(41),
+      { _tag: "Skip" },
+    ],
+    [
       "a row before any Watching is taken",
       TailRules.start,
       change(7, received),

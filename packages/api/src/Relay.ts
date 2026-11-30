@@ -28,6 +28,13 @@
  * `WatchDown`, so nothing a listener decodes changes: a listener is never
  * sent one, and a watcher is never sent a listener's.
  *
+ * A watcher is also told when who is listening changes (`ListenerChanged`):
+ * a listener let in, replacing or taking over from another, or closed. It
+ * is not a row of the log and has no sequence, and it names nobody: it is
+ * a nudge to read presence again, as the dashboard reads it anyway. A
+ * client built before it existed cannot decode it, and skips it, as both
+ * of ours skip any frame they cannot read.
+ *
  * A `Change` carries its event as the JSON the log stored, not as a member
  * of a closed union: the log holds rows written by older code, and a
  * watcher built today must be able to skip a kind added tomorrow. `eventOf`
@@ -296,7 +303,28 @@ export class Change extends Schema.TaggedClass<Change>()("Change", {
   payload: Schema.Json,
 }) {}
 
-export const WatchDown = Schema.Union([Watching, Change]);
+/**
+ * Who is listening to the environment changed: a listener's socket was let
+ * in (a new machine, one taking over, or the same `dh listen` replacing
+ * its socket) or closed. Read presence again
+ * (`GET /v1/environments/<id>/presence`) to learn who it is now.
+ *
+ * A nudge, not the presence itself: presence names the principal and the
+ * machine, which the API serves to whoever may read the environment, and
+ * a client reads it there, with the rest of what it shows, rather than
+ * from a second copy here that would have to be kept in step with the
+ * API's. It is not a row of the change log, so it has no sequence and is
+ * never replayed: a watcher that connects reads presence once, as it
+ * reads everything else. A machine that goes silent without closing is
+ * never announced: presence says it is offline once it has not been heard
+ * from for `Listener.onlineWithinSeconds`, and only when it is next read.
+ */
+export class ListenerChanged extends Schema.TaggedClass<ListenerChanged>()(
+  "ListenerChanged",
+  {},
+) {}
+
+export const WatchDown = Schema.Union([Watching, Change, ListenerChanged]);
 export type WatchDown = typeof WatchDown.Type;
 
 /** A frame to a watcher, as the text message that carries it. */

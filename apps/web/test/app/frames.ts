@@ -36,6 +36,9 @@ export const watching = (
     missed: options.missed ?? false,
   });
 
+/** Who is listening changed: a machine connected, was replaced, or left. */
+export const listenerChanged = () => new Relay.ListenerChanged({});
+
 const change = (sequence: number, kind: string, payload: Schema.Json) =>
   new Relay.Change({
     sequence,

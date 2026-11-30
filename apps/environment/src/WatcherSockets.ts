@@ -27,6 +27,13 @@
  * change happened to bring them. Two publishes that overlap may send a
  * row twice; a watcher skips a sequence it has seen.
  *
+ * Watchers are also told when who is listening changes (`ListenerChanged`,
+ * through `announceListener`), which `RelaySockets.ts` asks for when a
+ * listener is let in and when one closes. It is a nudge with no sequence,
+ * so nothing is written for it: a watcher that misses one (it was not
+ * connected, or the send failed) reads presence when it next connects, or
+ * on the dashboard's half-minute read.
+ *
  * Watchers set no timer, and the object's one alarm stays with `Wakeup`. A
  * socket past its hour, or whose attachment does not read, is closed with
  * 4003 whenever `publish` or a newcomer's arrival comes across it.
@@ -43,6 +50,7 @@ import {
   Change,
   CloseCode,
   heartbeatSeconds,
+  ListenerChanged,
   ping,
   pong,
   protocolVersion,
@@ -322,11 +330,30 @@ export const make = (
       );
     });
 
+  /**
+   * Tells every watcher that who is listening changed. A send that fails
+   * is logged and passed over: the frame is a nudge, owed to nobody, and
+   * the watcher's next read of presence says the same.
+   */
+  const announceListener = Effect.gen(function* () {
+    const live = yield* watchers;
+    for (const watcher of live) {
+      yield* send(watcher.socket, new ListenerChanged({})).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning(
+            "relay: could not tell a watcher the listener changed",
+            cause,
+          ),
+        ),
+      );
+    }
+  }).pipe(Effect.withSpan("WatcherSockets.announceListener"));
+
   /** Whether `socket` is a watcher's, by its tag. */
   const isWatcher = (socket: Cloudflare.WebSocket) =>
     Effect.map(state.getTags(socket.ws), (tags) =>
       tags.includes(Watcher.watcherTag),
     );
 
-  return { accept, publish, webSocketMessage, isWatcher };
+  return { accept, publish, announceListener, webSocketMessage, isWatcher };
 };

@@ -19,7 +19,10 @@
  * over its own socket), what was missed replayed from a sequence, the
  * answer past the replay bound, the limit on watchers, a frame from one
  * (1007), closed and cut ones that do not stop the rest, the eviction, a
- * listener beside a watcher, and a watcher through the web Worker. A
+ * listener beside a watcher, and a watcher through the web Worker. And
+ * `ListenerChanged`, sent to every watcher when a listener's socket is let
+ * in (new, replacing its own, taking over) and when one closes, from
+ * `fetch` and `webSocketClose`; never for a watcher's own close. A
  * socket reaching its hour is a rule tested in a table
  * (`apps/environment/test/Watcher.test.ts`); no test waits an hour.
  * The object's own refusals of a request with no principal header, or one
@@ -1051,6 +1054,80 @@ test(
     expect(yield* listener.pending).toEqual([]);
     expect(yield* watcher.pending).toEqual([]);
     expect(yield* presence).toMatchObject({ machine: "desk", online: true });
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+/**
+ * The `ListenerChanged` frames a watcher is sent for one step: at least
+ * one, and any more that follow within half a second (a displaced
+ * socket's close is announced too, once its machine answers the close).
+ * Fails on any other frame.
+ */
+const listenerChanges = (socket: RelaySocket.RelaySocket) =>
+  Effect.gen(function* () {
+    let count = 0;
+    for (;;) {
+      const next: Option.Option<WatchDown> =
+        count === 0
+          ? Option.some(yield* socket.nextWatch)
+          : yield* socket.nextWatch.pipe(
+              Effect.timeoutOption(Duration.millis(500)),
+            );
+      if (Option.isNone(next)) return count;
+      expect(next.value._tag).toBe("ListenerChanged");
+      count++;
+    }
+  });
+
+test(
+  "every watcher is told when who is listening changes: let in, replaced, taken over, closed",
+  Effect.gen(function* () {
+    const { environmentId, presence, connect, watch } = yield* setUp;
+    const { ingestUrl } = yield* stack;
+    const [one, two] = yield* Effect.forEach([1, 2], () =>
+      Effect.tap(watch(), welcomed),
+    );
+    const [desk, laptop] = yield* random(
+      Effect.all([RelaySocket.newListener, RelaySocket.newListener]),
+    );
+
+    // A machine is let in: `fetch`.
+    const first = yield* connect(desk, "desk");
+    yield* first.nextFrame;
+    expect(yield* listenerChanges(one!)).toBeGreaterThanOrEqual(1);
+    expect(yield* listenerChanges(two!)).toBeGreaterThanOrEqual(1);
+    expect(yield* presence).toMatchObject({ machine: "desk", online: true });
+
+    // The same `dh listen` replaces its socket.
+    const again = yield* connect(desk, "desk");
+    yield* again.nextFrame;
+    expect((yield* first.closed).code).toBe(CloseCode.replaced);
+    expect(yield* listenerChanges(one!)).toBeGreaterThanOrEqual(1);
+    expect(yield* listenerChanges(two!)).toBeGreaterThanOrEqual(1);
+
+    // Another machine takes over.
+    const other = yield* connect(laptop, "laptop");
+    yield* other.nextFrame;
+    expect((yield* again.closed).code).toBe(CloseCode.superseded);
+    expect(yield* listenerChanges(one!)).toBeGreaterThanOrEqual(1);
+    expect(yield* listenerChanges(two!)).toBeGreaterThanOrEqual(1);
+    expect(yield* presence).toMatchObject({ machine: "laptop" });
+
+    // It closes: `webSocketClose`, and nobody is listening.
+    yield* other.close(1000);
+    expect(yield* listenerChanges(one!)).toBe(1);
+    expect(yield* listenerChanges(two!)).toBe(1);
+    expect(yield* presence).toBeNull();
+
+    // A watcher's own close is no change of listener.
+    yield* two!.close(1000);
+    // And the stream of rows goes on as before.
+    const received = yield* Stack.post(ingestUrl, environmentId, "/stripe");
+    expect(yield* changes(one!, 1)).toMatchObject([
+      { kind: "RequestReceived", subjectId: received.id },
+    ]);
+    expect(yield* one!.pending).toEqual([]);
   }).pipe(Effect.scoped),
   timeout,
 );

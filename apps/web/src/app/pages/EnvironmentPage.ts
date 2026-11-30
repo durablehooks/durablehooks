@@ -50,6 +50,7 @@ import { Viewer } from "../domain/Viewer.ts";
 import * as WatchRules from "../domain/WatchRules.ts";
 import { CountDeliveries } from "../queries/CountDeliveries.ts";
 import { GetAddresses } from "../queries/GetAddresses.ts";
+import { GetPresence } from "../queries/GetPresence.ts";
 import { find, ListPlaces } from "../queries/ListPlaces.ts";
 import { DeliveriesTag, RoutingTag } from "../queries/tags.ts";
 import { AppRoute, EnvironmentRoute, href } from "../routes.ts";
@@ -73,8 +74,15 @@ const tabs = [
 const tabOf = (route: EnvironmentRoute): (typeof tabs)[number][0] =>
   route._tag === "Request" ? "Requests" : route._tag;
 
-/** What the reads a change asks for say: which tags to read again. */
-const reads = { deliveries: Schema.Boolean, routing: Schema.Boolean };
+/**
+ * What the reads a change asks for say: which tags to read again, and
+ * whether to read who is listening.
+ */
+const reads = {
+  deliveries: Schema.Boolean,
+  routing: Schema.Boolean,
+  presence: Schema.Boolean,
+};
 
 export const EnvironmentPageMessage = UiSchema.TaggedEnum({
   /** The watcher says how fresh the screens are kept now. */
@@ -106,9 +114,11 @@ export class ReadAgain extends Command.Service<ReadAgain>()(
   {
     args: { environmentId: EnvironmentId.EnvironmentId, ...reads },
     success: EnvironmentPageMessage,
-    invalidates: ({ deliveries, routing }) => [
+    invalidates: ({ environmentId, deliveries, routing, presence }) => [
       ...(deliveries ? [DeliveriesTag] : []),
       ...(routing ? [RoutingTag] : []),
+      // This environment's presence only: the menu may hold others'.
+      ...(presence ? [GetPresence.entry({ environmentId })] : []),
     ],
   },
 ) {
@@ -180,10 +190,11 @@ export const EnvironmentPageNoDeps = Html.component({
   init: () => ({ ...WatchRules.idle, freshness: "polling" as const }),
   update: {
     ChangedFreshness: ($, { freshness }) => $.evolve({ freshness }),
-    HeardChanges: ($, { deliveries, routing }) => {
+    HeardChanges: ($, { deliveries, routing, presence }) => {
       const { state, read } = WatchRules.ask($.model, {
         deliveries,
         routing,
+        presence,
       });
       return WatchRules.isNothing(read)
         ? $.evolve(state)
@@ -191,10 +202,11 @@ export const EnvironmentPageNoDeps = Html.component({
             readAgain($.props.route.params.environmentId, read),
           );
     },
-    TickedPoll: ($, { deliveries, routing }) => {
+    TickedPoll: ($, { deliveries, routing, presence }) => {
       const { state, read } = WatchRules.ask($.model, {
         deliveries,
         routing,
+        presence,
       });
       return WatchRules.isNothing(read)
         ? $.evolve(state)

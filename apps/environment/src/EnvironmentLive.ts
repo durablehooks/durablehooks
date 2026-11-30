@@ -356,7 +356,11 @@ export default Environment.make(
 
       // The relay's socket: its own module, beside the typed calls. A
       // watcher's upgrade is handed on to `watchers`.
-      const relay = yield* RelaySockets.make(state, watchers.accept);
+      const relay = yield* RelaySockets.make(
+        state,
+        watchers.accept,
+        watchers.announceListener,
+      );
 
       const ListenersLive = Layer.succeed(
         Listeners,
