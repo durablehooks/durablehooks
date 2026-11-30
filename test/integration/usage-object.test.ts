@@ -51,9 +51,9 @@ import * as Stack from "./Stack.ts";
 process.env["DURABLEHOOKS_AUTH"] = "false";
 process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
 // One retry, a second after the first attempt.
-process.env["DURABLEHOOKS_RETRY_SECONDS"] = "1";
+Stack.setting("DURABLEHOOKS_RETRY_SECONDS", "1");
 // Reports within a second of a count.
-process.env["DURABLEHOOKS_USAGE_FLUSH_SECONDS"] = "1";
+Stack.setting("DURABLEHOOKS_USAGE_FLUSH_SECONDS", "1");
 
 const UsageStack = Alchemy.Stack(
   "Durablehooks",

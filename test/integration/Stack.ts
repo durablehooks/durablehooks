@@ -12,6 +12,7 @@
  * started, which is how an eviction is told apart from a socket that was
  * merely quiet.
  */
+import { afterAll as restoreAfterFile } from "bun:test";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Test from "@alchemy.run/test/Bun";
 import { captureResourceLog } from "@alchemy.run/test/Core";
@@ -51,6 +52,30 @@ export const make = () => {
   );
   afterAll(destroy(Durablehooks));
   return { test, stack };
+};
+
+/**
+ * Sets a variable the stack reads when it is deployed, for the file that
+ * calls this and no other, and puts back what was there when the file's
+ * tests end.
+ *
+ * Every file of the layer runs in one process, one after another, in an
+ * order that is not the same on every machine. A variable set and left
+ * would still be set for whichever files happen to come after: a usage
+ * file's one-second reports once kept the relay file's object from ever
+ * being evicted, on CI only. `DURABLEHOOKS_AUTH` is the exception, since
+ * every file sets it.
+ */
+export const setting = (name: string, value: string): void => {
+  const before = process.env[name];
+  process.env[name] = value;
+  restoreAfterFile(() => {
+    if (before === undefined) {
+      delete process.env[name];
+    } else {
+      process.env[name] = before;
+    }
+  });
 };
 
 /** Every test takes this long at most. */

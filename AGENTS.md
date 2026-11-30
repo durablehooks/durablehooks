@@ -1211,6 +1211,12 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   tables as it does on SQLite, for the tests: never in our migrations.
 - **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
   the stack reads it when it is built. A new one must set it too.
+- **Any other variable an integration file sets, it sets with
+  `Stack.setting`,** which puts it back when the file ends. The files run
+  in one process, in an order that differs between machines, so one set
+  with `process.env` stays set for whichever files come after: a
+  one-second `DURABLEHOOKS_USAGE_FLUSH_SECONDS` left set woke the relay
+  file's object every second, and its eviction test failed on CI alone.
 - **A failing destination takes a day to fail unless the stack is told
   otherwise.** The default retry waits add up to 24 hours, and the stacks
   under test run in real time. `deliver.test.ts` sets

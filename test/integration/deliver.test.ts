@@ -26,7 +26,7 @@ import * as Stack from "./Stack.ts";
 process.env["DURABLEHOOKS_AUTH"] = "false";
 // Two retries a second apart, so a failing destination is tried three
 // times and fails in seconds, not a day.
-process.env["DURABLEHOOKS_RETRY_SECONDS"] = "1,1";
+Stack.setting("DURABLEHOOKS_RETRY_SECONDS", "1,1");
 
 /** How many times a destination that never succeeds is tried. */
 const attemptsUntilFailed = 3;

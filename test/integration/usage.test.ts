@@ -38,9 +38,9 @@ process.env["DURABLEHOOKS_AUTH"] = "true";
 process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] = "operator@example.test";
 process.env["DURABLEHOOKS_OPERATORS"] = "operator@example.test";
 // Reports within a second of a count.
-process.env["DURABLEHOOKS_USAGE_FLUSH_SECONDS"] = "1";
+Stack.setting("DURABLEHOOKS_USAGE_FLUSH_SECONDS", "1");
 // Three attempts, a second apart, before a delivery fails.
-process.env["DURABLEHOOKS_RETRY_SECONDS"] = "1,1";
+Stack.setting("DURABLEHOOKS_RETRY_SECONDS", "1,1");
 
 const { test, stack } = Stack.make();
 
