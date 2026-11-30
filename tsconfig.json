@@ -68,6 +68,9 @@
       "path": "bootstrap"
     },
     {
+      "path": "acme"
+    },
+    {
       "path": "tsconfig.stack.json"
     }
   ]

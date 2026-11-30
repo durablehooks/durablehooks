@@ -1,0 +1,127 @@
+/**
+ * The ledger's tables in D1: events, the attempts that arrived for them,
+ * and when Acme last sent and checked.
+ *
+ * Change this file, then run `bun run generate` in `acme/` and commit the
+ * new migration with it. Migrations are applied when the stack is
+ * deployed, and only ever add. The triggers are not here, as Drizzle does
+ * not model them: they are a migration of hand-written SQL
+ * (`drizzle-kit generate --custom`), `migrations/*_ledger_triggers`.
+ *
+ * Times are milliseconds since the epoch. What the check needs whole (the
+ * plan, the API's last answer, the steps) is JSON text in one column each:
+ * it is only ever read with its event. Every query the ledger makes is by
+ * an index below; the comment on each says which.
+ */
+import { defineRelations } from "drizzle-orm";
+import {
+  index,
+  integer,
+  primaryKey,
+  sqliteTable,
+  text,
+} from "drizzle-orm/sqlite-core";
+
+export const events = sqliteTable(
+  "events",
+  {
+    /** The minute it was due, its scenario and place: `EventIds.ts`. */
+    id: text("id").primaryKey(),
+    scenario: text("scenario").notNull(),
+    sentAt: integer("sent_at").notNull(),
+    deadline: integer("deadline").notNull(),
+    /** `Plan`, as JSON: what it was promised when it was sent. */
+    plan: text("plan").notNull(),
+    /** Ingest's status, `0` for no answer; `NULL` until the send ends. */
+    ingestStatus: integer("ingest_status"),
+    ingestError: text("ingest_error"),
+    /**
+     * Whether ingest's answer was `read` (and was what Acme expects),
+     * `malformed` (it arrived, and was not), or `unreadable` (it never
+     * arrived whole); `NULL` until the send ends, or when nothing answered.
+     */
+    ingestAnswer: text("ingest_answer"),
+    requestId: text("request_id"),
+    /** The deliveries ingest said it made, as a JSON array. */
+    deliveryIds: text("delivery_ids"),
+    replayedAt: integer("replayed_at"),
+    /**
+     * When a check claimed the replay, just before asking for it: a replay
+     * is asked for only by the check whose write claimed it.
+     */
+    replayClaimedAt: integer("replay_claimed_at"),
+    replayError: text("replay_error"),
+    /** `Said`, as JSON: the API's account when last read. */
+    said: text("said"),
+    /** `open`, `right` or `wrong`. */
+    verdict: text("verdict").notNull(),
+    finding: text("finding"),
+    /** The steps of the last check, as JSON. */
+    steps: text("steps"),
+    checkedAt: integer("checked_at"),
+    /** While open, when it is next due a check. */
+    nextCheckAt: integer("next_check_at").notNull(),
+    /**
+     * Counted up by every write a check reads: an arrival (by the triggers
+     * in `migrations/*_ledger_triggers`), ingest's answer, a send claimed
+     * again, a replay claimed or its outcome kept, a check saved. A check is
+     * saved only over the revision it read (`Ledger.save`).
+     */
+    revision: integer("revision").notNull().default(0),
+    firstAttemptMillis: integer("first_attempt_millis"),
+    repeats: integer("repeats").notNull().default(0),
+  },
+  (table) => [
+    // The checker: open events due a check.
+    index("events_due").on(table.verdict, table.nextCheckAt),
+    // The report: a window of sending, read from the index alone.
+    index("events_window").on(
+      table.sentAt,
+      table.scenario,
+      table.verdict,
+      table.repeats,
+      table.firstAttemptMillis,
+    ),
+    // The list, narrowed by scenario.
+    index("events_scenario").on(table.scenario, table.id),
+    // The list narrowed by verdict, and pruning.
+    index("events_verdict").on(table.verdict, table.id),
+  ],
+);
+
+export const arrivals = sqliteTable(
+  "arrivals",
+  {
+    eventId: text("event_id").notNull(),
+    receiver: text("receiver").notNull(),
+    /** `''` when the attempt came without one. */
+    deliveryId: text("delivery_id").notNull(),
+    /** `0` when the attempt came without a number. */
+    attempt: integer("attempt").notNull(),
+    requestId: text("request_id"),
+    arrivedAt: integer("arrived_at").notNull(),
+    bodyHash: text("body_hash").notNull(),
+    signatureOk: integer("signature_ok", { mode: "boolean" }).notNull(),
+    /** The sender's headers that did not arrive, by name, as a JSON array. */
+    missingHeaders: text("missing_headers").notNull(),
+    hopArrived: integer("hop_arrived", { mode: "boolean" }).notNull(),
+    answeredStatus: integer("answered_status").notNull(),
+    answeredDelaySeconds: integer("answered_delay_seconds").notNull(),
+    repeats: integer("repeats").notNull().default(0),
+  },
+  // One row per attempt of a delivery: a repeat counts up `repeats`. The
+  // event's arrivals are read by its prefix.
+  (table) => [
+    primaryKey({
+      columns: [table.eventId, table.receiver, table.deliveryId, table.attempt],
+    }),
+  ],
+);
+
+/** When Acme last sent (`sent`) and last checked (`checked`). */
+export const heartbeat = sqliteTable("heartbeat", {
+  name: text("name").primaryKey(),
+  at: integer("at").notNull(),
+});
+
+export const relations = defineRelations({ events, arrivals, heartbeat });

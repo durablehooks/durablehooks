@@ -115,6 +115,15 @@ jobs:
       # always sign up, so no sign-up allowlist is needed either; operators
       # let others in from the control plane. The deploy stops if the
       # secret is missing.
+      # The canary, a customer of the service that checks what happened to
+      # every event it sent (Acme, deployed apart, in another account): its
+      # origin and the bearer token it was deployed with. The admin Worker
+      # reads its report for the control plane's Canary screens. Read when
+      # the stack is built and bound to the admin Worker as secrets. Both or
+      # neither: unset (GitHub passes an unset one as empty) is no canary,
+      # and the screens say so; one alone stops the deploy.
+      DURABLEHOOKS_CANARY_URL: ${{ vars.DURABLEHOOKS_CANARY_URL }}
+      DURABLEHOOKS_CANARY_TOKEN: ${{ secrets.DURABLEHOOKS_CANARY_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup

@@ -19,7 +19,10 @@
  * workspaces ranked or listed, one workspace's) and the operator log,
  * narrowed as asked. What an operator can change is who may sign up,
  * people's sessions and accounts, keys, and whether an environment is
- * suspended or exists at all; each change is in the operator log.
+ * suspended or exists at all; each change is in the operator log. An
+ * operator is also shown the canary's report, if the deployment has one
+ * (`CanaryGroup`): that is the canary's own account of the events it made
+ * up and sent, not a tenant's data.
  *
  * **Never a tenant's webhooks.** This is the owner's decision, not a
  * default. Of an environment's data an operator sees only what the
@@ -93,6 +96,14 @@ import {
   OpenApi,
 } from "effect/http-api";
 import { ServiceUnavailable, Unauthorized } from "./Api.ts";
+import {
+  CanaryEvent,
+  CanaryEventId,
+  CanaryEventNotFound,
+  CanaryEventPage,
+  CanaryReport,
+  eventsQuery,
+} from "./Canary.ts";
 
 /** The page size of the operator log when a caller does not ask for one. */
 export const defaultLogPageSize = 50;
@@ -943,6 +954,81 @@ export class DirectoryGroup extends HttpApiGroup.make("directory")
   ) {}
 
 /**
+ * The canary's report, as the admin Worker read it just now; `report` is
+ * `null` when the deployment has no canary to read
+ * (`DURABLEHOOKS_CANARY_URL` is not set), which is not an error.
+ */
+export class CanaryReading extends Schema.Class<CanaryReading>(
+  "@durablehooks/api/CanaryReading",
+)({
+  report: Schema.NullOr(CanaryReport),
+}) {}
+
+/** The deployment has no canary: there are no events to list or show. */
+export class CanaryNotConfigured extends Schema.TaggedError<CanaryNotConfigured>()(
+  "CanaryNotConfigured",
+  { message: Schema.String },
+  { httpApiStatus: 404 },
+) {}
+
+/**
+ * The deployment has a canary, and it could not be read: it did not answer
+ * (`unreachable`), it refused the token the control plane holds
+ * (`refused`), or what it said is not a report this control plane can read
+ * (`unreadable`: the two are deployed apart, and one may be ahead). Nothing
+ * is known about the service from this; asking again later may work.
+ */
+export class CanaryUnreadable extends Schema.TaggedError<CanaryUnreadable>()(
+  "CanaryUnreadable",
+  {
+    reason: Schema.Literals(["unreachable", "refused", "unreadable"]),
+    message: Schema.String,
+  },
+  { httpApiStatus: 502 },
+) {}
+
+/**
+ * Reads only. The admin Worker asks the canary each time, with the token
+ * it was deployed with, and passes on what it says: the browser never
+ * reaches the canary. Nothing here is in the operator log, as no read is.
+ */
+export class CanaryGroup extends HttpApiGroup.make("canary")
+  .add(
+    HttpApiEndpoint.get("report", "/canary", {
+      success: CanaryReading,
+      error: [CanaryUnreadable],
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary: "Show how the canary's scenarios stand over the last 24 hours",
+        description:
+          "The canary is a customer of this deployment that checks what happened to every event it sent. `report` is null when the deployment has none.",
+      }),
+    ),
+    HttpApiEndpoint.get("events", "/canary/events", {
+      query: eventsQuery,
+      success: CanaryEventPage,
+      error: [CanaryNotConfigured, CanaryUnreadable],
+    }).annotateMerge(summary("List the events the canary sent, newest first")),
+    HttpApiEndpoint.get("event", "/canary/events/:eventId", {
+      params: { eventId: CanaryEventId },
+      success: CanaryEvent,
+      error: [CanaryEventNotFound, CanaryNotConfigured, CanaryUnreadable],
+    }).annotateMerge(
+      summary(
+        "Show one of the canary's events: what it expected, what arrived, and what the service says",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Canary",
+      description:
+        "A customer of this deployment that knows what it sent, and says whether the service did right.",
+    }),
+  ) {}
+
+/**
  * What every environment counted, read from the usage ledger. Under
  * `/v1/directory/usage`, which no public path is. Reads, so none is in the
  * operator log.
@@ -1030,6 +1116,7 @@ export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(PeopleGroup)
   .add(DirectoryGroup)
   .add(UsageGroup)
+  .add(CanaryGroup)
   .middleware(OperatorAuthentication)
   .annotateMerge(
     OpenApi.annotations({ title: "Durablehooks control plane" }),

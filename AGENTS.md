@@ -38,13 +38,17 @@ are quicker still.
   control plane's door (operators, their sign-in, the log), and
   `admin-tenants.test.ts` its work across tenants (sign-up, people, the
   directory, and what an operator is never shown). `admin.test.ts` also
-  covers how the admin Worker serves the control plane's app.
+  covers how the admin Worker serves the control plane's app, and
+  `admin-canary.test.ts` how it reads a canary, against a stand-in for one.
   `usage.test.ts` is usage through the whole pipeline (ingest, the
   meter, the ledger, the admin API's usage reads: the Overview, workspaces
   ranked and listed, one workspace, one environment; a deleted
   environment's last usage), and `usage-object.test.ts` the object's side alone (its
   reports, re-sending, settling, a purge's final reports), on a stack of
   its own with a probe Worker in the meter's place.
+- `acme/`: `bun test acme`, which runs the whole loop against a model of
+  the service. To see it against the real thing, run it beside a local
+  stack (`acme/README.md`); never deploy it to check it.
 - What a person sees (`dh`'s output or flags, an HTTP response, the
   `/device` page): the journey that covers it, in `e2e/journeys/local/` or
   `e2e/journeys/hosted/`.
@@ -126,8 +130,10 @@ apps/          thin deployables: wiring only, no business rules
                  environment's data to what an operator may see
                  (`OperatorView.ts`) and of the usage ledger
                  (`UsageView.ts`), a deleted environment's last usage
-                 recorded in the ledger, and the control plane's app: its
-                 built files and its one document (`AdminShell.ts`)
+                 recorded in the ledger, the canary's report, read from
+                 where it is deployed (`Canary.ts`), and the control
+                 plane's app: its built files and its one document
+                 (`AdminShell.ts`)
   cli/           dh, a client of the API contract, and the config file's
                  types. `dh listen` is a dispatcher for one machine
   web/           everything a browser opens, on Effect UI: the public site
@@ -172,8 +178,10 @@ adapters/      implementations of the contexts' ports
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
   api/           the HttpApi contract, the control plane's own contract
-                 (`AdminApi.ts`), and the relay's wire protocol
-                 (`Relay.ts`) and presence (`Presence.ts`)
+                 (`AdminApi.ts`), the relay's wire protocol
+                 (`Relay.ts`) and presence (`Presence.ts`), and the
+                 canary's report and the API a canary serves it through
+                 (`Canary.ts`)
   testing/       it.effect for bun:test
   docs-kit/      docs from Markdown on Effect UI: compiled to a manifest at
                  build time, rendered with replaceable views. Knows nothing
@@ -183,8 +191,22 @@ bootstrap/     the bootstrap stack (`bootstrap.run.ts`, `bun run bootstrap`):
                what `prod` is deployed into and cannot make for itself, run
                by hand: the operators' list, CI's Cloudflare token and its
                permissions (`src/CiDeployToken.ts`), the GitHub
-               environment CI deploys from. Its own package, which nothing
+               environment CI deploys from. Beside it, Acme's own
+               (`acme.run.ts`, `bun run bootstrap:acme`, run with the
+               profile of Acme's account): the token Acme's CI deploys
+               with (`src/AcmeCiToken.ts`), the report token, the `acme`
+               environment and what is in it, and the canary's two
+               settings on `production`, from four things it is told
+               (`src/AcmeSettings.ts`). Its own package, which nothing
                imports
+acme/          Acme, the canary: a customer of the hosted service, as a
+               stack of its own (`acme.run.ts`) deployed into another
+               account by `.github/workflows/acme.yml`. Each minute it
+               sends webhooks to its environment, receives the deliveries,
+               and checks each event against what it expected and what the
+               API says; the control plane shows its report. Its own
+               package, which nothing imports, and which imports nothing of
+               ours but `@durablehooks/api/Canary` (`acme/README.md`)
 durablehooks.config.ts  the routing this checkout develops against
 t3.json        T3 Code's project file: leaves `repos/` out of the project
 .mcp.json      the Effect UI devtools' MCP server, for agents (`bun run devtools`)
@@ -291,6 +313,20 @@ keeps them. What the control plane shares with the dashboard is in the
 component library: `#ui/chart` (with `chartCeiling`), `#ui/trend` (a
 figure's move, an arrow only when it moved), `#ui/gauge` (a share of a
 limit), and `Format.storage`.
+`pages/canary/CanaryPage.ts` is the canary's status page
+(`GET /v1/canary`), with its list of events below it, narrowed by
+`scenario` and `verdict` in the address (wrong by default, `all` for
+none), and `pages/canary/CanaryEventPage.ts` one event and its steps. Both
+read the report, which is `null` on a deployment with no canary, and then
+say so (`NoCanary`) and list nothing. `domain/Canary.ts` is what they say:
+the verdict line, when the canary may have stopped (five minutes without
+sending or checking), each hour of a scenario's strip, and what an empty
+list means. `components/Verdict.ts` marks a check right, open or wrong.
+`Failure` names why the canary could not be read: `unreachable` (a retry)
+or `unreadable` (a refused token, or a report from a canary ahead of or
+behind this control plane). The texts of a report are the canary's own
+sentences and are shown as they are; only the times beside them are
+formatted here.
 
 Inside the site (`src/site`): `pages/` has one component per page, and the
 home page's sections under `pages/home/`; `components/` what pages share;
@@ -565,6 +601,41 @@ tests set. The API, ingest and admin Workers all read that switch.
   dashboard's that is never loosened for the devtools, sent `no-store` and
   `noindex`. The app asks `GET /v1/operator` first: 401 shows the way in at
   whatever address was opened, 403 the way out.
+- **The canary.** A canary is a customer of the service that knows what it
+  sent, so it can say whether the service did right by each event
+  (`packages/api/src/Canary.ts`). Ours is Acme (`acme/`), in another
+  Cloudflare account, so everything it does to the service it does over
+  the public internet with an environment's API key, as any customer
+  does: it asks the API where ingest is, applies the routing its
+  scenarios need, sends, receives at its own public `/hooks/<receiver>`,
+  and reads requests, deliveries and attempts back. It has no other way
+  in and is given none. Its receivers take an arrival only with the
+  event's token beside the event's name (`x-acme-token`, an HMAC only
+  Acme can make): an event's name can be worked out from the clock, and
+  without the token anybody could record arrivals. What Acme itself failed
+  to do is never reported as the service's doing: an event whose send it
+  did not record is judged on what arrived, or forgotten at its deadline,
+  and never sent again (ingest does not deduplicate); only the tick whose
+  insert made an event sends it. A
+  check's verdict is saved only over the event as that check read it (a
+  revision every arrival advances, in the arrival's own statement, by a
+  trigger); `wrong` is for good, and an arrival for an event already
+  `right` opens it again. A replay is asked for only by the check whose
+  write claimed it, and never again once it may have reached the service.
+  Its report
+  (`CanaryApi`) is behind a bearer token of its own. The admin Worker
+  reads that report server-side (`apps/admin/src/Canary.ts`), with a
+  client derived from `CanaryApi`, sending the token and nothing of the
+  operator's request, each call bounded to 10 seconds, and serves it to
+  operators as `CanaryGroup`; the browser never reaches the canary, so the
+  control plane's policy is unchanged. Reads are not logged, as no read
+  is. Where the canary is and its token are two settings of the admin
+  Worker, `DURABLEHOOKS_CANARY_URL` and `DURABLEHOOKS_CANARY_TOKEN`: both
+  or neither, and an `https` origin (plain `http` only to `localhost` or
+  `127.0.0.1`, since the token goes with every request). Neither is no canary:
+  `{ report: null }`, and `CanaryNotConfigured` for its events. A canary
+  that cannot be read is `CanaryUnreadable` (502: `unreachable`,
+  `refused` or `unreadable`), which says nothing about the service.
 - **Who may sign up, and who may sign in.** Better Auth asks
   `SignInPolicy` (`contexts/tenancy`) from two hooks in
   `apps/api/src/Auth.ts`. Sign-up: an address on
@@ -625,6 +696,12 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
 - `bootstrap/` may import a context or an adapter, as `alchemy.run.ts`
   does, and nothing imports it: neither the service, nor its tests, nor
   its deploy run the bootstrap.
+- `acme/` imports nothing of ours but `@durablehooks/api/Canary`, which
+  itself imports only `effect`, and nothing imports `acme/`. What Acme
+  knows of the service's API it writes for itself, from the documentation,
+  with small Schemas of its own (`acme/src/adapters/ServiceHttp.ts`), as
+  `e2e/` does: a canary that shared the service's types could not notice
+  the service changing them. Its own test checks its imports.
 - Another app may import `@durablehooks/environment` (the object's contract,
   host class and client) to bind to it. Apps do not otherwise import each
   other.
@@ -1053,6 +1130,30 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   Worker is constructed. Alchemy binds what is read there to the deployed
   Worker. One read only inside `fetch` is never bound and comes back as its
   default.
+- **Every `Config` a Worker reads in its outer Effect is bound as a
+  secret,** whatever its constructor: Alchemy uploads each as
+  `secret_text`. So a plain address read that way
+  (`DURABLEHOOKS_CANARY_URL`) is not shown back in the Cloudflare
+  dashboard either. Read a secret as `Config.Redacted` all the same, so it
+  stays redacted while the Worker runs.
+- **The canary and the control plane are deployed apart,** by two
+  workflows into two accounts, so one can be ahead of the other. The
+  contract between them (`packages/api/src/Canary.ts`) only ever grows: a
+  field is never removed, renamed or given another meaning, and a new one
+  is optional or nullable for its reader. What a report says is in
+  sentences the canary writes, so a new scenario or check needs no change
+  to the control plane. A report this control plane cannot decode is
+  `CanaryUnreadable`, never a broken screen.
+- **A test that moves a `TestClock` must not wait on WebCrypto.** A digest
+  or an HMAC there is made on real threads, in real time, so the clock can
+  step while one is being made, and what the test sees then depends on the
+  machine. Acme's loop test gives the same answers at once
+  (`CryptoAtOnce` in `acme/test/support.ts`); give a new clock-driven test
+  that hashes or signs the same.
+- **An integration file that wants a canary says so.** `Stack.make` takes
+  `canary: { url, token }` and sets the two settings from it, or removes
+  them: the files share one process, and one file's settings would
+  otherwise reach the next. Every other file's stack has no canary.
 - **`HttpApi.middleware` covers only groups added before it.** Add new
   groups above `.middleware(Authentication)` in `packages/api/src/Api.ts`,
   or they are served without it.

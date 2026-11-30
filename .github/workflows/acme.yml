@@ -1,0 +1,117 @@
+# Deploys Acme, the canary (`acme/`), to its `prod` stage in its own
+# Cloudflare account: on a push to `main` that changes Acme, the canary's
+# contract or this workflow, and when run by hand.
+#
+#   Check    format, lint, types and unit tests of Acme alone
+#   Deploy   `bun alchemy deploy acme/acme.run.ts --stage prod`, then one
+#            tick, and the report read back with its token
+#
+# Acme is deployed into the owner's personal account, never the service's:
+# it must reach the service only over the public internet, as a customer
+# does. Its credentials are the `acme` environment's, which only `main` may
+# read. `acme/README.md` says how to set them up.
+name: Acme
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "acme/**"
+      - "packages/api/src/Canary.ts"
+      - ".github/workflows/acme.yml"
+  workflow_dispatch:
+
+# One run at a time, in order: a run waiting is replaced by a newer one.
+# A re-run of an older run still checks out its own commit, so the deploy
+# also refuses a commit older than one on `main` that changes Acme.
+concurrency:
+  group: acme-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check
+    if: ${{ github.ref == 'refs/heads/main' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2604
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Format
+        run: bun fmt --check acme .github/workflows/acme.yml
+      - name: Lint
+        run: bun lint acme
+      - name: Types
+        run: bun check acme
+      - name: Unit tests
+        run: bun test acme
+
+  deploy:
+    name: Deploy
+    needs: check
+    runs-on: blacksmith-2vcpu-ubuntu-2604
+    timeout-minutes: 15
+    # Only `main` can read this environment's secrets.
+    environment: acme
+    concurrency:
+      group: acme-prod
+      cancel-in-progress: false
+    env:
+      # The personal account Acme runs in, not the service's.
+      CLOUDFLARE_API_TOKEN: ${{ secrets.ACME_CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.ACME_CLOUDFLARE_ACCOUNT_ID }}
+      # Read when the stack is built and bound to the Worker, as secrets.
+      ACME_API_URL: ${{ vars.ACME_API_URL }}
+      ACME_ENVIRONMENT_ID: ${{ vars.ACME_ENVIRONMENT_ID }}
+      ACME_API_KEY: ${{ secrets.ACME_API_KEY }}
+      ACME_REPORT_TOKEN: ${{ secrets.ACME_REPORT_TOKEN }}
+      # Optional: unset, Acme holds the service to its documented schedule,
+      # sends at volume 1, reads 1 steady event in 10 back and makes at
+      # most 40 fetches a tick.
+      ACME_RETRY_SECONDS: ${{ vars.ACME_RETRY_SECONDS }}
+      ACME_VOLUME: ${{ vars.ACME_VOLUME }}
+      ACME_STEADY_SAMPLE: ${{ vars.ACME_STEADY_SAMPLE }}
+      ACME_FETCH_BUDGET: ${{ vars.ACME_FETCH_BUDGET }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The history, to tell whether `main` has moved on past this commit.
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: Refuse to deploy over a newer commit
+        run: |
+          # A re-run of an older run deploys its own commit. Once `main` has
+          # a newer one that changes Acme, that one's run deploys it, and
+          # this one must not put the older back. A commit that changes
+          # nothing of Acme's is no reason to refuse.
+          git fetch --no-tags --quiet origin main
+          newer=$(git log --format=%h "$GITHUB_SHA..origin/main" -- acme packages/api/src/Canary.ts .github/workflows/acme.yml)
+          if [ -n "$newer" ]; then
+            echo "::error::main has newer commits that change Acme ($(echo $newer)): run the workflow on main instead of re-running this one"
+            exit 1
+          fi
+      - name: Deploy
+        id: deploy
+        run: |
+          # An empty variable is not an unset one: drop the optional
+          # settings nobody set, so Acme's defaults apply.
+          for name in ACME_RETRY_SECONDS ACME_VOLUME ACME_STEADY_SAMPLE ACME_FETCH_BUDGET ACME_API_KEY; do
+            if [ -z "${!name}" ]; then unset "$name"; fi
+          done
+          bun alchemy deploy acme/acme.run.ts --stage prod --yes | tee deploy.log
+          url=$(grep -oE "https://[a-z0-9.-]+\.workers\.dev" deploy.log | tail -1)
+          if [ -z "$url" ]; then echo "::error::The deploy did not say Acme's address"; exit 1; fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+      - name: Tick once, and read the report
+        env:
+          ACME_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 60 \
+            -X POST -H "authorization: Bearer $ACME_REPORT_TOKEN" "$ACME_URL/tick"
+          echo
+          curl --fail-with-body --silent --show-error --max-time 30 \
+            -H "authorization: Bearer $ACME_REPORT_TOKEN" "$ACME_URL/report" \
+            | jq '{generatedAt, target, sent, right, open, wrong, lastSentAt, lastCheckedAt}'

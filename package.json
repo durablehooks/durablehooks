@@ -12,7 +12,8 @@
       "adapters/*",
       "packages/*",
       "e2e",
-      "bootstrap"
+      "bootstrap",
+      "acme"
     ],
     "catalog": {
       "@alchemy.run/better-auth": "2.0.0-beta.87",
@@ -51,7 +52,11 @@
     "e2e:reap": "bun e2e/reap.ts",
     "dev": "DURABLEHOOKS_AUTH=false DURABLEHOOKS_DEVTOOLS=true alchemy dev",
     "bootstrap": "alchemy deploy bootstrap/bootstrap.run.ts --stage prod --profile durablehooks",
+    "acme:dev": "alchemy dev acme/acme.run.ts --stage dev_acme",
+    "acme:deploy": "alchemy deploy acme/acme.run.ts --stage prod",
     "bootstrap:plan": "alchemy plan bootstrap/bootstrap.run.ts --stage prod --profile durablehooks",
+    "bootstrap:acme": "alchemy deploy bootstrap/acme.run.ts --stage prod",
+    "bootstrap:acme:plan": "alchemy plan bootstrap/acme.run.ts --stage prod",
     "devtools": "bun run --filter @durablehooks/web devtools",
     "devtools:dispatch": "bun run --filter @durablehooks/web devtools:dispatch",
     "build": "bun run --filter @durablehooks/web build",

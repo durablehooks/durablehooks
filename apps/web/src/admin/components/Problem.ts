@@ -16,6 +16,7 @@ const titles: Readonly<Record<FailureReason, string>> = {
   "not-found": "Not found",
   conflict: "This cannot be done",
   unreachable: "This could not be loaded",
+  unreadable: "This could not be read",
 };
 
 /** Why a read failed, when it failed in a way the control plane names. */

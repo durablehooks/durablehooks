@@ -18,6 +18,8 @@ export const OperatorsTag = Query.Tag("operators");
 export const PeopleTag = Query.Tag("people");
 /** Workspaces, their environments, and an environment's state and keys. */
 export const DirectoryTag = Query.Tag("directory");
+/** The canary's report and its events, read from the canary each time. */
+export const CanaryTag = Query.Tag("canary");
 /**
  * What environments counted, from the usage ledger. Nothing an operator
  * does writes it; usage queries read it again on their own, every minute.

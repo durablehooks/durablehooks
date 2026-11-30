@@ -291,6 +291,38 @@ The deploy needs no Worker's address: the stack gives each Worker the
 addresses of the others that Alchemy reports, `workers.dev` ones without a
 domain and the domain's with `DURABLEHOOKS_DOMAIN`.
 
+### The canary
+
+Acme (`acme/`) is a customer of the hosted service that knows what it
+sent: each minute it sends webhooks to an environment of its own, receives
+the deliveries, and checks every event against what it expected and what
+the API says. It is a stack of its own, deployed into a different
+Cloudflare account by `.github/workflows/acme.yml` when `acme/` changes,
+so it reaches the service only as a customer can. `acme/README.md` says
+how to run it against a local stack and how to set it up, once.
+
+The control plane's Canary tab shows its report. The admin Worker reads it
+from where Acme is deployed, with two settings of the `production`
+environment, passed by the deploy:
+
+- `DURABLEHOOKS_CANARY_URL`, a variable: the canary's origin, `https`.
+- `DURABLEHOOKS_CANARY_TOKEN`, a secret: the token Acme was deployed with
+  (its `ACME_REPORT_TOKEN`).
+
+Neither is set by hand. Acme has a bootstrap of its own,
+`bootstrap/acme.run.ts`, run with `bun run bootstrap:acme` and the profile
+of Acme's account, never the `durablehooks` one. It makes the token Acme's
+CI deploys with, the report token, the `acme` environment and everything in
+it, and these two settings, together (`acme/README.md`, "Setting up
+production, once").
+
+Both or neither: one alone stops the deploy, and with neither the tab says
+the deployment has no canary. Changing either needs a deploy of `prod`,
+unlike the operators' list. Neither touches the service's own bootstrap
+stack or CI's token. Under `bun run dev` the same two variables work. Plain `http` is
+accepted only to `localhost` or `127.0.0.1`, deployed or not: the token is
+sent with every request.
+
 ### The bootstrap stack
 
 What `prod` is deployed into, and cannot make for itself, is a stack of

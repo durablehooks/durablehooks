@@ -52,6 +52,11 @@
  *   Worker's own origin (`SameOrigin.ts`).
  * - **Sign-in off.** With `DURABLEHOOKS_AUTH=false` there are no accounts,
  *   so there are no operators, and every request is refused.
+ * - **The canary.** If the deployment has one (`DURABLEHOOKS_CANARY_URL`
+ *   and `DURABLEHOOKS_CANARY_TOKEN`), operators are shown its report:
+ *   this Worker asks the canary each time, with its token and nothing of
+ *   the operator's request, and passes on what it says (`Canary.ts`). The
+ *   browser never reaches the canary. Reads, so nothing is logged.
  * - **Its app.** The control plane's single-page app, built from
  *   `apps/web/src/admin` into `apps/web/dist-admin`, is this Worker's static
  *   assets, served before it runs: `/assets/admin.js` and
@@ -144,6 +149,7 @@ import {
 import { SecureRandom } from "effect/crypto";
 import {
   Etag,
+  FetchHttpClient,
   Headers,
   HttpClientRequest,
   HttpClientResponse,
@@ -154,6 +160,7 @@ import {
 } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import * as AdminShell from "./AdminShell.ts";
+import * as Canary from "./Canary.ts";
 import * as OperatorView from "./OperatorView.ts";
 import * as SameOrigin from "./SameOrigin.ts";
 import * as SignIn from "./SignIn.ts";
@@ -352,6 +359,16 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       ),
     );
     const db = yield* ControlDatabaseResource.bind;
+    // Read here, where Alchemy binds them.
+    const canary = yield* Effect.gen(function* () {
+      return yield* Canary.Canary;
+    }).pipe(
+      Effect.provide(
+        Canary.Canary.layer(yield* Canary.settings).pipe(
+          Layer.provide(FetchHttpClient.layer),
+        ),
+      ),
+    );
     const usage = yield* UsageDatabaseResource.bind;
 
     // The ledger and its reads, and the directory's rows, built here once
@@ -834,6 +851,14 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           ),
     );
 
+    // Reads of the canary: never in the operator log, as no read is.
+    const canaryGroup = HttpApiBuilder.group(AdminApi, "canary", (handlers) =>
+      handlers
+        .handle("report", () => canary.report)
+        .handle("events", ({ query }) => canary.events(query))
+        .handle("event", ({ params }) => canary.event(params.eventId)),
+    );
+
     /** The window a usage read covers, and its range now. */
     const usageRange = (window: UsageWindow.UsageWindow | undefined) =>
       Effect.map(DateTime.now, (now) => {
@@ -1159,6 +1184,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           peopleGroup,
           directoryGroup,
           usageGroup,
+          canaryGroup,
         ]),
         Layer.provide(AuthenticationLive),
         Layer.provide([HttpPlatform.layer, Etag.layer]),

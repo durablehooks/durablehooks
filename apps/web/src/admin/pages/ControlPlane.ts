@@ -33,6 +33,8 @@ import { State } from "#ui/state";
 import { SessionTag } from "../queries/tags.ts";
 import { AdminRoute, href, ScreenRoute, tabOf } from "../routes.ts";
 import { SignIn } from "../services/SignIn.ts";
+import { CanaryEventPage } from "./canary/CanaryEventPage.ts";
+import { CanaryPage } from "./canary/CanaryPage.ts";
 import { EnvironmentPage } from "./environments/EnvironmentPage.ts";
 import { FindPage } from "./find/FindPage.ts";
 import { LogPage } from "./log/LogPage.ts";
@@ -82,6 +84,7 @@ export const tabs = [
   ["SignUp", "Sign-up"],
   ["Operators", "Operators"],
   ["Log", "Log"],
+  ["Canary", "Canary"],
 ] as const;
 
 export const ControlPlaneNoDeps = Html.component({
@@ -200,7 +203,8 @@ export const ControlPlaneNoDeps = Html.component({
             tag === "Overview" ||
               tag === "Workspaces" ||
               tag === "People" ||
-              tag === "Log"
+              tag === "Log" ||
+              tag === "Canary"
               ? AdminRoute[tag]({ search: {} })
               : AdminRoute[tag](),
           ),
@@ -235,6 +239,10 @@ export const ControlPlaneNoDeps = Html.component({
           return OperatorsPage(h, { key, props: { now } });
         case "Log":
           return LogPage(h, { key, props: { route, now } });
+        case "Canary":
+          return CanaryPage(h, { key, props: { route, now } });
+        case "CanaryEvent":
+          return CanaryEventPage(h, { key, props: { route, now } });
         case "Find":
           return FindPage(h, { key, props: { route } });
         case "NotFound":
