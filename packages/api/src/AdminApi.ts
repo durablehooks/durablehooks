@@ -193,6 +193,9 @@ export const OperatorHostActivity = Schema.Struct({
   /**
    * The host (and port) of the destinations' URL; `null` for destinations
    * the environment's routing no longer has, whose URL is not known now.
+   * It is the host each has in routing now: the object counts by
+   * destination, so one pointed at another host since carries the counts
+   * from before with it.
    */
   host: Schema.NullOr(Schema.String),
   delivered: Schema.Int,

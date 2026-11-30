@@ -78,7 +78,8 @@ const cases: ReadonlyArray<readonly [string, string, FindQuery.FindQuery]> = [
   [
     "an ingest URL whose address is no slug",
     "https://in.example.test/in/local/stripe",
-    { _tag: "Text", text: "https://in.example.test/in/local/stripe" },
+    // Not a slug, so not an address the find knows: a URL like any other.
+    { _tag: "Text", text: "in.example.test" },
   ],
   ["a slug", slug, { _tag: "Slug", slug }],
   [
@@ -92,6 +93,16 @@ const cases: ReadonlyArray<readonly [string, string, FindQuery.FindQuery]> = [
     { _tag: "Text", text: "mara@exa" },
   ],
   ["a workspace's name", "Acme Ltd", { _tag: "Text", text: "Acme Ltd" }],
+  [
+    "a URL that is not an ingest address keeps only its host",
+    "https://user:hunter2@hooks.example.test/services/T0/B0/s3cr3t?token=t0p",
+    { _tag: "Text", text: "hooks.example.test" },
+  ],
+  [
+    "a URL with a port keeps it",
+    "http://localhost:3000/webhooks",
+    { _tag: "Text", text: "localhost:3000" },
+  ],
   [
     "the sign-in system's identifier",
     "Xq3fD8kLmN2pR7sT9vW1yZ4bC6eG0hJ5",

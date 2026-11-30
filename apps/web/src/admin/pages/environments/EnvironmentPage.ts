@@ -699,7 +699,15 @@ export const EnvironmentPageNoDeps = Html.component({
           : Table(h).children(
               TableHeader(h).children(
                 h.tr.children(
-                  TableHead(h).children("Host"),
+                  // The object counts by destination, and a destination
+                  // is shown by the host it has now: one pointed
+                  // elsewhere since carries its earlier counts with it.
+                  TableHead(h)
+                    .attr(
+                      "title",
+                      "The host each destination has in routing now. A destination pointed at another host since carries its earlier counts with it.",
+                    )
+                    .children("Host"),
                   TableHead(h, { align: "end" }).children("Delivered"),
                   TableHead(h, { align: "end" }).children("Failed"),
                   TableHead(h, { align: "end", hideBelow: "sm" }).children(
