@@ -881,6 +881,15 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   `INDEXED BY` (`adapters/sqlite/src/DeliveryRepositorySqlite.ts`), and
   `Migrations.test.ts` checks each one's plan. A new index that begins with
   `status` can change the plan of a query that does not name its own.
+- **A statement on a Durable Object's SQLite binds at most 100 values.**
+  Past that workerd refuses it (`too many SQL variables`), and Bun's SQLite
+  would not: a multi-row insert binds a value per column of every row (a
+  delivery's is 19), an `IN (...)` list one per item. Write many rows with
+  `BoundParameters.insertAll` (`adapters/sqlite/src/BoundParameters.ts`),
+  inside the transaction you hold, and split a list with
+  `BoundParameters.chunks`. `BunDatabase` refuses past the same limit, so
+  a unit test given the most a use case allows catches a statement that
+  would fail deployed. D1 has the same limit.
 - **D1 has no transactions and no `db.batch` in this Drizzle build.** Every
   method of a control-database repository is one statement. Do not call
   `db.transaction` there: it dies at runtime.

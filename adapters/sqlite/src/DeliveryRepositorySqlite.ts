@@ -26,6 +26,7 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { and, asc, count, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import * as BoundParameters from "./BoundParameters.ts";
 import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
 import { failAs } from "./failAs.ts";
@@ -382,16 +383,23 @@ export const layer = Layer.effect(
         if (ids.length === 0) {
           return counts;
         }
-        const rows = yield* db
-          .select({
-            requestId: deliveries.requestId,
-            status: deliveries.status,
-            count: count(),
-          })
-          .from(deliveries)
-          .where(inArray(deliveries.requestId, [...ids]))
-          .groupBy(deliveries.requestId, deliveries.status);
-        for (const row of yield* decodeCounts(rows)) {
+        // One value bound per request: a page is at most 100 today, the
+        // whole budget, so the list is split rather than trusted to stay
+        // so. The groups are by request, so no two runs share one.
+        const runs = yield* Effect.forEach(
+          BoundParameters.chunks(ids, 1),
+          (run) =>
+            db
+              .select({
+                requestId: deliveries.requestId,
+                status: deliveries.status,
+                count: count(),
+              })
+              .from(deliveries)
+              .where(inArray(deliveries.requestId, [...run]))
+              .groupBy(deliveries.requestId, deliveries.status),
+        );
+        for (const row of yield* decodeCounts(runs.flat())) {
           counts.set(row.requestId, {
             ...(counts.get(row.requestId) ?? noDeliveries),
             [row.status]: row.count,
@@ -470,9 +478,9 @@ export const layer = Layer.effect(
               .set(changes(delivery))
               .where(eq(deliveries.id, delivery.id));
           }
-          if (logRows.length > 0) {
-            yield* tx.insert(changeLog).values(logRows);
-          }
+          yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
+            tx.insert(changeLog).values(run),
+          );
         }),
       );
     }, failAs("DeliveryRepository.save"));
@@ -516,9 +524,9 @@ export const layer = Layer.effect(
                 .returning({ id: deliveries.id });
               if (updated.length > 0) {
                 stored.push(read.id);
-                if (logRows.length > 0) {
-                  yield* tx.insert(changeLog).values(logRows);
-                }
+                yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
+                  tx.insert(changeLog).values(run),
+                );
               }
             }
             return stored;
@@ -551,18 +559,20 @@ export const layer = Layer.effect(
               .set(changes(delivery))
               .where(eq(deliveries.id, delivery.id));
           }
-          if (input.created.length > 0) {
-            yield* tx.insert(deliveries).values(input.created.map(deliveryRow));
-          }
+          yield* BoundParameters.insertAll(
+            deliveries,
+            input.created.map(deliveryRow),
+            (run) => tx.insert(deliveries).values(run),
+          );
           for (const [requestId, count] of added) {
             yield* tx
               .update(requests)
               .set({ deliveryCount: sql`${requests.deliveryCount} + ${count}` })
               .where(eq(requests.id, requestId));
           }
-          if (logRows.length > 0) {
-            yield* tx.insert(changeLog).values(logRows);
-          }
+          yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
+            tx.insert(changeLog).values(run),
+          );
         }),
       );
     }, failAs("DeliveryRepository.replay"));
@@ -604,9 +614,9 @@ export const layer = Layer.effect(
               .insert(deliveryStats)
               .values(counted.values)
               .onConflictDoUpdate(counted.onConflict);
-            if (logRows.length > 0) {
-              yield* tx.insert(changeLog).values(logRows);
-            }
+            yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
+              tx.insert(changeLog).values(run),
+            );
           }),
         );
       },
