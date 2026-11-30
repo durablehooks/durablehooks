@@ -78,8 +78,10 @@ Apache-2.0.
 **State lives at the edge, one database per environment.** Each environment
 is one Durable Object whose SQLite holds that environment's config, requests,
 deliveries and attempts. A sender's webhook is written in the object that
-owns it and acknowledged from there, with no round trip to a central
-database.
+owns it and acknowledged from there. The one central read on the way is
+the slug: with sign-in on, ingest looks it up in the control database on
+every webhook (with sign-in off the address is the environment, and
+nothing is looked up).
 
 | Piece              | Role                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -304,11 +306,6 @@ Each ends in something that runs.
   signing in, nothing else: their environments keep receiving and
   delivering webhooks, and their API keys keep working until revoked one
   by one, unless an operator suspends each environment.
-- **A deleted environment's slug can be remembered.** Each ingest isolate
-  caches what a slug names for five minutes. One that remembers a deleted
-  environment's slug reaches its object, which refuses, and then forgets
-  it; until then, a new environment that took the slug would not be found
-  by that isolate. Slugs are random, so this needs a collision.
 - **A workspace or an account cannot be deleted.** Only an environment
   can, one at a time; a workspace's other records, and a person's account,
   stay.
@@ -380,9 +377,15 @@ Each ends in something that runs.
 - **Effect UI is experimental and moves fast.** The pin is one commit, and
   each bump may change its API. All of the dashboard's reads and writes go
   through the typed API client, so only its views depend on the framework.
-- **A new environment can take ten seconds to accept webhooks** in an
-  isolate that was asked for its slug before it existed, because misses are
-  remembered that long.
+- **Every webhook reads the control database.** Ingest keeps no answers
+  between requests, so each webhook pays a round trip to the control
+  database (in ENAM) before it is stored, and requests for an address that
+  names nothing each cost a read too: a flood of them shares that
+  database's capacity with every tenant's webhooks and with sign-in, and
+  nothing limits it yet. The isolate's cache that saved the read was
+  removed when it was found to make concurrent requests wait on one
+  another's lookup, which workerd cancels as hung. A cache that keeps only
+  finished answers can come back once the read is measured to need it.
 - **No telemetry exporter is wired.** Use cases and adapters are named spans,
   and a delivery carries `traceparent` to its destination, but traces are not
   exported anywhere yet.
