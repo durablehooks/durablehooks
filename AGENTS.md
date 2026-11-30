@@ -34,7 +34,7 @@ are quicker still.
   that path.
   `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
   is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
-  sign-in, workspaces, keys, slugs and `dh login`; `admin.test.ts` is the
+  sign-in, workspaces, keys, slugs, local environments and `dh login`; `admin.test.ts` is the
   control plane's door (operators, their sign-in, the log), and
   `admin-tenants.test.ts` its work across tenants (sign-up, people, the
   directory, and what an operator is never shown). `admin.test.ts` also
@@ -103,7 +103,8 @@ apps/          thin deployables: wiring only, no business rules
                  the dispatch queue, and the object's side of the relay's
                  socket (`RelaySockets.ts`, `ListenerAttachment.ts`,
                  `PrincipalHeader.ts`), and of a watcher's, which is sent
-                 the change log as it is written (`WatcherSockets.ts`, its
+                 the change log as it is written, and told when who is
+                 listening changes (`WatcherSockets.ts`, its
                  rules in `Watcher.ts`)
   dispatcher/    Worker: takes deliveries off the queue and sends them
   admin/         Worker: the control plane, for whoever runs the hosted
@@ -204,8 +205,10 @@ folders that follow the address; `queries/` the reads, one `Query` each;
 system's endpoints, and `Watcher`, the environment's socket that says what
 changed); `domain/` pure helpers (`WatchRules.ts` is what the socket's
 frames and closes lead to, and every timing of how fresh the screens are
-kept); `components/` what screens
-share that knows about webhooks (a delivery's status, a list's filter);
+kept; `Local.ts` is whose a local environment is, how its machine stands,
+and every command the Overview prints to connect one); `components/` what
+screens share that knows about webhooks (a delivery's status, a list's
+filter, `ConnectMachine.ts`'s steps);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
 
@@ -306,7 +309,13 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     environment's change log in the same transaction. When the call that
     wrote it ends, the object sends every watcher's socket (`dh tail`, the
     dashboard) the rows after the sequence that socket was last sent
-    (`publish`, docs/relay.md, "Watchers").
+    (`publish`, docs/relay.md, "Watchers"). And when a listener's socket is
+    let in or closes, every watcher is sent `ListenerChanged`, a nudge with
+    no sequence, so the dashboard reads presence again at once.
+11. Each member has a local environment of their own in each workspace
+    (`localTo` on the directory's row, `Environments.local`), made the
+    first time they open it from the dashboard's menu. It is an ordinary
+    environment: none of the steps above changes for it.
 
 Contexts never import each other. `EnvironmentLive.ts` hosts both and joins
 them: it is the only place that knows routing's answer becomes delivery's
@@ -369,7 +378,16 @@ tests set. The API, ingest and admin Workers all read that switch.
   logs and passes over a control database that cannot answer: the upgrade
   never fails for it. Every answer that carries an environment carries it
   as `machine` ("linked from a machine"). It is never cleared; whether the
-  machine is online is the object's `presence`.
+  machine is online is the object's `presence`. A watcher is told when
+  that changes (`ListenerChanged`, from `fetch` and `webSocketClose` in
+  `RelaySockets.ts`), never told what it changed to.
+- **A local environment.** `POST /v1/workspaces/<id>/environments/local`
+  answers the caller's own local environment in that workspace, making it
+  the first time (`Environments.local`, behind `Access.toWorkspace`): only
+  a person, only their own, and asked twice at once it is still one (a
+  unique index on `workspace_id` and `local_to`, and an insert that does
+  nothing on conflict). `GET /v1/addresses` also says the API's own
+  address (`api`), which the dashboard prints in `dh login --api-url`.
 - **The CLI's target.** Which API, credential and environment a command
   uses is decided in one pure function, `apps/cli/src/Target.ts`, from flags,
   environment variables and the file `dh` keeps (`Credentials.ts`). Change
@@ -457,7 +475,8 @@ tests set. The API, ingest and admin Workers all read that switch.
   when the stack deploys. Ours (`environments`, `api_keys`, `operator_log`,
   `sign_up_allowlist`, `disabled_accounts`) are in `adapters/d1`;
   `environments` also keeps the machine each was last listened to from
-  (`machine_name`, `machine_connected_at`). A
+  (`machine_name`, `machine_connected_at`) and the member it is local to
+  (`local_to`). A
   workspace is a Better Auth organization: it is created through Better
   Auth, and membership is read from its `member` table. The admin Worker
   binds it too, for the operator log and its use cases, and reads Better
@@ -1011,7 +1030,27 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   reads and `refetchInterval: WatchRules.safetyRead`, a minute, as a
   safety net. Give it a five-second interval and it polls even while the
   page says **Live**; give it no tag and nothing pushed ever reaches it.
-  Only presence (`GetPresence`) polls, because it is not in the change log.
+  Only presence (`GetPresence`) polls, because it is not in the change log:
+  `ListenerChanged` reads the shown environment's at once (`ReadAgain`
+  with `presence`, which also reads the list of environments, where the
+  directory's record of the machine is), and the half-minute poll stays
+  for a machine that vanishes without closing, which nothing announces.
+- **`local` names three things; keep them apart.** `dh --local` and
+  `dh use local` mean the local stack (`alchemy dev`, sign-in off). A
+  member's local environment is a hosted environment whose name is
+  `local`: `dh` reaches it by its slug (`dh use <slug>`), never by that
+  name, which `dh use` takes for the stack, and which many members share.
+  And `EnvironmentId.local` is the stack's default environment. The
+  dashboard tells a local environment by `localTo`, never by its name.
+- **Every command the dashboard prints is in `domain/Local.ts`,** and each
+  must be one `dh` runs today, flags where it takes them. Change a flag in
+  `apps/cli` and change it there, in its table of tests, and in the
+  journey, which runs exactly what the page shows.
+- **A new frame to watchers must be one old clients skip.** `dh tail` and
+  the dashboard ignore a frame they cannot decode (`Tail.ts`,
+  `services/Watcher.ts`); keep it so, and add the case to both
+  `TailRules.onFrame` and `WatchRules.onFrame`, or the protocol's version
+  has to change.
 - **Invalidating a query restarts a read of it in flight.** The cache
   interrupts the fetch and starts another, so a tag invalidated more often
   than its reads take is never read to the end. `EnvironmentPage` asks for
