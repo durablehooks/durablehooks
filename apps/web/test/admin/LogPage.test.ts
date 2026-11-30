@@ -394,6 +394,48 @@ describe("LogPage", () => {
     }),
   );
 
+  it.effect(
+    "leaves the operator filter off a phone, unless the list is narrowed by one",
+    () =>
+      Effect.gen(function* () {
+        /** The props the screen gives its operator filter. */
+        const operatorFilter = (node: unknown): unknown => {
+          if (typeof node !== "object" || node === null) {
+            return undefined;
+          }
+          const each = node as {
+            _tag?: string;
+            key?: string;
+            props?: unknown;
+            children?: ReadonlyArray<unknown>;
+          };
+          if (each._tag === "Child" && each.key === "operator") {
+            return each.props;
+          }
+          for (const child of each.children ?? []) {
+            const found = operatorFilter(child);
+            if (found !== undefined) {
+              return found;
+            }
+          }
+          return undefined;
+        };
+
+        const everything = yield* open();
+        everything.loaded("page", { items: [], next: null });
+        expect(operatorFilter(everything.root)).toMatchObject({
+          value: "",
+          hideBelow: "sm",
+        });
+
+        const narrowed = yield* open({ operator: "ana@example.test" });
+        narrowed.loaded("page", { items: [], next: null });
+        const props = operatorFilter(narrowed.root);
+        expect(props).toMatchObject({ value: "ana@example.test" });
+        expect(props).not.toHaveProperty("hideBelow");
+      }),
+  );
+
   it.effect("asks for a target only with both its kind and identifier", () =>
     Effect.gen(function* () {
       const story = yield* Story.make(LogPageNoDeps, {

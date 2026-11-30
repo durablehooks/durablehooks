@@ -313,7 +313,11 @@ export const LogPageNoDeps = Html.component({
                 label: email,
               })),
             ],
-            hideBelow: "sm",
+            // A phone has no room for it, but one that is narrowed by an
+            // operator says so, and can be widened again.
+            ...(search.operator === undefined
+              ? { hideBelow: "sm" as const }
+              : {}),
           },
           onEmit: {
             Picked: ({ value }) =>
