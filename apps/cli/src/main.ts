@@ -41,6 +41,7 @@ import { apply, routing } from "./commands/Routing.ts";
 import { send } from "./commands/Send.ts";
 import { tail } from "./commands/Tail.ts";
 import { use } from "./commands/Use.ts";
+import { verify } from "./commands/Verify.ts";
 import { whoami } from "./commands/Whoami.ts";
 import { workspaces } from "./commands/Workspaces.ts";
 import { dh } from "./Dh.ts";
@@ -50,6 +51,7 @@ import * as Stopping from "./Stopping.ts";
 dh.pipe(
   Command.withSubcommands([
     send,
+    verify,
     tail,
     requests,
     deliveries,

@@ -76,6 +76,7 @@
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/meter": "workspace:*",
     "@durablehooks/routing": "workspace:*",
+    "@durablehooks/signatures": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
     "@durablehooks/usage": "workspace:*",
     "@durablehooks/web": "workspace:*",

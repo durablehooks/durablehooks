@@ -26,6 +26,7 @@ import { localStack, type SessionEnded } from "./Dh.ts";
 import type { ReplayUsage } from "./Replay.ts";
 import type { IngestRefused, IngestUnreachable, SendUsage } from "./Send.ts";
 import type { SelectionUnclear, WorkspaceUnclear } from "./Selection.ts";
+import type { VerifyUsage } from "./Verify.ts";
 import * as Target from "./Target.ts";
 
 /** Prints a message for a failure the user can act on, and exits 1. */
@@ -51,6 +52,7 @@ export type Failure =
   | WorkspaceUnclear
   | CredentialsUnreadable
   | SendUsage
+  | VerifyUsage
   | ReplayUsage
   | IngestUnreachable
   | IngestRefused
@@ -100,6 +102,7 @@ export const handled = <A, R>(
       WorkspaceUnclear: (error) => exitWith(error.message),
       CredentialsUnreadable: (error) => exitWith(error.message),
       SendUsage: (error) => exitWith(error.message),
+      VerifyUsage: (error) => exitWith(error.message),
       ReplayUsage: (error) => exitWith(error.message),
       IngestUnreachable: (error) => exitWith(error.message),
       IngestRefused: (error) => exitWith(error.message),

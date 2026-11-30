@@ -17,6 +17,7 @@
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/meter": "workspace:*",
         "@durablehooks/routing": "workspace:*",
+        "@durablehooks/signatures": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "@durablehooks/usage": "workspace:*",
         "@durablehooks/web": "workspace:*",
@@ -176,6 +177,7 @@
         "@durablehooks/http": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/routing": "workspace:*",
+        "@durablehooks/signatures": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "@effect/platform-bun": "catalog:",
         "effect": "catalog:",
@@ -320,6 +322,18 @@
     },
     "contexts/routing": {
       "name": "@durablehooks/routing",
+      "version": "0.0.0",
+      "dependencies": {
+        "@durablehooks/kernel": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
+    "contexts/signatures": {
+      "name": "@durablehooks/signatures",
       "version": "0.0.0",
       "dependencies": {
         "@durablehooks/kernel": "workspace:*",
@@ -540,6 +554,8 @@
     "@durablehooks/routing": ["@durablehooks/routing@workspace:contexts/routing"],
 
     "@durablehooks/secrets-store": ["@durablehooks/secrets-store@workspace:adapters/secrets-store"],
+
+    "@durablehooks/signatures": ["@durablehooks/signatures@workspace:contexts/signatures"],
 
     "@durablehooks/sqlite": ["@durablehooks/sqlite@workspace:adapters/sqlite"],
 

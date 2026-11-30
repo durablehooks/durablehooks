@@ -6,13 +6,14 @@
  * `Send.ts`; this module makes the request and reads the answer.
  */
 import { SourceName } from "@durablehooks/routing/domain/Names";
-import { Console, DateTime, Effect, FileSystem, Option, Schema } from "effect";
+import { Console, DateTime, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import {
   HttpClient,
   type HttpClientError,
   HttpClientRequest,
 } from "effect/http";
+import * as Body from "../Body.ts";
 import { client, environmentOf, sessionEnded, show, target } from "../Dh.ts";
 import * as Ingest from "../Ingest.ts";
 import * as Send from "../Send.ts";
@@ -20,32 +21,6 @@ import * as Unavailable from "../Unavailable.ts";
 
 const decodeAccepted = Schema.decodeUnknownEffect(Send.Accepted);
 const decodeRefused = Schema.decodeUnknownOption(Send.Refused);
-
-/** The bytes `-d` names, or the sample when there is no `-d`. */
-const bodyOf = Effect.fnUntraced(function* (
-  source: Send.BodySource,
-  name: SourceName,
-) {
-  switch (source._tag) {
-    case "Sample":
-      return new TextEncoder().encode(Send.sample(name, yield* DateTime.now));
-    case "Text":
-      return new TextEncoder().encode(source.text);
-    case "Stdin":
-      return yield* Effect.promise(() => Bun.stdin.bytes());
-    case "File": {
-      const fs = yield* FileSystem.FileSystem;
-      return yield* fs.readFile(source.path).pipe(
-        Effect.mapError(
-          () =>
-            new Send.SendUsage({
-              message: `-d @${source.path}: there is no file there that can be read.`,
-            }),
-        ),
-      );
-    }
-  }
-});
 
 export const send = Command.make(
   "send",
@@ -75,9 +50,9 @@ export const send = Command.make(
     const where = yield* target;
     const environmentId = yield* environmentOf(where);
     const headers = yield* Effect.fromResult(Send.headers(header));
-    const body = yield* bodyOf(
+    const body = yield* Body.read(
       Send.bodySource(Option.getOrUndefined(data)),
-      source,
+      Effect.map(DateTime.now, (now) => Send.sample(source, now)),
     );
     const api = yield* client;
     const origin = yield* Ingest.originOf(api);

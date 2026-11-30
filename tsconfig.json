@@ -20,6 +20,9 @@
       "path": "contexts/routing"
     },
     {
+      "path": "contexts/signatures"
+    },
+    {
       "path": "contexts/tenancy"
     },
     {
