@@ -109,6 +109,11 @@ const cases: ReadonlyArray<readonly [string, string, FindQuery.FindQuery]> = [
     { _tag: "Text", text: "hooks.example.test" },
   ],
   [
+    "a URL with a tab or a line break inside it is a URL all the same",
+    "https:\thooks.example.test/services/T0/\nB0/s3cr3t?token=t0p",
+    { _tag: "Text", text: "hooks.example.test" },
+  ],
+  [
     "a URL pasted with spaces in it keeps nothing after its host",
     "https://hooks.example.test/path with spaces?token=t0p",
     { _tag: "Text", text: "hooks.example.test" },

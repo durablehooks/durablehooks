@@ -151,7 +151,9 @@ export const read = (input: string): FindQuery => {
   // a URL in it is read as that URL's host and nothing else: where a URL
   // pasted with spaces in it ends cannot be told, so none of the rest is
   // kept either.
-  const [url] = text.match(urlInText) ?? [];
+  // A URL parser drops tabs and line breaks from inside a URL, so they are
+  // dropped before one is looked for: `https:<tab>host/secret` is a URL.
+  const [url] = text.replace(/[\t\n\r]/g, "").match(urlInText) ?? [];
   if (url !== undefined) {
     const host = hostOf(url);
     return host === "" ? Empty.make({}) : ByText.make({ text: host });
