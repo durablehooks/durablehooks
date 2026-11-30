@@ -82,11 +82,16 @@ operator's account, and sign in at the admin address:
 
 ```bash
 DURABLEHOOKS_AUTH=true DURABLEHOOKS_OPERATORS=operator@example.test \
-DURABLEHOOKS_SIGNUP_ALLOWLIST=operator@example.test \
 DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601 \
 DURABLEHOOKS_DEV_WEB_PORT=4602 DURABLEHOOKS_DEV_ADMIN_PORT=4603 \
 bun alchemy dev --stage dev_operator
 ```
+
+Deployed, the operators' list is a secret in the account's Secrets Store
+(see "Deploying"). Locally the stack makes that secret itself, in
+Alchemy's simulator, from `DURABLEHOOKS_OPERATORS`, and the Workers read
+it the way a deployed stack does. An operator's address may always sign
+up, so it needs no sign-up allowlist.
 
 Its script and stylesheet are built into `apps/web/dist-admin`, apart from
 the site's and the dashboard's, when the stack starts; `bun run build`
@@ -182,8 +187,10 @@ account the first time and approve the code the terminal shows.
 
 The allowlist is addresses separated by commas, compared without case. An
 entry that is not an address is an error where the API Worker reads the
-list, rather than being skipped. It is deployment configuration: never write a real address
-into a file that is committed.
+list, rather than being skipped. It is optional, and the hosted service
+does not set it: an operator's address may always sign up, and operators
+let others in from the control plane. It is deployment configuration:
+never write a real address into a file that is committed.
 
 Any well-formed environment identifier works: an environment's database is
 created the first time it is used. Local data is kept in `.alchemy/` and
@@ -255,15 +262,27 @@ With `DURABLEHOOKS_DOMAIN` the control plane is `admin.<domain>`. Each
 Worker takes its short name from the stage, so no other stage can take
 `prod`'s, and `prod` can never lose them.
 
-It still needs `DURABLEHOOKS_SIGNUP_ALLOWLIST` in its environment, or only
-an address an operator adds in the control plane can sign up, and the first
-operator cannot. Once someone is in, operators let others in from the
-control plane, without a deploy. `DURABLEHOOKS_OPERATORS` says who may sign in to the
-control plane: addresses separated by commas, compared without regard to
-case, each the address of an ordinary account. Unset, nobody is an
-operator and the control plane refuses everyone. Removing an address and
-deploying again ends that operator's access with their next request. Like
-the allowlist, it is never written in a committed file.
+Who may sign in to the control plane is a secret, `DURABLEHOOKS_OPERATORS`,
+in the account's Secrets Store: addresses separated by commas, compared
+without regard to case, each the address of an ordinary account. The deploy
+does not set it and CI does not hold it. The admin and API Workers read it
+while they run and keep what they read for 30 seconds, so a change made in
+the Cloudflare dashboard (Secrets Store) or with wrangler applies within
+that, with no deploy, and taking an address off ends that operator's access
+the same way. A deploy to an account without the secret stops and prints
+the command that creates it. An operator's address may always sign up, so
+the first operator makes their account on the site like anyone else; after
+that, operators let others sign up from the control plane, also without a
+deploy. `DURABLEHOOKS_SIGNUP_ALLOWLIST` is optional and the hosted service
+does not set it.
+
+To change the list from a terminal, find the secret's id and update it;
+wrangler asks for the new value:
+
+```bash
+bunx wrangler secrets-store secret list <store-id> --remote
+bunx wrangler secrets-store secret update <store-id> --secret-id <secret-id> --remote
+```
 
 The deploy needs no Worker's address: the stack gives each Worker the
 addresses of the others that Alchemy reports, `workers.dev` ones without a
@@ -281,20 +300,37 @@ domain and the domain's with `DURABLEHOOKS_DOMAIN`.
 
 2. Make an account API token for CI in the Cloudflare dashboard (Manage
    Account, Account API Tokens, a custom token) on the one account, with
-   Workers Scripts, D1 and Queues (edit) and Secrets Store (read). CI cannot
-   use the OAuth sign-in a laptop does: there is no browser, and with `CI`
-   set Alchemy reads `CLOUDFLARE_API_TOKEN` instead. Secrets Store is read
-   because the state store keeps its own credentials there, and CI reads
-   them on every deploy. The database and the queue are in the EU
-   jurisdiction, and D1 and Queues (edit) cover making them there: there
-   is no separate permission for a jurisdiction.
-3. In the repository's settings, make an environment named `production`
+   Workers Scripts, D1, Queues and Secrets Store (edit). CI cannot use the
+   OAuth sign-in a laptop does: there is no browser, and with `CI` set
+   Alchemy reads `CLOUDFLARE_API_TOKEN` instead. The state store keeps its
+   own credentials in Secrets Store, and CI reads them on every deploy;
+   binding a secret to a Worker, as the admin and API Workers bind the
+   operators' list, needs edit, not read: Cloudflare refuses the upload of
+   a Worker with a Secrets Store binding from a token that can only read.
+   The database and the queue are in the EU jurisdiction, and D1 and
+   Queues (edit) cover making them there: there is no separate permission
+   for a jurisdiction.
+3. Make the operators' list, in the account's Secrets Store, as a secret
+   named `DURABLEHOOKS_OPERATORS` with the `workers` scope. In the
+   Cloudflare dashboard it is under Secrets Store; with wrangler, find the
+   store's id and create the secret, which asks for the value (the
+   operators' addresses, separated by commas):
+
+   ```bash
+   bunx wrangler secrets-store store list --remote
+   bunx wrangler secrets-store secret create <store-id> --name DURABLEHOOKS_OPERATORS --scopes workers --remote
+   ```
+
+   An account with no store yet makes one first, with
+   `bunx wrangler secrets-store store create default_secrets_store --remote`
+   (an account has at most one). The deploy looks the store up by that
+   name. Then sign up on the site with an operator's address: it needs no
+   allowlist.
+
+4. In the repository's settings, make an environment named `production`
    that only `main` may deploy from, and give it the secrets
-   `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and
-   `DURABLEHOOKS_SIGNUP_ALLOWLIST`. The deploy fails without the
-   allowlist rather than close sign-up. Add `DURABLEHOOKS_OPERATORS` to
-   let anyone into the control plane; the deploy does not need it.
-4. Require the `CI` check on `main`.
+   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+5. Require the `CI` check on `main`.
 
 No Worker's address is set by hand: the stack gives each Worker the ones it
 needs, from what Alchemy reports, its own included.

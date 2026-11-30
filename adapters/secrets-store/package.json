@@ -1,0 +1,24 @@
+{
+  "name": "@durablehooks/secrets-store",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The operators' list in Cloudflare's Secrets Store, read while the Workers run.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/tenancy": "workspace:*",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

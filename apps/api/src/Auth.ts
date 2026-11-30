@@ -3,12 +3,15 @@
  *
  * Accounts are email and password. Sign-up is closed: only an allowed
  * address can create an account. An address is allowed if it is on the
- * deployment's list (`DURABLEHOOKS_SIGNUP_ALLOWLIST`, addresses separated
- * by commas, so no address is ever written in this repository, decoded as
- * `SignupPolicy`, so a malformed list stops the deploy), which is how the
- * first person gets in, or if an operator added it in the control
- * plane, which needs no deploy. With the variable unset and nobody added,
- * nobody can sign up.
+ * deployment's optional list (`DURABLEHOOKS_SIGNUP_ALLOWLIST`, addresses
+ * separated by commas, so no address is ever written in this repository,
+ * decoded as `SignupPolicy`, so a malformed list stops the deploy), if an
+ * operator added it in the control plane, which needs no deploy, or if it
+ * is an operator's own. The last is how the first operator gets in: the
+ * operators' list is the `DURABLEHOOKS_OPERATORS` secret in the account's
+ * Secrets Store, bound here read-only as the admin Worker binds it
+ * (`OperatorListSecret`), and read at most every 30 seconds. With no list
+ * and nobody added, only an operator can sign up.
  *
  * An account an operator disabled is refused a new session, whatever
  * signs it in: a password, or `dh login`'s device flow, which both make
@@ -18,9 +21,10 @@
  * caches one only when told to, or when it has no database), so a deleted
  * session stops working with the next request.
  *
- * Both questions are `SignInPolicy`'s, asked of the control database from
- * inside Better Auth's hooks. A database that cannot answer is a 503, the
- * way a store that cannot answer is reported below: never an open door.
+ * Both questions are `SignInPolicy`'s, asked of the control database and
+ * the operators' list from inside Better Auth's hooks. A database or a list
+ * that cannot answer is a 503, the way a store that cannot answer is
+ * reported below: never an open door.
  *
  * A workspace is a Better Auth organization. The bearer plugin lets a client
  * without cookies, such as the CLI, send its session token in the
@@ -63,6 +67,9 @@ import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
 import * as RetryingD1 from "@durablehooks/d1/RetryingD1";
 import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
+import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
+import { Operators } from "@durablehooks/tenancy/application/Operators";
 import { SignInPolicy } from "@durablehooks/tenancy/application/SignInPolicy";
 import {
   SignupAllowlist,
@@ -80,8 +87,8 @@ import { webOrigin } from "./WebOrigin.ts";
 export const basePath = "/api/auth";
 
 /**
- * The deployment's sign-up list. A list that does not decode stops the
- * deploy (`SignupAllowlist`); unset, nobody is on it.
+ * The deployment's sign-up list, which it need not have. A list that does
+ * not decode stops the deploy (`SignupAllowlist`); unset, nobody is on it.
  */
 const allowlist = Config.schema(
   SignupAllowlist,
@@ -133,6 +140,9 @@ const ask = async (
 
 const make = Effect.gen(function* () {
   const db = yield* ControlDatabaseResource.bind;
+  // Bound where the Worker is built, so the list read from the secret is
+  // kept between requests.
+  const operatorList = yield* OperatorListSecret.bind;
   const policy = yield* Effect.provide(
     Effect.gen(function* () {
       return yield* SignInPolicy;
@@ -141,6 +151,9 @@ const make = Effect.gen(function* () {
       Layer.provide([
         SignUpAllowlistRepositoryD1.layer,
         PeopleRepositoryD1.layer,
+        Operators.layer.pipe(
+          Layer.provide(Layer.succeed(OperatorList, operatorList)),
+        ),
       ]),
       Layer.provide(Layer.succeed(ControlDatabase, db)),
     ),

@@ -192,7 +192,7 @@ export class People extends Context.Service<
           },
           Effect.gen(function* () {
             const person = yield* find(input.userId);
-            if (operators.isOperator(person.email)) {
+            if (yield* operators.isOperator(person.email)) {
               return yield* new OperatorAccount({
                 userId: input.userId,
                 message:

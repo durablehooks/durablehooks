@@ -6,10 +6,12 @@
  */
 import { describe, expect } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { it } from "@durablehooks/testing/it";
 import { ApiKeyNotFound } from "@durablehooks/tenancy/application/ApiKeys";
 import { ApiKeyRepository } from "@durablehooks/tenancy/application/ApiKeyRepository";
 import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
+import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
 import {
   OperatorAccount,
@@ -33,10 +35,11 @@ import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { Reason } from "@durablehooks/tenancy/domain/OperatorAction";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
-import { DateTime, Effect, Option, Redacted, Ref } from "effect";
+import { DateTime, Effect, Layer, Option, Redacted, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import {
   controlPlaneLayer,
+  controlPlaneLayerWith,
   operator,
   signInSystem,
   TestStore,
@@ -45,6 +48,12 @@ import {
 const start = Date.UTC(2026, 10, 28, 12, 0, 0);
 const hour = 3_600_000;
 const reason = Reason.make("support ticket 7");
+
+/** What an operators' list that cannot be read fails with. */
+const unreadable = new PersistenceError({
+  operation: "OperatorList.read",
+  cause: new Error("the secret could not be read"),
+});
 
 /** The newest entry of the operator log. */
 const lastLogged = Effect.gen(function* () {
@@ -184,6 +193,50 @@ describe("Who may sign up", () => {
           true,
         );
       }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
+  it.effect(
+    "an operator's address may sign up though no sign-up list names it",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* SignInPolicy;
+
+        expect(yield* policy.mayCreateAccount(" FOUNDER@example.test")).toBe(
+          true,
+        );
+        expect(yield* policy.mayCreateAccount("stranger@example.test")).toBe(
+          false,
+        );
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
+  it.effect(
+    "an operators' list that cannot be read is never a yes, and the other lists still answer",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* SignInPolicy;
+        const allowlist = yield* SignUpAllowlist;
+        yield* allowlist.allow(operator, { email: "new@example.test" });
+
+        const founder = yield* policy
+          .mayCreateAccount("founder@example.test")
+          .pipe(Effect.flip);
+
+        expect(founder).toBe(unreadable);
+        expect(yield* policy.mayCreateAccount("listed@example.test")).toBe(
+          true,
+        );
+        expect(yield* policy.mayCreateAccount("new@example.test")).toBe(true);
+      }).pipe(
+        Effect.provide(
+          controlPlaneLayerWith(
+            Layer.succeed(
+              OperatorList,
+              OperatorList.of({ read: Effect.fail(unreadable) }),
+            ),
+          ),
+        ),
+      ),
   );
 
   it.effect("allowing an address twice keeps the first addition", () =>

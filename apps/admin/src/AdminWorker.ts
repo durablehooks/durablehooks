@@ -14,13 +14,17 @@
  * `TenantDirectory`'s `EnvironmentStore`.
  *
  * - **Who may.** An operator is a person whose account's address is on
- *   `DURABLEHOOKS_OPERATORS` (`Operators`). The caller is resolved on every
- *   request by asking the API Worker, over its service binding, for the
- *   session the request's `Cookie` header carries, and nothing else of the
- *   request: an `Authorization` header is never passed on, so a bearer
- *   session token (what `dh login` keeps) does not work here. The list is
- *   checked each time, so an address removed from it and redeployed loses
- *   access with its next request.
+ *   the operators' list (`Operators`): the `DURABLEHOOKS_OPERATORS` secret
+ *   in the account's Secrets Store, bound here read-only
+ *   (`OperatorListSecret`). The caller is resolved on every request by
+ *   asking the API Worker, over its service binding, for the session the
+ *   request's `Cookie` header carries, and nothing else of the request: an
+ *   `Authorization` header is never passed on, so a bearer session token
+ *   (what `dh login` keeps) does not work here. The list is asked each
+ *   time, and read from the secret at most every 30 seconds, so an address
+ *   taken off it in Cloudflare loses access within that, with no deploy.
+ *   A list that cannot be read lets nobody in: the request is answered
+ *   503.
  * - **Signing in.** Operators sign in with their ordinary account, here, so
  *   the session cookie is this origin's alone. Three of the sign-in
  *   system's endpoints are passed on to the API Worker under this Worker's
@@ -63,6 +67,8 @@ import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepository
 import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
 import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
 import * as WorkspaceDirectoryRepositoryD1 from "@durablehooks/d1/WorkspaceDirectoryRepositoryD1";
+import * as CachedOperatorList from "@durablehooks/secrets-store/CachedOperatorList";
+import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
 import {
   Environment,
   type EnvironmentGone,
@@ -73,6 +79,7 @@ import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
 import { EnvironmentStore } from "@durablehooks/tenancy/application/EnvironmentStore";
+import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
 import { Operators } from "@durablehooks/tenancy/application/Operators";
 import { People } from "@durablehooks/tenancy/application/People";
 import { SignUpAllowlist } from "@durablehooks/tenancy/application/SignUpAllowlist";
@@ -142,14 +149,6 @@ const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
 );
 
 /**
- * The operators' addresses, separated by commas. Deployment configuration
- * only, never written in the repository. Unset, nobody is an operator.
- */
-const operatorList = Config.String("DURABLEHOOKS_OPERATORS").pipe(
-  Config.withDefault(""),
-);
-
-/**
  * The deployment's sign-up list, decoded as the API Worker decodes it
  * (`SignupAllowlist`): shown beside the addresses operators added, and
  * never changed from here.
@@ -168,17 +167,20 @@ const isStoreFailure = (error: unknown): error is StoreFailure =>
 
 /**
  * Whether asking again, a moment later, could get a store's answer: the
- * rule the API Worker keeps too. An object that could not be reached, or
- * the control database unavailable after its own retries
- * (`TransientFailure.isUnavailable`). An object unreachable behind
- * `EnvironmentStore` arrives as the `PersistenceError` it is wrapped in
- * (`store`, below), and counts the same. Anything else will fail the same
- * way again: our bug, not the caller's to retry.
+ * rule the API Worker keeps too. An object that could not be reached, the
+ * control database unavailable after its own retries
+ * (`TransientFailure.isUnavailable`), or the operators' list that could not
+ * be read (`CachedOperatorList.isUnreadable`), which is read again on the
+ * next question. An object unreachable behind `EnvironmentStore` arrives as
+ * the `PersistenceError` it is wrapped in (`store`, below), and counts the
+ * same. Anything else will fail the same way again: our bug, not the
+ * caller's to retry.
  */
 const mayAskAgain = (error: StoreFailure): boolean =>
   error._tag === "EnvironmentUnreachable" ||
   Predicate.isTagged(error.cause, "EnvironmentUnreachable") ||
-  TransientFailure.isUnavailable(error);
+  TransientFailure.isUnavailable(error) ||
+  CachedOperatorList.isUnreadable(error);
 
 /**
  * Reports a store that could not answer for now as `ServiceUnavailable`
@@ -286,7 +288,19 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
     const api = yield* Cloudflare.Workers.Fetch(ApiWorker);
     const objects = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;
-    const operators = Operators.fromList(yield* operatorList);
+    // Built here, once per isolate, so the list read from the secret is
+    // kept between requests.
+    const operators = yield* Effect.gen(function* () {
+      return yield* Operators;
+    }).pipe(
+      Effect.provide(
+        Operators.layer.pipe(
+          Layer.provide(
+            Layer.succeed(OperatorList, yield* OperatorListSecret.bind),
+          ),
+        ),
+      ),
+    );
     const db = yield* ControlDatabaseResource.bind;
     // This Worker's own address, which Alchemy binds into it, as `Auth.ts`
     // reads the API Worker's. While the stack is planned there is none.
@@ -473,10 +487,17 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       if (session.value === null) {
         return yield* new Unauthorized({ message: "Sign in." });
       }
-      const operator = operators.recognise({
-        userId: UserId.make(session.value.user.id),
-        email: session.value.user.email,
-      });
+      const operator = yield* operators
+        .recognise({
+          userId: UserId.make(session.value.user.id),
+          email: session.value.user.email,
+        })
+        .pipe(
+          Effect.tapError((error) =>
+            Effect.logError("the operators' list could not be read", error),
+          ),
+          Effect.mapError(() => unreachable),
+        );
       if (Option.isNone(operator)) {
         return yield* new Forbidden({
           message: "This account is not an operator.",
@@ -677,7 +698,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       const request = yield* HttpServerRequest.HttpServerRequest;
       const body = new Uint8Array(yield* request.arrayBuffer);
       const email = SignIn.emailOf(new TextDecoder().decode(body));
-      if (Option.isNone(email) || !operators.isOperator(email.value)) {
+      if (Option.isNone(email) || !(yield* operators.isOperator(email.value))) {
         return yield* HttpServerResponse.json(SignIn.wrongPassword.body, {
           status: SignIn.wrongPassword.status,
         });
@@ -821,5 +842,6 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
   }).pipe(
     Effect.provide(Cloudflare.Workers.FetchBinding),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
+    Effect.provide(Cloudflare.SecretsStore.ReadSecretBinding),
   ),
 ) {}

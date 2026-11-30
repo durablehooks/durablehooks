@@ -1,6 +1,10 @@
 /**
  * The control plane, run as it is deployed: sign-in on, an operator's
- * address in `DURABLEHOOKS_OPERATORS`. An operator signs in on the admin
+ * address on the operators' list. Locally that list is the
+ * `DURABLEHOOKS_OPERATORS` secret the stack makes in the simulator from the
+ * variable set below, read by the Workers through the same binding a
+ * deployed stack has. The operators are on no sign-up list: an operator's
+ * address may always sign up. An operator signs in on the admin
  * Worker's own origin and is told who they are, and the sign-in is in the
  * operator log. Everyone else is refused, and the admin API exists nowhere
  * but there. So does its app: the document at every address, under its
@@ -15,9 +19,9 @@ import { Effect, Schema } from "effect";
 import * as Stack from "./Stack.ts";
 
 process.env["DURABLEHOOKS_AUTH"] = "true";
-process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] =
-  "operator@example.test, tenant@example.test";
-process.env["DURABLEHOOKS_OPERATORS"] = " Operator@Example.test ";
+process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] = "tenant@example.test";
+process.env["DURABLEHOOKS_OPERATORS"] =
+  " Operator@Example.test , founder@example.test";
 
 const { test, stack } = Stack.make();
 
@@ -146,6 +150,29 @@ test(
       operatorUserId: me.userId,
       outcome: "succeeded",
     });
+  }),
+  Stack.timeout,
+);
+
+test(
+  "an operator's address may sign up though no sign-up list names it, and a stranger's may not",
+  Effect.gen(function* () {
+    const { apiUrl, adminUrl } = yield* stack;
+    yield* accounts;
+
+    const founder = yield* send(`${apiUrl}/api/auth/sign-up/email`, {
+      headers: { origin: apiUrl },
+      json: { name: "Founder", email: "Founder@Example.test", password },
+    });
+    const stranger = yield* send(`${apiUrl}/api/auth/sign-up/email`, {
+      headers: { origin: apiUrl },
+      json: { name: "Stranger", email: "stranger@example.test", password },
+    });
+    const signedIn = yield* signIn(adminUrl, "founder@example.test");
+
+    expect(founder.status).toBe(200);
+    expect(stranger.status).toBe(403);
+    expect(signedIn.status).toBe(200);
   }),
   Stack.timeout,
 );

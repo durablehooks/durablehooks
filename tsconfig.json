@@ -32,6 +32,9 @@
       "path": "adapters/http"
     },
     {
+      "path": "adapters/secrets-store"
+    },
+    {
       "path": "apps/environment"
     },
     {

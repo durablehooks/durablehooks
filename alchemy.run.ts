@@ -19,7 +19,14 @@
  * service, on an origin of its own. It binds the API Worker for sign-in,
  * the control database for its log and its use cases, and the environment
  * objects to read their counts, and nothing tenants reach binds it. Who
- * its operators are is `DURABLEHOOKS_OPERATORS`, read where it is built.
+ * its operators are is a secret, `DURABLEHOOKS_OPERATORS`, which it and the
+ * API Worker (an operator's address may always sign up) bind read-only
+ * and read while they run (`adapters/secrets-store`'s
+ * `OperatorListSecret`). Deployed, the stack only looks it up in the
+ * account's Secrets Store, where whoever runs the service keeps it, and a
+ * deploy stops if it is not there. Locally, under `alchemy dev` and the
+ * tests, the stack makes it in the simulator from `DURABLEHOOKS_OPERATORS`
+ * in its environment.
  *
  * The `prod` stage keeps its state in Cloudflare's state store, because it
  * is deployed from CI, whose runners start with an empty `.alchemy/`. That

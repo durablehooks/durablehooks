@@ -61,6 +61,21 @@
         "@types/bun": "catalog:",
       },
     },
+    "adapters/secrets-store": {
+      "name": "@durablehooks/secrets-store",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alchemy.run/cloudflare": "catalog:",
+        "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/tenancy": "workspace:*",
+        "alchemy": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "adapters/sqlite": {
       "name": "@durablehooks/sqlite",
       "version": "0.0.0",
@@ -89,6 +104,7 @@
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/environment": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/secrets-store": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "alchemy": "catalog:",
         "effect": "catalog:",
@@ -109,6 +125,7 @@
         "@durablehooks/d1": "workspace:*",
         "@durablehooks/environment": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/secrets-store": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "alchemy": "catalog:",
         "better-auth": "catalog:",
@@ -437,6 +454,8 @@
     "@durablehooks/kernel": ["@durablehooks/kernel@workspace:packages/kernel"],
 
     "@durablehooks/routing": ["@durablehooks/routing@workspace:contexts/routing"],
+
+    "@durablehooks/secrets-store": ["@durablehooks/secrets-store@workspace:adapters/secrets-store"],
 
     "@durablehooks/sqlite": ["@durablehooks/sqlite@workspace:adapters/sqlite"],
 
