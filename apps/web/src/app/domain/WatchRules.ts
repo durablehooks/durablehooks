@@ -14,6 +14,8 @@
  * - A row is not shown, it is a reason to read: a delivery's event makes
  *   everything under `DeliveriesTag` read again, routing's makes routing
  *   read again, and a kind this build does not know makes nothing read.
+ * - One read at a time: what is asked for while a read is under way is
+ *   read when it lands, since asking sooner would start it over.
  * - It reads everything once when it starts to watch with a gap behind it:
  *   the first connection (rows from before it were not sent), one after
  *   `missed`, and one after a drop. Only a resume after 4003, the socket's
@@ -117,6 +119,49 @@ export const readsOf = (change: Change): Reads =>
         ? { deliveries: false, routing: true }
         : { deliveries: true, routing: false },
   });
+
+// One read at a time.
+
+/**
+ * The longest a read is waited for before the next may start. Asking to
+ * read again restarts a read still in flight (the query cache interrupts
+ * it), so a read slower than the changes arriving would be started over
+ * for ever and the screen never brought up to date, while it said Live.
+ * So what is asked for while a read is under way waits for it to land,
+ * and is read then. A read that takes longer than this is not waited for:
+ * it is as good as failed, and the next is asked.
+ */
+export const readWithin = "10 seconds";
+
+/** Whether a read is under way, and what was asked for meanwhile. */
+export interface Reading {
+  readonly reading: boolean;
+  readonly owed: Reads;
+}
+
+/** No read under way, and nothing waiting for one. */
+export const idle: Reading = { reading: false, owed: nothing };
+
+/** What to hold, and what to read now, if anything. */
+export interface Turn {
+  readonly state: Reading;
+  /** `nothing` when there is nothing to read now. */
+  readonly read: Reads;
+}
+
+/** `asked` is to be read: now, or once the read under way has landed. */
+export const ask = (state: Reading, asked: Reads): Turn =>
+  isNothing(asked)
+    ? { state, read: nothing }
+    : state.reading
+      ? { state: { ...state, owed: merge(state.owed, asked) }, read: nothing }
+      : { state: { reading: true, owed: nothing }, read: asked };
+
+/** The read under way has landed: what waited for it is read now. */
+export const landed = (state: Reading): Turn =>
+  isNothing(state.owed)
+    ? { state: idle, read: nothing }
+    : { state: { reading: true, owed: nothing }, read: state.owed };
 
 /** What tick `n` (from 1) of polling reads. */
 export const pollReads = (tick: number): Reads => ({

@@ -13,7 +13,13 @@
  * counts stay right, and how fresh that keeps the screens is passed to
  * each, for its "Live".
  *
- * That freshness is kept in the Model, though the Model is otherwise
+ * It asks for one read at a time: a change that arrives while a read is
+ * under way is read when that one lands (`FinishedReading`), because
+ * asking sooner restarts the read in flight, and a list slower than the
+ * changes would never be brought up to date.
+ *
+ * That freshness is kept in the Model, with whether a read is under way
+ * and what waits for it, though the Model is otherwise
  * what the person did. It is not fetched data, and not part of the
  * address: it is what this page's own Subscription reported about the
  * socket this page holds, and it ends with the page. Kept here, the
@@ -80,25 +86,45 @@ export const EnvironmentPageMessage = UiSchema.TaggedEnum({
    * the devtools leave it out (`DevTools.ts`).
    */
   TickedPoll: reads,
+  /**
+   * The reads `ReadAgain` asked for have landed, or took too long to wait
+   * for. One for every read, so the devtools leave it out too.
+   */
+  FinishedReading: {},
 });
 type EnvironmentPageMessage = typeof EnvironmentPageMessage.Type;
 
 /**
  * Reads again what a change touched, on every screen that shows it: its
- * body does nothing, and its run invalidates the tags.
+ * body does nothing, and its run invalidates the tags. It is issued with
+ * `Command.afterRefetch`, so `FinishedReading` arrives when those reads
+ * have landed: the page asks for one read at a time
+ * (`WatchRules.ask`), because asking again restarts a read in flight.
  */
 export class ReadAgain extends Command.Service<ReadAgain>()(
   "environment/ReadAgain",
   {
     args: { environmentId: EnvironmentId.EnvironmentId, ...reads },
+    success: EnvironmentPageMessage,
     invalidates: ({ deliveries, routing }) => [
       ...(deliveries ? [DeliveriesTag] : []),
       ...(routing ? [RoutingTag] : []),
     ],
   },
 ) {
-  static readonly layer = this.toLayer(() => Effect.void);
+  static readonly layer = this.toLayer(() =>
+    Effect.succeed(EnvironmentPageMessage.FinishedReading()),
+  );
 }
+
+/** `ReadAgain`, answered once what it invalidated has been read. */
+const readAgain = (
+  environmentId: EnvironmentId.EnvironmentId,
+  asked: WatchRules.Reads,
+) =>
+  ReadAgain.make({ environmentId, ...asked }).pipe(
+    Command.afterRefetch(WatchRules.readWithin),
+  );
 
 const toMessage = (signal: Signal): EnvironmentPageMessage => {
   switch (signal._tag) {
@@ -120,9 +146,18 @@ export const EnvironmentPageNoDeps = Html.component({
     viewer: Viewer,
     now: Schema.DateTimeUtc,
   }),
-  model: Schema.Struct({ freshness: WatchRules.Freshness }),
+  model: Schema.Struct({
+    freshness: WatchRules.Freshness,
+    /** A read is under way: what is asked for meanwhile waits in `owed`. */
+    reading: Schema.Boolean,
+    owed: Schema.Struct(reads),
+  }),
   message: EnvironmentPageMessage,
-  restore: (model) => ({ ...model, freshness: "polling" as const }),
+  restore: (model) => ({
+    ...model,
+    ...WatchRules.idle,
+    freshness: "polling" as const,
+  }),
   queries: {
     // Where ingest is served, which begins every address shown here.
     addresses: { query: GetAddresses, args: () => ({}) },
@@ -142,25 +177,39 @@ export const EnvironmentPageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({ freshness: "polling" as const }),
+  init: () => ({ ...WatchRules.idle, freshness: "polling" as const }),
   update: {
     ChangedFreshness: ($, { freshness }) => $.evolve({ freshness }),
-    HeardChanges: ($, { deliveries, routing }) =>
-      $.run(
-        ReadAgain.make({
-          environmentId: $.props.route.params.environmentId,
-          deliveries,
-          routing,
-        }),
-      ),
-    TickedPoll: ($, { deliveries, routing }) =>
-      $.run(
-        ReadAgain.make({
-          environmentId: $.props.route.params.environmentId,
-          deliveries,
-          routing,
-        }),
-      ),
+    HeardChanges: ($, { deliveries, routing }) => {
+      const { state, read } = WatchRules.ask($.model, {
+        deliveries,
+        routing,
+      });
+      return WatchRules.isNothing(read)
+        ? $.evolve(state)
+        : $.evolve(state).run(
+            readAgain($.props.route.params.environmentId, read),
+          );
+    },
+    TickedPoll: ($, { deliveries, routing }) => {
+      const { state, read } = WatchRules.ask($.model, {
+        deliveries,
+        routing,
+      });
+      return WatchRules.isNothing(read)
+        ? $.evolve(state)
+        : $.evolve(state).run(
+            readAgain($.props.route.params.environmentId, read),
+          );
+    },
+    FinishedReading: ($) => {
+      const { state, read } = WatchRules.landed($.model);
+      return WatchRules.isNothing(read)
+        ? $.evolve(state)
+        : $.evolve(state).run(
+            readAgain($.props.route.params.environmentId, read),
+          );
+    },
   },
   // The watcher runs while an environment is shown: with sign-in off,
   // always, and otherwise once it is found to be the person's. A socket to

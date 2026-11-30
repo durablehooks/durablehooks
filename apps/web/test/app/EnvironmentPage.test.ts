@@ -437,7 +437,12 @@ describe("EnvironmentPage, watching the environment", () => {
       expect(
         Query.invalidatesEntry(deliveries, GetRouting, { environmentId }),
       ).toBe(false);
-      story.resolve(ReadAgain, Component.noop);
+      // It is answered once what it invalidated here has been read: the
+      // count beside the Deliveries tab is this page's own.
+      story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
+      expect(story.model.reading).toBe(true);
+      story.loaded("failed", none);
+      expect(story.model.reading).toBe(false);
 
       story
         .subscription(
@@ -453,8 +458,59 @@ describe("EnvironmentPage, watching the environment", () => {
         Query.invalidatesEntry(routing, GetRouting, { environmentId }),
       ).toBe(true);
       expect(Query.invalidatesEntry(routing, ListRequests, list)).toBe(false);
-      story.resolve(ReadAgain, Component.noop);
+      story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
     }),
+  );
+
+  it.effect(
+    "asks for one read at a time: what changes meanwhile is read when it lands",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* open(Viewer.Local());
+        story.loaded("addresses", addresses).loaded("failed", none);
+        const heard = (deliveries: boolean, routing: boolean) =>
+          EnvironmentPageMessage.HeardChanges({ deliveries, routing });
+
+        story.subscription(watch, heard(true, false)).expectExact(ReadAgain);
+        expect(story.model.reading).toBe(true);
+        // Asking again now would start the read in flight over, so these
+        // wait, as one read of everything they touched.
+        story.keepPending(ReadAgain);
+        story.subscription(watch, heard(true, false));
+        story.subscription(
+          watch,
+          EnvironmentPageMessage.TickedPoll({
+            deliveries: false,
+            routing: true,
+          }),
+        );
+        expect(story.pending).toHaveLength(1);
+        expect(story.model.owed).toEqual({ deliveries: true, routing: true });
+
+        // The first has landed: what waited is read, and nothing waits.
+        story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
+        story.loaded("failed", none).expectExact(ReadAgain);
+        expect(story.pending[0]!.command.args).toEqual({
+          environmentId,
+          deliveries: true,
+          routing: true,
+        });
+        expect(story.model).toMatchObject({
+          reading: true,
+          owed: { deliveries: false, routing: false },
+        });
+
+        // That one lands with nothing asked for meanwhile: it is idle, and
+        // the next change is read at once.
+        story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
+        story.loaded("failed", none).expectNone();
+        expect(story.model.reading).toBe(false);
+        story.subscription(watch, heard(false, true)).expectExact(ReadAgain);
+        // Routing is no query of this page's own, so nothing here is
+        // waited for.
+        story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
+        expect(story.model.reading).toBe(false);
+      }),
   );
 });
 

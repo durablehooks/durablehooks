@@ -567,7 +567,8 @@ what a screen looks like; the devtools show what it holds and why.
   issues one, on whatever stack the page is on.
 - **Keep the log readable.** The App's five-second clock is not recorded
   (`exclude` in `DevTools.ts`), nor is `EnvironmentPage`'s `TickedPoll`,
-  the five-second poll while nothing is pushed. What the watcher says that
+  the five-second poll while nothing is pushed, nor its `FinishedReading`,
+  which follows every read. What the watcher says that
   matters is: `ChangedFreshness` (the socket up, lost, given up on) and
   `HeardChanges` (at most one a second), each with its `ReadAgain`. While investigating, `set_recording`
   stops more, by message, component or subtree, until the tab closes.
@@ -980,6 +981,14 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   safety net. Give it a five-second interval and it polls even while the
   page says **Live**; give it no tag and nothing pushed ever reaches it.
   Only presence (`GetPresence`) polls, because it is not in the change log.
+- **Invalidating a query restarts a read of it in flight.** The cache
+  interrupts the fetch and starts another, so a tag invalidated more often
+  than its reads take is never read to the end. `EnvironmentPage` asks for
+  one `ReadAgain` at a time for that reason: it is issued with
+  `Command.afterRefetch`, and what is asked for meanwhile waits for
+  `FinishedReading` (`WatchRules.ask`, `landed`). Do not run `ReadAgain`
+  past that, and in a story end its wait with `loaded` on a query of the
+  page's own that it invalidated.
 - **"Live" is said only while the socket is up.** Screens draw it with
   `Freshness` (`components/Parts.ts`) from the `freshness` prop
   `EnvironmentPage` passes them, never with `Live` from `#ui/status`

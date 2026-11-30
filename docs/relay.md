@@ -349,10 +349,14 @@ however the call ended, since one can fail after it wrote. `publish` reads
 the watchers' sockets, reads the log from the lowest of their sequences, a
 page of 500 at a time, sends each watcher the rows after its own sequence
 and writes its new sequence into its attachment. With nobody watching it
-costs one `getWebSockets("watcher")`. It never fails the call it follows: a
-failure is logged, the watcher's sequence has not moved, and the next
-publish sends what this one could not. A watcher that connects is caught up
-the same way, from inside `fetch`, before the 101 is returned.
+costs one `getWebSockets("watcher")`. It never fails the call it follows.
+A watcher it could not send its rows to, because the log could not be read
+or the send failed, is closed with 1011: its sequence has not moved, so it
+connects again and asks from where it was. Left open it would look healthy,
+its heartbeat answered by the runtime, and stay owed those rows until some
+later change brought them, while a dashboard said Live. A watcher that
+connects is caught up the same way, from inside `fetch`, before the 101 is
+returned, and closed the same way if that fails.
 
 Rejected: a port in the delivery and routing contexts that announces each
 event as it is saved. Every repository method that writes would have to
@@ -415,6 +419,12 @@ ordinary API call before every connection, the heartbeat, the backoff. It
 connects again with `events=<the last sequence it saw>`, or the `after` of
 its last `Watching` when no `Change` has come since, and skips a sequence it
 has seen. `missed` is said on stderr, once, and it carries on from `after`.
+What waits to be printed is bounded, a thousand lines read or not: a row is
+admitted only when there is room, and the cursor moves with its admission
+as one step, so a row is never behind the cursor without being queued.
+With no room, tail says it is behind and stops reading the socket; if that
+lasts, its heartbeat goes unanswered, the socket is dropped, and the next
+one asks for the rows after the last admitted, or is told it `missed` them.
 Its closes are a listener's (the table above) but for its own: 4005, the
 environment's watchers are full, stops it, saying so. 4001 and 4004 are a
 listener's and mean nothing to it.
@@ -1040,10 +1050,15 @@ does not answer or refuses.
   `AttemptRecorded` carries less than a line prints. A request's line comes
   from its row, except for a row written before `RequestReceived` carried
   the whole summary: that one is read, body and all.
-- **`dh tail` can miss an outcome that is replayed at once.** It reads the
-  delivery after the row: one replayed in between, and not yet attempted
-  again, is pending with the same attempts, and its outcome is not
-  printed. Its next attempt is.
+- **`dh tail` prints an attempt only if the delivery still stands as that
+  attempt left it.** It reads the delivery after the row, and a line is the
+  delivery as the API gives it, which is its state now. So an attempt
+  overtaken before it was read prints nothing: a retry whose next attempt
+  already landed (that one prints), or an outcome replayed at once (its
+  next attempt prints). With the default waits a read wins by half a minute;
+  it shows when tail is running behind a busy environment. The polling tail
+  had the same rule, two attempts between two looks being one line.
+  Printing each would need the row to carry the delivery as it then was.
 - **Presence can be up to 75 seconds stale** after a machine vanishes
   without closing.
 - **The dashboard reads everything when it first connects.** It asks

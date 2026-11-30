@@ -170,6 +170,59 @@ describe("how long it waits", () => {
   );
 });
 
+describe("one read at a time", () => {
+  const deliveries = { deliveries: true, routing: false };
+  const routing = { deliveries: false, routing: true };
+  const reading = (owed: WatchRules.Reads): WatchRules.Reading => ({
+    reading: true,
+    owed,
+  });
+
+  test("idle, what is asked for is read now", () => {
+    expect(WatchRules.ask(WatchRules.idle, deliveries)).toEqual({
+      state: reading(WatchRules.nothing),
+      read: deliveries,
+    });
+  });
+
+  test("while a read is under way, what is asked for waits, merged", () => {
+    const first = WatchRules.ask(reading(WatchRules.nothing), deliveries);
+    expect(first).toEqual({
+      state: reading(deliveries),
+      read: WatchRules.nothing,
+    });
+    expect(WatchRules.ask(first.state, routing)).toEqual({
+      state: reading(WatchRules.everything),
+      read: WatchRules.nothing,
+    });
+  });
+
+  test("asked for nothing, nothing changes", () => {
+    expect(WatchRules.ask(WatchRules.idle, WatchRules.nothing)).toEqual({
+      state: WatchRules.idle,
+      read: WatchRules.nothing,
+    });
+    expect(WatchRules.ask(reading(routing), WatchRules.nothing)).toEqual({
+      state: reading(routing),
+      read: WatchRules.nothing,
+    });
+  });
+
+  test("a read that lands with something waiting reads it, and nothing waits", () => {
+    expect(WatchRules.landed(reading(WatchRules.everything))).toEqual({
+      state: reading(WatchRules.nothing),
+      read: WatchRules.everything,
+    });
+  });
+
+  test("a read that lands with nothing waiting leaves it idle", () => {
+    expect(WatchRules.landed(reading(WatchRules.nothing))).toEqual({
+      state: WatchRules.idle,
+      read: WatchRules.nothing,
+    });
+  });
+});
+
 describe("what polling reads", () => {
   test.each([
     [1, deliveries],

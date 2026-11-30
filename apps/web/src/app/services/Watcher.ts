@@ -96,6 +96,11 @@ const watch = (
         present: isPresent(),
       });
       const freshness = yield* Ref.make<WatchRules.Freshness>("polling");
+      // Said at the start of every watch, not only on a change: the page
+      // keeps what the last watch said (another environment's, or this
+      // one's before its subscription was dropped and begun again), and
+      // "Live" from then must not outlast the socket it was said of.
+      yield* say({ _tag: "Freshness", freshness: "polling" });
 
       // Follow the page's signals for as long as it is watched.
       yield* Effect.acquireRelease(

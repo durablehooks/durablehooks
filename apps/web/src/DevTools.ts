@@ -75,4 +75,5 @@ export const fields = [
 export const exclude = [
   { tag: "Ticked", component: "App" },
   { tag: "TickedPoll", component: "EnvironmentPage" },
+  { tag: "FinishedReading", component: "EnvironmentPage" },
 ];

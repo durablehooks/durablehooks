@@ -202,8 +202,9 @@ describe("Watcher", () => {
         expect(socket(0).url).toBe(
           `ws://localhost:4402/v1/environments/${environmentId}/relay?protocol=1&events=now`,
         );
-        // Nothing is pushed yet.
-        expect(told()).toEqual([]);
+        // Nothing is pushed yet, and it says so at once: the page may
+        // still hold "live" from the watch before this one.
+        expect(told()).toEqual([polling]);
 
         socket(0).open();
         yield* settle;
@@ -273,7 +274,7 @@ describe("Watcher", () => {
       Effect.gen(function* () {
         const { told } = yield* start;
         yield* pass("5 seconds");
-        expect(told()).toEqual([polled(true, false)]);
+        expect(told()).toEqual([polling, polled(true, false)]);
         yield* pass("5 seconds");
         expect(told()).toEqual([polled(true, false)]);
         yield* pass("5 seconds");
@@ -362,8 +363,10 @@ describe("Watcher", () => {
       socket(0).closeFromServer(4005);
       // 15 seconds, jittered: not a second as after a drop.
       expect(yield* secondsUntil(sockets, 2)).toBeGreaterThanOrEqual(12);
-      // It was never live, so it never said otherwise.
-      expect(told().filter(({ _tag }) => _tag === "Freshness")).toEqual([]);
+      // It was never live: all it said is what every watch starts with.
+      expect(told().filter(({ _tag }) => _tag === "Freshness")).toEqual([
+        polling,
+      ]);
     }),
   );
 
