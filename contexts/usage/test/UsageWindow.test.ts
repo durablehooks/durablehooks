@@ -43,6 +43,26 @@ describe("Windows", () => {
     );
   });
 
+  test("the previous range is as long, at the same grain, and ends where it starts", () => {
+    expect(iso(rangeOf("24h", now).previous)).toEqual([
+      "2026-11-28T16:00:00.000Z",
+      "2026-11-29T16:00:00.000Z",
+      "hour",
+    ]);
+    const week = rangeOf("7d", now).previous;
+    expect(iso(week)).toEqual([
+      "2026-11-17T00:00:00.000Z",
+      "2026-11-24T00:00:00.000Z",
+      "day",
+    ]);
+    expect(week.buckets.length).toBe(7);
+    expect(iso(rangeOf("30d", now).previous)).toEqual([
+      "2026-10-02T00:00:00.000Z",
+      "2026-11-01T00:00:00.000Z",
+      "day",
+    ]);
+  });
+
   test("on the boundary itself, the step that starts then is the newest", () => {
     const midnight = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
     expect(iso(rangeOf("24h", midnight))).toEqual([

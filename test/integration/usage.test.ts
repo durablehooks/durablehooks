@@ -3,9 +3,13 @@
  * (docs/usage.md, "The pipeline"): webhooks in at ingest, counted in each
  * environment's object, reported on the usage queue, written to the ledger
  * by the meter Worker, and read back by an operator from the admin API's
- * usage endpoint. Sign-in on, so the ledger learns each environment's
- * workspace from the directory, and keeps it when the environment is
- * deleted.
+ * usage endpoints: every tenant at once (the Overview), workspaces ranked
+ * or listed, one workspace, one environment. Sign-in on, so the ledger
+ * learns each environment's workspace from the directory, and keeps it
+ * when the environment is deleted.
+ *
+ * The Overview is of every tenant on the stack, so its test runs first and
+ * reads what it changes against what it read before it began.
  *
  * The totals asked for are exact: a report is an hour's whole totals, so
  * one sent twice, or after a newer one, changes nothing, and none is lost.
@@ -221,6 +225,7 @@ const Usage = Schema.Struct({
   from: Schema.String,
   until: Schema.String,
   totals: Meters,
+  previousTotals: Meters,
   series: Schema.Array(Schema.Struct({ start: Schema.String, meters: Meters })),
   storage: Schema.NullOr(
     Schema.Struct({ bytes: Schema.Number, readAt: Schema.String }),
@@ -244,9 +249,9 @@ const usageOf = (cookie: string, environmentId: string, window?: string) =>
   });
 
 /** Asks again every 250 milliseconds until `until` holds, for 40 seconds. */
-const eventually = (
-  read: Effect.Effect<Usage, string>,
-  until: (usage: Usage) => boolean,
+const eventually = <A extends { readonly totals: Record<string, number> }>(
+  read: Effect.Effect<A, string>,
+  until: (usage: A) => boolean,
 ) =>
   read.pipe(
     Effect.flatMap((usage) =>
@@ -256,6 +261,130 @@ const eventually = (
     ),
     Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 160 }),
   );
+
+/** A read of the admin API, decoded; anything but a 200 fails it. */
+const read = <S extends Schema.Decoder<unknown>>(
+  cookie: string,
+  path: string,
+  schema: S,
+) =>
+  Effect.gen(function* () {
+    const sent = yield* admin(cookie, path);
+    if (sent.status !== 200) {
+      return yield* Effect.fail(
+        `${path} answered ${sent.status}: ${sent.text}`,
+      );
+    }
+    return yield* Effect.orDie(Schema.decodeUnknownEffect(schema)(json(sent)));
+  });
+
+const Window = {
+  window: Schema.String,
+  grain: Schema.String,
+  from: Schema.String,
+  until: Schema.String,
+};
+
+const Step = Schema.Struct({ start: Schema.String, meters: Meters });
+
+const WorkspaceRow = Schema.Struct({
+  workspaceId: Schema.NullOr(Schema.String),
+  name: Schema.NullOr(Schema.String),
+  meters: Meters,
+  activeEnvironments: Schema.Number,
+});
+
+/** The admin API's Overview, as sent. */
+const Overview = Schema.Struct({
+  ...Window,
+  totals: Meters,
+  previousTotals: Meters,
+  series: Schema.Array(Step),
+  active: Schema.Struct({
+    environments: Schema.Number,
+    workspaces: Schema.Number,
+  }),
+  directory: Schema.Struct({
+    workspaces: Schema.Number,
+    workspacesCreated: Schema.Number,
+    people: Schema.Number,
+    peopleCreated: Schema.Number,
+    environments: Schema.Number,
+    suspendedEnvironments: Schema.Number,
+  }),
+  busiest: Schema.Array(WorkspaceRow),
+  failing: Schema.Array(WorkspaceRow),
+  storage: Schema.Struct({
+    limitBytes: Schema.Number,
+    largest: Schema.Array(
+      Schema.Struct({
+        environmentId: Schema.String,
+        workspaceId: Schema.NullOr(Schema.String),
+        name: Schema.NullOr(Schema.String),
+        slug: Schema.NullOr(Schema.String),
+        workspaceName: Schema.NullOr(Schema.String),
+        bytes: Schema.Number,
+        readAt: Schema.String,
+      }),
+    ),
+  }),
+  deadLetters: Schema.Struct({
+    total: Schema.Number,
+    recent: Schema.Array(Schema.Unknown),
+  }),
+});
+type Overview = typeof Overview.Type;
+
+const Workspaces = Schema.Struct({
+  ...Window,
+  workspaces: Schema.Array(WorkspaceRow),
+});
+
+const WorkspaceUsage = Schema.Struct({
+  ...Window,
+  workspaceId: Schema.String,
+  name: Schema.NullOr(Schema.String),
+  totals: Meters,
+  previousTotals: Meters,
+  series: Schema.Array(Step),
+  environments: Schema.Array(
+    Schema.Struct({
+      environmentId: Schema.String,
+      name: Schema.NullOr(Schema.String),
+      slug: Schema.NullOr(Schema.String),
+      meters: Meters,
+      storage: Schema.NullOr(
+        Schema.Struct({ bytes: Schema.Number, readAt: Schema.String }),
+      ),
+      lastReportAt: Schema.NullOr(Schema.String),
+      finalReportAt: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
+
+const overviewOf = (cookie: string) =>
+  read(cookie, "/v1/directory/usage/overview", Overview);
+
+const workspaceUsageOf = (cookie: string, workspaceId: string) =>
+  read(cookie, `/v1/directory/usage/workspaces/${workspaceId}`, WorkspaceUsage);
+
+/** Each meter of `a` plus the same of `b`. */
+const plus = (a: Record<string, number>, b: Record<string, number>) => {
+  const sums: Record<string, number> = { ...a };
+  for (const [meter, count] of Object.entries(b)) {
+    sums[meter] = (sums[meter] ?? 0) + count;
+  }
+  return sums;
+};
+
+/** The sum of each meter over some rows. */
+const sumOf = (rows: ReadonlyArray<{ readonly meters: Meters }>) =>
+  rows.reduce<Record<string, number>>(
+    (sums, row) => plus(sums, row.meters),
+    {},
+  );
+
+type Meters = typeof Meters.Type;
 
 /** Whether two records of counts are the same, key for key. */
 const same = (a: Record<string, number>, b: Record<string, number>) =>
@@ -271,15 +400,217 @@ const delivered = (n: number) => ({
 });
 
 /** The sum of each meter over a series. */
-const summed = (usage: Usage) => {
-  const sums: Record<string, number> = {};
-  for (const step of usage.series) {
-    for (const [meter, count] of Object.entries(step.meters)) {
-      sums[meter] = (sums[meter] ?? 0) + count;
+const summed = (usage: {
+  readonly series: ReadonlyArray<{ readonly meters: Meters }>;
+}) => sumOf(usage.series);
+
+test(
+  "the Overview holds every tenant's exact totals and series, ranks the busier workspace first with its name, and the directory's counts move with it",
+  Effect.gen(function* () {
+    const cookie = yield* operatorCookie;
+    const before = yield* overviewOf(cookie);
+
+    const busy = yield* tenantWorkspace("busy", 2);
+    const quiet = yield* tenantWorkspace("quiet", 1);
+    const idle = yield* tenantWorkspace("idle", 0);
+    const created = yield* overviewOf(cookie);
+
+    // Three people, three workspaces and three environments more, all
+    // made in the window.
+    expect(created.directory).toEqual({
+      workspaces: before.directory.workspaces + 3,
+      workspacesCreated: before.directory.workspacesCreated + 3,
+      people: before.directory.people + 3,
+      peopleCreated: before.directory.peopleCreated + 3,
+      environments: before.directory.environments + 3,
+      suspendedEnvironments: before.directory.suspendedEnvironments,
+    });
+
+    const [busyFirst, busySecond] = busy.environments;
+    const [quietOnly] = quiet.environments;
+    if (
+      busyFirst === undefined ||
+      busySecond === undefined ||
+      quietOnly === undefined
+    ) {
+      return yield* Effect.die("the environments were made");
     }
-  }
-  return sums;
-};
+    yield* post(busyFirst.slug, 3);
+    yield* post(busySecond.slug, 2);
+    yield* post(quietOnly.slug, 1);
+
+    const expected = plus(before.totals, delivered(6));
+    const after = yield* eventually(overviewOf(cookie), (overview) =>
+      same(overview.totals, expected),
+    );
+
+    expect(after.window).toBe("24h");
+    expect(after.grain).toBe("hour");
+    expect(after.series).toHaveLength(24);
+    expect(summed(after)).toEqual(after.totals);
+    expect(after.previousTotals).toEqual(before.previousTotals);
+    expect(after.active).toEqual({
+      environments: before.active.environments + 3,
+      workspaces: before.active.workspaces + 2,
+    });
+    expect(after.busiest[0]).toEqual({
+      workspaceId: busy.workspace.id,
+      name: "busy Ltd",
+      meters: delivered(5),
+      activeEnvironments: 2,
+    });
+    expect(after.storage.limitBytes).toBe(10_000_000_000);
+    expect(after.storage.largest.length).toBeLessThanOrEqual(5);
+    expect(after.deadLetters.recent.length).toBeLessThanOrEqual(5);
+    expect(JSON.stringify(after.deadLetters)).not.toContain(`"message"`);
+
+    // Ranked by a meter, the busier first, each with its name.
+    const ranked = yield* read(
+      cookie,
+      "/v1/directory/usage/workspaces?rank=requests&limit=100",
+      Workspaces,
+    );
+    const ours = ranked.workspaces.filter(
+      (row) =>
+        row.workspaceId === busy.workspace.id ||
+        row.workspaceId === quiet.workspace.id,
+    );
+    expect(ours).toEqual([
+      {
+        workspaceId: busy.workspace.id,
+        name: "busy Ltd",
+        meters: delivered(5),
+        activeEnvironments: 2,
+      },
+      {
+        workspaceId: quiet.workspace.id,
+        name: "quiet Ltd",
+        meters: delivered(1),
+        activeEnvironments: 1,
+      },
+    ]);
+
+    // Listed: one row per id, in the order given, none for one with no
+    // usage, and the same for one nobody has heard of.
+    const listed = yield* read(
+      cookie,
+      `/v1/directory/usage/workspaces?ids=${quiet.workspace.id},${idle.workspace.id},org_nobody,${busy.workspace.id}`,
+      Workspaces,
+    );
+    expect(listed.workspaces).toEqual([
+      {
+        workspaceId: quiet.workspace.id,
+        name: "quiet Ltd",
+        meters: delivered(1),
+        activeEnvironments: 1,
+      },
+      {
+        workspaceId: idle.workspace.id,
+        name: "idle Ltd",
+        meters: {},
+        activeEnvironments: 0,
+      },
+      {
+        workspaceId: "org_nobody",
+        name: null,
+        meters: {},
+        activeEnvironments: 0,
+      },
+      {
+        workspaceId: busy.workspace.id,
+        name: "busy Ltd",
+        meters: delivered(5),
+        activeEnvironments: 2,
+      },
+    ]);
+    for (const refused of [
+      "/v1/directory/usage/workspaces",
+      `/v1/directory/usage/workspaces?rank=requests&ids=${busy.workspace.id}`,
+      `/v1/directory/usage/workspaces?ids=${busy.workspace.id}&limit=5`,
+      "/v1/directory/usage/workspaces?rank=requests&limit=0",
+    ]) {
+      expect((yield* admin(cookie, refused)).status).toBe(400);
+    }
+
+    // One workspace: each environment apart, and their sum.
+    const busyUsage = yield* workspaceUsageOf(cookie, busy.workspace.id);
+    expect(busyUsage.name).toBe("busy Ltd");
+    expect(busyUsage.totals).toEqual(delivered(5));
+    expect(busyUsage.previousTotals).toEqual({});
+    expect(busyUsage.series).toHaveLength(24);
+    expect(summed(busyUsage)).toEqual(busyUsage.totals);
+    expect(
+      busyUsage.environments.map((row) => [
+        row.environmentId,
+        row.name,
+        row.slug,
+        row.meters,
+        row.finalReportAt,
+      ]),
+    ).toEqual(
+      // By identifier.
+      (busyFirst.id < busySecond.id ? [0, 1] : [1, 0]).map((n) =>
+        n === 0
+          ? [busyFirst.id, "production-0", busyFirst.slug, delivered(3), null]
+          : [
+              busySecond.id,
+              "production-1",
+              busySecond.slug,
+              delivered(2),
+              null,
+            ],
+      ),
+    );
+    expect(sumOf(busyUsage.environments)).toEqual(busyUsage.totals);
+    // A workspace with no usage yet is answered, with nothing in it.
+    const idleUsage = yield* workspaceUsageOf(cookie, idle.workspace.id);
+    expect(idleUsage.name).toBe("idle Ltd");
+    expect(idleUsage.totals).toEqual({});
+    expect(idleUsage.environments).toEqual([]);
+    const unknown = yield* admin(
+      cookie,
+      "/v1/directory/usage/workspaces/org_nobody",
+    );
+    expect(unknown.status).toBe(404);
+    expect(json(unknown)).toMatchObject({
+      _tag: "WorkspaceUsageNotFound",
+      workspaceId: "org_nobody",
+    });
+
+    // The largest environments are named where the directory has them.
+    const measured = yield* eventually(
+      overviewOf(cookie),
+      (overview) =>
+        overview.storage.largest.some(
+          (entry) => entry.environmentId === busyFirst.id,
+        ) || overview.storage.largest.length === 5,
+    );
+    for (const entry of measured.storage.largest) {
+      if (entry.environmentId === busyFirst.id) {
+        expect(entry).toMatchObject({
+          workspaceId: busy.workspace.id,
+          name: "production-0",
+          slug: busyFirst.slug,
+          workspaceName: "busy Ltd",
+        });
+        expect(entry.bytes).toBeGreaterThan(0);
+      }
+    }
+
+    // Suspending one is counted.
+    const suspended = yield* admin(
+      cookie,
+      `/v1/directory/environments/${quietOnly.id}/suspend`,
+      { reason: "checking the count" },
+    );
+    expect(suspended.status).toBe(200);
+    const afterSuspend = yield* overviewOf(cookie);
+    expect(afterSuspend.directory.suspendedEnvironments).toBe(
+      before.directory.suspendedEnvironments + 1,
+    );
+  }),
+  timeout,
+);
 
 test(
   "an operator reads the exact totals of what each environment counted, a second burst adds exactly, failures included, and environments are kept apart",
@@ -313,6 +644,7 @@ test(
     expect(firstBurst.grain).toBe("hour");
     expect(firstBurst.series).toHaveLength(24);
     expect(summed(firstBurst)).toEqual(firstBurst.totals);
+    expect(firstBurst.previousTotals).toEqual({});
     expect(firstBurst.lastReportAt).not.toBeNull();
     expect(firstBurst.finalReportAt).toBeNull();
     expect(reading.storage?.bytes).toBeGreaterThan(0);
@@ -405,6 +737,26 @@ test(
       expect(usage.totals["requests"]).toBe(requests);
       expect(usage.totals["request_bytes"]).toBe(requests * bodyBytes);
     }
+    // Still in its workspace's usage, marked by its final report, and no
+    // longer named: the directory has forgotten it.
+    const inWorkspace = yield* workspaceUsageOf(cookie, workspace.id);
+    for (const [usage, environment] of [
+      [afterReported, reported],
+      [afterSudden, sudden],
+    ] as const) {
+      expect(
+        inWorkspace.environments.find(
+          (row) => row.environmentId === environment.id,
+        ),
+      ).toMatchObject({
+        name: null,
+        slug: null,
+        meters: usage.totals,
+        finalReportAt: usage.finalReportAt,
+      });
+    }
+    expect(inWorkspace.name).toBe("deleted Ltd");
+    expect(sumOf(inWorkspace.environments)).toEqual(inWorkspace.totals);
     expect(again.status).toBe(204);
     expect(afterAgain.totals).toEqual(afterSudden.totals);
     expect(afterAgain.workspaceId).toBe(workspace.id);

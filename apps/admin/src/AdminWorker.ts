@@ -14,8 +14,11 @@
  * `TenantDirectory`'s `EnvironmentStore`.
  *
  * It binds the Usage database too, the ledger (docs/usage.md): to answer
- * what an environment counted (`UsageReads`, copied into the admin
- * contract by `UsageView.ts`), and to keep a deleted environment's usage.
+ * what environments counted (`UsageReads`: every tenant at once, workspaces
+ * ranked or listed, one workspace, one environment), named from the
+ * directory where it still has them (`TenantDirectory.lookUp`) and copied
+ * into the admin contract by `UsageView.ts`, and to keep a deleted
+ * environment's usage.
  * Before a delete removes the directory's row, the environment's workspace
  * is stored in the ledger (`Ledger.attribute`); the object's purge answers
  * the hours the ledger had not confirmed, as final reports, and they are
@@ -66,10 +69,15 @@ import {
   defaultLogPageSize,
   defaultUsageWindow,
   defaultWindow,
+  defaultUsageRanking,
   EnvironmentUsageNotFound,
   OperatorAuthentication,
   OperatorEnvironment,
+  overviewDeadLetters,
+  overviewStorage,
+  overviewWorkspaces,
   recentDeliveries,
+  WorkspaceUsageNotFound,
 } from "@durablehooks/api/AdminApi";
 import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
 import { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
@@ -114,8 +122,11 @@ import {
   SignupPolicy,
 } from "@durablehooks/tenancy/domain/SignupPolicy";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
+import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Ledger } from "@durablehooks/usage/application/Ledger";
 import { UsageReads } from "@durablehooks/usage/application/UsageReads";
+import { durableObjectStorageLimitBytes } from "@durablehooks/usage/domain/EnvironmentStorage";
+import type { Meter } from "@durablehooks/usage/domain/Meter";
 import * as UsageScope from "@durablehooks/usage/domain/UsageScope";
 import * as UsageWindow from "@durablehooks/usage/domain/UsageWindow";
 import { RuntimeContext, Stage } from "alchemy";
@@ -190,6 +201,10 @@ const signUpList = Config.schema(
   SignupAllowlist,
   "DURABLEHOOKS_SIGNUP_ALLOWLIST",
 ).pipe(Config.withDefault(SignupPolicy.closed));
+
+/** What the Overview ranks workspaces by: what they received, and what failed. */
+const received: Meter = "requests";
+const failed: Meter = "failed";
 
 /** The ways a store (the control database, an object) can fail. */
 type StoreFailure = PersistenceError | EnvironmentClient.EnvironmentUnreachable;
@@ -775,32 +790,182 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           ),
     );
 
+    /** The window a usage read covers, and its range now. */
+    const usageRange = (window: UsageWindow.UsageWindow | undefined) =>
+      Effect.map(DateTime.now, (now) => {
+        const chosen = window ?? defaultUsageWindow;
+        return { window: chosen, range: UsageWindow.rangeOf(chosen, now) };
+      });
+
+    /** The workspaces among usage rows, as the directory names them. */
+    const workspaceIdsOf = (
+      rows: ReadonlyArray<{ readonly workspaceId: string | null }>,
+    ): ReadonlyArray<WorkspaceId> =>
+      rows.flatMap((row) =>
+        row.workspaceId === null ? [] : [WorkspaceId.make(row.workspaceId)],
+      );
+
+    /**
+     * The usage reads: the ledger's numbers, named from the directory
+     * where it still has them. None is logged. Each answers whole or not
+     * at all: a part that cannot be read fails it, and a ledger that
+     * cannot answer is a 503 (`storesUnavailable`), as the control
+     * database is. The directory's own screens read nothing here, so they
+     * answer while the ledger does not.
+     */
     const usageGroup = HttpApiBuilder.group(AdminApi, "usage", (handlers) =>
-      handlers.handle("environment", ({ params, query }) =>
-        Effect.gen(function* () {
-          const window = query.window ?? defaultUsageWindow;
-          const range = UsageWindow.rangeOf(window, yield* DateTime.now);
-          const found = yield* usageReads.environment(
-            params.environmentId,
-            range,
-          );
-          if (Option.isNone(found)) {
-            return yield* new EnvironmentUsageNotFound({
-              environmentId: params.environmentId,
+      handlers
+        .handle("overview", ({ query }) =>
+          asOperator((operator) =>
+            Effect.gen(function* () {
+              const { window, range } = yield* usageRange(query.window);
+              const read = yield* Effect.all(
+                {
+                  totals: usageReads.totals(UsageScope.all, range),
+                  previousTotals: usageReads.totals(
+                    UsageScope.all,
+                    range.previous,
+                  ),
+                  series: usageReads.series(UsageScope.all, range),
+                  active: usageReads.active(UsageScope.all, range),
+                  busiest: usageReads.workspaces(range, {
+                    _tag: "Ranked",
+                    meter: received,
+                    limit: overviewWorkspaces,
+                  }),
+                  failing: usageReads.workspaces(range, {
+                    _tag: "Ranked",
+                    meter: failed,
+                    limit: overviewWorkspaces,
+                  }),
+                  largestStorage: usageReads.largestStorage(overviewStorage),
+                  deadLetters: usageReads.deadLetters(overviewDeadLetters),
+                  directory: directory.sizes(operator, { since: range.from }),
+                  people: people.count(operator, { since: range.from }),
+                },
+                { concurrency: "unbounded" },
+              );
+              const names = yield* directory.lookUp(operator, {
+                workspaceIds: workspaceIdsOf([
+                  ...read.busiest,
+                  ...read.failing,
+                  ...read.largestStorage,
+                ]),
+                environmentIds: read.largestStorage.map(
+                  (entry) => entry.environmentId,
+                ),
+              });
+              return UsageView.overview({
+                ...read,
+                window,
+                range,
+                storageLimitBytes: durableObjectStorageLimitBytes,
+                names: UsageView.namesOf(names),
+              });
+            }),
+          ),
+        )
+        .handle("workspaces", ({ query }) =>
+          asOperator((operator) =>
+            Effect.gen(function* () {
+              const { window, range } = yield* usageRange(query.window);
+              // The query's check lets exactly one of the two through.
+              const rows = yield* usageReads.workspaces(
+                range,
+                query.rank === undefined
+                  ? { _tag: "Listed", workspaceIds: query.ids ?? [] }
+                  : {
+                      _tag: "Ranked",
+                      meter: query.rank,
+                      limit: query.limit ?? defaultUsageRanking,
+                    },
+              );
+              const names = yield* directory.lookUp(operator, {
+                workspaceIds: workspaceIdsOf(rows),
+                environmentIds: [],
+              });
+              return UsageView.workspaces({
+                window,
+                range,
+                workspaces: rows,
+                names: UsageView.namesOf(names),
+              });
+            }),
+          ),
+        )
+        .handle("workspace", ({ params, query }) =>
+          asOperator((operator) =>
+            Effect.gen(function* () {
+              const { window, range } = yield* usageRange(query.window);
+              const scope = UsageScope.workspace(params.workspaceId);
+              const read = yield* Effect.all(
+                {
+                  totals: usageReads.totals(scope, range),
+                  previousTotals: usageReads.totals(scope, range.previous),
+                  series: usageReads.series(scope, range),
+                  environments: usageReads.environments(range, {
+                    _tag: "InWorkspace",
+                    workspaceId: params.workspaceId,
+                  }),
+                },
+                { concurrency: "unbounded" },
+              );
+              const names = yield* directory.lookUp(operator, {
+                workspaceIds: [params.workspaceId],
+                environmentIds: read.environments.map(
+                  (entry) => entry.environmentId,
+                ),
+              });
+              // The ledger holds a workspace only through its
+              // environments; one it has none for and the directory has
+              // not got either is unknown.
+              if (
+                read.environments.length === 0 &&
+                names.workspaces.length === 0
+              ) {
+                return yield* new WorkspaceUsageNotFound({
+                  workspaceId: params.workspaceId,
+                });
+              }
+              return UsageView.workspaceDetail({
+                ...read,
+                workspaceId: params.workspaceId,
+                window,
+                range,
+                names: UsageView.namesOf(names),
+              });
+            }),
+          ),
+        )
+        .handle("environment", ({ params, query }) =>
+          Effect.gen(function* () {
+            const { window, range } = yield* usageRange(query.window);
+            const found = yield* usageReads.environment(
+              params.environmentId,
+              range,
+            );
+            if (Option.isNone(found)) {
+              return yield* new EnvironmentUsageNotFound({
+                environmentId: params.environmentId,
+              });
+            }
+            const scope = UsageScope.environment(params.environmentId);
+            const { series, previousTotals } = yield* Effect.all(
+              {
+                series: usageReads.series(scope, range),
+                previousTotals: usageReads.totals(scope, range.previous),
+              },
+              { concurrency: "unbounded" },
+            );
+            return UsageView.environment({
+              window,
+              range,
+              usage: found.value,
+              previousTotals,
+              series,
             });
-          }
-          const series = yield* usageReads.series(
-            UsageScope.environment(params.environmentId),
-            range,
-          );
-          return UsageView.environment({
-            window,
-            range,
-            usage: found.value,
-            series,
-          });
-        }).pipe(storesUnavailable),
-      ),
+          }).pipe(storesUnavailable),
+        ),
     );
 
     /** Signs an operator in, and records it; anyone else is turned away. */

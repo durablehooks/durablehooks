@@ -40,8 +40,9 @@ are quicker still.
   directory, and what an operator is never shown). `admin.test.ts` also
   covers how the admin Worker serves the control plane's app.
   `usage.test.ts` is usage through the whole pipeline (ingest, the
-  meter, the ledger, the admin API's usage read, a deleted environment's
-  last usage), and `usage-object.test.ts` the object's side alone (its
+  meter, the ledger, the admin API's usage reads: the Overview, workspaces
+  ranked and listed, one workspace, one environment; a deleted
+  environment's last usage), and `usage-object.test.ts` the object's side alone (its
   reports, re-sending, settling, a purge's final reports), on a stack of
   its own with a probe Worker in the meter's place.
 - What a person sees (`dh`'s output or flags, an HTTP response, the
@@ -492,6 +493,20 @@ tests set. The API, ingest and admin Workers all read that switch.
   field by field from tenancy's `Environment` by `entryOf`, so a field added
   to `Environment`, such as its `machine`, reaches the control plane only
   if it is added there too.
+  Usage it reads from the ledger (`UsageReads`), under
+  `/v1/directory/usage`, apart from the directory's endpoints so the
+  directory still answers when the ledger does not: the Overview (every
+  tenant's totals and the window before's, a series, who was active, the
+  directory's sizes from `TenantDirectory.sizes` and `People.count`, the
+  busiest and most failing workspaces, the largest environments against
+  the 10 GB an object may hold, and reports that could not be recorded),
+  workspaces ranked by any meter or listed by id, one workspace with each
+  of its environments, and one environment. `apps/admin/src/UsageView.ts`
+  copies each into the admin contract's own Schemas: counts by meter name,
+  identifiers, times, and names and slugs from the directory
+  (`TenantDirectory.lookUp`), `null` where it no longer has them; of a
+  report that could not be recorded, when, which environment and why,
+  never the message it carried.
   An operator suspends, resumes and deletes an environment through
   `TenantDirectory`, which reaches the object through the
   `EnvironmentStore` port (the admin Worker implements it on

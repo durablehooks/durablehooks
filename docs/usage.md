@@ -5,7 +5,8 @@ already names, "No SQL across environments", with the way out it names: a
 feed from each environment into a store that can be asked about all of
 them.
 
-**What is built.** Slices 1 to 3 of the build plan: the whole pipeline.
+**What is built.** Slices 1 to 4 of the build plan: the whole pipeline,
+and the control plane's reads of it.
 The meter: `contexts/usage` (the domain, and `Metering`, the object's
 side), and in `adapters/sqlite` the `usage_hours` table with its
 backfill, the counts written beside the chart's (`MeterRows.ts`) and
@@ -19,12 +20,12 @@ backfill, the counts written beside the chart's (`MeterRows.ts`) and
 (`UsageReportQueueResource.ts`), `settleUsage` and `usageHours` are calls,
 and a purge keeps and answers the final reports. The meter Worker
 (`apps/meter`) consumes the queue and its dead letters. The admin Worker
-binds `Usage`: it keeps a deleted environment's usage, and answers one
-read, `GET /v1/directory/usage/environments/:environmentId`. Checked by
-`test/integration/usage.test.ts` (the pipeline, on the full stack) and
-`usage-object.test.ts` (the object's side, on a stack of its own). The
-control plane's other reads (slice 4) and its screens (slice 5) are not
-built.
+binds `Usage`: it keeps a deleted environment's usage, and answers the
+reads of section 4 under `/v1/directory/usage` (`UsageView.ts` copies
+them into the admin contract). Checked by
+`test/integration/usage.test.ts` (the pipeline and the reads, on the full
+stack) and `usage-object.test.ts` (the object's side, on a stack of its
+own). The control plane's screens (slice 5) are not built.
 
 **What it is for.** Three things read one set of numbers:
 
@@ -461,22 +462,30 @@ the step `now` is in) into a range; a billing period will be its own.
 
 **The control plane** (`AdminApi`, served by the admin Worker, which binds
 `Usage` and only reads it, but for a deleted environment's final
-reports). One environment's usage is built, in slice 3:
-`GET /v1/directory/usage/environments/:environmentId?window=24h|7d|30d`,
-its totals, a series of every step, its newest storage reading and its
-last and final reports, from the ledger alone (`UsageReads.environment`),
-so a deleted environment is still answered; 404 only for one the ledger
-never heard of. The rest is slice 4:
+reports). Each read takes `window=24h|7d|30d` (24h if left out), answers
+the window's grain, `from` and `until`, and is not logged. Totals come
+with the window just before's (`UsageRange.previous`), so a screen can say
+how a number moved. The ledger's identifiers are named from the directory
+(`TenantDirectory.lookUp`); one it no longer has keeps its identifier and
+a null name. A read answers whole or fails as unavailable: no partial
+answers.
 
-| Question                                                               | For                                   |
-| ---------------------------------------------------------------------- | ------------------------------------- |
-| Totals and a series over 24 hours, 7 days or 30 days, for every tenant | The Overview, the new home            |
-| Workspaces ranked by a meter, or by share failed, over a window        | Overview; sorting the Workspaces list |
-| Totals for a page of workspaces                                        | Columns on the Workspaces list        |
-| One workspace: totals, a series, and each environment's totals         | The workspace screen                  |
-| One environment: its totals by day, and its storage                    | The environment screen                |
-| Environments nearest the storage limit                                 | Overview                              |
-| Reports that could not be recorded                                     | Overview                              |
+| Path (`GET`, under `/v1/directory/usage`)       | Answers                                                                                                                                                                                                                                                                                          | For                                      |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------- |
+| `/overview`                                     | Every tenant's totals, the previous window's and a series; how many environments and workspaces were active; the directory's sizes; the ten busiest workspaces (`requests`) and the ten most failing (`failed`); the five largest environments against 10 GB; reports that could not be recorded | The Overview, the new home               |
+| `/workspaces?rank=<meter>&limit=` or `?ids=a,b` | Workspaces ranked by any meter (at most 100, 10 by default), or one row per id in the order given; each with its meters, active environments and name                                                                                                                                            | Overview; columns on the Workspaces list |
+| `/workspaces/:workspaceId`                      | Its totals, the previous window's, a series, and every environment the ledger holds for it, deleted ones marked by their final report; 404 only when neither the ledger nor the directory knows it                                                                                               | The workspace screen                     |
+| `/environments/:environmentId`                  | Its totals, the previous window's, a series, its newest storage reading, its last and final reports; 404 only for one the ledger never heard of                                                                                                                                                  | The environment screen                   |
+
+The directory's sizes (workspaces, people, environments, how many are
+suspended, and how many workspaces and people were made in the window)
+are counted in the control database, not the ledger, which hears only of
+environments that counted something. The usage reads are separate
+endpoints from the directory's, so the directory's screens answer while
+the ledger does not. A report that could not be recorded is shown by when,
+which environment and why, never by the message it carried. Ranking by
+share failed, which the plan named, is left to the screen: the ranking
+reads a meter, and `failed` beside `delivered` is the share.
 
 The admin API's paths must be none of the public API's, so these go under
 `/v1/directory/usage`. An environment's live counts and newest deliveries

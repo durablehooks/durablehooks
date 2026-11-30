@@ -22,7 +22,7 @@ import {
   WorkspaceId,
 } from "@durablehooks/tenancy/domain/Workspace";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { ControlDatabase } from "./ControlDatabase.ts";
 import { environments } from "./schema.ts";
@@ -40,6 +40,18 @@ const Row = Schema.Struct({
 });
 
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
+
+const decodeCount = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ total: Schema.Int, suspended: Schema.Int })),
+);
+
+/**
+ * The most identifiers one statement's JSON list holds. Several
+ * environments by identifier go as one JSON text value, read with
+ * `json_each`, as `OwnersD1.ts` sends its lists: D1 binds at most 100
+ * values to a statement.
+ */
+export const idsPerStatement = 500;
 
 const toEnvironments = (rows: ReadonlyArray<unknown>) =>
   Effect.map(decodeRows(rows), (decoded) =>
@@ -150,6 +162,31 @@ export const layer = Layer.effect(
       failAs("EnvironmentRepository.listByWorkspace"),
     );
 
+    const findMany = Effect.fn("EnvironmentRepository.findMany")(function* (
+      ids: ReadonlyArray<EnvironmentId>,
+    ) {
+      const found: Array<Environment> = [];
+      for (let start = 0; start < ids.length; start += idsPerStatement) {
+        const rows = yield* db
+          .select()
+          .from(environments)
+          .where(
+            sql`${environments.id} IN (SELECT value FROM json_each(${JSON.stringify(ids.slice(start, start + idsPerStatement))}))`,
+          );
+        found.push(...(yield* toEnvironments(rows)));
+      }
+      return found;
+    }, failAs("EnvironmentRepository.findMany"));
+
+    const count = Effect.fn("EnvironmentRepository.count")(function* () {
+      const rows = yield* decodeCount(
+        yield* db.all(
+          sql`SELECT count(*) AS "total", count(${environments.suspendedAt}) AS "suspended" FROM ${environments}`,
+        ),
+      );
+      return rows[0] ?? { total: 0, suspended: 0 };
+    }, failAs("EnvironmentRepository.count"));
+
     const setSuspendedAt = Effect.fn("EnvironmentRepository.setSuspendedAt")(
       function* (id: EnvironmentId, at: DateTime.Utc | null) {
         yield* db
@@ -188,6 +225,8 @@ export const layer = Layer.effect(
       findById,
       findBySlug,
       listByWorkspace,
+      findMany,
+      count,
       setSuspendedAt,
       setMachine,
       remove,

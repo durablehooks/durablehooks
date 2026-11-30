@@ -72,6 +72,18 @@ export class UsageRange extends Schema.Class<UsageRange>(
     return stepMillis(this.grain);
   }
 
+  /**
+   * The range of the same length and grain that ends where this one
+   * starts: what a number is compared with to say how it moved.
+   */
+  get previous(): UsageRange {
+    return new UsageRange({
+      from: DateTime.makeUnsafe(2 * this.fromMillis - this.untilMillis),
+      until: this.from,
+      grain: this.grain,
+    });
+  }
+
   /** The start of every step in it, oldest first. */
   get buckets(): ReadonlyArray<DateTime.Utc> {
     const all: Array<DateTime.Utc> = [];
