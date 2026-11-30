@@ -19,7 +19,7 @@ import {
 } from "@durablehooks/tenancy/domain/Person";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
-import { and, asc, desc, eq, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import {
   member,
@@ -119,6 +119,18 @@ export const layer = Layer.effect(
       return Option.fromNullishOr((yield* toPeople(rows))[0]);
     }, failAs("PeopleRepository.find"));
 
+    const findByEmails = Effect.fn("PeopleRepository.findByEmails")(function* (
+      emails: ReadonlyArray<string>,
+    ) {
+      if (emails.length === 0) {
+        return [];
+      }
+      const rows = yield* people().where(
+        inArray(sql`lower(${user.email})`, [...emails]),
+      );
+      return yield* toPeople(rows);
+    }, failAs("PeopleRepository.findByEmails"));
+
     const workspacesOf = Effect.fn("PeopleRepository.workspacesOf")(function* (
       id: UserId,
     ) {
@@ -211,6 +223,7 @@ export const layer = Layer.effect(
     return PeopleRepository.of({
       list,
       find,
+      findByEmails,
       workspacesOf,
       sessionsOf,
       endSessions,

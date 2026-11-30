@@ -12,6 +12,8 @@ export const SessionTag = Query.Tag("session");
 export const LogTag = Query.Tag("log");
 /** The addresses that may sign up. */
 export const AllowlistTag = Query.Tag("allowlist");
+/** Who the operators are: the deployment's list, read as the service reads it. */
+export const OperatorsTag = Query.Tag("operators");
 /** People's accounts, their workspaces and their sessions. */
 export const PeopleTag = Query.Tag("people");
 /** Workspaces, their environments, and an environment's state and keys. */

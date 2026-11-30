@@ -8,7 +8,8 @@
  * deploy, and take it back. Taking one back stops new sign-ups only: an
  * account already made with it is untouched, and the question says so.
  * An operator's own address may sign up as well, whatever this screen
- * lists; the operators' list is kept in Cloudflare, not shown here.
+ * lists; the operators' list is kept in Cloudflare, and shown on the
+ * Operators screen.
  */
 import {
   type AllowedAddress,

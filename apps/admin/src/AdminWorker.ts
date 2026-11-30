@@ -515,11 +515,15 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
     );
 
     const operator = HttpApiBuilder.group(AdminApi, "operator", (handlers) =>
-      handlers.handle("whoami", () =>
-        Effect.gen(function* () {
-          return yield* CurrentOperator;
-        }),
-      ),
+      handlers
+        .handle("whoami", () =>
+          Effect.gen(function* () {
+            return yield* CurrentOperator;
+          }),
+        )
+        .handle("list", () =>
+          asOperator((operator) => people.operators(operator)),
+        ),
     );
 
     const log = HttpApiBuilder.group(AdminApi, "log", (handlers) =>

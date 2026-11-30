@@ -327,6 +327,62 @@ describe("People", () => {
   );
 
   it.effect(
+    "the operators are shown in the list's order, each with their account if they have one, and which is the one asking",
+    () =>
+      Effect.gen(function* () {
+        const people = yield* People;
+        yield* threePeople;
+
+        const before = yield* people.operators(operator);
+        // The founder signs up, with the address written as they like.
+        yield* signInSystem.user({
+          id: "user_founder",
+          email: "Founder@Example.test",
+          at: start + 3 * hour,
+        });
+        const after = yield* people.operators(operator);
+
+        expect(
+          before.map((entry) => [entry.email, entry.person?.id ?? null]),
+        ).toEqual([
+          ["operator@example.test", "user_operator"],
+          ["founder@example.test", null],
+        ]);
+        expect(before.map((entry) => entry.you)).toEqual([true, false]);
+        expect(after[1]?.person?.id).toBe(UserId.make("user_founder"));
+        expect(after[1]?.you).toBe(false);
+        // Reading who the operators are is not an action: nothing is logged.
+        expect(yield* lastLogged).toBeUndefined();
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
+  it.effect(
+    "with no operators' list there is nobody to show, and one that cannot be read fails",
+    () =>
+      Effect.gen(function* () {
+        const empty = yield* Effect.gen(function* () {
+          return yield* (yield* People).operators(operator);
+        }).pipe(Effect.provide(controlPlaneLayerWith(OperatorList.fixed(""))));
+        const failed = yield* Effect.gen(function* () {
+          return yield* (yield* People).operators(operator);
+        }).pipe(
+          Effect.provide(
+            controlPlaneLayerWith(
+              Layer.succeed(
+                OperatorList,
+                OperatorList.of({ read: Effect.fail(unreadable) }),
+              ),
+            ),
+          ),
+          Effect.flip,
+        );
+
+        expect(empty).toEqual([]);
+        expect(failed).toBe(unreadable);
+      }),
+  );
+
+  it.effect(
     "are narrowed by a fragment of their address, taken literally",
     () =>
       Effect.gen(function* () {

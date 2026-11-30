@@ -28,6 +28,13 @@ export const parseAddresses = (text: string): ReadonlySet<string> =>
 export class Operators extends Context.Service<
   Operators,
   {
+    /**
+     * The addresses on the list, as they are compared, each once, in the
+     * order the list gives them. For a use case that shows them to an
+     * operator (`People.operators`), never to anyone else.
+     */
+    readonly addresses: Effect.Effect<ReadonlyArray<string>, PersistenceError>;
+
     /** Whether an address is on the list. */
     readonly isOperator: (
       email: string,
@@ -45,6 +52,10 @@ export class Operators extends Context.Service<
     Effect.gen(function* () {
       const list = yield* OperatorList;
 
+      const addresses = Effect.map(list.read, (text) => [
+        ...parseAddresses(text),
+      ]).pipe(Effect.withSpan("Operators.addresses"));
+
       const isOperator = Effect.fn("Operators.isOperator")(function* (
         email: string,
       ) {
@@ -60,7 +71,7 @@ export class Operators extends Context.Service<
           : Option.none();
       });
 
-      return Operators.of({ isOperator, recognise });
+      return Operators.of({ addresses, isOperator, recognise });
     }),
   );
 }

@@ -11,6 +11,12 @@
  * ended. Since a disabled account holds no session, nothing has to check on
  * every request.
  *
+ * It also shows who the operators are: the list of operators, read as the
+ * service reads it now, each address beside the account made with it, if
+ * any. The list is kept where whoever runs the service cannot read it back
+ * (`OperatorList`), so this is the one place it can be seen. Like every
+ * read here it is not logged, and only an operator can ask it.
+ *
  * Disabling does nothing to API keys: a key belongs to an environment, not
  * a person, and keeps working until it is revoked. An operator's account
  * (any address on the list of operators) cannot be disabled here, so the
@@ -18,12 +24,13 @@
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
-import type { Operator } from "../domain/Operator.ts";
+import { normalizeAddress, type Operator } from "../domain/Operator.ts";
 import {
   ActionName,
   type Reason,
   type Target,
 } from "../domain/OperatorAction.ts";
+import { OperatorAddress } from "../domain/OperatorAddress.ts";
 import { maxSessions, Person, PersonDetail } from "../domain/Person.ts";
 import { UserId } from "../domain/UserId.ts";
 import { maxPageSize, OperatorLog } from "./OperatorLog.ts";
@@ -78,6 +85,14 @@ export class People extends Context.Service<
       operator: Operator,
       userId: UserId,
     ) => Effect.Effect<PersonDetail, PersonNotFound | PersistenceError>;
+
+    /**
+     * The addresses on the list of operators, in its order, each with the
+     * account made with it, if any, and which is the operator asking.
+     */
+    readonly operators: (
+      operator: Operator,
+    ) => Effect.Effect<ReadonlyArray<OperatorAddress>, PersistenceError>;
 
     /** Signs a person out everywhere. They can sign in again. */
     readonly endSessions: (
@@ -158,6 +173,27 @@ export class People extends Context.Service<
         });
       });
 
+      const operatorsOf = Effect.fn("People.operators")(function* (
+        operator: Operator,
+      ) {
+        yield* forOperator(operator);
+        const addresses = yield* operators.addresses;
+        const accounts = new Map(
+          (yield* people.findByEmails(addresses)).map(
+            (person) => [normalizeAddress(person.email), person] as const,
+          ),
+        );
+        const you = normalizeAddress(operator.email);
+        return addresses.map(
+          (email) =>
+            new OperatorAddress({
+              email,
+              person: accounts.get(email) ?? null,
+              you: email === you,
+            }),
+        );
+      });
+
       const endSessionsOf = Effect.fn("People.endSessions")(function* (
         operator: Operator,
         input: {
@@ -233,6 +269,7 @@ export class People extends Context.Service<
       return People.of({
         list,
         get,
+        operators: operatorsOf,
         endSessions: endSessionsOf,
         disable: disableAccount,
         enable: enableAccount,

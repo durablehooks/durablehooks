@@ -358,7 +358,11 @@ tests set. The API, ingest and admin Workers all read that switch.
   it in the simulator from the `DURABLEHOOKS_OPERATORS` variable instead,
   so the same binding and code run. A Worker keeps what it read for 30
   seconds (`CachedOperatorList.ts`), so a change applies within that with
-  no deploy; a list that cannot be read lets nobody in, as a 503. Operators sign in on the admin origin, so its cookie is
+  no deploy; a list that cannot be read lets nobody in, as a 503.
+  Cloudflare never shows a secret back, so the control plane's Operators
+  screen (`pages/operators/OperatorsPage.ts`, `GET /v1/operators`,
+  `People.operators`) shows the list as the Worker reads it, read-only,
+  each address beside its account; it is never changed from there. Operators sign in on the admin origin, so its cookie is
   its own: it passes exactly sign-in, sign-out and the session on to the
   API Worker (`apps/admin/src/SignIn.ts`), answers a sign-in for any other
   address as a wrong password without passing it on, and resolves the
