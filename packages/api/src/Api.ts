@@ -27,7 +27,17 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
+import { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
+import {
+  DestinationName,
+  SourceName,
+} from "@durablehooks/routing/domain/Names";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { SecretUnreadable } from "@durablehooks/signatures/application/Cipher";
+import { SecretNotFound } from "@durablehooks/signatures/application/SecretNotFound";
+import { TooManySecrets } from "@durablehooks/signatures/application/TooManySecrets";
+import { KeepPreviousSeconds } from "@durablehooks/signatures/domain/Rolling";
+import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import {
   ApiKeyNotFound,
@@ -486,6 +496,127 @@ export class RelayGroup extends HttpApiGroup.make("relay")
     }),
   ) {}
 
+/**
+ * A secret as a request carries it or an answer gives it: `Redacted`, so it
+ * prints as a placeholder wherever it is shown, and only its JSON is the
+ * text. Some text with nothing around it (a pasted secret's trailing
+ * newline is refused rather than kept), and no longer than any provider's.
+ */
+const SecretText = Schema.Redacted(
+  Schema.String.check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(1024),
+    Schema.isTrimmed(),
+  ),
+);
+
+/**
+ * A destination's signing secret: what every delivery to it is signed
+ * with, in the form Standard Webhooks libraries take (`whsec_...`). An
+ * answer that carries one is sent `no-store`.
+ */
+export class DestinationSecret extends Schema.Class<DestinationSecret>(
+  "@durablehooks/api/DestinationSecret",
+)({
+  destination: Schema.String,
+  secret: SecretText,
+  lastFour: Schema.String,
+  setAt: Schema.DateTimeUtc,
+  setBy: Schema.String,
+}) {}
+
+/** How long to keep the previous secret, in seconds: none to seven days. */
+const KeepPrevious = Schema.Struct({
+  keepPreviousSeconds: Schema.optional(KeepPreviousSeconds),
+});
+
+/**
+ * An environment's secrets (docs/signatures.md): a source's, a provider's
+ * secret its webhooks are checked with, which is set and never shown
+ * again; and a destination's, ours, which every delivery to it is signed
+ * with and which can always be read back.
+ */
+export class SecretsGroup extends HttpApiGroup.make("secrets")
+  .add(
+    HttpApiEndpoint.get("list", "/environments/:environmentId/secrets", {
+      params: { environmentId: EnvironmentId },
+      success: Schema.Array(SecretSummary),
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "List the secrets an environment has, by their last four characters, never the secrets",
+      ),
+    ),
+    HttpApiEndpoint.put(
+      "setSource",
+      "/environments/:environmentId/sources/:source/secret",
+      {
+        params: { environmentId: EnvironmentId, source: SourceName },
+        payload: Schema.Struct({
+          secret: SecretText,
+          ...KeepPrevious.fields,
+        }),
+        success: SecretSummary,
+        error: [TooManySecrets.pipe(HttpApiSchema.status(409)), ...refused],
+      },
+    ).annotateMerge(
+      summary(
+        "Set a source's secret. With keepPreviousSeconds, roll it: the old one is accepted that long beside it",
+      ),
+    ),
+    HttpApiEndpoint.delete(
+      "removeSource",
+      "/environments/:environmentId/sources/:source/secret",
+      {
+        params: { environmentId: EnvironmentId, source: SourceName },
+        error: [SecretNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+      },
+    ).annotateMerge(summary("Remove a source's secret, and any previous one")),
+    HttpApiEndpoint.get(
+      "revealDestination",
+      "/environments/:environmentId/destinations/:destination/secret",
+      {
+        params: { environmentId: EnvironmentId, destination: DestinationName },
+        success: DestinationSecret,
+        error: [
+          DestinationNotFound.pipe(HttpApiSchema.status(404)),
+          SecretUnreadable.pipe(HttpApiSchema.status(500)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary(
+        "Read a destination's signing secret, made the first time it is asked for",
+      ),
+    ),
+    HttpApiEndpoint.post(
+      "rollDestination",
+      "/environments/:environmentId/destinations/:destination/secret/roll",
+      {
+        params: { environmentId: EnvironmentId, destination: DestinationName },
+        payload: KeepPrevious,
+        success: DestinationSecret,
+        error: [
+          DestinationNotFound.pipe(HttpApiSchema.status(404)),
+          TooManySecrets.pipe(HttpApiSchema.status(409)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary(
+        "Give a destination a new signing secret, keeping the old one for keepPreviousSeconds",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Secrets",
+      description:
+        "What a source's webhooks are verified with, and what deliveries to a destination are signed with.",
+    }),
+  ) {}
+
 // `middleware` covers only the groups added before it, so it comes last.
 export class Api extends HttpApi.make("durablehooks")
   .add(SessionGroup)
@@ -498,5 +629,6 @@ export class Api extends HttpApi.make("durablehooks")
   .add(ActivityGroup)
   .add(RoutingGroup)
   .add(RelayGroup)
+  .add(SecretsGroup)
   .middleware(Authentication)
   .annotateMerge(OpenApi.annotations({ title: "Durablehooks API" })) {}

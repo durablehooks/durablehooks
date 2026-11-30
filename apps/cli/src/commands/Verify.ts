@@ -6,8 +6,9 @@
  *
  * The secret is never an argument, which would leave it in the shell's
  * history: it is read from the environment variable `--secret-env` names,
- * or asked for without echo when someone is at the keyboard. It stays
- * `Redacted` until the pattern makes its key.
+ * or asked for without echo when someone is at the keyboard
+ * (`SecretInput.ts`, as `dh secrets` reads one). It stays `Redacted` until
+ * the pattern makes its key.
  *
  * Stdout is the result: each step and the verdict, or with `--json` the
  * check as its Schema encodes it. A check that fails exits 1. What is
@@ -15,11 +16,12 @@
  */
 import { Check } from "@durablehooks/signatures/domain/Check";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
-import { Config, DateTime, Effect, Layer, Option, Result } from "effect";
-import { Command, Flag, Prompt } from "effect/cli";
+import { DateTime, Effect, Layer, Option, Result } from "effect";
+import { Command, Flag } from "effect/cli";
 import { Mac, SecureRandom } from "effect/crypto";
 import * as Body from "../Body.ts";
 import { show } from "../Dh.ts";
+import * as SecretInput from "../SecretInput.ts";
 import * as Send from "../Send.ts";
 import * as Verify from "../Verify.ts";
 
@@ -28,30 +30,23 @@ const Crypto = Mac.layerWebCrypto.pipe(
   Layer.provide(SecureRandom.layerWebCrypto),
 );
 
-/** Whether a person is at the keyboard to be asked for the secret. */
-const interactive = Effect.sync(
-  () => process.stdin.isTTY === true && process.stdout.isTTY === true,
-);
-
 /** The secret: from `--secret-env`, else asked for without echo. */
-const secretOf = Effect.fnUntraced(function* (
+const secretOf = (
   variable: Option.Option<string>,
   preset: Presets.PresetName,
-) {
-  if (Option.isSome(variable)) {
-    const name = variable.value;
-    return yield* Config.Redacted(name).pipe(
-      Effect.mapError(() => Verify.unsetVariable(name)),
-    );
-  }
-  if (!(yield* interactive)) {
-    return yield* Verify.noSecret;
-  }
+) => {
   const { title, secret } = Presets.presetOf(preset);
-  return yield* Prompt.Hidden({
-    message: `${title} ${secret.label.toLowerCase()} (${secret.looksLike})`,
-  }).pipe(Effect.mapError(() => Verify.noSecret));
-});
+  return SecretInput.read(
+    Option.match(variable, {
+      onSome: (name): SecretInput.From => ({ _tag: "Variable", name }),
+      onNone: (): SecretInput.From => ({
+        _tag: "Prompt",
+        message: `${title} ${secret.label.toLowerCase()} (${secret.looksLike})`,
+      }),
+    }),
+    { unset: Verify.unsetVariable, none: Verify.noSecret },
+  );
+};
 
 export const verify = Command.make(
   "verify",

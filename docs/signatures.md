@@ -416,15 +416,27 @@ A `secrets` table in the environment's database: kind (`source` or
 `destination`), name, version, ciphertext, nonce, key version, last four,
 when and by whom it was set, and when it stops being accepted (`NULL` for
 the current one). Verifying tries every secret still accepted; signing
-uses every one.
+uses every one. A rolled secret is kept seven days at most (Stripe's own
+limit), and at most three are accepted at once for one name, the current
+one and two previous: a roll that would keep a fourth is refused
+(`TooManySecrets`, 409), and one that keeps nothing never is. A secret
+past its end is not read, and is deleted by the next change to its name.
 
 - **The key.** One 32-byte key, `DURABLEHOOKS_SECRETS_KEY`, in the
   account's Secrets Store, made by the bootstrap stack and protected there
   as the operators' list is. The environment Worker binds it, read-only,
   and no other Worker does. Locally the stack makes it in the simulator,
-  as it does the operators' list. **[untested: a random value a bootstrap
-  run makes once and keeps in its state; if Alchemy has none, the person
-  running it pipes one in.]**
+  as it does the operators' list, with a fixed development key unless
+  `DURABLEHOOKS_SECRETS_KEY` is set. Alchemy has the resource for it:
+  `Alchemy.Random` generates its value the first time it is applied and
+  keeps it in the stack's state from then on (its provider is in
+  `Cloudflare.providers()`, and Alchemy's own state store makes its
+  encryption key the same way), written as 64 hexadecimal characters. So
+  the bootstrap needs no new input. The key's secret is never adopted,
+  `--adopt` included, so a run that has lost its state stops rather than
+  write a new key over the old one. Checked against Alchemy's source and
+  by running `Random`'s provider in a unit test; applying it to an account
+  is not tested.
 - **Per environment.** The key a row is encrypted with is derived from
   that key and the environment's identifier (HKDF), and the row's kind,
   name and version are bound into the ciphertext, so a row copied to
@@ -438,9 +450,12 @@ uses every one.
   be set again and destinations get new ones. The key version on each row
   is there so the key can be rotated later; rotating it is not built.
 - **The CI token** already has `Secrets Store Write`, which a binding
-  needs, so it needs nothing new. The bootstrap must be run before the
-  slice that binds the key merges, or the deploy stops, as it does for a
-  missing operators' list.
+  needs, so it needs nothing new: a Worker's Secrets Store binding is one
+  more `secrets_store_secret` binding in its script upload (Workers Scripts
+  Write), and the deploy's lookup of the secret reads the store, both on
+  the whole account. The bootstrap must be run before the slice that binds
+  the key merges, or the deploy stops, as it does for a missing operators'
+  list.
 
 ### The API
 
@@ -450,6 +465,7 @@ New groups in `packages/api/src/Api.ts`, above
 | Endpoint                                                       | Does                                                                                                        |
 | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `GET /environments/:id/sources`                                | Each source routing names or a request has come from: how it verifies, its secret's state, a day's verdicts |
+| `GET /environments/:id/secrets`                                | What secrets are set, of sources and destinations: last four, when, by whom, and each previous one's end    |
 | `PUT /environments/:id/sources/:source/secret`                 | Sets the secret; with `keepPreviousSeconds`, rolls it                                                       |
 | `DELETE /environments/:id/sources/:source/secret`              | Removes it                                                                                                  |
 | `POST /environments/:id/sources/:source/test`                  | Signs a body as the source's scheme does and receives it; takes a `fault`                                   |

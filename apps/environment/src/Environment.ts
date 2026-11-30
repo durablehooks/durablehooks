@@ -14,6 +14,11 @@
  * An environment that was deleted keeps an object that holds nothing but a
  * marker saying so (`EnvironmentLive.ts`), and every call to it fails with
  * `EnvironmentGone`, forever.
+ *
+ * Secrets cross as text in the clear, in the calls that set or answer one
+ * (`SetSourceSecretWire`, `RevealedSecretWire`): the boundary is between
+ * two of our own Workers, and nothing on it logs or traces a call's
+ * arguments or result. The API Worker wraps each in `Redacted` on its side.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Presence } from "@durablehooks/api/Presence";
@@ -54,6 +59,16 @@ import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
+import {
+  SecretsKeyUnavailable,
+  SecretUnreadable,
+} from "@durablehooks/signatures/application/Cipher";
+import { SecretNotFound } from "@durablehooks/signatures/application/SecretNotFound";
+import { TooManySecrets } from "@durablehooks/signatures/application/TooManySecrets";
+import { KeepPreviousSeconds } from "@durablehooks/signatures/domain/Rolling";
+import { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
+import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
 import { MeterHour } from "@durablehooks/usage/domain/MeterHour";
 import { SettledHour } from "@durablehooks/usage/domain/SettledHour";
 import { UsageReport } from "@durablehooks/usage/domain/UsageReport";
@@ -89,6 +104,27 @@ export const SinceWire = Schema.toCodecJson(Schema.DateTimeUtc);
 export const SettledHoursWire = Schema.toCodecJson(Schema.Array(SettledHour));
 export const MeterHoursWire = Schema.toCodecJson(Schema.Array(MeterHour));
 export const UsageReportsWire = Schema.toCodecJson(Schema.Array(UsageReport));
+export const SecretSummaryWire = Schema.toCodecJson(SecretSummary);
+export const SecretSummariesWire = Schema.toCodecJson(
+  Schema.Array(SecretSummary),
+);
+/** A source's secret to set: its text, in the clear (see above). */
+export const SetSourceSecretWire = Schema.Struct({
+  source: Schema.String,
+  secret: Schema.NonEmptyString,
+  keepPreviousSeconds: KeepPreviousSeconds,
+  setBy: Schema.String,
+});
+/** A destination's secret to roll, and who asked. */
+export const RollDestinationSecretWire = Schema.Struct({
+  destination: Schema.String,
+  keepPreviousSeconds: KeepPreviousSeconds,
+  setBy: Schema.String,
+});
+/** A destination's current secret: its text, in the clear (see above). */
+export const RevealedSecretWire = Schema.toCodecJson(
+  Schema.Struct({ secret: Schema.NonEmptyString, record: SecretRecord }),
+);
 /** How many hours `usageHours` answers at most. */
 export const UsageHoursLimit = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(1),
@@ -208,6 +244,53 @@ export interface EnvironmentRpc {
   readonly getRouting: () => Call<typeof AppliedRoutingWire>;
 
   /**
+   * Sets a source's secret, for any well-formed source name: a source
+   * needs no declaring. With `keepPreviousSeconds` above 0 it is a roll.
+   * Answers what the source now has, never the secret.
+   */
+  readonly setSourceSecret: (
+    environmentId: EnvironmentId,
+    input: (typeof SetSourceSecretWire)["Encoded"],
+  ) => Call<typeof SecretSummaryWire, TooManySecrets | SecretsKeyUnavailable>;
+
+  /** Removes a source's secret, and the previous ones beside it. */
+  readonly removeSourceSecret: (
+    source: string,
+  ) => Effect.Effect<
+    void,
+    SecretNotFound | EnvironmentGone | PersistenceError,
+    RuntimeContext
+  >;
+
+  /**
+   * A destination's signing secret, made the first time it is asked for.
+   * Only for a destination the routing in force has.
+   */
+  readonly revealDestinationSecret: (
+    environmentId: EnvironmentId,
+    destination: string,
+    setBy: string,
+  ) => Call<
+    typeof RevealedSecretWire,
+    DestinationNotFound | SecretsKeyUnavailable | SecretUnreadable
+  >;
+
+  /**
+   * Gives a destination routing has a new signing secret, the current one
+   * kept for `keepPreviousSeconds`. Answers the new one.
+   */
+  readonly rollDestinationSecret: (
+    environmentId: EnvironmentId,
+    input: (typeof RollDestinationSecretWire)["Encoded"],
+  ) => Call<
+    typeof RevealedSecretWire,
+    DestinationNotFound | TooManySecrets | SecretsKeyUnavailable
+  >;
+
+  /** What secrets are set, of sources and destinations: never a secret. */
+  readonly listSecrets: () => Call<typeof SecretSummariesWire>;
+
+  /**
    * Who is listening through the relay, from the runtime alone: nothing is
    * read from storage or written to it.
    *
@@ -292,5 +375,10 @@ export class Environment extends Cloudflare.DurableObject<
     RequestNotFound,
     DeliveryNotFound,
     PersistenceError,
+    SecretNotFound,
+    TooManySecrets,
+    SecretsKeyUnavailable,
+    SecretUnreadable,
+    DestinationNotFound,
   ],
 }) {}

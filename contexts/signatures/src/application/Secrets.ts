@@ -1,0 +1,481 @@
+/**
+ * The use cases of an environment's secrets, and the only way to them.
+ *
+ * - A **source's** secret is a provider's: a person sets it, and it is
+ *   never shown again, only its last four characters. Setting one where
+ *   one is set replaces it; with a time to keep the old one, it is a roll,
+ *   and the old one stays accepted beside it until then.
+ * - A **destination's** secret is ours: made the first time it is needed
+ *   (a reveal now, a delivery handed out once deliveries are signed), and
+ *   kept by the destination's name for good, so a destination taken out of
+ *   routing and put back has the secret it had. It can be revealed at any
+ *   time and rolled.
+ *
+ * `inForce` and `signingSecrets` are for verifying a webhook and signing a
+ * delivery: every secret accepted at a moment, decrypted, each labelled
+ * current or previous, for a `Scheme` to make keys of.
+ *
+ * A secret is decrypted only when one of those asks, and kept nowhere. No
+ * secret is put in a span, a log line, an error or the change log, whose
+ * events name it by its last four. A key that cannot be read fails the
+ * call (`SecretsKeyUnavailable`): nothing is written unencrypted, and no
+ * secret is ever read as missing for it.
+ *
+ * Encrypting is waited on, and other calls to the environment run
+ * meanwhile, so each change is written only over what it read
+ * (`SecretRepository.write`) and is read and made again when something
+ * else wrote first. Two reveals of a destination at once make one secret.
+ */
+import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import {
+  Array as Arr,
+  Context,
+  DateTime,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Order,
+} from "effect";
+import { SecureRandom } from "effect/crypto";
+import { KeyLabel } from "../domain/KeyLabel.ts";
+import { maxInForce } from "../domain/Rolling.ts";
+import {
+  type SecretEvent,
+  SecretRemoved,
+  SecretRolled,
+  SecretSet,
+} from "../domain/SecretEvent.ts";
+import {
+  type SecretKind,
+  SecretRecord,
+  type StoredSecret,
+} from "../domain/SecretRecord.ts";
+import { type SecretSummary, summarize } from "../domain/SecretSummary.ts";
+import * as SigningSecret from "../domain/SigningSecret.ts";
+import {
+  Cipher,
+  type SecretsKeyUnavailable,
+  type SecretUnreadable,
+} from "./Cipher.ts";
+import { SecretNotFound } from "./SecretNotFound.ts";
+import { SecretRepository, type SecretsOfName } from "./SecretRepository.ts";
+import { TooManySecrets } from "./TooManySecrets.ts";
+
+/** A secret accepted now, decrypted, with how a check names it. */
+export interface SecretInForce {
+  readonly secret: SigningSecret.SigningSecret;
+  /** Its last four and whether it is the current one: `Scheme.key`'s standing. */
+  readonly label: KeyLabel;
+}
+
+/** A destination's current secret, decrypted, with its record. */
+export interface RevealedSecret {
+  readonly secret: SigningSecret.SigningSecret;
+  readonly record: SecretRecord;
+}
+
+/** Who set a secret, and in which environment: every change carries both. */
+interface Setting {
+  readonly environmentId: EnvironmentId;
+  readonly name: string;
+  /** A short label of who asked (`SecretRecord.setBy`). */
+  readonly setBy: string;
+}
+
+const newestFirst = Order.flip(
+  Order.mapInput(Order.Number, (stored: StoredSecret) => stored.record.version),
+);
+
+/** Who made a destination's secret when no person asked for it. */
+export const madeByService = "durablehooks";
+
+/** How often a change is read and made again before giving up. */
+const maxTries = 5;
+
+const changedMeanwhile = (operation: string) =>
+  new PersistenceError({
+    operation,
+    cause: `the secrets changed ${maxTries} times while one was being written`,
+  });
+
+export class Secrets extends Context.Service<
+  Secrets,
+  {
+    /**
+     * Sets a source's secret. With `keepPreviousSeconds` above 0 it is a
+     * roll: the current one stays accepted that long beside the new one.
+     * Answers the source's secrets as they now are.
+     */
+    readonly setSource: (
+      input: Setting & {
+        readonly secret: SigningSecret.SigningSecret;
+        readonly keepPreviousSeconds: number;
+      },
+    ) => Effect.Effect<
+      SecretSummary,
+      TooManySecrets | SecretsKeyUnavailable | PersistenceError
+    >;
+
+    /** Removes a source's secret, and the previous ones beside it. */
+    readonly removeSource: (
+      name: string,
+    ) => Effect.Effect<void, SecretNotFound | PersistenceError>;
+
+    /** A destination's current secret, made the first time it is asked for. */
+    readonly revealDestination: (
+      input: Setting,
+    ) => Effect.Effect<
+      RevealedSecret,
+      SecretsKeyUnavailable | SecretUnreadable | PersistenceError
+    >;
+
+    /**
+     * Gives a destination a new secret, keeping the current one accepted
+     * for `keepPreviousSeconds` (none at 0). Answers the new one.
+     */
+    readonly rollDestination: (
+      input: Setting & { readonly keepPreviousSeconds: number },
+    ) => Effect.Effect<
+      RevealedSecret,
+      TooManySecrets | SecretsKeyUnavailable | PersistenceError
+    >;
+
+    /** What is set, of every kind and name: never a secret. */
+    readonly list: Effect.Effect<
+      ReadonlyArray<SecretSummary>,
+      PersistenceError
+    >;
+
+    /**
+     * Every secret of a name accepted now, decrypted, the current first:
+     * none when it has none. For verifying a webhook from a source.
+     */
+    readonly inForce: (input: {
+      readonly environmentId: EnvironmentId;
+      readonly kind: SecretKind;
+      readonly name: string;
+    }) => Effect.Effect<
+      ReadonlyArray<SecretInForce>,
+      SecretsKeyUnavailable | SecretUnreadable | PersistenceError
+    >;
+
+    /**
+     * Every secret a destination's deliveries are signed with now, the
+     * current first, its first made if it has none. For signing a delivery.
+     */
+    readonly signingSecrets: (input: {
+      readonly environmentId: EnvironmentId;
+      readonly name: string;
+    }) => Effect.Effect<
+      Arr.NonEmptyReadonlyArray<SecretInForce>,
+      SecretsKeyUnavailable | SecretUnreadable | PersistenceError
+    >;
+  }
+>()("@durablehooks/signatures/application/Secrets") {
+  static readonly layer = Layer.effect(
+    Secrets,
+    Effect.gen(function* () {
+      const repository = yield* SecretRepository;
+      const cipher = yield* Cipher;
+      const random = yield* SecureRandom.SecureRandom;
+
+      const generate = SigningSecret.generate().pipe(
+        Effect.provideService(SecureRandom.SecureRandom, random),
+      );
+
+      const annotate = (kind: SecretKind, name: string) =>
+        Effect.annotateCurrentSpan({
+          "durablehooks.secret.kind": kind,
+          "durablehooks.secret.name": name,
+        });
+
+      const currentOf = (found: SecretsOfName) =>
+        found.inForce.find((stored) => stored.record.acceptedUntil === null);
+
+      const decrypt = (environmentId: EnvironmentId, stored: StoredSecret) =>
+        cipher.decrypt(
+          {
+            environmentId,
+            kind: stored.record.kind,
+            name: stored.record.name,
+            version: stored.record.version,
+          },
+          stored.sealed,
+        );
+
+      /**
+       * One attempt at making `secret` the name's current one, over what
+       * `found` read at `now`: refused (`None`) when something was stored
+       * under the name meanwhile. `roll` says the change is a roll, which
+       * the change log tells apart from a set when there was a secret.
+       */
+      const attempt = Effect.fnUntraced(function* (
+        setting: Setting & { readonly kind: SecretKind },
+        found: SecretsOfName,
+        now: DateTime.Utc,
+        options: {
+          readonly secret: SigningSecret.SigningSecret;
+          readonly keepPreviousSeconds: number;
+          readonly roll: boolean;
+        },
+      ) {
+        const { environmentId, kind, name, setBy } = setting;
+        const current = currentOf(found);
+        const previous = found.inForce.filter(
+          (stored) => stored.record.acceptedUntil !== null,
+        );
+        const keeping =
+          current !== undefined && options.keepPreviousSeconds > 0;
+        if (1 + previous.length + (keeping ? 1 : 0) > maxInForce) {
+          const ends = Arr.sort(
+            previous.flatMap((stored) =>
+              stored.record.acceptedUntil === null
+                ? []
+                : [stored.record.acceptedUntil],
+            ),
+            DateTime.Order,
+          );
+          return yield* new TooManySecrets({
+            kind,
+            name,
+            max: maxInForce,
+            freeAt: DateTime.formatIso(ends[0] ?? now),
+          });
+        }
+        const version = found.latestVersion + 1;
+        const sealed = yield* cipher.encrypt(
+          { environmentId, kind, name, version },
+          options.secret,
+        );
+        const until = keeping
+          ? Option.some(
+              DateTime.addDuration(
+                now,
+                Duration.seconds(options.keepPreviousSeconds),
+              ),
+            )
+          : Option.none<DateTime.Utc>();
+        const record = new SecretRecord({
+          kind,
+          name,
+          version,
+          lastFour: SigningSecret.lastFour(options.secret),
+          setAt: now,
+          setBy,
+          acceptedUntil: null,
+        });
+        const event: SecretEvent =
+          current !== undefined && options.roll
+            ? new SecretRolled({
+                kind,
+                name,
+                lastFour: record.lastFour,
+                previousLastFour: current.record.lastFour,
+                previousUntil: Option.getOrNull(until),
+                occurredAt: now,
+              })
+            : new SecretSet({
+                kind,
+                name,
+                lastFour: record.lastFour,
+                occurredAt: now,
+              });
+        const written = yield* repository.write({
+          kind,
+          name,
+          at: now,
+          expectedVersion: found.latestVersion,
+          add: { record, sealed },
+          currentUntil: until,
+          events: [event],
+        });
+        return written ? Option.some(record) : Option.none<SecretRecord>();
+      });
+
+      /** Makes `secret` the name's current one, reading again on a clash. */
+      const put = Effect.fnUntraced(function* (
+        setting: Setting & { readonly kind: SecretKind },
+        options: {
+          readonly secret: SigningSecret.SigningSecret;
+          readonly keepPreviousSeconds: number;
+          readonly roll: boolean;
+        },
+      ) {
+        for (let tried = 0; tried < maxTries; tried++) {
+          const now = yield* DateTime.now;
+          const found = yield* repository.read(setting.kind, setting.name, now);
+          const made = yield* attempt(setting, found, now, options);
+          if (Option.isSome(made)) {
+            return made.value;
+          }
+        }
+        return yield* changedMeanwhile("Secrets.put");
+      });
+
+      /** A destination's current secret, made if it has none. */
+      const destinationCurrent = Effect.fnUntraced(function* (
+        setting: Setting,
+      ) {
+        for (let tried = 0; tried < maxTries; tried++) {
+          const now = yield* DateTime.now;
+          const found = yield* repository.read(
+            "destination",
+            setting.name,
+            now,
+          );
+          const current = currentOf(found);
+          if (current !== undefined) {
+            return {
+              secret: yield* decrypt(setting.environmentId, current),
+              record: current.record,
+            } satisfies RevealedSecret;
+          }
+          const secret = yield* generate;
+          const made = yield* attempt(
+            { ...setting, kind: "destination" },
+            found,
+            now,
+            { secret, keepPreviousSeconds: 0, roll: false },
+          ).pipe(
+            // Nothing is kept beside a first secret, so there are never
+            // too many.
+            Effect.catchTag("TooManySecrets", (error) => Effect.die(error)),
+          );
+          if (Option.isSome(made)) {
+            return { secret, record: made.value } satisfies RevealedSecret;
+          }
+          // Made meanwhile by another call: the next read finds it.
+        }
+        return yield* changedMeanwhile("Secrets.revealDestination");
+      });
+
+      const inForce = Effect.fn("Secrets.inForce")(function* (input: {
+        readonly environmentId: EnvironmentId;
+        readonly kind: SecretKind;
+        readonly name: string;
+      }) {
+        yield* annotate(input.kind, input.name);
+        const found = yield* repository.read(
+          input.kind,
+          input.name,
+          yield* DateTime.now,
+        );
+        // The current one is always the newest version.
+        const ordered = Arr.sort(found.inForce, newestFirst);
+        return yield* Effect.forEach(ordered, (stored) =>
+          Effect.map(
+            decrypt(input.environmentId, stored),
+            (secret): SecretInForce => ({
+              secret,
+              label: new KeyLabel({
+                lastFour: stored.record.lastFour,
+                standing: stored.record.standing,
+              }),
+            }),
+          ),
+        );
+      });
+
+      /** One name's summary as it now is. */
+      const summaryOf = (kind: SecretKind, name: string) =>
+        Effect.gen(function* () {
+          const found = yield* repository.read(kind, name, yield* DateTime.now);
+          const [summary] = summarize(
+            found.inForce.map((stored) => stored.record),
+          );
+          if (summary === undefined) {
+            // Just written, and removed before it could be read back.
+            return yield* new PersistenceError({
+              operation: "Secrets.setSource",
+              cause: "the secret was removed as soon as it was set",
+            });
+          }
+          return summary;
+        });
+
+      return Secrets.of({
+        setSource: Effect.fn("Secrets.setSource")(function* (input) {
+          yield* annotate("source", input.name);
+          yield* put(
+            { ...input, kind: "source" },
+            {
+              secret: input.secret,
+              keepPreviousSeconds: input.keepPreviousSeconds,
+              roll: input.keepPreviousSeconds > 0,
+            },
+          );
+          return yield* summaryOf("source", input.name);
+        }),
+
+        removeSource: Effect.fn("Secrets.removeSource")(function* (name) {
+          yield* annotate("source", name);
+          const now = yield* DateTime.now;
+          const found = yield* repository.read("source", name, now);
+          const current = currentOf(found);
+          if (current === undefined) {
+            return yield* new SecretNotFound({ kind: "source", name });
+          }
+          const removed = yield* repository.remove("source", name, [
+            new SecretRemoved({
+              kind: "source",
+              name,
+              lastFour: current.record.lastFour,
+              occurredAt: now,
+            }),
+          ]);
+          if (removed === 0) {
+            return yield* new SecretNotFound({ kind: "source", name });
+          }
+        }),
+
+        revealDestination: Effect.fn("Secrets.revealDestination")(
+          function* (input) {
+            yield* annotate("destination", input.name);
+            return yield* destinationCurrent(input);
+          },
+        ),
+
+        rollDestination: Effect.fn("Secrets.rollDestination")(
+          function* (input) {
+            yield* annotate("destination", input.name);
+            const secret = yield* generate;
+            const record = yield* put(
+              { ...input, kind: "destination" },
+              {
+                secret,
+                keepPreviousSeconds: input.keepPreviousSeconds,
+                roll: true,
+              },
+            );
+            return { secret, record } satisfies RevealedSecret;
+          },
+        ),
+
+        list: Effect.gen(function* () {
+          return summarize(yield* repository.list(yield* DateTime.now));
+        }).pipe(Effect.withSpan("Secrets.list")),
+
+        inForce,
+
+        signingSecrets: Effect.fn("Secrets.signingSecrets")(function* (input) {
+          const current = yield* destinationCurrent({
+            ...input,
+            setBy: madeByService,
+          });
+          const all = yield* inForce({ ...input, kind: "destination" });
+          return Arr.isReadonlyArrayNonEmpty(all)
+            ? all
+            : Arr.of<SecretInForce>({
+                secret: current.secret,
+                label: new KeyLabel({
+                  lastFour: current.record.lastFour,
+                  standing: "current",
+                }),
+              });
+        }),
+      });
+    }),
+  );
+}

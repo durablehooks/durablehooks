@@ -3,6 +3,9 @@
  * Object inside exactly one Worker's script, and this is that Worker. It
  * serves nothing itself: other Workers bind to the object with
  * `Environment.from(EnvironmentHost)`.
+ *
+ * It is the one Worker the secrets key is bound to (`SecretsKeySecret`):
+ * secrets are encrypted and decrypted only in the object.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Effect, Layer } from "effect";
@@ -28,7 +31,10 @@ export default EnvironmentHost.make(
     };
   }).pipe(
     Effect.provide(
-      EnvironmentLive.pipe(Layer.provide(Cloudflare.Queues.WriteQueueBinding)),
+      EnvironmentLive.pipe(
+        Layer.provide(Cloudflare.Queues.WriteQueueBinding),
+        Layer.provide(Cloudflare.SecretsStore.ReadSecretBinding),
+      ),
     ),
   ),
 );

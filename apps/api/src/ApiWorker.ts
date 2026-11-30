@@ -18,7 +18,10 @@
  * let in by a session cookie must come from the dashboard's origin
  * (`TrustedOrigins.ts`). A store that cannot answer for now
  * is a 503 with `Retry-After` (`Unavailable.ts`, `RetryAfter.ts`); one that
- * failed for good is a 500. This file is the wiring. Sign-in is on unless
+ * failed for good is a 500. An environment's secrets are the object's to
+ * keep: this Worker passes a secret on as it arrived, `Redacted`, says who
+ * set it (`SetBy.ts`), and sends every answer under a secret's path
+ * `no-store` (`NoStore.ts`). This file is the wiring. Sign-in is on unless
  * `DURABLEHOOKS_AUTH=false`, which `bun run dev` sets: with it off, every
  * request is `Anyone` and may reach any environment, which is right for a
  * stack that only its developer can reach and wrong anywhere else.
@@ -29,6 +32,7 @@ import {
   Api,
   Authentication,
   CurrentPrincipal,
+  DestinationSecret,
   defaultPageSize,
   defaultWindow,
   ServiceUnavailable,
@@ -53,6 +57,7 @@ import {
 import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
+import type { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
 import { RuntimeContext, Stage } from "alchemy";
 import { Config, Effect, Layer, Option, Schema } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
@@ -66,9 +71,11 @@ import {
 import { HttpApiBuilder } from "effect/http-api";
 import { Auth, basePath } from "./Auth.ts";
 import * as IngestOrigin from "./IngestOrigin.ts";
+import * as NoStore from "./NoStore.ts";
 import * as Principals from "./Principals.ts";
 import * as RelayUpgrade from "./RelayUpgrade.ts";
 import * as RetryAfter from "./RetryAfter.ts";
+import { setBy } from "./SetBy.ts";
 import { unavailable } from "./Unavailable.ts";
 import * as WebOrigin from "./WebOrigin.ts";
 
@@ -409,6 +416,68 @@ export default ApiWorker.make(
       }),
     );
 
+    /** A destination's secret as the API answers it. */
+    const destinationSecret = (revealed: {
+      readonly secret: DestinationSecret["secret"];
+      readonly record: SecretRecord;
+    }) =>
+      new DestinationSecret({
+        destination: revealed.record.name,
+        secret: revealed.secret,
+        lastFour: revealed.record.lastFour,
+        setAt: revealed.record.setAt,
+        setBy: revealed.record.setBy,
+      });
+
+    const secrets = HttpApiBuilder.group(Api, "secrets", (handlers) =>
+      Effect.gen(function* () {
+        const onEnvironment = yield* reach;
+        return handlers
+          .handle("list", ({ params }) =>
+            onEnvironment(params, (object) => object.listSecrets()),
+          )
+          .handle("setSource", ({ params, payload }) =>
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object.setSourceSecret({
+                  source: params.source,
+                  secret: payload.secret,
+                  keepPreviousSeconds: payload.keepPreviousSeconds ?? 0,
+                  setBy: setBy(who),
+                }),
+              ),
+            ),
+          )
+          .handle("removeSource", ({ params }) =>
+            onEnvironment(params, (object) =>
+              object.removeSourceSecret(params.source),
+            ),
+          )
+          .handle("revealDestination", ({ params }) =>
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object
+                  .revealDestinationSecret(params.destination, setBy(who))
+                  .pipe(Effect.map(destinationSecret)),
+              ),
+            ),
+          )
+          .handle("rollDestination", ({ params, payload }) =>
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object
+                  .rollDestinationSecret({
+                    destination: params.destination,
+                    keepPreviousSeconds: payload.keepPreviousSeconds ?? 0,
+                    setBy: setBy(who),
+                  })
+                  .pipe(Effect.map(destinationSecret)),
+              ),
+            ),
+          );
+      }),
+    );
+
     // Better Auth serves its own endpoints: sign-up, sign-in, sign-out, and
     // the device codes `dh login` asks for.
     const signInRoutes = HttpRouter.add("*", `${basePath}/*`, auth.fetch);
@@ -445,9 +514,11 @@ export default ApiWorker.make(
         // on a tenant's relay.
         RelayUpgrade.layer(objects, principals, Option.toArray(web)),
         RetryAfter.layer,
+        NoStore.layer,
       ).pipe(
         Layer.provide([
           relay,
+          secrets,
           session,
           addresses,
           workspaces,

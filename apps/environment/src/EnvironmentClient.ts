@@ -5,6 +5,10 @@
  * It is the one way to reach an environment's object, because it is the one
  * place that looks the object up in the EU jurisdiction (`Jurisdiction.ts`).
  *
+ * A secret goes to the object as text and comes back as text (see
+ * `Environment.ts`); here it is `Redacted` on both sides of that, so a
+ * caller never holds one that prints.
+ *
  * **Example** (Calling an environment from a Worker)
  *
  * ```ts
@@ -26,7 +30,8 @@ import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import type { SettledHour } from "@durablehooks/usage/domain/SettledHour";
-import { Effect, Option, Predicate, Schema } from "effect";
+import type { SigningSecret } from "@durablehooks/signatures/domain/SigningSecret";
+import { Effect, Option, Predicate, Redacted, Schema } from "effect";
 import type {
   HttpServerError,
   HttpServerRequest,
@@ -55,7 +60,10 @@ import {
   RequestPageWire,
   RequestsQueryWire,
   RequestWire,
+  RevealedSecretWire,
   RoutingDefinitionWire,
+  SecretSummariesWire,
+  SecretSummaryWire,
   SettledHoursWire,
   SinceWire,
   UsageReportsWire,
@@ -98,6 +106,16 @@ const decodeDeliveries = decode(DeliveriesWire);
 const encodeSettledHours = encode(SettledHoursWire);
 const decodeMeterHours = decode(MeterHoursWire);
 const decodeUsageReports = decode(UsageReportsWire);
+const decodeSecretSummary = decode(SecretSummaryWire);
+const decodeSecretSummaries = decode(SecretSummariesWire);
+const decodeRevealedWire = decode(RevealedSecretWire);
+
+/** A destination's secret as the object answered it, made `Redacted`. */
+const decodeRevealed = (wire: unknown) =>
+  Effect.map(decodeRevealedWire(wire), ({ secret, record }) => ({
+    secret: Redacted.make(secret),
+    record,
+  }));
 
 /**
  * The call never got an answer from the environment object: the object could
@@ -239,6 +257,47 @@ export const make = <Stub extends EnvironmentStub>(
 
     getRouting: () =>
       reachable(stub.getRouting()).pipe(Effect.flatMap(decodeRouting)),
+
+    /**
+     * Sets a source's secret; with `keepPreviousSeconds` above 0, rolls
+     * it. `setBy` is a short label of who asked.
+     */
+    setSourceSecret: (input: {
+      readonly source: string;
+      readonly secret: SigningSecret;
+      readonly keepPreviousSeconds: number;
+      readonly setBy: string;
+    }) =>
+      reachable(
+        stub.setSourceSecret(environmentId, {
+          ...input,
+          secret: Redacted.value(input.secret),
+        }),
+      ).pipe(Effect.flatMap(decodeSecretSummary)),
+
+    /** Removes a source's secret, and the previous ones beside it. */
+    removeSourceSecret: (source: string) =>
+      reachable(stub.removeSourceSecret(source)),
+
+    /** A destination's signing secret, made the first time. */
+    revealDestinationSecret: (destination: string, setBy: string) =>
+      reachable(
+        stub.revealDestinationSecret(environmentId, destination, setBy),
+      ).pipe(Effect.flatMap(decodeRevealed)),
+
+    /** A new signing secret for a destination; answers it. */
+    rollDestinationSecret: (input: {
+      readonly destination: string;
+      readonly keepPreviousSeconds: number;
+      readonly setBy: string;
+    }) =>
+      reachable(stub.rollDestinationSecret(environmentId, input)).pipe(
+        Effect.flatMap(decodeRevealed),
+      ),
+
+    /** What secrets are set: never a secret. */
+    listSecrets: () =>
+      reachable(stub.listSecrets()).pipe(Effect.flatMap(decodeSecretSummaries)),
 
     /** Who is listening through the relay, or nobody. */
     presence: () =>

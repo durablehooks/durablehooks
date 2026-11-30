@@ -4,6 +4,11 @@
  * listeners, the wake-ups, where destinations point now, where usage
  * reports go and the database's size are stand-ins, and each records what
  * it was given or is set by the test.
+ *
+ * Secrets have a layer of their own (`SecretsTestLayer`): the real
+ * repository and the real cipher (`AeadCipher`, AES-256-GCM), on a key the
+ * test can make unreadable, with crypto that answers at once
+ * (`CryptoAtOnce`), since the tests move the clock.
  */
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
@@ -45,10 +50,19 @@ import {
   Effect,
   Layer,
   Option,
+  Redacted,
   Ref,
 } from "effect";
 import { SecureRandom } from "effect/crypto";
+import * as AeadCipher from "@durablehooks/secrets-store/AeadCipher";
+import {
+  Cipher,
+  SecretsKeyUnavailable,
+} from "@durablehooks/signatures/application/Cipher";
+import { Secrets } from "@durablehooks/signatures/application/Secrets";
+import { CryptoAtOnce } from "@durablehooks/testing/CryptoAtOnce";
 import * as BunDatabase from "../src/BunDatabase.ts";
+import * as SecretRepositorySqlite from "../src/SecretRepositorySqlite.ts";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
 import * as MeterRepositorySqlite from "../src/MeterRepositorySqlite.ts";
 import * as PauseRepositorySqlite from "../src/PauseRepositorySqlite.ts";
@@ -357,3 +371,52 @@ export const receiveInput = (
   targets: [],
   ...overrides,
 });
+
+/** The secrets key of a test: 32 bytes, all sevens. */
+export const testSecretsKey = new Uint8Array(32).fill(7);
+
+/** Whether the test's secrets key can be read: it can, at first. */
+export class TestSecretsKey extends Context.Service<
+  TestSecretsKey,
+  { readonly readable: Ref.Ref<boolean> }
+>()("@durablehooks/sqlite/test/TestSecretsKey") {
+  static readonly layer = Layer.effect(
+    TestSecretsKey,
+    Effect.map(Ref.make(true), (readable) => ({ readable })),
+  );
+}
+
+/**
+ * The real cipher on the test's key. Encrypting yields first, as WebCrypto
+ * would make a real one wait, so two calls at once both read before either
+ * writes, as they can in an object.
+ */
+const CipherTest = Layer.effect(
+  Cipher,
+  Effect.gen(function* () {
+    const key = yield* TestSecretsKey;
+    const cipher = yield* AeadCipher.make(
+      Effect.flatMap(Ref.get(key.readable), (readable) =>
+        readable
+          ? Effect.succeed(Redacted.make(testSecretsKey))
+          : Effect.fail(
+              new SecretsKeyUnavailable({ message: "The key is unreadable." }),
+            ),
+      ),
+    );
+    return Cipher.of({
+      encrypt: (address, secret) =>
+        Effect.andThen(Effect.yieldNow, cipher.encrypt(address, secret)),
+      decrypt: cipher.decrypt,
+    });
+  }),
+);
+
+/** `Secrets` on a fresh, migrated, in-memory database, and the repository. */
+export const SecretsTestLayer = Secrets.layer.pipe(
+  Layer.provideMerge(SecretRepositorySqlite.layer),
+  Layer.provide(CipherTest),
+  Layer.provideMerge(TestSecretsKey.layer),
+  Layer.provideMerge(BunDatabase.layer({ filename: ":memory:" })),
+  Layer.provideMerge(CryptoAtOnce),
+);

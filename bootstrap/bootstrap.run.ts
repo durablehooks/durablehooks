@@ -5,7 +5,7 @@
  * which names the `durablehooks` profile itself: the default profile is
  * someone's own account.
  *
- * It owns three things:
+ * It owns four things:
  *
  * - The operators' list: the `DURABLEHOOKS_OPERATORS` secret in the
  *   account's Secrets Store, which the admin and API Workers look up and
@@ -19,6 +19,12 @@
  *   Alchemy compares the list with the one it last wrote, not with what
  *   the store holds, so a change made in the Cloudflare dashboard stays
  *   until the bootstrap is run with a different list. Change it only here.
+ * - The key every environment's secrets are encrypted with: the
+ *   `DURABLEHOOKS_SECRETS_KEY` secret in the same store, which the
+ *   environment Worker looks up and reads (`SecretsKeySecret`). It is 32
+ *   random bytes the first run generates and this stack's state keeps
+ *   (`SecretsKey`): no one gives it, no later run changes it, and a run
+ *   that would replace it stops.
  * - CI's Cloudflare token, an account token with exactly what a deploy of
  *   `prod` needs (`CiDeployToken`). Cloudflare shows its value once, when
  *   it is made; Alchemy keeps it in this stack's state and gives it to
@@ -35,10 +41,12 @@
  *
  * Every resource is protected: a plan that would delete or replace one,
  * `alchemy destroy` included, stops before anything is applied. Deleting
- * any of them would stop the service or its deploys. The secret was made
- * by hand before this stack existed, so it is adopted, whoever made it:
- * Cloudflare keeps no owner on a secret, and a secret of that name in that
- * store is the list. GitHub's environment and secrets need no adopting:
+ * any of them would stop the service or its deploys. The operators' list
+ * was made by hand before this stack existed, so it is adopted, whoever
+ * made it: Cloudflare keeps no owner on a secret, and a secret of that name
+ * in that store is the list. The secrets key is the opposite, never
+ * adopted: a key this stack did not make is one whose value it does not
+ * hold, and writing its own over it would lose every stored secret. GitHub's environment and secrets need no adopting:
  * GitHub's API creates or replaces them alike. The token cannot be
  * adopted, as Cloudflare never shows an existing token's value again, so
  * the first run makes a new one and the token made by hand is revoked by
@@ -70,6 +78,7 @@ import {
   Schema,
 } from "effect";
 import { ciDeployPolicies } from "./src/CiDeployToken.ts";
+import { secretsKey } from "./src/SecretsKey.ts";
 
 /** The one stage, as `bun run bootstrap` names it. */
 const stage = "prod";
@@ -175,6 +184,8 @@ export default Alchemy.Stack(
       comment:
         "Who may use the control plane. Set by the bootstrap stack (bun run bootstrap): change it there, not here.",
     }).pipe(Alchemy.AdoptPolicy.adopt(true));
+
+    yield* secretsKey;
 
     const token = yield* Cloudflare.ApiToken.AccountApiToken("CiDeployToken", {
       name: "durablehooks-ci-deploy",

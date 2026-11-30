@@ -21,6 +21,7 @@ import { Database } from "../src/Database.ts";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
 import * as MeterRepositorySqlite from "../src/MeterRepositorySqlite.ts";
 import * as RequestRepositorySqlite from "../src/RequestRepositorySqlite.ts";
+import * as SecretRepositorySqlite from "../src/SecretRepositorySqlite.ts";
 import { migrationsFolder } from "../src/migrations.ts";
 import { relations } from "../src/schema.ts";
 
@@ -696,6 +697,56 @@ describe("Migrations", () => {
         expect(yield* db.all(oldestWaiting)).toEqual([
           { sentAt: 8758 * 3600000 },
         ]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "a name's secrets, and its newest version, are read by the table's key, with no statistics gathered",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        // 300 names of each kind, three versions each, the oldest ended.
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1800)
+          INSERT INTO secrets
+            (kind, name, version, ciphertext, nonce, key_version, last_four,
+             set_at, set_by, accepted_until)
+          SELECT CASE WHEN i % 2 = 0 THEN 'source' ELSE 'destination' END,
+                 printf('name%03d', (i - 1) / 6), ((i - 1) / 2) % 3 + 1,
+                 x'00', x'00', 1, 'abcd', i, 'test',
+                 CASE ((i - 1) / 2) % 3 WHEN 2 THEN NULL WHEN 1 THEN 5000 ELSE 10 END
+          FROM n
+        `;
+
+        const read = SecretRepositorySqlite.readQuery(
+          db,
+          "source",
+          "name007",
+          DateTime.makeUnsafe(1000),
+        );
+        const latest = SecretRepositorySqlite.latestQuery(
+          db,
+          "source",
+          "name007",
+        );
+        const readPlan = (yield* planOf(db, read.getSQL())).join("\n");
+        const latestPlan = (yield* planOf(db, latest.getSQL())).join("\n");
+        const found = yield* read;
+
+        for (const plan of [readPlan, latestPlan]) {
+          expect(plan).toMatch(
+            /SEARCH secrets USING (COVERING )?INDEX sqlite_autoindex_secrets_1 \(kind=\? AND name=\?\)/,
+          );
+          expect(plan).not.toMatch(/SCAN secrets/);
+        }
+        // The current one and the previous one not yet ended, newest first.
+        expect(found.map((row) => [row.version, row.acceptedUntil])).toEqual([
+          [3, null],
+          [2, 5000],
+        ]);
+        expect(yield* latest).toEqual([{ latest: 3 }]);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 });

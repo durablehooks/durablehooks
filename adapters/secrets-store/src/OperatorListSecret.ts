@@ -28,67 +28,11 @@
  * Secrets Store binding can only read, so no Worker can change the list.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { AlchemyContext, RuntimeContext } from "alchemy";
-import * as Output from "alchemy/Output";
-import { findProvider } from "alchemy/Provider";
-import { Config, ConfigProvider, Effect, Option, Redacted } from "effect";
+import { RuntimeContext } from "alchemy";
+import { Config, ConfigProvider, Effect, Redacted } from "effect";
+import * as AccountSecret from "./AccountSecret.ts";
 import * as CachedOperatorList from "./CachedOperatorList.ts";
-import { secretName, storeName } from "./OperatorListSecretName.ts";
-
-/** How the secret is made: the bootstrap stack, with the list in the shell. */
-const runBootstrap = [
-  "Make it with the bootstrap stack, from the shell, with the operators' addresses separated by commas, then deploy again:",
-  `  ${secretName}=you@example.com bun run bootstrap`,
-  'See "Setting it up, once" in CONTRIBUTING.md.',
-];
-
-const noStore = [
-  `The account has no Secrets Store named ${storeName}, so it has no ${secretName} secret: the list of the control plane's operators.`,
-  "`bun alchemy state bootstrap --backend cloudflare` makes the store.",
-  ...runBootstrap,
-].join("\n");
-
-const noSecret = (storeId: string) =>
-  [
-    `The account's Secrets Store (${storeId}) has no secret named ${secretName}: the list of the control plane's operators.`,
-    ...runBootstrap,
-  ].join("\n");
-
-/**
- * The account's store, found while the stack is planned, with the secret
- * checked to be in it. Alchemy's own lookup of a missing secret stops the
- * deploy too, but names neither what is missing nor how to make it; this
- * asks the same providers first, and stops with both.
- */
-const accountStoreId = Output.fromEffect(
-  Effect.gen(function* () {
-    const stores = yield* findProvider(Cloudflare.SecretsStore.Store, "live");
-    const secrets = yield* findProvider(Cloudflare.SecretsStore.Secret, "live");
-    if (stores.lookup === undefined || secrets.lookup === undefined) {
-      return yield* Effect.die(
-        new Error("Alchemy can no longer look up a Secrets Store secret."),
-      );
-    }
-    const store = yield* stores.lookup({ name: storeName });
-    if (store === undefined) {
-      return yield* Effect.die(new Error(noStore));
-    }
-    const secret = yield* secrets.lookup({
-      storeId: store.storeId,
-      name: secretName,
-    });
-    if (secret === undefined) {
-      return yield* Effect.die(new Error(noSecret(store.storeId)));
-    }
-    return store.storeId;
-  }).pipe(Effect.orDie),
-);
-
-/** The secret on a deployed stage: looked up, never created or changed. */
-const lookedUp = Cloudflare.SecretsStore.Secret.lookup({
-  storeId: accountStoreId,
-  name: secretName,
-});
+import { secretName } from "./OperatorListSecretName.ts";
 
 /**
  * The list a local stack starts with, from the environment of the process
@@ -108,32 +52,27 @@ const localList = Effect.gen(function* () {
     ConfigProvider.ConfigProvider,
     Effect.sync(() => ConfigProvider.fromEnv()),
   ),
+  Effect.orDie,
+  Effect.map((list) => Redacted.make(list)),
 );
 
 /**
- * The secret on a local stack: a store and a secret of the stack's own, in
- * the simulator. Both Workers declare it; Alchemy keeps the first.
+ * Which secret this stack binds: looked up when deployed, made from
+ * `localList` locally (`AccountSecret`). Both Workers declare it; Alchemy
+ * keeps the first.
  */
-const managed = Effect.gen(function* () {
-  const store = yield* Cloudflare.SecretsStore.Store("OperatorsStore");
-  return yield* Cloudflare.SecretsStore.Secret(secretName, {
-    store,
-    name: secretName,
-    value: Redacted.make(yield* localList),
-  });
-});
-
-/**
- * Which secret this stack binds. While a deployed Worker runs there is no
- * `AlchemyContext`, and the lookup, which is inert there, stands in: a
- * running Worker only needs the name the secret is bound under, which is
- * the same either way.
- */
-const declared = Effect.gen(function* () {
-  const context = yield* Effect.serviceOption(AlchemyContext);
-  return Option.exists(context, (alchemy) => alchemy.dev)
-    ? yield* managed
-    : lookedUp;
+const declared = AccountSecret.declare({
+  name: secretName,
+  what: "the list of the control plane's operators.",
+  howToMake: [
+    "Make it with the bootstrap stack, from the shell, with the operators' addresses separated by commas, then deploy again:",
+    `  ${secretName}=you@example.com bun run bootstrap`,
+    'See "Setting it up, once" in CONTRIBUTING.md.',
+  ],
+  localValue: localList,
+  // The name it had before there was a second secret, so a local stage's
+  // state is unchanged.
+  localStore: "OperatorsStore",
 });
 
 /**

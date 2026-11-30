@@ -341,6 +341,44 @@ export const usageFlush = sqliteTable("usage_flush", {
   unconfirmedSends: integer("unconfirmed_sends").notNull().default(0),
 });
 
+/**
+ * The environment's secrets: a provider's, set for a source, and ours,
+ * made for a destination (`@durablehooks/signatures`). Each is encrypted
+ * by the `Cipher`, bound to this environment, its kind, its name and its
+ * version, so a row copied anywhere else does not decrypt. A secret rolled
+ * keeps its old version beside the new one until `accepted_until`.
+ */
+export const secrets = sqliteTable(
+  "secrets",
+  {
+    /** `source` or `destination`. */
+    kind: text("kind").notNull(),
+    /** The source's or the destination's name in routing. */
+    name: text("name").notNull(),
+    /** Counts up from 1 for each secret set under this kind and name. */
+    version: integer("version").notNull(),
+    /** The secret encrypted, with its authentication tag. */
+    ciphertext: bytes("ciphertext").notNull(),
+    /** The nonce it was encrypted with, never used for another. */
+    nonce: bytes("nonce").notNull(),
+    /** Which version of the key encrypted it, so the key can be rotated. */
+    keyVersion: integer("key_version").notNull(),
+    /** What is shown in its place: its last four characters. */
+    lastFour: text("last_four").notNull(),
+    /** Milliseconds since the Unix epoch. */
+    setAt: integer("set_at").notNull(),
+    /** Who set it: a label the caller gave. */
+    setBy: text("set_by").notNull(),
+    /**
+     * When it stops being accepted, in milliseconds since the Unix epoch.
+     * `NULL` for the current secret of its kind and name.
+     */
+    acceptedUntil: integer("accepted_until"),
+  },
+  // Every read is of one kind and name, which this is the key of.
+  (table) => [primaryKey({ columns: [table.kind, table.name, table.version] })],
+);
+
 export const relations = defineRelations({
   requests,
   changeLog,
@@ -352,4 +390,5 @@ export const relations = defineRelations({
   deliveryStats,
   usageHours,
   usageFlush,
+  secrets,
 });

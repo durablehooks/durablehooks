@@ -35,6 +35,12 @@
  * tests, the stack makes it in the simulator from `DURABLEHOOKS_OPERATORS`
  * in its environment.
  *
+ * The key environments' secrets are encrypted with,
+ * `DURABLEHOOKS_SECRETS_KEY`, is kept the same way: made once by the
+ * bootstrap stack, looked up when deployed, made in the simulator locally
+ * (from the variable if set, else a development key), and bound to the
+ * environment Worker alone (`adapters/secrets-store`'s `SecretsKeySecret`).
+ *
  * The `prod` stage keeps its state in Cloudflare's state store, because it
  * is deployed from CI, whose runners start with an empty `.alchemy/`. That
  * state also holds the secret Better Auth signs sessions with, so a deploy

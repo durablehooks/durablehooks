@@ -16,6 +16,10 @@ import type { DeliveryNotFound } from "@durablehooks/delivery/application/Delive
 import type { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import type { Forbidden } from "@durablehooks/tenancy/application/Access";
 import type { ApiKeyNotFound } from "@durablehooks/tenancy/application/ApiKeys";
+import type { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
+import type { SecretUnreadable } from "@durablehooks/signatures/application/Cipher";
+import type { SecretNotFound } from "@durablehooks/signatures/application/SecretNotFound";
+import type { TooManySecrets } from "@durablehooks/signatures/application/TooManySecrets";
 import { Console, Effect, type Schema } from "effect";
 import type { CliError } from "effect/cli";
 import type { HttpClientError } from "effect/http";
@@ -24,6 +28,7 @@ import type { CredentialsUnreadable } from "./Credentials.ts";
 import type { SignInError } from "./DeviceSignIn.ts";
 import { localStack, type SessionEnded } from "./Dh.ts";
 import type { ReplayUsage } from "./Replay.ts";
+import type { SecretsUsage } from "./Secrets.ts";
 import type { IngestRefused, IngestUnreachable, SendUsage } from "./Send.ts";
 import type { SelectionUnclear, WorkspaceUnclear } from "./Selection.ts";
 import type { VerifyUsage } from "./Verify.ts";
@@ -40,6 +45,11 @@ export type Failure =
   | RequestNotFound
   | DeliveryNotFound
   | ApiKeyNotFound
+  | SecretNotFound
+  | DestinationNotFound
+  | TooManySecrets
+  | SecretUnreadable
+  | SecretsUsage
   | ConfigFileError
   | ServiceUnavailable
   | Unauthorized
@@ -87,6 +97,22 @@ export const handled = <A, R>(
         exitWith(`No delivery ${error.id} in this environment.`),
       ApiKeyNotFound: (error) =>
         exitWith(`No API key ${error.id} in this environment.`),
+      SecretNotFound: (error) => exitWith(`${error.name} has no secret set.`),
+      DestinationNotFound: (error) =>
+        exitWith(
+          `No destination ${error.name} in this environment's routing. A destination's secret is for a destination routing has: add it to the config file and run \`dh apply\`.`,
+        ),
+      TooManySecrets: (error) =>
+        exitWith(
+          `${error.name} already has ${error.max} secrets accepted at once. Roll it without --keep, which replaces the current one, or after ${error.freeAt}, when the oldest one ends.`,
+        ),
+      SecretUnreadable: (error) =>
+        exitWith(
+          error.kind === "source"
+            ? `${error.name}'s secret could not be decrypted. Set it again with \`dh secrets set ${error.name}\`.`
+            : `${error.name}'s signing secret could not be decrypted. Make a new one with \`dh secrets roll --destination ${error.name}\`.`,
+        ),
+      SecretsUsage: (error) => exitWith(error.message),
       ConfigFileError: (error) => exitWith(`${error.path}\n${error.message}`),
       ServiceUnavailable: (error) => exitWith(error.message),
       Unauthorized: (error) =>

@@ -287,6 +287,20 @@ bootstrap compares the list with the one it last wrote, not with what the
 store holds, so an edit made in the Cloudflare dashboard stays until the
 bootstrap runs with a different list: change the list only this way.
 
+An environment's secrets (a provider's secret set for a source, and the
+signing secret of each destination) are kept in its own database,
+encrypted with a key derived from one key in the same Secrets Store,
+`DURABLEHOOKS_SECRETS_KEY`. The bootstrap stack makes it, once: 32 random
+bytes it generates on its first run and keeps in its state. Nobody gives
+it, nobody sees it, and no later run changes it. Only the environment
+Worker binds it. A deploy to an account without it stops and says to run
+the bootstrap. Losing it, or replacing it, makes every stored secret
+unreadable: providers' secrets would have to be set again, and every
+destination would get a new signing secret. Locally the stack makes it in
+the simulator, as it makes the operators' list, with a development key
+unless `DURABLEHOOKS_SECRETS_KEY` is set (64 hexadecimal characters, such
+as `openssl rand -hex 32` prints).
+
 The deploy needs no Worker's address: the stack gives each Worker the
 addresses of the others that Alchemy reports, `workers.dev` ones without a
 domain and the domain's with `DURABLEHOOKS_DOMAIN`.
@@ -327,8 +341,9 @@ sent with every request.
 
 What `prod` is deployed into, and cannot make for itself, is a stack of
 its own, `bootstrap/bootstrap.run.ts`, run by hand from a laptop, never by
-CI. It owns the operators' list; CI's Cloudflare token, an account API
-token named `durablehooks-ci-deploy`; and the repository's `production`
+CI. It owns the operators' list; the key environments' secrets are
+encrypted with; CI's Cloudflare token, an account API token named
+`durablehooks-ci-deploy`; and the repository's `production`
 environment, from which only `main` may deploy, with the secrets
 `CLOUDFLARE_API_TOKEN` (that token) and `CLOUDFLARE_ACCOUNT_ID`. Its state
 is in Cloudflare's state store, beside `prod`'s, so any laptop signed in
@@ -357,6 +372,11 @@ cannot use the OAuth sign-in a laptop does: there is no browser, and with
 
 Every resource of the bootstrap is protected: a plan that would delete or
 replace one, `alchemy destroy` included, stops before anything is applied.
+The secrets key is also never adopted, even with `--adopt`: a run that
+finds a `DURABLEHOOKS_SECRETS_KEY` it did not make (its state lost, or the
+key made by hand) stops rather than write a new key over it. Its only
+other copy is the bootstrap's state, since Cloudflare never shows a secret
+back, so that state is not to be deleted.
 
 ### Setting it up, once
 
@@ -389,7 +409,13 @@ replace one, `alchemy destroy` included, stops before anything is applied.
    ```
 
    Then sign up on the site with an operator's address: it needs no
-   allowlist.
+   allowlist. The first run also makes the secrets key, which needs
+   nothing given: a later run keeps it.
+
+   An account bootstrapped before the secrets key existed needs only the
+   same command, run again with the list as it is, before the change
+   that binds the key is deployed: that run makes the key and changes
+   nothing else.
 
    An account and a repository set up by hand, before the bootstrap
    existed, need nothing more for its first run. It takes the

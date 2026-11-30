@@ -60,6 +60,16 @@
  * hands the environment's last usage to the usage queue, and keeps it in
  * the marker (`purgeStorage`).
  *
+ * **Secrets** (`@durablehooks/signatures`, docs/signatures.md) are kept
+ * encrypted in the environment's database, under a key derived from the
+ * one secrets key the host Worker binds (`SecretsKeySecret`), which is
+ * read the first time a secret is encrypted or decrypted and then kept for
+ * the instance's life. The key derived is the environment's own, so the
+ * calls that encrypt or decrypt carry the environment's identifier, and
+ * one this object was not told before is kept as `receive`'s is
+ * (`ownId`). A destination's secret is revealed or rolled only for a
+ * destination routing has now; a source's may be set for any source name.
+ *
  * The retry schedule is the default unless the deployment sets
  * `DURABLEHOOKS_RETRY_SECONDS`: whole seconds, one wait per retry, separated
  * by commas (`30,120,600`). Empty means no retries. The tests set it to
@@ -112,8 +122,15 @@ import * as RequestRepositorySqlite from "@durablehooks/sqlite/RequestRepository
 import * as RoutingRepositorySqlite from "@durablehooks/sqlite/RoutingRepositorySqlite";
 import * as MeterRepositorySqlite from "@durablehooks/sqlite/MeterRepositorySqlite";
 import * as RecordedEnvironmentId from "@durablehooks/sqlite/RecordedEnvironmentId";
+import * as SecretRepositorySqlite from "@durablehooks/sqlite/SecretRepositorySqlite";
 import * as StatsRepositorySqlite from "@durablehooks/sqlite/StatsRepositorySqlite";
 import { relations } from "@durablehooks/sqlite/schema";
+import * as AeadCipher from "@durablehooks/secrets-store/AeadCipher";
+import * as SecretsKeySecret from "@durablehooks/secrets-store/SecretsKeySecret";
+import { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
+import { Cipher } from "@durablehooks/signatures/application/Cipher";
+import { Secrets } from "@durablehooks/signatures/application/Secrets";
+import * as SigningSecret from "@durablehooks/signatures/domain/SigningSecret";
 import { FlushPolicy } from "@durablehooks/usage/application/FlushPolicy";
 import { Metering } from "@durablehooks/usage/application/Metering";
 import { StorageSize } from "@durablehooks/usage/application/StorageSize";
@@ -133,9 +150,10 @@ import {
   Effect,
   Layer,
   Option,
+  Redacted,
   Schema,
 } from "effect";
-import { SecureRandom } from "effect/crypto";
+import { Aead, Kdf, SecureRandom } from "effect/crypto";
 import { HttpServerResponse } from "effect/http";
 import * as Alarm from "./Alarm.ts";
 import { DeliveryDispatch } from "./DispatchQueueResource.ts";
@@ -170,7 +188,12 @@ import {
   RequestPageWire,
   RequestsQueryWire,
   RequestWire,
+  RevealedSecretWire,
+  RollDestinationSecretWire,
   RoutingDefinitionWire,
+  SecretSummariesWire,
+  SecretSummaryWire,
+  SetSourceSecretWire,
   SettledHoursWire,
   SinceWire,
   UsageHoursLimit,
@@ -190,6 +213,22 @@ const encode = <S extends Schema.Top>(schema: S) => {
   return (value: S["Type"]) => Effect.orDie(encodeValue(value));
 };
 
+/**
+ * An input that carries a secret, decoded as `decode` does, except that
+ * one that does not decode dies without saying what it was: a Schema's
+ * message quotes the value it refused, which would be the secret.
+ */
+const decodeSecretInput = <S extends Schema.Top>(schema: S) => {
+  const decodeUnknown = Schema.decodeUnknownEffect(schema);
+  return (input: unknown) =>
+    decodeUnknown(input).pipe(
+      Effect.mapError(
+        () => new Error("an input carrying a secret did not decode"),
+      ),
+      Effect.orDie,
+    );
+};
+
 const decodeIncoming = decode(IncomingRequest);
 const decodeRequestsQuery = decode(RequestsQueryWire);
 const decodeDeliveriesQuery = decode(DeliveriesQueryWire);
@@ -204,6 +243,10 @@ const decodeReplayQuery = decode(ReplayQueryWire);
 const decodeDestinationName = decode(Schema.NullOr(Schema.String));
 const decodeSettledHours = decode(SettledHoursWire);
 const decodeUsageHoursLimit = decode(UsageHoursLimit);
+const decodeSetSourceSecret = decodeSecretInput(SetSourceSecretWire);
+const decodeRollDestination = decode(RollDestinationSecretWire);
+const decodeSourceName = decode(SourceName);
+const decodeText = decode(Schema.String);
 // What a marker holds was written by this code: one that does not decode
 // is a defect, as any other value of ours that does not.
 const decodeUsageReports = decode(UsageReportsWire);
@@ -227,6 +270,9 @@ const encodePausedSince = encode(PausedSinceWire);
 const encodeMeterHours = encode(MeterHoursWire);
 const encodeUsageReports = encode(UsageReportsWire);
 const encodeUsageReportMessage = encode(UsageReportMessage);
+const encodeSecretSummary = encode(SecretSummaryWire);
+const encodeSecretSummaries = encode(SecretSummariesWire);
+const encodeRevealed = encode(RevealedSecretWire);
 
 const decodeStoredEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 
@@ -269,6 +315,25 @@ const deliveryTarget = (target: Target) => ({
   via: target.via,
 });
 
+/**
+ * Whether a secret may be set for a source. Any may, for now: routing does
+ * not yet say how a source verifies. Once it does, this reads the source's
+ * scheme from routing and refuses a secret its pattern cannot make a key
+ * of (`Scheme.key`, `InvalidSecret`), so a wrong secret is refused when it
+ * is set rather than when the first webhook arrives.
+ */
+const checkSourceSecret = (
+  _definition: RoutingDefinition,
+  _source: SourceName,
+  _secret: SigningSecret.SigningSecret,
+): Effect.Effect<void> => Effect.void;
+
+/** The crypto secrets are encrypted with: WebCrypto, as a Worker has it. */
+const SecretsCrypto = Layer.mergeAll(
+  Aead.layerWebCrypto,
+  Kdf.layerWebCrypto,
+).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
+
 /** Where a webhook from the source a path names goes, in this routing. */
 const targetsOf = (definition: RoutingDefinition, source: string | null) =>
   source !== null && isSourceName(source)
@@ -298,6 +363,9 @@ export default Environment.make(
     );
     const dispatch = yield* Cloudflare.Queues.WriteQueue(DeliveryDispatch);
     const usageQueue = yield* Cloudflare.Queues.WriteQueue(UsageReportQueue);
+    // The secrets key: bound to this Worker alone, read when first needed
+    // and kept for the instance's life.
+    const secretsKey = yield* SecretsKeySecret.bind;
     const state = yield* Cloudflare.DurableObjectState;
     // A setting that is not a list of whole seconds is a broken deployment.
     const RetryPolicyLive = Option.match(yield* Effect.orDie(retrySeconds), {
@@ -430,6 +498,16 @@ export default Environment.make(
         presence: () => gone,
         receive: (_input: unknown) => gone,
         listRequests: (_query: unknown) => gone,
+        setSourceSecret: (_environmentId: unknown, _input: unknown) => gone,
+        removeSourceSecret: (_source: unknown) => gone,
+        revealDestinationSecret: (
+          _environmentId: unknown,
+          _destination: unknown,
+          _setBy: unknown,
+        ) => gone,
+        rollDestinationSecret: (_environmentId: unknown, _input: unknown) =>
+          gone,
+        listSecrets: () => gone,
         getRequest: (_id: unknown) => gone,
         requestDeliveries: (_id: unknown) => gone,
         activity: (_window: unknown) => gone,
@@ -564,6 +642,11 @@ export default Environment.make(
         ),
       );
 
+      // This instance's cipher, on the instance's key.
+      const cipher = yield* AeadCipher.make(secretsKey).pipe(
+        Effect.provide(SecretsCrypto),
+      );
+
       const services = yield* Layer.build(
         Layer.mergeAll(
           Requests.layer,
@@ -573,6 +656,7 @@ export default Environment.make(
           Pauses.layer,
           ActivityOverview.layer,
           Metering.layer,
+          Secrets.layer,
         ).pipe(
           // Resuming asks the sweep for its wake-up: one sweep for both.
           Layer.provideMerge(Sweep.layer),
@@ -588,10 +672,12 @@ export default Environment.make(
               StatsRepositorySqlite.layer,
               PauseRepositorySqlite.layer,
               MeterRepositorySqlite.layer,
+              SecretRepositorySqlite.layer,
             ),
           ),
           Layer.provide(
             Layer.mergeAll(
+              Layer.succeed(Cipher, cipher),
               DispatchQueueLive,
               ListenersLive,
               WakeupLive,
@@ -615,6 +701,7 @@ export default Environment.make(
       const routing = Context.get(services, Routing);
       const activity = Context.get(services, ActivityOverview);
       const metering = Context.get(services, Metering);
+      const secrets = Context.get(services, Secrets);
 
       /**
        * Something may have been counted: asks for usage's wake-up. Never
@@ -669,6 +756,39 @@ export default Environment.make(
         }
         return found;
       });
+
+      /**
+       * The environment a call that encrypts or decrypts says it is for,
+       * kept as `receive`'s is. Its key is derived from the identifier, so
+       * an object that knows itself as another is a bug, never something
+       * to encrypt under.
+       */
+      const ownId = (carried: EnvironmentId) =>
+        Effect.gen(function* () {
+          const known = yield* environmentId;
+          if (Option.isSome(known) && known.value !== carried) {
+            return yield* Effect.die(
+              new Error(
+                `the object of ${known.value} was called for ${carried}`,
+              ),
+            );
+          }
+          yield* rememberId(carried);
+          return carried;
+        });
+
+      /** A destination's name, if the routing in force has it. */
+      const destinationInRouting = (name: string) =>
+        Effect.gen(function* () {
+          const { definition } = yield* routing.current;
+          if (
+            !isDestinationName(name) ||
+            definition.target(name) === undefined
+          ) {
+            return yield* new DestinationNotFound({ name });
+          }
+          return name;
+        });
 
       /**
        * Usage's part of the alarm: one report if one is due. Nothing here
@@ -1027,6 +1147,90 @@ export default Environment.make(
           ),
         getRouting: () =>
           refuseIfPurged(routing.current.pipe(Effect.flatMap(encodeRouting))),
+        setSourceSecret: (environmentId: unknown, input: unknown) =>
+          published(
+            refuseIfPurged(
+              Effect.gen(function* () {
+                const id = yield* ownId(
+                  yield* decodeEnvironmentId(environmentId),
+                );
+                const setting = yield* decodeSetSourceSecret(input);
+                const source = yield* decodeSourceName(setting.source);
+                const secret = SigningSecret.make(setting.secret);
+                const { definition } = yield* routing.current;
+                yield* checkSourceSecret(definition, source, secret);
+                const summary = yield* secrets.setSource({
+                  environmentId: id,
+                  name: source,
+                  secret,
+                  keepPreviousSeconds: setting.keepPreviousSeconds,
+                  setBy: setting.setBy,
+                });
+                return yield* encodeSecretSummary(summary);
+              }),
+            ),
+          ),
+        removeSourceSecret: (source: unknown) =>
+          published(
+            refuseIfPurged(
+              decodeSourceName(source).pipe(
+                Effect.flatMap(secrets.removeSource),
+              ),
+            ),
+          ),
+        // Published: the first reveal makes the secret, and logs it.
+        revealDestinationSecret: (
+          environmentId: unknown,
+          destination: unknown,
+          setBy: unknown,
+        ) =>
+          published(
+            refuseIfPurged(
+              Effect.gen(function* () {
+                const id = yield* ownId(
+                  yield* decodeEnvironmentId(environmentId),
+                );
+                const name = yield* destinationInRouting(
+                  yield* decodeText(destination),
+                );
+                const revealed = yield* secrets.revealDestination({
+                  environmentId: id,
+                  name,
+                  setBy: yield* decodeText(setBy),
+                });
+                return yield* encodeRevealed({
+                  secret: Redacted.value(revealed.secret),
+                  record: revealed.record,
+                });
+              }),
+            ),
+          ),
+        rollDestinationSecret: (environmentId: unknown, input: unknown) =>
+          published(
+            refuseIfPurged(
+              Effect.gen(function* () {
+                const id = yield* ownId(
+                  yield* decodeEnvironmentId(environmentId),
+                );
+                const roll = yield* decodeRollDestination(input);
+                const name = yield* destinationInRouting(roll.destination);
+                const rolled = yield* secrets.rollDestination({
+                  environmentId: id,
+                  name,
+                  keepPreviousSeconds: roll.keepPreviousSeconds,
+                  setBy: roll.setBy,
+                });
+                return yield* encodeRevealed({
+                  secret: Redacted.value(rolled.secret),
+                  record: rolled.record,
+                });
+              }),
+            ),
+          ),
+        listSecrets: () =>
+          refuseIfPurged(
+            secrets.list.pipe(Effect.flatMap(encodeSecretSummaries)),
+          ),
       };
     });
   }),

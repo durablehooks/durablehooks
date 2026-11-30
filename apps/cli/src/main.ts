@@ -38,6 +38,7 @@ import { login } from "./commands/Login.ts";
 import { logout } from "./commands/Logout.ts";
 import { requests } from "./commands/Requests.ts";
 import { apply, routing } from "./commands/Routing.ts";
+import { secrets } from "./commands/Secrets.ts";
 import { send } from "./commands/Send.ts";
 import { tail } from "./commands/Tail.ts";
 import { use } from "./commands/Use.ts";
@@ -65,6 +66,7 @@ dh.pipe(
     workspaces,
     environments,
     keys,
+    secrets,
     listen,
     listener,
   ]),
