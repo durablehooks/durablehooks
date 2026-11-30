@@ -21,6 +21,7 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import * as BoundParameters from "./BoundParameters.ts";
 import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
 import { deliveryRow } from "./DeliveryRepositorySqlite.ts";
@@ -104,12 +105,16 @@ export const layer = Layer.effect(
             .insert(requestStats)
             .values(counted.values)
             .onConflictDoUpdate(counted.onConflict);
-          if (owed.length > 0) {
-            yield* tx.insert(deliveries).values(owed.map(deliveryRow));
-          }
-          if (logRows.length > 0) {
-            yield* tx.insert(changeLog).values(logRows);
-          }
+          // A request may be routed to more destinations than one
+          // statement can store: each delivery's row binds 19 values.
+          yield* BoundParameters.insertAll(
+            deliveries,
+            owed.map(deliveryRow),
+            (run) => tx.insert(deliveries).values(run),
+          );
+          yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
+            tx.insert(changeLog).values(run),
+          );
         }),
       );
     }, failAs("RequestRepository.add"));

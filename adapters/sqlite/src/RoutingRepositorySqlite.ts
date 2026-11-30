@@ -5,6 +5,7 @@ import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinitio
 import { RoutingEvent } from "@durablehooks/routing/domain/RoutingEvent";
 import { eq } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import * as BoundParameters from "./BoundParameters.ts";
 import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
 import { failAs } from "./failAs.ts";
@@ -73,9 +74,9 @@ export const layer = Layer.effect(
             .insert(routing)
             .values({ id: rowId, ...values })
             .onConflictDoUpdate({ target: routing.id, set: values });
-          if (logRows.length > 0) {
-            yield* tx.insert(changeLog).values(logRows);
-          }
+          yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
+            tx.insert(changeLog).values(run),
+          );
         }),
       );
     }, failAs("RoutingRepository.save"));

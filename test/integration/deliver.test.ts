@@ -6,7 +6,9 @@
  * second set for these tests, through the object's alarm and the queue.
  * A delivery or a request replayed through the API is sent again the same
  * way, and a destination given a new URL reaches a delivery waiting for
- * its retry.
+ * its retry. A source routed to more destinations, or a bulk replay of more
+ * deliveries, than one statement of the object's SQLite can store is
+ * stored whole: only workerd has that limit, so only this layer shows it.
  */
 import {
   afterAll as afterAllBun,
@@ -615,4 +617,67 @@ test(
     ]);
   }),
   timeout,
+);
+
+/**
+ * `count` destinations, `d0` to `d<count - 1>`, each at `url`. A Durable
+ * Object's SQLite binds at most 100 values a statement, and a delivery's
+ * row alone is 19: these are more than one statement can store.
+ */
+const many = (count: number, url: string) =>
+  Object.fromEntries(
+    Array.from({ length: count }, (_, index) => [`d${index}`, url]),
+  );
+
+test(
+  "a source routed to 25 destinations is stored with a delivery to each, and each is delivered",
+  Effect.gen(function* () {
+    const { post, settled } = yield* setUp((base) => many(25, `${base}/ok`));
+
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const details = yield* Effect.forEach(received.deliveries, settled, {
+      concurrency: 5,
+    });
+
+    expect(received.deliveries).toHaveLength(25);
+    expect(details.map((detail) => detail.delivery.destination).sort()).toEqual(
+      Object.keys(many(25, "")).sort(),
+    );
+    expect(details.map((detail) => detail.delivery.status)).toEqual(
+      Array.from({ length: 25 }, () => "delivered"),
+    );
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "the largest bulk replay, 100 failed deliveries in one call, is stored whole",
+  Effect.gen(function* () {
+    // Port 1 is reserved and nothing listens on it, so each fails fast.
+    // Twenty webhooks to five destinations each: each stored in one
+    // statement, so the replay is the first write of a hundred at once.
+    const { api, environmentId, post, settled } = yield* setUp(() =>
+      many(5, "http://localhost:1/nothing"),
+    );
+    const received = yield* Effect.forEach(
+      Array.from({ length: 20 }),
+      () => post("/stripe", new TextEncoder().encode("{}")),
+      { concurrency: 5 },
+    );
+    const all = received.flatMap((each) => each.deliveries);
+    expect(all).toHaveLength(100);
+    const failed = yield* Effect.forEach(all, settled, { concurrency: 10 });
+    expect(failed.every((detail) => detail.delivery.status === "failed")).toBe(
+      true,
+    );
+
+    const batch = yield* api.deliveries.replayMatching({
+      params: { environmentId },
+      payload: { status: "failed" },
+    });
+
+    expect([...batch.replayed].sort()).toEqual([...all].sort());
+    expect(batch.next).toBeNull();
+  }),
+  { timeout: 120_000 },
 );
