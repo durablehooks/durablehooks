@@ -3,13 +3,21 @@
  * the admin Worker serves its app. Every screen is a case here, so a link
  * is printed from a route and never written by hand.
  *
- * What narrows a list (a fragment of a name, the page) is in the address's
- * search, so a link to a list shows the same list, and the back button
- * undoes a filter. So is the window an environment's activity covers.
+ * What narrows a list (a fragment of a name, a state, an operator, the
+ * page) is in the address's search, so a link to a list shows the same
+ * list, and the back button undoes a filter. So is the window an
+ * environment's activity covers.
  */
+import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { OperatorActionId } from "@durablehooks/tenancy/domain/OperatorAction";
+import {
+  ActionName,
+  OperatorActionId,
+  Outcome,
+  TargetKind,
+} from "@durablehooks/tenancy/domain/OperatorAction";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Route } from "@effect/ui";
@@ -35,6 +43,10 @@ export const AdminRoute = Route.union({
       window: Window.pipe(
         Schema.withDecodingDefaultKey(Effect.succeed("24h" as const)),
       ),
+      /** Its deliveries in one state only. */
+      status: Schema.optional(DeliveryStatus),
+      /** The page of its deliveries: those older than this one. */
+      before: Schema.optional(DeliveryId),
     },
   }),
   People: Route.make("/people", {
@@ -50,7 +62,16 @@ export const AdminRoute = Route.union({
   SignUp: Route.make("/sign-up"),
   Operators: Route.make("/operators"),
   Log: Route.make("/log", {
-    search: { before: Schema.optional(OperatorActionId) },
+    search: {
+      before: Schema.optional(OperatorActionId),
+      /** One operator's address. */
+      operator: Schema.optional(Schema.String),
+      action: Schema.optional(ActionName),
+      outcome: Schema.optional(Outcome),
+      /** What it was done to: with `targetId`, or ignored. */
+      targetKind: Schema.optional(TargetKind),
+      targetId: Schema.optional(Schema.String),
+    },
   }),
   NotFound: Route.make("/*"),
 });
@@ -105,3 +126,14 @@ export const environmentHref = (environmentId: EnvironmentId): string =>
 /** A link to a person's screen. */
 export const personHref = (userId: UserId): string =>
   href(AdminRoute.Person({ params: { userId } }));
+
+/** A link to the Log, narrowed to what was done to one thing. */
+export const historyHref = (target: {
+  readonly kind: string;
+  readonly id: string;
+}): string =>
+  href(
+    AdminRoute.Log({
+      search: { targetKind: target.kind, targetId: target.id },
+    }),
+  );

@@ -96,9 +96,6 @@ export const defaultLogPageSize = 50;
 /** The page size of people and workspaces when a caller does not ask. */
 export const defaultDirectoryPageSize = 50;
 
-/** How many of an environment's newest deliveries an operator is shown. */
-export const recentDeliveries = 20;
-
 /** The page size of an environment's deliveries when a caller does not ask. */
 export const defaultDeliveryPageSize = 50;
 
@@ -268,11 +265,6 @@ export class OperatorEnvironment extends Schema.Class<OperatorEnvironment>(
   suspendedAt: Schema.NullOr(Schema.DateTimeUtc),
   record: EnvironmentRecord,
   activity: OperatorActivity,
-  /**
-   * Newest first, at most `recentDeliveries`. To be replaced by
-   * `GET .../deliveries`, which pages and narrows.
-   */
-  deliveries: Schema.Array(OperatorDelivery),
   presence: OperatorPresence,
 }) {}
 
@@ -515,7 +507,7 @@ export class DirectoryGroup extends HttpApiGroup.make("directory")
     ).annotateMerge(
       OpenApi.annotations({
         summary:
-          "Show an environment: its record, keys, counts, newest deliveries and whether a machine is listening",
+          "Show an environment: its record, keys, counts and whether a machine is listening",
         description:
           "Never a webhook's body or headers, and of a destination only its URL's host.",
       }),

@@ -1,15 +1,22 @@
 /**
  * One environment, as an operator sees it: the screen they decide on, and
  * act from. It reads, top to bottom, in the order a decision is made:
- * whose it is and whether it is suspended, with the actions beside that;
- * then what it has been doing over a window the operator picks; then its
- * newest deliveries; then its API keys.
+ * whose it is and whether it is suspended (and by whom, and why), with
+ * the actions beside that; then what it has been doing over a window the
+ * operator picks, step by step and by host; then its deliveries, a page at
+ * a time and narrowed to a state; then its API keys; then what operators
+ * did to it before.
  *
  * Whether it is suspended is the object's answer (`suspended`,
- * `suspendedAt`), which is what is enforced, never the directory's copy.
- * Of its deliveries an operator is shown no body, no header and of a
+ * `suspendedAt`), which is what is enforced, never the directory's copy;
+ * who suspended it and why is the newest suspend of it in the operator
+ * log. Of its deliveries an operator is shown no body, no header and of a
  * destination only its host: the API gives no more, and nothing here
- * links to more.
+ * links to more. A destination is never named: what routing calls it is
+ * the tenant's.
+ *
+ * What narrows its deliveries (a state, the page) is in the address, with
+ * the window, so a link shows the same screen.
  *
  * Every action is asked first, in a `ReasonDialog` that says in plain
  * words what will happen and what will not, and takes the reason the log
@@ -23,15 +30,19 @@ import type {
   OperatorDelivery,
   OperatorEnvironment,
 } from "@durablehooks/api/AdminApi";
+import type { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { type ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
-import { Reason } from "@durablehooks/tenancy/domain/OperatorAction";
+import {
+  ActionName,
+  Reason,
+} from "@durablehooks/tenancy/domain/OperatorAction";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { Effect, Layer, Schema } from "effect";
+import { DateTime, Effect, Layer, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
@@ -45,9 +56,21 @@ import {
 } from "#ui/breadcrumb";
 import { Button, buttonVariants } from "#ui/button";
 import { Card, CardHeader, CardTitle } from "#ui/card";
+import {
+  Chart,
+  ChartBar,
+  ChartBars,
+  ChartLegend,
+  ChartLegendItem,
+  ChartSegment,
+  ChartXAxis,
+  ChartYAxis,
+  ceiling,
+} from "#ui/chart";
 import { Code } from "#ui/code";
 import { Detail, Details } from "#ui/details";
 import { TextLink } from "#ui/link";
+import { Filters, Pager } from "#ui/listing";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
 import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Stat, Stats } from "#ui/stat";
@@ -64,14 +87,17 @@ import {
 } from "#ui/table";
 import { DeliveryState, LastResponse, via } from "../../components/Delivery.ts";
 import { SuspendedBadge } from "../../components/Marks.ts";
+import { History, historyLength } from "../../components/History.ts";
 import { failureOf, Problem } from "../../components/Problem.ts";
 import {
   maxReasonLength,
   ReasonDialog,
 } from "../../components/ReasonDialog.ts";
 import { GetEnvironment } from "../../queries/GetEnvironment.ts";
+import { ListEnvironmentDeliveries } from "../../queries/ListEnvironmentDeliveries.ts";
+import { ListLog } from "../../queries/ListLog.ts";
 import { DirectoryTag, LogTag } from "../../queries/tags.ts";
-import { AdminRoute, href, workspaceHref } from "../../routes.ts";
+import { AdminRoute, historyHref, href, workspaceHref } from "../../routes.ts";
 import { AdminClient } from "../../services/AdminClient.ts";
 import * as Failure from "../../services/Failure.ts";
 
@@ -246,11 +272,50 @@ const windows: ReadonlyArray<{
   readonly window: Window;
   readonly label: string;
   readonly over: string;
+  readonly before: string;
+  readonly chart: string;
 }> = [
-  { window: "1h", label: "1h", over: "the last hour" },
-  { window: "24h", label: "24h", over: "the last day" },
-  { window: "7d", label: "7d", over: "the last week" },
+  {
+    window: "1h",
+    label: "1h",
+    over: "the last hour",
+    before: "the hour before",
+    chart: "5 minutes",
+  },
+  {
+    window: "24h",
+    label: "24h",
+    over: "the last day",
+    before: "the day before",
+    chart: "hour",
+  },
+  {
+    window: "7d",
+    label: "7d",
+    over: "the last week",
+    before: "the week before",
+    chart: "6 hours",
+  },
 ];
+
+/** When a bar starts, as the axis and a bar's label say it. */
+const stepLabel = (window: Window, at: DateTime.Utc): string =>
+  window === "7d"
+    ? `${Format.day(at).split(" ").slice(0, 2).join(" ")}, ${Format.hour(at)}`
+    : Format.hour(at);
+
+/** The states the deliveries can be narrowed to, in the order offered. */
+const states: ReadonlyArray<{
+  readonly label: string;
+  readonly status: DeliveryStatus | undefined;
+}> = [
+  { label: "All", status: undefined },
+  { label: "Failed", status: "failed" },
+  { label: "Pending", status: "pending" },
+  { label: "Delivered", status: "delivered" },
+];
+
+const suspendAction = ActionName.make("environment.suspend");
 
 export const EnvironmentPageNoDeps = Html.component({
   name: "EnvironmentPage",
@@ -273,6 +338,38 @@ export const EnvironmentPageNoDeps = Html.component({
         environmentId: props.route.params.environmentId,
         window: props.route.search.window,
       }),
+    },
+    deliveries: {
+      query: ListEnvironmentDeliveries,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+        status: props.route.search.status,
+        before: props.route.search.before,
+      }),
+    },
+    history: {
+      query: ListLog,
+      args: ({ props }) => ({
+        target: { kind: "environment", id: props.route.params.environmentId },
+        limit: historyLength,
+      }),
+    },
+    // Who suspended it and why: asked only while it is.
+    suspension: {
+      query: ListLog,
+      args: ({ props, queries }) =>
+        AsyncResult.isSuccess(queries.environment) &&
+        queries.environment.value.suspended
+          ? {
+              target: {
+                kind: "environment",
+                id: props.route.params.environmentId,
+              },
+              action: suspendAction,
+              outcome: "succeeded" as const,
+              limit: 1,
+            }
+          : undefined,
     },
   },
 }).make({
@@ -473,13 +570,17 @@ export const EnvironmentPageNoDeps = Html.component({
 
     const tiles = (activity: OperatorActivity) => {
       const settled = activity.delivered + activity.failed;
+      const change = Format.change(activity.received, activity.receivedBefore);
       return Stats(h, {
         class: cn("mb-4 grid-cols-5 max-md:grid-cols-2"),
       }).children(
         Stat(h, {
           label: "Received",
           value: Format.count(activity.received),
-          note: `requests in ${chosen?.over ?? "the window"}`,
+          note:
+            change === null
+              ? `None in ${chosen?.before ?? "the time before"}`
+              : `${change} on ${chosen?.before ?? "the time before"}`,
         }),
         Stat(h, {
           label: "Delivered",
@@ -519,6 +620,133 @@ export const EnvironmentPageNoDeps = Html.component({
         }),
       );
     };
+
+    /** What settled in each step of the window, drawn as the dashboard draws its own. */
+    const chart = (activity: OperatorActivity) => {
+      const { steps } = activity;
+      const top = ceiling(
+        Math.max(0, ...steps.map((step) => step.delivered + step.failed)),
+      );
+      const share = (count: number) => `${((count / top) * 100).toFixed(2)}%`;
+      const marks = [0, 0.25, 0.5, 0.75].map(
+        (at) => steps[Math.floor(at * steps.length)],
+      );
+      const title = `Deliveries per ${chosen?.chart ?? "step"}`;
+      return Card(h, { class: cn("mb-4") })
+        .attr("data-slot", "activity-chart")
+        .children(
+          CardHeader(h).children(
+            CardTitle(h).children(title),
+            ChartLegend(h).children(
+              ChartLegendItem(h, { tone: "default", label: "Delivered" }),
+              ChartLegendItem(h, { tone: "destructive", label: "Failed" }),
+            ),
+          ),
+          Chart(h, { class: cn("p-4") }).children(
+            ChartYAxis(h).children(
+              h.span.children(Format.compact(top)),
+              h.span.children(Format.compact(top / 2)),
+              h.span.children("0"),
+            ),
+            ChartBars(h, { label: title }).children(
+              steps.map((step) =>
+                ChartBar(h, {
+                  label: `${stepLabel(window, step.at)} UTC: ${Format.count(step.delivered)} delivered, ${Format.count(step.failed)} failed`,
+                })
+                  .key(DateTime.formatIso(step.at))
+                  .children(
+                    step.failed > 0 &&
+                      ChartSegment(h, {
+                        tone: "destructive",
+                        share: share(step.failed),
+                      }),
+                    step.delivered > 0 &&
+                      ChartSegment(h, {
+                        tone: "default",
+                        share: share(step.delivered),
+                      }),
+                  ),
+              ),
+            ),
+            ChartXAxis(h).children(
+              marks.map(
+                (step, index) =>
+                  step !== undefined &&
+                  h.span
+                    .key(String(index))
+                    .class(cn(index % 2 === 1 && "max-sm:hidden"))
+                    .children(stepLabel(window, step.at)),
+              ),
+              h.span.children("Now"),
+            ),
+          ),
+        );
+    };
+
+    /**
+     * What was delivered to each host, most failures first as the API
+     * gives them. A destination is never named here: only its URL's host,
+     * and for destinations routing no longer has, not even that.
+     */
+    const destinations = (activity: OperatorActivity) =>
+      Card(h, { class: cn("overflow-hidden") }).children(
+        CardHeader(h).children(CardTitle(h).children("Destinations")),
+        activity.destinations.length === 0
+          ? State(h, {
+              title: "Nothing sent",
+              text: `No delivery settled or was retried in ${chosen?.over ?? "the window"}.`,
+            })
+          : Table(h).children(
+              TableHeader(h).children(
+                h.tr.children(
+                  TableHead(h).children("Host"),
+                  TableHead(h, { align: "end" }).children("Delivered"),
+                  TableHead(h, { align: "end" }).children("Failed"),
+                  TableHead(h, { align: "end", hideBelow: "sm" }).children(
+                    "Retried",
+                  ),
+                ),
+              ),
+              TableBody(h).children(
+                activity.destinations.map((destination) =>
+                  TableRow(h)
+                    .key(destination.host ?? "")
+                    .children(
+                      TableCell(h, { class: cn("max-w-60") })
+                        .attr("title", destination.host ?? undefined)
+                        .children(
+                          destination.host === null
+                            ? h.span
+                                .class(cn("text-muted-foreground"))
+                                .attr(
+                                  "title",
+                                  "Destinations its routing no longer has, whose address is not known now",
+                                )
+                                .children("No longer in routing")
+                            : Code(h).children(destination.host),
+                        ),
+                      TableCell(h, {
+                        align: "end",
+                        class: cn("text-muted-foreground"),
+                      }).children(Format.count(destination.delivered)),
+                      TableCell(h, {
+                        align: "end",
+                        class: cn(
+                          destination.failed > 0
+                            ? "font-medium text-destructive"
+                            : "text-muted-foreground",
+                        ),
+                      }).children(Format.count(destination.failed)),
+                      TableCell(h, {
+                        align: "end",
+                        hideBelow: "sm",
+                        class: cn("text-muted-foreground"),
+                      }).children(Format.count(destination.retried)),
+                    ),
+                ),
+              ),
+            ),
+      );
 
     const sources = (activity: OperatorActivity) =>
       Card(h, { class: cn("overflow-hidden") }).children(
@@ -620,37 +848,98 @@ export const EnvironmentPageNoDeps = Html.component({
             .children(Format.ago(now, delivery.createdAt)),
         );
 
-    const deliveries = (environment: OperatorEnvironment) =>
-      Section(h).children(
-        SectionHeader(h, {
-          title: "Recent deliveries",
-          description:
-            "The newest, whatever the window. Of where each went, only the host is shown; no body or header ever is.",
-        }),
-        TableFrame(h).children(
-          environment.deliveries.length === 0
-            ? State(h, {
-                title: "No deliveries yet",
-                text: "A delivery is made for each destination a request's source is connected to.",
-              })
-            : Table(h).children(
-                TableHeader(h).children(
-                  h.tr.children(
-                    TableHead(h).children("Status"),
-                    TableHead(h, { hideBelow: "sm" }).children("Source"),
-                    TableHead(h, { hideBelow: "sm" }).children("Destination"),
-                    TableHead(h, { hideBelow: "md" }).children("Sent by"),
-                    TableHead(h, { align: "end", hideBelow: "md" }).children(
-                      "Attempts",
-                    ),
-                    TableHead(h).children("Last response"),
-                    TableHead(h, { align: "end" }).children("When"),
-                  ),
-                ),
-                TableBody(h).children(environment.deliveries.map(deliveryRow)),
-              ),
+    const stateLink = (label: string, status: DeliveryStatus | undefined) =>
+      SegmentedLink(h, {
+        href: href(
+          AdminRoute.Environment({
+            params: route.params,
+            search: { window, status, before: undefined },
+          }),
         ),
-      );
+        current: route.search.status === status,
+      })
+        .key(label)
+        .children(label);
+
+    const deliveries = () => {
+      const { status, before } = route.search;
+      return Section(h)
+        .attr("id", "deliveries")
+        .children(
+          SectionHeader(h, {
+            title: "Deliveries",
+            description:
+              "Newest first, whatever the window. Of where each went, only the host is shown; no body or header ever is.",
+          }),
+          Filters(h).children(
+            Segmented(h, { label: "State" }).children(
+              states.map((each) => stateLink(each.label, each.status)),
+            ),
+          ),
+          TableFrame(h).children(
+            AsyncResult.match(h.queries.deliveries, {
+              onInitial: () => Loading(h),
+              onFailure: (failed) => Problem(h, failureOf(failed)),
+              onSuccess: ({ value: page }) =>
+                page.items.length === 0
+                  ? status !== undefined || before !== undefined
+                    ? State(h, {
+                        title: "No deliveries match",
+                        text: "Try another state above.",
+                      })
+                    : State(h, {
+                        title: "No deliveries yet",
+                        text: "A delivery is made for each destination a request's source is connected to.",
+                      })
+                  : [
+                      Table(h).children(
+                        TableHeader(h).children(
+                          h.tr.children(
+                            TableHead(h).children("Status"),
+                            TableHead(h, { hideBelow: "sm" }).children(
+                              "Source",
+                            ),
+                            TableHead(h, { hideBelow: "sm" }).children(
+                              "Destination",
+                            ),
+                            TableHead(h, { hideBelow: "md" }).children(
+                              "Sent by",
+                            ),
+                            TableHead(h, {
+                              align: "end",
+                              hideBelow: "md",
+                            }).children("Attempts"),
+                            TableHead(h).children("Last response"),
+                            TableHead(h, { align: "end" }).children("When"),
+                          ),
+                        ),
+                        TableBody(h).children(page.items.map(deliveryRow)),
+                      ),
+                      Pager(h, {
+                        newest:
+                          before === undefined
+                            ? null
+                            : href(
+                                AdminRoute.Environment({
+                                  params: route.params,
+                                  search: { window, status },
+                                }),
+                              ),
+                        older:
+                          page.next === null
+                            ? null
+                            : href(
+                                AdminRoute.Environment({
+                                  params: route.params,
+                                  search: { window, status, before: page.next },
+                                }),
+                              ),
+                      }),
+                    ],
+            }),
+          ),
+        );
+    };
 
     const keyRow = (key: ApiKey) =>
       TableRow(h)
@@ -838,6 +1127,26 @@ export const EnvironmentPageNoDeps = Html.component({
       ];
     };
 
+    /**
+     * Who suspended it and why, from the newest suspend of it in the log;
+     * nothing while that is read, or if the log has none.
+     */
+    const suspendedBy = () => {
+      const result = h.queries.suspension;
+      const [last] = AsyncResult.isSuccess(result) ? result.value.items : [];
+      return (
+        last !== undefined &&
+        h.p
+          .class(cn("mt-0.5"))
+          .attr("data-slot", "suspended-by")
+          .children(
+            last.reason === null
+              ? `By ${last.operatorEmail}.`
+              : `By ${last.operatorEmail}: ${last.reason}`,
+          )
+      );
+    };
+
     const loaded = (environment: OperatorEnvironment) => {
       const { record, activity } = environment;
       return [
@@ -878,6 +1187,7 @@ export const EnvironmentPageNoDeps = Html.component({
                         ? "Suspended"
                         : `Suspended ${Format.ago(now, environment.suspendedAt)}, since ${Format.moment(environment.suspendedAt)}`,
                     ),
+                  suspendedBy(),
                   h.p
                     .class(cn("mt-0.5 text-muted-foreground"))
                     .children(
@@ -910,10 +1220,24 @@ export const EnvironmentPageNoDeps = Html.component({
             ],
           }),
           tiles(activity),
-          sources(activity),
+          chart(activity),
         ),
-        deliveries(environment),
+        Section(h).children(
+          h.div
+            .class(cn("grid gap-4 md:grid-cols-2"))
+            .children(sources(activity), destinations(activity)),
+        ),
+        deliveries(),
         keys(environment),
+        History(h, {
+          result: h.queries.history,
+          now,
+          log: historyHref({
+            kind: "environment",
+            id: record.environment.id,
+          }),
+          noun: "environment",
+        }),
         ...dialogs(environment),
       ];
     };
@@ -949,6 +1273,8 @@ export const EnvironmentPageNoDeps = Html.component({
 export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
   Component.provide([
     GetEnvironment.layer,
+    ListEnvironmentDeliveries.layer,
+    ListLog.layer,
     SuspendEnvironment.layer,
     ResumeEnvironment.layer,
     DeleteEnvironment.layer,

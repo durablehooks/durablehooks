@@ -56,7 +56,6 @@ import {
   defaultWindow,
   OperatorAuthentication,
   OperatorEnvironment,
-  recentDeliveries,
 } from "@durablehooks/api/AdminApi";
 import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
 import { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
@@ -605,8 +604,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
 
     /**
      * One environment as an operator sees it: its record, and from its
-     * object whether it is suspended, its counts, newest deliveries and
-     * listener, narrowed by `OperatorView`. An object that says it is gone
+     * object whether it is suspended, its counts and listener, narrowed by `OperatorView`. An object that says it is gone
      * was deleted since its record was read.
      */
     const operatorView = (
@@ -619,9 +617,6 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         const activity = yield* object.activity(window ?? defaultWindow);
         // Only to turn the counts' destination names into hosts.
         const routing = yield* object.getRouting();
-        const page = yield* object.listDeliveries({
-          limit: recentDeliveries,
-        });
         const presence = yield* object.presence();
         return new OperatorEnvironment({
           suspended: Option.isSome(suspendedAt),
@@ -631,7 +626,6 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
             activity,
             routing.definition.destinations,
           ),
-          deliveries: page.items.map(OperatorView.delivery),
           presence: OperatorView.presence(presence),
         });
       }).pipe(

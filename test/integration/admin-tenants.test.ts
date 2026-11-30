@@ -444,19 +444,23 @@ test(
       headers: { "x-marker": marker },
       json: { secret: marker },
     });
-    const view = yield* admin(
+    const deliveries = yield* admin(
       cookie,
-      `/v1/directory/environments/${environment.id}?window=1h`,
+      `/v1/directory/environments/${environment.id}/deliveries?status=delivered`,
     ).pipe(
       Effect.flatMap((sent) => {
         const body = json(sent) as {
-          deliveries: ReadonlyArray<{ status: string }>;
+          items: ReadonlyArray<{ status: string }>;
         };
-        return body.deliveries[0]?.status === "delivered"
+        return body.items[0]?.status === "delivered"
           ? Effect.succeed(sent)
           : Effect.fail("not yet delivered");
       }),
       Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 80 }),
+    );
+    const view = yield* admin(
+      cookie,
+      `/v1/directory/environments/${environment.id}?window=1h`,
     );
     const listed = yield* admin(
       cookie,
@@ -468,10 +472,6 @@ test(
     );
     const people = yield* admin(cookie, "/v1/people?limit=100");
     const person = yield* admin(cookie, `/v1/people/${owner.userId}`);
-    const deliveries = yield* admin(
-      cookie,
-      `/v1/directory/environments/${environment.id}/deliveries?status=delivered`,
-    );
     const found = yield* admin(
       cookie,
       `/v1/directory/find?q=${encodeURIComponent(`${ingestUrl}/in/${environment.slug}/stripe`)}`,
@@ -533,7 +533,11 @@ test(
           },
         ],
       },
-      deliveries: [
+      presence: { listening: false },
+    });
+    expect(json(view)).not.toHaveProperty("deliveries");
+    expect(json(deliveries)).toMatchObject({
+      items: [
         {
           source: "stripe",
           status: "delivered",
@@ -541,15 +545,6 @@ test(
           attemptCount: 1,
           responseStatus: 200,
           lastOutcome: "Responded",
-        },
-      ],
-      presence: { listening: false },
-    });
-    expect(json(deliveries)).toMatchObject({
-      items: [
-        {
-          status: "delivered",
-          destinationHost: `localhost:${destination.port}`,
         },
       ],
       next: null,
