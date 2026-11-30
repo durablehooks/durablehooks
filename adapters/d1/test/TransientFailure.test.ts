@@ -18,6 +18,9 @@ const busy = new Error(
     ),
   },
 );
+const overloaded = new Error(
+  "D1_ERROR: D1 DB is overloaded. Too many requests queued.",
+);
 const connectionLost = new Error("D1_ERROR: Network connection lost.");
 const constraint = new Error(
   "D1_ERROR: UNIQUE constraint failed: environments.slug: SQLITE_CONSTRAINT",
@@ -160,13 +163,15 @@ describe("TransientFailure.retrying", () => {
 
   it.effect("gives up after the bound, as unavailable", () =>
     Effect.gen(function* () {
-      const { sent, send } = statement(Array(10).fill(busy));
+      const { sent, send } = statement(Array(10).fill(overloaded));
 
       const exit = yield* settle(TransientFailure.retrying(read, send));
 
       expect(sent).toHaveLength(1 + TransientFailure.retries);
       expect((sent[sent.length - 1] ?? 0) - (sent[0] ?? 0)).toBeLessThanOrEqual(
-        Duration.toMillis(TransientFailure.longestWait),
+        Duration.toMillis(
+          TransientFailure.longestWaitOver(TransientFailure.retries),
+        ),
       );
       const failure = failureOf(exit);
       expect(failure).toBeInstanceOf(
@@ -175,9 +180,65 @@ describe("TransientFailure.retrying", () => {
       expect(failure).toMatchObject({
         transience: "NotApplied",
         attempts: 1 + TransientFailure.retries,
+        cause: overloaded,
+      });
+    }),
+  );
+
+  it.effect(
+    "waits longer for a lock: one that outlasts the ordinary bound still passes",
+    () =>
+      Effect.gen(function* () {
+        // What CI's end-to-end run met: locked for six tries in a row.
+        const held = new Error("D1_ERROR: database is locked: SQLITE_BUSY");
+        const { sent, send } = statement(
+          Array(1 + TransientFailure.retries).fill(held),
+        );
+
+        const exit = yield* settle(TransientFailure.retrying(write, send));
+
+        expect(exit).toEqual(Exit.succeed("rows"));
+        expect(sent).toHaveLength(2 + TransientFailure.retries);
+      }),
+  );
+
+  it.effect("gives up on a lock too, after its own longer bound", () =>
+    Effect.gen(function* () {
+      const { sent, send } = statement(Array(20).fill(busy));
+
+      const exit = yield* settle(TransientFailure.retrying(write, send));
+
+      expect(TransientFailure.lockRetries).toBeGreaterThan(
+        TransientFailure.retries,
+      );
+      expect(sent).toHaveLength(1 + TransientFailure.lockRetries);
+      expect((sent[sent.length - 1] ?? 0) - (sent[0] ?? 0)).toBeLessThanOrEqual(
+        Duration.toMillis(TransientFailure.longestWait),
+      );
+      expect(failureOf(exit)).toMatchObject({
+        transience: "NotApplied",
+        attempts: 1 + TransientFailure.lockRetries,
         cause: busy,
       });
     }),
+  );
+
+  it.effect(
+    "counts by the failure just met: a lock, then one that is not",
+    () =>
+      Effect.gen(function* () {
+        // Six locks, then overloaded: past the ordinary bound already.
+        const { sent, send } = statement([
+          ...Array(1 + TransientFailure.retries).fill(busy),
+          overloaded,
+          overloaded,
+        ]);
+
+        const exit = yield* settle(TransientFailure.retrying(read, send));
+
+        expect(sent).toHaveLength(2 + TransientFailure.retries);
+        expect(failureOf(exit)).toMatchObject({ cause: overloaded });
+      }),
   );
 
   it.effect("says which database could not run it", () =>

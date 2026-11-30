@@ -321,7 +321,10 @@ The expected failures, and two properties of the local stacks:
   Worker. It used to reach callers as 503s and 500s, and `dh login` gave up
   on a 500. The D1 adapter now sends such a statement again
   (`adapters/d1/src/TransientFailure.ts`, docs/definition.md), what is left
-  is a 503 with `Retry-After`, and `dh` asks again. The hosted half runs at
+  is a 503 with `Retry-After`, and `dh` asks again. A lock is waited for
+  longer than other failures, about three seconds: on CI, with every core
+  busy, one outlasted the first bound of under a second, and an operator's
+  sign-in in a browser, which nothing sends again, was refused for it. The hosted half runs at
   full concurrency with no retry of its own. Acme still sends a webhook
   again on 503, as providers do, and a journey says so on stderr
   (`acme: resent after 503 ...`) when it had to, so a rise is seen.
