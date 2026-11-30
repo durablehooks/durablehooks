@@ -1,8 +1,8 @@
 /**
  * Usage, from the environment object's side, on the local runtime: what it
  * counts, the reports its alarm puts on the usage queue, what the ledger's
- * confirmation (`settleUsage`) changes, and the last usage a purge answers
- * (docs/usage.md, "The pipeline").
+ * confirmation (`settleUsage`) changes, and the last usage a purge puts on
+ * the queue and answers (docs/usage.md, "The pipeline").
  *
  * The alarm, the calls and the queue are the object's real handlers, which
  * the types do not check, so they are reached here. In the full stack the
@@ -190,15 +190,20 @@ test(
       ([hour]) => hour?.sentVersion === 2,
       "the hour was not reported",
     );
+    // The alarm may have fired between the two webhooks, so a report of
+    // version 1 may come first: the one to read is the first with both.
+    const holdsBoth = (report: UsageReport) =>
+      report.hours.some((totals) => totals.version === 2);
     const reports = yield* eventually(
       reportsOf(environmentId),
-      (found) => found.length > 0,
-      "no report reached the queue",
+      (found) => found.some(holdsBoth),
+      "no report of both webhooks reached the queue",
     );
+    const withBoth = reports.filter(holdsBoth).length;
     // Unconfirmed, it is sent again after two seconds.
     yield* eventually(
       reportsOf(environmentId),
-      (found) => found.length > 1,
+      (found) => found.filter(holdsBoth).length > withBoth,
       "the report was not sent again",
     );
     const hour = sent[0];
@@ -218,7 +223,7 @@ test(
       request_bytes: 2 * '{"type":"invoice.paid"}'.length,
       attempts: 0,
     });
-    const first = reports[0];
+    const first = reports.find(holdsBoth);
     expect(first?.final).toBe(false);
     expect(first?.hours.map((totals) => totals.version)).toEqual([2]);
     expect(first?.hours[0]?.meters).toEqual(counted[0]?.meters);
@@ -304,8 +309,14 @@ test(
   timeout,
 );
 
+/** The final reports the queue gave for one environment, oldest first. */
+const finalReportsOf = (environmentId: string) =>
+  Effect.map(reportsOf(environmentId), (reports) =>
+    reports.filter((report) => report.final),
+  );
+
 test(
-  "a purge answers the last usage as final reports, and purging again answers the same",
+  "a purge puts its last usage on the queue and answers the same, and purging again answers it and sends nothing",
   Effect.gen(function* () {
     const environmentId = yield* Stack.newEnvironment;
     yield* receive(environmentId);
@@ -313,9 +324,19 @@ test(
     const counted = yield* hours(environmentId);
 
     const purged = yield* purge(environmentId);
+    // Handed to the queue before storage was emptied.
+    const queued = yield* eventually(
+      finalReportsOf(environmentId),
+      (found) => found.length >= purged.length,
+      "the final reports did not reach the queue",
+    );
     const again = yield* purge(environmentId);
     const usage = yield* call(`${environmentPath(environmentId)}/usage`);
     const settled = yield* settle(environmentId, []);
+    // Long enough for a second purge's reports to arrive, had it sent any:
+    // it answers from the marker, and the reports already went.
+    yield* Effect.sleep(Duration.seconds(3));
+    const queuedAfter = yield* finalReportsOf(environmentId);
 
     expect(purged).toHaveLength(1);
     expect(purged[0]?.environmentId).toBe(environmentId);
@@ -324,7 +345,9 @@ test(
     expect(purged[0]?.hours.map((totals) => totals.meters)).toEqual(
       counted.map((hour) => hour.meters),
     );
+    expect(queued).toEqual([...purged]);
     expect(again).toEqual(purged);
+    expect(queuedAfter).toEqual(queued);
     expect(usage.status).toBe(410);
     expect(settled.status).toBe(410);
   }),
@@ -337,6 +360,9 @@ test(
     const environmentId = yield* Stack.newEnvironment;
     expect(yield* purge(environmentId)).toEqual([]);
     expect(yield* purge(environmentId)).toEqual([]);
+    // And sends none.
+    yield* Effect.sleep(Duration.seconds(2));
+    expect(yield* reportsOf(environmentId)).toEqual([]);
   }),
   timeout,
 );

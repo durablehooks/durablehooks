@@ -10,8 +10,8 @@
  *
  * Several workspaces by identifier (`findMany`) go as one JSON text value,
  * read with `json_each`, as `OwnersD1.ts` sends its lists: D1 binds at most
- * 100 values to a statement. A list longer than `idsPerStatement` is asked
- * in several. Counting is one statement, and compares the sign-in system's
+ * 100 values to a statement, in one statement however long. Counting is
+ * one statement, and compares the sign-in system's
  * dates as the text they are stored as, which for ISO 8601 in UTC is their
  * order in time.
  */
@@ -41,9 +41,6 @@ const toSummaries = (rows: ReadonlyArray<unknown>) =>
   Effect.map(decodeRows(rows), (decoded) =>
     decoded.map((row) => new WorkspaceSummary(row)),
   );
-
-/** The most identifiers one statement's JSON list holds. */
-export const idsPerStatement = 500;
 
 const decodeCount = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ total: Schema.Int, created: Schema.Int })),
@@ -105,17 +102,16 @@ export const layer = Layer.effect(
 
     const findMany = Effect.fn("WorkspaceDirectoryRepository.findMany")(
       function* (ids: ReadonlyArray<WorkspaceId>) {
-        const found: Array<WorkspaceSummary> = [];
-        for (let start = 0; start < ids.length; start += idsPerStatement) {
-          const rows = yield* db
-            .select(columns)
-            .from(organization)
-            .where(
-              sql`${organization.id} IN (SELECT value FROM json_each(${JSON.stringify(ids.slice(start, start + idsPerStatement))}))`,
-            );
-          found.push(...(yield* toSummaries(rows)));
+        if (ids.length === 0) {
+          return [];
         }
-        return found;
+        const rows = yield* db
+          .select(columns)
+          .from(organization)
+          .where(
+            sql`${organization.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+          );
+        return yield* toSummaries(rows);
       },
       failAs("WorkspaceDirectoryRepository.findMany"),
     );

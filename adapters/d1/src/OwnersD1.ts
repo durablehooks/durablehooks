@@ -5,8 +5,8 @@
  *
  * A batch of reports names up to a hundred environments, and D1 binds at
  * most 100 values to a statement. So the list goes as one JSON text value,
- * read with `json_each`, as the ledger's repository sends its lists, and a
- * list longer than `idsPerStatement` is asked in several statements. An
+ * read with `json_each`, as the ledger's repository sends its lists, in
+ * one statement, as every method on the control database is. An
  * environment the directory has no row for (deleted, or never there) is
  * left out of the answer, which the port reads as no workspace.
  *
@@ -22,22 +22,16 @@ import { sql } from "drizzle-orm";
 import { Effect, Layer, Schema } from "effect";
 import { ControlDatabase } from "./ControlDatabase.ts";
 
-/**
- * The most identifiers one statement's JSON list holds: a few kilobytes,
- * well inside what D1 takes as one value.
- */
-export const idsPerStatement = 500;
-
 const Rows = Schema.Array(
   Schema.Struct({ environmentId: EnvironmentId, workspaceId: WorkspaceRef }),
 );
 const decodeRows = Schema.decodeUnknownEffect(Rows);
 
-/** The question for one run of identifiers. */
+/** The question, for every identifier at once. */
 export const ownersQuery = (environmentIds: ReadonlyArray<EnvironmentId>) =>
   sql`SELECT e.id AS "environmentId", e.workspace_id AS "workspaceId" FROM environments AS e WHERE e.id IN (SELECT value FROM json_each(${JSON.stringify(environmentIds)}))`;
 
-/** `Owners` on the directory: one statement per `idsPerStatement`. */
+/** `Owners` on the directory: one statement. */
 export const layer = Layer.effect(
   Owners,
   Effect.gen(function* () {
@@ -51,16 +45,14 @@ export const layer = Layer.effect(
         environmentIds.length,
       );
       const found = new Map<EnvironmentId, WorkspaceRef | null>();
-      const unique = [...new Set(environmentIds)];
-      for (let start = 0; start < unique.length; start += idsPerStatement) {
-        const rows = yield* decodeRows(
-          yield* db.all(
-            ownersQuery(unique.slice(start, start + idsPerStatement)),
-          ),
-        );
-        for (const row of rows) {
-          found.set(row.environmentId, row.workspaceId);
-        }
+      if (environmentIds.length === 0) {
+        return found;
+      }
+      const rows = yield* decodeRows(
+        yield* db.all(ownersQuery([...new Set(environmentIds)])),
+      );
+      for (const row of rows) {
+        found.set(row.environmentId, row.workspaceId);
       }
       return found;
     }, failAs("Owners.of"));

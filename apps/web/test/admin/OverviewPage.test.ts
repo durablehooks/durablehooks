@@ -177,7 +177,12 @@ describe("OverviewPage", () => {
         const letters = Locator.attr("data-slot", "dead-letters");
         some
           .expect(letters)
-          .toHaveText(/3 usage reports could not be recorded/);
+          .toHaveText(
+            /3 usage reports could not be recorded\. Each environment sends its hours again/,
+          );
+        some
+          .expect(letters)
+          .toHaveText(/A count of failed reports, not of missing usage/);
         some.expect(letters).toHaveText(/3h ago/);
         some.expect(letters).toHaveText(/no such table usage_hourly/);
       }),

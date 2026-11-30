@@ -350,8 +350,9 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    goes out.
 9. A deleted environment's object holds only a marker (`goneKey` in
    `EnvironmentLive.ts`), with its last usage as final reports, which
-   `purge` answers every time it is run, and answers every other call
-   with `EnvironmentGone`:
+   `purge` put on the usage queue before emptying storage and answers
+   every time it is run, and answers every other call with
+   `EnvironmentGone`:
    ingest answers it as an unknown address and forgets the slug, the API
    as an environment that never existed, the dispatcher drops the message.
 10. Each step above that changes something writes its event to the
@@ -378,7 +379,8 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     kept in the ledger as a dead letter. When an operator deletes an
     environment, the admin Worker stores its workspace in the ledger
     before the directory's row goes, and records the final reports the
-    purge answers before the delete counts as done.
+    purge answers before the delete counts as done (the meter records the
+    same reports from the queue; the second changes nothing).
 12. Each member has a local environment of their own in each workspace
     (`localTo` on the directory's row, `Environments.local`), made the
     first time they open it from the dashboard's menu. It is an ordinary

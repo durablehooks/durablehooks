@@ -251,9 +251,12 @@ describe("EnvironmentPage", () => {
 
       const gone = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
 
-      gone.keepPending("usage");
       gone.loadFailed(
         "environment",
+        new Failure({ reason: "not-found", message: "No such environment." }),
+      );
+      gone.loadFailed(
+        "usage",
         new Failure({ reason: "not-found", message: "No such environment." }),
       );
       gone
@@ -641,5 +644,48 @@ describe("EnvironmentPage", () => {
         .toHaveText(/No such environment/);
       nowhere.expect(Locator.attr("data-slot", "usage")).toBeAbsent();
     }),
+  );
+
+  it.effect(
+    "for one the directory does not have, reads the ledger before saying there is no such environment, and offers to read it again",
+    () =>
+      Effect.gen(function* () {
+        const gone = new Failure({ reason: "not-found", message: "Gone." });
+        const usage = Locator.attr("data-slot", "usage");
+
+        // The ledger has not answered yet.
+        const reading = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        reading.loadFailed("environment", gone);
+        reading.keepPending("usage");
+        reading
+          .expect(HtmlLocator.role("alert"))
+          .toHaveText(/Not in the directory.*usage ledger/);
+        reading.expect(Locator.text("No such environment")).toBeAbsent();
+        reading
+          .expect(Locator.inside(usage, Locator.text("Loading…")))
+          .toExist();
+
+        // The ledger could not answer: said in the Usage section, with a
+        // retry, never as no such environment.
+        const failed = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        failed.loadFailed("environment", gone);
+        failed.loadFailed(
+          "usage",
+          new Failure({
+            reason: "unreachable",
+            message: "The usage ledger could not answer.",
+          }),
+        );
+        failed.expect(Locator.text("Not in the directory")).toExist();
+        failed.expect(Locator.text("No such environment")).toBeAbsent();
+        failed
+          .expect(Locator.inside(usage, HtmlLocator.role("alert")))
+          .toHaveText(/The usage ledger could not answer/);
+        failed
+          .click(HtmlLocator.role("button", { name: "Try again" }))
+          .expectExact(ReadEnvironmentUsageAgain);
+        expect(failed.pending[0]?.command.invalidates).toEqual([UsageTag]);
+        failed.resolve(ReadEnvironmentUsageAgain, Component.noop);
+      }),
   );
 });

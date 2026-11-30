@@ -41,8 +41,10 @@ const beforeReads = migrationsBefore("_dashboard_reads");
 const beforeVia = migrationsBefore("_delivery_via");
 const beforeRetries = migrationsBefore("_retries");
 const beforeUsage = migrationsBefore("_usage");
+const beforeSentAt = migrationsBefore("_usage_sent_at");
 afterAll(() => {
   rmSync(beforeUsage, { recursive: true, force: true });
+  rmSync(beforeSentAt, { recursive: true, force: true });
   rmSync(before, { recursive: true, force: true });
   rmSync(beforeReads, { recursive: true, force: true });
   rmSync(beforeVia, { recursive: true, force: true });
@@ -587,20 +589,51 @@ describe("Migrations", () => {
   );
 
   it.effect(
+    "an hour sent before each hour kept its own time takes the last report's",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder: beforeSentAt });
+        const sql = yield* SqliteClient.SqliteClient;
+        yield* sql`
+          INSERT INTO usage_hours (hour, requests, version, sent_version, settled_version) VALUES
+            (3600000, 1, 2, 2, 1),
+            (7200000, 1, 1, 0, 0)
+        `;
+        yield* sql`
+          INSERT INTO usage_flush (id, last_sent_at, unconfirmed_sends) VALUES (1, 5000000, 1)
+        `;
+
+        yield* migrate(db, { migrationsFolder });
+        const hours = yield* sql`
+          SELECT hour, sent_at AS sentAt FROM usage_hours ORDER BY hour
+        `;
+
+        // The sent one is waiting for the ledger from the last report;
+        // the other was never sent.
+        expect(hours).toEqual([
+          { hour: 3600000, sentAt: 5000000 },
+          { hour: 7200000, sentAt: null },
+        ]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
     "reporting reads only the indexes of hours not yet settled and not yet sent, with no statistics gathered",
     () =>
       Effect.gen(function* () {
         const db = yield* BunDrizzle.makeWithDefaults({ relations });
         yield* migrate(db, { migrationsFolder });
         const sql = yield* SqliteClient.SqliteClient;
-        // A year of hours, all settled but the last three; the very last
-        // counted since it was sent.
+        // A year of hours, all settled but the last three, each sent at
+        // the start of its hour; the very last counted since it was sent.
         yield* sql`
           WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 8760)
-          INSERT INTO usage_hours (hour, requests, version, sent_version, settled_version)
+          INSERT INTO usage_hours (hour, requests, version, sent_version, settled_version, sent_at)
           SELECT i * 3600000, 1, 2,
                  CASE WHEN i = 8760 THEN 1 ELSE 2 END,
-                 CASE WHEN i > 8757 THEN 1 ELSE 2 END
+                 CASE WHEN i > 8757 THEN 1 ELSE 2 END,
+                 i * 3600000
           FROM n
         `;
 
@@ -613,10 +646,18 @@ describe("Migrations", () => {
           after: DateTime.makeUnsafe(8758 * 3600000),
         });
         const unsent = MeterRepositorySqlite.unsentQuery(db, 168);
+        // At a cutoff of 8758's start, 8758 is due again and 8759 is not.
+        const due = MeterRepositorySqlite.dueQuery(db, {
+          limit: 168,
+          sentNoLaterThan: DateTime.makeUnsafe(8758 * 3600000),
+        });
+        const oldestWaiting = MeterRepositorySqlite.oldestWaitingQuery;
         const plans = {
           unsettled: yield* planOf(db, unsettled.getSQL()),
           unsettledAfter: yield* planOf(db, unsettledAfter.getSQL()),
           unsent: yield* planOf(db, unsent.getSQL()),
+          due: yield* planOf(db, due.getSQL()),
+          oldestWaiting: yield* planOf(db, oldestWaiting),
         };
 
         expect(plans.unsettled).toContain(
@@ -627,6 +668,15 @@ describe("Migrations", () => {
         );
         expect(plans.unsent).toContain(
           "SCAN usage_hours USING INDEX usage_hours_unsent",
+        );
+        expect(plans.due).toContain(
+          "SCAN usage_hours USING INDEX usage_hours_unsent",
+        );
+        expect(plans.due).toContain(
+          "SEARCH usage_hours USING INDEX usage_hours_waiting (sent_at<?)",
+        );
+        expect(plans.oldestWaiting).toContain(
+          "SEARCH usage_hours USING INDEX usage_hours_waiting (sent_at>?)",
         );
         for (const plan of Object.values(plans)) {
           expect(plan.join("\n")).not.toMatch(/SCAN usage_hours$/m);
@@ -639,6 +689,12 @@ describe("Migrations", () => {
         ).toEqual([8759, 8760]);
         expect((yield* unsent).map((row) => row.hour / 3600000)).toEqual([
           8760,
+        ]);
+        expect((yield* due).map((row) => row.hour / 3600000)).toEqual([
+          8758, 8760,
+        ]);
+        expect(yield* db.all(oldestWaiting)).toEqual([
+          { sentAt: 8758 * 3600000 },
         ]);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );

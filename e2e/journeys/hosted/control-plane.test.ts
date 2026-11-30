@@ -21,9 +21,11 @@
  * ordinary account, so it is made the way any account is, once: on a stack
  * that outlives runs it is already there.
  *
- * The second journey is what an operator does about a tenant: they see
- * its webhook counted on the Overview and on its workspace's usage within
- * seconds (the stacks report usage every second, `usageFlushSeconds`);
+ * The second journey is what an operator does about a tenant: they open
+ * the Overview, and see the tenant's webhook counted on its workspace's
+ * usage within seconds (the stacks report usage every second,
+ * `usageFlushSeconds`); the Overview counts every tenant, which journeys
+ * share, so only its shape is checked;
  * they find its workspace, open an environment and see its deliveries with
  * only the destination's host; suspend it, which refuses its webhooks with 403 and
  * tells its tenant in the dashboard; resume it; disable the tenant's
@@ -283,28 +285,15 @@ inChrome(
       });
       yield* dashboard.says("Deliveries per hour", "30 seconds");
 
-      // The operator opens the control plane on the Overview, which has
-      // heard of the webhook within seconds: something was received.
+      // The operator opens the control plane on the Overview. It counts
+      // every tenant, which every journey shares, so only its shape is
+      // checked here; the workspace's own usage, below, is what shows
+      // this webhook was counted.
       const page = yield* operatorPage(chromePath);
-      yield* eventually(
-        Effect.gen(function* () {
-          yield* page.navigate(`${hosted.adminUrl}/`);
-          yield* page.shows("[data-slot=usage-figures]");
-          const received = yield* page.text(
-            "[data-slot=usage-figures] [data-slot=stat-value]",
-          );
-          return yield* holds(
-            "the Overview to count a webhook received",
-            received,
-            (count) => Number(count.replaceAll(",", "")) > 0,
-          );
-        }),
-        {
-          what: "the Overview to count the webhook",
-          within: "30 seconds",
-          every: "1 second",
-        },
-      );
+      yield* page.navigate(`${hosted.adminUrl}/`);
+      yield* page.says("Every tenant at once", "30 seconds");
+      yield* page.shows("[data-slot=tenants]");
+      expect(yield* page.address).toBe("/");
 
       // The operator finds the workspace by its name, and opens it.
       yield* page.click('a[href="/workspaces"]');

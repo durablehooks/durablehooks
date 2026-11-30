@@ -56,8 +56,9 @@
  * neither has stored nothing, so it has counted nothing to report.
  *
  * **The alarm** has two askers, the sweep and usage, and `Alarm.ts` keeps
- * it for both: the only code that touches it. A purge takes it back, and
- * keeps the environment's last usage in the marker (`purgeStorage`).
+ * it for both: the only code that touches it. A purge takes it back,
+ * hands the environment's last usage to the usage queue, and keeps it in
+ * the marker (`purgeStorage`).
  *
  * The retry schedule is the default unless the deployment sets
  * `DURABLEHOOKS_RETRY_SECONDS`: whole seconds, one wait per retry, separated
@@ -91,7 +92,7 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import * as RetrySchedule from "@durablehooks/delivery/domain/RetrySchedule";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Routing } from "@durablehooks/routing/application/Routing";
 import {
   DestinationName,
@@ -322,38 +323,83 @@ export default Environment.make(
 
       /**
        * Empties the object for good: closes every socket, takes back the
-       * alarm, reads the environment's last usage (`final`), deletes all
-       * of storage, then writes the marker with that usage in one `put`,
-       * so the two land together. Answers that usage.
+       * alarm, reads the environment's last usage (`final`) and hands it
+       * to the usage queue (`handOff`), deletes all of storage, then writes
+       * the marker with that usage in one `put`, so the two land together.
+       * Answers that usage.
+       *
+       * The usage leaves the object before anything is deleted, so an
+       * object that stops between emptying storage and writing the marker
+       * has already handed it on: the meter records it like any report
+       * (docs/usage.md, "Deleting an environment"). If it cannot be handed
+       * on, the purge fails with storage untouched, after `intact`, which
+       * puts the instance back as it was.
        *
        * Each step is harmless to repeat. A purge that finds the marker
        * answers the usage it keeps, never reading again from storage that
-       * is gone; one that stopped before the marker was written is
-       * finished by purging again. One that stopped between emptying
-       * storage and writing the marker loses the usage with it: the two
-       * cannot be one write (docs/usage.md, known gaps).
+       * is gone, and sends nothing; one that stopped before the marker was
+       * written is finished by purging again.
        */
-      const purgeStorage = (
-        final: Effect.Effect<ReadonlyArray<UsageReport>, PersistenceError>,
-      ) =>
-        Effect.gen(function* () {
-          for (const socket of yield* state.getWebSockets()) {
-            yield* closeSocket(socket, "This environment was deleted.");
-          }
-          yield* alarm.clear;
-          if ((yield* state.storage.get<boolean>(goneKey)) === true) {
-            const kept = yield* state.storage.get<unknown>(finalReportsKey);
-            return yield* encodeUsageReports(
-              yield* decodeUsageReports(kept ?? []),
-            );
-          }
-          const reports = yield* encodeUsageReports(yield* final);
-          yield* state.storage.deleteAll();
-          yield* state.storage.put({
-            [goneKey]: true,
-            [finalReportsKey]: reports,
-          });
-          return reports;
+      const purgeStorage = (steps: {
+        readonly final: Effect.Effect<
+          ReadonlyArray<UsageReport>,
+          PersistenceError
+        >;
+        readonly handOff: (
+          reports: ReadonlyArray<UsageReport>,
+        ) => Effect.Effect<void, UsageReportsError>;
+        readonly intact: Effect.Effect<void>;
+      }) =>
+        Effect.suspend(() => {
+          // Whether storage may no longer be as it was: the marker is
+          // there, or emptying it has begun. Until then a failure leaves
+          // everything intact.
+          let past = false;
+          return Effect.gen(function* () {
+            for (const socket of yield* state.getWebSockets()) {
+              yield* closeSocket(socket, "This environment was deleted.");
+            }
+            yield* alarm.clear;
+            if ((yield* state.storage.get<boolean>(goneKey)) === true) {
+              past = true;
+              const kept = yield* state.storage.get<unknown>(finalReportsKey);
+              return yield* encodeUsageReports(
+                yield* decodeUsageReports(kept ?? []),
+              );
+            }
+            const final = yield* steps.final;
+            if (final.length > 0) {
+              yield* steps.handOff(final).pipe(
+                Effect.tapError((error) =>
+                  Effect.logError(
+                    "could not hand a purged environment's usage to the queue",
+                    error,
+                  ),
+                ),
+                Effect.mapError(
+                  (error) =>
+                    new PersistenceError({
+                      operation: "Environment.purge",
+                      // Plain text: an error crosses to the caller as
+                      // plain data.
+                      cause: `the usage queue refused the final reports: ${String(error.cause)}`,
+                    }),
+                ),
+              );
+            }
+            const reports = yield* encodeUsageReports(final);
+            past = true;
+            yield* state.storage.deleteAll();
+            yield* state.storage.put({
+              [goneKey]: true,
+              [finalReportsKey]: reports,
+            });
+            return reports;
+          }).pipe(
+            Effect.onError(() =>
+              Effect.suspend(() => (past ? Effect.void : steps.intact)),
+            ),
+          );
         }).pipe(Effect.withSpan("Environment.purge"));
 
       /**
@@ -403,7 +449,12 @@ export default Environment.make(
         settleUsage: (_hours: unknown) => gone,
         usageHours: (_limit: unknown) => gone,
         // The marker is there, so this answers what it keeps.
-        purge: () => purgeStorage(Effect.succeed([])),
+        purge: () =>
+          purgeStorage({
+            final: Effect.succeed([]),
+            handOff: () => Effect.void,
+            intact: Effect.void,
+          }),
       } satisfies Record<keyof EnvironmentRpc | RuntimeHandler, unknown>;
 
       // Read before the database is opened: a purged object must not run
@@ -438,24 +489,22 @@ export default Environment.make(
       );
 
       // One message per report, in batches of the most one call may send.
-      const UsageReportsLive = Layer.succeed(
-        UsageReports,
-        UsageReports.of({
-          send: (reports) =>
-            Effect.gen(function* () {
-              const bodies = yield* Effect.forEach(
-                reports,
-                encodeUsageReportMessage,
-              );
-              for (const batch of Arr.chunksOf(bodies, maxBatch)) {
-                yield* usageQueue.sendBatch(batch.map((body) => ({ body })));
-              }
-            }).pipe(
-              Effect.mapError((cause) => new UsageReportsError({ cause })),
-              Effect.provideContext(runtime),
-            ),
-        }),
-      );
+      const usageReports = UsageReports.of({
+        send: (reports) =>
+          Effect.gen(function* () {
+            const bodies = yield* Effect.forEach(
+              reports,
+              encodeUsageReportMessage,
+            );
+            for (const batch of Arr.chunksOf(bodies, maxBatch)) {
+              yield* usageQueue.sendBatch(batch.map((body) => ({ body })));
+            }
+          }).pipe(
+            Effect.mapError((cause) => new UsageReportsError({ cause })),
+            Effect.provideContext(runtime),
+          ),
+      });
+      const UsageReportsLive = Layer.succeed(UsageReports, usageReports);
 
       // The size of this object's SQLite database. A reading, so one that
       // cannot be taken is null, never a failure.
@@ -792,13 +841,28 @@ export default Environment.make(
             // Before anything is awaited, so no call that comes after it
             // is answered from the storage being emptied.
             purged = true;
-            return purgeStorage(
-              Effect.flatMap(environmentId, (id) =>
+            return purgeStorage({
+              final: Effect.flatMap(environmentId, (id) =>
                 Option.isNone(id)
                   ? Effect.succeed([])
                   : metering.final(id.value),
               ),
-            );
+              handOff: usageReports.send,
+              // Failed with storage untouched: this instance answers again,
+              // and asks for the wake-ups the purge took back.
+              intact: Effect.gen(function* () {
+                purged = false;
+                yield* sweep.schedule;
+                yield* metering.schedule;
+              }).pipe(
+                Effect.catch((error) =>
+                  Effect.logError(
+                    "could not schedule again after a failed purge",
+                    error,
+                  ),
+                ),
+              ),
+            });
           }),
         settleUsage: (hours: unknown) =>
           refuseIfPurged(

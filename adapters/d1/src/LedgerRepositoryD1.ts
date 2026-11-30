@@ -332,36 +332,56 @@ export const activeQuery = (scope: UsageScope, range: UsageRange): SQL =>
   sql`SELECT count(DISTINCT u.environment_id) AS "environments", count(DISTINCT e.workspace_id) AS "workspaces" ${scoped(scope, range)} AND u.quantity > 0`;
 
 /**
- * The first `limit` groups by one meter over a range, by `group` (the
- * workspace or the environment), largest first, from the meter's index.
+ * The first `limit` workspaces by one meter over a range, largest first,
+ * from the meter's index, as `ranked` (`key`, `total`): the environments
+ * with no workspace, or none known yet, as one group with a null key.
  */
-const rankedQuery = (
-  group: "workspace" | "environment",
+const rankedWorkspaces = (
   range: UsageRange,
   meter: string,
   limit: number,
 ): SQL => {
   const { table } = sourceOf(range);
-  const key =
-    group === "workspace"
-      ? sql.raw("e.workspace_id")
-      : sql.raw("u.environment_id");
-  return sql`SELECT ${key} AS "key", sum(u.quantity) AS "quantity" FROM ${table} AS u LEFT JOIN usage_environments AS e ON e.environment_id = u.environment_id WHERE u.meter = ${meter} AND ${inRange(range)} GROUP BY ${key} HAVING sum(u.quantity) > 0 ORDER BY sum(u.quantity) DESC, ${key} LIMIT ${limit}`;
+  return sql`ranked AS (SELECT e.workspace_id AS key, sum(u.quantity) AS total FROM ${table} AS u LEFT JOIN usage_environments AS e ON e.environment_id = u.environment_id WHERE u.meter = ${meter} AND ${inRange(range)} GROUP BY e.workspace_id HAVING sum(u.quantity) > 0 ORDER BY sum(u.quantity) DESC, e.workspace_id LIMIT ${limit})`;
 };
 
-/** Workspaces ranked by a meter, the unattributed group as a null key. */
+/**
+ * Workspaces ranked by a meter, in one statement, so the order and the
+ * totals beside it are one read and cannot disagree: one row per ranked
+ * workspace, environment and meter with anything counted, in the rank's
+ * order (`rank` is the ranked meter's total). Each environment that has a
+ * row counted something, which is how a workspace's active environments
+ * are counted from it.
+ *
+ * A named workspace's rows are reached from the workspace index; the
+ * unattributed group's, read only when it is ranked, from the range, as
+ * its rank was, so hours of an environment the ledger has no row for yet
+ * count in both.
+ */
 export const rankedWorkspacesQuery = (
   range: UsageRange,
   meter: string,
   limit: number,
-): SQL => rankedQuery("workspace", range, meter, limit);
+): SQL => {
+  const { table } = sourceOf(range);
+  return sql`WITH ${rankedWorkspaces(range, meter, limit)} SELECT r.key AS "key", r.total AS "rank", u.environment_id AS "environmentId", u.meter AS "meter", sum(u.quantity) AS "quantity" FROM ranked AS r CROSS JOIN usage_environments AS e CROSS JOIN ${table} AS u WHERE r.key IS NOT NULL AND e.workspace_id = r.key AND u.environment_id = e.environment_id AND ${inRange(range)} GROUP BY r.key, u.environment_id, u.meter HAVING sum(u.quantity) > 0 UNION ALL SELECT NULL, r.total, u.environment_id, u.meter, sum(u.quantity) FROM ranked AS r CROSS JOIN ${table} AS u LEFT JOIN usage_environments AS e ON e.environment_id = u.environment_id WHERE r.key IS NULL AND e.workspace_id IS NULL AND ${inRange(range)} GROUP BY u.environment_id, u.meter HAVING sum(u.quantity) > 0 ORDER BY "rank" DESC, "key"`;
+};
 
-/** Environments ranked by a meter. */
+/**
+ * Environments ranked by a meter, in one statement, for the reason
+ * `rankedWorkspacesQuery` gives: one row per ranked environment and meter
+ * with anything counted, with its row in the ledger (null where it has
+ * none yet), in the rank's order. The rank is read from the meter's
+ * index, each environment's meters by its own key.
+ */
 export const rankedEnvironmentsQuery = (
   range: UsageRange,
   meter: string,
   limit: number,
-): SQL => rankedQuery("environment", range, meter, limit);
+): SQL => {
+  const { table } = sourceOf(range);
+  return sql`WITH ranked AS (SELECT u.environment_id AS key, sum(u.quantity) AS total FROM ${table} AS u WHERE u.meter = ${meter} AND ${inRange(range)} GROUP BY u.environment_id HAVING sum(u.quantity) > 0 ORDER BY sum(u.quantity) DESC, u.environment_id LIMIT ${limit}) SELECT r.key AS "environmentId", e.workspace_id AS "workspaceId", e.storage_bytes AS "storageBytes", e.storage_read_at AS "storageReadAt", e.last_report_at AS "lastReportAt", e.final_report_at AS "finalReportAt", u.meter AS "meter", sum(u.quantity) AS "quantity" FROM ranked AS r CROSS JOIN ${table} AS u LEFT JOIN usage_environments AS e ON e.environment_id = r.key WHERE u.environment_id = r.key AND ${inRange(range)} GROUP BY r.key, u.meter HAVING sum(u.quantity) > 0 ORDER BY r.total DESC, r.key`;
+};
 
 /**
  * Which workspaces a read of workspaces covers: the listed ones, from the
@@ -451,8 +471,10 @@ const KeyedCountRow = Schema.Struct({
   key: Schema.NullOr(Schema.String),
   count: MeterCount,
 });
-const RankRow = Schema.Struct({
+const RankedWorkspaceRow = Schema.Struct({
   key: Schema.NullOr(Schema.String),
+  environmentId: Schema.String,
+  meter: Schema.String,
   quantity: MeterCount,
 });
 const ActiveRow = Schema.Struct({
@@ -490,7 +512,18 @@ const decodeKeyedMeters = Schema.decodeUnknownEffect(
 const decodeKeyedCounts = Schema.decodeUnknownEffect(
   Schema.Array(KeyedCountRow),
 );
-const decodeRanks = Schema.decodeUnknownEffect(Schema.Array(RankRow));
+const decodeRankedWorkspaces = Schema.decodeUnknownEffect(
+  Schema.Array(RankedWorkspaceRow),
+);
+const decodeRankedEnvironments = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      ...EnvironmentRow.fields,
+      meter: Schema.String,
+      quantity: MeterCount,
+    }),
+  ),
+);
 const decodeActive = Schema.decodeUnknownEffect(Schema.Array(ActiveRow));
 const decodeEnvironments = Schema.decodeUnknownEffect(
   Schema.Array(EnvironmentRow),
@@ -661,25 +694,30 @@ export const layer = Layer.effect(
           ? []
           : yield* workspaceGroups(range, selection.workspaceIds);
       }
-      const ranked = yield* decodeRanks(
+      const rows = yield* decodeRankedWorkspaces(
         yield* db.all(
           rankedWorkspacesQuery(range, selection.meter, selection.limit),
         ),
       );
-      const named = ranked.flatMap((row) =>
-        row.key === null ? [] : [row.key],
+      // In the rank's order: a workspace's rows come together.
+      const byKey = new Map<
+        string | null,
+        { meters: Record<string, number>; active: Set<string> }
+      >();
+      for (const row of rows) {
+        const entry = byKey.get(row.key) ?? { meters: {}, active: new Set() };
+        entry.meters[row.meter] = (entry.meters[row.meter] ?? 0) + row.quantity;
+        entry.active.add(row.environmentId);
+        byKey.set(row.key, entry);
+      }
+      return [...byKey.entries()].map(
+        ([workspaceId, entry]) =>
+          new WorkspaceUsage({
+            workspaceId,
+            meters: entry.meters,
+            activeEnvironments: entry.active.size,
+          }),
       );
-      const found = [
-        ...(named.length === 0 ? [] : yield* workspaceGroups(range, named)),
-        ...(ranked.some((row) => row.key === null)
-          ? yield* workspaceGroups(range, null)
-          : []),
-      ];
-      const byId = new Map(found.map((entry) => [entry.workspaceId, entry]));
-      return ranked.flatMap((row) => {
-        const entry = byId.get(row.key);
-        return entry === undefined ? [] : [entry];
-      });
     }, failAs("LedgerRepository.workspaces"));
 
     /** Some environments, with their meters over a range. */
@@ -739,28 +777,22 @@ export const layer = Layer.effect(
             ? []
             : yield* environmentGroup(range, selection);
         case "Ranked": {
-          const ranked = yield* decodeRanks(
+          const rows = yield* decodeRankedEnvironments(
             yield* db.all(
               rankedEnvironmentsQuery(range, selection.meter, selection.limit),
             ),
           );
-          const environmentIds = yield* Schema.decodeUnknownEffect(
-            Schema.Array(EnvironmentId),
-          )(ranked.map((row) => row.key));
-          if (environmentIds.length === 0) {
-            return [];
+          // In the rank's order: an environment's rows come together.
+          const byId = new Map<EnvironmentId, EnvironmentUsage>();
+          for (const { meter, quantity, ...row } of rows) {
+            const meters = { ...byId.get(row.environmentId)?.meters };
+            meters[meter] = quantity;
+            byId.set(
+              row.environmentId,
+              new EnvironmentUsage({ ...row, meters }),
+            );
           }
-          const found = yield* environmentGroup(range, {
-            _tag: "Listed",
-            environmentIds,
-          });
-          const byId = new Map(
-            found.map((entry) => [entry.environmentId, entry]),
-          );
-          return environmentIds.flatMap((id) => {
-            const entry = byId.get(id);
-            return entry === undefined ? [] : [entry];
-          });
+          return [...byId.values()];
         }
       }
     }, failAs("LedgerRepository.environments"));

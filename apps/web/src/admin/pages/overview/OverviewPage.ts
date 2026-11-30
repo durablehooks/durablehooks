@@ -244,7 +244,7 @@ export const OverviewPageNoDeps = Html.component({
           .children(
             SectionHeader(h, {
               title: "Reports not recorded",
-              description: `${counted(total, "usage report", "usage reports")} could not be recorded, ever: what ${total === 1 ? "it" : "they"} counted is missing from these figures. The newest:`,
+              description: `${counted(total, "usage report", "usage reports")} could not be recorded. Each environment sends its hours again until they are, so these figures miss those counts only if no later report carried them. A count of failed reports, not of missing usage. The newest:`,
             }),
             TableFrame(h, { class: cn("border-destructive/30") }).children(
               Table(h).children(

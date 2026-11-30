@@ -20,6 +20,7 @@ import {
   environment,
   range,
   report,
+  StatementLog,
   TestOwners,
   UsageTestLayer,
 } from "./usageSupport.ts";
@@ -266,6 +267,51 @@ describe("Workspaces", () => {
         }),
       ).toEqual([]);
     }).pipe(Effect.provide(Seeded)),
+  );
+});
+
+describe("Ranked", () => {
+  it.effect(
+    "the order is the order of the totals answered with it, workspaces and environments alike",
+    () =>
+      Effect.gen(function* () {
+        const reads = yield* UsageReads;
+        const log = yield* StatementLog;
+        for (const window of [twoDays, thirtieth, tenOClock]) {
+          for (const meter of ["requests", "failed", "custom"]) {
+            // Each in one statement: a report recorded between two could
+            // not then set the order against the totals.
+            const before = yield* Ref.get(log.statements);
+            const workspaces = yield* reads.workspaces(window, {
+              _tag: "Ranked",
+              meter,
+              limit: 10,
+            });
+            const environments = yield* reads.environments(window, {
+              _tag: "Ranked",
+              meter,
+              limit: 10,
+            });
+            expect((yield* Ref.get(log.statements)) - before).toBe(2);
+            for (const ranked of [workspaces, environments]) {
+              const totals = ranked.map((entry) => entry.meters[meter] ?? 0);
+              expect(totals.every((total) => total > 0)).toBe(true);
+              expect(totals).toEqual([...totals].sort((a, b) => b - a));
+            }
+            // And the totals are the ones a read of the same workspaces
+            // answers.
+            const named = workspaces.flatMap((entry) =>
+              entry.workspaceId === null ? [] : [entry.workspaceId],
+            );
+            expect(
+              yield* reads.workspaces(window, {
+                _tag: "Listed",
+                workspaceIds: named,
+              }),
+            ).toEqual(workspaces.filter((entry) => entry.workspaceId !== null));
+          }
+        }
+      }).pipe(Effect.provide(Seeded)),
   );
 });
 

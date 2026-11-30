@@ -6,7 +6,8 @@
  * to the hour. `sentVersion` is the newest version put in a report, and
  * `settledVersion` the newest the ledger confirmed it holds. An hour is
  * unsettled while it has counts the ledger has not confirmed, and unsent
- * while it has counts no report has carried yet.
+ * while it has counts no report has carried yet. `sentAt` is when a report
+ * last carried it: the wait to send it again runs from there.
  */
 import { Schema } from "effect";
 import { MeterTotals } from "./Meter.ts";
@@ -23,6 +24,8 @@ export class MeterHour extends Schema.Class<MeterHour>(
   version: Version,
   sentVersion: VersionOrNone,
   settledVersion: VersionOrNone,
+  /** When a report last carried the hour. Null until one has. */
+  sentAt: Schema.NullOr(Schema.DateTimeUtc),
   meters: MeterTotals,
 }) {
   /** It has counts the ledger has not confirmed. */
@@ -33,6 +36,14 @@ export class MeterHour extends Schema.Class<MeterHour>(
   /** It has counts no report has carried yet. */
   get isUnsent(): boolean {
     return this.version > this.sentVersion;
+  }
+
+  /**
+   * It was sent, and is waiting for the ledger to confirm it: unsettled,
+   * with nothing counted since.
+   */
+  get isWaiting(): boolean {
+    return this.isUnsettled && !this.isUnsent;
   }
 
   /** The hour as a report carries it. */

@@ -6,7 +6,9 @@
  * the ledger is at most that far behind. A report sent and not confirmed is
  * sent again after a wait that doubles with each send nobody confirmed, up
  * to a cap, so a ledger that is down is asked less and less often and
- * still within the cap once it is back. The queue is not what makes
+ * still within the cap once it is back. Each hour's wait runs from when it
+ * was itself last sent, so an hour nobody confirmed is sent again within
+ * the cap whatever else is sent meanwhile. The queue is not what makes
  * delivery sure: this re-sending is (docs/usage.md, "When an hour is done").
  */
 import { DateTime, Duration, Schema } from "effect";
@@ -74,63 +76,35 @@ export const resendWait = (
 };
 
 /**
- * When unsettled hours are next to be sent again: the end of the wait since
- * the last report, or `null` if none was ever sent, which means now.
+ * The latest an hour may have been sent and be due to go again at `now`:
+ * the start of the wait that ends now. Each hour's wait runs from when it
+ * was itself last sent, whatever was sent meanwhile, so no hour is put off
+ * by newer ones; only the wait's length is the object's.
  */
-export const resendAt = (
-  schedule: FlushSchedule,
-  state: FlushState,
-): DateTime.Utc | null =>
-  state.lastSentAt === null
-    ? null
-    : DateTime.addDuration(
-        state.lastSentAt,
-        resendWait(schedule, state.unconfirmedSends),
-      );
-
-/** Whether unsettled hours are to be sent again at `now`. */
-export const resendIsDue = (
+export const resendCutoff = (
   schedule: FlushSchedule,
   state: FlushState,
   now: DateTime.Utc,
-): boolean => {
-  const at = resendAt(schedule, state);
-  return at === null || DateTime.isLessThanOrEqualTo(at, now);
-};
+): DateTime.Utc =>
+  DateTime.subtractDuration(now, resendWait(schedule, state.unconfirmedSends));
+
+/** When an hour sent at `sentAt`, and not confirmed, is to be sent again. */
+export const resendAt = (
+  schedule: FlushSchedule,
+  state: FlushState,
+  sentAt: DateTime.Utc,
+): DateTime.Utc =>
+  DateTime.addDuration(sentAt, resendWait(schedule, state.unconfirmedSends));
 
 /**
- * The hours one report is to hold, oldest first, or none if nothing needs
- * sending.
- *
- * `unsettled` and `unsent` are the oldest of each, up to the most a report
- * holds. An hour needs sending if it was counted since it was last sent,
- * or it is unsettled and the wait to send again is over. When something
- * needs sending, the report holds the oldest unsettled hours, not only
- * those: the ones waiting for a confirmation go along for nothing. Only
- * when the hours counted since are beyond the oldest unsettled that fit
- * (more are unsettled than a report holds) does it hold those instead, so
- * every hour is sent in turn and none waits behind a full report for ever.
+ * Whether an hour needs sending, given the `resendCutoff` of now: it was
+ * counted since it was last sent, or it is waiting for the ledger and was
+ * last sent no later than the cutoff. A report holds the oldest hours that
+ * need sending, up to the most it may, and nothing else. The repository
+ * reads the same rule in SQL (`MeterRepository.due`).
  */
-export const toSend = (input: {
-  readonly unsettled: ReadonlyArray<MeterHour>;
-  readonly unsent: ReadonlyArray<MeterHour>;
-  readonly resendIsDue: boolean;
-}): ReadonlyArray<MeterHour> => {
-  if (input.unsettled.length === 0) {
-    return [];
-  }
-  if (input.resendIsDue) {
-    return input.unsettled;
-  }
-  if (input.unsent.length === 0) {
-    return [];
-  }
-  const inOldest = new Set(
-    input.unsettled.map((row) => DateTime.toEpochMillis(row.hour)),
-  );
-  return input.unsent.every((row) =>
-    inOldest.has(DateTime.toEpochMillis(row.hour)),
-  )
-    ? input.unsettled
-    : input.unsent;
-};
+export const needsSending = (hour: MeterHour, cutoff: DateTime.Utc): boolean =>
+  hour.isUnsent ||
+  (hour.isWaiting &&
+    (hour.sentAt === null ||
+      DateTime.isLessThanOrEqualTo(hour.sentAt, cutoff)));

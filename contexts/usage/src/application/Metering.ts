@@ -48,12 +48,14 @@ export class Metering extends Context.Service<
     readonly counted: Effect.Effect<void>;
 
     /**
-     * Run on the wake-up. Sends one report if any hour needs it (counted
-     * since it was last sent, or unsettled and the wait to send again is
-     * over), and asks to be woken for what is left: at once if hours
-     * counted since did not fit, after the wait to send again if hours are
-     * waiting for the ledger, never if nothing is. A report that cannot be
-     * sent is logged and asks to be woken after the flush interval.
+     * Run on the wake-up. Sends one report of the oldest hours that need
+     * it (counted since they were last sent, or waiting for the ledger and
+     * last sent a whole wait ago), and asks to be woken for what is left:
+     * at once if more need it than fitted, when the first hour waiting for
+     * the ledger is due to go again, never if none is. Each hour's wait
+     * runs from its own last send, so newer hours never put an older one
+     * off. A report that cannot be sent is logged and asks to be woken
+     * after the flush interval.
      */
     readonly report: (
       environmentId: EnvironmentId,
@@ -120,27 +122,23 @@ export class Metering extends Context.Service<
         environmentId: EnvironmentId,
       ) {
         const now = yield* DateTime.now;
-        const limit = policy.maxHoursPerReport;
-        const unsettled = yield* repository.unsettled({
-          limit,
-          after: undefined,
-        });
-        if (unsettled.length === 0) {
-          return new Reported({ sent: [], refused: false, nextWakeAt: null });
-        }
         const state = yield* repository.flushState;
-        const hours = FlushSchedule.toSend({
-          unsettled,
-          unsent: yield* repository.unsent(limit),
-          resendIsDue: FlushSchedule.resendIsDue(policy, state, now),
+        const hours = yield* repository.due({
+          limit: policy.maxHoursPerReport,
+          sentNoLaterThan: FlushSchedule.resendCutoff(policy, state, now),
         });
         if (hours.length === 0) {
-          // Everything unsettled was sent, and the wait is not over.
-          const at = FlushSchedule.resendAt(policy, state) ?? now;
+          // Nothing counted since it was sent, and every hour waiting for
+          // the ledger was sent too recently to go again: wake when the
+          // first of their waits ends. Nothing waiting, nothing unsettled.
+          const oldest = yield* repository.oldestWaiting;
           return new Reported({
             sent: [],
             refused: false,
-            nextWakeAt: yield* wakeAt(at),
+            nextWakeAt:
+              oldest === null
+                ? null
+                : yield* wakeAt(FlushSchedule.resendAt(policy, state, oldest)),
           });
         }
         yield* Effect.annotateCurrentSpan({
@@ -176,22 +174,25 @@ export class Metering extends Context.Service<
         }
 
         yield* repository.recordSent(versions(hours), now);
-        // Hours counted since they were last sent that did not fit go at
-        // once; otherwise the next wake-up is to send again what the ledger
-        // has not confirmed by then.
-        const left = yield* repository.unsent(1);
+        // Hours that need sending and did not fit go at once; otherwise
+        // the next wake-up is when the first wait of an hour sent and not
+        // confirmed by then ends.
         const after = yield* repository.flushState;
+        const more = yield* repository.due({
+          limit: 1,
+          sentNoLaterThan: FlushSchedule.resendCutoff(policy, after, now),
+        });
+        const oldest = yield* repository.oldestWaiting;
         const next =
-          left.length > 0
+          more.length > 0
             ? DateTime.addDuration(now, FlushSchedule.soon)
-            : DateTime.addDuration(
-                now,
-                FlushSchedule.resendWait(policy, after.unconfirmedSends),
-              );
+            : oldest === null
+              ? null
+              : FlushSchedule.resendAt(policy, after, oldest);
         return new Reported({
           sent: hours.map((row) => row.hour),
           refused: false,
-          nextWakeAt: yield* wakeAt(next),
+          nextWakeAt: next === null ? null : yield* wakeAt(next),
         });
       });
 
@@ -206,26 +207,20 @@ export class Metering extends Context.Service<
 
       const schedule = Effect.gen(function* () {
         const now = yield* DateTime.now;
-        const unsettled = yield* repository.unsettled({
-          limit: 1,
-          after: undefined,
-        });
-        if (unsettled.length === 0) {
-          return;
-        }
         // Hours counted and not sent: within the flush interval, as a
         // count asks. Not at once, or every instance that starts with
         // something counted would report, whatever the interval says.
         if ((yield* repository.unsent(1)).length > 0) {
           yield* wakeup.noLaterThan(DateTime.addDuration(now, policy.interval));
         }
-        // Hours sent and waiting for the ledger: when the wait to send
-        // again ends. With no report unconfirmed, every unsettled hour is
-        // unsent, and asked for above.
-        const state = yield* repository.flushState;
-        const resend = FlushSchedule.resendAt(policy, state);
-        if (state.unconfirmedSends > 0 && resend !== null) {
-          yield* wakeup.noLaterThan(DateTime.max(resend, now));
+        // Hours sent and waiting for the ledger: when the first of their
+        // waits to be sent again ends, or now if it has.
+        const oldest = yield* repository.oldestWaiting;
+        if (oldest !== null) {
+          const state = yield* repository.flushState;
+          yield* wakeup.noLaterThan(
+            DateTime.max(FlushSchedule.resendAt(policy, state, oldest), now),
+          );
         }
       }).pipe(Effect.withSpan("Metering.schedule"));
 

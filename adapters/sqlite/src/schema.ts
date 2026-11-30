@@ -304,6 +304,12 @@ export const usageHours = sqliteTable(
     sentVersion: integer("sent_version").notNull().default(0),
     /** The newest version the ledger confirmed it holds. Zero until one is. */
     settledVersion: integer("settled_version").notNull().default(0),
+    /**
+     * When a report last carried the hour. Milliseconds since the Unix
+     * epoch; null until one has. Each hour's wait to be sent again runs
+     * from its own, so hours sent meanwhile never put it off.
+     */
+    sentAt: integer("sent_at"),
   },
   (table) => [
     // Only hours the ledger has not confirmed are in these, so reporting
@@ -314,6 +320,11 @@ export const usageHours = sqliteTable(
     index("usage_hours_unsent")
       .on(table.hour)
       .where(sql`version > sent_version`),
+    // Hours sent and waiting for the ledger, by when they were sent: which
+    // are due to be sent again, and when the next one is.
+    index("usage_hours_waiting")
+      .on(table.sentAt)
+      .where(sql`version > settled_version AND version <= sent_version`),
   ],
 );
 
@@ -321,7 +332,10 @@ export const usageHours = sqliteTable(
 export const usageFlush = sqliteTable("usage_flush", {
   /** Always 1. */
   id: integer("id").primaryKey(),
-  /** When a report was last sent. Milliseconds since the Unix epoch. */
+  /**
+   * When a report was last sent. No longer read or written: each hour
+   * keeps its own (`usage_hours.sent_at`). Kept, as migrations only add.
+   */
   lastSentAt: integer("last_sent_at"),
   /** Reports sent since nothing was last left unsettled. */
   unconfirmedSends: integer("unconfirmed_sends").notNull().default(0),

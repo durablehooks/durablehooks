@@ -8,6 +8,7 @@ import { Requests } from "@durablehooks/delivery/application/Requests";
 import { it } from "@durablehooks/testing/it";
 import { MeterRepository } from "@durablehooks/usage/application/MeterRepository";
 import { Metering } from "@durablehooks/usage/application/Metering";
+import * as FlushSchedule from "@durablehooks/usage/domain/FlushSchedule";
 import { SettledHour } from "@durablehooks/usage/domain/SettledHour";
 import { DateTime, Duration, Effect, Option, Ref } from "effect";
 import { TestClock } from "effect/testing";
@@ -238,8 +239,10 @@ describe("Metering", () => {
         expect(refused.sent).toEqual([]);
         expect(refused.nextWakeAt).toEqual(at(noon + minutes(5)));
         expect(yield* wakeAt).toEqual(Option.some(noon + minutes(5)));
-        expect(yield* repository.unsent(10)).toHaveLength(1);
-        expect((yield* repository.flushState).lastSentAt).toBeNull();
+        const unsent = yield* repository.unsent(10);
+        expect(unsent).toHaveLength(1);
+        expect(unsent[0]?.sentAt).toBeNull();
+        expect((yield* repository.flushState).unconfirmedSends).toBe(0);
 
         yield* Ref.set(reports.broken, false);
         yield* TestClock.adjust("5 minutes");
@@ -302,9 +305,107 @@ describe("Metering", () => {
         expect(second.nextWakeAt).toEqual(at(now + 2000));
         expect(third.sent).toEqual([at(noon + hours(4))]);
         // Three reports unconfirmed: the wait before sending again is 40
-        // minutes.
-        expect(third.nextWakeAt).toEqual(at(now + 2000 + minutes(40)));
+        // minutes, and it runs from when the first two hours were sent,
+        // not from the last report.
+        expect(third.nextWakeAt).toEqual(at(now + minutes(40)));
         expect((yield* sent).map((r) => r.hours.length)).toEqual([2, 2, 1]);
+      }).pipe(Effect.provide(testLayerWith([], { maxHoursPerReport: 2 }))),
+  );
+
+  it.effect(
+    "an hour whose report was lost is sent again within the cap, however busy the environment",
+    () =>
+      Effect.gen(function* () {
+        const metering = yield* Metering;
+        // Four hours of history, two to a report: the first report is
+        // lost, the second lands.
+        for (let hour = 0; hour < 4; hour++) {
+          yield* TestClock.setTime(noon + hours(hour));
+          yield* receive;
+        }
+        const start = noon + hours(4);
+        const lost = yield* report;
+        yield* TestClock.adjust("1 second");
+        const landed = yield* report;
+        yield* metering.settle(
+          (yield* sent)[1]!.hours.map(
+            (h) => new SettledHour({ hour: h.hour, version: h.version }),
+          ),
+        );
+        expect(lost.sent).toEqual([at(noon), at(noon + hours(1))]);
+        expect(landed.sent).toEqual([at(noon + hours(2)), at(noon + hours(3))]);
+
+        // Then a webhook every five minutes for three hours, each reported
+        // and settled at once: the lost hours are never the newest.
+        let resent: number | undefined;
+        for (let tick = 1; tick <= 36; tick++) {
+          yield* TestClock.setTime(start + minutes(5 * tick));
+          yield* receive;
+          const reported = yield* report;
+          const last = (yield* sent).at(-1)!;
+          if (
+            resent === undefined &&
+            reported.sent.some((hour) => DateTime.toEpochMillis(hour) === noon)
+          ) {
+            resent = start + minutes(5 * tick);
+          }
+          // Every wake-up asked for comes no later than the lost hours'
+          // wait, so an alarm, not the next webhook, would send them.
+          if (resent === undefined) {
+            expect(
+              DateTime.toEpochMillis(reported.nextWakeAt!),
+            ).toBeLessThanOrEqual(start + minutes(60));
+          }
+          if (reported.sent.length > 0) {
+            yield* metering.settle(
+              last.hours.map(
+                (h) => new SettledHour({ hour: h.hour, version: h.version }),
+              ),
+            );
+          }
+        }
+
+        // Within the cap (an hour) of the report that was lost.
+        expect(resent).toBeDefined();
+        expect(resent! - start).toBeLessThanOrEqual(minutes(60));
+        expect(yield* metering.final(environmentId)).toEqual([]);
+      }).pipe(Effect.provide(testLayerWith([], { maxHoursPerReport: 2 }))),
+  );
+
+  it.effect(
+    "the hours read as due are those the rule says need sending, oldest first",
+    () =>
+      Effect.gen(function* () {
+        const repository = yield* MeterRepository;
+        for (let hour = 0; hour < 4; hour++) {
+          yield* TestClock.setTime(noon + hours(hour));
+          yield* receive;
+        }
+        const now = noon + hours(3);
+        yield* report;
+        yield* TestClock.adjust("1 minute");
+        yield* report;
+        yield* settle(noon + hours(2), 1);
+        // Counted since it was sent.
+        yield* receive;
+
+        const all = yield* repository.recent(10);
+        for (const cutoff of [now - 1, now, now + minutes(1), now + hours(1)]) {
+          const due = yield* repository.due({
+            limit: 10,
+            sentNoLaterThan: at(cutoff),
+          });
+          const expected = all
+            .filter((hour) => FlushSchedule.needsSending(hour, at(cutoff)))
+            .reverse();
+          expect(due).toEqual(expected);
+        }
+        expect(
+          (yield* repository.due({ limit: 10, sentNoLaterThan: at(now) })).map(
+            (hour) => DateTime.toEpochMillis(hour.hour),
+          ),
+        ).toEqual([noon, noon + hours(1), noon + hours(3)]);
+        expect(yield* repository.oldestWaiting).toEqual(at(now));
       }).pipe(Effect.provide(testLayerWith([], { maxHoursPerReport: 2 }))),
   );
 

@@ -34,9 +34,32 @@ export class MeterRepository extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<MeterHour>, PersistenceError>;
 
     /**
+     * The hours that need sending, oldest first, no more than `limit`:
+     * those counted since they were last sent, and those waiting for the
+     * ledger that were last sent no later than `sentNoLaterThan`
+     * (`FlushSchedule.needsSending`). Read without walking the hours the
+     * ledger already holds.
+     */
+    readonly due: (query: {
+      readonly limit: number;
+      readonly sentNoLaterThan: DateTime.Utc;
+    }) => Effect.Effect<ReadonlyArray<MeterHour>, PersistenceError>;
+
+    /**
+     * When the hour sent longest ago of those waiting for the ledger was
+     * sent, or null if none is waiting: where the next wait to send again
+     * ends from.
+     */
+    readonly oldestWaiting: Effect.Effect<
+      DateTime.Utc | null,
+      PersistenceError
+    >;
+
+    /**
      * Notes that a report holding these hours, at these versions, was sent
-     * at `at`: each hour's sent version becomes the larger of the two, the
-     * time is kept, and one more report is unconfirmed. All of it or none.
+     * at `at`: each hour's sent version becomes the larger of the two, its
+     * sent time becomes `at`, and one more report is unconfirmed. All of it
+     * or none.
      */
     readonly recordSent: (
       hours: ReadonlyArray<SettledHour>,

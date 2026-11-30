@@ -11,16 +11,18 @@ import { MeterHour } from "../src/domain/MeterHour.ts";
 const schedule = FlushSchedule.defaults;
 const noon = DateTime.makeUnsafe("2026-11-30T12:00:00.000Z");
 
-/** An hour `index` hours after noon, at these versions. */
+/** An hour `index` hours after noon, at these versions, sent at `sentAt`. */
 const hour = (
   index: number,
   versions: { version: number; sent: number; settled: number },
+  sentAt: DateTime.Utc | null = null,
 ) =>
   new MeterHour({
     hour: DateTime.add(noon, { hours: index }),
     version: versions.version,
     sentVersion: versions.sent,
     settledVersion: versions.settled,
+    sentAt,
     meters: { requests: versions.version },
   });
 
@@ -42,33 +44,18 @@ describe("FlushSchedule", () => {
     ).toEqual([10, 10, 20, 40, 60, 60, 60]);
   });
 
-  test("sending again is due at once when nothing was ever sent", () => {
-    expect(FlushSchedule.resendAt(schedule, FlushState.initial)).toBeNull();
-    expect(FlushSchedule.resendIsDue(schedule, FlushState.initial, noon)).toBe(
-      true,
-    );
-  });
+  test("an hour is due again a whole wait after it was itself sent", () => {
+    const state = new FlushState({ unconfirmedSends: 2 });
+    const later = DateTime.add(noon, { minutes: 35 });
 
-  test("sending again is due when the wait since the last report is over", () => {
-    const state = new FlushState({ lastSentAt: noon, unconfirmedSends: 2 });
-
-    expect(FlushSchedule.resendAt(schedule, state)).toEqual(
+    expect(FlushSchedule.resendAt(schedule, state, noon)).toEqual(
       DateTime.add(noon, { minutes: 20 }),
     );
-    expect(
-      FlushSchedule.resendIsDue(
-        schedule,
-        state,
-        DateTime.add(noon, { minutes: 19 }),
-      ),
-    ).toBe(false);
-    expect(
-      FlushSchedule.resendIsDue(
-        schedule,
-        state,
-        DateTime.add(noon, { minutes: 20 }),
-      ),
-    ).toBe(true);
+    // At 12:35, with a wait of 20 minutes, an hour sent at 12:15 or
+    // before is due.
+    expect(FlushSchedule.resendCutoff(schedule, state, later)).toEqual(
+      DateTime.add(noon, { minutes: 15 }),
+    );
   });
 
   test("an hour knows whether it is unsettled and whether it is unsent", () => {
@@ -76,63 +63,73 @@ describe("FlushSchedule", () => {
     const waiting = hour(0, { version: 3, sent: 3, settled: 1 });
     const settled = hour(0, { version: 3, sent: 3, settled: 3 });
 
-    expect([counted.isUnsettled, counted.isUnsent]).toEqual([true, true]);
-    expect([waiting.isUnsettled, waiting.isUnsent]).toEqual([true, false]);
-    expect([settled.isUnsettled, settled.isUnsent]).toEqual([false, false]);
+    expect([counted.isUnsettled, counted.isUnsent, counted.isWaiting]).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    expect([waiting.isUnsettled, waiting.isUnsent, waiting.isWaiting]).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    expect([settled.isUnsettled, settled.isUnsent, settled.isWaiting]).toEqual([
+      false,
+      false,
+      false,
+    ]);
     expect(counted.totals.version).toBe(3);
     expect(counted.totals.meters).toEqual({ requests: 3 });
   });
 
-  describe("which hours a report holds", () => {
-    const waiting = hour(0, { version: 2, sent: 2, settled: 1 });
-    const counted = hour(1, { version: 4, sent: 2, settled: 2 });
+  describe("which hours need sending", () => {
+    const cutoff = DateTime.add(noon, { minutes: 10 });
+    const before = DateTime.add(noon, { minutes: 5 });
+    const after = DateTime.add(noon, { minutes: 15 });
 
-    test("none when nothing is unsettled", () => {
+    test("an hour counted since it was sent, however recently it was sent", () => {
       expect(
-        FlushSchedule.toSend({ unsettled: [], unsent: [], resendIsDue: true }),
-      ).toEqual([]);
+        FlushSchedule.needsSending(
+          hour(0, { version: 4, sent: 2, settled: 2 }, after),
+          cutoff,
+        ),
+      ).toBe(true);
+      expect(
+        FlushSchedule.needsSending(
+          hour(0, { version: 1, sent: 0, settled: 0 }),
+          cutoff,
+        ),
+      ).toBe(true);
     });
 
-    test("none while everything unsettled was sent and the wait is not over", () => {
+    test("an hour waiting for the ledger, once its own wait is over", () => {
       expect(
-        FlushSchedule.toSend({
-          unsettled: [waiting],
-          unsent: [],
-          resendIsDue: false,
-        }),
-      ).toEqual([]);
+        FlushSchedule.needsSending(
+          hour(0, { version: 2, sent: 2, settled: 1 }, before),
+          cutoff,
+        ),
+      ).toBe(true);
+      expect(
+        FlushSchedule.needsSending(
+          hour(0, { version: 2, sent: 2, settled: 1 }, cutoff),
+          cutoff,
+        ),
+      ).toBe(true);
     });
 
-    test("every unsettled hour once one was counted since it was sent", () => {
+    test("not an hour waiting that was sent within the wait, nor a settled one", () => {
       expect(
-        FlushSchedule.toSend({
-          unsettled: [waiting, counted],
-          unsent: [counted],
-          resendIsDue: false,
-        }),
-      ).toEqual([waiting, counted]);
-    });
-
-    test("every unsettled hour once the wait to send again is over", () => {
+        FlushSchedule.needsSending(
+          hour(0, { version: 2, sent: 2, settled: 1 }, after),
+          cutoff,
+        ),
+      ).toBe(false);
       expect(
-        FlushSchedule.toSend({
-          unsettled: [waiting],
-          unsent: [],
-          resendIsDue: true,
-        }),
-      ).toEqual([waiting]);
-    });
-
-    test("the hours counted since, when they are beyond the oldest unsettled that fit", () => {
-      const beyond = hour(9, { version: 1, sent: 0, settled: 0 });
-
-      expect(
-        FlushSchedule.toSend({
-          unsettled: [waiting, counted],
-          unsent: [beyond],
-          resendIsDue: false,
-        }),
-      ).toEqual([beyond]);
+        FlushSchedule.needsSending(
+          hour(0, { version: 2, sent: 2, settled: 2 }, before),
+          cutoff,
+        ),
+      ).toBe(false);
     });
   });
 

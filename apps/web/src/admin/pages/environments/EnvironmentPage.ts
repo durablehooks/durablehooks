@@ -1057,22 +1057,30 @@ export const EnvironmentPageNoDeps = Html.component({
           }
           // Gone from the directory, but the ledger may still hold what it
           // used: a deleted environment's usage is shown under the notice.
+          // Only when the ledger has answered that it never heard of it
+          // either is there no such environment; until then the Usage
+          // section says it is reading, or that it could not, with a retry.
           const usage = AsyncResult.isSuccess(h.queries.usage)
             ? h.queries.usage.value
             : undefined;
+          const unheardOf =
+            AsyncResult.isFailure(h.queries.usage) &&
+            failureOf(h.queries.usage)?.reason === "not-found";
           const workspaceId = usage?.workspaceId ?? null;
           return [
             crumbs(null, "Environment"),
             TableFrame(h).children(
               State(h, {
                 alert: true,
-                title:
-                  usage === undefined
-                    ? "No such environment"
+                title: unheardOf
+                  ? "No such environment"
+                  : usage === undefined
+                    ? "Not in the directory"
                     : "This environment was deleted",
-                text:
-                  usage === undefined
-                    ? "It does not exist, or it was deleted."
+                text: unheardOf
+                  ? "It does not exist, or it was deleted."
+                  : usage === undefined
+                    ? "It does not exist, or it was deleted. What it used, if anything, is read from the usage ledger, below."
                     : usage.finalReportAt === null
                       ? "The directory no longer has it. What it used is kept, below."
                       : `It was deleted ${Format.moment(usage.finalReportAt)}. What it used is kept, below.`,
@@ -1089,13 +1097,12 @@ export const EnvironmentPageNoDeps = Html.component({
                   ),
               }),
             ),
-            usage !== undefined &&
-              Section(h)
-                .attr("data-slot", "usage")
-                .children(
-                  usageHeader(),
-                  usageContent(usage, Format.shortId(usage.environmentId)),
+            !unheardOf &&
+              usageSection(
+                Format.shortId(
+                  usage?.environmentId ?? route.params.environmentId,
                 ),
+              ),
           ];
         },
         onSuccess: ({ value }) => loaded(value),

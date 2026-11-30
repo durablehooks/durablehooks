@@ -30,15 +30,20 @@ const HourRow = Schema.Struct({
   version: Version,
   sentVersion: Schema.Int,
   settledVersion: Schema.Int,
+  sentAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
 });
 
 const FlushRow = Schema.Struct({
-  lastSentAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
   unconfirmedSends: Schema.Int,
+});
+
+const SentAtRow = Schema.Struct({
+  sentAt: Schema.DateTimeUtcFromMillis,
 });
 
 const decodeHourRows = Schema.decodeUnknownEffect(Schema.Array(HourRow));
 const decodeFlushRows = Schema.decodeUnknownEffect(Schema.Array(FlushRow));
+const decodeSentAtRows = Schema.decodeUnknownEffect(Schema.Array(SentAtRow));
 
 /** An hour from its decoded row, its meters by their names. */
 const toMeterHour = (row: typeof HourRow.Type): MeterHour =>
@@ -47,6 +52,7 @@ const toMeterHour = (row: typeof HourRow.Type): MeterHour =>
     version: row.version,
     sentVersion: row.sentVersion,
     settledVersion: row.settledVersion,
+    sentAt: row.sentAt,
     meters: {
       requests: row.requests,
       request_bytes: row.requestBytes,
@@ -116,6 +122,52 @@ export const unsentQuery = (db: Database["Service"], limit: number) =>
     .orderBy(asc(usageHours.hour));
 
 /**
+ * The query behind `due`, exported so a test can read its plan: the hours
+ * counted since they were sent, from `usage_hours_unsent`, and the hours
+ * waiting for the ledger that were sent no later than the cutoff, from
+ * `usage_hours_waiting`, oldest first. Both indexes hold only unsettled
+ * hours, so neither walks the hours the ledger already holds; each is
+ * named for the reason `unsettledQuery` gives. `FlushSchedule.needsSending`
+ * is the same rule, and the tests hold the two to each other.
+ */
+export const dueQuery = (
+  db: Database["Service"],
+  query: { readonly limit: number; readonly sentNoLaterThan: DateTime.Utc },
+) =>
+  db
+    .select()
+    .from(usageHours)
+    .where(
+      inArray(
+        usageHours.hour,
+        sql`(
+          SELECT hour FROM usage_hours INDEXED BY usage_hours_unsent
+          WHERE version > sent_version
+          UNION
+          SELECT hour FROM usage_hours INDEXED BY usage_hours_waiting
+          WHERE version > settled_version AND version <= sent_version
+            AND sent_at <= ${DateTime.toEpochMillis(query.sentNoLaterThan)}
+          ORDER BY hour
+          LIMIT ${query.limit}
+        )`,
+      ),
+    )
+    .orderBy(asc(usageHours.hour));
+
+/**
+ * The query behind `oldestWaiting`, exported so a test can read its plan:
+ * the first entry of `usage_hours_waiting`, which is ordered by when each
+ * hour was sent.
+ */
+export const oldestWaitingQuery = sql`
+  SELECT sent_at AS sentAt FROM usage_hours INDEXED BY usage_hours_waiting
+  WHERE version > settled_version AND version <= sent_version
+    AND sent_at IS NOT NULL
+  ORDER BY sent_at
+  LIMIT 1
+`;
+
+/**
  * Whether no hour is left unsettled, for the statement `settle` ends with,
  * read off the same index.
  */
@@ -144,6 +196,23 @@ export const layer = Layer.effect(
       return (yield* decodeHourRows(rows)).map(toMeterHour);
     }, failAs("MeterRepository.unsent"));
 
+    const due = Effect.fn("MeterRepository.due")(function* (query: {
+      readonly limit: number;
+      readonly sentNoLaterThan: DateTime.Utc;
+    }) {
+      const rows = yield* dueQuery(db, query);
+      return (yield* decodeHourRows(rows)).map(toMeterHour);
+    }, failAs("MeterRepository.due"));
+
+    const oldestWaiting = Effect.gen(function* () {
+      const rows = yield* db.all(oldestWaitingQuery);
+      const [row] = yield* decodeSentAtRows(rows);
+      return row === undefined ? null : row.sentAt;
+    }).pipe(
+      failAs("MeterRepository.oldestWaiting"),
+      Effect.withSpan("MeterRepository.oldestWaiting"),
+    );
+
     const recordSent = Effect.fn("MeterRepository.recordSent")(function* (
       hours: ReadonlyArray<SettledHour>,
       at: DateTime.Utc,
@@ -156,16 +225,16 @@ export const layer = Layer.effect(
               .update(usageHours)
               .set({
                 sentVersion: sql`max(${usageHours.sentVersion}, ${version})`,
+                sentAt,
               })
               .where(eq(usageHours.hour, DateTime.toEpochMillis(hour)));
           }
           yield* tx
             .insert(usageFlush)
-            .values({ id: 1, lastSentAt: sentAt, unconfirmedSends: 1 })
+            .values({ id: 1, unconfirmedSends: 1 })
             .onConflictDoUpdate({
               target: usageFlush.id,
               set: {
-                lastSentAt: sentAt,
                 unconfirmedSends: sql`${usageFlush.unconfirmedSends} + 1`,
               },
             });
@@ -212,7 +281,6 @@ export const layer = Layer.effect(
     const flushState = Effect.gen(function* () {
       const rows = yield* db
         .select({
-          lastSentAt: usageFlush.lastSentAt,
           unconfirmedSends: usageFlush.unconfirmedSends,
         })
         .from(usageFlush)
@@ -228,6 +296,8 @@ export const layer = Layer.effect(
     return MeterRepository.of({
       unsettled,
       unsent,
+      due,
+      oldestWaiting,
       recordSent,
       settle,
       recent,

@@ -261,11 +261,13 @@ export interface EnvironmentRpc {
    * on every call fails with `EnvironmentGone`.
    *
    * Answers that last usage: every hour the ledger had not confirmed, as
-   * reports marked `final`, which the marker keeps. None if nothing was
-   * unsettled, or the object never learned which environment it is (it
-   * then counted nothing). Purging a purged object succeeds, changes
-   * nothing and answers the same reports, so a delete that stopped
-   * part-way is finished by running it again.
+   * reports marked `final`, which it puts on the usage queue before
+   * emptying storage and the marker keeps. None if nothing was unsettled,
+   * or the object never learned which environment it is (it then counted
+   * nothing). If the queue refuses them, it fails with storage untouched.
+   * Purging a purged object succeeds, changes nothing, sends nothing and
+   * answers the same reports, so a delete that stopped part-way is
+   * finished by running it again.
    */
   readonly purge: () => Effect.Effect<
     (typeof UsageReportsWire)["Encoded"],

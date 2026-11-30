@@ -128,9 +128,7 @@ describe("OwnersD1", () => {
             `org_${environment(3).slice(-3)}`,
           );
           expect(yield* Ref.get(log.mostBound)).toBeLessThanOrEqual(1);
-          expect(yield* Ref.get(log.statements)).toBe(
-            Math.ceil(many.length / OwnersD1.idsPerStatement),
-          );
+          expect(yield* Ref.get(log.statements)).toBe(1);
         }),
       ),
   );

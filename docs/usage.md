@@ -18,7 +18,8 @@ backfill, the counts written beside the chart's (`MeterRows.ts`) and
 (`apps/environment`): `Metering` runs, the alarm has two askers
 (`Alarm.ts`), reports go on the `UsageReportsEu` queue
 (`UsageReportQueueResource.ts`), `settleUsage` and `usageHours` are calls,
-and a purge keeps and answers the final reports. The meter Worker
+and a purge hands the final reports to the queue, then keeps and answers
+them. The meter Worker
 (`apps/meter`) consumes the queue and its dead letters. The admin Worker
 binds `Usage`: it keeps a deleted environment's usage, and answers the
 reads of section 4 under `/v1/directory/usage` (`UsageView.ts` copies
@@ -74,7 +75,7 @@ marks:
 | What a report says      | Totals, never increments: "hour H, `requests` = 412". Each hour carries a version that only goes up, and the ledger keeps the newest, so a report sent twice or out of order changes nothing, and a corrected total can replace a wrong one.       |
 | When an hour is done    | When the meter tells the object the ledger has it. Until then the object sends it again. A queue alone is not the guarantee: Cloudflare's example says "The buffer alone is not an end-to-end delivery guarantee." **[read]**                      |
 | How fresh               | An object reports at most five minutes after a count changes. That is the lag of the control plane's numbers and of any limit.                                                                                                                     |
-| Deleting an environment | Its last totals are kept in the marker a purged object holds, and reported from there. Usage up to the deletion is still billed.                                                                                                                   |
+| Deleting an environment | Its last totals go on the usage queue before its storage is emptied, and are kept in the marker a purged object holds. Usage up to the deletion is still billed.                                                                                   |
 | What operators see      | Counts, by environment and workspace. Already within "What operators see" in definition.md: no body, header or URL is ever in a report.                                                                                                            |
 | Billing provider, plans | Not decided here. The ledger closes a period into frozen totals; whatever bills reads those.                                                                                                                                                       |
 
@@ -166,12 +167,17 @@ The object's table, `usage_hours`:
 | `version`         | Goes up by one with every count added to the row.           |
 | `sent_version`    | The newest version put in a report. Zero until one is.      |
 | `settled_version` | The newest version the ledger confirmed. Zero until one is. |
+| `sent_at`         | When a report last carried the hour. Null until one has.    |
 
-A row is unsettled while `version > settled_version`, and unsent while
-`version > sent_version`. A partial index on each condition keeps both
-reads to the few rows in it. One more table, `usage_flush`, holds a single
-row: when a report was last sent, and how many have been sent since nothing
-was last left unsettled, which the wait before sending again doubles with.
+A row is unsettled while `version > settled_version`, unsent while
+`version > sent_version`, and waiting (sent, not confirmed, nothing counted
+since) while it is unsettled and not unsent. A partial index on each
+condition keeps the reads to the few rows in it: `usage_hours_waiting` is
+by `sent_at`, so which waiting hours are due, and when the next one is,
+are read off its first entries. One more table, `usage_flush`, holds a
+single row: how many reports have been sent since nothing was last left
+unsettled, which the wait before sending again doubles with. (Its
+`last_sent_at` is no longer used: each hour keeps its own time.)
 
 1. **Count.** `RequestRepositorySqlite.add` and the attempt path of
    `DeliveryRepositorySqlite` add to the hour's row in the transaction they
@@ -182,18 +188,20 @@ was last left unsettled, which the wait before sending again doubles with.
    on a delivery), the object asks for a wake-up no later than five
    minutes from now. It never fails the call it follows.
 3. **Report.** On the alarm, after the sweep, once usage's own time has
-   come, it sends one message if an
-   hour needs it: one counted since it was last sent, or any unsettled one
-   once the wait to send again is over. The report holds the oldest
-   unsettled hours (at most a week's worth), so hours waiting for the
-   ledger go along with the new ones; only when the hours counted since
-   lie beyond that week does it hold those instead, so none waits behind
-   a full report for ever. It notes when it sent, and asks to be woken
-   again at once if hours counted since did not fit, else after ten
-   minutes, doubling to an hour, for as long as anything stays unsettled.
-   When an instance starts it asks for what the report would want:
-   within five minutes for hours counted and not sent, and the end of the
-   wait for hours sent and not confirmed.
+   come, it sends one message if an hour needs it: one counted since it
+   was last sent, or one waiting for the ledger whose own wait since it
+   was last sent is over (`FlushSchedule.needsSending`). The report holds
+   the oldest hours that need it, at most a week's worth, and nothing
+   else. Each hour notes when it was sent, so its wait runs from its own
+   send: newer hours sent meanwhile never put it off, and an hour whose
+   report was lost is sent again within the cap however busy the
+   environment is. The wait's length is the object's: ten minutes,
+   doubling with each report sent while anything stays unsettled, to an
+   hour. It asks to be woken again at once if more hours need sending
+   than fitted, else when the first waiting hour's wait ends. When an
+   instance starts it asks for what the report would want: within five
+   minutes for hours counted and not sent, and the end of the first wait
+   for hours sent and not confirmed.
 4. **Settle.** The meter calls `settleUsage` with each hour and the version
    it stored. The object sets `settled_version`. A count added since leaves
    the row unsettled, and it is reported again.
@@ -300,8 +308,8 @@ round the retries. The rest are one `Ledger.record`:
    workspace is null. A directory that cannot answer is logged and does
    not hold up the batch: the environment is asked about again with its
    next one. The port is `OwnersD1.ts` on the control database, which the
-   meter binds: one statement per 500 environments, their identifiers one
-   JSON value. With sign-in off it answers nobody without a query.
+   meter binds: one statement, their identifiers one JSON value. With
+   sign-in off it answers nobody without a query.
 2. **Write the hours.** Each hour is written at the highest version the
    batch holds for it, whatever the batch's order, and a row is kept only
    if that version is newer than the one stored. Not "the larger number":
@@ -325,6 +333,7 @@ round the retries. The rest are one `Ledger.record`:
    a newer one, so it is safe to settle. Ten objects are told at a time.
    A call that fails is logged and nothing more: the object sends again.
    A deleted environment answers `EnvironmentGone`, which is ignored.
+   That includes the final reports a purge puts on the queue.
 
 If `record` fails, the batch fails, and the queue delivers again what was
 not acknowledged.
@@ -352,18 +361,28 @@ breaks no rule.
 
 1. Before the directory row goes, the admin Worker stores the
    environment's workspace in `usage_environments`. The delete handler
-   joins the two contexts there, as an app may.
-2. `purge` reads the unsettled hours before it empties storage, and writes
-   them into the marker as final reports (`Metering.final`, chunked a week
-   to a report, with no storage reading: the database is about to be
-   emptied), in the same `put` as the marker, so the two land together.
-   It answers them; purging again answers the same reports, from the
-   marker. An object that never learned its environment, or has nothing
-   unsettled, answers none.
+   joins the two contexts there, as an app may. So a ledger that cannot
+   answer stops deletes while it is down. That is on purpose: the
+   environment's usage must keep an owner, and once the directory's row
+   is gone nobody can say whose it was. To stop an environment at once,
+   suspend it, which needs no ledger.
+2. `purge` reads the unsettled hours as final reports (`Metering.final`,
+   chunked a week to a report, with no storage reading: the database is
+   about to be emptied) and puts them on the usage queue before anything
+   is deleted. The meter records them as it records any report. Only then
+   does it empty storage and write the reports into the marker, in the
+   same `put` as the marker, so the two land together. So an object that
+   stops between emptying storage and writing the marker has already
+   handed its usage on. If the queue refuses, the purge fails with
+   storage untouched, and the instance answers calls again. It answers
+   the reports; purging again answers the same reports from the marker
+   and sends nothing. An object that never learned its environment, or
+   has nothing unsettled, sends and answers none.
 3. The admin Worker's `EnvironmentStore.purge` records those reports
-   itself (`Ledger.record`), rather than queueing them: the object is gone,
-   so there is nobody to settle, and the delete should succeed only once
-   the usage is in the ledger. If recording fails the purge fails, the
+   itself (`Ledger.record`), as well as the meter: the object is gone, so
+   there is nobody to settle, and the delete should succeed only once the
+   usage is in the ledger. Both write the same hours at the same versions,
+   so the second changes nothing. If recording fails the purge fails, the
    delete fails, and running it again, which a delete is already built
    for, purges again, gets the same reports from the marker and records
    them. On that second run the directory's row is gone, so step 1 has
@@ -462,7 +481,9 @@ answers meters as a record by name:
   and how many of its environments counted anything, the environments with
   no workspace as one group;
 - `environments`: of a workspace, a given list, or ranked by a meter; each
-  with its meters, workspace, latest storage reading and last report;
+  with its meters, workspace, latest storage reading and last report.
+  A ranked read is one statement, so the order and the totals beside it
+  cannot disagree;
 - `active`: how many environments and workspaces counted anything;
 - `largestStorage` and `deadLetters`.
 
@@ -576,10 +597,16 @@ way out is taken), the architecture's list of Workers and stores, and
   If Cloudflare's D1 refuses either, a batch is written in several
   statements of at most 100 parameters.
 - **A purge that stops between emptying storage and writing the marker
-  loses the final reports**, as it would the marker. The marker and the
-  reports are one `put`, but `deleteAll` cannot join them: a storage
-  transaction has no `deleteAll` **[read]**. Purging again then finds an
-  empty object with nothing to report.
+  leaves no marker**: a storage transaction has no `deleteAll` **[read]**,
+  so the two cannot be one write. Its usage is not lost, as it went on
+  the queue first; the object starts again empty, and purging again
+  writes the marker, with nothing to report.
+- **The ledger keeps an hour's version on its meter rows, and no row for
+  zero.** So an hour corrected to nothing at all by a newer version leaves
+  no row, and an older report arriving after it would be stored. Nothing
+  sends such a correction: an object only adds. If a tool that restates
+  hours is ever written, the ledger needs the hour's version kept apart
+  from its meters first.
 - **A scheduled run is not in this plan.** When billing adds one, check
   that CI's token may deploy a Cron Trigger before it merges: no test
   would say.

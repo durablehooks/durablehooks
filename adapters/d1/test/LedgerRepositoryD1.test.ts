@@ -40,15 +40,17 @@ const planOf = (statement: SQL) =>
 
 /**
  * Whether a plan walks a table, or an index from end to end with no
- * bound: only a JSON list of the statement's own, and the dead letters
- * read newest first off their index and stopped at the limit, may be read
- * whole.
+ * bound: only a JSON list of the statement's own, the ranked rows a
+ * ranked read has just chosen (`r`, at most its limit), and the dead
+ * letters read newest first off their index and stopped at the limit,
+ * may be read whole.
  */
 const walksATable = (plan: ReadonlyArray<string>) =>
   plan.some(
     (line) =>
       line.startsWith("SCAN ") &&
       !line.startsWith("SCAN json_each") &&
+      line !== "SCAN r" &&
       line !== "SCAN usage_dead_letters USING INDEX usage_dead_letters_at",
   );
 
