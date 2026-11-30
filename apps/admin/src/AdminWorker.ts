@@ -35,6 +35,11 @@
  *   Worker's own origin (`SameOrigin.ts`).
  * - **Sign-in off.** With `DURABLEHOOKS_AUTH=false` there are no accounts,
  *   so there are no operators, and every request is refused.
+ * - **The canary.** If the deployment has one (`DURABLEHOOKS_CANARY_URL`
+ *   and `DURABLEHOOKS_CANARY_TOKEN`), operators are shown its report:
+ *   this Worker asks the canary each time, with its token and nothing of
+ *   the operator's request, and passes on what it says (`Canary.ts`). The
+ *   browser never reaches the canary. Reads, so nothing is logged.
  * - **Its app.** The control plane's single-page app, built from
  *   `apps/web/src/admin` into `apps/web/dist-admin`, is this Worker's static
  *   assets, served before it runs: `/assets/admin.js` and
@@ -94,11 +99,12 @@ import {
   SignupPolicy,
 } from "@durablehooks/tenancy/domain/SignupPolicy";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
-import { RuntimeContext, Stage } from "alchemy";
+import { AlchemyContext, RuntimeContext, Stage } from "alchemy";
 import { Config, Effect, Layer, Option, Predicate, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import {
   Etag,
+  FetchHttpClient,
   Headers,
   HttpClientRequest,
   HttpClientResponse,
@@ -109,6 +115,7 @@ import {
 } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import * as AdminShell from "./AdminShell.ts";
+import * as Canary from "./Canary.ts";
 import * as OperatorView from "./OperatorView.ts";
 import * as SameOrigin from "./SameOrigin.ts";
 import * as SignIn from "./SignIn.ts";
@@ -302,6 +309,24 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       ),
     );
     const db = yield* ControlDatabaseResource.bind;
+    // Read here, where Alchemy binds them. Only a stack being deployed to an
+    // account is held to `https`: under `alchemy dev` and the tests the
+    // stack is local, and while a deployed Worker runs there is no
+    // `AlchemyContext`, the settings having been checked when it was
+    // planned.
+    const deployed = Option.exists(
+      yield* Effect.serviceOption(AlchemyContext),
+      (alchemy) => !alchemy.dev,
+    );
+    const canary = yield* Effect.gen(function* () {
+      return yield* Canary.Canary;
+    }).pipe(
+      Effect.provide(
+        Canary.Canary.layer(yield* Canary.settings(deployed)).pipe(
+          Layer.provide(FetchHttpClient.layer),
+        ),
+      ),
+    );
     // This Worker's own address, which Alchemy binds into it, as `Auth.ts`
     // reads the API Worker's. While the stack is planned there is none.
     const bound = yield* (yield* Cloudflare.Worker.URL).pipe(
@@ -697,6 +722,14 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           ),
     );
 
+    // Reads of the canary: never in the operator log, as no read is.
+    const canaryGroup = HttpApiBuilder.group(AdminApi, "canary", (handlers) =>
+      handlers
+        .handle("report", () => canary.report)
+        .handle("events", ({ query }) => canary.events(query))
+        .handle("event", ({ params }) => canary.event(params.eventId)),
+    );
+
     /** Signs an operator in, and records it; anyone else is turned away. */
     const signInRoute = Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
@@ -837,7 +870,14 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         Guard,
         RetryAfter,
       ).pipe(
-        Layer.provide([operator, log, signUp, peopleGroup, directoryGroup]),
+        Layer.provide([
+          operator,
+          log,
+          signUp,
+          peopleGroup,
+          directoryGroup,
+          canaryGroup,
+        ]),
         Layer.provide(AuthenticationLive),
         Layer.provide([HttpPlatform.layer, Etag.layer]),
         HttpRouter.toHttpEffect,

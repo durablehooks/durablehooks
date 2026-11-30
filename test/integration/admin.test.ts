@@ -277,6 +277,32 @@ test(
 );
 
 test(
+  "with no canary, its report is null and it has no events",
+  Effect.gen(function* () {
+    const { adminUrl } = yield* stack;
+    const cookie = yield* operatorCookie;
+
+    const report = yield* send(`${adminUrl}/v1/canary`, {
+      headers: { cookie },
+    });
+    const events = yield* send(`${adminUrl}/v1/canary/events`, {
+      headers: { cookie },
+    });
+    const event = yield* send(`${adminUrl}/v1/canary/events/evt_1`, {
+      headers: { cookie },
+    });
+
+    expect(report.status).toBe(200);
+    expect(json(report)).toEqual({ report: null });
+    for (const sent of [events, event]) {
+      expect(sent.status).toBe(404);
+      expect(json(sent)).toMatchObject({ _tag: "CanaryNotConfigured" });
+    }
+  }),
+  Stack.timeout,
+);
+
+test(
   "someone who is not an operator is answered as a wrong password, and given no session",
   Effect.gen(function* () {
     const { adminUrl } = yield* stack;
@@ -401,7 +427,14 @@ test(
       const unknown = yield* send(`${origin}/v1/no-such-path`, {
         headers: { cookie },
       });
-      for (const path of ["/v1/operator", "/v1/operators", "/v1/log"]) {
+      for (const path of [
+        "/v1/operator",
+        "/v1/operators",
+        "/v1/log",
+        "/v1/canary",
+        "/v1/canary/events",
+        "/v1/canary/events/x",
+      ]) {
         const sent = yield* send(`${origin}${path}`, { headers: { cookie } });
         expect(sent.status).toBe(unknown.status);
         expect(sent.text).toBe(unknown.text);

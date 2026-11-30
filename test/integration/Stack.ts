@@ -7,6 +7,10 @@
  * stack reads it when it is deployed, and which way it is set is what the
  * file is about. The ports are chosen in `preload.ts`, once per run.
  *
+ * A file that reads a canary says where it is (`canary`), and every other
+ * file is deployed with none: the files share one process, so the settings
+ * one file set would otherwise reach the next.
+ *
  * The environment object's console is captured from before the deploy
  * (`objectLog`), so a test can see what the object said: that an instance
  * started, which is how an eviction is told apart from a socket that was
@@ -35,9 +39,21 @@ const objectHost = "EnvironmentHost";
  * web Worker and the admin Worker) and what the environment object has
  * logged so far.
  */
-export const make = () => {
+export const make = (
+  options: {
+    /** The canary the admin Worker reads: its origin and its token. */
+    readonly canary?: { readonly url: string; readonly token: string };
+  } = {},
+) => {
   // Built as a deploy builds it, whatever the shell running the tests says.
   process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
+  if (options.canary === undefined) {
+    delete process.env["DURABLEHOOKS_CANARY_URL"];
+    delete process.env["DURABLEHOOKS_CANARY_TOKEN"];
+  } else {
+    process.env["DURABLEHOOKS_CANARY_URL"] = options.canary.url;
+    process.env["DURABLEHOOKS_CANARY_TOKEN"] = options.canary.token;
+  }
   const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
     providers: Cloudflare.providers(),
     dev: true,
