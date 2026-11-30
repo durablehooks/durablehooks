@@ -23,8 +23,8 @@
  * API Worker (an operator's address may always sign up) bind read-only
  * and read while they run (`adapters/secrets-store`'s
  * `OperatorListSecret`). Deployed, the stack only looks it up in the
- * account's Secrets Store, where whoever runs the service keeps it, and a
- * deploy stops if it is not there. Locally, under `alchemy dev` and the
+ * account's Secrets Store, where the bootstrap stack (`bootstrap/`) puts
+ * it, and a deploy stops if it is not there. Locally, under `alchemy dev` and the
  * tests, the stack makes it in the simulator from `DURABLEHOOKS_OPERATORS`
  * in its environment.
  *

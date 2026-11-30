@@ -47,7 +47,7 @@ const open = () => HtmlScene.make(OperatorsPageNoDeps, { now });
 
 describe("OperatorsPage", () => {
   it.effect(
-    "says the list is the secret in Cloudflare, changed there and never here, and how soon",
+    "says the list is the secret in Cloudflare, set by the bootstrap and never here, and how soon",
     () =>
       Effect.gen(function* () {
         const s = yield* open();
@@ -57,8 +57,13 @@ describe("OperatorsPage", () => {
         s.expect(where).toHaveText(
           /DURABLEHOOKS_OPERATORS secret in the account's Secrets Store/,
         );
-        s.expect(where).toHaveText(/Cloudflare dashboard or with wrangler/);
+        s.expect(where).toHaveText(
+          /set by running bun run bootstrap with the whole list in DURABLEHOOKS_OPERATORS/,
+        );
         s.expect(where).toHaveText(/cannot be changed here/);
+        s.expect(where).toHaveText(
+          /a change made in the Cloudflare dashboard is undone by the next run/,
+        );
         s.expect(where).toHaveText(/within about 30 seconds, with no deploy/);
         // Read-only: nothing on the screen changes anything.
         s.expect(HtmlLocator.role("button")).toHaveCount(0);

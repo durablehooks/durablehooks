@@ -12,18 +12,17 @@
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, Effect, Layer, Option } from "effect";
-import { normalizeAddress, Operator } from "../domain/Operator.ts";
+import {
+  normalizeAddress,
+  Operator,
+  splitAddresses,
+} from "../domain/Operator.ts";
 import type { UserId } from "../domain/UserId.ts";
 import { OperatorList } from "./OperatorList.ts";
 
 /** The addresses in a list separated by commas, as they are compared. */
 export const parseAddresses = (text: string): ReadonlySet<string> =>
-  new Set(
-    text
-      .split(",")
-      .map(normalizeAddress)
-      .filter((address) => address !== ""),
-  );
+  new Set(splitAddresses(text));
 
 export class Operators extends Context.Service<
   Operators,

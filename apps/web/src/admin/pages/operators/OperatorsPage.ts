@@ -4,12 +4,14 @@
  *
  * The list is the `DURABLEHOOKS_OPERATORS` secret in the account's Secrets
  * Store, which Cloudflare keeps and will not show back, so whoever runs the
- * service could otherwise not tell who is on it. It is changed there, in the
- * Cloudflare dashboard or with wrangler, never here, and the screen says so
- * above the list, with how soon a change applies. Each address says whether
- * an account has been made with it, and opens that person; an address with
- * none yet is still an operator's, and may sign up. The operator looking
- * is marked, so they can see the list is the one that let them in.
+ * service could otherwise not tell who is on it. It is set by running the
+ * bootstrap stack (`bun run bootstrap`) with the whole list, never here,
+ * and an edit made in the Cloudflare dashboard is undone by its next run.
+ * The screen says so above the list, with how soon a change applies. Each
+ * address says whether an account has been made with it, and opens that
+ * person; an address with none yet is still an operator's, and may sign
+ * up. The operator looking is marked, so they can see the list is the one
+ * that let them in.
  */
 import type { OperatorAddress } from "@durablehooks/tenancy/domain/OperatorAddress";
 import { Component, Head } from "@effect/ui";
@@ -41,6 +43,9 @@ import { personHref } from "../../routes.ts";
 
 /** The secret the list is, as Cloudflare names it. */
 export const secretName = "DURABLEHOOKS_OPERATORS";
+
+/** What sets the list, with the whole list in `secretName`. */
+const bootstrapCommand = "bun run bootstrap";
 
 export const OperatorsPageNoDeps = Html.component({
   name: "OperatorsPage",
@@ -154,7 +159,11 @@ export const OperatorsPageNoDeps = Html.component({
           h.p.children(
             "This list is the ",
             named(secretName),
-            " secret in the account's Secrets Store, which Cloudflare does not show back. Change it there, in the Cloudflare dashboard or with wrangler: it cannot be changed here.",
+            " secret in the account's Secrets Store, which Cloudflare does not show back. It is set by running ",
+            named(bootstrapCommand),
+            " with the whole list in ",
+            named(secretName),
+            ": it cannot be changed here, and a change made in the Cloudflare dashboard is undone by the next run.",
           ),
           h.p
             .class(cn("mt-1"))
@@ -170,7 +179,7 @@ export const OperatorsPageNoDeps = Html.component({
             value.length === 0
               ? State(h, {
                   title: "Nobody is an operator",
-                  text: `The list is empty, so nobody can use the control plane. Add an address to ${secretName} in Cloudflare.`,
+                  text: `The list is empty, so nobody can use the control plane. Run ${bootstrapCommand} with an address in ${secretName}.`,
                 })
               : Table(h).children(
                   TableHeader(h).children(

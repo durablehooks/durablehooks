@@ -1,0 +1,172 @@
+/**
+ * The bootstrap stack: what the Durablehooks stack (`alchemy.run.ts`) is
+ * deployed into, and cannot make for itself, kept as code. Whoever runs
+ * the service runs it from a laptop, never CI, with `bun run bootstrap`,
+ * which names the `durablehooks` profile itself: the default profile is
+ * someone's own account.
+ *
+ * It owns three things:
+ *
+ * - The operators' list: the `DURABLEHOOKS_OPERATORS` secret in the
+ *   account's Secrets Store, which the admin and API Workers look up and
+ *   read while they run (`OperatorListSecret`). Its value comes from
+ *   `DURABLEHOOKS_OPERATORS` in the environment the bootstrap runs in, and
+ *   nowhere else: no file holds it. It is checked first
+ *   (`OperatorListValue`): unset, empty, or naming something that is not an
+ *   address, it stops the run before anything is planned, so a run without
+ *   it can never empty the list. Running it again with another list
+ *   changes the list; the Workers see it within 30 seconds, with no deploy.
+ *   The bootstrap writes the whole list each time, so a change made in the
+ *   Cloudflare dashboard is overwritten by the next run.
+ * - CI's Cloudflare token, an account token with exactly what a deploy of
+ *   `prod` needs (`CiDeployToken`). Cloudflare shows its value once, when
+ *   it is made; Alchemy keeps it in this stack's state and gives it to
+ *   GitHub, and nobody sees it.
+ * - The GitHub environment `production`, which only `main` may deploy
+ *   from, and its secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+ *
+ * Its state is in Cloudflare's state store, as `prod`'s is, so it is not
+ * tied to one laptop: `bun alchemy state bootstrap --backend cloudflare` is
+ * the one thing to run before it, and it also makes the account's Secrets
+ * Store, which the list is put in. The list's store is looked up by the
+ * name the Workers look it up by, and the secret's name is theirs too
+ * (`OperatorListSecretName`), so the two stacks cannot drift apart.
+ *
+ * Every resource is protected: a plan that would delete or replace one,
+ * `alchemy destroy` included, stops before anything is applied. Deleting
+ * any of them would stop the service or its deploys. The secret was made
+ * by hand before this stack existed, so it is adopted, whoever made it:
+ * Cloudflare keeps no owner on a secret, and a secret of that name in that
+ * store is the list. GitHub's environment and secrets need no adopting:
+ * GitHub's API creates or replaces them alike. The token cannot be
+ * adopted, as Cloudflare never shows an existing token's value again, so
+ * the first run makes a new one and the token made by hand is revoked by
+ * hand after it.
+ *
+ * It is a package of its own, which nothing imports, so the GitHub
+ * provider is installed only here: installed at the root, it would be one
+ * of the providers `alchemy provider check-env` checks before CI deploys,
+ * and CI holds no GitHub token for it.
+ */
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as GitHub from "@alchemy.run/github";
+import {
+  secretName,
+  storeName,
+} from "@durablehooks/secrets-store/OperatorListSecretName";
+import { OperatorListValue } from "@durablehooks/tenancy/domain/OperatorListValue";
+import * as Alchemy from "alchemy";
+import {
+  Config,
+  ConfigProvider,
+  Effect,
+  Layer,
+  Redacted,
+  Result,
+  Schema,
+} from "effect";
+import { ciDeployPolicies } from "./src/CiDeployToken.ts";
+
+/** The one stage, as `bun run bootstrap` names it. */
+const stage = "prod";
+
+/** Where CI deploys from. */
+const repository = { owner: "durablehooks", repository: "durablehooks" };
+
+/** How to run it, for every message that stops it. */
+const usage = `${secretName}=you@example.com,them@example.com bun run bootstrap`;
+
+/**
+ * The operators' list, from the environment of the process running the
+ * bootstrap, never from a file: read past Alchemy's own configuration,
+ * which would also read a `.env`. Checked, and written in the form the
+ * Workers compare it in.
+ */
+const operators = Effect.gen(function* () {
+  const text = yield* Effect.gen(function* () {
+    return yield* Config.String(secretName).pipe(Config.withDefault(""));
+  }).pipe(
+    Effect.provideServiceEffect(
+      ConfigProvider.ConfigProvider,
+      Effect.sync(() => ConfigProvider.fromEnv()),
+    ),
+    Effect.orDie,
+  );
+  const decoded = Schema.decodeUnknownResult(OperatorListValue)(text);
+  if (Result.isFailure(decoded)) {
+    const { message } = decoded.failure;
+    return yield* Effect.die(
+      new Error(
+        [
+          `${secretName} must be the control plane's operators, their addresses separated by commas. It was refused:`,
+          `  ${message.replaceAll("\n", "\n  ")}`,
+          // A bad entry is named by its place in the list, from 0.
+          ...(message.includes("at [")
+            ? ["(The list's entries are counted from 0.)"]
+            : []),
+          "Give every operator's address, and run the bootstrap again:",
+          `  ${usage}`,
+          "Nothing was changed.",
+        ].join("\n"),
+      ),
+    );
+  }
+  return Redacted.make(Schema.encodeSync(OperatorListValue)(decoded.success));
+});
+
+export default Alchemy.Stack(
+  "DurablehooksBootstrap",
+  {
+    providers: Layer.mergeAll(Cloudflare.providers(), GitHub.providers()),
+    state: Cloudflare.state(),
+  },
+  Effect.gen(function* () {
+    if (
+      (yield* Alchemy.Stage) !== stage ||
+      (yield* Alchemy.AlchemyContext).dev
+    ) {
+      return yield* Effect.die(
+        new Error(
+          `The bootstrap has one stage, ${stage}, on the account itself. Run it as \`${usage}\`.`,
+        ),
+      );
+    }
+    const list = yield* operators;
+    const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
+
+    yield* Cloudflare.SecretsStore.Secret("OperatorList", {
+      store: Cloudflare.SecretsStore.Store.lookup({ name: storeName }),
+      name: secretName,
+      value: list,
+      scopes: ["workers"],
+      comment:
+        "Who may use the control plane. Set by the bootstrap stack: a change made here is overwritten by its next run.",
+    }).pipe(Alchemy.AdoptPolicy.adopt(true));
+
+    const token = yield* Cloudflare.ApiToken.AccountApiToken("CiDeployToken", {
+      name: "durablehooks-ci-deploy",
+      accountId,
+      policies: ciDeployPolicies(accountId),
+    });
+
+    const production = yield* GitHub.Environment("Production", {
+      ...repository,
+      name: "production",
+      deploymentBranchPolicy: { customBranchPolicies: ["main"] },
+    });
+    yield* GitHub.Secret("CloudflareApiToken", {
+      ...repository,
+      environment: production,
+      name: "CLOUDFLARE_API_TOKEN",
+      value: token.value,
+    });
+    yield* GitHub.Secret("CloudflareAccountId", {
+      ...repository,
+      environment: production,
+      name: "CLOUDFLARE_ACCOUNT_ID",
+      value: Redacted.make(accountId),
+    });
+
+    return { ciToken: token.name, environment: production.htmlUrl };
+  }).pipe(Alchemy.RemovalPolicy.protect()),
+);

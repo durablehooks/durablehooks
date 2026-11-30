@@ -4,13 +4,13 @@
  * who is an operator. The admin Worker asks on every request; the API
  * Worker asks when someone signs up, since an operator's address may.
  *
- * On a deployed stage the stack does not own the secret. Whoever runs the
- * service creates it once in the account's store and edits it there, in the
- * Cloudflare dashboard or with wrangler. The stack looks it up and binds it,
- * and nothing else: the list is in no file and no CI secret, and changing
- * it needs no deploy. A deploy that finds no store, or no such secret in
- * it, stops and says how to create it, rather than deploy with nobody, or
- * anybody, as an operator.
+ * On a deployed stage this stack does not own the secret. The bootstrap
+ * stack (`bootstrap/`) does: whoever runs the service sets the list by
+ * running it, from the shell, with `bun run bootstrap`. This stack looks the
+ * secret up and binds it, and nothing else: the list is in no file and no
+ * CI secret, and changing it needs no deploy of this stack. A deploy that
+ * finds no store, or no such secret in it, stops and says to run the
+ * bootstrap, rather than deploy with nobody, or anybody, as an operator.
  *
  * Locally (`alchemy dev`, the integration tests, the end-to-end stacks)
  * there is no account to look in, so the stack makes the store and the
@@ -33,36 +33,25 @@ import * as Output from "alchemy/Output";
 import { findProvider } from "alchemy/Provider";
 import { Config, ConfigProvider, Effect, Option, Redacted } from "effect";
 import * as CachedOperatorList from "./CachedOperatorList.ts";
+import { secretName, storeName } from "./OperatorListSecretName.ts";
 
-/**
- * The secret's name in the store, and the name each Worker has it bound
- * under: Alchemy binds a secret it looked up under the name it was looked
- * up by, so the two are one name on every stage.
- */
-export const secretName = "DURABLEHOOKS_OPERATORS";
-
-/** The name Cloudflare gives an account's store. An account has one. */
-const storeName = "default_secrets_store";
-
-/** The wrangler command that creates the secret in a store. */
-const createCommand = (storeId: string) =>
-  `bunx wrangler secrets-store secret create ${storeId} --name ${secretName} --scopes workers --remote`;
+/** How the secret is made: the bootstrap stack, with the list in the shell. */
+const runBootstrap = [
+  "Make it with the bootstrap stack, from the shell, with the operators' addresses separated by commas, then deploy again:",
+  `  ${secretName}=you@example.com bun run bootstrap`,
+  'See "Setting it up, once" in CONTRIBUTING.md.',
+];
 
 const noStore = [
-  `This account has no Secrets Store, so it has no ${secretName} secret: the list of the control plane's operators.`,
-  "Create the store and the secret once, then deploy again:",
-  `  bunx wrangler secrets-store store create ${storeName} --remote`,
-  "  bunx wrangler secrets-store store list --remote    # the store's id",
-  `  ${createCommand("<store-id>")}`,
-  "wrangler asks for the value: the operators' addresses, separated by commas.",
+  `The account has no Secrets Store named ${storeName}, so it has no ${secretName} secret: the list of the control plane's operators.`,
+  "`bun alchemy state bootstrap --backend cloudflare` makes the store.",
+  ...runBootstrap,
 ].join("\n");
 
 const noSecret = (storeId: string) =>
   [
     `The account's Secrets Store (${storeId}) has no secret named ${secretName}: the list of the control plane's operators.`,
-    "Create it once, then deploy again:",
-    `  ${createCommand(storeId)}`,
-    "wrangler asks for the value: the operators' addresses, separated by commas.",
+    ...runBootstrap,
   ].join("\n");
 
 /**

@@ -59,6 +59,9 @@
       "path": "e2e"
     },
     {
+      "path": "bootstrap"
+    },
+    {
       "path": "tsconfig.stack.json"
     }
   ]
