@@ -105,22 +105,19 @@ export const ControlPlaneNoDeps = Html.component({
       $.evolve({ signOutFailed: false }).run(SignOut.make()),
     FailedSignOut: ($) => $.evolve({ signOutFailed: true }),
     SubmittedFind: ($, { text }) => {
-      const pasted = Redacted.value(text).trim();
-      const query = FindQuery.read(pasted);
+      const query = FindQuery.read(Redacted.value(text));
       const cleared = { finds: $.model.finds + 1 };
-      switch (query._tag) {
-        case "Empty":
-          return $.evolve({ ...cleared, findRefused: false });
-        case "Secret":
-          return $.evolve({ ...cleared, findRefused: true });
-        default:
-          return $.evolve({ ...cleared, findRefused: false }).run(
-            Router.push(
-              AdminRoute,
-              AdminRoute.Find({ search: { q: pasted } }),
-            ).pipe(Command.asNoop),
-          );
+      // Only what the text was read as goes into the address: of a pasted
+      // ingest URL its path to the slug, never its query or a password.
+      const q = FindQuery.sent(query);
+      if (q === null) {
+        return $.evolve({ ...cleared, findRefused: query._tag === "Secret" });
       }
+      return $.evolve({ ...cleared, findRefused: false }).run(
+        Router.push(AdminRoute, AdminRoute.Find({ search: { q } })).pipe(
+          Command.asNoop,
+        ),
+      );
     },
     ClickedDismissFindRefusal: ($) => $.evolve({ findRefused: false }),
   },

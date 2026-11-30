@@ -132,3 +132,30 @@ export const read = (input: string): FindQuery => {
   }
   return ByText.make({ text });
 };
+
+/**
+ * What of a reading is sent on, to the address and to the API: only what
+ * it was read as, never the whole of what was pasted. An ingest URL is
+ * sent as its path to the slug, so a token in its query or a password
+ * before its host goes nowhere; an identifier, a hint or a slug as itself;
+ * text as it was typed, since a search needs all of it. `null` for nothing
+ * and for a secret, which are never sent.
+ */
+export const sent = (query: FindQuery): string | null => {
+  switch (query._tag) {
+    case "Empty":
+    case "Secret":
+      return null;
+    case "EnvironmentId":
+    case "ApiKeyId":
+      return query.id;
+    case "KeyHint":
+      return query.hint;
+    case "IngestAddress":
+      return `/in/${query.slug}`;
+    case "Slug":
+      return query.slug;
+    case "Text":
+      return query.text;
+  }
+};

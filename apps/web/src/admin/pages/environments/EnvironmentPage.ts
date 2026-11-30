@@ -861,6 +861,15 @@ export const EnvironmentPageNoDeps = Html.component({
         .key(label)
         .children(label);
 
+    /** The first page of its deliveries, in the state shown. */
+    const newestHref = (status: DeliveryStatus | undefined) =>
+      href(
+        AdminRoute.Environment({
+          params: route.params,
+          search: { window, status },
+        }),
+      );
+
     const deliveries = () => {
       const { status, before } = route.search;
       return Section(h)
@@ -882,15 +891,25 @@ export const EnvironmentPageNoDeps = Html.component({
               onFailure: (failed) => Problem(h, failureOf(failed)),
               onSuccess: ({ value: page }) =>
                 page.items.length === 0
-                  ? status !== undefined || before !== undefined
-                    ? State(h, {
-                        title: "No deliveries match",
-                        text: "Try another state above.",
-                      })
-                    : State(h, {
-                        title: "No deliveries yet",
-                        text: "A delivery is made for each destination a request's source is connected to.",
-                      })
+                  ? before !== undefined
+                    ? // A page that emptied while it was shown (its last
+                      // pending delivery settled) still leads back.
+                      [
+                        State(h, {
+                          title: "No older deliveries",
+                          text: "Nothing is left on this page. Go back to the newest.",
+                        }),
+                        Pager(h, { newest: newestHref(status), older: null }),
+                      ]
+                    : status !== undefined
+                      ? State(h, {
+                          title: "No deliveries match",
+                          text: "Try another state above.",
+                        })
+                      : State(h, {
+                          title: "No deliveries yet",
+                          text: "A delivery is made for each destination a request's source is connected to.",
+                        })
                   : [
                       Table(h).children(
                         TableHeader(h).children(
@@ -917,14 +936,7 @@ export const EnvironmentPageNoDeps = Html.component({
                       ),
                       Pager(h, {
                         newest:
-                          before === undefined
-                            ? null
-                            : href(
-                                AdminRoute.Environment({
-                                  params: route.params,
-                                  search: { window, status },
-                                }),
-                              ),
+                          before === undefined ? null : newestHref(status),
                         older:
                           page.next === null
                             ? null
@@ -1208,7 +1220,13 @@ export const EnvironmentPageNoDeps = Html.component({
                     href: href(
                       AdminRoute.Environment({
                         params: route.params,
-                        search: { window: each.window },
+                        // The deliveries below are whatever the window:
+                        // another window keeps their state and their page.
+                        search: {
+                          window: each.window,
+                          status: route.search.status,
+                          before: route.search.before,
+                        },
                       }),
                     ),
                     current: each.window === window,

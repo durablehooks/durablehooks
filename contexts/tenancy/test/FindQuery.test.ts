@@ -117,3 +117,34 @@ describe("FindQuery.read", () => {
     );
   });
 });
+
+describe("FindQuery.sent", () => {
+  const sent = (text: string) => FindQuery.sent(FindQuery.read(text));
+
+  test("nothing and a secret are never sent", () => {
+    expect(sent("  ")).toBeNull();
+    expect(sent(secret)).toBeNull();
+    expect(sent(`Authorization: Bearer ${secret}`)).toBeNull();
+  });
+
+  test("an ingest URL is sent as its path to the slug, and no more", () => {
+    expect(
+      sent(
+        `https://sender:hunter2@in.example.test/in/${slug}/stripe?token=t0p`,
+      ),
+    ).toBe(`/in/${slug}`);
+  });
+
+  test("what is sent is read again as the same thing", () => {
+    for (const text of [
+      `https://in.example.test/in/${slug}/stripe`,
+      slug,
+      keyId,
+      "dh_abc123…",
+      "Acme Ltd",
+    ]) {
+      const first = FindQuery.read(text);
+      expect(FindQuery.read(FindQuery.sent(first) ?? "")).toEqual(first);
+    }
+  });
+});

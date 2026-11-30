@@ -77,12 +77,13 @@ const routeOf = (hit: FindHit): AdminRoute => {
   }
 };
 
-/** The text to ask about, or `null` when nothing should be asked. */
-const askable = (q: string | undefined): string | null => {
-  const text = (q ?? "").trim();
-  const reading = FindQuery.read(text)._tag;
-  return reading === "Empty" || reading === "Secret" ? null : text;
-};
+/**
+ * The text to ask about, or `null` when nothing should be asked: only what
+ * the address's text was read as, as the bar sends it, so an address made
+ * by hand with a whole ingest URL in it sends the API no more of it.
+ */
+const askable = (q: string | undefined): string | null =>
+  FindQuery.sent(FindQuery.read(q ?? ""));
 
 export const FindPageNoDeps = Html.component({
   name: "FindPage",

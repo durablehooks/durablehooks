@@ -170,13 +170,18 @@ export class Find extends Context.Service<
           before: undefined,
           nameContains: text,
         });
+        // The exact one first, and within the limit: it takes a place.
         return [
           ...once([...Option.toArray(person), ...byAddress], (each) =>
             String(each.id),
-          ).map(personHit),
+          )
+            .slice(0, maxPeople)
+            .map(personHit),
           ...once([...Option.toArray(workspace), ...byName], (each) =>
             String(each.id),
-          ).map(workspaceHit),
+          )
+            .slice(0, maxWorkspaces)
+            .map(workspaceHit),
         ];
       });
 

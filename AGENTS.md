@@ -219,7 +219,10 @@ the way in, the way out for an account that is not an operator's, or
 sign-out) and the screen the address names. The bar's find reads what was
 pasted as `Schema.Redacted`, reads it with `FindQuery.read` (the server's
 own reading), refuses an API key's secret where it was typed, and opens
-anything else at `/find?q=` (`pages/find/FindPage.ts`), which goes
+anything else at `/find?q=` with only what it was read as
+(`FindQuery.sent`: of an ingest URL its path to the slug, never its
+query), on a screen (`pages/find/FindPage.ts`) that reads the address's
+text the same way before asking, and goes
 straight to one thing found, replacing itself in the history, or lists
 several by kind. `services/` holds the admin contract's client,
 the three sign-in endpoints the admin origin passes on, and `Failure`;

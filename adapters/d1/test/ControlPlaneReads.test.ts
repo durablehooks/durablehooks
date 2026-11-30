@@ -299,6 +299,48 @@ describe("Find", () => {
       }).pipe(Effect.provide(controlPlaneLayer)),
   );
 
+  it.effect(
+    "an exact identifier takes one of the five places, and comes first",
+    () =>
+      Effect.gen(function* () {
+        // A person and a workspace whose identifiers are also in five
+        // others' addresses and names.
+        yield* signInSystem.user({
+          id: "exact",
+          email: "someone@example.test",
+          at: start,
+        });
+        yield* signInSystem.organization({
+          id: "exact",
+          name: "Somewhere",
+          at: start,
+        });
+        for (let n = 0; n < 5; n++) {
+          yield* signInSystem.user({
+            id: `user_${n}`,
+            email: `exact-${n}@example.test`,
+            at: start + n + 1,
+          });
+          yield* signInSystem.organization({
+            id: `org_${n}`,
+            name: `Exact ${n}`,
+            at: start + n + 1,
+          });
+        }
+
+        const result = yield* found("exact");
+        const people = result.hits.filter((hit) => hit._tag === "Person");
+        const workspaces = result.hits.filter(
+          (hit) => hit._tag === "Workspace",
+        );
+
+        expect(people).toHaveLength(5);
+        expect(people[0]).toMatchObject({ userId: "exact" });
+        expect(workspaces).toHaveLength(5);
+        expect(workspaces[0]).toMatchObject({ workspaceId: "exact" });
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
   it.effect("a search answers at most five people and five workspaces", () =>
     Effect.gen(function* () {
       for (let n = 0; n < 7; n++) {

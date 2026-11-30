@@ -779,11 +779,16 @@ test(
         expect(sent.status).toBe(200);
         return yield* Schema.decodeUnknownEffect(DeliveryPage)(json(sent));
       });
-    yield* failedPage("status=failed").pipe(
-      Effect.flatMap((page) =>
-        page.items.length === 2
+    // And the four to the host that answers settle on their own: the
+    // counts read below are exact only once every delivery has settled.
+    yield* Effect.all([
+      failedPage("status=failed"),
+      failedPage("status=delivered&limit=100"),
+    ]).pipe(
+      Effect.flatMap(([failed, settled]) =>
+        failed.items.length === 2 && settled.items.length === 4
           ? Effect.void
-          : Effect.fail("not yet failed twice"),
+          : Effect.fail("not yet settled"),
       ),
       Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 60 }),
     );

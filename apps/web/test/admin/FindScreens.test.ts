@@ -65,21 +65,31 @@ describe("The bar's find", () => {
       now,
     });
 
-  it.effect("opens the Find screen for what was pasted", () =>
-    Effect.gen(function* () {
-      const s = yield* bar();
-      s.expect(HtmlLocator.role("search", { name: "Find" })).toExist();
+  it.effect(
+    "opens the Find screen for what was pasted, sending only what it was read as",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* bar();
+        s.expect(HtmlLocator.role("search", { name: "Find" })).toExist();
 
-      s.fire(Locator.attr("data-slot", "find-form"), "submit", {
-        entries: [["q", `  https://in.example.test/in/${slug}/stripe `]],
-      }).expectExact(Router.Push);
-      expect(s.pending[0]?.command.args).toEqual({
-        route: AdminRoute.Find({
-          search: { q: `https://in.example.test/in/${slug}/stripe` },
-        }),
-      });
-      s.resolve(Router.Push, "navigated");
-    }),
+        // Of an ingest URL, the path to its slug: never a token in its
+        // query, nor a password before its host.
+        s.fire(Locator.attr("data-slot", "find-form"), "submit", {
+          entries: [
+            [
+              "q",
+              `  https://sender:hunter2@in.example.test/in/${slug}/stripe?token=t0p-s3cret `,
+            ],
+          ],
+        }).expectExact(Router.Push);
+        expect(s.pending[0]?.command.args).toEqual({
+          route: AdminRoute.Find({ search: { q: `/in/${slug}` } }),
+        });
+        expect(JSON.stringify(s.pending[0]?.command.args)).not.toMatch(
+          /hunter2|t0p-s3cret/,
+        );
+        s.resolve(Router.Push, "navigated");
+      }),
   );
 
   it.effect(
@@ -159,7 +169,8 @@ describe("The bar's find", () => {
         )
         .expectExact(Router.Push);
       expect(story.pending[0]?.command.args).toEqual({
-        route: AdminRoute.Find({ search: { q: "dh_Ab3dE9…" } }),
+        // The hint itself, without the ellipsis its owners are shown.
+        route: AdminRoute.Find({ search: { q: "dh_Ab3dE9" } }),
       });
       story.resolve(Router.Push, "navigated");
     }),
@@ -179,6 +190,16 @@ describe("FindPage", () => {
         ).toEqual({ q: slug });
         story.loaded("found", { reading: "Slug", hits: [environmentHit] });
         story.expectExact(Router.Replace);
+
+        // An address made by hand with a whole ingest URL in it asks the
+        // API about no more of it than the bar would have sent.
+        const byHand = yield* Story.make(FindPageNoDeps, {
+          route: route(`https://in.example.test/in/${slug}/stripe?token=t0p`),
+        });
+        expect(
+          byHand.queryInfo.find((each) => each.name === "found")?.args,
+        ).toEqual({ q: `/in/${slug}` });
+        byHand.keepPending("found");
         expect(story.pending[0]?.command.args).toEqual({
           route: AdminRoute.Environment({
             params: { environmentId },

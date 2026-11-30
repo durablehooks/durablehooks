@@ -626,6 +626,30 @@ describe("EnvironmentPage", () => {
           deliveries: { items: [], next: null },
         });
         none.expect(Locator.text("No deliveries match")).toExist();
+
+        // A page that emptied while it was shown still leads back.
+        const emptied = yield* open(operatorEnvironment(), {
+          route: AdminRoute.Environment({
+            params: { environmentId },
+            search: { status: "pending", before: last },
+          }),
+          deliveries: { items: [], next: null },
+        });
+        emptied.expect(Locator.text("No older deliveries")).toExist();
+        emptied
+          .expect(HtmlLocator.role("link", { name: "Newest" }))
+          .toHaveAttribute(
+            "href",
+            `/environments/${environmentId}?status=pending`,
+          );
+
+        // Another window keeps the state and the page of the deliveries.
+        failed
+          .expect(HtmlLocator.role("link", { name: "1h" }))
+          .toHaveAttribute(
+            "href",
+            `/environments/${environmentId}?window=1h&status=failed&before=${last}`,
+          );
       }),
   );
 
