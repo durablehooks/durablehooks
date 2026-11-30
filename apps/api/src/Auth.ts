@@ -14,17 +14,54 @@
  * and nobody added, only an operator can sign up.
  *
  * An account an operator disabled is refused a new session, whatever
- * signs it in: a password, or `dh login`'s device flow, which both make
- * their session through Better Auth's `session.create.before` hook. The
- * control plane ends the sessions it already had, so nothing has to check
- * on every request. Better Auth keeps no session in a cookie here (it
- * caches one only when told to, or when it has no database), so a deleted
- * session stops working with the next request.
+ * signs it in: a password, a code that confirms its address, or
+ * `dh login`'s device flow, which all make their session through Better
+ * Auth's `session.create.before` hook. The control plane ends the sessions
+ * it already had, so nothing has to check on every request. Better Auth
+ * keeps no session in a cookie here (it caches one only when told to, or
+ * when it has no database), so a deleted session stops working with the
+ * next request.
  *
  * Both questions are `SignInPolicy`'s, asked of the control database and
  * the operators' list from inside Better Auth's hooks. A database or a list
  * that cannot answer is a 503, the way a store that cannot answer is
  * reported below: never an open door.
+ *
+ * **Mail.** A deployment that names a sender (`DURABLEHOOKS_MAIL_FROM`,
+ * `@durablehooks/email`) sends account mail through Cloudflare Email
+ * Sending, with Better Auth's `emailOTP` plugin. Then an address must be
+ * confirmed before its account gets a session: signing up sends a code of
+ * six digits and answers with no session, and signing in to an account
+ * whose address is not confirmed is refused and sends a code (which is how
+ * accounts made before there was mail are confirmed). Entering the code
+ * confirms the address and signs the person in. A forgotten password is
+ * reset with a code sent to the address, and resetting ends every session
+ * the account had. A code works for 10 minutes and is void after 3 wrong
+ * tries; asking again while it works sends the same code, good for 10
+ * minutes from then, so a code already sent is never voided by asking
+ * twice. It is stored encrypted, and never logged or put in a span. No
+ * address is sent more than one code a minute or five an hour, however it
+ * is asked for (`AccountMails`). A mail that could not be sent is a 503, never a silent
+ * success. With no sender there is no mail and none of this: accounts work
+ * as they did before, and `/v1/sign-in` says so to the dashboard.
+ *
+ * With mail, Better Auth answers a sign-up for an address that has an
+ * account exactly as one for a new address, so sign-up does not say who
+ * has an account; so does asking for a reset. A sign-up for an address
+ * that may not sign up is still refused with a 403, before Better Auth
+ * looks the address up.
+ *
+ * **Limits.** Signing in with a password, signing up, asking for a code,
+ * entering one and resetting a password are limited per client address,
+ * counted in the control database (Better Auth's `rateLimit` table), so a
+ * limit holds across every isolate. The address is `cf-connecting-ip`,
+ * which Cloudflare sets on every request it passes to a Worker, replacing
+ * any a client sent; the web and admin Workers pass it on with the rest of
+ * the headers. A request without one, or with a loopback address (what the
+ * local simulator gives every request), is not counted, so local stacks and
+ * the tests are never limited unless they say who they are. Nothing else
+ * is counted: reading the session, which the API and admin Workers do on
+ * every request, never writes to the database for it.
  *
  * A workspace is a Better Auth organization. The bearer plugin lets a client
  * without cookies, such as the CLI, send its session token in the
@@ -59,27 +96,58 @@ import { BetterAuth } from "@alchemy.run/better-auth";
 import { CloudflareD1 } from "@alchemy.run/better-auth/CloudflareD1";
 import { Database } from "@alchemy.run/better-auth/Database";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import {
+  defineRequestState,
+  tryGetCurrentAuthEndpointContext,
+} from "@better-auth/core/context";
 import type * as runtime from "@cloudflare/workers-types";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
+import * as CodeMailRepositoryD1 from "@durablehooks/d1/CodeMailRepositoryD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
 import * as RetryingD1 from "@durablehooks/d1/RetryingD1";
 import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
-import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import * as AccountMailer from "@durablehooks/email/AccountMailer";
 import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
+import { AccountMails } from "@durablehooks/tenancy/application/AccountMails";
+import { Mailer } from "@durablehooks/tenancy/application/Mailer";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
 import { Operators } from "@durablehooks/tenancy/application/Operators";
 import { SignInPolicy } from "@durablehooks/tenancy/application/SignInPolicy";
+import {
+  type AccountMail,
+  codeLength,
+  codeLifetime,
+  codeTries,
+  PasswordResetCode,
+  VerificationCode,
+} from "@durablehooks/tenancy/domain/AccountMail";
 import {
   SignupAllowlist,
   SignupPolicy,
 } from "@durablehooks/tenancy/domain/SignupPolicy";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { RuntimeContext } from "alchemy";
-import { APIError } from "better-auth/api";
-import { bearer, deviceAuthorization, organization } from "better-auth/plugins";
-import { Config, Context, Effect, Exit, Layer } from "effect";
+import type { User } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
+import {
+  bearer,
+  deviceAuthorization,
+  emailOTP,
+  organization,
+} from "better-auth/plugins";
+import {
+  Config,
+  Context,
+  Duration,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Redacted,
+  Schema,
+} from "effect";
 import { trustedOrigins } from "./TrustedOrigins.ts";
 
 /** Where Better Auth's own endpoints are served. */
@@ -114,31 +182,234 @@ const unavailable = (cause: unknown) =>
     { "retry-after": "1" },
   );
 
+/** What a request that should have sent a mail, and could not, answers. */
+const mailNotSent = () =>
+  new APIError(
+    "SERVICE_UNAVAILABLE",
+    {
+      code: "MAIL_NOT_SENT",
+      message: "The mail with your code could not be sent. Try again.",
+    },
+    { "retry-after": "1" },
+  );
+
 /**
- * Asks the policy from inside a Better Auth hook, which is a promise outside
- * any fiber: the query runs in a scope of its own, which is all a statement
- * on the control database needs. Yes or no, or thrown as a 503.
+ * Runs an Effect from inside Better Auth, whose hooks and callbacks are
+ * promises outside any fiber: in a scope of its own, which is all a
+ * statement on the control database needs, logged if it fails.
  */
-const ask = async (
-  question: Effect.Effect<boolean, PersistenceError>,
-): Promise<boolean> => {
-  const exit = await Effect.runPromise(
-    question.pipe(
+const run = <A, E>(
+  effect: Effect.Effect<A, E, never>,
+  failed: string,
+): Promise<Exit.Exit<A, E>> =>
+  Effect.runPromise(
+    effect.pipe(
       Effect.scoped,
-      Effect.tapCause((cause) =>
-        Effect.logError("the sign-in policy could not be read", cause),
-      ),
+      Effect.tapCause((cause) => Effect.logError(failed, cause)),
       Effect.exit,
     ),
   );
+
+/** Asks the policy from inside a hook: yes or no, or thrown as a 503. */
+const ask = async (
+  question: Effect.Effect<boolean, unknown>,
+): Promise<boolean> => {
+  const exit = await run(question, "the sign-in policy could not be read");
   if (Exit.isFailure(exit)) {
     throw unavailable(exit.cause);
   }
   return exit.value;
 };
 
+/**
+ * Whether a request is counted against a limit: only one Cloudflare says
+ * the client address of, and not a loopback address, which no client on
+ * the internet has and the local simulator gives every request.
+ */
+const counted = (request: Request): boolean => {
+  const address = request.headers.get("cf-connecting-ip")?.trim() ?? "";
+  return (
+    address !== "" &&
+    address !== "::1" &&
+    !address.startsWith("127.") &&
+    !address.startsWith("::ffff:127.")
+  );
+};
+
+/** At most `max` requests a minute from one client address. */
+const perMinute = (max: number) => (request: Request) =>
+  counted(request) ? { window: 60, max } : (false as const);
+
+/**
+ * The sign-in system's paths a mail can be asked for from. Only these are
+ * looked at after they run, for a mail that could not be sent.
+ */
+const mailPaths = new Set([
+  "/sign-up/email",
+  "/sign-in/email",
+  "/email-otp/send-verification-otp",
+  "/email-otp/request-password-reset",
+]);
+
+/**
+ * Better Auth's paths that a deployment with mail does not serve: signing
+ * in by code alone, changing an address by code, links instead of codes,
+ * and a deprecated twin of the reset request. A code here confirms an
+ * address or resets a password, nothing else.
+ */
+const notServed = [
+  "/sign-in/email-otp",
+  "/email-otp/request-email-change",
+  "/email-otp/change-email",
+  "/forget-password/email-otp",
+  "/send-verification-email",
+  "/verify-email",
+  "/request-password-reset",
+  "/reset-password",
+];
+
+/**
+ * Whether the request being handled tried to send a mail and could not.
+ * Better Auth calls the mail callback through `runInBackgroundOrAwait`,
+ * which logs and swallows whatever it throws, so the callback marks the
+ * request here and the `after` hook turns the mark into a 503.
+ */
+const mailFailed = defineRequestState(() => ({ failed: false }));
+
+/** The address a sign-up asks for, if its body gives one. */
+const decodeSignUp = Schema.decodeUnknownOption(
+  Schema.Struct({ email: Schema.String }),
+);
+
+/** The mail for a code Better Auth asks to have sent, if it is one we send. */
+const mailOf = (data: {
+  readonly email: string;
+  readonly otp: string;
+  readonly type: string;
+}): Option.Option<() => AccountMail> => {
+  const code = Redacted.make(data.otp);
+  switch (data.type) {
+    case "email-verification":
+      return Option.some(() => new VerificationCode({ to: data.email, code }));
+    case "forget-password":
+      return Option.some(() => new PasswordResetCode({ to: data.email, code }));
+    default:
+      // Signing in by code and changing an address are not served
+      // (`notServed`), so their codes are never sent.
+      return Option.none();
+  }
+};
+
+/** Better Auth's options for a deployment that sends mail. */
+const withMail = (
+  mails: AccountMails["Service"],
+  policy: SignInPolicy["Service"],
+) => {
+  /** Sends a code Better Auth made, and marks the request if it could not. */
+  const deliver = async (data: {
+    readonly email: string;
+    readonly otp: string;
+    readonly type: string;
+  }) => {
+    const mail = mailOf(data);
+    if (Option.isNone(mail)) {
+      return;
+    }
+    const exit = await run(
+      Effect.flatMap(Effect.sync(mail.value), mails.send),
+      "a code could not be mailed",
+    );
+    if (Exit.isFailure(exit)) {
+      (await mailFailed.get()).failed = true;
+    }
+  };
+
+  return {
+    emailAndPassword: {
+      enabled: true,
+      requireEmailVerification: true,
+      revokeSessionsOnPasswordReset: true,
+      // A sign-up for an address whose account is not confirmed yet, such
+      // as one whose first code could not be sent, sends a code again. It
+      // answers as every sign-up does, so it says nothing of the account.
+      onExistingUserSignUp: async (
+        { user }: { readonly user: User },
+        request?: Request,
+      ) => {
+        if (user.emailVerified) {
+          return;
+        }
+        // The plugin's own sender, as signing in unconfirmed uses it: the
+        // same code while it works, and one mail a minute at most.
+        const send =
+          tryGetCurrentAuthEndpointContext()?.context.options.emailVerification
+            ?.sendVerificationEmail;
+        await send?.({ user, url: "", token: "" }, request);
+      },
+    },
+    emailVerification: {
+      sendOnSignUp: true,
+      sendOnSignIn: true,
+      // Entering the code is what signs a new account in.
+      autoSignInAfterVerification: true,
+    },
+    plugins: [
+      emailOTP({
+        otpLength: codeLength,
+        expiresIn: Duration.toSeconds(codeLifetime),
+        allowedAttempts: codeTries,
+        // Encrypted with the sign-in system's secret, so that asking again
+        // can send the same code ("reuse") instead of voiding the one the
+        // person may already be reading.
+        storeOTP: "encrypted",
+        resendStrategy: "reuse",
+        // Codes confirm an address with an account, never make one.
+        disableSignUp: true,
+        // Confirming an address is by code, not by link: sign-up, sign-in
+        // and asking again all send one.
+        overrideDefaultEmailVerification: true,
+        sendVerificationOTP: deliver,
+      }),
+    ],
+    disabledPaths: notServed,
+    hooks: {
+      // Sign-up is refused for an address that may not sign up before
+      // Better Auth runs: with addresses to confirm, it would otherwise
+      // answer as if the account were made, and nobody would ever be sent a
+      // code.
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/sign-up/email") {
+          return;
+        }
+        const body = decodeSignUp(ctx.body);
+        if (
+          Option.isNone(body) ||
+          !(await ask(policy.mayCreateAccount(body.value.email)))
+        ) {
+          throw signUpClosed();
+        }
+      }),
+      after: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== undefined && mailPaths.has(ctx.path)) {
+          if ((await mailFailed.get()).failed) {
+            throw mailNotSent();
+          }
+        }
+      }),
+    },
+    // A mail is sent before the request is answered, so that one that
+    // could not be sent is answered as such. Alchemy's default hands
+    // Better Auth's background work to the end of the request instead;
+    // with no handler, Better Auth waits for it.
+    backgroundTasks: { handler: undefined } as unknown as {
+      readonly handler: (promise: Promise<unknown>) => void;
+    },
+  };
+};
+
 const make = Effect.gen(function* () {
   const db = yield* ControlDatabaseResource.bind;
+  const control = Layer.succeed(ControlDatabase, db);
   // Bound where the Worker is built, so the list read from the secret is
   // kept between requests.
   const operatorList = yield* OperatorListSecret.bind;
@@ -154,9 +425,28 @@ const make = Effect.gen(function* () {
           Layer.provide(Layer.succeed(OperatorList, operatorList)),
         ),
       ]),
-      Layer.provide(Layer.succeed(ControlDatabase, db)),
+      Layer.provide(control),
     ),
   );
+  // The sender, bound only if the deployment names one.
+  const mailer = yield* AccountMailer.bind;
+  const mail = Option.isSome(mailer)
+    ? withMail(
+        yield* Effect.provide(
+          Effect.gen(function* () {
+            return yield* AccountMails;
+          }),
+          AccountMails.layer.pipe(
+            Layer.provide([
+              CodeMailRepositoryD1.layer,
+              Layer.succeed(Mailer, mailer.value),
+            ]),
+            Layer.provide(control),
+          ),
+        ),
+        policy,
+      )
+    : undefined;
   // This Worker's own address, which Alchemy binds into it (`Worker.URL`):
   // its custom domain, else `workers.dev`, else the local server. Read
   // once, where the Worker is built; while the stack is planned there is
@@ -165,7 +455,7 @@ const make = Effect.gen(function* () {
     Effect.provide(RuntimeContext.phantom),
   );
 
-  return yield* BetterAuth({
+  const auth = yield* BetterAuth({
     basePath,
     // A fixed address, never one inferred from a request: Better Auth
     // trusts its own origin, decides from its scheme whether cookies are
@@ -178,15 +468,49 @@ const make = Effect.gen(function* () {
     // bound them: nothing a request carries can add to either. The relay's
     // upgrade trusts the same ones (`TrustedOrigins.ts`).
     trustedOrigins: [...(yield* trustedOrigins)],
-    emailAndPassword: { enabled: true },
-    // Better Auth compares the database's tables with what it expects
-    // before it serves an endpoint, and keeps the answer on the instance.
-    // Alchemy makes an instance per request, so the answer is never kept:
-    // every request read the whole schema first, a dozen round trips to D1
-    // that came to about 350 ms on `prod`. The tables are migrated when the
-    // stack deploys (`CloudflareD1`), from these same options, so the check
-    // has nothing to find.
-    advanced: { database: { validateSchema: false } },
+    emailAndPassword: mail?.emailAndPassword ?? { enabled: true },
+    ...(mail === undefined
+      ? {}
+      : {
+          emailVerification: mail.emailVerification,
+          disabledPaths: mail.disabledPaths,
+          hooks: mail.hooks,
+        }),
+    advanced: {
+      // Better Auth compares the database's tables with what it expects
+      // before it serves an endpoint, and keeps the answer on the
+      // instance. Alchemy makes an instance per request, so the answer is
+      // never kept: every request read the whole schema first, a dozen
+      // round trips to D1 that came to about 350 ms on `prod`. The tables
+      // are migrated when the stack deploys (`CloudflareD1`), from these
+      // same options, so the check has nothing to find.
+      database: { validateSchema: false },
+      // The client's address, for the limits and for the sessions Better
+      // Auth records: Cloudflare's own header, which no client can set.
+      ipAddress: { ipAddressHeaders: ["cf-connecting-ip"] },
+      ...(mail === undefined ? {} : { backgroundTasks: mail.backgroundTasks }),
+    },
+    // Counted in the control database, so a limit holds across isolates.
+    // Each rule names its path; every other path is never counted, so
+    // nothing but these writes to the `rateLimit` table.
+    rateLimit: {
+      enabled: true,
+      storage: "database",
+      customRules: {
+        "/sign-in/email": perMinute(5),
+        "/sign-up/email": perMinute(3),
+        ...(mail === undefined
+          ? {}
+          : {
+              "/email-otp/send-verification-otp": perMinute(3),
+              "/email-otp/request-password-reset": perMinute(3),
+              "/email-otp/verify-email": perMinute(5),
+              "/email-otp/check-verification-otp": perMinute(5),
+              "/email-otp/reset-password": perMinute(5),
+            }),
+        "/**": false,
+      },
+    },
     session: {
       expiresIn: 60 * 60 * 24 * 30,
       // Each day a session is used, its 30 days start again.
@@ -205,6 +529,7 @@ const make = Effect.gen(function* () {
         // the dashboard.
         verificationUri: DeviceAuthorization.pagePath,
       }),
+      ...(mail?.plugins ?? []),
     ],
     databaseHooks: {
       user: {
@@ -218,7 +543,8 @@ const make = Effect.gen(function* () {
         },
       },
       // Every way of signing in makes its session through here: the
-      // password, and the device flow's token.
+      // password, a code that confirms an address, and the device flow's
+      // token.
       session: {
         create: {
           before: async (session) => {
@@ -233,6 +559,11 @@ const make = Effect.gen(function* () {
       },
     },
   });
+  return {
+    ...auth,
+    /** Whether this deployment sends account mail. */
+    mail: mail !== undefined,
+  };
 });
 
 /**

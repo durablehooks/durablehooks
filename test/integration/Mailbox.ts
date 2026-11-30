@@ -1,0 +1,61 @@
+/**
+ * The mail a stack with mail on has sent, as the local `send_email`
+ * simulator stored it: the plain text of each message in a file of its own
+ * under `.alchemy/local/email/text/` (`StageFiles.mailFolder`), written
+ * before the send that wrote it returns. A file does not say who it was
+ * sent to, but every account mail names its address in its first line
+ * (`RenderedMail`), so the mail to an address is the files that name it.
+ *
+ * Files are ordered by when they were written, newest last. A test gives
+ * each account an address no earlier run used, so mail left from another
+ * run, or another file, is never taken for its own. What a run writes here
+ * is removed when it ends (`preload.ts`).
+ */
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import * as StageFiles from "../support/StageFiles.ts";
+
+/** One message as the simulator stored its text. */
+export interface Mail {
+  readonly text: string;
+  /** The six digits on a line of their own. */
+  readonly code: string;
+  /** What the code is for, by the words of the mail. */
+  readonly kind: "verification" | "reset";
+}
+
+const textFolder = () => join(StageFiles.mailFolder(), "text");
+
+const files = (): ReadonlyArray<string> => {
+  try {
+    return readdirSync(textFolder()).map((name) => join(textFolder(), name));
+  } catch {
+    return [];
+  }
+};
+
+/** Every mail sent to `address`, oldest first. */
+export const to = (address: string): ReadonlyArray<Mail> =>
+  files()
+    .map((path) => ({
+      path,
+      at: statSync(path).mtimeMs,
+      text: readFileSync(path, "utf8"),
+    }))
+    .filter(({ text }) => text.split("\n")[0]?.includes(` ${address} `))
+    .sort((a, b) => a.at - b.at || a.path.localeCompare(b.path))
+    .map(({ text }) => ({
+      text,
+      code: /^(\d{6})$/m.exec(text)?.[1] ?? "",
+      kind: text.includes("set a new password") ? "reset" : "verification",
+    }));
+
+/** The newest mail to `address`; a test that finds none fails here. */
+export const newest = (address: string): Mail => {
+  const all = to(address);
+  const last = all[all.length - 1];
+  if (last === undefined) {
+    throw new Error(`No mail was sent to ${address}.`);
+  }
+  return last;
+};

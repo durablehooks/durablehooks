@@ -9,7 +9,9 @@
  * its own address, for the dashboard to tell `dh` (`--api-url`).
  *
  * Every endpoint is behind `Authentication`, which asks `Principals.ts` who
- * is calling. Beside them it serves the sign-in system's own endpoints, and
+ * is calling, but one: `/v1/sign-in`, which says how this deployment signs
+ * people in (whether it sends mail), for a screen shown before anyone has
+ * signed in. Beside them it serves the sign-in system's own endpoints, and
  * `/device`, which sends a person on to the dashboard to approve
  * `dh login`; those are how a caller gets credentials, so they are not
  * behind it. Also beside them, and authenticated as the API is, is the
@@ -32,6 +34,7 @@ import {
   defaultPageSize,
   defaultWindow,
   ServiceUnavailable,
+  SignInMethods,
 } from "@durablehooks/api/Api";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
 import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
@@ -235,6 +238,16 @@ export default ApiWorker.make(
             Effect.succeed(new Addresses({ ingest: origin, api: own })),
         }),
       ),
+    );
+
+    // Read by the dashboard before anyone signs in, so it is outside
+    // `Authentication`. Passkeys come later.
+    const signInMethods = new SignInMethods({
+      mail: auth.mail,
+      passkeys: false,
+    });
+    const signInGroup = HttpApiBuilder.group(Api, "signIn", (handlers) =>
+      handlers.handle("methods", () => Effect.succeed(signInMethods)),
     );
 
     const workspaces = HttpApiBuilder.group(Api, "workspaces", (handlers) =>
@@ -449,6 +462,7 @@ export default ApiWorker.make(
         Layer.provide([
           relay,
           session,
+          signInGroup,
           addresses,
           workspaces,
           environments,
@@ -468,5 +482,6 @@ export default ApiWorker.make(
     Effect.provide(Auth.layer),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
     Effect.provide(Cloudflare.SecretsStore.ReadSecretBinding),
+    Effect.provide(Cloudflare.Email.SendBinding),
   ),
 );

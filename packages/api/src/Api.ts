@@ -486,7 +486,44 @@ export class RelayGroup extends HttpApiGroup.make("relay")
     }),
   ) {}
 
-// `middleware` covers only the groups added before it, so it comes last.
+/**
+ * How this deployment signs people in, for a screen to read before anyone
+ * is signed in: whether to offer a reset by mail, and passkeys.
+ */
+export class SignInMethods extends Schema.Class<SignInMethods>(
+  "@durablehooks/api/SignInMethods",
+)({
+  /**
+   * Whether account mail is on: addresses are confirmed with a code, and a
+   * forgotten password can be reset by one. Off, neither exists.
+   */
+  mail: Schema.Boolean,
+  /** Whether a passkey can sign in. Not yet, anywhere. */
+  passkeys: Schema.Boolean,
+}) {}
+
+/**
+ * The one group anyone may read, signed in or not: it is added after
+ * `Authentication`, which covers only the groups before it.
+ */
+export class SignInGroup extends HttpApiGroup.make("signIn")
+  .add(
+    HttpApiEndpoint.get("methods", "/sign-in", {
+      success: SignInMethods,
+    }).annotateMerge(
+      summary("Say how this deployment signs people in, with no credential"),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Sign-in",
+      description: "How people sign in here. Needs no credential.",
+    }),
+  ) {}
+
+// `middleware` covers only the groups added before it, so it comes after
+// every group but the one anyone may read.
 export class Api extends HttpApi.make("durablehooks")
   .add(SessionGroup)
   .add(AddressesGroup)
@@ -499,4 +536,5 @@ export class Api extends HttpApi.make("durablehooks")
   .add(RoutingGroup)
   .add(RelayGroup)
   .middleware(Authentication)
+  .add(SignInGroup)
   .annotateMerge(OpenApi.annotations({ title: "Durablehooks API" })) {}

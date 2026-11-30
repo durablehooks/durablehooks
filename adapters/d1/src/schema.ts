@@ -152,10 +152,28 @@ export const disabledAccounts = sqliteTable("disabled_accounts", {
   disabledByEmail: text("disabled_by_email").notNull(),
 });
 
+/**
+ * When each address was last sent a code and how many it was sent in the
+ * hour being counted, so that none is sent more than one a minute or five
+ * an hour however it is asked for (`AccountMails`). Never the code: the
+ * sign-in system keeps that, encrypted, in its own `verification` table.
+ */
+export const codeMails = sqliteTable("code_mails", {
+  /** In lower case, as addresses are compared. */
+  address: text("address").primaryKey(),
+  /** When the last one was sent, in milliseconds since the Unix epoch. */
+  sentAt: integer("sent_at").notNull(),
+  /** When the hour being counted began, in the same unit. */
+  hourStartedAt: integer("hour_started_at").notNull(),
+  /** How many were sent since then. */
+  hourCount: integer("hour_count").notNull(),
+});
+
 export const relations = defineRelations({
   environments,
   apiKeys,
   operatorLog,
   signUpAllowlist,
   disabledAccounts,
+  codeMails,
 });

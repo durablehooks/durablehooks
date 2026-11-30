@@ -12,6 +12,11 @@
  * as the sign-in system answers a wrong password (Better Auth's
  * `INVALID_EMAIL_OR_PASSWORD`, 401), so the door does not say who is an
  * operator. A body that is not JSON with an address is answered the same.
+ *
+ * A sign-in passed on carries every header of the request but its
+ * `Authorization`, `cf-connecting-ip` among them, so the API Worker counts
+ * it against the operator's own address, as it counts any sign-in
+ * (`apps/api/src/Auth.ts`).
  */
 import { Option, Schema } from "effect";
 

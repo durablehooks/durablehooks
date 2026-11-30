@@ -34,7 +34,10 @@ are quicker still.
   integration file for that path.
   `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
   is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
-  sign-in, workspaces, keys, slugs, local environments and `dh login`; `admin.test.ts` is the
+  sign-in, workspaces, keys, slugs, local environments and `dh login`;
+  `accounts-mail.test.ts` is account mail on a stack that sends it (codes
+  that confirm an address, resets, one code a minute) and the limits on
+  signing in; `admin.test.ts` is the
   control plane's door (operators, their sign-in, the log), and
   `admin-tenants.test.ts` its work across tenants (sign-up, people, the
   directory, and what an operator is never shown). `admin.test.ts` also
@@ -149,8 +152,11 @@ contexts/      bounded contexts: pure domain and use cases
                  socket is the listener, and whether it is online)
   routing/       which destinations a source's webhooks go to
   tenancy/       workspaces, environments, API keys, who may reach what,
-                 who may sign up and sign in, and the operators, their
-                 use cases across tenants and their log
+                 who may sign up and sign in, the mail an account is sent
+                 (`AccountMail`, worded by `RenderedMail`, sent through the
+                 `Mailer` port, one code a minute and five an hour to
+                 an address by `AccountMails`), and the operators, their use cases
+                 across tenants and their log
   usage/         what an environment counts by the hour (its meters) and
                  how it reports them to the ledger (`Metering`: report,
                  settle, when to wake); the ledger's side: `Ledger`
@@ -164,7 +170,8 @@ adapters/      implementations of the contexts' ports
                  usage meter is counted in the delivery repositories'
                  transactions (`MeterRows.ts`, beside `StatsRows.ts`)
   d1/            Drizzle on D1: the control database (directory, keys,
-                 the operator log, sign-up and disabled accounts), and
+                 the operator log, sign-up and disabled accounts, when
+                 each address was last sent a code), and
                  the Usage database, the ledger (`usageSchema.ts`,
                  `usage-migrations/`, `UsageDatabaseResource.ts`,
                  `LedgerRepositoryD1.ts`); usage's `Owners` port on the
@@ -175,9 +182,13 @@ adapters/      implementations of the contexts' ports
                  made locally and looked up when deployed
                  (`OperatorListSecret.ts`), read through a 30-second
                  cache (`CachedOperatorList.ts`)
+  email/         account mail: tenancy's `Mailer` on a Cloudflare Email
+                 Sending binding (`AccountMailer.ts`), made only when
+                 `DURABLEHOOKS_MAIL_FROM` names a sender (`MailFrom.ts`)
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
-  api/           the HttpApi contract, the control plane's own contract
+  api/           the HttpApi contract (and `SignInGroup`, the one group
+                 outside `Authentication`), the control plane's own contract
                  (`AdminApi.ts`), the relay's wire protocol
                  (`Relay.ts`) and presence (`Presence.ts`), and the
                  canary's report and the API a canary serves it through
@@ -446,12 +457,16 @@ delivery is handed out.
 Sign-in is on unless `DURABLEHOOKS_AUTH=false`, which `bun run dev` and most
 tests set. The API, ingest and admin Workers all read that switch.
 
-- **The API.** Every endpoint is behind the `Authentication` middleware in
-  `packages/api`, which gives the handler a `Principal`: `Anyone` (sign-in
+- **The API.** Every endpoint but one is behind the `Authentication`
+  middleware in `packages/api`, which gives the handler a `Principal`:
+  `Anyone` (sign-in
   off), `SignedInUser` (a Better Auth session, as a cookie or a bearer
   token) or `KeyHolder` (an API key, `dh_...`). A handler that touches an
   environment goes through `Access.toEnvironment` first. The rules are in
-  `contexts/tenancy/src/application/Access.ts` and nowhere else.
+  `contexts/tenancy/src/application/Access.ts` and nowhere else. The one
+  is `GET /v1/sign-in` (`SignInGroup`, added after the middleware), which
+  says how this deployment signs people in (`{ mail, passkeys }`) to a
+  screen shown before anyone has.
 - **Signing in.** Better Auth's own endpoints (`/api/auth/*`) and `/device`
   are outside `Authentication`: they are how a caller gets credentials.
   `dh login` is OAuth device authorization (RFC 8628) through Better Auth's
@@ -461,6 +476,29 @@ tests set. The API, ingest and admin Workers all read that switch.
   API's `/device`, which only sends the browser on to the dashboard's
   screen (`apps/web/src/app/pages/device/DevicePage.ts`). The client id
   and both paths are in `packages/api/src/DeviceAuthorization.ts`.
+- **Mail, and the limits on signing in.** A deployment that sets
+  `DURABLEHOOKS_MAIL_FROM` sends account mail through Cloudflare Email
+  Sending (`adapters/email`); unset, the API Worker has no `send_email`
+  binding and accounts work as they did before there was mail. With mail,
+  `apps/api/src/Auth.ts` turns on Better Auth's `emailOTP` plugin and
+  `requireEmailVerification`: sign-up sends a six-digit code and gives no
+  session; entering it (`/api/auth/email-otp/verify-email`) confirms the
+  address and signs in; signing in unconfirmed is a 403
+  (`EMAIL_NOT_VERIFIED`) that sends a code; a reset is
+  `/email-otp/request-password-reset` then `/email-otp/reset-password`,
+  which ends every session. A code lasts 10 minutes, is void after 3
+  wrong tries, is stored encrypted and is the same code while it lasts, so
+  asking again never voids one already sent. Every code mail goes through
+  `AccountMails`, which sends an address at most one a minute and five an
+  hour (the `code_mails` table); held, the answer is unchanged and nothing
+  is sent. The hour is what bounds guessing a code: three tries a code, a
+  new code only with a new mail, so fifteen tries an hour at one address.
+  Better Auth's paths for signing in by code alone, changing an address
+  and links instead of codes are not served (`notServed`). Whatever the
+  setting, a password sign-in and a sign-up, and with mail every code
+  path, are limited per `cf-connecting-ip` in Better Auth's `rateLimit`
+  table (429 with `Retry-After`); every other path is never counted, so
+  reading a session writes nothing.
 - **The dashboard.** A browser never calls the API Worker's address. It
   calls the web Worker's, which passes `/v1` and `/api/auth` on over a
   service binding (`apps/web/src/worker/Forwarded.ts`), so the session cookie
@@ -642,15 +680,20 @@ tests set. The API, ingest and admin Workers all read that switch.
   `apps/api/src/Auth.ts`. Sign-up: an address on
   `DURABLEHOOKS_SIGNUP_ALLOWLIST` (optional; the hosted service does not
   set it), one an operator added (`sign_up_allowlist`), or an operator's
-  own, which is how the first operator gets in. A new session: any account
+  own, which is how the first operator gets in. With mail, a sign-up is
+  also asked in a `before` hook, so one that may not is a 403 rather than
+  Better Auth's answer for an address that has an account (the next note
+  of the traps). A new session: any account
   an operator has not disabled (`disabled_accounts`). Disabling writes that
   row, then deletes the account's sessions; with no session cached in a
   cookie, nothing else is checked per request. A database or an operators'
   list that cannot answer is a 503 from the hook, never a yes.
 - **The control database** is one D1 database. Better Auth owns its tables
   (users, sessions, organizations, members, device codes) and migrates them
-  when the stack deploys. Ours (`environments`, `api_keys`, `operator_log`,
-  `sign_up_allowlist`, `disabled_accounts`) are in `adapters/d1`;
+  when the stack deploys, among them `verification` (codes, encrypted)
+  and `rateLimit` (the limits' counts). Ours (`environments`, `api_keys`,
+  `operator_log`, `sign_up_allowlist`, `disabled_accounts`, `code_mails`)
+  are in `adapters/d1`;
   `environments` also keeps the machine each was last listened to from
   (`machine_name`, `machine_connected_at`) and the member it is local to
   (`local_to`). A
@@ -1166,7 +1209,35 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   otherwise reach the next. Every other file's stack has no canary.
 - **`HttpApi.middleware` covers only groups added before it.** Add new
   groups above `.middleware(Authentication)` in `packages/api/src/Api.ts`,
-  or they are served without it.
+  or they are served without it. The one group below it, `SignInGroup`,
+  is there on purpose, and `packages/api/test/Api.test.ts` names it as the
+  only endpoint anyone may call.
+- **Better Auth swallows whatever a mail callback throws.** It calls
+  `sendVerificationOTP` through `runInBackgroundOrAwait`, which logs and
+  drops a failure, and Alchemy's `BetterAuth` hands that work to the end of
+  the request unless told otherwise. So with mail on, `Auth.ts` gives Better
+  Auth no background handler (it then waits for the mail), the callback
+  marks the request in Better Auth's request state (`mailFailed`) when the
+  mail could not be sent, and the `after` hook turns the mark into a 503
+  (`MAIL_NOT_SENT`). Throwing from the callback does nothing.
+- **With addresses to confirm, Better Auth turns a refused sign-up into a
+  success.** `requireEmailVerification` makes sign-up answer an address
+  that has an account as if it were new, and it answers a 403 from the
+  `user.create.before` hook the same way, so "Sign-up is closed" would
+  become a 200 with no session and no mail. `Auth.ts` asks the policy in a
+  `before` hook first.
+- **The local simulator gives every request `cf-connecting-ip:
+127.0.0.1`.** Its entry Worker sets it when a request has none, so every
+  request a local stack or a test makes has one. The limits count no
+  loopback address for that reason; a test that means to be limited sends
+  the header itself, with an address such as `203.0.113.7`.
+- **Local mail is a file, and a test moves the clock in the database.**
+  Under `alchemy dev` and the tests, a sent mail's text is written to
+  `.alchemy/local/email/text/` (`test/integration/Mailbox.ts` reads it,
+  `preload.ts` removes what a run wrote). The stack runs on the real
+  clock, so `accounts-mail.test.ts` expires a code, or ages an address's
+  last code mail, by writing to the stage's control database file with
+  `bun:sqlite`.
 - **Better Auth's tables are never in our migrations.** Its migrate step
   creates them when the stack deploys, from the options in
   `apps/api/src/Auth.ts`, and runs again whenever a plugin or field changes

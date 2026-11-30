@@ -1,0 +1,24 @@
+{
+  "name": "@durablehooks/email",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Account mail through Cloudflare Email Sending, bound only when the deployment names a sender.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/tenancy": "workspace:*",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

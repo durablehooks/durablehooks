@@ -147,6 +147,19 @@ test(
 );
 
 test(
+  "how to sign in is read with no credential, and this stack sends no mail",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    yield* Test.getWhenReady(`${apiUrl}/api/auth/ok`);
+
+    const methods = yield* (yield* apiAs(apiUrl)).signIn.methods();
+
+    expect({ ...methods }).toEqual({ mail: false, passkeys: false });
+  }),
+  timeout,
+);
+
+test(
   "an owner makes an environment, and webhooks reach it by its slug alone",
   Effect.gen(function* () {
     const { ingestUrl, apiUrl } = yield* stack;
