@@ -96,10 +96,13 @@ jobs:
             relay) files=("${relay[@]}") ;;
             deliver) files=("${deliver[@]}") ;;
             rest)
+              # Every file `bun test` would find under the layer's root (its
+              # four name patterns, at any depth), less the other shards'.
               files=()
-              for file in "$dir"/*.test.ts; do
+              while IFS= read -r file; do
                 [[ " ${relay[*]} ${deliver[*]} " == *" $file "* ]] || files+=("$file")
-              done
+              done < <(find "$dir" -type f \( -name '*.test.*' -o -name '*_test.*' \
+                -o -name '*.spec.*' -o -name '*_spec.*' \) | sort)
               ;;
           esac
           for file in "${files[@]}"; do
