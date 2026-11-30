@@ -42,7 +42,8 @@ import {
   ChartSegment,
   ChartXAxis,
   ChartYAxis,
-  ceiling,
+  chartCeiling,
+  chartShare,
 } from "#ui/chart";
 import { Code, CodeBlock } from "#ui/code";
 import { Page, PageHeader } from "#ui/page";
@@ -223,13 +224,13 @@ export const OverviewPageNoDeps = Html.component({
     };
 
     const chart = (activity: Activity) => {
-      const top = ceiling(
+      const top = chartCeiling(
         Math.max(
           0,
           ...activity.steps.map((step) => step.delivered + step.failed),
         ),
       );
-      const share = (count: number) => `${((count / top) * 100).toFixed(2)}%`;
+      const share = (count: number) => chartShare(count, top);
       const { steps } = activity;
       const marks = [0, 0.25, 0.5, 0.75].map(
         (at) => steps[Math.floor(at * steps.length)],

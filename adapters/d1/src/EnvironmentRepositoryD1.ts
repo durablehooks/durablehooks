@@ -22,15 +22,10 @@ import {
   WorkspaceId,
 } from "@durablehooks/tenancy/domain/Workspace";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
-import * as BoundValues from "./BoundValues.ts";
 import { ControlDatabase } from "./ControlDatabase.ts";
 import { environments } from "./schema.ts";
-
-/** Oldest first, as one statement's `ORDER BY id` would have them. */
-const oldestFirst = (found: ReadonlyArray<Environment>) =>
-  [...found].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
 const Row = Schema.Struct({
   id: EnvironmentId,
@@ -45,6 +40,10 @@ const Row = Schema.Struct({
 });
 
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
+
+const decodeCount = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ total: Schema.Int, suspended: Schema.Int })),
+);
 
 const toEnvironments = (rows: ReadonlyArray<unknown>) =>
   Effect.map(decodeRows(rows), (decoded) =>
@@ -158,36 +157,47 @@ export const layer = Layer.effect(
     const listByWorkspaces = Effect.fn(
       "EnvironmentRepository.listByWorkspaces",
     )(function* (workspaceIds: ReadonlyArray<WorkspaceId>) {
-      const found = yield* BoundValues.readAll(
-        [...new Set(workspaceIds)],
-        (chunk) =>
-          Effect.gen(function* () {
-            return yield* toEnvironments(
-              yield* db
-                .select()
-                .from(environments)
-                .where(inArray(environments.workspaceId, [...chunk])),
-            );
-          }),
-      );
-      return oldestFirst(found);
+      if (workspaceIds.length === 0) {
+        return [];
+      }
+      // One JSON text value, as `findMany` sends its list: a person's
+      // workspaces are as many as they are, and D1 binds at most 100.
+      const rows = yield* db
+        .select()
+        .from(environments)
+        .where(
+          sql`${environments.workspaceId} IN (SELECT value FROM json_each(${JSON.stringify(workspaceIds)}))`,
+        )
+        .orderBy(asc(environments.id));
+      return yield* toEnvironments(rows);
     }, failAs("EnvironmentRepository.listByWorkspaces"));
 
-    const findByIds = Effect.fn("EnvironmentRepository.findByIds")(function* (
+    const findMany = Effect.fn("EnvironmentRepository.findMany")(function* (
       ids: ReadonlyArray<EnvironmentId>,
     ) {
-      const found = yield* BoundValues.readAll([...new Set(ids)], (chunk) =>
-        Effect.gen(function* () {
-          return yield* toEnvironments(
-            yield* db
-              .select()
-              .from(environments)
-              .where(inArray(environments.id, [...chunk])),
-          );
-        }),
+      if (ids.length === 0) {
+        return [];
+      }
+      // One JSON text value, read with `json_each`, as `OwnersD1.ts` sends
+      // its lists: D1 binds at most 100 values to a statement.
+      const rows = yield* db
+        .select()
+        .from(environments)
+        .where(
+          sql`${environments.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+        )
+        .orderBy(asc(environments.id));
+      return yield* toEnvironments(rows);
+    }, failAs("EnvironmentRepository.findMany"));
+
+    const count = Effect.fn("EnvironmentRepository.count")(function* () {
+      const rows = yield* decodeCount(
+        yield* db.all(
+          sql`SELECT count(*) AS "total", count(${environments.suspendedAt}) AS "suspended" FROM ${environments}`,
+        ),
       );
-      return oldestFirst(found);
-    }, failAs("EnvironmentRepository.findByIds"));
+      return rows[0] ?? { total: 0, suspended: 0 };
+    }, failAs("EnvironmentRepository.count"));
 
     const setSuspendedAt = Effect.fn("EnvironmentRepository.setSuspendedAt")(
       function* (id: EnvironmentId, at: DateTime.Utc | null) {
@@ -228,7 +238,8 @@ export const layer = Layer.effect(
       findBySlug,
       listByWorkspace,
       listByWorkspaces,
-      findByIds,
+      findMany,
+      count,
       setSuspendedAt,
       setMachine,
       remove,

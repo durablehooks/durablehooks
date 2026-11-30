@@ -29,6 +29,11 @@ export interface Options {
   readonly unavailable?: (
     error: TransientFailure.ControlDatabaseUnavailable,
   ) => unknown;
+  /**
+   * What the log and the error call the database: the control database
+   * unless given. Only words: every database is retried the same way.
+   */
+  readonly database?: string;
 }
 
 /** How one wrapped binding sends a statement. */
@@ -43,7 +48,7 @@ const runner =
   (sql, read, attempt) =>
     (options.run ?? Effect.runPromise)(
       TransientFailure.retrying(
-        { sql, read },
+        { sql, read, database: options.database },
         Effect.tryPromise({ try: attempt, catch: (error) => error }),
       ).pipe(
         Effect.mapError((error) =>

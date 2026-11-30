@@ -13,6 +13,9 @@
  * ended. Since a disabled account holds no session, nothing has to check on
  * every request.
  *
+ * It also counts the accounts, for the control plane's Overview: how many
+ * there are and how many were made since a time, never who.
+ *
  * It also shows who the operators are: the list of operators, read as the
  * service reads it now, each address beside the account made with it, if
  * any. The list is kept where whoever runs the service cannot read it back
@@ -59,6 +62,15 @@ export const SessionsEnded = Schema.Struct({
 });
 export type SessionsEnded = typeof SessionsEnded.Type;
 
+/** How many accounts there are, and how many were made since a time. */
+export class PeopleCount extends Schema.Class<PeopleCount>(
+  "@durablehooks/tenancy/PeopleCount",
+)({
+  people: Schema.Int,
+  /** Made at or after the time asked about. */
+  created: Schema.Int,
+}) {}
+
 export class PersonNotFound extends Schema.TaggedError<PersonNotFound>()(
   "PersonNotFound",
   { userId: UserId },
@@ -97,6 +109,12 @@ export class People extends Context.Service<
       operator: Operator,
       userId: UserId,
     ) => Effect.Effect<PersonDetail, PersonNotFound | PersistenceError>;
+
+    /** How many accounts there are, and how many were made at or after `since`. */
+    readonly count: (
+      operator: Operator,
+      query: { readonly since: DateTime.Utc },
+    ) => Effect.Effect<PeopleCount, PersistenceError>;
 
     /**
      * The addresses on the list of operators, in its order, each with the
@@ -204,6 +222,18 @@ export class People extends Context.Service<
         });
       });
 
+      const count = Effect.fn("People.count")(function* (
+        operator: Operator,
+        query: { readonly since: DateTime.Utc },
+      ) {
+        yield* forOperator(operator);
+        const counted = yield* people.count({ createdSince: query.since });
+        return new PeopleCount({
+          people: counted.total,
+          created: counted.created,
+        });
+      });
+
       const operatorsOf = Effect.fn("People.operators")(function* (
         operator: Operator,
       ) {
@@ -300,6 +330,7 @@ export class People extends Context.Service<
       return People.of({
         list,
         get,
+        count,
         operators: operatorsOf,
         endSessions: endSessionsOf,
         disable: disableAccount,

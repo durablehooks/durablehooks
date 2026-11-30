@@ -23,14 +23,19 @@ import type { Policy } from "@alchemy.run/cloudflare/ApiToken/Common";
 import type { PermissionGroupName } from "@alchemy.run/cloudflare/ApiToken/PermissionGroups";
 
 export const ciDeployPermissions = [
-  // Every Worker, the environments' Durable Object, their `workers.dev`
-  // addresses, and the state store, itself a Worker that CI reads the
-  // stack's state through.
+  // Every Worker (the meter, which binds both databases and consumes two
+  // queues, among them), the environments' Durable Object, their
+  // `workers.dev` addresses, and the state store, itself a Worker that CI
+  // reads the stack's state through.
   "Workers Scripts Write",
-  // The control database. It is in the EU jurisdiction, which needs no
-  // permission of its own.
+  // Both databases, the control database and the Usage database (the
+  // ledger): made, migrated and queried through D1's own API. Both are in
+  // the EU jurisdiction, which needs no permission of its own.
   "D1 Write",
-  // The dispatch queue and its consumer, in the EU jurisdiction too.
+  // The dispatch queue, the usage queue and its dead-letter queue, and
+  // their consumers (the usage queue's names its dead-letter queue, a
+  // setting of the consumer), all through the Queues API, in the EU
+  // jurisdiction too.
   "Queues Write",
   // Write, not Read, though nothing in the store is changed: a Worker with
   // a Secrets Store binding is refused from a token that can only read.

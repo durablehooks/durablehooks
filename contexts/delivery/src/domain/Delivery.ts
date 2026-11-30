@@ -121,6 +121,21 @@ export const machineDidNotTake =
   "A machine was listening, and did not take it in time.";
 
 /**
+ * Whether an attempt is the sweep giving up a delivery no machine took
+ * (`whenDue`'s `GiveUp`), rather than one a sender made: nothing was sent.
+ * It is recorded as an attempt, so the delivery reads as every failed one
+ * does, but whatever counts what was sent must not count it. Told apart by
+ * what only the sweep records: a machine's delivery, unreachable for one of
+ * the sweep's own reasons, in no time at all.
+ */
+export const sentNothing = (delivery: Delivery, attempt: Attempt): boolean =>
+  !delivery.isDispatched &&
+  attempt.durationMillis === 0 &&
+  attempt.outcome._tag === "Unreachable" &&
+  (attempt.outcome.reason === noMachineListening ||
+    attempt.outcome.reason === machineDidNotTake);
+
+/**
  * What the sweep is to do with a pending delivery that has fallen due.
  *
  * - `Requeue`: put it on the dispatch queue again.

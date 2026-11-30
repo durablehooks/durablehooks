@@ -23,11 +23,16 @@ import {
   EnvironmentPageMessage,
   EnvironmentPageNoDeps,
   ReadEnvironmentAgain,
+  ReadEnvironmentUsageAgain,
   ResumeEnvironment,
   RevokeKey,
   SuspendEnvironment,
 } from "../../src/admin/pages/environments/EnvironmentPage.ts";
-import { DirectoryTag, LogTag } from "../../src/admin/queries/tags.ts";
+import {
+  DirectoryTag,
+  LogTag,
+  UsageTag,
+} from "../../src/admin/queries/tags.ts";
 import { AdminRoute } from "../../src/admin/routes.ts";
 import { Failure } from "../../src/admin/services/Failure.ts";
 import {
@@ -35,6 +40,8 @@ import {
   entry,
   environment,
   environmentId,
+  environmentUsage,
+  figure,
   keyId,
   now,
   operatorDelivery,
@@ -67,6 +74,7 @@ interface Given {
 /**
  * The screen with each of its reads answered: the environment, a page of
  * its deliveries, its history, and while it is suspended, who suspended it.
+ * Its usage is a read of its own, left unanswered here.
  */
 const open = (environment: OperatorEnvironment, given: Given = {}) =>
   Effect.gen(function* () {
@@ -74,6 +82,7 @@ const open = (environment: OperatorEnvironment, given: Given = {}) =>
       route: given.route ?? route(),
       now,
     });
+    s.keepPending("usage");
     s.loaded("environment", environment);
     s.loaded("deliveries", given.deliveries ?? deliveryPage);
     s.loaded("history", given.history ?? none);
@@ -90,6 +99,7 @@ const tell = (environment: OperatorEnvironment, given: Given = {}) =>
       route: given.route ?? route(),
       now,
     });
+    story.keepPending("usage");
     story.loaded("environment", environment);
     story.loaded("deliveries", given.deliveries ?? deliveryPage);
     story.loaded("history", given.history ?? none);
@@ -288,6 +298,7 @@ describe("EnvironmentPage", () => {
   it.effect("says it is loading, gone, or out of reach with a retry", () =>
     Effect.gen(function* () {
       const loading = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      loading.keepPending("usage");
       loading.keepPending("environment");
       loading.keepPending("deliveries");
       loading.keepPending("history");
@@ -301,12 +312,14 @@ describe("EnvironmentPage", () => {
       gone.loadFailed("environment", missing);
       gone.loadFailed("deliveries", missing);
       gone.loaded("history", none);
+      gone.loadFailed("usage", missing);
       gone
         .expect(HtmlLocator.role("alert"))
         .toHaveText(/No such environment.*deleted/);
 
       // A 503 for the whole view: the object could not be reached.
       const unreachable = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      unreachable.keepPending("usage");
       const down = new Failure({
         reason: "unreachable",
         message: "The environment could not be reached. Try again.",
@@ -772,5 +785,187 @@ describe("EnvironmentPage", () => {
         limit: 10,
       });
     }),
+  );
+
+  it.effect(
+    "shows what it reported over 30 days beside its live activity, and says how they differ",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        s.loaded("deliveries", deliveryPage);
+        s.loaded("history", none);
+        s.loaded("environment", operatorEnvironment());
+        s.loaded("usage", environmentUsage());
+
+        const usage = Locator.attr("data-slot", "usage");
+        s.expect(usage).toHaveText(
+          /Usage.*over the last 30 days, by day.*kept for good.*Activity is read live/,
+        );
+        s.expect(Locator.inside(usage, figure("Received"))).toHaveText(
+          /9,000.*\+50\.0% on the 30 days before/,
+        );
+        // More failures than before is bad news, in its colour.
+        s.expect(
+          Locator.inside(
+            figure("Failed"),
+            Locator.attr("data-direction", "up"),
+          ),
+        ).toExist();
+        s.expect(
+          HtmlLocator.role("list", { name: "Deliveries per day" }),
+        ).toExist();
+        s.expect(
+          HtmlLocator.role("listitem", {
+            name: "27 Nov: 229 delivered, 60 failed",
+          }),
+        ).toExist();
+        s.expect(Locator.text("48.2 MB of 10 GB")).toExist();
+        s.expect(
+          HtmlLocator.role("meter", { name: "Storage of production" }),
+        ).toHaveAttribute("aria-valuenow", "0.5");
+        s.expect(Locator.text("5m ago, 27 Nov, 11:55:00 UTC")).toExist();
+        s.expect(Locator.text("Final report")).toBeAbsent();
+        // The activity is still the object's, over its own window.
+        s.expect(Locator.text("+9.5% on the day before")).toExist();
+      }),
+  );
+
+  it.effect("says when nothing was reported or measured yet", () =>
+    Effect.gen(function* () {
+      const never = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      never.loaded("deliveries", deliveryPage);
+      never.loaded("history", none);
+      never.loaded("environment", operatorEnvironment());
+      never.loadFailed(
+        "usage",
+        new Failure({ reason: "not-found", message: "Never heard of it." }),
+      );
+      never.expect(Locator.text("Nothing reported yet")).toExist();
+
+      const unmeasured = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      unmeasured.loaded("deliveries", deliveryPage);
+      unmeasured.loaded("history", none);
+      unmeasured.loaded("environment", operatorEnvironment());
+      unmeasured.loaded(
+        "usage",
+        environmentUsage({ storage: null, lastReportAt: null }),
+      );
+      unmeasured.expect(Locator.text("Not measured yet")).toExist();
+      unmeasured.expect(HtmlLocator.role("meter")).toBeAbsent();
+    }),
+  );
+
+  it.effect(
+    "keeps the live screen when its usage cannot be read, and reads it again",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        s.loaded("deliveries", deliveryPage);
+        s.loaded("history", none);
+        s.loaded("environment", operatorEnvironment());
+        s.loadFailed(
+          "usage",
+          new Failure({
+            reason: "unreachable",
+            message: "The usage ledger could not answer.",
+          }),
+        );
+        s.expect(Locator.text("1,204")).toExist();
+        s.expect(HtmlLocator.role("button", { name: "Suspend" })).toExist();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "usage"),
+            HtmlLocator.role("alert"),
+          ),
+        ).toHaveText(/The usage ledger could not answer/);
+        s.click(HtmlLocator.role("button", { name: "Try again" })).expectExact(
+          ReadEnvironmentUsageAgain,
+        );
+        expect(s.pending[0]?.command.invalidates).toEqual([UsageTag]);
+        s.resolve(ReadEnvironmentUsageAgain, Component.noop);
+      }),
+  );
+
+  it.effect("shows a deleted environment's usage, which the ledger keeps", () =>
+    Effect.gen(function* () {
+      const gone = new Failure({ reason: "not-found", message: "Gone." });
+      const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      s.loadFailed("deliveries", gone);
+      s.loaded("history", none);
+      s.loadFailed("environment", gone);
+      s.loaded(
+        "usage",
+        environmentUsage({
+          finalReportAt: DateTime.makeUnsafe("2026-11-25T08:00:00Z"),
+        }),
+      );
+      s.expect(HtmlLocator.role("alert")).toHaveText(
+        /This environment was deleted.*25 Nov, 08:00:00 UTC/,
+      );
+      s.expect(
+        HtmlLocator.role("link", { name: "Open its workspace" }),
+      ).toHaveAttribute("href", `/workspaces/${workspaceId}`);
+      s.expect(Locator.attr("data-slot", "usage")).toExist();
+      s.expect(Locator.text("Final report")).toExist();
+      s.expect(HtmlLocator.role("button", { name: "Delete" })).toBeAbsent();
+
+      // Never heard of by either: no such environment, and nothing more.
+      const nowhere = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      nowhere.loadFailed("deliveries", gone);
+      nowhere.loaded("history", none);
+      nowhere.loadFailed("environment", gone);
+      nowhere.loadFailed("usage", gone);
+      nowhere
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText(/No such environment/);
+      nowhere.expect(Locator.attr("data-slot", "usage")).toBeAbsent();
+    }),
+  );
+
+  it.effect(
+    "for one the directory does not have, reads the ledger before saying there is no such environment, and offers to read it again",
+    () =>
+      Effect.gen(function* () {
+        const gone = new Failure({ reason: "not-found", message: "Gone." });
+        const usage = Locator.attr("data-slot", "usage");
+
+        // The ledger has not answered yet.
+        const reading = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        reading.loadFailed("deliveries", gone);
+        reading.loaded("history", none);
+        reading.loadFailed("environment", gone);
+        reading.keepPending("usage");
+        reading
+          .expect(HtmlLocator.role("alert"))
+          .toHaveText(/Not in the directory.*usage ledger/);
+        reading.expect(Locator.text("No such environment")).toBeAbsent();
+        reading
+          .expect(Locator.inside(usage, Locator.text("Loading…")))
+          .toExist();
+
+        // The ledger could not answer: said in the Usage section, with a
+        // retry, never as no such environment.
+        const failed = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        failed.loadFailed("deliveries", gone);
+        failed.loaded("history", none);
+        failed.loadFailed("environment", gone);
+        failed.loadFailed(
+          "usage",
+          new Failure({
+            reason: "unreachable",
+            message: "The usage ledger could not answer.",
+          }),
+        );
+        failed.expect(Locator.text("Not in the directory")).toExist();
+        failed.expect(Locator.text("No such environment")).toBeAbsent();
+        failed
+          .expect(Locator.inside(usage, HtmlLocator.role("alert")))
+          .toHaveText(/The usage ledger could not answer/);
+        failed
+          .click(HtmlLocator.role("button", { name: "Try again" }))
+          .expectExact(ReadEnvironmentUsageAgain);
+        expect(failed.pending[0]?.command.invalidates).toEqual([UsageTag]);
+        failed.resolve(ReadEnvironmentUsageAgain, Component.noop);
+      }),
   );
 });

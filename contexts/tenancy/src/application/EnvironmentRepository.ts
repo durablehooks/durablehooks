@@ -43,6 +43,23 @@ export class EnvironmentRepository extends Context.Service<
       userId: UserId,
     ) => Effect.Effect<Option.Option<Environment>, PersistenceError>;
 
+    /**
+     * The environments among `ids` that the directory has, oldest first. One
+     * the directory no longer has is left out. One statement, however many.
+     */
+    readonly findMany: (
+      ids: ReadonlyArray<EnvironmentId>,
+    ) => Effect.Effect<ReadonlyArray<Environment>, PersistenceError>;
+
+    /**
+     * How many environments there are, and how many of them the
+     * directory's copy says are suspended. One statement.
+     */
+    readonly count: () => Effect.Effect<
+      { readonly total: number; readonly suspended: number },
+      PersistenceError
+    >;
+
     /** A workspace's environments, oldest first. */
     readonly listByWorkspace: (
       workspaceId: WorkspaceId,
@@ -50,19 +67,11 @@ export class EnvironmentRepository extends Context.Service<
 
     /**
      * The environments of every workspace `workspaceIds` names, oldest
-     * first. As many statements as the list needs, each under the
-     * bound-value limit, never one per workspace.
+     * first. One statement, however many workspaces, never one per
+     * workspace.
      */
     readonly listByWorkspaces: (
       workspaceIds: ReadonlyArray<WorkspaceId>,
-    ) => Effect.Effect<ReadonlyArray<Environment>, PersistenceError>;
-
-    /**
-     * The environments `ids` names that exist, oldest first. As many
-     * statements as the list needs, each under the bound-value limit.
-     */
-    readonly findByIds: (
-      ids: ReadonlyArray<EnvironmentId>,
     ) => Effect.Effect<ReadonlyArray<Environment>, PersistenceError>;
 
     /**

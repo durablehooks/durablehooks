@@ -180,6 +180,38 @@ describe("TransientFailure.retrying", () => {
     }),
   );
 
+  it.effect("says which database could not run it", () =>
+    Effect.gen(function* () {
+      const control = statement([connectionLost]);
+      const usage = statement([connectionLost]);
+
+      const fromControl = failureOf(
+        yield* settle(TransientFailure.retrying(write, control.send)),
+      );
+      const fromUsage = failureOf(
+        yield* settle(
+          TransientFailure.retrying(
+            { ...write, database: "Usage database" },
+            usage.send,
+          ),
+        ),
+      );
+
+      expect(fromControl).toBeInstanceOf(
+        TransientFailure.ControlDatabaseUnavailable,
+      );
+      expect(fromUsage).toBeInstanceOf(
+        TransientFailure.ControlDatabaseUnavailable,
+      );
+      expect(
+        (fromControl as TransientFailure.ControlDatabaseUnavailable).message,
+      ).toMatch(/^The control database could not/);
+      expect(
+        (fromUsage as TransientFailure.ControlDatabaseUnavailable).message,
+      ).toMatch(/^The Usage database could not/);
+    }),
+  );
+
   it.effect("does not send again an error that is not transient", () =>
     Effect.gen(function* () {
       const { sent, send } = statement([constraint]);

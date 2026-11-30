@@ -1,0 +1,79 @@
+/**
+ * Adds to an environment's usage meter. The repositories that store
+ * requests and attempts call these inside the transaction that stores the
+ * change, beside `StatsRows`, so a count and the thing it counts are
+ * written together or not at all.
+ *
+ * Each is one statement: insert the hour's row, or add to it if it is
+ * there, and move its `version` on by one. So a row's version goes up once
+ * per event counted, and a report of it at a version is a total that later
+ * counts can only replace.
+ */
+import {
+  type Delivery,
+  sentNothing,
+} from "@durablehooks/delivery/domain/Delivery";
+import type { Attempt } from "@durablehooks/delivery/domain/Attempt";
+import type { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
+import * as Hour from "@durablehooks/usage/domain/Hour";
+import { sql } from "drizzle-orm";
+import type { DateTime } from "effect";
+import { usageHours } from "./schema.ts";
+
+/** The columns a count adds to: every meter's. */
+type MeterColumn =
+  | "requests"
+  | "requestBytes"
+  | "attempts"
+  | "relayAttempts"
+  | "delivered"
+  | "failed";
+
+/** One upsert adding `counts` to the hour `at` falls in. */
+const add = (
+  at: DateTime.Utc,
+  counts: Partial<Record<MeterColumn, number>>,
+) => {
+  const set: Record<string, unknown> = {
+    version: sql`${usageHours.version} + 1`,
+  };
+  for (const [column, count] of Object.entries(counts) as Array<
+    [MeterColumn, number]
+  >) {
+    set[column] = sql`${usageHours[column]} + ${count}`;
+  }
+  return {
+    values: { hour: Hour.millisOf(at), version: 1, ...counts },
+    onConflict: { target: usageHours.hour, set },
+  };
+};
+
+/** A request stored: one more, and its body's bytes, in the hour it came. */
+export const requestStored = (request: ReceivedRequest) =>
+  add(request.receivedAt, {
+    requests: 1,
+    requestBytes: request.body.byteLength,
+  });
+
+/**
+ * An attempt recorded, counted in the hour it was recorded in, the moment
+ * the chart's counts use: delivered or failed if it settled the delivery,
+ * and the attempt itself, a machine's or the dispatcher's by who sends the
+ * delivery. The sweep giving up a machine's delivery nobody took is
+ * recorded as an attempt too, and counts as failed and as no attempt:
+ * nothing was sent.
+ */
+export const attemptRecorded = (
+  delivery: Delivery,
+  attempt: Attempt,
+  at: DateTime.Utc,
+) =>
+  add(at, {
+    ...(delivery.status === "delivered" ? { delivered: 1 } : {}),
+    ...(delivery.status === "failed" ? { failed: 1 } : {}),
+    ...(sentNothing(delivery, attempt)
+      ? {}
+      : delivery.isDispatched
+        ? { attempts: 1 }
+        : { relayAttempts: 1 }),
+  });

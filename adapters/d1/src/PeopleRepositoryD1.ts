@@ -8,6 +8,8 @@
  * the one that reads them. Lists are newest first by when the account was
  * made, with the identifier to break ties; a page's cursor is the last
  * person's identifier, whose place is looked up inside the same statement.
+ * Counting compares the sign-in system's dates as the text they are stored
+ * as, which for ISO 8601 in UTC is their order in time.
  */
 import { failAs } from "@durablehooks/kernel/PersistenceError";
 import { PeopleRepository } from "@durablehooks/tenancy/application/PeopleRepository";
@@ -38,6 +40,10 @@ const PersonRow = Schema.Struct({
 });
 
 const decodePeople = Schema.decodeUnknownEffect(Schema.Array(PersonRow));
+
+const decodeCount = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ total: Schema.Int, created: Schema.Int })),
+);
 
 const toPeople = (rows: ReadonlyArray<unknown>) =>
   Effect.map(decodePeople(rows), (decoded) =>
@@ -114,6 +120,17 @@ export const layer = Layer.effect(
       const rows = yield* people().where(eq(user.id, id)).limit(1);
       return Option.fromNullishOr((yield* toPeople(rows))[0]);
     }, failAs("PeopleRepository.find"));
+
+    const count = Effect.fn("PeopleRepository.count")(function* (query: {
+      readonly createdSince: DateTime.Utc;
+    }) {
+      const rows = yield* decodeCount(
+        yield* db.all(
+          sql`SELECT count(*) AS "total", coalesce(sum(${user.createdAt} >= ${DateTime.formatIso(query.createdSince)}), 0) AS "created" FROM ${user}`,
+        ),
+      );
+      return rows[0] ?? { total: 0, created: 0 };
+    }, failAs("PeopleRepository.count"));
 
     const findByEmails = Effect.fn("PeopleRepository.findByEmails")(function* (
       emails: ReadonlyArray<string>,
@@ -218,6 +235,7 @@ export const layer = Layer.effect(
     return PeopleRepository.of({
       list,
       find,
+      count,
       findByEmails,
       workspacesOf,
       sessionsOf,

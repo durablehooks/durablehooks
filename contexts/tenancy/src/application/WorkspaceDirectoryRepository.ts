@@ -4,7 +4,7 @@
  * reads all of them, with their sizes, on behalf of an operator.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { Context, type Effect, type Option } from "effect";
+import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { WorkspaceId } from "../domain/Workspace.ts";
 import type { WorkspaceMemberEntry } from "../domain/WorkspaceMemberEntry.ts";
 import type { WorkspaceSummary } from "../domain/WorkspaceSummary.ts";
@@ -28,12 +28,23 @@ export class WorkspaceDirectoryRepository extends Context.Service<
     ) => Effect.Effect<Option.Option<WorkspaceSummary>, PersistenceError>;
 
     /**
-     * The workspaces `ids` names that exist, in no particular order. As
-     * many statements as `ids` needs, each under the bound-value limit.
+     * The workspaces among `ids` that exist, in no order. A workspace the
+     * directory no longer has is left out.
      */
     readonly findMany: (
       ids: ReadonlyArray<WorkspaceId>,
     ) => Effect.Effect<ReadonlyArray<WorkspaceSummary>, PersistenceError>;
+
+    /**
+     * How many workspaces there are, and how many of them were made at or
+     * after `createdSince`. One statement.
+     */
+    readonly count: (query: {
+      readonly createdSince: DateTime.Utc;
+    }) => Effect.Effect<
+      { readonly total: number; readonly created: number },
+      PersistenceError
+    >;
 
     /**
      * A workspace's members, in the order they joined, up to `limit`, each

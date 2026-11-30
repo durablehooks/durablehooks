@@ -17,6 +17,7 @@ import {
   maxWaitForMachine,
   noMachineListening,
   requeueAfter,
+  sentNothing,
 } from "../src/domain/Delivery.ts";
 import { DeliveryId } from "../src/domain/DeliveryId.ts";
 import { RequestId } from "../src/domain/RequestId.ts";
@@ -233,6 +234,31 @@ describe("Delivery", () => {
     expect(machineDidNotTake).toBe(
       "A machine was listening, and did not take it in time.",
     );
+  });
+
+  test("only the sweep's giving up is an attempt that sent nothing", () => {
+    const givenUp = (reason: string, durationMillis = 0) =>
+      new Attempt({
+        ...attemptWith(new Unreachable({ reason })),
+        durationMillis,
+      });
+
+    expect(sentNothing(forMachine, givenUp(noMachineListening))).toBe(true);
+    expect(sentNothing(forMachine, givenUp(machineDidNotTake))).toBe(true);
+    // A machine that could not reach its own destination did send.
+    expect(sentNothing(forMachine, givenUp("connection refused"))).toBe(false);
+    expect(sentNothing(forMachine, givenUp(noMachineListening, 3))).toBe(false);
+    // The dispatcher's attempts always went out.
+    expect(sentNothing(delivery, givenUp(noMachineListening))).toBe(false);
+    expect(
+      sentNothing(
+        forMachine,
+        new Attempt({
+          ...attemptWith(new TimedOut({ afterMillis: 0 })),
+          durationMillis: 0,
+        }),
+      ),
+    ).toBe(false);
   });
 
   test("a machine's claim keeps the sweep away until it lapses, even past the hour", () => {

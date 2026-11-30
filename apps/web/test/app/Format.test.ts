@@ -27,6 +27,21 @@ describe("Format", () => {
     expect(Format.duration(30_000)).toBe("30.0 s");
   });
 
+  test("a database's size is said in the decimal units its limit is", () => {
+    expect(Format.storage(640)).toBe("640 B");
+    expect(Format.storage(48_200_000)).toBe("48.2 MB");
+    expect(Format.storage(8_600_000_000)).toBe("8.6 GB");
+    expect(Format.storage(10_000_000_000)).toBe("10 GB");
+    expect(Format.storage(9_960_000_000)).toBe("10 GB");
+    expect(Format.storage(512_300_000)).toBe("512 MB");
+  });
+
+  test("a change against nothing is not a number", () => {
+    expect(Format.change(150, 100)).toBe("+50.0%");
+    expect(Format.change(0, 100)).toBe("-100.0%");
+    expect(Format.change(5, 0)).toBeNull();
+  });
+
   test("a wait takes the unit a person would say it in, never under a second", () => {
     expect(Format.span(200)).toBe("1 s");
     expect(Format.span(30_400)).toBe("30 s");

@@ -11,6 +11,13 @@
  * A workspace's members are read with the marks an operator judges an
  * account by (disabled, last active), from subqueries of the same
  * statement, as `PeopleRepositoryD1` reads a person.
+ *
+ * Several workspaces by identifier (`findMany`) go as one JSON text value,
+ * read with `json_each`, as `OwnersD1.ts` sends its lists: D1 binds at most
+ * 100 values to a statement, in one statement however long. Counting is
+ * one statement, and compares the sign-in system's
+ * dates as the text they are stored as, which for ISO 8601 in UTC is their
+ * order in time.
  */
 import { failAs } from "@durablehooks/kernel/PersistenceError";
 import { WorkspaceDirectoryRepository } from "@durablehooks/tenancy/application/WorkspaceDirectoryRepository";
@@ -18,10 +25,9 @@ import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { WorkspaceMemberEntry } from "@durablehooks/tenancy/domain/WorkspaceMemberEntry";
 import { WorkspaceSummary } from "@durablehooks/tenancy/domain/WorkspaceSummary";
-import { and, asc, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
-import { Effect, Layer, Option, Schema } from "effect";
+import { and, asc, desc, eq, type SQL, sql } from "drizzle-orm";
+import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { member, organization, StoredDate, user } from "./authTables.ts";
-import * as BoundValues from "./BoundValues.ts";
 import { ControlDatabase } from "./ControlDatabase.ts";
 import { disabledAccounts } from "./schema.ts";
 
@@ -53,6 +59,10 @@ const toSummaries = (rows: ReadonlyArray<unknown>) =>
   Effect.map(decodeRows(rows), (decoded) =>
     decoded.map((row) => new WorkspaceSummary(row)),
   );
+
+const decodeCount = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ total: Schema.Int, created: Schema.Int })),
+);
 
 const columns = {
   id: organization.id,
@@ -109,18 +119,30 @@ export const layer = Layer.effect(
 
     const findMany = Effect.fn("WorkspaceDirectoryRepository.findMany")(
       function* (ids: ReadonlyArray<WorkspaceId>) {
-        return yield* BoundValues.readAll([...new Set(ids)], (chunk) =>
-          Effect.gen(function* () {
-            return yield* toSummaries(
-              yield* db
-                .select(columns)
-                .from(organization)
-                .where(inArray(organization.id, [...chunk])),
-            );
-          }),
-        );
+        if (ids.length === 0) {
+          return [];
+        }
+        const rows = yield* db
+          .select(columns)
+          .from(organization)
+          .where(
+            sql`${organization.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+          );
+        return yield* toSummaries(rows);
       },
       failAs("WorkspaceDirectoryRepository.findMany"),
+    );
+
+    const count = Effect.fn("WorkspaceDirectoryRepository.count")(
+      function* (query: { readonly createdSince: DateTime.Utc }) {
+        const rows = yield* decodeCount(
+          yield* db.all(
+            sql`SELECT count(*) AS "total", coalesce(sum(${organization.createdAt} >= ${DateTime.formatIso(query.createdSince)}), 0) AS "created" FROM ${organization}`,
+          ),
+        );
+        return rows[0] ?? { total: 0, created: 0 };
+      },
+      failAs("WorkspaceDirectoryRepository.count"),
     );
 
     const membersOf = Effect.fn("WorkspaceDirectoryRepository.membersOf")(
@@ -154,6 +176,7 @@ export const layer = Layer.effect(
       list,
       find,
       findMany,
+      count,
       membersOf,
     });
   }),

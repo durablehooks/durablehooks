@@ -38,6 +38,8 @@ const notFound = new Set([
   "WorkspaceNotFound",
   "EnvironmentNotFound",
   "ApiKeyNotFound",
+  "WorkspaceUsageNotFound",
+  "EnvironmentUsageNotFound",
 ]);
 
 const conflicts = new Set(["OperatorAccount", "EnvironmentSlugMismatch"]);

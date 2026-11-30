@@ -214,7 +214,7 @@ export class Find extends Context.Service<
           case "ApiKeyId": {
             const key = yield* keys.findById(query.id);
             return yield* environmentHits(
-              yield* environments.findByIds(
+              yield* environments.findMany(
                 Option.toArray(key).map((each) => each.environmentId),
               ),
               "key",
@@ -223,7 +223,7 @@ export class Find extends Context.Service<
           case "KeyHint": {
             const matching = yield* keys.findByHint(query.hint, maxKeys);
             return yield* environmentHits(
-              yield* environments.findByIds([
+              yield* environments.findMany([
                 ...new Set(matching.map((each) => each.environmentId)),
               ]),
               "key",

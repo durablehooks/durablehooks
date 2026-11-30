@@ -1,9 +1,23 @@
 /** Values the control plane's tests share: an operator, a time, some rows. */
 import {
+  OperatorActiveCounts,
   OperatorActivity,
+  OperatorDeadLetter,
+  OperatorDeadLetters,
   OperatorDelivery,
+  OperatorDirectorySizes,
   OperatorEnvironment,
+  OperatorEnvironmentUsage,
   OperatorPresence,
+  OperatorStorage,
+  OperatorStorageEntry,
+  OperatorStorageReading,
+  OperatorUsageOverview,
+  OperatorUsageStep,
+  OperatorWorkspaceEnvironmentUsage,
+  OperatorWorkspaceUsage,
+  OperatorWorkspaceUsageDetail,
+  OperatorWorkspacesUsage,
 } from "@durablehooks/api/AdminApi";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -32,6 +46,7 @@ import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { WorkspaceMemberEntry } from "@durablehooks/tenancy/domain/WorkspaceMemberEntry";
 import { WorkspaceSummary } from "@durablehooks/tenancy/domain/WorkspaceSummary";
+import { Locator } from "@effect/ui/testing";
 import { DateTime } from "effect";
 
 export const now = DateTime.makeUnsafe("2026-11-27T12:00:00Z");
@@ -318,3 +333,282 @@ export const personDetail = (
       }),
     ],
   });
+
+/** Counts by meter, as the ledger answers them: zeros left out. */
+export type MeterCounts = { readonly [name: string]: number };
+
+/** A day's worth of hourly steps ending with the hour `now` is in. */
+export const hourlySeries = (
+  each: (index: number) => MeterCounts = () => ({}),
+): ReadonlyArray<OperatorUsageStep> =>
+  Array.from(
+    { length: 24 },
+    (_, index) =>
+      new OperatorUsageStep({
+        start: DateTime.makeUnsafe(
+          Date.UTC(2026, 10, 26, 13) + index * 3_600_000,
+        ),
+        meters: each(index),
+      }),
+  );
+
+/** `days` daily steps ending with the day `now` is in. */
+export const dailySeries = (
+  days: number,
+  each: (index: number) => MeterCounts = () => ({}),
+): ReadonlyArray<OperatorUsageStep> =>
+  Array.from(
+    { length: days },
+    (_, index) =>
+      new OperatorUsageStep({
+        start: DateTime.makeUnsafe(
+          Date.UTC(2026, 10, 27) - (days - 1 - index) * 86_400_000,
+        ),
+        meters: each(index),
+      }),
+  );
+
+const hourWindow = {
+  window: "24h" as const,
+  grain: "hour" as const,
+  from: DateTime.makeUnsafe("2026-11-26T13:00:00Z"),
+  until: DateTime.makeUnsafe("2026-11-27T13:00:00Z"),
+};
+
+export const weekWindow = {
+  window: "7d" as const,
+  grain: "day" as const,
+  from: DateTime.makeUnsafe("2026-11-21T00:00:00Z"),
+  until: DateTime.makeUnsafe("2026-11-28T00:00:00Z"),
+};
+
+export const monthWindow = {
+  window: "30d" as const,
+  grain: "day" as const,
+  from: DateTime.makeUnsafe("2026-10-29T00:00:00Z"),
+  until: DateTime.makeUnsafe("2026-11-28T00:00:00Z"),
+};
+
+export const globexId = WorkspaceId.make("wsp_globex");
+export const deletedWorkspaceId = WorkspaceId.make("wsp_gone");
+
+export const workspaceUsage = (
+  overrides: Partial<
+    ConstructorParameters<typeof OperatorWorkspaceUsage>[0]
+  > = {},
+): OperatorWorkspaceUsage =>
+  new OperatorWorkspaceUsage({
+    workspaceId,
+    name: "Acme",
+    meters: { requests: 1204, delivered: 1190, failed: 12, attempts: 1230 },
+    activeEnvironments: 2,
+    ...overrides,
+  });
+
+/** Globex, busy and failing; a deleted workspace; and no workspace. */
+export const otherUsage = {
+  globex: workspaceUsage({
+    workspaceId: globexId,
+    name: "Globex",
+    meters: { requests: 300, delivered: 200, failed: 100, attempts: 500 },
+    activeEnvironments: 1,
+  }),
+  deleted: workspaceUsage({
+    workspaceId: deletedWorkspaceId,
+    name: null,
+    meters: { requests: 40, delivered: 40 },
+    activeEnvironments: 1,
+  }),
+  none: workspaceUsage({
+    workspaceId: null,
+    name: null,
+    meters: { requests: 7, delivered: 7 },
+    activeEnvironments: 3,
+  }),
+};
+
+export const workspacesUsage = (
+  workspaces: ReadonlyArray<OperatorWorkspaceUsage>,
+): OperatorWorkspacesUsage =>
+  new OperatorWorkspacesUsage({ ...weekWindow, workspaces });
+
+export const deletedEnvironmentId = EnvironmentId.make(
+  "env_01JDK3V8Q2Z5X7W9B4N6M0R1TZ",
+);
+
+export const storageEntry = (
+  overrides: Partial<
+    ConstructorParameters<typeof OperatorStorageEntry>[0]
+  > = {},
+): OperatorStorageEntry =>
+  new OperatorStorageEntry({
+    environmentId,
+    workspaceId,
+    name: "production",
+    slug,
+    workspaceName: "Acme",
+    bytes: 8_600_000_000,
+    readAt: DateTime.makeUnsafe("2026-11-27T11:55:00Z"),
+    ...overrides,
+  });
+
+export const deadLetter = new OperatorDeadLetter({
+  id: "dlq_1",
+  at: DateTime.makeUnsafe("2026-11-27T09:00:00Z"),
+  environmentId,
+  reason: "The ledger refused the batch: no such table usage_hourly",
+});
+
+export const usageOverview = (
+  overrides: Partial<
+    ConstructorParameters<typeof OperatorUsageOverview>[0]
+  > = {},
+): OperatorUsageOverview =>
+  new OperatorUsageOverview({
+    ...hourWindow,
+    totals: {
+      requests: 1551,
+      request_bytes: 812_000,
+      delivered: 1437,
+      failed: 112,
+      attempts: 1700,
+      relay_attempts: 30,
+    },
+    previousTotals: {
+      requests: 1200,
+      delivered: 1180,
+      failed: 112,
+      attempts: 1300,
+    },
+    series: hourlySeries((index) =>
+      index % 3 === 0 ? { delivered: 60, failed: index === 21 ? 40 : 0 } : {},
+    ),
+    active: new OperatorActiveCounts({ environments: 4, workspaces: 2 }),
+    directory: new OperatorDirectorySizes({
+      workspaces: 12,
+      workspacesCreated: 1,
+      people: 30,
+      peopleCreated: 2,
+      environments: 21,
+      suspendedEnvironments: 1,
+    }),
+    busiest: [
+      workspaceUsage(),
+      otherUsage.globex,
+      otherUsage.deleted,
+      otherUsage.none,
+    ],
+    failing: [otherUsage.globex, workspaceUsage()],
+    storage: new OperatorStorage({
+      limitBytes: 10_000_000_000,
+      largest: [
+        storageEntry(),
+        storageEntry({
+          environmentId: deletedEnvironmentId,
+          name: null,
+          slug: null,
+          workspaceName: "Acme",
+          bytes: 48_200_000,
+        }),
+      ],
+    }),
+    deadLetters: new OperatorDeadLetters({ total: 0, recent: [] }),
+    ...overrides,
+  });
+
+export const environmentUsage = (
+  overrides: Partial<
+    ConstructorParameters<typeof OperatorEnvironmentUsage>[0]
+  > = {},
+): OperatorEnvironmentUsage =>
+  new OperatorEnvironmentUsage({
+    environmentId,
+    workspaceId,
+    ...monthWindow,
+    totals: { requests: 9000, delivered: 8900, failed: 60, attempts: 9100 },
+    previousTotals: {
+      requests: 6000,
+      delivered: 5990,
+      failed: 10,
+      attempts: 6020,
+    },
+    series: dailySeries(30, (index) => ({
+      delivered: 200 + index,
+      failed: index === 29 ? 60 : 0,
+    })),
+    storage: new OperatorStorageReading({
+      bytes: 48_200_000,
+      readAt: DateTime.makeUnsafe("2026-11-27T11:55:00Z"),
+    }),
+    lastReportAt: DateTime.makeUnsafe("2026-11-27T11:55:00Z"),
+    finalReportAt: null,
+    ...overrides,
+  });
+
+export const workspaceEnvironmentUsage = (
+  overrides: Partial<
+    ConstructorParameters<typeof OperatorWorkspaceEnvironmentUsage>[0]
+  > = {},
+): OperatorWorkspaceEnvironmentUsage =>
+  new OperatorWorkspaceEnvironmentUsage({
+    environmentId,
+    name: "production",
+    slug,
+    meters: { requests: 1000, delivered: 990, failed: 10 },
+    storage: new OperatorStorageReading({
+      bytes: 48_200_000,
+      readAt: DateTime.makeUnsafe("2026-11-27T11:55:00Z"),
+    }),
+    lastReportAt: DateTime.makeUnsafe("2026-11-27T11:55:00Z"),
+    finalReportAt: null,
+    ...overrides,
+  });
+
+/** Acme's week: production busy, staging quiet, and one environment deleted. */
+export const workspaceUsageDetail = (
+  overrides: Partial<
+    ConstructorParameters<typeof OperatorWorkspaceUsageDetail>[0]
+  > = {},
+): OperatorWorkspaceUsageDetail =>
+  new OperatorWorkspaceUsageDetail({
+    workspaceId,
+    name: "Acme",
+    ...weekWindow,
+    totals: { requests: 1040, delivered: 1030, failed: 10, attempts: 1050 },
+    previousTotals: {},
+    series: dailySeries(7, (index) => ({
+      delivered: 140 + index,
+      failed: index === 6 ? 10 : 0,
+    })),
+    environments: [
+      workspaceEnvironmentUsage(),
+      workspaceEnvironmentUsage({
+        environmentId: deletedEnvironmentId,
+        name: null,
+        slug: null,
+        meters: { requests: 40, delivered: 40 },
+        storage: null,
+        lastReportAt: DateTime.makeUnsafe("2026-11-25T08:00:00Z"),
+        finalReportAt: DateTime.makeUnsafe("2026-11-25T08:00:00Z"),
+      }),
+    ],
+    ...overrides,
+  });
+
+/** The figure (`#ui/stat`) whose label is `label`, with its value and note. */
+export const figure = (label: string): Locator.Locator => ({
+  description: `the figure ${JSON.stringify(label)}`,
+  all: (root) =>
+    Locator.attr("data-slot", "stat")
+      .all(root)
+      .filter((node) => Locator.textOf(node).startsWith(label)),
+});
+
+/** The table rows whose text holds `text`. */
+export const rowWith = (text: string): Locator.Locator => ({
+  description: `the row with ${JSON.stringify(text)}`,
+  all: (root) =>
+    Locator.tag("tr")
+      .all(root)
+      .filter((node) => Locator.textOf(node).includes(text)),
+});

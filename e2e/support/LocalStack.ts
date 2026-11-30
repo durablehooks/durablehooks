@@ -130,6 +130,14 @@ const retrySeconds = "1,1";
  */
 export const attemptsUntilFailed = retrySeconds.split(",").length + 1;
 
+/**
+ * How often every stack this starts reports usage to its ledger, in seconds
+ * (`DURABLEHOOKS_USAGE_FLUSH_SECONDS`): every second, not every five
+ * minutes, so a journey sees a webhook in the control plane's usage within
+ * seconds of sending it.
+ */
+export const usageFlushSeconds = 1;
+
 const StackOutput = Schema.fromJsonString(
   Schema.Struct({
     ingestUrl: Schema.String,
@@ -237,6 +245,8 @@ const startOnce = (options: Options) =>
         // Two retries a second apart, so a failing destination is tried
         // three times and settles in seconds, not a day.
         DURABLEHOOKS_RETRY_SECONDS: retrySeconds,
+        // Usage reported every second, so the control plane shows it soon.
+        DURABLEHOOKS_USAGE_FLUSH_SECONDS: String(usageFlushSeconds),
         ...options.env,
       }),
       marker: `--stage ${stage}`,

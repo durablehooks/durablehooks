@@ -26,7 +26,14 @@ import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
 import { deliveryRow } from "./DeliveryRepositorySqlite.ts";
 import { failAs } from "./failAs.ts";
-import { changeLog, deliveries, requests, requestStats } from "./schema.ts";
+import * as MeterRows from "./MeterRows.ts";
+import {
+  changeLog,
+  deliveries,
+  requests,
+  requestStats,
+  usageHours,
+} from "./schema.ts";
 import * as StatsRows from "./StatsRows.ts";
 
 const summaryColumns = {
@@ -105,6 +112,11 @@ export const layer = Layer.effect(
             .insert(requestStats)
             .values(counted.values)
             .onConflictDoUpdate(counted.onConflict);
+          const metered = MeterRows.requestStored(request);
+          yield* tx
+            .insert(usageHours)
+            .values(metered.values)
+            .onConflictDoUpdate(metered.onConflict);
           // A request may be routed to more destinations than one
           // statement can store: each delivery's row binds 19 values.
           yield* BoundParameters.insertAll(
