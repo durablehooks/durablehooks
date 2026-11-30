@@ -255,7 +255,9 @@ journey(
     const tail = yield* tailing(dh);
     const after = yield* dh.json(Accepted.Accepted, "send", "stripe");
     yield* tail.line(new RegExp(`-->  ${after.id}`), "15 seconds");
-    expect(yield* tail.outputOf("stdout")).not.toContain(before.id);
+    // The earlier request is not shown. Its delivery may still be: the
+    // dispatcher can settle it after the tail started, and that is new.
+    expect(yield* tail.outputOf("stdout")).not.toContain(`-->  ${before.id}`);
   }),
 );
 
