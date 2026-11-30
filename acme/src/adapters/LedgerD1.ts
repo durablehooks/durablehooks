@@ -27,7 +27,6 @@ import {
   Ledger,
   LedgerError,
   type NewEvent,
-  type Reservation,
   type Sending,
   type StoredEvent,
 } from "../application/Ledger.ts";
@@ -139,12 +138,6 @@ const Timing = Schema.Struct({
 });
 const Ids = Schema.Array(Schema.Struct({ id: Schema.String }));
 const decodeIdRows = Schema.decodeUnknownSync(Ids);
-const ReservationRow = Schema.Struct({
-  id: Schema.String,
-  sentAt: Schema.Number,
-  answered: Schema.Number,
-  arrived: Schema.Number,
-});
 const WindowRow = Schema.Struct({
   scenario: Schema.String,
   hour: Schema.Number,
@@ -161,23 +154,15 @@ export const layer = Layer.effect(
     const existing = Effect.fn("Ledger.existing")(function* (
       ids: ReadonlyArray<CanaryEventId>,
     ) {
-      const found = new Map<string, Reservation>();
+      const found = new Set<string>();
       for (const chunk of chunks(ids)) {
         const rows = yield* db
           .all(
-            sql`select id, sent_at as sentAt, ingest_status is not null as answered,
-                exists (select 1 from arrivals where arrivals.event_id = events.id) as arrived
-              from events where id in (select value from json_each(${JSON.stringify(chunk)}))`,
+            sql`select id from events where id in (select value from json_each(${JSON.stringify(chunk)}))`,
           )
           .pipe(failing("Ledger.existing"));
-        for (const row of Schema.decodeUnknownSync(
-          Schema.Array(ReservationRow),
-        )(rows)) {
-          found.set(row.id, {
-            sentAt: moment(row.sentAt),
-            answered: row.answered !== 0,
-            arrived: row.arrived !== 0,
-          });
+        for (const row of decodeIdRows(rows)) {
+          found.add(row.id);
         }
       }
       return found;
@@ -201,46 +186,6 @@ export const layer = Layer.effect(
         )
         .pipe(failing("Ledger.insert"));
       return new Set(decodeIdRows(kept).map((row) => row.id));
-    });
-
-    const reclaim = Effect.fn("Ledger.reclaim")(function* (
-      rows: ReadonlyArray<{
-        readonly event: NewEvent;
-        readonly reservedAt: DateTime.Utc;
-      }>,
-    ) {
-      if (rows.length === 0) {
-        return new Set<string>();
-      }
-      const json = JSON.stringify(
-        rows.map((row) => ({
-          ...eventJson(row.event),
-          reservedAt: millis(row.reservedAt),
-        })),
-      );
-      // `sent_at` is the claim: of two ticks claiming the same row, only
-      // the first finds it as it read it.
-      const taken = yield* db
-        .all(
-          sql`update events set
-              sent_at = claimed.value ->> 'sentAt',
-              deadline = claimed.value ->> 'deadline',
-              plan = claimed.value ->> 'plan',
-              verdict = 'open',
-              finding = null,
-              steps = null,
-              checked_at = null,
-              next_check_at = claimed.value ->> 'sentAt',
-              revision = events.revision + 1
-            from json_each(${json}) as claimed
-            where events.id = claimed.value ->> 'id'
-              and events.sent_at = claimed.value ->> 'reservedAt'
-              and events.ingest_status is null
-              and not exists (select 1 from arrivals where arrivals.event_id = events.id)
-            returning events.id as id`,
-        )
-        .pipe(failing("Ledger.reclaim"));
-      return new Set(decodeIdRows(taken).map((row) => row.id));
     });
 
     const recordSends = Effect.fn("Ledger.recordSends")(function* (
@@ -608,7 +553,6 @@ export const layer = Layer.effect(
     return Ledger.of({
       existing,
       insert,
-      reclaim,
       recordSends,
       forget,
       find,

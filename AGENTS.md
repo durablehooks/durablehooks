@@ -503,8 +503,9 @@ tests set. The API, ingest and admin Workers all read that switch.
   Acme can make): an event's name can be worked out from the clock, and
   without the token anybody could record arrivals. What Acme itself failed
   to do is never reported as the service's doing: an event whose send it
-  did not record is judged on what arrived, sent again by a later tick, or
-  forgotten, and only the tick whose insert made an event sends it. A
+  did not record is judged on what arrived, or forgotten at its deadline,
+  and never sent again (ingest does not deduplicate); only the tick whose
+  insert made an event sends it. A
   check's verdict is saved only over the event as that check read it (a
   revision every arrival advances, in the arrival's own statement, by a
   trigger); `wrong` is for good, and an arrival for an event already

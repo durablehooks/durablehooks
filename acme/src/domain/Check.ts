@@ -23,7 +23,8 @@
  *
  * Acme's own failings are never the service's: an event whose sending Acme
  * did not record is judged on what arrived for it, and is never wrong for
- * the answer Acme lost (the Sent step); nor is one whose replay Acme asked
+ * the answer Acme lost (the Sent step): with nothing arrived it stays open,
+ * past its deadline too, until the checker forgets it; nor is one whose replay Acme asked
  * for and did not record the outcome of (the Replay step). Every sentence
  * here is short and carries no clock time and no body or header value:
  * the moments are beside it, as times, for the reader to format.
@@ -747,8 +748,9 @@ const sentStep = (input: CheckInput): CanaryStep => {
   if (event.ingestStatus === null) {
     // Acme did not record ingest's answer: its tick stopped first, or is
     // still sending. Attempts that arrived show ingest stored it; without
-    // them nothing is known, and the sender sends it again or lets it go
-    // (`Sender.ts`). Neither is the service's doing.
+    // them nothing is known: it stays open, and once its deadline has
+    // passed the checker forgets it (`Sender.ts`). It is never sent again,
+    // and never wrong: neither is the service's doing.
     if (input.arrivals.length > 0) {
       return step({
         ...base,
@@ -865,6 +867,28 @@ export const check = (input: CheckInput): CheckResult => {
   const sent = sentStep(input);
   if (sent.verdict !== "right") {
     const answerBy = plus(event.sentAt, Duration.toSeconds(ingestWithin));
+    if (sent.verdict === "open") {
+      // Acme lost ingest's answer and nothing arrived: never closed as
+      // wrong, past the deadline too. Looked at again within a minute, and
+      // at the deadline, when the checker may forget it.
+      return {
+        verdict: "open",
+        finding: null,
+        steps: [sent],
+        wakeAt: earliest(
+          [
+            millis(answerBy) > millis(input.now)
+              ? answerBy
+              : plus(input.now, Duration.toSeconds(ingestWithin)),
+            event.deadline,
+          ].filter((moment) => millis(moment) > millis(input.now)),
+        ),
+        firstAttemptMillis,
+        repeats,
+        needsApi: false,
+        needsReplay: null,
+      };
+    }
     return finish(input, [sent], {
       firstAttemptMillis,
       repeats,

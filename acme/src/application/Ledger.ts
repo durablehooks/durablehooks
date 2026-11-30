@@ -11,7 +11,7 @@
  * With no transaction, two ticks (the cron and `POST /tick`) can run at
  * once, and an attempt can arrive while a check runs. So the writes that
  * decide something are conditional: an event is sent only by the tick
- * whose write made it (`insert`, `reclaim`), a replay is asked for only by
+ * whose write made it (`insert`), and never again; a replay is asked for only by
  * the check whose write claimed it (`claimReplay`), and a check is saved
  * only over the event as the check read it (`revision`).
  */
@@ -51,24 +51,17 @@ export interface NewEvent {
 /** How ingest answered an event. */
 export interface Sending {
   readonly id: CanaryEventId;
-  /** When the tick that sent it did: its answer is kept only over that tick's send. */
+  /**
+   * When the tick that sent it did: its answer is kept only over that
+   * tick's event, never over one of the same id kept again after it was
+   * forgotten.
+   */
   readonly sentAt: DateTime.Utc;
   readonly ingestStatus: number;
   readonly ingestError: string | null;
   readonly ingestAnswer: IngestAnswer | null;
   readonly requestId: string | null;
   readonly deliveryIds: ReadonlyArray<string> | null;
-}
-
-/**
- * An event already kept, as the sender sees it: whether ingest's answer to
- * it was recorded, and whether anything arrived for it.
- */
-export interface Reservation {
-  /** When the tick that kept it did. */
-  readonly sentAt: DateTime.Utc;
-  readonly answered: boolean;
-  readonly arrived: boolean;
 }
 
 /** An event as it is kept. */
@@ -154,10 +147,10 @@ export interface Heartbeat {
 export class Ledger extends Context.Service<
   Ledger,
   {
-    /** Which of these events are kept already, and how each stands. */
+    /** Which of these events are kept already. */
     readonly existing: (
       ids: ReadonlyArray<CanaryEventId>,
-    ) => Effect.Effect<ReadonlyMap<string, Reservation>, LedgerError>;
+    ) => Effect.Effect<ReadonlySet<string>, LedgerError>;
     /**
      * Keeps events about to be sent, before they are: a receiver must know
      * one when its first attempt arrives. Says which this call kept: one
@@ -166,24 +159,12 @@ export class Ledger extends Context.Service<
     readonly insert: (
       events: ReadonlyArray<NewEvent>,
     ) => Effect.Effect<ReadonlySet<string>, LedgerError>;
-    /**
-     * Makes events kept by a tick that never recorded sending them this
-     * tick's: their moment, deadline and plan replaced. Only where each is
-     * still as `reservedAt` says, with no answer recorded and nothing
-     * arrived; says which it took.
-     */
-    readonly reclaim: (
-      events: ReadonlyArray<{
-        readonly event: NewEvent;
-        readonly reservedAt: DateTime.Utc;
-      }>,
-    ) => Effect.Effect<ReadonlySet<string>, LedgerError>;
     /** Ingest's answers, each kept only over the send it answers. */
     readonly recordSends: (
       sends: ReadonlyArray<Sending>,
     ) => Effect.Effect<void, LedgerError>;
     /**
-     * Deletes events that were kept and never sent: each only while it is
+     * Deletes events kept with no answer recorded: each only while it is
      * still as `sentAt` says, with no answer recorded and nothing arrived.
      */
     readonly forget: (

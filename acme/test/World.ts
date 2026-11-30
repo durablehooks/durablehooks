@@ -7,6 +7,7 @@ import { type Effect, Layer } from "effect";
 import type { Ledger } from "../src/application/Ledger.ts";
 import type { SettingsShape } from "../src/application/Settings.ts";
 import { Target } from "../src/application/Target.ts";
+import type { Webhook } from "../src/domain/Webhook.ts";
 import { type Faults, FakeService } from "./FakeService.ts";
 import { CryptoAtOnce, settingsLayer, TestLedger } from "./support.ts";
 
@@ -15,7 +16,7 @@ export const worldOf = (options: {
   readonly volume: number;
   readonly faults?: Faults;
   readonly settings?: Partial<SettingsShape>;
-  readonly onSend?: (url: string) => void;
+  readonly onSend?: (url: string, webhook: Webhook) => void;
   readonly onReplay?: (deliveryId: string) => void;
   readonly beforeRead?: () => Effect.Effect<void>;
   /** The ledger in its place, made from the real one: to make it fail or wait. */

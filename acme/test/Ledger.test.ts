@@ -69,7 +69,7 @@ it.effect(
       // A second tick in the same minute keeps nothing twice.
       yield* ledger.insert([event]);
       expect([
-        ...(yield* ledger.existing([event.id, CanaryEventId.make("x")])).keys(),
+        ...(yield* ledger.existing([event.id, CanaryEventId.make("x")])),
       ]).toEqual([event.id]);
       const kept = Option.getOrThrow(yield* ledger.find(event.id));
       expect(kept.verdict).toBe("open");
@@ -350,7 +350,7 @@ it.effect(
       });
       expect(pruned).toBe(1);
       const left = yield* ledger.existing(events.map((event) => event.id));
-      expect([...left.keys()].sort()).toEqual(
+      expect([...left].sort()).toEqual(
         [nth(events, 1).id, nth(events, 2).id, nth(events, 3).id].sort(),
       );
       expect((yield* ledger.arrivals([nth(events, 0).id])).size).toBe(0);
@@ -494,7 +494,7 @@ it.effect("an arrival for an event no longer kept is not kept either", () =>
 );
 
 it.effect(
-  "an event kept and never answered is claimed by one tick only, and forgotten only as it was read",
+  "an event kept and never answered is forgotten only as it was read, never with an answer or an arrival",
   () =>
     Effect.gen(function* () {
       const ledger = yield* Ledger;
@@ -514,69 +514,53 @@ it.effect(
           deliveryIds: ["dlv_1"],
         },
       ]);
-      const reservations = yield* ledger.existing([
-        event.id,
-        arrived.id,
-        answered.id,
-      ]);
-      expect(
-        [...reservations.values()].map((one) => [one.answered, one.arrived]),
-      ).toEqual([
-        [false, false],
-        [false, true],
-        [true, false],
-      ]);
-
-      const later = plus(noon, 120);
-      const again = (of: NewEvent) => ({
-        event: { ...of, sentAt: later, deadline: plus(later, 600) },
-        reservedAt: noon,
-      });
-      // Only the one that nothing shows was sent; and only once.
-      expect([
-        ...(yield* ledger.reclaim([
-          again(event),
-          again(arrived),
-          again(answered),
-        ])),
-      ]).toEqual([event.id]);
-      expect((yield* ledger.reclaim([again(event)])).size).toBe(0);
-      const claimed = Option.getOrThrow(yield* ledger.find(event.id));
-      expect(claimed.sentAt).toEqual(later);
-      expect(claimed.deadline).toEqual(plus(later, 600));
-      // The tick that kept it first, answered late, does not write over it.
-      yield* ledger.recordSends([
-        {
-          id: event.id,
-          sentAt: noon,
-          ingestStatus: 200,
-          ingestError: null,
-          ingestAnswer: "read" as const,
-          requestId: "req_old",
-          deliveryIds: [],
-        },
-      ]);
-      expect(Option.getOrThrow(yield* ledger.find(event.id)).requestId).toBe(
-        null,
-      );
-
-      // Forgotten only as it was read, and never with an answer or an arrival.
+      // Not as it was read: another keeping of the same id.
+      yield* ledger.forget([{ id: event.id, sentAt: plus(noon, 120) }]);
+      // With an arrival or an answer: it was sent.
       yield* ledger.forget([
-        { id: event.id, sentAt: noon },
         { id: arrived.id, sentAt: noon },
         { id: answered.id, sentAt: noon },
       ]);
       expect(
         [
-          ...(yield* ledger.existing([
-            event.id,
-            arrived.id,
-            answered.id,
-          ])).keys(),
+          ...(yield* ledger.existing([event.id, arrived.id, answered.id])),
         ].sort(),
       ).toEqual([event.id, arrived.id, answered.id].sort());
-      yield* ledger.forget([{ id: event.id, sentAt: later }]);
+      yield* ledger.forget([{ id: event.id, sentAt: noon }]);
       expect(Option.isNone(yield* ledger.find(event.id))).toBe(true);
+    }).pipe(Effect.provide(TestLedger)),
+);
+
+it.effect(
+  "an answer is kept only over the keeping it answers, not over the same id kept again",
+  () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger;
+      const first = eventAt(steady, noon);
+      yield* ledger.insert([first]);
+      // Forgotten unsent, and kept again by a later tick.
+      yield* ledger.forget([{ id: first.id, sentAt: noon }]);
+      const later = plus(noon, 60);
+      yield* ledger.insert([
+        { ...first, sentAt: later, deadline: plus(later, 600) },
+      ]);
+      const answer = (sentAt: DateTime.Utc, requestId: string) => ({
+        id: first.id,
+        sentAt,
+        ingestStatus: 200,
+        ingestError: null,
+        ingestAnswer: "read" as const,
+        requestId,
+        deliveryIds: [],
+      });
+      yield* ledger.recordSends([answer(noon, "req_old")]);
+      expect(Option.getOrThrow(yield* ledger.find(first.id)).requestId).toBe(
+        null,
+      );
+      yield* ledger.recordSends([answer(later, "req_new")]);
+      expect(Option.getOrThrow(yield* ledger.find(first.id)).requestId).toBe(
+        "req_new",
+      );
     }).pipe(Effect.provide(TestLedger)),
 );
 

@@ -527,6 +527,25 @@ describe("sent", () => {
     }
   });
 
+  test("ingest's answer not recorded, nothing arrived, past the deadline: still open, never wrong", () => {
+    const event = { ingestStatus: null, requestId: null, deliveryIds: null };
+    const deadline = deadlineOf(plan, noon);
+    for (const now of [plus(deadline, -1), deadline, plus(deadline, 3600)]) {
+      const result = run(plan, { event, arrivals: [], said: null, now });
+      expect(result.verdict).toBe("open");
+      expect(result.finding).toBeNull();
+      expect(result.steps.map((step) => step.verdict)).toEqual(["open"]);
+      expect(result.needsApi).toBe(false);
+      // Looked at again at the deadline, when the checker may forget it,
+      // and within a minute after.
+      expect(DateTime.toEpochMillis(result.wakeAt)).toBe(
+        DateTime.toEpochMillis(now) < DateTime.toEpochMillis(deadline)
+          ? DateTime.toEpochMillis(deadline)
+          : DateTime.toEpochMillis(plus(now, 60)),
+      );
+    }
+  });
+
   test("ingest's answer not recorded, but attempts arrived: judged on them", () => {
     const world = perfect(plan);
     const result = run(plan, {

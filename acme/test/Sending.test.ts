@@ -1,12 +1,13 @@
 /**
  * Sending, when ticks overlap or stop midway, against the model of the
  * service on a `TestClock`. Two ticks at once send each event once. An
- * event kept and never recorded as sent is never blamed on the service:
- * judged on what arrived if anything did, sent by a later tick if it is
- * still due, deleted once it is not. And a tick whose sending fails still
- * checks.
+ * event whose answer from ingest Acme lost is never submitted again (ingest
+ * does not deduplicate) and never blamed on the service: judged on what
+ * arrived if anything did, however late, and otherwise open to its deadline
+ * and then forgotten. And a tick whose sending fails still checks.
  */
 import { expect } from "bun:test";
+import { CanaryEventId } from "@durablehooks/api/Canary";
 import { it } from "@durablehooks/testing/it";
 import {
   DateTime,
@@ -25,8 +26,9 @@ import { Ledger, LedgerError } from "../src/application/Ledger.ts";
 import * as Tick from "../src/application/Tick.ts";
 import * as EventIds from "../src/domain/EventIds.ts";
 import { deadlineOf } from "../src/domain/Plan.ts";
-import { planOf } from "../src/domain/Scenario.ts";
+import { acmeEventHeader, planOf } from "../src/domain/Scenario.ts";
 import * as Schedule from "../src/domain/Schedule.ts";
+import type * as Webhook from "../src/domain/Webhook.ts";
 import { Scenarios } from "../src/scenarios/Scenarios.ts";
 import { steady } from "../src/scenarios/Steady.ts";
 import { at } from "./support.ts";
@@ -130,48 +132,192 @@ it.effect(
   { timeout: 30_000 },
 );
 
+/**
+ * The ledger with `recordSends` failing while `failing()` says so: ingest
+ * stored what was sent, and Acme lost its answers.
+ */
+const losingAnswers = (failing: () => boolean) =>
+  Layer.effect(
+    Ledger,
+    Effect.gen(function* () {
+      const ledger = yield* Ledger;
+      return Ledger.of({
+        ...ledger,
+        recordSends: (sends) =>
+          failing()
+            ? Effect.fail(
+                new LedgerError({
+                  operation: "Ledger.recordSends",
+                  message: "D1 is down",
+                }),
+              )
+            : ledger.recordSends(sends),
+      });
+    }),
+  );
+
+/** How many times ingest was sent each event: each send is a request. */
+const submissions = () => {
+  const counts = new Map<string, number>();
+  return {
+    counts,
+    onSend: (_: string, webhook: Webhook.Webhook) => {
+      const id = webhook.headers[acmeEventHeader] ?? "";
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    },
+  };
+};
+
+/** Ticks once a minute, `count` times, a second at a time. */
+const ticks = (count: number) =>
+  Effect.gen(function* () {
+    for (let index = 0; index < count; index++) {
+      yield* Tick.run(yield* DateTime.now);
+      yield* pass(60);
+    }
+  });
+
+for (const variant of [
+  { name: "on time, so right", delaySeconds: 0 },
+  // Past 90 seconds, and past the two ticks after its own: each of them
+  // has the event in its catch-up window.
+  { name: "200 s late, so wrong for its lateness", delaySeconds: 200 },
+]) {
+  it.effect(
+    `ingest's answers lost, the first attempt ${variant.name}: each event submitted once, and judged on what arrived`,
+    () => {
+      const sent = submissions();
+      let firstTick = true;
+      return Effect.gen(function* () {
+        const ledger = yield* Ledger;
+        yield* TestClock.setTime(DateTime.toEpochMillis(noon));
+        const first = yield* Tick.run(yield* DateTime.now);
+        expect(first.sendFailed).toBe("Ledger.recordSends: D1 is down");
+        const lost = [...sent.counts.keys()];
+        expect(lost.length).toBeGreaterThan(0);
+        // Every first attempt of the first tick's events has been made by now.
+        yield* pass(5);
+        firstTick = false;
+        yield* pass(55);
+        // Three more ticks, each with the lost events in its catch-up window.
+        yield* ticks(3);
+        yield* checkFor(60);
+
+        for (const id of lost) {
+          expect(sent.counts.get(id)).toBe(1);
+          const event = Option.getOrThrow(
+            yield* ledger.find(CanaryEventId.make(id)),
+          );
+          expect(event.sentAt).toEqual(noon);
+          expect(event.ingestStatus).toBeNull();
+          expect(event.steps?.[0]?.saw).toBe(
+            "Acme did not record ingest's answer, but attempts of it arrived.",
+          );
+          if (variant.delaySeconds === 0) {
+            expect([event.verdict, event.finding]).toEqual(["right", null]);
+          } else {
+            expect(event.verdict).toBe("wrong");
+            // Measured from when it was kept: the lateness is the service's.
+            expect(event.finding).toMatch(
+              /^Attempt 1 \(steady\): 1[56]\d s late\.$/,
+            );
+          }
+        }
+        // Nothing was submitted twice, the later ticks' events included.
+        expect([...sent.counts.values()].every((count) => count === 1)).toBe(
+          true,
+        );
+      }).pipe(
+        Effect.provide(
+          worldOf({
+            waits: [1, 1],
+            volume: 1,
+            ledger: losingAnswers(() => firstTick),
+            onSend: sent.onSend,
+            faults: {
+              delaySeconds: (_, attempt) =>
+                firstTick && attempt === 1 ? variant.delaySeconds : 0,
+            },
+          }),
+        ),
+        Effect.provideService(Scenarios, [steady]),
+      );
+    },
+    { timeout: 30_000 },
+  );
+}
+
 it.effect(
-  "kept and never sent, still due: a later tick sends it as its own, once its tick is surely over",
+  "ingest's answers lost and nothing arrived: open to the deadline, then forgotten, never wrong and never submitted again",
   () => {
-    let sends = 0;
+    const sent = submissions();
+    let firstTick = true;
     return Effect.gen(function* () {
       const ledger = yield* Ledger;
       yield* TestClock.setTime(DateTime.toEpochMillis(noon));
-      // Two ticks that stopped after keeping an event: one long enough ago,
-      // one that may still be sending it.
-      const old = reserved(noon, 0);
-      const recent = reserved(
-        DateTime.addDuration(noon, Duration.seconds(65)),
-        0,
-      );
-      yield* ledger.insert([old, recent]);
-      yield* pass(95);
-      const now = yield* DateTime.now;
-      yield* Tick.run(now);
+      yield* Tick.run(yield* DateTime.now);
+      const lost = [...sent.counts.keys()].map((id) => CanaryEventId.make(id));
+      expect(lost.length).toBeGreaterThan(0);
+      yield* pass(5);
+      firstTick = false;
+      yield* pass(55);
+      // Ticks while the lost events are still in the catch-up window, and
+      // after: none sends one again.
+      yield* ticks(4);
+      // The lost events share a plan, so a deadline; if not, the earliest
+      // and the latest of theirs.
+      const deadlines: Array<number> = [];
+      for (const id of lost) {
+        deadlines.push(
+          DateTime.toEpochMillis(
+            Option.getOrThrow(yield* ledger.find(id)).deadline,
+          ),
+        );
+      }
+      const deadline = DateTime.makeUnsafe(Math.min(...deadlines));
 
-      const sent = Option.getOrThrow(yield* ledger.find(old.id));
-      expect(sent.sentAt).toEqual(now);
-      expect(sent.deadline).toEqual(deadlineOf(sent.plan, now));
-      expect(sent.ingestStatus).toBe(200);
-      const waiting = Option.getOrThrow(yield* ledger.find(recent.id));
-      expect(waiting.sentAt).toEqual(recent.sentAt);
-      expect(waiting.ingestStatus).toBeNull();
+      // Checked once a minute, up to a second before the deadline: open,
+      // and nothing said against the service.
+      for (;;) {
+        const now = yield* DateTime.now;
+        yield* Checker.run(now, yield* Budget.make(40));
+        const left =
+          DateTime.toEpochMillis(deadline) - DateTime.toEpochMillis(now);
+        if (left <= 1000) {
+          break;
+        }
+        yield* TestClock.adjust(Duration.millis(Math.min(60_000, left - 1000)));
+      }
+      for (const id of lost) {
+        const open = Option.getOrThrow(yield* ledger.find(id));
+        expect([open.verdict, open.finding]).toEqual(["open", null]);
+      }
 
-      // Judged from when this tick sent it: delivered at once, right.
-      yield* checkFor(60);
-      expect(Option.getOrThrow(yield* ledger.find(old.id)).verdict).toBe(
-        "right",
+      // At the deadline: forgotten, and the log says why.
+      yield* TestClock.adjust(
+        Duration.millis(
+          Math.max(...deadlines) - DateTime.toEpochMillis(yield* DateTime.now),
+        ),
       );
-      // Each sent once: what was due this minute, and the one taken over.
-      expect(sends).toBe((yield* all).length - 1);
+      yield* Checker.run(yield* DateTime.now, yield* Budget.make(40));
+      for (const id of lost) {
+        expect(Option.isNone(yield* ledger.find(id))).toBe(true);
+        expect(sent.counts.get(id)).toBe(1);
+      }
+      // A later tick does not send them either: their minute is long gone.
+      yield* ticks(1);
+      for (const id of lost) {
+        expect(sent.counts.get(id)).toBe(1);
+      }
     }).pipe(
       Effect.provide(
         worldOf({
           waits: [1, 1],
           volume: 1,
-          onSend: () => {
-            sends++;
-          },
+          ledger: losingAnswers(() => firstTick),
+          onSend: sent.onSend,
+          // Ingest stored them, and the service never delivered them.
+          faults: { drop: () => firstTick },
         }),
       ),
       Effect.provideService(Scenarios, [steady]),
@@ -181,27 +327,60 @@ it.effect(
 );
 
 it.effect(
-  "kept and never sent, no longer due: deleted, never judged",
-  () =>
-    Effect.gen(function* () {
+  "ingest's answer lost: an attempt that arrives a second before the deadline still finds its event",
+  () => {
+    let firstTick = true;
+    let delaySeconds = 0;
+    return Effect.gen(function* () {
       const ledger = yield* Ledger;
       yield* TestClock.setTime(DateTime.toEpochMillis(noon));
-      const lost = reserved(noon, 0);
-      yield* ledger.insert([lost]);
-      // Still within the catch-up window: kept, open, not wrong.
-      yield* pass(150);
+      yield* Tick.run(yield* DateTime.now);
+      const [event] = yield* all;
+      const kept = Option.getOrThrow(
+        yield* ledger.find(event?.id ?? EventIds.make(0, "none", 0)),
+      );
+      firstTick = false;
+      // The model makes the first attempt a second after the send.
+      const arriveAt = DateTime.toEpochMillis(kept.deadline) - 1000;
+      delaySeconds = (arriveAt - DateTime.toEpochMillis(noon)) / 1000 - 1;
+      yield* pass(5);
+      // To shortly before it arrives in large steps, then a second at a time.
+      yield* TestClock.adjust(
+        Duration.millis(arriveAt - DateTime.toEpochMillis(noon) - 15_000),
+      );
+      yield* pass(9);
+      expect((yield* ledger.arrivals([kept.id])).size).toBe(0);
+      yield* pass(1);
+
+      const arrived = (yield* ledger.arrivals([kept.id])).get(kept.id) ?? [];
+      expect(
+        arrived.map((one) => DateTime.toEpochMillis(one.arrivedAt)),
+      ).toEqual([arriveAt]);
+      // Taken, and answered as the scenario says, not as a stranger.
+      expect(arrived.map((one) => one.answeredStatus)).toEqual([200]);
+      // Judged on it at the deadline, not forgotten: it is very late.
+      yield* pass(1);
       yield* Checker.run(yield* DateTime.now, yield* Budget.make(40));
-      const open = Option.getOrThrow(yield* ledger.find(lost.id));
-      expect(open.verdict).toBe("open");
-      expect(open.finding).toBeNull();
-      // Its minute has left every tick's window: nobody will send it.
-      yield* pass(60);
-      yield* Checker.run(yield* DateTime.now, yield* Budget.make(40));
-      expect(Option.isNone(yield* ledger.find(lost.id))).toBe(true);
+      const judged = Option.getOrThrow(yield* ledger.find(kept.id));
+      expect(
+        DateTime.toEpochMillis(yield* DateTime.now),
+      ).toBeGreaterThanOrEqual(DateTime.toEpochMillis(kept.deadline));
+      expect(judged.verdict).toBe("wrong");
+      expect(judged.finding).toMatch(/^Attempt 1 \(steady\): \d+ s late\.$/);
     }).pipe(
-      Effect.provide(worldOf({ waits: [1, 1], volume: 1 })),
+      Effect.provide(
+        worldOf({
+          waits: [1, 1],
+          volume: 1,
+          ledger: losingAnswers(() => firstTick),
+          faults: {
+            delaySeconds: (_, attempt) => (attempt === 1 ? delaySeconds : 0),
+          },
+        }),
+      ),
       Effect.provideService(Scenarios, [steady]),
-    ),
+    );
+  },
   { timeout: 30_000 },
 );
 

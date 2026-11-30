@@ -66,8 +66,8 @@ export class FakeService {
   static readonly layer = (options: {
     readonly waits: ReadonlyArray<number>;
     readonly faults?: Faults;
-    /** Told of every webhook sent to ingest. */
-    readonly onSend?: (url: string) => void;
+    /** Told of every webhook sent to ingest: each is a request of its own. */
+    readonly onSend?: (url: string, webhook: Webhook) => void;
     /** Told of every replay asked for. */
     readonly onReplay?: (deliveryId: string) => void;
     /** Run after the API has read a request's deliveries, before it answers: to hold one. */
@@ -189,7 +189,7 @@ export class FakeService {
 
         const send = (url: string, webhook: Webhook) =>
           Effect.gen(function* () {
-            options.onSend?.(url);
+            options.onSend?.(url, webhook);
             const source = url.split("/").pop() ?? "";
             const requestId = yield* nextId("req");
             yield* Ref.update(

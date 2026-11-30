@@ -26,8 +26,10 @@
  * was not kept (no answer, or the tick stopped) is never asked for again,
  * and is judged on what arrived (`Check.ts`, the Replay step).
  *
- * An event kept and never sent (`Sender.ts`) is deleted here once no tick
- * can send it any more, with nothing to judge it on, and the log says so.
+ * An event kept with no answer from ingest recorded and nothing arrived
+ * for it (`Sender.ts`) stays open until its deadline, so a slow attempt
+ * still finds it. Then it is deleted here, with nothing to judge it on and
+ * never as wrong, and the log says so. It is never sent again.
  */
 import { Clock, DateTime, Effect, Option } from "effect";
 import * as Check from "../domain/Check.ts";
@@ -91,7 +93,7 @@ export const run = Effect.fn("Checker.run")(function* (
     if (
       event.ingestStatus === null &&
       mine.length === 0 &&
-      forgettable(event.sentAt, now)
+      forgettable(event, now)
     ) {
       return { _tag: "Forget" as const, event };
     }
@@ -208,7 +210,7 @@ export const run = Effect.fn("Checker.run")(function* (
     if (outcome._tag === "Forget") {
       // Not a verdict, so the report never shows it: the log does.
       yield* Effect.logWarning(
-        "forgetting an event kept and never recorded as sent: nothing arrived for it, and no tick can send it any more",
+        "forgetting an event kept with no answer from ingest recorded: nothing arrived for it by its deadline, so whether ingest ever had it is not known",
         { eventId: outcome.event.id, keptAt: outcome.event.sentAt },
       );
     }
