@@ -272,6 +272,33 @@ describe("Find", () => {
       }).pipe(Effect.provide(controlPlaneLayer)),
   );
 
+  it.effect(
+    "text shaped like a slug that is no environment's is searched for as text",
+    () =>
+      Effect.gen(function* () {
+        yield* directory;
+        // Twelve characters of the slug's alphabet, and a name.
+        yield* signInSystem.organization({
+          id: "org_badgers",
+          name: "Staffbadgers",
+          at: start + 3 * hour,
+        });
+
+        const result = yield* found("staffbadgers");
+
+        expect(result).toEqual({
+          reading: "Slug",
+          hits: [
+            {
+              _tag: "Workspace",
+              workspaceId: WorkspaceId.make("org_badgers"),
+              name: "Staffbadgers",
+            },
+          ],
+        });
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
   it.effect("a search answers at most five people and five workspaces", () =>
     Effect.gen(function* () {
       for (let n = 0; n < 7; n++) {

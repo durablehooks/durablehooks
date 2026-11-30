@@ -5,7 +5,8 @@
  * screen after screen.
  *
  * How the text is read is `FindQuery.read`, the one reading the browser
- * shares. An exact identifier answers just that thing; anything else is a
+ * shares. An exact identifier answers just that thing (text shaped like a
+ * slug that is no environment's is searched for as text); anything else is a
  * search of people by address and workspaces by name, a few of each, and an
  * exact try of the sign-in system's identifiers, which cannot be told from
  * text. A whole API key is never looked up: the answer is no hits, and the
@@ -191,11 +192,15 @@ export class Find extends Context.Service<
               Option.toArray(yield* environments.findById(query.id)),
               "id",
             );
-          case "Slug":
-            return yield* environmentHits(
+          case "Slug": {
+            const hits = yield* environmentHits(
               Option.toArray(yield* environments.findBySlug(query.slug)),
               "slug",
             );
+            // A slug is twelve lower-case characters, and so are some
+            // names: one that is no environment's is searched for as text.
+            return hits.length > 0 ? hits : yield* byText(query.slug);
+          }
           case "IngestAddress":
             return yield* environmentHits(
               Option.toArray(yield* environments.findBySlug(query.slug)),
