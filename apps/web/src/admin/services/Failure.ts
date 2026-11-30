@@ -24,6 +24,12 @@ export const FailureReason = Schema.Literals([
   "conflict",
   /** A store could not answer (503), or nothing answered at all. */
   "unreachable",
+  /**
+   * Something answered, and what it said cannot be used: the canary refused
+   * the control plane's token, or answered in a form this control plane
+   * cannot read. Asking again at once will not help.
+   */
+  "unreadable",
 ]);
 export type FailureReason = typeof FailureReason.Type;
 
@@ -38,9 +44,41 @@ const notFound = new Set([
   "WorkspaceNotFound",
   "EnvironmentNotFound",
   "ApiKeyNotFound",
+  "CanaryEventNotFound",
+  "CanaryNotConfigured",
 ]);
 
 const conflicts = new Set(["OperatorAccount", "EnvironmentSlugMismatch"]);
+
+/**
+ * Why the canary could not be read, in words an operator can act on. The
+ * admin Worker's own message is for its log; these say what to do.
+ */
+const canaryReasons = {
+  unreachable: {
+    reason: "unreachable",
+    message:
+      "The canary did not answer. This says nothing about the service; try again in a moment.",
+  },
+  refused: {
+    reason: "unreadable",
+    message:
+      "The canary refused the control plane's token. DURABLEHOOKS_CANARY_TOKEN must be the token the canary was deployed with.",
+  },
+  unreadable: {
+    reason: "unreadable",
+    message:
+      "The canary answered with a report this control plane cannot read. The two are deployed apart, and one may be ahead of the other: deploy the one that is behind.",
+  },
+} as const satisfies Record<
+  string,
+  { readonly reason: FailureReason; readonly message: string }
+>;
+
+const isCanaryReason = (
+  reason: unknown,
+): reason is keyof typeof canaryReasons =>
+  typeof reason === "string" && Object.hasOwn(canaryReasons, reason);
 
 const reasonOf = (error: unknown): FailureReason => {
   if (Predicate.isTagged(error, "Unauthorized")) return "signed-out";
@@ -58,6 +96,7 @@ const fallbacks: Readonly<Record<FailureReason, string>> = {
   "not-found": "This does not exist, or no longer does.",
   conflict: "This cannot be done to it.",
   unreachable: "The control plane could not be reached. Try again.",
+  unreadable: "What answered could not be read.",
 };
 
 /** Whether the server worded the error itself. */
@@ -70,6 +109,19 @@ const wordedByServer = (
 
 /** Any error of the API client, as a `Failure`. */
 export const from = (error: unknown): Failure => {
+  if (
+    Predicate.isTagged(error, "CanaryUnreadable") &&
+    Predicate.hasProperty(error, "reason") &&
+    isCanaryReason(error.reason)
+  ) {
+    return new Failure(canaryReasons[error.reason]);
+  }
+  if (Predicate.isTagged(error, "CanaryNotConfigured")) {
+    return new Failure({
+      reason: "not-found",
+      message: "This deployment has no canary.",
+    });
+  }
   const reason = reasonOf(error);
   // The API words its own refusals, a 503 among them. Anything else, such
   // as a dropped connection or an answer that could not be read, is

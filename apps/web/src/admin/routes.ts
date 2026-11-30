@@ -5,8 +5,10 @@
  *
  * What narrows a list (a fragment of a name, the page) is in the address's
  * search, so a link to a list shows the same list, and the back button
- * undoes a filter. So is the window an environment's activity covers.
+ * undoes a filter. So is the window an environment's activity covers, and
+ * which of the canary's events are listed.
  */
+import { CanaryEventId } from "@durablehooks/api/Canary";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { OperatorActionId } from "@durablehooks/tenancy/domain/OperatorAction";
@@ -14,6 +16,19 @@ import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Route } from "@effect/ui";
 import { Effect, Schema } from "effect";
+
+/**
+ * Which of the canary's events its screen lists, by verdict. Left out, the
+ * wrong ones: they are what an operator comes to the screen for. `all`
+ * narrows nothing.
+ */
+export const CanaryListVerdict = Schema.Literals([
+  "wrong",
+  "open",
+  "right",
+  "all",
+]);
+export type CanaryListVerdict = typeof CanaryListVerdict.Type;
 
 export const AdminRoute = Route.union({
   /** Where the control plane opens: it goes on to Workspaces. */
@@ -52,6 +67,17 @@ export const AdminRoute = Route.union({
   Log: Route.make("/log", {
     search: { before: Schema.optional(OperatorActionId) },
   }),
+  Canary: Route.make("/canary", {
+    search: {
+      /** A scenario's name: only its events are listed. */
+      scenario: Schema.optional(Schema.String),
+      verdict: Schema.optional(CanaryListVerdict),
+      before: Schema.optional(CanaryEventId),
+    },
+  }),
+  CanaryEvent: Route.make("/canary/events/:eventId", {
+    params: { eventId: CanaryEventId },
+  }),
   NotFound: Route.make("/*"),
 });
 export type AdminRoute = typeof AdminRoute.Type;
@@ -66,6 +92,8 @@ export const ScreenRoute = AdminRoute.subset([
   "SignUp",
   "Operators",
   "Log",
+  "Canary",
+  "CanaryEvent",
   "NotFound",
 ]);
 export type ScreenRoute = typeof ScreenRoute.Type;
@@ -73,10 +101,20 @@ export type ScreenRoute = typeof ScreenRoute.Type;
 /** The address of a route, as a link's `href`. */
 export const href = (route: AdminRoute): string => AdminRoute.print(route);
 
-/** The tab a screen is under: a workspace or an environment is under Workspaces. */
+/**
+ * The tab a screen is under: a workspace or an environment is under
+ * Workspaces, one of the canary's events under Canary.
+ */
 export const tabOf = (
   route: ScreenRoute,
-): "Workspaces" | "People" | "SignUp" | "Operators" | "Log" | null => {
+):
+  | "Workspaces"
+  | "People"
+  | "SignUp"
+  | "Operators"
+  | "Log"
+  | "Canary"
+  | null => {
   switch (route._tag) {
     case "Workspaces":
     case "Workspace":
@@ -89,6 +127,9 @@ export const tabOf = (
     case "Operators":
     case "Log":
       return route._tag;
+    case "Canary":
+    case "CanaryEvent":
+      return "Canary";
     case "NotFound":
       return null;
   }
@@ -105,3 +146,7 @@ export const environmentHref = (environmentId: EnvironmentId): string =>
 /** A link to a person's screen. */
 export const personHref = (userId: UserId): string =>
   href(AdminRoute.Person({ params: { userId } }));
+
+/** A link to one of the canary's events. */
+export const canaryEventHref = (eventId: CanaryEventId): string =>
+  href(AdminRoute.CanaryEvent({ params: { eventId } }));

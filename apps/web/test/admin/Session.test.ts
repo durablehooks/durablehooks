@@ -5,6 +5,7 @@
  * query would have had, and sent what a person would do.
  */
 import { describe, expect } from "bun:test";
+import { CanaryEventId } from "@durablehooks/api/Canary";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
@@ -210,6 +211,7 @@ describe("ControlPlane", () => {
           ["Sign-up", "/sign-up"],
           ["Operators", "/operators"],
           ["Log", "/log"],
+          ["Canary", "/canary"],
         ] as const) {
           s.expect(HtmlLocator.role("link", { name })).toHaveAttribute(
             "href",
@@ -251,6 +253,18 @@ describe("ControlPlane", () => {
             AdminRoute.Person({ params: { userId: UserId.make("usr_mara") } }),
             "People",
             "/people/usr_mara",
+          ],
+          [
+            AdminRoute.CanaryEvent({
+              params: { eventId: CanaryEventId.make("evt_01JE4Q017M") },
+            }),
+            "Canary",
+            "/canary/events/evt_01JE4Q017M",
+          ],
+          [
+            AdminRoute.Canary({ search: { scenario: "retry" } }),
+            "Canary",
+            "/canary",
           ],
         ] as const) {
           const s = yield* open(route);

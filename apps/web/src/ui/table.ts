@@ -51,15 +51,27 @@ export const TableRow = <Msg>(
   options: ClassOption & {
     /** The row holds a `RowLink`. */
     readonly link?: boolean | undefined;
+    /**
+     * Something in the row went wrong: a wash of the destructive colour and
+     * a bar down its start. Say what in the row's words too.
+     */
+    readonly marked?: boolean | undefined;
   } = {},
 ) =>
-  h.tr.class(
-    cn(
-      "group/row",
-      options.link === true && "relative cursor-pointer hover:bg-muted",
-      options.class,
-    ),
-  );
+  h.tr
+    .attr("data-marked", options.marked === true ? "" : undefined)
+    .class(
+      cn(
+        "group/row",
+        options.link === true && "relative cursor-pointer hover:bg-muted",
+        options.marked === true &&
+          "bg-destructive/5 *:first:shadow-[inset_2px_0_0_var(--destructive)]",
+        options.link === true &&
+          options.marked === true &&
+          "hover:bg-destructive/10",
+        options.class,
+      ),
+    );
 
 export const TableCell = <Msg>(h: Html.H<Msg>, options: CellOptions = {}) =>
   h.td.class(
