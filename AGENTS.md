@@ -215,22 +215,33 @@ runs it.
 Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
 the way in, the way out for an account that is not an operator's, or
-`pages/ControlPlane.ts`: the layout (the bar, the tabs, sign-out) and the
-screen the address names. `services/` holds the admin contract's client,
+`pages/ControlPlane.ts`: the layout (the bar with its find, the tabs,
+sign-out) and the screen the address names. The bar's find reads what was
+pasted as `Schema.Redacted`, reads it with `FindQuery.read` (the server's
+own reading), refuses an API key's secret where it was typed, and opens
+anything else at `/find?q=` (`pages/find/FindPage.ts`), which goes
+straight to one thing found, replacing itself in the history, or lists
+several by kind. `services/` holds the admin contract's client,
 the three sign-in endpoints the admin origin passes on, and `Failure`;
 `components/` holds `Problem` (a list that could not be read, with a
 retry where nothing answered), `ReasonDialog` (the question before a
 change: what will and will not happen, the reason the log keeps, and for
 what cannot be undone a word to type before it can be confirmed),
 `Search` (the field that narrows a list, kept in the address), `Marks`
-(Suspended, Disabled) and `Delivery` (a delivery's status and last
-response, said apart from the dashboard's); `domain/Actions.ts` the
+(Suspended, Disabled), `Delivery` (a delivery's status and last
+response, said apart from the dashboard's) and `History` (a detail
+screen's own rows of the operator log, from `ListLog` narrowed to its
+target, which carries `LogTag`, so a change made there shows at once); `domain/Actions.ts` the
 operator log in words, each action named and never claimed as done, and
 where its target's screen is; `domain/People.ts` "last active", said no
 more precisely than it is known. A list's detail screens are under its
 folder (`workspaces/WorkspacePage.ts`, `people/PersonPage.ts`), an
 environment is `environments/EnvironmentPage.ts`, and `tabOf` in
-`routes.ts` keeps the list's tab current on them.
+`routes.ts` keeps the list's tab current on them. An environment's
+deliveries are a query of their own (`ListEnvironmentDeliveries`), a page
+at a time and narrowed to a state in the address; the Log's filters
+(operator, action, outcome, target) are in its address too, and paging
+keeps them.
 
 Inside the site (`src/site`): `pages/` has one component per page, and the
 home page's sections under `pages/home/`; `components/` what pages share;
@@ -655,7 +666,8 @@ site and the dashboard, and the linter holds every file to them.
   a file may be ahead of or behind it. The kit's components are
   controlled: the parent's Model holds whether a menu is open. Where a
   screen has several, wrap one in a small component that keeps that to
-  itself, as `app/components/Filter.ts` does.
+  itself, as `ui/filter.ts` does (the dashboard's lists and the control
+  plane's log both narrow with it).
 - Style with Tailwind classes, and write every class inside `cn(...)`:
   `h.div.class(cn("flex items-center gap-2"))`. `cn` settles conflicts, so
   a `class` option overrides a component's own classes, and it is where
@@ -784,10 +796,12 @@ As "Add a dashboard screen", in `apps/web/src/admin`:
    A command that changes something names `LogTag` in `invalidates`, as
    every change is in the operator log, and asks first with
    `ReasonDialog`. A list pages with `Pager` from `#ui/listing`, narrows
-   with `Search`, and says why it could not be read with `Problem`. A
-   detail screen keeps in its Model only which question is open, the
-   server's last error for it and what was typed to confirm one; the
-   thing itself stays in the query's result.
+   with `Search` (or, by a choice, `Filter` from `#ui/filter`), and says
+   why it could not be read with `Problem`. A detail screen keeps in its
+   Model only which question is open, the server's last error for it and
+   what was typed to confirm one; the thing itself stays in the query's
+   result. A detail screen of something operators act on shows its
+   `History`, which links to the Log narrowed to it (`historyHref`).
 4. Draw it from `pages/ControlPlane.ts`, in the screen switch and, if it
    has one, in `tabs`; a screen opened from a list goes under that tab in
    `tabOf`.
