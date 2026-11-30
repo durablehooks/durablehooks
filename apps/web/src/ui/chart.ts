@@ -22,6 +22,19 @@ const tones = {
 
 export type ChartTone = keyof typeof tones;
 
+/**
+ * A round number at or above the tallest bar, so the axis reads in steps a
+ * person would choose: 1, 2, 5, 10, 20, 50 and so on.
+ */
+export const ceiling = (tallest: number): number => {
+  if (tallest <= 4) return 4;
+  const magnitude = 10 ** Math.floor(Math.log10(tallest));
+  for (const step of [1, 2, 4, 5, 10]) {
+    if (tallest <= step * magnitude) return step * magnitude;
+  }
+  return 10 * magnitude;
+};
+
 /** What each colour of bar stands for. It sits at the end of the card's head. */
 export const ChartLegend = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
   h.div.class(
