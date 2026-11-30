@@ -1,6 +1,8 @@
 /**
- * The whole of Durablehooks as one stack: every Worker, and the Durable
- * Object they share.
+ * The whole of Durablehooks as one stack: every Worker, the Durable Object
+ * they share, and the two D1 databases: the control database (the
+ * directory, keys, the operator log, and the sign-in system's tables) and
+ * the Usage database, the ledger of what every environment counted.
  *
  * `bun run dev` runs it on this machine, in local simulators. A deploy puts
  * the same stack on Cloudflare.
@@ -15,10 +17,15 @@
  * `AdminOrigin.ts`, `IngestOrigin.ts`). Clients ask the API where ingest
  * is; nobody else is told.
  *
+ * Usage leaves each environment's object on a queue, as reports; the meter
+ * Worker writes them to the ledger and tells each object what it holds
+ * (docs/usage.md). It and the dispatcher consume queues and serve nothing.
+ *
  * The admin Worker is the control plane, for whoever runs the hosted
  * service, on an origin of its own. It binds the API Worker for sign-in,
- * the control database for its log and its use cases, and the environment
- * objects to read their counts, and nothing tenants reach binds it. Who
+ * the control database for its log and its use cases, the ledger for what
+ * environments counted, and the environment objects to read their counts,
+ * and nothing tenants reach binds it. Who
  * its operators are is a secret, `DURABLEHOOKS_OPERATORS`, which it and the
  * API Worker (an operator's address may always sign up) bind read-only
  * and read while they run (`adapters/secrets-store`'s
@@ -50,6 +57,7 @@ import * as WebOrigin from "@durablehooks/api-worker/WebOrigin";
 import * as Web from "@durablehooks/web/Build";
 import * as DevTools from "@durablehooks/web/DevTools";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
+import MeterWorker from "@durablehooks/meter/MeterWorker";
 import EnvironmentHostLive, {
   EnvironmentHost,
 } from "@durablehooks/environment/EnvironmentHost";
@@ -88,6 +96,7 @@ export default Alchemy.Stack(
     const ingest = yield* IngestWorker;
     const api = yield* ApiWorker;
     yield* DispatcherWorker;
+    yield* MeterWorker;
     // A web module that does not build stops the stack from starting.
     yield* Effect.promise(() => Web.build({ devtools }));
     const web = yield* WebWorker;

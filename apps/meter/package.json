@@ -1,0 +1,27 @@
+{
+  "name": "@durablehooks/meter",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The meter Worker: takes usage reports off the queue, writes them to the ledger, and tells each environment what the ledger holds.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@durablehooks/d1": "workspace:*",
+    "@durablehooks/environment": "workspace:*",
+    "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/usage": "workspace:*",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

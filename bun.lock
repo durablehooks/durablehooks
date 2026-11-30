@@ -15,8 +15,10 @@
         "@durablehooks/environment": "workspace:*",
         "@durablehooks/ingest": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/meter": "workspace:*",
         "@durablehooks/routing": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
         "@durablehooks/web": "workspace:*",
         "@effect/platform-bun": "catalog:",
         "@effect/platform-node": "catalog:",
@@ -35,6 +37,7 @@
         "@alchemy.run/drizzle": "catalog:",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
         "@effect/sql-d1": "catalog:",
         "alchemy": "catalog:",
         "drizzle-orm": "catalog:",
@@ -83,6 +86,7 @@
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/routing": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
         "@effect/sql-sqlite-bun": "catalog:",
         "drizzle-orm": "catalog:",
         "effect": "catalog:",
@@ -106,6 +110,7 @@
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/secrets-store": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
         "alchemy": "catalog:",
         "effect": "catalog:",
       },
@@ -188,6 +193,7 @@
         "@durablehooks/routing": "workspace:*",
         "@durablehooks/sqlite": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
         "@effect/sql-sqlite-do": "catalog:",
         "alchemy": "catalog:",
         "drizzle-orm": "catalog:",
@@ -218,6 +224,24 @@
         "@types/bun": "catalog:",
       },
     },
+    "apps/meter": {
+      "name": "@durablehooks/meter",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alchemy.run/cloudflare": "catalog:",
+        "@durablehooks/d1": "workspace:*",
+        "@durablehooks/environment": "workspace:*",
+        "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
+        "alchemy": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@cloudflare/workers-types": "catalog:",
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "apps/web": {
       "name": "@durablehooks/web",
       "version": "0.0.0",
@@ -230,6 +254,7 @@
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/routing": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
         "@effect/ui": "catalog:",
         "@effect/ui-kit": "catalog:",
         "alchemy": "catalog:",
@@ -297,6 +322,18 @@
         "@types/bun": "catalog:",
       },
     },
+    "contexts/usage": {
+      "name": "@durablehooks/usage",
+      "version": "0.0.0",
+      "dependencies": {
+        "@durablehooks/kernel": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "e2e": {
       "name": "@durablehooks/e2e",
       "version": "0.0.0",
@@ -316,6 +353,7 @@
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/routing": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
         "effect": "catalog:",
       },
     },
@@ -475,6 +513,8 @@
 
     "@durablehooks/kernel": ["@durablehooks/kernel@workspace:packages/kernel"],
 
+    "@durablehooks/meter": ["@durablehooks/meter@workspace:apps/meter"],
+
     "@durablehooks/routing": ["@durablehooks/routing@workspace:contexts/routing"],
 
     "@durablehooks/secrets-store": ["@durablehooks/secrets-store@workspace:adapters/secrets-store"],
@@ -484,6 +524,8 @@
     "@durablehooks/tenancy": ["@durablehooks/tenancy@workspace:contexts/tenancy"],
 
     "@durablehooks/testing": ["@durablehooks/testing@workspace:packages/testing"],
+
+    "@durablehooks/usage": ["@durablehooks/usage@workspace:contexts/usage"],
 
     "@durablehooks/web": ["@durablehooks/web@workspace:apps/web"],
 

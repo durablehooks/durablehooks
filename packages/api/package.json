@@ -15,6 +15,7 @@
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/routing": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
+    "@durablehooks/usage": "workspace:*",
     "effect": "catalog:"
   }
 }

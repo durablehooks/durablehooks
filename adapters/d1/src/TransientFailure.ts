@@ -162,6 +162,9 @@ export const longestWait = Duration.millis(
  * says "try again" (503) and not "something broke" (500). Drizzle passes it
  * on as the cause of its query error; Better Auth is given it as an
  * `APIError` instead (`RetryingD1`'s `unavailable`).
+ *
+ * It is named for the control database, the first to use it; the Usage
+ * database fails with it too, and its message says which one it was.
  */
 export class ControlDatabaseUnavailable extends Schema.TaggedError<ControlDatabaseUnavailable>()(
   "ControlDatabaseUnavailable",
@@ -213,17 +216,30 @@ export const isUnavailable = (error: unknown): boolean => {
   return search(error, 0);
 };
 
+/** What a statement's log lines and errors call the database it is for. */
+export const controlDatabase = "control database";
+
 /**
  * Sends a statement, and again after a transient failure that allows it, up
  * to `retries` more times. A transient failure that is left at the end, or
  * that does not allow sending again, fails as `ControlDatabaseUnavailable`;
  * any other failure fails unchanged, after one try.
+ *
+ * `database` names the database in what is logged and in the error's
+ * message (`controlDatabase` unless given): the Usage database is sent
+ * through here too, and fails with the same error, since what an entry
+ * point does with it is the same.
  */
 export const retrying = <A, E, R>(
-  statement: { readonly sql: string; readonly read: boolean },
+  statement: {
+    readonly sql: string;
+    readonly read: boolean;
+    readonly database?: string | undefined;
+  },
   send: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | ControlDatabaseUnavailable, R> =>
   Effect.gen(function* () {
+    const database = statement.database ?? controlDatabase;
     let attempts = 0;
     return yield* Effect.suspend(() => {
       attempts += 1;
@@ -235,9 +251,10 @@ export const retrying = <A, E, R>(
           attempts <= retries &&
           mayRepeat(transience, statement.read)
           ? Effect.logWarning(
-              "control database: a statement failed transiently; sending it again",
+              `${database}: a statement failed transiently; sending it again`,
             ).pipe(
               Effect.annotateLogs({
+                "durablehooks.d1.database": database,
                 "durablehooks.d1.attempt": attempts,
                 "durablehooks.d1.sql": statement.sql.slice(0, 120),
                 "durablehooks.d1.error": messagesOf(error)[0] ?? String(error),
@@ -255,7 +272,7 @@ export const retrying = <A, E, R>(
         return transience === undefined
           ? error
           : new ControlDatabaseUnavailable({
-              message: `The control database could not run a statement (${messagesOf(error)[0] ?? "transient failure"}). Try again.`,
+              message: `The ${database} could not run a statement (${messagesOf(error)[0] ?? "transient failure"}). Try again.`,
               transience,
               attempts,
               cause: error,

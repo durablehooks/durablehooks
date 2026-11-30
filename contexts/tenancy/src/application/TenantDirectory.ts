@@ -14,6 +14,12 @@
  * which is why a delete for a record that is not there purges the store
  * and succeeds.
  *
+ * It also answers what the control plane's Overview and its usage screens
+ * need of the directory: how large it is (`sizes`), and the names of the
+ * workspaces and environments the usage ledger names (`lookUp`), which may
+ * be gone from the directory since. Both count or find; neither lists.
+ * Like every read here, neither is logged.
+ *
  * Only the directory is read here. What an environment received and
  * delivered lives in its own object, which the admin Worker asks; this
  * context never sees a webhook. Of a key, an operator sees what its owners
@@ -113,6 +119,32 @@ export class EnvironmentRecord extends Schema.Class<EnvironmentRecord>(
   keys: Schema.Array(ApiKey),
 }) {}
 
+/**
+ * How large the directory is: every workspace and environment, how many
+ * workspaces were made since a time, and how many environments the
+ * directory's copy says are suspended.
+ */
+export class DirectorySizes extends Schema.Class<DirectorySizes>(
+  "@durablehooks/tenancy/DirectorySizes",
+)({
+  workspaces: Schema.Int,
+  /** Made at or after the time asked about. */
+  workspacesCreated: Schema.Int,
+  environments: Schema.Int,
+  suspendedEnvironments: Schema.Int,
+}) {}
+
+/**
+ * The workspaces and environments among those asked about that the
+ * directory still has, in no order. One it no longer has is left out.
+ */
+export class DirectoryLookup extends Schema.Class<DirectoryLookup>(
+  "@durablehooks/tenancy/DirectoryLookup",
+)({
+  workspaces: Schema.Array(WorkspaceSummary),
+  environments: Schema.Array(EnvironmentEntry),
+}) {}
+
 export class WorkspaceNotFound extends Schema.TaggedError<WorkspaceNotFound>()(
   "WorkspaceNotFound",
   { workspaceId: WorkspaceId },
@@ -167,6 +199,27 @@ export class TenantDirectory extends Context.Service<
       EnvironmentRecord,
       EnvironmentNotFound | PersistenceError
     >;
+
+    /**
+     * How large the directory is, with the workspaces made at or after
+     * `since`. Counted, never listed.
+     */
+    readonly sizes: (
+      operator: Operator,
+      query: { readonly since: DateTime.Utc },
+    ) => Effect.Effect<DirectorySizes, PersistenceError>;
+
+    /**
+     * The workspaces and environments among these that the directory still
+     * has: what names the ones the usage ledger speaks of.
+     */
+    readonly lookUp: (
+      operator: Operator,
+      query: {
+        readonly workspaceIds: ReadonlyArray<WorkspaceId>;
+        readonly environmentIds: ReadonlyArray<EnvironmentId>;
+      },
+    ) => Effect.Effect<DirectoryLookup, PersistenceError>;
 
     /**
      * Revokes any key, at once and for good. Revoking twice is not an
@@ -306,6 +359,50 @@ export class TenantDirectory extends Context.Service<
           return yield* recordOf(yield* findEnvironment(environmentId));
         },
       );
+
+      const sizes = Effect.fn("TenantDirectory.sizes")(function* (
+        operator: Operator,
+        query: { readonly since: DateTime.Utc },
+      ) {
+        yield* forOperator(operator);
+        const workspaceCount = yield* workspaces.count({
+          createdSince: query.since,
+        });
+        const environmentCount = yield* environments.count();
+        return new DirectorySizes({
+          workspaces: workspaceCount.total,
+          workspacesCreated: workspaceCount.created,
+          environments: environmentCount.total,
+          suspendedEnvironments: environmentCount.suspended,
+        });
+      });
+
+      const lookUp = Effect.fn("TenantDirectory.lookUp")(function* (
+        operator: Operator,
+        query: {
+          readonly workspaceIds: ReadonlyArray<WorkspaceId>;
+          readonly environmentIds: ReadonlyArray<EnvironmentId>;
+        },
+      ) {
+        yield* forOperator(operator);
+        // Nothing asked, nothing read.
+        const found = {
+          workspaces:
+            query.workspaceIds.length === 0
+              ? []
+              : yield* workspaces.findMany([...new Set(query.workspaceIds)]),
+          environments:
+            query.environmentIds.length === 0
+              ? []
+              : yield* environments.findMany([
+                  ...new Set(query.environmentIds),
+                ]),
+        };
+        return new DirectoryLookup({
+          workspaces: found.workspaces,
+          environments: found.environments.map(entryOf),
+        });
+      });
 
       const environmentTarget = (environment: {
         readonly id: EnvironmentId;
@@ -451,6 +548,8 @@ export class TenantDirectory extends Context.Service<
         listWorkspaces,
         getWorkspace,
         getEnvironment,
+        sizes,
+        lookUp,
         revokeKey: revoke,
         suspendEnvironment: suspend,
         resumeEnvironment: resume,

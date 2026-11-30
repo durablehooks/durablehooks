@@ -65,12 +65,6 @@ export class LeaveAccount extends Command.Service<LeaveAccount>()(
   ).pipe(Layer.provide(SignIn.layer));
 }
 
-/** The control plane opens on its first tab. */
-const openWorkspaces = Router.replace(
-  AdminRoute,
-  AdminRoute.Workspaces({ search: {} }),
-).pipe(Command.asNoop);
-
 export const AppNoDeps = Html.component({
   name: "App",
   props: Schema.Struct({
@@ -87,21 +81,13 @@ export const AppNoDeps = Html.component({
   restore: false,
   queries: { viewer: { query: GetViewer, args: () => ({}) } },
 }).make({
-  init: ($) => {
-    const model = {
-      route: $.props.route,
-      now: $.props.startedAt,
-      signOutFailed: false,
-    };
-    return $.props.route._tag === "Home"
-      ? $.set(model).run(openWorkspaces)
-      : model;
-  },
+  init: ($) => ({
+    route: $.props.route,
+    now: $.props.startedAt,
+    signOutFailed: false,
+  }),
   update: {
-    ChangedRoute: ($, { route }) =>
-      route._tag === "Home"
-        ? $.evolve({ route }).run(openWorkspaces)
-        : $.evolve({ route }),
+    ChangedRoute: ($, { route }) => $.evolve({ route }),
     Ticked: ($, { now }) => $.evolve({ now }),
     ClickedSignOut: ($) =>
       $.evolve({ signOutFailed: false }).run(LeaveAccount.make()),
@@ -172,13 +158,10 @@ export const AppNoDeps = Html.component({
               ),
             );
           case "Operator":
-            // Home goes on to Workspaces at once; until it has, nothing.
-            return route._tag === "Home"
-              ? blank()
-              : ControlPlane(h, {
-                  key: "control-plane",
-                  props: { route, operator: viewer.operator, now },
-                });
+            return ControlPlane(h, {
+              key: "control-plane",
+              props: { route, operator: viewer.operator, now },
+            });
         }
       },
     });

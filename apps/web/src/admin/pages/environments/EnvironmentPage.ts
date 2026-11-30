@@ -2,8 +2,16 @@
  * One environment, as an operator sees it: the screen they decide on, and
  * act from. It reads, top to bottom, in the order a decision is made:
  * whose it is and whether it is suspended, with the actions beside that;
- * then what it has been doing over a window the operator picks; then its
- * newest deliveries; then its API keys.
+ * then what it has been doing over a window the operator picks; then what
+ * it has used over the last 30 days; then its newest deliveries; then its
+ * API keys.
+ *
+ * Activity is the object's, live. Usage is the ledger's: the totals the
+ * environment reports every few minutes, kept for good, so the two may
+ * differ by those minutes, and the section says so. The two are read
+ * apart, and neither waits for the other. The ledger outlives the
+ * environment, so a deleted one, which the directory no longer has, still
+ * shows what it used here.
  *
  * Whether it is suspended is the object's answer (`suspended`,
  * `suspendedAt`), which is what is enforced, never the directory's copy.
@@ -22,6 +30,7 @@ import type {
   OperatorActivity,
   OperatorDelivery,
   OperatorEnvironment,
+  OperatorEnvironmentUsage,
 } from "@durablehooks/api/AdminApi";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -29,6 +38,7 @@ import { type ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { Reason } from "@durablehooks/tenancy/domain/OperatorAction";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
+import type { UsageWindow } from "@durablehooks/usage/domain/UsageWindow";
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Effect, Layer, Schema } from "effect";
@@ -66,11 +76,18 @@ import { DeliveryState, LastResponse, via } from "../../components/Delivery.ts";
 import { SuspendedBadge } from "../../components/Marks.ts";
 import { failureOf, Problem } from "../../components/Problem.ts";
 import {
+  StorageUsed,
+  UsageChart,
+  UsageFigures,
+} from "../../components/Usage.ts";
+import * as Usage from "../../domain/Usage.ts";
+import {
   maxReasonLength,
   ReasonDialog,
 } from "../../components/ReasonDialog.ts";
 import { GetEnvironment } from "../../queries/GetEnvironment.ts";
-import { DirectoryTag, LogTag } from "../../queries/tags.ts";
+import { GetEnvironmentUsage } from "../../queries/GetEnvironmentUsage.ts";
+import { DirectoryTag, LogTag, UsageTag } from "../../queries/tags.ts";
 import { AdminRoute, href, workspaceHref } from "../../routes.ts";
 import { AdminClient } from "../../services/AdminClient.ts";
 import * as Failure from "../../services/Failure.ts";
@@ -86,6 +103,7 @@ export const EnvironmentPageMessage = UiSchema.TaggedEnum({
   ClickedDelete: {},
   ClickedRevokeKey: { keyId: ApiKeyId },
   ClickedRetry: {},
+  ClickedRetryUsage: {},
   CancelledAction: {},
   UpdatedDeleteSlug: { value: Schema.String },
   SubmittedSuspendForm: { reason: Schema.optional(Schema.String) },
@@ -231,6 +249,20 @@ export class ReadEnvironmentAgain extends Command.Service<ReadEnvironmentAgain>(
   static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
 }
 
+/** Reads the environment's usage again, after nothing answered. */
+export class ReadEnvironmentUsageAgain extends Command.Service<ReadEnvironmentUsageAgain>()(
+  "usage/ReadEnvironmentUsageAgain",
+  { invalidates: () => [UsageTag] },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
+}
+
+/**
+ * The window of an environment's usage: a month by the day, long enough
+ * to show a trend the live Activity's week cannot, and not in the address.
+ */
+export const usageWindow: UsageWindow = "30d";
+
 const isReason = Schema.is(Reason);
 const isSlug = Schema.is(EnvironmentSlug);
 
@@ -274,6 +306,13 @@ export const EnvironmentPageNoDeps = Html.component({
         window: props.route.search.window,
       }),
     },
+    usage: {
+      query: GetEnvironmentUsage,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+        window: usageWindow,
+      }),
+    },
   },
 }).make({
   init: () => ({ asking: null, revoking: null, error: null, typedSlug: "" }),
@@ -292,6 +331,7 @@ export const EnvironmentPageNoDeps = Html.component({
     ClickedRevokeKey: ($, { keyId }) =>
       $.evolve({ asking: null, revoking: keyId, error: null }),
     ClickedRetry: ($) => $.run(ReadEnvironmentAgain.make()),
+    ClickedRetryUsage: ($) => $.run(ReadEnvironmentUsageAgain.make()),
     CancelledAction: ($) =>
       $.evolve({ asking: null, revoking: null, error: null, typedSlug: "" }),
     UpdatedDeleteSlug: ($, { value }) => $.evolve({ typedSlug: value }),
@@ -577,6 +617,89 @@ export const EnvironmentPageNoDeps = Html.component({
               ),
             ),
       );
+
+    const usageWords = Usage.wordsOf(usageWindow);
+
+    const reported = (usage: OperatorEnvironmentUsage, name: string) =>
+      Details(h, { class: cn("mt-4") }).children(
+        Detail(h, {
+          label: "Storage",
+          value:
+            usage.storage === null
+              ? h.span
+                  .class(cn("text-muted-foreground"))
+                  .children("Not measured yet")
+              : StorageUsed(h, {
+                  of: name,
+                  bytes: usage.storage.bytes,
+                  limit: Usage.storageLimitBytes,
+                  class: cn("max-w-md"),
+                }),
+          title:
+            usage.storage === null
+              ? undefined
+              : `Measured ${Format.moment(usage.storage.readAt)}`,
+        }),
+        Detail(h, {
+          label: "Last report",
+          value:
+            usage.lastReportAt === null
+              ? "Never"
+              : `${Format.ago(now, usage.lastReportAt)}, ${Format.moment(usage.lastReportAt)}`,
+        }),
+        usage.finalReportAt !== null &&
+          Detail(h, {
+            label: "Final report",
+            value: `Sent as it was deleted, ${Format.moment(usage.finalReportAt)}`,
+          }),
+      );
+
+    const usageContent = (usage: OperatorEnvironmentUsage, name: string) => [
+      UsageFigures(h, {
+        totals: usage.totals,
+        previous: usage.previousTotals,
+        words: usageWords,
+      }),
+      UsageChart(h, {
+        series: usage.series,
+        grain: usage.grain,
+        words: usageWords,
+        class: cn("mb-0"),
+      }),
+      reported(usage, name),
+    ];
+
+    const usageHeader = () =>
+      SectionHeader(h, {
+        title: "Usage",
+        description: `What it reported over ${usageWords.over}, by day: the totals it sends every few minutes, kept for good. Activity is read live, so its newest minutes may not be here yet.`,
+      });
+
+    const usageSection = (name: string) =>
+      Section(h)
+        .attr("data-slot", "usage")
+        .children(
+          usageHeader(),
+          AsyncResult.match(h.queries.usage, {
+            onInitial: () => TableFrame(h).children(Loading(h)),
+            onFailure: (failed) => {
+              const failure = failureOf(failed);
+              return TableFrame(h).children(
+                failure?.reason === "not-found"
+                  ? State(h, {
+                      title: "Nothing reported yet",
+                      text: "An environment reports what it counted a few minutes after it first receives a webhook.",
+                    })
+                  : Problem(
+                      h,
+                      failure,
+                      EnvironmentPageMessage.ClickedRetryUsage(),
+                    ),
+              );
+            },
+            onSuccess: ({ value }) => usageContent(value, name),
+          }),
+        );
 
     const deliveryRow = (delivery: OperatorDelivery) =>
       TableRow(h)
@@ -912,6 +1035,7 @@ export const EnvironmentPageNoDeps = Html.component({
           tiles(activity),
           sources(activity),
         ),
+        usageSection(record.environment.name),
         deliveries(environment),
         keys(environment),
         ...dialogs(environment),
@@ -923,21 +1047,62 @@ export const EnvironmentPageNoDeps = Html.component({
         onInitial: () => [crumbs(null, "Environment"), Loading(h)],
         onFailure: (failed) => {
           const failure = failureOf(failed);
+          if (failure?.reason !== "not-found") {
+            return [
+              crumbs(null, "Environment"),
+              TableFrame(h).children(
+                Problem(h, failure, EnvironmentPageMessage.ClickedRetry()),
+              ),
+            ];
+          }
+          // Gone from the directory, but the ledger may still hold what it
+          // used: a deleted environment's usage is shown under the notice.
+          // Only when the ledger has answered that it never heard of it
+          // either is there no such environment; until then the Usage
+          // section says it is reading, or that it could not, with a retry.
+          const usage = AsyncResult.isSuccess(h.queries.usage)
+            ? h.queries.usage.value
+            : undefined;
+          const unheardOf =
+            AsyncResult.isFailure(h.queries.usage) &&
+            failureOf(h.queries.usage)?.reason === "not-found";
+          const workspaceId = usage?.workspaceId ?? null;
           return [
             crumbs(null, "Environment"),
             TableFrame(h).children(
-              failure?.reason === "not-found"
-                ? State(h, {
-                    alert: true,
-                    title: "No such environment",
-                    text: "It does not exist, or it was deleted.",
-                    action: h.a
-                      .class(buttonVariants({ variant: "outline", size: "sm" }))
-                      .attr("href", list)
-                      .children("Open Workspaces"),
-                  })
-                : Problem(h, failure, EnvironmentPageMessage.ClickedRetry()),
+              State(h, {
+                alert: true,
+                title: unheardOf
+                  ? "No such environment"
+                  : usage === undefined
+                    ? "Not in the directory"
+                    : "This environment was deleted",
+                text: unheardOf
+                  ? "It does not exist, or it was deleted."
+                  : usage === undefined
+                    ? "It does not exist, or it was deleted. What it used, if anything, is read from the usage ledger, below."
+                    : usage.finalReportAt === null
+                      ? "The directory no longer has it. What it used is kept, below."
+                      : `It was deleted ${Format.moment(usage.finalReportAt)}. What it used is kept, below.`,
+                action: h.a
+                  .class(buttonVariants({ variant: "outline", size: "sm" }))
+                  .attr(
+                    "href",
+                    workspaceId === null ? list : workspaceHref(workspaceId),
+                  )
+                  .children(
+                    workspaceId === null
+                      ? "Open Workspaces"
+                      : "Open its workspace",
+                  ),
+              }),
             ),
+            !unheardOf &&
+              usageSection(
+                Format.shortId(
+                  usage?.environmentId ?? route.params.environmentId,
+                ),
+              ),
           ];
         },
         onSuccess: ({ value }) => loaded(value),
@@ -949,6 +1114,8 @@ export const EnvironmentPageNoDeps = Html.component({
 export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
   Component.provide([
     GetEnvironment.layer,
+    GetEnvironmentUsage.layer,
+    ReadEnvironmentUsageAgain.layer,
     SuspendEnvironment.layer,
     ResumeEnvironment.layer,
     DeleteEnvironment.layer,

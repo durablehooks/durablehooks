@@ -25,6 +25,7 @@ import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import type { SettledHour } from "@durablehooks/usage/domain/SettledHour";
 import { Effect, Option, Predicate, Schema } from "effect";
 import type {
   HttpServerError,
@@ -48,13 +49,16 @@ import {
   PresenceWire,
   ReceivedWire,
   RecordAttemptWire,
+  MeterHoursWire,
   ReplayedBatchWire,
   ReplayQueryWire,
   RequestPageWire,
   RequestsQueryWire,
   RequestWire,
   RoutingDefinitionWire,
+  SettledHoursWire,
   SinceWire,
+  UsageReportsWire,
 } from "./Environment.ts";
 import * as Jurisdiction from "./Jurisdiction.ts";
 
@@ -91,6 +95,9 @@ const decodePausedSince = decode(PausedSinceWire);
 const encodeReplayQuery = encode(ReplayQueryWire);
 const decodeReplayed = decode(ReplayedBatchWire);
 const decodeDeliveries = decode(DeliveriesWire);
+const encodeSettledHours = encode(SettledHoursWire);
+const decodeMeterHours = decode(MeterHoursWire);
+const decodeUsageReports = decode(UsageReportsWire);
 
 /**
  * The call never got an answer from the environment object: the object could
@@ -251,10 +258,32 @@ export const make = <Stub extends EnvironmentStub>(
       ),
 
     /**
-     * Empties the object for good and leaves it refusing every call.
-     * Purging a purged object succeeds.
+     * The ledger holds these hours at these versions: the object marks
+     * them settled, and stops reporting them unless counted again.
      */
-    purge: () => reachable(stub.purge()),
+    settleUsage: (hours: ReadonlyArray<SettledHour>) =>
+      encodeSettledHours(hours).pipe(
+        Effect.flatMap((wire) => reachable(stub.settleUsage(wire))),
+      ),
+
+    /** The newest hours of the environment's meter, newest first. */
+    usageHours: (limit: number) =>
+      reachable(stub.usageHours(limit)).pipe(Effect.flatMap(decodeMeterHours)),
+
+    /**
+     * Empties the object for good and leaves it refusing every call.
+     * Answers the environment's last usage, as final reports, for the
+     * caller to send on. Purging a purged object succeeds, and answers the
+     * same reports.
+     */
+    purge: () =>
+      reachable(stub.purge()).pipe(
+        // An object still running the code from before purge answered
+        // anything answers nothing: a deploy replaces the Workers one
+        // after another, and by then its data is gone. It had no meter
+        // either, so nothing is no reports, not a failure.
+        Effect.flatMap((answer: unknown) => decodeUsageReports(answer ?? [])),
+      ),
 
     /**
      * Passes a relay upgrade to the object and gives back its answer: the

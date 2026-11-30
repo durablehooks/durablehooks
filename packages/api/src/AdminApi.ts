@@ -13,10 +13,12 @@
  * the operator calling. What an operator is shown is who the operators are
  * (the deployment's list, which Cloudflare's Secrets Store will not show
  * back, read-only, beside the account each address has), who may sign up,
- * the people with accounts, the directory and the operator log. What an
- * operator can change is who may sign up, people's sessions and accounts,
- * keys, and whether an environment is suspended or exists at all; each
- * change is in the operator log.
+ * the people with accounts, the directory, what each environment counted
+ * (the usage ledger: counts by meter, never a webhook), every tenant's
+ * usage at once (the Overview, workspaces ranked or listed, one
+ * workspace's) and the operator log. What an operator can change is who may sign up, people's sessions
+ * and accounts, keys, and whether an environment is suspended or exists at
+ * all; each change is in the operator log.
  *
  * **Never a tenant's webhooks.** This is the owner's decision, not a
  * default. Of an environment's data an operator sees only what the
@@ -73,7 +75,9 @@ import {
 import { Person, PersonDetail } from "@durablehooks/tenancy/domain/Person";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
-import { Context, Schema } from "effect";
+import { Grain } from "@durablehooks/usage/domain/UsageRange";
+import { UsageWindow } from "@durablehooks/usage/domain/UsageWindow";
+import { Context, Schema, SchemaTransformation } from "effect";
 import {
   HttpApi,
   HttpApiEndpoint,
@@ -218,6 +222,326 @@ export class OperatorEnvironment extends Schema.Class<OperatorEnvironment>(
   deliveries: Schema.Array(OperatorDelivery),
   presence: OperatorPresence,
 }) {}
+
+/**
+ * Counts by meter name (`requests`, `request_bytes`, `attempts`, …): a
+ * meter with nothing counted is left out. Only counts: a usage report
+ * carries nothing of a webhook.
+ */
+export const OperatorMeters = Schema.Record(Schema.String, Schema.Int);
+
+/** One step of a series: an hour or a UTC day, by its start. */
+export class OperatorUsageStep extends Schema.Class<OperatorUsageStep>(
+  "@durablehooks/api/OperatorUsageStep",
+)({
+  start: Schema.DateTimeUtc,
+  meters: OperatorMeters,
+}) {}
+
+/** A reading of an environment's database size. */
+export class OperatorStorageReading extends Schema.Class<OperatorStorageReading>(
+  "@durablehooks/api/OperatorStorageReading",
+)({
+  bytes: Schema.Int,
+  readAt: Schema.DateTimeUtc,
+}) {}
+
+/**
+ * One environment's usage over a window, from the ledger alone: minutes
+ * behind the environment itself, and still there after it is deleted.
+ */
+export class OperatorEnvironmentUsage extends Schema.Class<OperatorEnvironmentUsage>(
+  "@durablehooks/api/OperatorEnvironmentUsage",
+)({
+  environmentId: EnvironmentId,
+  /** Whose usage it is; `null` when no workspace is known for it. */
+  workspaceId: Schema.NullOr(WorkspaceId),
+  window: UsageWindow,
+  /** What a step of `series` is: an hour (`24h`) or a UTC day. */
+  grain: Grain,
+  /** The first moment in the window: the start of an hour or a day. */
+  from: Schema.DateTimeUtc,
+  /** The first moment after it. */
+  until: Schema.DateTimeUtc,
+  totals: OperatorMeters,
+  /**
+   * Its totals over the window just before this one, as long and at the
+   * same grain: what `totals` moved from.
+   */
+  previousTotals: OperatorMeters,
+  /** Every step of the window, oldest first, empty ones included. */
+  series: Schema.Array(OperatorUsageStep),
+  /** The newest reading of its database's size, whenever it was taken. */
+  storage: Schema.NullOr(OperatorStorageReading),
+  /** When the newest report it sent was sent. */
+  lastReportAt: Schema.NullOr(Schema.DateTimeUtc),
+  /** When its final report was sent, as it was deleted; `null` if it was not. */
+  finalReportAt: Schema.NullOr(Schema.DateTimeUtc),
+}) {}
+
+/**
+ * A workspace's usage over a window: its meters, summed over its
+ * environments, and how many of them counted anything. With its name from
+ * the directory, where the directory still has it.
+ */
+export class OperatorWorkspaceUsage extends Schema.Class<OperatorWorkspaceUsage>(
+  "@durablehooks/api/OperatorWorkspaceUsage",
+)({
+  /**
+   * `null` for the environments no workspace is known for, which are one
+   * row: every environment of a stack with sign-in off, and any the
+   * directory had no row for when it first reported.
+   */
+  workspaceId: Schema.NullOr(WorkspaceId),
+  /**
+   * The workspace's name in the directory; `null` when the directory no
+   * longer has it (or for the row with no workspace).
+   */
+  name: Schema.NullOr(Schema.String),
+  meters: OperatorMeters,
+  /** How many of its environments counted anything in the window. */
+  activeEnvironments: Schema.Int,
+}) {}
+
+/** Several workspaces' usage over one window. */
+export class OperatorWorkspacesUsage extends Schema.Class<OperatorWorkspacesUsage>(
+  "@durablehooks/api/OperatorWorkspacesUsage",
+)({
+  window: UsageWindow,
+  grain: Grain,
+  from: Schema.DateTimeUtc,
+  until: Schema.DateTimeUtc,
+  /**
+   * Ranked: largest first by the meter, only those with any of it. Listed:
+   * one for each identifier asked for, in that order, with no meters where
+   * it counted nothing.
+   */
+  workspaces: Schema.Array(OperatorWorkspaceUsage),
+}) {}
+
+/** How many environments and workspaces counted anything in a window. */
+export class OperatorActiveCounts extends Schema.Class<OperatorActiveCounts>(
+  "@durablehooks/api/OperatorActiveCounts",
+)({
+  environments: Schema.Int,
+  /** The environments with no workspace count as none. */
+  workspaces: Schema.Int,
+}) {}
+
+/**
+ * How large the directory is, now, from the control database: what the
+ * ledger cannot say, since it hears only of environments that counted.
+ */
+export class OperatorDirectorySizes extends Schema.Class<OperatorDirectorySizes>(
+  "@durablehooks/api/OperatorDirectorySizes",
+)({
+  workspaces: Schema.Int,
+  /** Made at or after the window's `from`. */
+  workspacesCreated: Schema.Int,
+  people: Schema.Int,
+  /** Accounts made at or after the window's `from`. */
+  peopleCreated: Schema.Int,
+  environments: Schema.Int,
+  /** As the directory's copy says: the object's own word is the truth. */
+  suspendedEnvironments: Schema.Int,
+}) {}
+
+/**
+ * An environment's newest storage reading, with its name, slug and
+ * workspace's name where the directory still has them.
+ */
+export class OperatorStorageEntry extends Schema.Class<OperatorStorageEntry>(
+  "@durablehooks/api/OperatorStorageEntry",
+)({
+  environmentId: EnvironmentId,
+  /** `null` when no workspace is known for it. */
+  workspaceId: Schema.NullOr(WorkspaceId),
+  /** `null` when the directory no longer has the environment. */
+  name: Schema.NullOr(Schema.String),
+  slug: Schema.NullOr(EnvironmentSlug),
+  /** `null` when the directory no longer has the workspace. */
+  workspaceName: Schema.NullOr(Schema.String),
+  bytes: Schema.Int,
+  readAt: Schema.DateTimeUtc,
+}) {}
+
+/** The environments holding the most, and what they are measured against. */
+export class OperatorStorage extends Schema.Class<OperatorStorage>(
+  "@durablehooks/api/OperatorStorage",
+)({
+  /** The most one environment's database may hold, in bytes. */
+  limitBytes: Schema.Int,
+  /** Largest first, at most `overviewStorage`. */
+  largest: Schema.Array(OperatorStorageEntry),
+}) {}
+
+/**
+ * A usage report that could not be recorded: that it failed, when, from
+ * which environment if that could be read, and why. Not the report
+ * itself, which adds nothing an operator could act on.
+ */
+export class OperatorDeadLetter extends Schema.Class<OperatorDeadLetter>(
+  "@durablehooks/api/OperatorDeadLetter",
+)({
+  id: Schema.String,
+  at: Schema.DateTimeUtc,
+  environmentId: Schema.NullOr(EnvironmentId),
+  reason: Schema.String,
+}) {}
+
+/** Reports that could not be recorded, ever: how many, and the newest. */
+export class OperatorDeadLetters extends Schema.Class<OperatorDeadLetters>(
+  "@durablehooks/api/OperatorDeadLetters",
+)({
+  /** All that are kept, whenever they came: not only in the window. */
+  total: Schema.Int,
+  /** Newest first, at most `overviewDeadLetters`. */
+  recent: Schema.Array(OperatorDeadLetter),
+}) {}
+
+/**
+ * Every tenant at once, over a window: the control plane's home. The
+ * usage is the ledger's, minutes behind; the directory's sizes are the
+ * control database's, as they are now.
+ */
+export class OperatorUsageOverview extends Schema.Class<OperatorUsageOverview>(
+  "@durablehooks/api/OperatorUsageOverview",
+)({
+  window: UsageWindow,
+  grain: Grain,
+  from: Schema.DateTimeUtc,
+  until: Schema.DateTimeUtc,
+  /** Every tenant's totals over the window. */
+  totals: OperatorMeters,
+  /** The same over the window just before, as long and at the same grain. */
+  previousTotals: OperatorMeters,
+  /** Every step of the window, oldest first, empty ones included. */
+  series: Schema.Array(OperatorUsageStep),
+  active: OperatorActiveCounts,
+  directory: OperatorDirectorySizes,
+  /** The workspaces that received the most (`requests`), at most `overviewWorkspaces`. */
+  busiest: Schema.Array(OperatorWorkspaceUsage),
+  /** The workspaces with the most failed deliveries (`failed`), at most `overviewWorkspaces`. */
+  failing: Schema.Array(OperatorWorkspaceUsage),
+  storage: OperatorStorage,
+  deadLetters: OperatorDeadLetters,
+}) {}
+
+/**
+ * One of a workspace's environments over a window, as the ledger holds it:
+ * deleted ones too, marked by `finalReportAt`.
+ */
+export class OperatorWorkspaceEnvironmentUsage extends Schema.Class<OperatorWorkspaceEnvironmentUsage>(
+  "@durablehooks/api/OperatorWorkspaceEnvironmentUsage",
+)({
+  environmentId: EnvironmentId,
+  /** `null` when the directory no longer has it: deleted. */
+  name: Schema.NullOr(Schema.String),
+  slug: Schema.NullOr(EnvironmentSlug),
+  meters: OperatorMeters,
+  storage: Schema.NullOr(OperatorStorageReading),
+  lastReportAt: Schema.NullOr(Schema.DateTimeUtc),
+  /** When its final report was sent, as it was deleted; `null` if it was not. */
+  finalReportAt: Schema.NullOr(Schema.DateTimeUtc),
+}) {}
+
+/** One workspace's usage over a window, with each of its environments'. */
+export class OperatorWorkspaceUsageDetail extends Schema.Class<OperatorWorkspaceUsageDetail>(
+  "@durablehooks/api/OperatorWorkspaceUsageDetail",
+)({
+  workspaceId: WorkspaceId,
+  /** `null` when the directory no longer has the workspace. */
+  name: Schema.NullOr(Schema.String),
+  window: UsageWindow,
+  grain: Grain,
+  from: Schema.DateTimeUtc,
+  until: Schema.DateTimeUtc,
+  totals: OperatorMeters,
+  previousTotals: OperatorMeters,
+  /** Every step of the window, oldest first, empty ones included. */
+  series: Schema.Array(OperatorUsageStep),
+  /** Every environment the ledger holds for it, by identifier. */
+  environments: Schema.Array(OperatorWorkspaceEnvironmentUsage),
+}) {}
+
+/** The ledger has never heard of the environment. */
+export class EnvironmentUsageNotFound extends Schema.TaggedError<EnvironmentUsageNotFound>()(
+  "EnvironmentUsageNotFound",
+  { environmentId: EnvironmentId },
+) {}
+
+/** Neither the ledger nor the directory has heard of the workspace. */
+export class WorkspaceUsageNotFound extends Schema.TaggedError<WorkspaceUsageNotFound>()(
+  "WorkspaceUsageNotFound",
+  { workspaceId: WorkspaceId },
+) {}
+
+/** The window usage covers when a caller does not ask. */
+export const defaultUsageWindow: typeof UsageWindow.Type = "24h";
+
+/** How many workspaces the Overview ranks, by each of its two meters. */
+export const overviewWorkspaces = 10;
+
+/** How many of the environments holding the most the Overview shows. */
+export const overviewStorage = 5;
+
+/** How many of the newest reports that could not be recorded it shows. */
+export const overviewDeadLetters = 5;
+
+/** How many workspaces are ranked when a caller does not ask. */
+export const defaultUsageRanking = 10;
+
+/**
+ * The most workspaces one read of workspaces' usage answers, ranked or
+ * listed: the most a page of the directory's workspaces holds.
+ */
+export const maxUsageWorkspaces = maxPageSize;
+
+/**
+ * The query of workspaces' usage: ranked by a meter (`rank`, with an
+ * optional `limit`), or for given workspaces (`ids`, comma-separated, in
+ * the order they are wanted). Exactly one of `rank` and `ids`.
+ */
+export const WorkspacesUsageQuery = Schema.Struct({
+  window: Schema.optional(UsageWindow),
+  /** Any meter's name: `requests`, `failed`, or one added later. */
+  rank: Schema.optional(
+    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(64)),
+  ),
+  limit: Schema.optional(
+    Schema.FiniteFromString.check(
+      Schema.isInt(),
+      Schema.isBetween({ minimum: 1, maximum: maxUsageWorkspaces }),
+    ),
+  ),
+  ids: Schema.optional(
+    Schema.String.pipe(
+      Schema.decodeTo(
+        Schema.Array(WorkspaceId).check(
+          Schema.isMinLength(1),
+          Schema.isMaxLength(maxUsageWorkspaces),
+        ),
+        SchemaTransformation.transform<ReadonlyArray<string>, string>({
+          decode: (text) =>
+            text
+              .split(",")
+              .map((id) => id.trim())
+              .filter((id) => id !== ""),
+          encode: (ids) => ids.join(","),
+        }),
+      ),
+    ),
+  ),
+}).check(
+  Schema.makeFilter((query) =>
+    (query.rank === undefined) === (query.ids === undefined)
+      ? "give exactly one of `rank` (a meter to rank by) and `ids` (the workspaces wanted)"
+      : query.ids !== undefined && query.limit !== undefined
+        ? "`limit` goes with `rank`; `ids` says how many"
+        : undefined,
+  ),
+);
+export type WorkspacesUsageQuery = typeof WorkspacesUsageQuery.Type;
 
 /** What a change to an account needs: why. */
 const Because = Schema.Struct({ reason: Reason });
@@ -503,6 +827,86 @@ export class DirectoryGroup extends HttpApiGroup.make("directory")
     }),
   ) {}
 
+/**
+ * What every environment counted, read from the usage ledger. Under
+ * `/v1/directory/usage`, which no public path is. Reads, so none is in the
+ * operator log.
+ */
+export class UsageGroup extends HttpApiGroup.make("usage")
+  .add(
+    HttpApiEndpoint.get("overview", "/directory/usage/overview", {
+      query: { window: Schema.optional(UsageWindow) },
+      success: OperatorUsageOverview,
+      error: unavailable,
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "Show every tenant at once over a window: totals and how they moved, a series, who is active, the directory's sizes, the busiest and most failing workspaces, the largest environments and reports that could not be recorded",
+        description:
+          "Usage is the ledger's, minutes behind; the directory's sizes are as they are now. If any part cannot be read the whole answer is 503. Counts by meter name, and nothing of a webhook.",
+      }),
+    ),
+    HttpApiEndpoint.get("workspaces", "/directory/usage/workspaces", {
+      query: WorkspacesUsageQuery,
+      success: OperatorWorkspacesUsage,
+      error: unavailable,
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "Show workspaces' usage over a window: ranked by a meter, or for given workspaces",
+        description:
+          "Give `rank` (any meter's name) and optionally `limit`, or `ids` (comma-separated). Ranked, the environments with no workspace are one row with a null id. Listed, one row per id, in that order, with no meters for one that counted nothing.",
+      }),
+    ),
+    HttpApiEndpoint.get(
+      "workspace",
+      "/directory/usage/workspaces/:workspaceId",
+      {
+        params: { workspaceId: WorkspaceId },
+        query: { window: Schema.optional(UsageWindow) },
+        success: OperatorWorkspaceUsageDetail,
+        error: [
+          WorkspaceUsageNotFound.pipe(HttpApiSchema.status(404)),
+          ...unavailable,
+        ],
+      },
+    ).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "Show a workspace's usage over a window: its totals and how they moved, a series, and each of its environments",
+        description:
+          "Every environment the ledger holds for it, deleted ones too. 404 only when neither the ledger nor the directory knows the workspace; one with no usage yet answers no meters.",
+      }),
+    ),
+    HttpApiEndpoint.get(
+      "environment",
+      "/directory/usage/environments/:environmentId",
+      {
+        params: { environmentId: EnvironmentId },
+        query: { window: Schema.optional(UsageWindow) },
+        success: OperatorEnvironmentUsage,
+        error: [
+          EnvironmentUsageNotFound.pipe(HttpApiSchema.status(404)),
+          ...unavailable,
+        ],
+      },
+    ).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "Show an environment's usage over a window: its totals, a series, its storage and its reports",
+        description:
+          "From the usage ledger, minutes behind the environment, so a deleted environment's usage is still answered. 404 only for an environment the ledger has never heard of. Counts by meter name, and nothing of a webhook.",
+      }),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Usage",
+      description: "What environments counted, from the usage ledger.",
+    }),
+  ) {}
+
 // `middleware` covers only the groups added before it, so it comes last.
 export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(OperatorGroup)
@@ -510,6 +914,7 @@ export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(SignUpGroup)
   .add(PeopleGroup)
   .add(DirectoryGroup)
+  .add(UsageGroup)
   .middleware(OperatorAuthentication)
   .annotateMerge(
     OpenApi.annotations({ title: "Durablehooks control plane" }),

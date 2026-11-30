@@ -1,8 +1,9 @@
 /**
  * What the adapter's tests run on: every use case, on the real repositories,
  * on a fresh in-memory SQLite database. Only the dispatch queue, the
- * listeners, the wake-up and where destinations point now are stand-ins,
- * and each records what it was given or is set by the test.
+ * listeners, the wake-ups, where destinations point now, where usage
+ * reports go and the database's size are stand-ins, and each records what
+ * it was given or is set by the test.
  */
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
@@ -27,6 +28,16 @@ import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import { defaultWaits } from "@durablehooks/delivery/domain/RetrySchedule";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Routing } from "@durablehooks/routing/application/Routing";
+import { FlushPolicy } from "@durablehooks/usage/application/FlushPolicy";
+import { Metering } from "@durablehooks/usage/application/Metering";
+import { StorageSize } from "@durablehooks/usage/application/StorageSize";
+import {
+  UsageReports,
+  UsageReportsError,
+} from "@durablehooks/usage/application/UsageReports";
+import { UsageWakeup } from "@durablehooks/usage/application/UsageWakeup";
+import type { FlushSchedule } from "@durablehooks/usage/domain/FlushSchedule";
+import type { UsageReport } from "@durablehooks/usage/domain/UsageReport";
 import {
   Context,
   DateTime,
@@ -39,6 +50,7 @@ import {
 import { SecureRandom } from "effect/crypto";
 import * as BunDatabase from "../src/BunDatabase.ts";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
+import * as MeterRepositorySqlite from "../src/MeterRepositorySqlite.ts";
 import * as PauseRepositorySqlite from "../src/PauseRepositorySqlite.ts";
 import * as RequestRepositorySqlite from "../src/RequestRepositorySqlite.ts";
 import * as RoutingRepositorySqlite from "../src/RoutingRepositorySqlite.ts";
@@ -172,19 +184,117 @@ const DestinationsTest = Layer.effect(
   }),
 );
 
+/**
+ * Where a test's usage reports go: every report sent, in order, and a
+ * switch to refuse them.
+ */
+export class TestUsageReports extends Context.Service<
+  TestUsageReports,
+  {
+    readonly sent: Ref.Ref<ReadonlyArray<UsageReport>>;
+    readonly broken: Ref.Ref<boolean>;
+  }
+>()("@durablehooks/sqlite/test/TestUsageReports") {
+  static readonly layer = Layer.effect(
+    TestUsageReports,
+    Effect.all({
+      sent: Ref.make<ReadonlyArray<UsageReport>>([]),
+      broken: Ref.make(false),
+    }),
+  );
+}
+
+const UsageReportsTest = Layer.effect(
+  UsageReports,
+  Effect.gen(function* () {
+    const reports = yield* TestUsageReports;
+    return UsageReports.of({
+      send: (sent) =>
+        Effect.gen(function* () {
+          if (yield* Ref.get(reports.broken)) {
+            return yield* new UsageReportsError({ cause: "queue is down" });
+          }
+          yield* Ref.update(reports.sent, (all) => [...all, ...sent]);
+        }),
+    });
+  }),
+);
+
+/**
+ * Metering's wake-up in a test: the earliest time asked for, kept as the
+ * object would, and every time asked for, in order.
+ */
+export class TestUsageWakeup extends Context.Service<
+  TestUsageWakeup,
+  {
+    readonly at: Ref.Ref<Option.Option<DateTime.Utc>>;
+    readonly asked: Ref.Ref<ReadonlyArray<DateTime.Utc>>;
+  }
+>()("@durablehooks/sqlite/test/TestUsageWakeup") {
+  static readonly layer = Layer.effect(
+    TestUsageWakeup,
+    Effect.all({
+      at: Ref.make(Option.none<DateTime.Utc>()),
+      asked: Ref.make<ReadonlyArray<DateTime.Utc>>([]),
+    }),
+  );
+}
+
+const UsageWakeupTest = Layer.effect(
+  UsageWakeup,
+  Effect.gen(function* () {
+    const wakeup = yield* TestUsageWakeup;
+    return UsageWakeup.of({
+      noLaterThan: (time) =>
+        Effect.andThen(
+          Ref.update(wakeup.asked, (all) => [...all, time]),
+          Ref.update(wakeup.at, (set) =>
+            Option.isSome(set) && DateTime.isLessThanOrEqualTo(set.value, time)
+              ? set
+              : Option.some(time),
+          ),
+        ),
+    });
+  }),
+);
+
+/** The database's size in a test: set by the test, `null` if unreadable. */
+export class TestStorageSize extends Context.Service<
+  TestStorageSize,
+  { readonly bytes: Ref.Ref<number | null> }
+>()("@durablehooks/sqlite/test/TestStorageSize") {
+  static readonly layer = Layer.effect(
+    TestStorageSize,
+    Effect.map(Ref.make<number | null>(4096), (bytes) => ({ bytes })),
+  );
+}
+
+const StorageSizeTest = Layer.effect(
+  StorageSize,
+  Effect.gen(function* () {
+    const size = yield* TestStorageSize;
+    return StorageSize.of({ bytes: Ref.get(size.bytes) });
+  }),
+);
+
 const Repositories = Layer.mergeAll(
   RequestRepositorySqlite.layer,
   DeliveryRepositorySqlite.layer,
   RoutingRepositorySqlite.layer,
   StatsRepositorySqlite.layer,
   PauseRepositorySqlite.layer,
+  MeterRepositorySqlite.layer,
 );
 
 /**
  * A fresh, migrated, in-memory database and every use case on top of it,
- * retrying on these waits.
+ * retrying on these waits, and reporting usage on the default flush
+ * schedule with these parts replaced.
  */
-export const testLayerWith = (waits: ReadonlyArray<Duration.Duration>) =>
+export const testLayerWith = (
+  waits: ReadonlyArray<Duration.Duration>,
+  flush: Partial<FlushSchedule> = {},
+) =>
   Layer.mergeAll(
     Requests.layer,
     Deliveries.layer,
@@ -193,10 +303,12 @@ export const testLayerWith = (waits: ReadonlyArray<Duration.Duration>) =>
     Pauses.layer,
     Routing.layer,
     ActivityOverview.layer,
+    Metering.layer,
   ).pipe(
     // Resuming asks the sweep for its wake-up, so it is one sweep for both.
     Layer.provideMerge(Sweep.layer),
-    Layer.provide(Repositories),
+    // The repositories too, so a test can read what was stored.
+    Layer.provideMerge(Repositories),
     Layer.provide(
       Layer.mergeAll(
         DispatchQueueTest,
@@ -204,6 +316,10 @@ export const testLayerWith = (waits: ReadonlyArray<Duration.Duration>) =>
         WakeupTest,
         DestinationsTest,
         RetryPolicy.layerWith(waits),
+        UsageReportsTest,
+        UsageWakeupTest,
+        StorageSizeTest,
+        FlushPolicy.layerWith(flush),
       ),
     ),
     Layer.provideMerge(
@@ -212,6 +328,9 @@ export const testLayerWith = (waits: ReadonlyArray<Duration.Duration>) =>
         TestListeners.layer,
         TestWakeup.layer,
         TestDestinations.layer,
+        TestUsageReports.layer,
+        TestUsageWakeup.layer,
+        TestStorageSize.layer,
       ),
     ),
     Layer.provideMerge(BunDatabase.layer({ filename: ":memory:" })),
