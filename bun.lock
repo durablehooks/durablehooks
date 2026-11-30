@@ -27,6 +27,26 @@
         "effect": "catalog:",
       },
     },
+    "acme": {
+      "name": "@durablehooks/acme",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alchemy.run/cloudflare": "catalog:",
+        "@alchemy.run/drizzle": "catalog:",
+        "@durablehooks/api": "workspace:*",
+        "@effect/sql-d1": "catalog:",
+        "alchemy": "catalog:",
+        "drizzle-orm": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@cloudflare/workers-types": "catalog:",
+        "@durablehooks/testing": "workspace:*",
+        "@effect/sql-sqlite-bun": "catalog:",
+        "@types/bun": "catalog:",
+        "drizzle-kit": "catalog:",
+      },
+    },
     "adapters/d1": {
       "name": "@durablehooks/d1",
       "version": "0.0.0",
@@ -448,6 +468,8 @@
     "@distilled.cloud/iceberg": ["@distilled.cloud/iceberg@1.0.0-rc.20", "", { "dependencies": { "@distilled.cloud/core": "1.0.0-rc.20" }, "peerDependencies": { "effect": "^4.1.2" } }, "sha512-m0JErahIw1Z+/EDYJRqDA0A8iW9Xv5xHGFeUqSn/ne8VdZX1GAqX4uxesAFQV0ZdoW2yPh4zoKj3JLWphYTtbw=="],
 
     "@distilled.cloud/s3": ["@distilled.cloud/s3@1.0.0-rc.20", "", { "dependencies": { "@distilled.cloud/aws4signer": "1.0.0-rc.20", "@distilled.cloud/core": "1.0.0-rc.20" }, "peerDependencies": { "effect": "^4.1.2" } }, "sha512-MqJlG+CVCgkIX7iPDo8hb4YlcEELYTlJFLg2Whp8TjBPieViNiiRAJR/5TtDApa38dzrTsMc69ul965Myagrdg=="],
+
+    "@durablehooks/acme": ["@durablehooks/acme@workspace:acme"],
 
     "@durablehooks/admin": ["@durablehooks/admin@workspace:apps/admin"],
 

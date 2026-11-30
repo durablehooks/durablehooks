@@ -1,0 +1,260 @@
+/**
+ * An in-memory model of the service, for driving Acme's whole loop with a
+ * `TestClock`: it accepts a webhook, makes a delivery per connection of
+ * its source, calls Acme's receivers as attempts with the three headers,
+ * retries on the waits it is given, replays when asked, and answers the
+ * API's reads, as the documentation says the service does.
+ *
+ * And it can fall short, as the real one might: drop an attempt (never
+ * make it), delay one, or change the body on the way. The tests check that
+ * each makes the matching event wrong, with the right finding.
+ */
+import { Effect, Layer, Ref, Scope } from "effect";
+import * as Receiver from "../src/application/Receiver.ts";
+import { type Ingested, Service } from "../src/application/Service.ts";
+import { RoutingDocument } from "../src/domain/Routing.ts";
+import { SaidAttempt, SaidDelivery } from "../src/domain/Said.ts";
+import { defaultTimeoutSeconds } from "../src/domain/Scenario.ts";
+import type { Webhook } from "../src/domain/Webhook.ts";
+
+export interface Faults {
+  /** Attempt `n` of a delivery to this destination is never made. */
+  readonly drop?: (destination: string, attempt: number) => boolean;
+  /** Attempt `n` is made this many seconds later than it should be. */
+  readonly delaySeconds?: (destination: string, attempt: number) => number;
+  /** Attempt `n` carries a body with one byte changed. */
+  readonly corrupt?: (destination: string, attempt: number) => boolean;
+}
+
+interface Delivery {
+  readonly id: string;
+  readonly requestId: string;
+  readonly destination: string;
+  readonly status: "pending" | "delivered" | "failed";
+  readonly attempts: ReadonlyArray<SaidAttempt>;
+}
+
+interface Request {
+  readonly id: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: Uint8Array;
+}
+
+/** The hop's headers the service drops, as `ForwardedHeaders` does. */
+const dropped = (name: string) =>
+  name.startsWith("x-forwarded-") ||
+  name.startsWith("cf-") ||
+  ["host", "connection", "content-length"].includes(name);
+
+/** The model, with what it was asked kept for a test to read. */
+export class FakeService {
+  static readonly layer = (options: {
+    readonly waits: ReadonlyArray<number>;
+    readonly faults?: Faults;
+  }) =>
+    Layer.effect(
+      Service,
+      Effect.gen(function* () {
+        const scope = yield* Scope.Scope;
+        const faults = options.faults ?? {};
+        const routing = yield* Ref.make(
+          new RoutingDocument({ destinations: {}, connections: [] }),
+        );
+        const requests = yield* Ref.make(new Map<string, Request>());
+        const deliveries = yield* Ref.make(new Map<string, Delivery>());
+        const counter = yield* Ref.make(0);
+        // The receivers are called as Acme's routes would call them.
+        const context = yield* Effect.context<Receiver.ReceiveServices>();
+
+        const nextId = (prefix: string) =>
+          Ref.modify(counter, (count) => [`${prefix}_${count + 1}`, count + 1]);
+
+        const update = (id: string, change: (delivery: Delivery) => Delivery) =>
+          Ref.update(deliveries, (all) => {
+            const found = all.get(id);
+            return found === undefined
+              ? all
+              : new Map([...all, [id, change(found)]]);
+          });
+
+        const receiverOf = (url: string) => url.split("/hooks/")[1] ?? "";
+
+        /** Makes attempt `number` of a delivery, then whatever follows it. */
+        const attempt = (
+          deliveryId: string,
+          number: number,
+          retries: number,
+        ): Effect.Effect<void> =>
+          Effect.gen(function* () {
+            const delivery = (yield* Ref.get(deliveries)).get(deliveryId);
+            if (delivery === undefined) {
+              return;
+            }
+            if (faults.drop?.(delivery.destination, number) === true) {
+              return;
+            }
+            const late =
+              faults.delaySeconds?.(delivery.destination, number) ?? 0;
+            if (late > 0) {
+              yield* Effect.sleep(`${late} seconds`);
+            }
+            const document = yield* Ref.get(routing);
+            const target = document.destinations[delivery.destination];
+            const request = (yield* Ref.get(requests)).get(delivery.requestId);
+            if (target === undefined || request === undefined) {
+              return;
+            }
+            const timeout = target.timeoutSeconds ?? defaultTimeoutSeconds;
+            const body = new Uint8Array(request.body);
+            if (faults.corrupt?.(delivery.destination, number) === true) {
+              body[0] = (body[0] ?? 0) ^ 0xff;
+            }
+            const headers: Record<string, string> = {};
+            for (const [name, value] of Object.entries(request.headers)) {
+              if (!dropped(name)) {
+                headers[name] = value;
+              }
+            }
+            headers["x-durablehooks-request-id"] = request.id;
+            headers["x-durablehooks-delivery-id"] = delivery.id;
+            headers["x-durablehooks-attempt"] = String(number);
+            const answer = yield* Receiver.receive({
+              receiver: receiverOf(target.url),
+              headers,
+              body,
+            }).pipe(Effect.provideContext(context), Effect.orDie);
+            const timedOut = answer.delaySeconds >= timeout;
+            yield* Effect.sleep(
+              `${timedOut ? timeout : answer.delaySeconds} seconds`,
+            );
+            const succeeded =
+              !timedOut && answer.status >= 200 && answer.status < 300;
+            const recorded = timedOut
+              ? new SaidAttempt({ number, outcome: "TimedOut", status: null })
+              : new SaidAttempt({
+                  number,
+                  outcome: "Responded",
+                  status: answer.status,
+                });
+            const wait = options.waits[retries];
+            yield* update(deliveryId, (current) => ({
+              ...current,
+              attempts: [...current.attempts, recorded],
+              status: succeeded
+                ? "delivered"
+                : wait === undefined
+                  ? "failed"
+                  : "pending",
+            }));
+            if (!succeeded && wait !== undefined) {
+              // The wait, lengthened by a twentieth: inside its jitter.
+              yield* Effect.sleep(`${Math.round(wait * 1050)} millis`);
+              yield* attempt(deliveryId, number + 1, retries + 1);
+            }
+          });
+
+        const start = (effect: Effect.Effect<void>) =>
+          Effect.asVoid(Effect.forkIn(effect, scope));
+
+        const send = (url: string, webhook: Webhook) =>
+          Effect.gen(function* () {
+            const source = url.split("/").pop() ?? "";
+            const requestId = yield* nextId("req");
+            yield* Ref.update(
+              requests,
+              (all) =>
+                new Map([
+                  ...all,
+                  [
+                    requestId,
+                    {
+                      id: requestId,
+                      headers: webhook.headers,
+                      body: webhook.body,
+                    },
+                  ],
+                ]),
+            );
+            const document = yield* Ref.get(routing);
+            const ids: Array<string> = [];
+            for (const connection of document.connections) {
+              if (connection.source !== source) {
+                continue;
+              }
+              const id = yield* nextId("dlv");
+              ids.push(id);
+              yield* Ref.update(
+                deliveries,
+                (all) =>
+                  new Map([
+                    ...all,
+                    [
+                      id,
+                      {
+                        id,
+                        requestId,
+                        destination: connection.destination,
+                        status: "pending",
+                        attempts: [],
+                      },
+                    ],
+                  ]),
+              );
+              yield* start(
+                Effect.sleep("1 second").pipe(
+                  Effect.andThen(attempt(id, 1, 0)),
+                ),
+              );
+            }
+            const ingested: Ingested = {
+              status: 200,
+              error: null,
+              requestId,
+              deliveryIds: ids,
+            };
+            return ingested;
+          });
+
+        return Service.of({
+          ingestOrigin: Effect.succeed("https://in.example.test"),
+          address: Effect.succeed("acme-slug"),
+          routing: Ref.get(routing),
+          applyRouting: (document) => Ref.set(routing, document),
+          send,
+          deliveries: (requestId) =>
+            Effect.map(Ref.get(deliveries), (all) =>
+              [...all.values()]
+                .filter((delivery) => delivery.requestId === requestId)
+                .map(
+                  (delivery) =>
+                    new SaidDelivery({
+                      id: delivery.id,
+                      destination: delivery.destination,
+                      status: delivery.status,
+                      attemptCount: delivery.attempts.length,
+                      attempts: delivery.attempts,
+                    }),
+                ),
+            ),
+          replay: (deliveryId) =>
+            Effect.gen(function* () {
+              const delivery = (yield* Ref.get(deliveries)).get(deliveryId);
+              if (delivery === undefined) {
+                return;
+              }
+              yield* update(deliveryId, (current) => ({
+                ...current,
+                status: "pending",
+              }));
+              yield* start(
+                Effect.sleep("1 second").pipe(
+                  Effect.andThen(
+                    attempt(deliveryId, delivery.attempts.length + 1, 0),
+                  ),
+                ),
+              );
+            }),
+        });
+      }),
+    );
+}

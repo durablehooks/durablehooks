@@ -1,0 +1,28 @@
+{
+  "name": "@durablehooks/acme",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Acme, the canary: a customer of the hosted service, deployed as a stack of its own in another account. It sends webhooks, receives the deliveries, and says whether the service did right by each.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/drizzle": "catalog:",
+    "@durablehooks/api": "workspace:*",
+    "@effect/sql-d1": "catalog:",
+    "alchemy": "catalog:",
+    "drizzle-orm": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@durablehooks/testing": "workspace:*",
+    "@effect/sql-sqlite-bun": "catalog:",
+    "@types/bun": "catalog:",
+    "drizzle-kit": "catalog:"
+  },
+  "scripts": {
+    "generate": "drizzle-kit generate"
+  }
+}
