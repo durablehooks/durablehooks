@@ -5,7 +5,7 @@
 #
 #   Checks       fmt, lint, typecheck and unit tests: seconds each, so one
 #                runner, and every step reports even when an earlier fails
-#   Integration  the stack in-process (`test/integration/`)
+#   Integration  the stack in-process (`test/integration/`), on three runners
 #   E2E local    `e2e/journeys/local`, own stacks, own runner, with Chrome
 #   E2E hosted   `e2e/journeys/hosted`, own stacks, own runner, with Chrome
 #   Harness      the end-to-end harness's clean-up tests, slow by design
@@ -60,10 +60,21 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bun run test
 
+  # The files run one after another, each deploying a stack of its own
+  # (about 10 seconds), so one runner takes minutes. They are split across
+  # three runners, by how long each took:
+  #
+  #   relay    waits out evictions and the sweep's alarm, over a minute alone
+  #   deliver  waits out retries; admin beside it
+  #   rest     every other file, a new one included, so none is left out
   integration:
-    name: Integration
+    name: Integration ${{ matrix.shard }}
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [relay, deliver, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -75,12 +86,32 @@ jobs:
         # `shell: bash` runs it with pipefail, so a failure is not hidden by
         # `tee` succeeding.
         shell: bash
-        run: bun run test:integration 2>&1 | tee "$RUNNER_TEMP/integration.log"
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          dir=./test/integration
+          relay=("$dir/relay.test.ts")
+          deliver=("$dir/deliver.test.ts" "$dir/admin.test.ts")
+          case "$SHARD" in
+            relay) files=("${relay[@]}") ;;
+            deliver) files=("${deliver[@]}") ;;
+            rest)
+              files=()
+              for file in "$dir"/*.test.ts; do
+                [[ " ${relay[*]} ${deliver[*]} " == *" $file "* ]] || files+=("$file")
+              done
+              ;;
+          esac
+          for file in "${files[@]}"; do
+            [ -f "$file" ] || { echo "No such file: $file"; exit 1; }
+          done
+          echo "Running: ${files[*]}"
+          bun run test:integration "${files[@]}" 2>&1 | tee "$RUNNER_TEMP/integration.log"
       - name: Upload the run's output
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: integration-logs
+          name: integration-${{ matrix.shard }}-logs
           path: ${{ runner.temp }}/integration.log
           if-no-files-found: ignore
           retention-days: 7
