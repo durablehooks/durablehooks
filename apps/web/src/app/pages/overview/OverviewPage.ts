@@ -592,7 +592,7 @@ export const OverviewPageNoDeps = Html.component({
                   ReconnectPanel(h, {
                     class: cn("mb-4"),
                     text: Local.reconnectText(now, connection),
-                    command: Local.listenAgainCommand(stack, environmentId),
+                    command: Local.listenCommand(stack, environmentId),
                   }),
                 ...ordinary(activity, empty),
               ];

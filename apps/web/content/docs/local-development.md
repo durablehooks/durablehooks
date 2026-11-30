@@ -40,14 +40,16 @@ approve the sign-in. The page gives the address of this service's API.
 ### Send a destination through your machine
 
 Save the config file shown as `durablehooks.config.ts`, with your app's
-address in place of the example's, and run `dh apply`. A destination
+address in place of the example's, and run the `dh apply` shown. It names
+this environment, so it changes this one's routing and no other's. A destination
 marked `via: "listen"` is sent by your machine, not from the cloud, so it
 can be on `localhost`. Once it is applied and a source is connected to that
 destination, the step says **Done**.
 
 ### Start listening
 
-Run `dh listen` and leave it running.
+Run the `dh listen` shown, which names this environment too, and leave it
+running.
 
 :::
 

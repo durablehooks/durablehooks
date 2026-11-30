@@ -227,8 +227,10 @@ describe("the commands", () => {
     expect(commands(hostedStack, mineId)).toEqual([
       ["login", "dh login --api-url https://api.acme.test"],
       ["use", "dh use m1n3k0ca1abc"],
-      ["route", "dh apply"],
-      ["listen", "dh listen"],
+      // Named, though `dh use` came just before: a skipped step must not
+      // send the example's routing to another environment.
+      ["route", `dh apply -e ${mineId}`],
+      ["listen", `dh listen -e ${mineId}`],
     ]);
   });
 
@@ -303,19 +305,6 @@ describe("the commands", () => {
       "Routing has app going through your machine, but no source is connected to it, so nothing would arrive.",
     );
     expect(route?.file?.text).toBe(Local.exampleConfig);
-  });
-
-  test("listening again names the environment where dh could be pointed elsewhere", () => {
-    expect(Local.listenAgainCommand(hostedStack, mineId)).toBe(
-      `dh listen -e ${mineId}`,
-    );
-    // With sign-in off the flags already say which.
-    expect(Local.listenAgainCommand(openStack, EnvironmentId.local)).toBe(
-      "dh listen --local",
-    );
-    expect(Local.listenAgainCommand(openStack, environmentId)).toBe(
-      `dh listen --local -e ${environmentId}`,
-    );
   });
 
   test("the example's provider address is this environment's", () => {
@@ -639,8 +628,8 @@ describe("the Overview of a local environment", () => {
           "dh login --api-url https://api.acme.test",
         );
         s.expect(commandOf("use")).toHaveText("dh use m1n3k0ca1abc");
-        s.expect(commandOf("route")).toHaveText("dh apply");
-        s.expect(commandOf("listen")).toHaveText("dh listen");
+        s.expect(commandOf("route")).toHaveText(`dh apply -e ${mineId}`);
+        s.expect(commandOf("listen")).toHaveText(`dh listen -e ${mineId}`);
         s.expect(
           Locator.inside(Locator.attr("data-slot", "file"), Locator.tag("pre")),
         ).toHaveText(Local.exampleConfig.replace(/\s+/g, " "));

@@ -233,28 +233,27 @@ const localFlags = (environmentId: string): string =>
     ? " --local"
     : ` --local -e ${environmentId}`;
 
-/** `dh listen`, as this stack needs it. */
-export const listenCommand = (stack: Stack, environmentId: string): string =>
-  stack.signIn ? "dh listen" : `dh listen${localFlags(environmentId)}`;
-
 /**
- * `dh listen` for a machine that was connected before, which names the
- * environment. The first-run steps point `dh` at it just before (`dh
- * use`), but a person coming back may have pointed it somewhere else
- * since: a plain `dh listen` would then listen to that one, and this
- * environment's deliveries would wait their hour and fail.
+ * The flags that name this environment on a hosted stack. Every command
+ * the panel prints that acts on an environment carries them, though the
+ * step before points `dh` at it (`dh use`): a person may skip that step,
+ * or come back after pointing `dh` elsewhere, and a plain `dh apply` would
+ * then replace the routing of whichever environment that was, a shared one
+ * perhaps, and a plain `dh listen` take over its machine.
  */
-export const listenAgainCommand = (
-  stack: Stack,
-  environmentId: string,
-): string =>
-  stack.signIn
-    ? `dh listen -e ${environmentId}`
-    : listenCommand(stack, environmentId);
+const hostedFlags = (environmentId: string): string => ` -e ${environmentId}`;
 
-/** `dh apply`, as this stack needs it. */
+/** The flags that point a command at this environment, on this stack. */
+const flags = (stack: Stack, environmentId: string): string =>
+  stack.signIn ? hostedFlags(environmentId) : localFlags(environmentId);
+
+/** `dh listen`, as this stack needs it, naming this environment. */
+export const listenCommand = (stack: Stack, environmentId: string): string =>
+  `dh listen${flags(stack, environmentId)}`;
+
+/** `dh apply`, as this stack needs it, naming this environment. */
 export const applyCommand = (stack: Stack, environmentId: string): string =>
-  stack.signIn ? "dh apply" : `dh apply${localFlags(environmentId)}`;
+  `dh apply${flags(stack, environmentId)}`;
 
 /** `dh login`, with the API's address when it is known. */
 export const loginCommand = (stack: Stack): string =>
@@ -345,7 +344,7 @@ export const steps = (input: {
     {
       id: "use",
       title: "Point dh at this environment",
-      text: "Commands act on it from now on, until you choose another.",
+      text: "Commands act on it from now on, until you choose another. The two below name it all the same, so they cannot reach a different one.",
       file: null,
       command: `dh use ${environment.slug}`,
       done: false,

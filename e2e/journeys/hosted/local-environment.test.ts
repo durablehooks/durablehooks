@@ -108,14 +108,15 @@ inChrome(
         expect(config).toContain('via: "listen"');
         yield* dh.write("durablehooks.config.ts", `${config}\n`);
         const apply = yield* commandOf(page, "route");
-        expect(apply).toBe("dh apply");
+        // It names the environment, so it cannot reach another's routing.
+        expect(apply).toMatch(/^dh apply -e env_[0-9A-Z]+$/);
         expect((yield* dh.run(...argsOf(apply))).code).toBe(0);
         yield* page.shows("[data-step=route][data-done=true]", "10 seconds");
 
         // 4. dh listen. The page is told, and says so well inside the half
         // minute presence is otherwise read in.
         const listen = yield* commandOf(page, "listen");
-        expect(listen).toBe("dh listen");
+        expect(listen).toMatch(/^dh listen -e env_[0-9A-Z]+$/);
         const listening = yield* dh.start(...argsOf(listen));
         yield* listening.line(/^Listening to /, "30 seconds");
         yield* page.shows(
