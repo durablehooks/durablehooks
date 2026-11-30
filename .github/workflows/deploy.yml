@@ -32,7 +32,7 @@ jobs:
   verified:
     name: Verified
     if: ${{ github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 2
     permissions:
       contents: read
@@ -89,7 +89,7 @@ jobs:
     name: Deploy
     needs: [verified, ci]
     if: ${{ !cancelled() && needs.verified.result == 'success' && (needs.verified.outputs.commit != '' || needs.ci.result == 'success') }}
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2604
     timeout-minutes: 15
     # Only `main` can read this environment's secrets, so a pull request (a
     # fork's included) never sees them.
