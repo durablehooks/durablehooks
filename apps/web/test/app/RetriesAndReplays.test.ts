@@ -516,6 +516,7 @@ describe("OverviewPage", () => {
       now,
       ingest,
       freshness: "live",
+      local: null,
     });
 
   it.effect(

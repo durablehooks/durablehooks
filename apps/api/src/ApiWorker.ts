@@ -5,7 +5,8 @@
  *
  * It also says where the stack's ingest is served (`/v1/addresses`), from
  * what the stack bound into it (`IngestOrigin.ts`), so clients address
- * ingest from the API they talk to and are never told it another way.
+ * ingest from the API they talk to and are never told it another way; and
+ * its own address, for the dashboard to tell `dh` (`--api-url`).
  *
  * Every endpoint is behind `Authentication`, which asks `Principals.ts` who
  * is calling. Beside them it serves the sign-in system's own endpoints, and
@@ -139,6 +140,15 @@ export default ApiWorker.make(
     const signIn = yield* signInRequired;
     const web = yield* WebOrigin.webOrigin;
     const ingest = yield* IngestOrigin.ingestOrigin;
+    // This Worker's own address, as `Auth.ts` reads it, for `dh --api-url`.
+    // While the stack is planned there is none.
+    const ownUrl = yield* (yield* Cloudflare.Worker.URL).pipe(
+      Effect.provide(RuntimeContext.phantom),
+    );
+    const own =
+      typeof ownUrl === "string" && ownUrl !== ""
+        ? WebOrigin.toOrigin(ownUrl)
+        : null;
     const auth = yield* Auth;
     const db = yield* ControlDatabaseResource.bind;
 
@@ -221,7 +231,8 @@ export default ApiWorker.make(
                 message: "This API was not told where ingest is served.",
               }),
             ),
-          onSome: (origin) => Effect.succeed(new Addresses({ ingest: origin })),
+          onSome: (origin) =>
+            Effect.succeed(new Addresses({ ingest: origin, api: own })),
         }),
       ),
     );

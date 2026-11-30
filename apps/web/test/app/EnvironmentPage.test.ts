@@ -51,7 +51,10 @@ import {
   workspace,
 } from "./fixtures.ts";
 
-const addresses = { ingest: "https://in.acme.test" };
+const addresses = {
+  ingest: "https://in.acme.test",
+  api: "https://api.acme.test",
+};
 const production = environment();
 const staging = environment({
   id: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TD",
@@ -598,7 +601,7 @@ describe("the environment menu", () => {
       }),
       (s) =>
         s.given(
-          { menu: "environments", findError: null },
+          { menu: "environments", findError: null, localError: null },
           {
             presence: answers.map((answer) => ({
               args: {
@@ -615,14 +618,16 @@ describe("the environment menu", () => {
   const group = (name: string) => HtmlLocator.role("group", { name });
 
   it.effect(
-    "lists every environment as hosted when no machine linked one",
+    "lists the shared environments as hosted, and offers the person's own local one first under Linked, before it is made",
     () =>
       Effect.gen(function* () {
         const s = yield* opened(environmentId, places, [
           { environmentId, presence: presence(null) },
         ]);
         s.expect(group("Hosted")).toHaveText(/production.*staging/);
-        s.expect(group("Linked from a machine")).toBeAbsent();
+        s.expect(group("Linked from a machine")).toHaveText(
+          "Linked from a machinelocalnot connected",
+        );
         s.expect(Locator.text("online")).toBeAbsent();
       }),
   );
@@ -641,12 +646,9 @@ describe("the environment menu", () => {
         s.expect(group("Hosted")).toHaveText(
           "Hostedproductionp561ts4k0ercstagings7d2kq0vx9ab",
         );
-        s.expect(
-          Locator.inside(
-            group("Linked from a machine"),
-            HtmlLocator.role("menuitem"),
-          ),
-        ).toHaveText(/local.*Mara's MacBook.*online/);
+        s.expect(group("Linked from a machine")).toHaveText(
+          /^Linked from a machinelocalnot connectedlocalMara's MacBookonline$/,
+        );
       }),
   );
 
@@ -661,7 +663,7 @@ describe("the environment menu", () => {
         // Its name and when it was last there, and nothing else: not
         // online, and not who listened from it.
         s.expect(group("Linked from a machine")).toHaveText(
-          "Linked from a machinelocalMara's MacBooklast connected 3h ago",
+          "Linked from a machinelocalnot connectedlocalMara's MacBooklast connected 3h ago",
         );
         s.expect(Locator.text("online")).toBeAbsent();
       }),

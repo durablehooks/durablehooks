@@ -8,6 +8,16 @@
  * and fail. The chart counts deliveries as they settle and leaves retried
  * attempts out: they are attempts, not deliveries, and a stack of the two
  * would count one delivery several times.
+ *
+ * On the person's own local environment it also says how to connect a
+ * machine, while none is listening (`components/ConnectMachine.ts`, its
+ * rules in `domain/Local.ts`): the steps, as the screen's only content
+ * while nothing has been received either, or above the rest once
+ * something has; and for a machine that was connected before, when it
+ * last was and the command that brings it back. It reads presence and
+ * routing for that, and only for that environment: presence is read again
+ * the moment the environment's watcher says the listener changed, so the
+ * steps give way to the ordinary screen as soon as a machine connects.
  */
 import type {
   Activity,
@@ -18,6 +28,7 @@ import type { Window } from "@durablehooks/delivery/domain/Stats";
 import { Component, Head } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { DateTime, Schema } from "effect";
+import { LinkedMachine } from "@durablehooks/tenancy/domain/LinkedMachine";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
@@ -39,6 +50,7 @@ import { Stat, Stats } from "#ui/stat";
 import { Loading, State } from "#ui/state";
 import { Dot, Status } from "#ui/status";
 import { RowLink, Table, TableBody, TableCell, TableRow } from "#ui/table";
+import { ReconnectPanel, SetupPanel } from "../../components/ConnectMachine.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
 import {
   failureOf,
@@ -47,9 +59,12 @@ import {
   Response,
   stateTones,
 } from "../../components/Parts.ts";
+import * as Local from "../../domain/Local.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Format from "#lib/format";
 import { GetActivity } from "../../queries/GetActivity.ts";
+import { GetPresence } from "../../queries/GetPresence.ts";
+import { GetRouting } from "../../queries/GetRouting.ts";
 import { ListDeliveries } from "../../queries/ListDeliveries.ts";
 import { AppRoute, href } from "../../routes.ts";
 
@@ -94,6 +109,23 @@ export const OverviewPageNoDeps = Html.component({
     ingest: Schema.String,
     /** How fresh the environment's screens are kept (`EnvironmentPage`). */
     freshness: WatchRules.Freshness,
+    /**
+     * Set when this is the person's own local environment (every
+     * environment, with sign-in off): what connecting a machine to it
+     * needs. `null` for any other.
+     */
+    local: Schema.NullOr(
+      Schema.Struct({
+        /** False on a stack with sign-in off. */
+        signIn: Schema.Boolean,
+        /** What `dh use` is given: its ingest address's slug. */
+        slug: Schema.String,
+        /** The machine the directory remembers, if any. */
+        machine: Schema.NullOr(LinkedMachine),
+        /** The API's own address for `dh login --api-url`, if known. */
+        api: Schema.NullOr(Schema.String),
+      }),
+    ),
   }),
   model: Schema.Struct({}),
   message: Schema.Never,
@@ -114,13 +146,29 @@ export const OverviewPageNoDeps = Html.component({
         limit: 5,
       }),
     },
+    // Only for the person's own local environment: who is listening, and
+    // whether routing sends anything through a machine.
+    presence: {
+      query: GetPresence,
+      args: ({ props }) =>
+        props.local === null
+          ? undefined
+          : { environmentId: props.route.params.environmentId },
+    },
+    routing: {
+      query: GetRouting,
+      args: ({ props }) =>
+        props.local === null
+          ? undefined
+          : { environmentId: props.route.params.environmentId },
+    },
   },
 }).make({
   init: () => ({}),
   update: {},
   head: () => [Head.title("Overview")],
   view: (h) => {
-    const { route, now, ingest } = h.props;
+    const { route, now, ingest, local } = h.props;
     const { environmentId } = route.params;
     const { window } = route.search;
     const chosen = windows.find((each) => each.window === window) ?? windows[1];
@@ -471,6 +519,20 @@ export const OverviewPageNoDeps = Html.component({
       );
     };
 
+    /** The screen as every environment has it. */
+    const ordinary = (activity: Activity, empty: boolean) => [
+      tiles(activity),
+      empty ? firstWebhook() : chart(activity),
+      h.div
+        .class(cn("grid grid-cols-2 items-start gap-4 max-md:grid-cols-1"))
+        .children(
+          attention(),
+          h.div
+            .class(cn("flex min-w-0 flex-col gap-4"))
+            .children(sources(activity), destinations(activity)),
+        ),
+    ];
+
     return Page(h).children(
       PageHeader(h, {
         title: "Overview",
@@ -496,27 +558,74 @@ export const OverviewPageNoDeps = Html.component({
       AsyncResult.match(h.queries.activity, {
         onInitial: () => Loading(h),
         onFailure: (failed) => Problem(h, failureOf(failed)),
-        onSuccess: ({ value: activity }) => [
-          tiles(activity),
-          activity.received === 0 &&
-          activity.receivedBefore === 0 &&
-          activity.delivered + activity.failed + activity.pending === 0
-            ? firstWebhook()
-            : chart(activity),
-          h.div
-            .class(cn("grid grid-cols-2 items-start gap-4 max-md:grid-cols-1"))
-            .children(
-              attention(),
-              h.div
-                .class(cn("flex min-w-0 flex-col gap-4"))
-                .children(sources(activity), destinations(activity)),
-            ),
-        ],
+        onSuccess: ({ value: activity }) => {
+          const empty =
+            activity.received === 0 &&
+            activity.receivedBefore === 0 &&
+            activity.delivered + activity.failed + activity.pending === 0;
+          if (local === null) {
+            return ordinary(activity, empty);
+          }
+          // Who is listening, once presence has answered: until then
+          // nothing is said, rather than "not connected" for a moment.
+          if (AsyncResult.isInitial(h.queries.presence)) {
+            return Loading(h);
+          }
+          const connection = Local.connectionOf(
+            local.machine,
+            AsyncResult.isSuccess(h.queries.presence)
+              ? h.queries.presence.value
+              : undefined,
+          );
+          const panel = Local.panelOf({
+            whose: "mine",
+            connection,
+            received: !empty,
+          });
+          const stack = { signIn: local.signIn, api: local.api };
+          switch (panel._tag) {
+            case "None":
+              return ordinary(activity, empty);
+            case "Reconnect":
+              return [
+                connection._tag === "Offline" &&
+                  ReconnectPanel(h, {
+                    class: cn("mb-4"),
+                    text: Local.reconnectText(now, connection),
+                    command: Local.listenCommand(stack, environmentId),
+                  }),
+                ...ordinary(activity, empty),
+              ];
+            case "Setup": {
+              const setup = SetupPanel(h, {
+                class: cn("mb-4"),
+                signIn: local.signIn,
+                steps: Local.steps({
+                  stack,
+                  environment: { id: environmentId, slug: local.slug },
+                  ingest,
+                  routing: AsyncResult.isSuccess(h.queries.routing)
+                    ? h.queries.routing.value
+                    : undefined,
+                  online: false,
+                }),
+              });
+              return panel.alone
+                ? setup
+                : [setup, ...ordinary(activity, empty)];
+            }
+          }
+        },
       }),
     );
   },
 });
 
 export const OverviewPage = OverviewPageNoDeps.pipe(
-  Component.provide([GetActivity.layer, ListDeliveries.layer]),
+  Component.provide([
+    GetActivity.layer,
+    ListDeliveries.layer,
+    GetPresence.layer,
+    GetRouting.layer,
+  ]),
 );

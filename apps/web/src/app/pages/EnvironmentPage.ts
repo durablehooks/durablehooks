@@ -46,6 +46,7 @@ import { Dot } from "#ui/status";
 import { EnvironmentBar } from "../components/EnvironmentBar.ts";
 import { failureOf, Problem } from "../components/Parts.ts";
 import * as Format from "#lib/format";
+import * as Local from "../domain/Local.ts";
 import { Viewer } from "../domain/Viewer.ts";
 import * as WatchRules from "../domain/WatchRules.ts";
 import { CountDeliveries } from "../queries/CountDeliveries.ts";
@@ -268,6 +269,23 @@ export const EnvironmentPageNoDeps = Html.component({
       ? h.queries.addresses.value.ingest
       : "";
     const ingest = `${origin}/in/${address}`;
+    // What the Overview needs to say how to connect a machine, when this
+    // is the person's own local environment: every one, with sign-in off.
+    const api = AsyncResult.isSuccess(h.queries.addresses)
+      ? h.queries.addresses.value.api
+      : null;
+    const own = local
+      ? { signIn: false, slug: address, machine: null, api }
+      : here !== undefined &&
+          viewer._tag === "SignedIn" &&
+          Local.whose(here.environment, viewer.person.id) === "mine"
+        ? {
+            signIn: true,
+            slug: here.environment.slug,
+            machine: here.environment.machine,
+            api,
+          }
+        : null;
 
     const nav = TabNav(h, { label: "Environment" }).children(
       tabs.map(([tag, label]) =>
@@ -299,7 +317,7 @@ export const EnvironmentPageNoDeps = Html.component({
         case "Overview":
           return OverviewPage(h, {
             key,
-            props: { route, now, ingest, freshness },
+            props: { route, now, ingest, freshness, local: own },
           });
         case "Requests":
           return RequestsPage(h, { key, props: { route, now, freshness } });

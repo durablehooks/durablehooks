@@ -12,13 +12,27 @@
  * while the menu is open of the others a machine has linked, and of no
  * other: asking wakes an environment's object.
  *
+ * Under "Linked from a machine" the person's own local environment comes
+ * first, always (`domain/Local.ts`): whether or not it has been made, and
+ * whether or not a machine has ever connected. Picking it before it exists
+ * makes it (`OpenLocal`) and opens it. Other members' local environments
+ * follow, named with their owner's name (never an address: the members
+ * are read for it), then the shared environments a machine has linked.
+ *
+ * Beside the switchers, a local environment's bar says how its machine
+ * stands, on every tab: its name and "online", when it last connected, or
+ * "not connected". The words are read out when they change, and they
+ * change as soon as presence is read again, which the environment's
+ * watcher asks for the moment a machine connects or leaves.
+ *
  * A stack with sign-in off has one environment and no accounts, so there
  * the bar names it and offers nothing to switch to, and says beside it
- * which machine is listening, if one is.
+ * how its machine stands: it is the local environment.
  */
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { Environment } from "@durablehooks/tenancy/domain/Environment";
+import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Command, Component, Router, UiSchema, type View } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Menu } from "@effect/ui-kit";
@@ -46,10 +60,12 @@ import { field } from "../domain/Form.ts";
 import * as Format from "#lib/format";
 import * as Identifier from "../domain/Identifier.ts";
 import * as Linked from "../domain/Linked.ts";
+import * as Local from "../domain/Local.ts";
 import { Viewer } from "../domain/Viewer.ts";
 import { GetPresence } from "../queries/GetPresence.ts";
+import { ListMembers } from "../queries/ListMembers.ts";
 import { find, Place } from "../queries/ListPlaces.ts";
-import { SessionTag } from "../queries/tags.ts";
+import { PlacesTag, SessionTag } from "../queries/tags.ts";
 import { AppRoute, href } from "../routes.ts";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
@@ -57,7 +73,8 @@ import { SignIn } from "../services/SignIn.ts";
 
 /**
  * An environment's dot: amber while an operator has it suspended, and
- * hollow while the machine it is linked from is not online.
+ * hollow while the machine it is linked from is not online, or, for a
+ * local environment, while no machine ever has been.
  */
 const environmentTone = (
   environment: Environment,
@@ -65,9 +82,16 @@ const environmentTone = (
 ): Tone =>
   environment.suspendedAt !== null
     ? "warning"
-    : link !== undefined && !link.online
-      ? "none"
-      : "success";
+    : link !== undefined
+      ? link.online
+        ? "success"
+        : "none"
+      : environment.localTo !== null
+        ? "none"
+        : "success";
+
+/** The menu's value for the person's own local environment before it is made. */
+const newLocal = "local:new";
 
 /** The menus of the bar. One is open at a time, or none. */
 const BarMenu = Schema.Literals(["workspaces", "environments", "account"]);
@@ -81,6 +105,10 @@ export const EnvironmentBarMessage = UiSchema.TaggedEnum({
   SubmittedFind: { text: Schema.String },
   SucceededFind: { requestId: RequestId },
   FailedFind: { message: Schema.String },
+  /** Picked their own local environment, which is not made yet. */
+  PickedNewLocal: {},
+  OpenedLocal: { environmentId: EnvironmentId.EnvironmentId },
+  FailedOpenLocal: { message: Schema.String },
 });
 type EnvironmentBarMessage = typeof EnvironmentBarMessage.Type;
 
@@ -153,6 +181,41 @@ export class FindRequest extends Command.Service<FindRequest>()(
   ).pipe(Layer.provide(DashboardApi.layer));
 }
 
+/**
+ * Opens the person's own local environment in a workspace, making it the
+ * first time. Asked twice (a double click, two tabs), it answers the same
+ * one. It answers once the list of environments has been read again, so
+ * the page it opens finds the new one there.
+ */
+export class OpenLocal extends Command.Service<OpenLocal>()(
+  "places/OpenLocal",
+  {
+    args: { workspaceId: WorkspaceId },
+    success: EnvironmentBarMessage,
+    invalidates: () => [PlacesTag],
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* DashboardApi;
+      return ({ workspaceId }) =>
+        api.environments.local({ params: { workspaceId } }).pipe(
+          Effect.match({
+            onSuccess: (environment) =>
+              EnvironmentBarMessage.OpenedLocal({
+                environmentId: environment.id,
+              }),
+            onFailure: (error) =>
+              EnvironmentBarMessage.FailedOpenLocal({
+                message: Failure.from(error).message,
+              }),
+          }),
+        );
+    }),
+  ).pipe(Layer.provide(DashboardApi.layer));
+}
+
 /** The classes of a switcher's button. */
 const switcher = cn("h-7.5 gap-2 px-2 font-medium");
 
@@ -172,6 +235,8 @@ export const EnvironmentBarNoDeps = Html.component({
     menu: Schema.NullOr(BarMenu),
     /** What the find box said about the identifier it was last given. */
     findError: Schema.NullOr(Schema.String),
+    /** Why the person's own local environment could not be opened. */
+    localError: Schema.NullOr(Schema.String),
   }),
   message: EnvironmentBarMessage,
   queries: {
@@ -189,11 +254,26 @@ export const EnvironmentBarNoDeps = Html.component({
           environmentId: EnvironmentId.EnvironmentId.make(environmentId),
         })),
     },
+    // Whose the other members' local environments are, by name: read only
+    // when the workspace shown has one.
+    members: {
+      query: ListMembers,
+      args: ({ props }) => {
+        if (props.viewer._tag !== "SignedIn") return undefined;
+        const here = find(props.places, props.environmentId);
+        const viewer = props.viewer.person.id;
+        return here?.place.environments.some(
+          (environment) => Local.whose(environment, viewer) === "member",
+        )
+          ? { workspaceId: here.place.workspace.id }
+          : undefined;
+      },
+    },
   },
   // An open menu and an old complaint are not worth restoring.
   restore: false,
 }).make({
-  init: () => ({ menu: null, findError: null }),
+  init: () => ({ menu: null, findError: null, localError: null }),
   update: {
     RequestedOpenMenu: ($, { menu }) => $.evolve({ menu }),
     // A menu that asks to close after another has opened is already closed.
@@ -222,6 +302,26 @@ export const EnvironmentBarNoDeps = Html.component({
         ).pipe(Command.asNoop),
       ),
     FailedFind: ($, { message }) => $.evolve({ findError: message }),
+    PickedNewLocal: ($) => {
+      const { viewer, places, environmentId } = $.props;
+      const here =
+        viewer._tag === "SignedIn" ? find(places, environmentId) : undefined;
+      return here === undefined
+        ? $.model
+        : $.evolve({ localError: null }).run(
+            OpenLocal.make({ workspaceId: here.place.workspace.id }).pipe(
+              Command.afterRefetch("10 seconds"),
+            ),
+          );
+    },
+    OpenedLocal: ($, { environmentId }) =>
+      $.evolve({ localError: null }).run(
+        Router.push(
+          AppRoute,
+          AppRoute.Overview({ params: { environmentId } }),
+        ).pipe(Command.asNoop),
+      ),
+    FailedOpenLocal: ($, { message }) => $.evolve({ localError: message }),
   },
   view: (h, model) => {
     const { environmentId, viewer, places, now } = h.props;
@@ -314,21 +414,100 @@ export const EnvironmentBarNoDeps = Html.component({
 
     // The environments of the workspace shown, hosted first and then those
     // a machine has linked, as the menu lists them.
+    // The person's own local environment first, made or not, then other
+    // members', then the shared ones a machine has linked.
+    const me = viewer._tag === "SignedIn" ? viewer.person.id : undefined;
+    const members = AsyncResult.isSuccess(h.queries.members)
+      ? h.queries.members.value
+      : undefined;
     const withLinks = (here?.place.environments ?? []).map((environment) => ({
       environment,
       link: linkOf(environment),
+      whose: Local.whose(environment, me),
     }));
-    const hosted = withLinks.filter(({ link }) => link === undefined);
-    const linked = withLinks.flatMap(({ environment, link }) =>
-      link === undefined ? [] : [{ environment, link }],
+    const hosted = withLinks.filter(
+      ({ link, whose }) => link === undefined && whose === "shared",
     );
+    const mine = withLinks.find(({ whose }) => whose === "mine");
+    const linked = [
+      ...withLinks.filter(({ whose }) => whose === "member"),
+      ...withLinks.filter(
+        ({ link, whose }) => link !== undefined && whose === "shared",
+      ),
+    ];
 
-    // With sign-in off there is no directory: the environment is linked
-    // while a machine is listening to it.
-    const localLink =
-      viewer._tag === "SignedIn"
-        ? undefined
-        : Linked.linkOf(null, presenceOf(environmentId));
+    /** What an environment is called: another member's says whose. */
+    const ownerOf = (environment: Environment) =>
+      Local.whose(environment, me) === "member"
+        ? Local.ownerName(environment, members)
+        : undefined;
+    const labelOf = (environment: Environment) => {
+      const owner = ownerOf(environment);
+      return owner === undefined
+        ? environment.name
+        : `${environment.name} · ${owner}`;
+    };
+
+    /**
+     * How a local environment's machine stands, for the menu: one the
+     * directory knows no machine for, and presence was not asked of, has
+     * never been connected.
+     */
+    const menuConnection = (environment: Environment) => {
+      const connection = Local.connectionOf(
+        environment.machine,
+        presenceOf(environment.id),
+      );
+      return connection._tag === "Unknown"
+        ? ({ _tag: "Never" } as const)
+        : connection;
+    };
+
+    // How the shown environment's machine stands, when it is a local one
+    // (every one, with sign-in off) or a machine has linked it.
+    const shownConnection =
+      viewer._tag !== "SignedIn"
+        ? Local.connectionOf(null, presenceOf(environmentId))
+        : here !== undefined &&
+            (here.environment.localTo !== null ||
+              linkOf(here.environment) !== undefined)
+          ? Local.connectionOf(
+              here.environment.machine,
+              presenceOf(environmentId),
+            )
+          : undefined;
+
+    /**
+     * The bar's compact form of it, on every tab. A region whose words are
+     * read out when they change: it is there from the start, empty until
+     * presence answers, so the first answer is read out too.
+     */
+    const connectionStatus = (connection: Local.Connection) =>
+      h.span
+        .attrs({
+          role: "status",
+          "aria-live": "polite",
+          "data-slot": "machine-status",
+        })
+        .class(
+          cn(
+            "flex min-w-0 items-center gap-2 text-xs font-normal text-faint-foreground",
+          ),
+        )
+        .children(
+          connection._tag !== "Unknown" && [
+            Dot(h, {
+              tone: connection._tag === "Online" ? "success" : "none",
+            }),
+            (connection._tag === "Online" || connection._tag === "Offline") &&
+              Badge(h, { class: cn("max-w-40 truncate max-md:hidden") })
+                .attr("title", connection.machine)
+                .children(connection.machine),
+            h.span
+              .class(cn("truncate max-sm:hidden"))
+              .children(Local.connectionText(now, connection)),
+          ],
+        );
 
     const switchers = here !== undefined && [
       barMenu("workspaces", {
@@ -382,15 +561,26 @@ export const EnvironmentBarNoDeps = Html.component({
         label: "Environments",
         align: "start",
         items: [
-          ...[...hosted, ...linked].map(({ environment }) => ({
+          ...hosted.map(({ environment }) => ({
             value: environment.id,
-            label: environment.name,
+            label: labelOf(environment),
+          })),
+          mine === undefined
+            ? { value: newLocal, label: Local.localLabel }
+            : { value: mine.environment.id, label: Local.localLabel },
+          ...linked.map(({ environment }) => ({
+            value: environment.id,
+            label: labelOf(environment),
           })),
           { value: "new", label: "New environment" },
         ],
+        onPicked: (value) =>
+          value === newLocal
+            ? EnvironmentBarMessage.PickedNewLocal()
+            : undefined,
         trigger: (menu) =>
           MenuTrigger(h, menu, { variant: "ghost", class: switcher })
-            .attr("aria-label", `Environment: ${here.environment.name}`)
+            .attr("aria-label", `Environment: ${labelOf(here.environment)}`)
             .children(
               Dot(h, {
                 tone: environmentTone(
@@ -401,14 +591,42 @@ export const EnvironmentBarNoDeps = Html.component({
               h.span
                 .class(cn("max-w-40 truncate max-sm:max-w-20"))
                 .children(here.environment.name),
+              ownerOf(here.environment) !== undefined &&
+                h.span
+                  .class(
+                    cn(
+                      "max-w-28 truncate font-normal text-muted-foreground max-md:hidden",
+                    ),
+                  )
+                  .children(ownerOf(here.environment)),
               Icons.Chevrons(h),
             ),
         popup: (menu) => {
+          /** What an item says after its name: its slug, or its machine. */
+          const after = (
+            environment: Environment,
+            link: Linked.Link | undefined,
+          ) => {
+            if (link !== undefined) {
+              return [machineTag(link), linkWords(link)];
+            }
+            if (environment.localTo !== null) {
+              return h.span
+                .class(cn("ml-auto pl-4 text-xs text-faint-foreground"))
+                .children(
+                  Local.connectionText(now, menuConnection(environment)),
+                );
+            }
+            return Code(h, {
+              class: cn("ml-auto pl-4 text-faint-foreground"),
+            }).children(environment.slug);
+          };
           const item = (
             environment: Environment,
             link: Linked.Link | undefined,
-          ) =>
-            MenuLinkItem(h, menu, {
+          ) => {
+            const owner = ownerOf(environment);
+            return MenuLinkItem(h, menu, {
               value: environment.id,
               href: overview(environment.id),
               class: cn(environment.id === environmentId && "font-medium"),
@@ -421,11 +639,26 @@ export const EnvironmentBarNoDeps = Html.component({
               .children(
                 Dot(h, { tone: environmentTone(environment, link) }),
                 environment.name,
-                link === undefined
-                  ? Code(h, {
-                      class: cn("ml-auto pl-4 text-faint-foreground"),
-                    }).children(environment.slug)
-                  : [machineTag(link), linkWords(link)],
+                owner !== undefined &&
+                  h.span
+                    .class(cn("max-w-28 truncate text-muted-foreground"))
+                    .children(owner),
+                after(environment, link),
+              );
+          };
+          // The person's own, before it is made: picking it makes it.
+          const notMade = () =>
+            MenuItem(h, menu, { value: newLocal })
+              .key(newLocal)
+              .attr("data-slot", "new-local")
+              .children(
+                Dot(h, { tone: "none" }),
+                Local.localLabel,
+                h.span
+                  .class(cn("ml-auto pl-4 text-xs text-faint-foreground"))
+                  .children(
+                    h.isRunning(OpenLocal) ? "opening…" : "not connected",
+                  ),
               );
           return [
             hosted.length > 0 &&
@@ -433,13 +666,15 @@ export const EnvironmentBarNoDeps = Html.component({
                 MenuLabel(h, menu, { group: "hosted" }).children("Hosted"),
                 hosted.map(({ environment }) => item(environment, undefined)),
               ),
-            linked.length > 0 &&
-              MenuGroup(h, menu, { group: "linked" }).children(
-                MenuLabel(h, menu, { group: "linked" }).children(
-                  "Linked from a machine",
-                ),
-                linked.map(({ environment, link }) => item(environment, link)),
+            MenuGroup(h, menu, { group: "linked" }).children(
+              MenuLabel(h, menu, { group: "linked" }).children(
+                "Linked from a machine",
               ),
+              mine === undefined
+                ? notMade()
+                : item(mine.environment, mine.link),
+              linked.map(({ environment, link }) => item(environment, link)),
+            ),
             MenuSeparator(h, menu),
             MenuLinkItem(h, menu, {
               value: "new",
@@ -453,6 +688,7 @@ export const EnvironmentBarNoDeps = Html.component({
           ];
         },
       }),
+      shownConnection !== undefined && connectionStatus(shownConnection),
     ];
 
     const account =
@@ -509,12 +745,8 @@ export const EnvironmentBarNoDeps = Html.component({
                 Dot(h, { tone: "warning" }),
                 "local",
                 Badge(h).children("Sign-in off"),
-                localLink !== undefined && [
-                  machineTag(localLink),
-                  h.span
-                    .class(cn("text-xs font-normal text-faint-foreground"))
-                    .children(Linked.linkText(now, localLink)),
-                ],
+                shownConnection !== undefined &&
+                  connectionStatus(shownConnection),
               ),
           h.span.class(cn("flex-1")),
           h.form
@@ -559,10 +791,23 @@ export const EnvironmentBarNoDeps = Html.component({
           .class(cn("px-5 pb-2 text-right text-xs text-destructive"))
           .attr("role", "alert")
           .children(model.findError),
+      model.localError !== null &&
+        h.p
+          .class(cn("px-5 pb-2 text-xs text-destructive"))
+          .attr("role", "alert")
+          .children(
+            `Your local environment could not be opened. ${model.localError}`,
+          ),
     );
   },
 });
 
 export const EnvironmentBar = EnvironmentBarNoDeps.pipe(
-  Component.provide([SignOut.layer, FindRequest.layer, GetPresence.layer]),
+  Component.provide([
+    SignOut.layer,
+    FindRequest.layer,
+    OpenLocal.layer,
+    GetPresence.layer,
+    ListMembers.layer,
+  ]),
 );

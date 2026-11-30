@@ -42,6 +42,7 @@ describe("OverviewPage", () => {
       now,
       ingest,
       freshness: "live",
+      local: null,
     });
 
   it.effect("sums up the window: received, delivered, failed, response", () =>
