@@ -58,6 +58,7 @@ import {
 import { OperatorListValue } from "@durablehooks/tenancy/domain/OperatorListValue";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as Alchemy from "alchemy";
 import {
   Config,
@@ -80,7 +81,7 @@ const repository = { owner: "durablehooks", repository: "durablehooks" };
 const usage = `${secretName}=you@example.com,them@example.com bun run bootstrap`;
 
 /** The workspace root, where Bun looks for `.env` files. */
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 
 /**
  * The `.env` files at the root that set the list. Bun loads them into the
