@@ -5,7 +5,7 @@
  * which names the `durablehooks` profile itself: the default profile is
  * someone's own account.
  *
- * It owns three things:
+ * It owns four things:
  *
  * - The operators' list: the `DURABLEHOOKS_OPERATORS` secret in the
  *   account's Secrets Store, which the admin and API Workers look up and
@@ -25,6 +25,14 @@
  *   GitHub, and nobody sees it.
  * - The GitHub environment `production`, which only `main` may deploy
  *   from, and its secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+ * - The Slack webhooks CI deploys with: the secrets
+ *   `DURABLEHOOKS_SLACK_WEBHOOK_URL` and, optionally,
+ *   `DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL` on `production`, from the
+ *   variables of the same names in the shell (`SlackInputs`), checked first.
+ *   Both are optional: one given is set, one not given is removed, so the
+ *   run says the whole of it, and running the bootstrap without them turns
+ *   Slack off at the next deploy. They are the only resources that are not
+ *   protected (below), since removing them is what leaving them out asks.
  *
  * Its state is in Cloudflare's state store, as `prod`'s is, so it is not
  * tied to one laptop: `bun alchemy state bootstrap --backend cloudflare` is
@@ -33,7 +41,7 @@
  * name the Workers look it up by, and the secret's name is theirs too
  * (`OperatorListSecretName`), so the two stacks cannot drift apart.
  *
- * Every resource is protected: a plan that would delete or replace one,
+ * Every other resource is protected: a plan that would delete or replace one,
  * `alchemy destroy` included, stops before anything is applied. Deleting
  * any of them would stop the service or its deploys. The secret was made
  * by hand before this stack existed, so it is adopted, whoever made it:
@@ -65,11 +73,13 @@ import {
   ConfigProvider,
   Effect,
   Layer,
+  Option,
   Redacted,
   Result,
   Schema,
 } from "effect";
 import { ciDeployPolicies } from "./src/CiDeployToken.ts";
+import * as SlackInputs from "./src/SlackInputs.ts";
 
 /** The one stage, as `bun run bootstrap` names it. */
 const stage = "prod";
@@ -80,21 +90,55 @@ const repository = { owner: "durablehooks", repository: "durablehooks" };
 /** How to run it, for every message that stops it. */
 const usage = `${secretName}=you@example.com,them@example.com bun run bootstrap`;
 
+/** How to run it with Slack. */
+const usageWithSlack = `${SlackInputs.urlName}=https://hooks.slack.com/services/... ${usage}`;
+
 /** The workspace root, where Bun looks for `.env` files. */
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 /**
- * The `.env` files at the root that set the list. Bun loads them into the
+ * The `.env` files at the root that set a variable. Bun loads them into the
  * environment before any code runs, `bun run` included, so the variable
  * alone cannot say it was typed in the shell: a local file left with a
- * development list would otherwise be written over the real one.
+ * development list, or a development channel's webhook, would otherwise be
+ * written over the real one.
  */
-const filesSettingTheList = (): ReadonlyArray<string> => {
-  const sets = new RegExp(`^\\s*(export\\s+)?${secretName}\\s*=`, "m");
+const filesSetting = (variable: string): ReadonlyArray<string> => {
+  const sets = new RegExp(`^\\s*(export\\s+)?${variable}\\s*=`, "m");
   return readdirSync(root)
     .filter((name) => name === ".env" || name.startsWith(".env."))
     .filter((name) => sets.test(readFileSync(join(root, name), "utf8")));
 };
+
+/** A variable from the shell, read past Alchemy's own configuration. */
+const fromShell = (variable: string) =>
+  Effect.gen(function* () {
+    return yield* Config.String(variable).pipe(Config.withDefault(""));
+  }).pipe(
+    Effect.provideServiceEffect(
+      ConfigProvider.ConfigProvider,
+      Effect.sync(() => ConfigProvider.fromEnv()),
+    ),
+    Effect.orDie,
+  );
+
+/** Stops the run if a `.env` file sets the variable. */
+const notFromAFile = (variable: string, howToRun: string) =>
+  Effect.gen(function* () {
+    const files = filesSetting(variable);
+    if (files.length > 0) {
+      return yield* Effect.die(
+        new Error(
+          [
+            `${files.join(", ")} at the workspace root sets ${variable}, and Bun loads it into every command, so it could have come from it instead of your shell.`,
+            `Remove ${variable} from it, and run the bootstrap again:`,
+            `  ${howToRun}`,
+            "Nothing was changed.",
+          ].join("\n"),
+        ),
+      );
+    }
+  });
 
 /**
  * The operators' list, from the environment of the process running the
@@ -103,28 +147,8 @@ const filesSettingTheList = (): ReadonlyArray<string> => {
  * Checked, and written in the form the Workers compare it in.
  */
 const operators = Effect.gen(function* () {
-  const files = filesSettingTheList();
-  if (files.length > 0) {
-    return yield* Effect.die(
-      new Error(
-        [
-          `${files.join(", ")} at the workspace root sets ${secretName}, and Bun loads it into every command, so the list could have come from it instead of your shell.`,
-          `Remove ${secretName} from it, and run the bootstrap again:`,
-          `  ${usage}`,
-          "Nothing was changed.",
-        ].join("\n"),
-      ),
-    );
-  }
-  const text = yield* Effect.gen(function* () {
-    return yield* Config.String(secretName).pipe(Config.withDefault(""));
-  }).pipe(
-    Effect.provideServiceEffect(
-      ConfigProvider.ConfigProvider,
-      Effect.sync(() => ConfigProvider.fromEnv()),
-    ),
-    Effect.orDie,
-  );
+  yield* notFromAFile(secretName, usage);
+  const text = yield* fromShell(secretName);
   const decoded = Schema.decodeUnknownResult(OperatorListValue)(text);
   if (Result.isFailure(decoded)) {
     const { message } = decoded.failure;
@@ -147,6 +171,32 @@ const operators = Effect.gen(function* () {
   return Redacted.make(Schema.encodeSync(OperatorListValue)(decoded.success));
 });
 
+/**
+ * The Slack webhooks, from the shell and never from a file, as the list is,
+ * and checked (`SlackInputs`). Neither is no Slack.
+ */
+const slack = Effect.gen(function* () {
+  yield* notFromAFile(SlackInputs.urlName, usageWithSlack);
+  yield* notFromAFile(SlackInputs.alertsUrlName, usageWithSlack);
+  const decoded = SlackInputs.decode({
+    url: yield* fromShell(SlackInputs.urlName),
+    alertsUrl: yield* fromShell(SlackInputs.alertsUrlName),
+  });
+  if (Result.isFailure(decoded)) {
+    return yield* Effect.die(
+      new Error(
+        [
+          decoded.failure,
+          "Give the channel's incoming webhook, or leave both unset for no Slack, and run the bootstrap again:",
+          `  ${usageWithSlack}`,
+          "Nothing was changed.",
+        ].join("\n"),
+      ),
+    );
+  }
+  return decoded.success;
+});
+
 export default Alchemy.Stack(
   "DurablehooksBootstrap",
   {
@@ -165,6 +215,7 @@ export default Alchemy.Stack(
       );
     }
     const list = yield* operators;
+    const webhooks = yield* slack;
     const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
 
     yield* Cloudflare.SecretsStore.Secret("OperatorList", {
@@ -200,6 +251,31 @@ export default Alchemy.Stack(
       value: Redacted.make(accountId),
     });
 
-    return { ciToken: token.name, environment: production.htmlUrl };
+    // Set when given, and removed when not: a resource left out of a run is
+    // deleted, which is why these two are not protected.
+    const slackSecrets = [
+      ["SlackWebhookUrl", SlackInputs.urlName, webhooks.url],
+      ["SlackAlertsWebhookUrl", SlackInputs.alertsUrlName, webhooks.alertsUrl],
+    ] as const;
+    for (const [id, name, value] of slackSecrets) {
+      if (Option.isSome(value)) {
+        yield* GitHub.Secret(id, {
+          ...repository,
+          environment: production,
+          name,
+          value: value.value,
+        }).pipe(Alchemy.RemovalPolicy.destroy());
+      }
+    }
+
+    return {
+      ciToken: token.name,
+      environment: production.htmlUrl,
+      slack: Option.isSome(webhooks.url)
+        ? Option.isSome(webhooks.alertsUrl)
+          ? "set, with alerts apart"
+          : "set"
+        : "not set: notices are not posted",
+    };
   }).pipe(Alchemy.RemovalPolicy.protect()),
 );

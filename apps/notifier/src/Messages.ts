@@ -1,0 +1,135 @@
+/**
+ * What the notifier does with one message off the notices queue: read the
+ * notice, announce it (`Announcer`: look up, word, post), and then
+ * acknowledge the message, or hand it back to be tried again later.
+ *
+ * The Worker gives it the announcer; this decides what becomes of each
+ * message, so that is tested without a queue. Each message is settled on
+ * its own, as the dispatcher settles its own: one notice Slack will not
+ * take now never sends the others round again, the ones already posted
+ * included, which would post them twice.
+ *
+ * - Not a notice (it does not decode): logged as an error and acked. It is
+ *   our own wire format, so this is a bug, but a notice is never worth a
+ *   message that comes round for ever.
+ * - Posted, or refused by Slack for good (the announcer logs that): acked.
+ * - Slack could not take it now (`SlackUnavailable`), or anything else
+ *   failed or broke: retried, after `retryDelaySeconds`.
+ * - Out of tries: logged as an error and acked, which is the end of it.
+ *
+ * The numbers. Slack's incoming webhooks are down, or limiting a channel,
+ * for minutes at a time, and now and then for an hour. Each try waits
+ * twice as long as the one before, from 15 seconds to at most 15 minutes,
+ * and never less than a 429's `Retry-After`: 15 s, 30 s, 1, 2, 4 and 8
+ * minutes, then 15 minutes four times. Ten retries (`maxRetries`, which
+ * is also the consumer's setting) is about an hour and a quarter in all:
+ * long enough to ride out most of Slack's incidents, short enough that a
+ * notice that does arrive is still news. A notice is not worth keeping
+ * past that, so the queue has no dead-letter queue.
+ */
+import { SlackUnavailable } from "@durablehooks/notices/application/Slack";
+import type { Notice } from "@durablehooks/notices/domain/Notice";
+import { NoticeMessage } from "@durablehooks/notices-queue/NoticeQueueResource";
+import { Cause, Effect, Option, Result, Schema } from "effect";
+
+/** A message as the queue hands it over. */
+export interface Message {
+  /** The queue's identifier of the message. */
+  readonly id: string;
+  readonly body: unknown;
+  /** How many times it has been delivered, this time included: from 1. */
+  readonly attempts: number;
+  readonly ack: () => void;
+  readonly retry: (options: { readonly delaySeconds: number }) => void;
+}
+
+/** How many times a message is tried again after its first delivery. */
+export const maxRetries = 10;
+
+/** The shortest and the longest wait before a message is tried again. */
+const firstDelaySeconds = 15;
+const longestDelaySeconds = 15 * 60;
+
+/**
+ * How long to wait before the next try, after the `attempts`-th failed:
+ * twice the last wait, from 15 seconds to 15 minutes, and never less than
+ * Slack asked for (also at most 15 minutes).
+ */
+export const retryDelaySeconds = (
+  attempts: number,
+  retryAfterSeconds: number | null,
+): number =>
+  Math.min(
+    Math.max(
+      firstDelaySeconds * 2 ** Math.max(attempts - 1, 0),
+      retryAfterSeconds ?? 0,
+    ),
+    longestDelaySeconds,
+  );
+
+const decodeNotice = Schema.decodeUnknownResult(NoticeMessage);
+
+const isUnavailable = Schema.is(SlackUnavailable);
+
+/** What Slack asked for, if the failure was Slack's and it asked. */
+const retryAfterOf = (cause: Cause.Cause<unknown>): number | null =>
+  Option.match(Cause.findErrorOption(cause), {
+    onNone: () => null,
+    onSome: (error) => (isUnavailable(error) ? error.retryAfterSeconds : null),
+  });
+
+export const make = <E>(options: {
+  /** Looks up, words and posts a notice: `Announcer.announce`. */
+  readonly announce: (notice: Notice) => Effect.Effect<void, E>;
+}) => {
+  const handle = Effect.fn("Notifier.message")(function* (message: Message) {
+    yield* Effect.annotateCurrentSpan({
+      "durablehooks.notice.message": message.id,
+      "durablehooks.notice.attempts": message.attempts,
+    });
+    const decoded = decodeNotice(message.body);
+    if (Result.isFailure(decoded)) {
+      yield* Effect.logError(
+        "a message on the notices queue is not a notice; it is dropped",
+      ).pipe(
+        Effect.annotateLogs({
+          "durablehooks.notice.message": message.id,
+          "durablehooks.notice.reason": decoded.failure.message,
+        }),
+      );
+      return message.ack();
+    }
+    const notice = decoded.success;
+    yield* options.announce(notice).pipe(
+      Effect.matchCauseEffect({
+        onSuccess: () => Effect.sync(() => message.ack()),
+        onFailure: (cause) =>
+          message.attempts > maxRetries
+            ? Effect.logError(
+                `a notice could not be posted in ${message.attempts} tries; it is dropped`,
+                cause,
+              ).pipe(
+                Effect.annotateLogs("durablehooks.notice.kind", notice._tag),
+                Effect.andThen(Effect.sync(() => message.ack())),
+              )
+            : Effect.logWarning(
+                "a notice could not be posted; it will be tried again",
+                cause,
+              ).pipe(
+                Effect.annotateLogs("durablehooks.notice.kind", notice._tag),
+                Effect.andThen(
+                  Effect.sync(() =>
+                    message.retry({
+                      delaySeconds: retryDelaySeconds(
+                        message.attempts,
+                        retryAfterOf(cause),
+                      ),
+                    }),
+                  ),
+                ),
+              ),
+      }),
+    );
+  });
+  return handle;
+};

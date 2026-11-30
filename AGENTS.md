@@ -30,8 +30,8 @@ are quicker still.
   the bootstrap stack to check it: it changes the real account and
   repository.
 - `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/meter`,
-  `apps/api`, `apps/admin`, `packages/api`, `alchemy.run.ts`: the
-  integration file for that path.
+  `apps/notifier`, `apps/api`, `apps/admin`, `packages/api`,
+  `alchemy.run.ts`: the integration file for that path.
   `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
   is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
   sign-in, workspaces, keys, slugs, local environments and `dh login`; `admin.test.ts` is the
@@ -46,6 +46,9 @@ are quicker still.
   environment's last usage), and `usage-object.test.ts` the object's side alone (its
   reports, re-sending, settling, a purge's final reports), on a stack of
   its own with a probe Worker in the meter's place.
+  `notices.test.ts` is notices through the stack (a sign-up and a new
+  workspace, the queue, the notifier, what reaches a stand-in for Slack,
+  and that nothing private does).
 - `acme/`: `bun test acme`, which runs the whole loop against a model of
   the service. To see it against the real thing, run it beside a local
   stack (`acme/README.md`); never deploy it to check it.
@@ -124,6 +127,11 @@ apps/          thin deployables: wiring only, no business rules
                  letters, writes them to the ledger and settles each
                  environment (`Batches.ts` decides, `MeterWorker.ts`
                  wires)
+  notifier/      Worker: takes notices off their queue, looks up what
+                 each needs (`DirectoryFacts.ts`), words it and posts it
+                 to Slack; the only Worker that reads the Slack settings
+                 (`Messages.ts` decides ack or retry, `NotifierWorker.ts`
+                 wires), docs/notices.md
   admin/         Worker: the control plane, for whoever runs the hosted
                  service, on its own origin: the admin API, operators'
                  sign-in, the operator log, the narrowing of an
@@ -158,6 +166,12 @@ contexts/      bounded contexts: pure domain and use cases
                  keep a dead letter) and `UsageReads` (totals, series,
                  workspaces, environments over a `UsageRange` and a
                  `UsageScope`), docs/usage.md
+  notices/       what the service tells whoever runs it, as data: the
+                 `Notice` union (`SignedUp`, `WorkspaceCreated`), each
+                 kind's channel (`growth` or `alerts`) and its wording
+                 (`Wording.ts`); the ports `Notices` (producers send,
+                 never failing) and `Slack` (the notifier posts), and the
+                 notifier's use case, `Announcer`, docs/notices.md
 adapters/      implementations of the contexts' ports
   sqlite/        Drizzle on SQLite: Durable Object storage, or a file;
                  the delivery, routing and usage contexts' ports. The
@@ -175,6 +189,13 @@ adapters/      implementations of the contexts' ports
                  made locally and looked up when deployed
                  (`OperatorListSecret.ts`), read through a 30-second
                  cache (`CachedOperatorList.ts`)
+  notices-queue/ the notices queue every producer binds
+                 (`NoticeQueueResource.ts`) and the `Notices` port on it
+                 (`QueuedNotices.ts`: bounded, logs and drops a notice it
+                 cannot send)
+  slack/         the `Slack` port on Slack's incoming webhooks: the
+                 settings and their check (`SlackSettings.ts`), the post,
+                 and which answers are tried again (`SlackWebhooks.ts`)
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
   api/           the HttpApi contract, the control plane's own contract
@@ -646,7 +667,13 @@ tests set. The API, ingest and admin Workers all read that switch.
   an operator has not disabled (`disabled_accounts`). Disabling writes that
   row, then deletes the account's sessions; with no session cached in a
   cookie, nothing else is checked per request. A database or an operators'
-  list that cannot answer is a 503 from the hook, never a yes.
+  list that cannot answer is a 503 from the hook, never a yes. A new
+  account and a new workspace are announced (docs/notices.md): `Auth.ts`
+  sends `SignedUp`, with which of the three let the address in
+  (`SignInPolicy.admission`), from `user.create.after`, in the background,
+  and `WorkspaceCreated` from the organization plugin's
+  `afterCreateOrganization`, on the notices queue. Neither can fail or
+  hold up what it announces.
 - **The control database** is one D1 database. Better Auth owns its tables
   (users, sessions, organizations, members, device codes) and migrates them
   when the stack deploys. Ours (`environments`, `api_keys`, `operator_log`,
@@ -1163,7 +1190,22 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
 - **An integration file that wants a canary says so.** `Stack.make` takes
   `canary: { url, token }` and sets the two settings from it, or removes
   them: the files share one process, and one file's settings would
-  otherwise reach the next. Every other file's stack has no canary.
+  otherwise reach the next. Every other file's stack has no canary. Slack
+  is the same: `slack: { url, alertsUrl? }`, a stand-in on this machine
+  (`notices.test.ts`), and every other file's notifier posts nothing.
+- **A notice never fails, or holds up, what it announces.** A producer
+  sends through `Notices`, which logs and drops what it cannot queue
+  within a second. In a Better Auth hook, outside any fiber, hand the send
+  to Better Auth's `runInBackground` when the hook is given a context
+  (Alchemy keeps the request alive for it with `waitUntil`), as
+  `user.create.after` does; a hook given none, as the organization
+  plugin's are, waits for the bounded send. A notice carries no tenant's
+  data (docs/notices.md, "Privacy"): never a webhook's body or headers, a
+  key, a token, a destination's URL or name, or a query string.
+- **Only the notifier holds a Slack webhook.** The address is the
+  channel's credential: it is read as `Redacted`, the HTTP client's own
+  span (which would record it) is off for those requests, and no error,
+  log or check's message repeats it.
 - **`HttpApi.middleware` covers only groups added before it.** Add new
   groups above `.middleware(Authentication)` in `packages/api/src/Api.ts`,
   or they are served without it.

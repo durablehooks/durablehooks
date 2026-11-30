@@ -468,5 +468,6 @@ export default ApiWorker.make(
     Effect.provide(Auth.layer),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
     Effect.provide(Cloudflare.SecretsStore.ReadSecretBinding),
+    Effect.provide(Cloudflare.Queues.WriteQueueBinding),
   ),
 );

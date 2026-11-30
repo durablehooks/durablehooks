@@ -323,6 +323,32 @@ stack or CI's token. Under `bun run dev` the same two variables work. Plain `htt
 accepted only to `localhost` or `127.0.0.1`, deployed or not: the token is
 sent with every request.
 
+### Slack
+
+The notifier Worker posts notices to Slack: who signed up, each new
+workspace (docs/notices.md has every kind). The deploy also posts one line
+per run there: deployed, failed or not run, with the commit, who pushed
+it, and a link to the run. Two settings of the `production` environment,
+both secrets, both passed by the deploy:
+
+- `DURABLEHOOKS_SLACK_WEBHOOK_URL`: the channel's incoming webhook, for
+  everything.
+- `DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL`: optional, a second channel's,
+  for alerts only.
+
+Neither is set by hand: the bootstrap stack sets them, from the shell
+(below). Neither set is no Slack: the notifier logs what it would have
+posted, and the deploy tells nobody. Each must be Slack's own address,
+`https://hooks.slack.com/...`; the bootstrap and the deploy both stop on
+anything else. Changing either needs a deploy of `prod`. Under
+`bun run dev` the same two variables work, and plain `http` is accepted
+there only to `localhost` or `127.0.0.1`.
+
+To make a webhook: in Slack, create an app for the workspace
+(api.slack.com/apps, From scratch), turn on Incoming Webhooks, and add one
+for the channel. The address it gives is the channel's credential: keep it
+in the shell you run the bootstrap from, and nowhere else.
+
 ### The bootstrap stack
 
 What `prod` is deployed into, and cannot make for itself, is a stack of
@@ -330,7 +356,8 @@ its own, `bootstrap/bootstrap.run.ts`, run by hand from a laptop, never by
 CI. It owns the operators' list; CI's Cloudflare token, an account API
 token named `durablehooks-ci-deploy`; and the repository's `production`
 environment, from which only `main` may deploy, with the secrets
-`CLOUDFLARE_API_TOKEN` (that token) and `CLOUDFLARE_ACCOUNT_ID`. Its state
+`CLOUDFLARE_API_TOKEN` (that token) and `CLOUDFLARE_ACCOUNT_ID`, and the
+Slack webhooks, when it is given them. Its state
 is in Cloudflare's state store, beside `prod`'s, so any laptop signed in
 to the account can run it.
 
@@ -340,7 +367,12 @@ default one is someone's own account, and the stage, `prod`, the only one
 it has. Both need the operators in the shell, as `DURABLEHOOKS_OPERATORS`:
 it is read from there and from no file. Unset, empty, or with an entry
 that is not an address, the run stops before anything is planned, so a
-run can never empty the list. Alchemy prefers `CLOUDFLARE_API_TOKEN` and
+run can never empty the list. The Slack webhooks are optional, read from
+the shell the same way, as `DURABLEHOOKS_SLACK_WEBHOOK_URL` and
+`DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL`: each one given is set on
+`production`, and each one left out is removed from it, so give them on
+every run that should keep Slack on. The run's output says whether Slack
+is set. Alchemy prefers `CLOUDFLARE_API_TOKEN` and
 `GITHUB_TOKEN` in the shell to the profile, so leave them unset unless
 they are meant.
 
@@ -355,8 +387,10 @@ stays the same, and the deploy after the merge has what it needs. CI
 cannot use the OAuth sign-in a laptop does: there is no browser, and with
 `CI` set Alchemy reads `CLOUDFLARE_API_TOKEN` instead.
 
-Every resource of the bootstrap is protected: a plan that would delete or
-replace one, `alchemy destroy` included, stops before anything is applied.
+Every resource of the bootstrap but the two Slack secrets is protected: a
+plan that would delete or replace one, `alchemy destroy` included, stops
+before anything is applied. The Slack secrets are removed when they are
+left out, which is what leaving them out asks for.
 
 ### Setting it up, once
 
@@ -382,9 +416,11 @@ replace one, `alchemy destroy` included, stops before anything is applied.
    bun alchemy profile edit --profile durablehooks --add GitHub --config bootstrap/bootstrap.run.ts
    ```
 
-3. Run the bootstrap, with the operators' addresses:
+3. Run the bootstrap, with the operators' addresses, and the Slack
+   channel's webhook if notices should be posted (see "Slack" above):
 
    ```bash
+   DURABLEHOOKS_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/... \
    DURABLEHOOKS_OPERATORS=you@example.com,them@example.com bun run bootstrap
    ```
 

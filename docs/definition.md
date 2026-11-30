@@ -97,6 +97,8 @@ nothing is looked up).
 | Meter Worker       | Takes usage reports off their queue, writes them to the ledger, and tells each object which hours the ledger holds, so it stops sending them.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Dispatch queue     | Carries one message per delivery from an environment to the dispatcher.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Dispatcher Worker  | Takes deliveries off the queue, sends each one, and reports the attempt back to the environment. Objects decide and record; they never send HTTP themselves, because an invocation may hold only six outgoing connections.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Notices queue      | Carries notices for whoever runs the service (a sign-up, a new workspace) from the Workers that see them to the notifier (docs/notices.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Notifier Worker    | Takes notices off their queue, looks up what each needs in the control database, words it and posts it to Slack. The only Worker that holds a Slack webhook.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | R2 (later)         | Cold storage for old payloads.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 Tenancy follows from this. Creating a workspace writes rows to the control
@@ -190,6 +192,18 @@ edge).
   admin Worker reads it server-side. A repeat is counted, not wrong:
   delivery is at least once. It does not cover `dh listen` (a Worker
   cannot be the listening machine) or what only an operator does.
+
+- Notices tell whoever runs the service what matters, in Slack
+  (docs/notices.md). A notice is data, from a context of its own
+  (`contexts/notices`): the Worker that sees something happen puts it on
+  the notices queue, and the notifier Worker words it and posts it to the
+  growth channel (sign-ups, new workspaces, and later milestones, what
+  operators did and a daily digest) or the alerts channel (later: checks
+  that found something wrong, errors). Producers never call Slack, so a
+  request never waits on it and objects still make no outgoing calls;
+  only the notifier holds a webhook. A notice carries identifiers, names,
+  counts and times, never a tenant's data. Each deploy of `prod` also
+  posts one line, its outcome, to the same channel.
 
 ## Milestones
 
@@ -435,6 +449,18 @@ Each ends in something that runs.
   several megabytes there. The same holds for watchers, and for an upgrade
   passed through the web Worker's service binding, which the dashboard's
   socket depends on.
+
+- **A notice is best effort.** One that cannot be put on its queue
+  within a second is logged and dropped, so its sign-up or workspace is
+  never held up; one Slack will not take for about an hour and a quarter
+  (ten tries) is dropped too; and the queue delivers at least once, so a
+  notice can now and then be posted twice. A sign-up's notice is sent
+  after the answer, but a new workspace's is waited for (a queue send of a
+  few milliseconds, at most a second): the organization plugin's hook is
+  given nothing to hand it to in the background.
+- **The Slack webhooks are set only by the bootstrap.** Running it
+  without `DURABLEHOOKS_SLACK_WEBHOOK_URL` removes the secret, and the
+  next deploy posts nothing, deploys included.
 
 ## Open questions
 

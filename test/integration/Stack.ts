@@ -9,7 +9,9 @@
  *
  * A file that reads a canary says where it is (`canary`), and every other
  * file is deployed with none: the files share one process, so the settings
- * one file set would otherwise reach the next.
+ * one file set would otherwise reach the next. Slack is the same: a file
+ * that stands in for it says where (`slack`), and every other file's
+ * notifier posts nothing.
  *
  * The environment object's console is captured from before the deploy
  * (`objectLog`), so a test can see what the object said: that an instance
@@ -44,6 +46,8 @@ export const make = (
   options: {
     /** The canary the admin Worker reads: its origin and its token. */
     readonly canary?: { readonly url: string; readonly token: string };
+    /** The webhooks the notifier posts to: everything, and alerts if apart. */
+    readonly slack?: { readonly url: string; readonly alertsUrl?: string };
   } = {},
 ) => {
   // Built as a deploy builds it, whatever the shell running the tests says.
@@ -55,6 +59,17 @@ export const make = (
     // Put back when the file ends, as every variable a file sets is.
     setting("DURABLEHOOKS_CANARY_URL", options.canary.url);
     setting("DURABLEHOOKS_CANARY_TOKEN", options.canary.token);
+  }
+  if (options.slack === undefined) {
+    delete process.env["DURABLEHOOKS_SLACK_WEBHOOK_URL"];
+    delete process.env["DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL"];
+  } else {
+    setting("DURABLEHOOKS_SLACK_WEBHOOK_URL", options.slack.url);
+    if (options.slack.alertsUrl === undefined) {
+      delete process.env["DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL"];
+    } else {
+      setting("DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL", options.slack.alertsUrl);
+    }
   }
   const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
     providers: Cloudflare.providers(),

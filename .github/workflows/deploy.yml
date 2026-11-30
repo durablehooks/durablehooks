@@ -124,11 +124,72 @@ jobs:
       # and the screens say so; one alone stops the deploy.
       DURABLEHOOKS_CANARY_URL: ${{ vars.DURABLEHOOKS_CANARY_URL }}
       DURABLEHOOKS_CANARY_TOKEN: ${{ secrets.DURABLEHOOKS_CANARY_TOKEN }}
+      # Slack, where the notifier Worker posts notices (docs/notices.md):
+      # the channel for everything, and optionally one for alerts. The
+      # bootstrap stack sets both secrets, or removes them. Read when the
+      # stack is built and bound to the notifier as secrets; unset (empty)
+      # is no Slack. The last step below posts this deploy's outcome to the
+      # first, when it is set.
+      DURABLEHOOKS_SLACK_WEBHOOK_URL: ${{ secrets.DURABLEHOOKS_SLACK_WEBHOOK_URL }}
+      DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL: ${{ secrets.DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
       - name: Check the credentials are set
         run: bun alchemy provider check-env
       # No address is passed: the stack gives each Worker the ones it needs.
+      # Its output is kept as well as shown, so the step after can tell a
+      # refusal by Cloudflare from any other failure; `pipefail` keeps the
+      # deploy's own exit status through `tee`.
       - name: Deploy
-        run: bun alchemy deploy --stage prod --yes
+        id: deploy
+        shell: bash
+        run: |
+          set -o pipefail
+          bun alchemy deploy --stage prod --yes 2>&1 | tee "$RUNNER_TEMP/deploy.log"
+      # One line to the Slack channel, whatever happened: deployed, failed
+      # or never run, which commit, who pushed it, and the run. A failure
+      # Cloudflare refused (a 403, an authentication error) most likely
+      # means CI's token lacks a permission the stack now needs
+      # (bootstrap/src/CiDeployToken.ts), so the line says so. Every value
+      # reaches the script as a variable and the JSON is built by `jq`,
+      # never by putting `${{ }}` into the script, so a commit message
+      # cannot become a command. It never fails the job.
+      - name: Tell Slack
+        if: ${{ always() }}
+        continue-on-error: true
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.deploy.outcome }}
+          SHA: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$DURABLEHOOKS_SLACK_WEBHOOK_URL" ]; then
+            echo "No Slack webhook is set; nothing to tell."
+            exit 0
+          fi
+          case "$OUTCOME" in
+            success) headline="prod deployed" ;;
+            failure) headline="prod failed to deploy" ;;
+            *) headline="prod was not deployed: an earlier step failed or the run was cancelled" ;;
+          esac
+          hint=""
+          if [ "$OUTCOME" = "failure" ] && [ -f "$RUNNER_TEMP/deploy.log" ] &&
+            grep -qiE '\b403\b|forbidden|authentication error' "$RUNNER_TEMP/deploy.log"; then
+            hint=" Cloudflare refused part of it: CI's token may lack a permission the stack now needs. Add it in bootstrap/src/CiDeployToken.ts and run the bootstrap (CONTRIBUTING.md)."
+          fi
+          subject=$(git log -1 --format=%s "$SHA" 2>/dev/null || echo "(commit message unavailable)")
+          jq -n \
+            --arg headline "$headline" \
+            --arg sha "${SHA:0:7}" \
+            --arg subject "$subject" \
+            --arg actor "$ACTOR" \
+            --arg run "$RUN_URL" \
+            --arg hint "$hint" \
+            'def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+             { text: "\($headline): `\($sha)` \($subject | esc), pushed by \($actor | esc). <\($run)|The run>.\($hint)" }' |
+            curl --silent --show-error --fail --max-time 10 \
+              --header "content-type: application/json" \
+              --data @- "$DURABLEHOOKS_SLACK_WEBHOOK_URL" ||
+            echo "Slack could not be told; the deploy's outcome stands."

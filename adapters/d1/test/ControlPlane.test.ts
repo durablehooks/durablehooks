@@ -215,6 +215,35 @@ describe("Who may sign up", () => {
   );
 
   it.effect(
+    "says why an address may sign up, the deployment's list first, and nothing for one that may not",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* SignInPolicy;
+        const allowlist = yield* SignUpAllowlist;
+        yield* allowlist.allow(operator, { email: "new@example.test" });
+        // On the deployment's list and added too: the list is asked first.
+        yield* allowlist.allow(operator, { email: "listed@example.test" });
+
+        const answers = yield* Effect.forEach(
+          [
+            "Listed@example.test",
+            "new@example.test",
+            "founder@example.test",
+            "stranger@example.test",
+          ],
+          policy.admission,
+        );
+
+        expect(answers).toEqual([
+          Option.some("listed"),
+          Option.some("added"),
+          Option.some("operator"),
+          Option.none(),
+        ]);
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
+  it.effect(
     "an operators' list that cannot be read is never a yes, and the other lists still answer",
     () =>
       Effect.gen(function* () {

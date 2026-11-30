@@ -16,6 +16,7 @@
         "@durablehooks/ingest": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/meter": "workspace:*",
+        "@durablehooks/notifier": "workspace:*",
         "@durablehooks/routing": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "@durablehooks/usage": "workspace:*",
@@ -84,6 +85,20 @@
         "@types/bun": "catalog:",
       },
     },
+    "adapters/notices-queue": {
+      "name": "@durablehooks/notices-queue",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alchemy.run/cloudflare": "catalog:",
+        "@durablehooks/notices": "workspace:*",
+        "alchemy": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "adapters/secrets-store": {
       "name": "@durablehooks/secrets-store",
       "version": "0.0.0",
@@ -92,6 +107,18 @@
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "alchemy": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
+    "adapters/slack": {
+      "name": "@durablehooks/slack",
+      "version": "0.0.0",
+      "dependencies": {
+        "@durablehooks/notices": "workspace:*",
         "effect": "catalog:",
       },
       "devDependencies": {
@@ -150,6 +177,8 @@
         "@durablehooks/d1": "workspace:*",
         "@durablehooks/environment": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/notices": "workspace:*",
+        "@durablehooks/notices-queue": "workspace:*",
         "@durablehooks/secrets-store": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "alchemy": "catalog:",
@@ -262,6 +291,24 @@
         "@types/bun": "catalog:",
       },
     },
+    "apps/notifier": {
+      "name": "@durablehooks/notifier",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alchemy.run/cloudflare": "catalog:",
+        "@durablehooks/d1": "workspace:*",
+        "@durablehooks/notices": "workspace:*",
+        "@durablehooks/notices-queue": "workspace:*",
+        "@durablehooks/slack": "workspace:*",
+        "@durablehooks/tenancy": "workspace:*",
+        "alchemy": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "apps/web": {
       "name": "@durablehooks/web",
       "version": "0.0.0",
@@ -298,6 +345,7 @@
         "@alchemy.run/cloudflare": "catalog:",
         "@alchemy.run/github": "catalog:",
         "@durablehooks/secrets-store": "workspace:*",
+        "@durablehooks/slack": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "alchemy": "catalog:",
         "effect": "catalog:",
@@ -308,6 +356,18 @@
     },
     "contexts/delivery": {
       "name": "@durablehooks/delivery",
+      "version": "0.0.0",
+      "dependencies": {
+        "@durablehooks/kernel": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
+    "contexts/notices": {
+      "name": "@durablehooks/notices",
       "version": "0.0.0",
       "dependencies": {
         "@durablehooks/kernel": "workspace:*",
@@ -537,9 +597,17 @@
 
     "@durablehooks/meter": ["@durablehooks/meter@workspace:apps/meter"],
 
+    "@durablehooks/notices": ["@durablehooks/notices@workspace:contexts/notices"],
+
+    "@durablehooks/notices-queue": ["@durablehooks/notices-queue@workspace:adapters/notices-queue"],
+
+    "@durablehooks/notifier": ["@durablehooks/notifier@workspace:apps/notifier"],
+
     "@durablehooks/routing": ["@durablehooks/routing@workspace:contexts/routing"],
 
     "@durablehooks/secrets-store": ["@durablehooks/secrets-store@workspace:adapters/secrets-store"],
+
+    "@durablehooks/slack": ["@durablehooks/slack@workspace:adapters/slack"],
 
     "@durablehooks/sqlite": ["@durablehooks/sqlite@workspace:adapters/sqlite"],
 

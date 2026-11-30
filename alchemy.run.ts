@@ -21,6 +21,14 @@
  * Worker writes them to the ledger and tells each object what it holds
  * (docs/usage.md). It and the dispatcher consume queues and serve nothing.
  *
+ * Notices for whoever runs the service (a sign-up, a new workspace) go on
+ * the notices queue, which the API Worker sends to; the notifier Worker
+ * takes them off and posts them to Slack (docs/notices.md). It is the one
+ * Worker given the Slack settings, `DURABLEHOOKS_SLACK_WEBHOOK_URL` and
+ * `DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL`, read from the environment the
+ * stack is deployed from; neither set is no Slack. It, too, serves
+ * nothing.
+ *
  * The admin Worker is the control plane, for whoever runs the hosted
  * service, on an origin of its own. It binds the API Worker for sign-in,
  * the control database for its log and its use cases, the ledger for what
@@ -58,6 +66,7 @@ import * as Web from "@durablehooks/web/Build";
 import * as DevTools from "@durablehooks/web/DevTools";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import MeterWorker from "@durablehooks/meter/MeterWorker";
+import NotifierWorker from "@durablehooks/notifier/NotifierWorker";
 import EnvironmentHostLive, {
   EnvironmentHost,
 } from "@durablehooks/environment/EnvironmentHost";
@@ -97,6 +106,7 @@ export default Alchemy.Stack(
     const api = yield* ApiWorker;
     yield* DispatcherWorker;
     yield* MeterWorker;
+    yield* NotifierWorker;
     // A web module that does not build stops the stack from starting.
     yield* Effect.promise(() => Web.build({ devtools }));
     const web = yield* WebWorker;

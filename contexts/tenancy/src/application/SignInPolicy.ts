@@ -13,6 +13,10 @@
  * read keeps out only addresses nothing else allows. An account may be
  * signed in unless an operator disabled it.
  *
+ * `admission` is the first question asked another way: not whether, but
+ * why (`SignUpAdmission`), so the sign-up can be announced with it.
+ * `mayCreateAccount` is whether it has an answer.
+ *
  * Neither question has an operator behind it: they are asked on behalf of
  * whoever is signing up or in. A failure to read the database or the
  * operators' list is a `PersistenceError`, which the sign-in system must
@@ -21,6 +25,7 @@
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, Effect, Layer, Option } from "effect";
 import { normalizeAddress } from "../domain/Operator.ts";
+import type { SignUpAdmission } from "../domain/SignUpAdmission.ts";
 import type { SignupPolicy } from "../domain/SignupPolicy.ts";
 import type { UserId } from "../domain/UserId.ts";
 import { Operators } from "./Operators.ts";
@@ -30,6 +35,14 @@ import { SignUpAllowlistRepository } from "./SignUpAllowlistRepository.ts";
 export class SignInPolicy extends Context.Service<
   SignInPolicy,
   {
+    /**
+     * Why an account may be created for this address, or `None` if it may
+     * not be.
+     */
+    readonly admission: (
+      email: string,
+    ) => Effect.Effect<Option.Option<SignUpAdmission>, PersistenceError>;
+
     /** Whether an account may be created for this address. */
     readonly mayCreateAccount: (
       email: string,
@@ -49,15 +62,23 @@ export class SignInPolicy extends Context.Service<
         const allowlist = yield* SignUpAllowlistRepository;
         const people = yield* PeopleRepository;
         const operators = yield* Operators;
+        const admission = Effect.fn("SignInPolicy.admission")(function* (
+          email: string,
+        ): Effect.fn.Return<Option.Option<SignUpAdmission>, PersistenceError> {
+          if (configured.allows(email)) {
+            return Option.some("listed");
+          }
+          if (Option.isSome(yield* allowlist.find(normalizeAddress(email)))) {
+            return Option.some("added");
+          }
+          return (yield* operators.isOperator(email))
+            ? Option.some("operator")
+            : Option.none();
+        });
+
         const mayCreateAccount = Effect.fn("SignInPolicy.mayCreateAccount")(
           function* (email: string) {
-            if (configured.allows(email)) {
-              return true;
-            }
-            if (Option.isSome(yield* allowlist.find(normalizeAddress(email)))) {
-              return true;
-            }
-            return yield* operators.isOperator(email);
+            return Option.isSome(yield* admission(email));
           },
         );
 
@@ -67,7 +88,11 @@ export class SignInPolicy extends Context.Service<
           },
         );
 
-        return SignInPolicy.of({ mayCreateAccount, mayStartSession });
+        return SignInPolicy.of({
+          admission,
+          mayCreateAccount,
+          mayStartSession,
+        });
       }),
     );
 }
