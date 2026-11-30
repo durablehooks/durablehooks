@@ -309,15 +309,17 @@ environment, passed by the deploy:
 - `DURABLEHOOKS_CANARY_TOKEN`, a secret: the token Acme was deployed with
   (its `ACME_REPORT_TOKEN`).
 
-```bash
-gh variable set DURABLEHOOKS_CANARY_URL --env production --body https://acme.<account>.workers.dev
-gh secret set DURABLEHOOKS_CANARY_TOKEN --env production
-```
+Neither is set by hand. Acme has a bootstrap of its own,
+`bootstrap/acme.run.ts`, run with `bun run bootstrap:acme` and the profile
+of Acme's account, never the `durablehooks` one. It makes the token Acme's
+CI deploys with, the report token, the `acme` environment and everything in
+it, and these two settings, together (`acme/README.md`, "Setting up
+production, once").
 
 Both or neither: one alone stops the deploy, and with neither the tab says
 the deployment has no canary. Changing either needs a deploy of `prod`,
-unlike the operators' list. Neither touches the bootstrap stack or CI's
-token. Under `bun run dev` the same two variables work. Plain `http` is
+unlike the operators' list. Neither touches the service's own bootstrap
+stack or CI's token. Under `bun run dev` the same two variables work. Plain `http` is
 accepted only to `localhost` or `127.0.0.1`, deployed or not: the token is
 sent with every request.
 

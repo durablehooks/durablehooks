@@ -100,12 +100,22 @@ documented schedule to show anything; under `1,1` they settle in seconds.
 ## Setting up production, once
 
 Acme's `prod` stage is deployed by `.github/workflows/acme.yml` on every
-push to `main` that changes it, into the owner's **personal** Cloudflare
-account, never the service's.
+push to `main` that changes it, into a Cloudflare account that is **not**
+the service's (someone's own), so it reaches the service only as a customer
+can.
+
+What that deploy needs and cannot make for itself is a stack of its own,
+`bootstrap/acme.run.ts`, run by hand from a laptop, as the service's own
+bootstrap is (CONTRIBUTING.md, "The bootstrap stack"). It makes the token
+CI deploys with, a random report token, the `acme` environment on GitHub
+with every secret and variable the workflow reads, and the two settings the
+service's deploy reads to show the report in the control plane. Nothing is
+set by hand, and no secret is ever shown.
 
 ### 1. An environment and a key in the hosted service
 
-Signed in to the hosted service as yourself:
+Acme is a customer, so it needs what any customer has. Signed in to the
+hosted service as yourself:
 
 ```bash
 dh login --api-url https://api.durablehooks.workers.dev
@@ -119,79 +129,81 @@ The key may read and replay the environment's requests and deliveries and
 read and apply its routing, which is everything Acme does; it can do nothing
 in any other environment.
 
-### 2. A Cloudflare token for the personal account
+### 2. An Alchemy profile for Acme's account
 
-In the personal account's dashboard, under **My Profile > API Tokens >
-Create Token**, make a custom token for that account with exactly what a
-deploy of Acme does (the same groups the service's own CI token has, less
-Queues, which Acme does not use):
+The bootstrap runs with the Alchemy profile signed in to Acme's account:
+the default one, unless `--profile` names another. Never the `durablehooks`
+profile, which is the service's account. The profile needs:
 
-- **Account > Workers Scripts > Edit**: the Worker, its cron, and the state
-  store, itself a Worker that CI reads the stack's state through
-- **Account > D1 > Edit**: the ledger
-- **Account > Secrets Store > Edit**: CI reads the state store's credentials
-  from the account's Secrets Store, and Cloudflare refuses that binding to a
-  token that can only read
+- Cloudflare, signed in with OAuth and All Scopes, and on Cloudflare's
+  consent page Account API Token Provisioning turned on (under Sensitive
+  scopes, off by default): the bootstrap makes an account token.
+- GitHub, through the GitHub CLI (`gh auth login` first), as someone who
+  administers the repository.
 
-Note the account's id (on the account's **Workers & Pages** page).
+```bash
+bun alchemy profile edit --reconfigure Cloudflare
+bun alchemy profile edit --add GitHub --config bootstrap/acme.run.ts
+```
 
 ### 3. Alchemy's state store in that account
 
-Once, from a laptop, with an Alchemy profile signed in to the personal
-account (`bun alchemy profile edit --profile acme --add Cloudflare`):
-
 ```bash
-bun alchemy state bootstrap --backend cloudflare --profile acme
+bun alchemy state bootstrap --backend cloudflare
 ```
 
-It makes the state store's Worker and its secrets in that account. CI never
-makes one: a deploy there that finds none fails.
+It makes the state store's Worker and its secrets in that account, or
+brings an older one up to this Alchemy's version. CI never makes one: a
+deploy there that finds none fails. **In an account other projects use,
+mind the upgrade:** a store brought up to a newer version refuses an older
+Alchemy, so every project that keeps its state there must be on an Alchemy
+at least as new before it deploys again.
 
-### 4. The `acme` environment on GitHub
+### 4. The bootstrap
 
-The workflow reads its credentials and settings from a GitHub environment
-named `acme`, which only `main` may deploy from:
-
-```bash
-gh api -X PUT repos/durablehooks/durablehooks/environments/acme \
-  --input - <<'EOF'
-{ "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true } }
-EOF
-gh api -X POST repos/durablehooks/durablehooks/environments/acme/deployment-branch-policies \
-  -f name=main -f type=branch
-
-gh secret set ACME_CLOUDFLARE_API_TOKEN --env acme      # the token from step 2
-gh secret set ACME_CLOUDFLARE_ACCOUNT_ID --env acme     # the account id
-gh secret set ACME_API_KEY --env acme                   # the dh_ key from step 1
-openssl rand -hex 32 | tee /dev/stderr | gh secret set ACME_REPORT_TOKEN --env acme
-
-gh variable set ACME_API_URL --env acme --body https://api.durablehooks.workers.dev
-gh variable set ACME_ENVIRONMENT_ID --env acme --body env_...
-```
-
-Keep the report token printed by the last secret: the service needs it too.
-`ACME_RETRY_SECONDS`, `ACME_VOLUME`, `ACME_STEADY_SAMPLE` and
-`ACME_FETCH_BUDGET` may be set the same way, as variables; unset, the
-defaults apply.
-
-Then run the workflow once by hand (`gh workflow run acme.yml`), or push a
-change to `acme/`. It deploys, ticks once, and fails if the report cannot be
-read. Its log prints Acme's address, `https://acme.<account>.workers.dev`.
-
-### 5. Showing the report in the control plane
-
-The service's own deploy reads the report from Acme and shows it in the
-control plane. Give the `production` environment the address and the same
-token:
+With the environment's id and key from step 1, and the address Acme will be
+served at, which is `https://acme.<subdomain>.workers.dev` with the
+account's `workers.dev` subdomain (on the account's **Workers & Pages**
+page):
 
 ```bash
-gh variable set DURABLEHOOKS_CANARY_URL --env production --body https://acme.<account>.workers.dev
-gh secret set DURABLEHOOKS_CANARY_TOKEN --env production   # the same value as ACME_REPORT_TOKEN
+ACME_API_URL=https://api.durablehooks.workers.dev \
+ACME_ENVIRONMENT_ID=env_... \
+ACME_API_KEY=dh_... \
+ACME_URL=https://acme.<subdomain>.workers.dev \
+  bun run bootstrap:acme
 ```
 
-The next deploy of the service picks them up.
+`bun run bootstrap:acme:plan` shows what it would do first. What it is
+given is checked before anything is planned. It makes:
+
+- an account token, `acme-ci-deploy`, with exactly what a deploy of Acme
+  does (`bootstrap/src/AcmeCiToken.ts`: Workers Scripts, D1 and Secrets
+  Store, all Write);
+- the report token, at random, kept in the stack's state;
+- the `acme` environment, which only `main` may deploy from, with the
+  secrets `ACME_CLOUDFLARE_API_TOKEN`, `ACME_CLOUDFLARE_ACCOUNT_ID`,
+  `ACME_REPORT_TOKEN` and `ACME_API_KEY` and the variables `ACME_API_URL`
+  and `ACME_ENVIRONMENT_ID`;
+- on the `production` environment, the variable `DURABLEHOOKS_CANARY_URL`
+  and the secret `DURABLEHOOKS_CANARY_TOKEN`, the same report token.
+
+A key is shown once, and Alchemy compares what it is given with what it
+last wrote, so a later run needs the same four again; give a new key to
+replace the old one. `ACME_RETRY_SECONDS`, `ACME_VOLUME`,
+`ACME_STEADY_SAMPLE` and `ACME_FETCH_BUDGET` are not the bootstrap's: set
+them as variables of the `acme` environment if the defaults will not do
+(`gh variable set ACME_VOLUME --env acme --body 2`).
+
+### 5. Deploy
+
+Run the workflow once by hand (`gh workflow run acme.yml`), or push a change
+to `acme/`. It deploys, ticks once, and fails if the report cannot be read.
+The service's next deploy binds the two settings, and the control plane's
+Canary tab shows the report.
 
 ## By hand
 
-`bun run acme:deploy --profile acme` deploys `prod` from a laptop, with
-the same settings in the environment as the workflow sets.
+`bun run acme:deploy` deploys `prod` from a laptop, with the same settings
+in the environment as the workflow sets, into the account of the profile it
+is run with.

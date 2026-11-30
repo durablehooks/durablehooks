@@ -191,7 +191,13 @@ bootstrap/     the bootstrap stack (`bootstrap.run.ts`, `bun run bootstrap`):
                what `prod` is deployed into and cannot make for itself, run
                by hand: the operators' list, CI's Cloudflare token and its
                permissions (`src/CiDeployToken.ts`), the GitHub
-               environment CI deploys from. Its own package, which nothing
+               environment CI deploys from. Beside it, Acme's own
+               (`acme.run.ts`, `bun run bootstrap:acme`, run with the
+               profile of Acme's account): the token Acme's CI deploys
+               with (`src/AcmeCiToken.ts`), the report token, the `acme`
+               environment and what is in it, and the canary's two
+               settings on `production`, from four things it is told
+               (`src/AcmeSettings.ts`). Its own package, which nothing
                imports
 acme/          Acme, the canary: a customer of the hosted service, as a
                stack of its own (`acme.run.ts`) deployed into another
