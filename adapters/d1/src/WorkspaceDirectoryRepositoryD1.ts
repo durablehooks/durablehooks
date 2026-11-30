@@ -8,6 +8,10 @@
  * identifier to break ties; a page's cursor is the last workspace's
  * identifier, whose place is looked up inside the same statement.
  *
+ * A workspace's members are read with the marks an operator judges an
+ * account by (disabled, last active), from subqueries of the same
+ * statement, as `PeopleRepositoryD1` reads a person.
+ *
  * Several workspaces by identifier (`findMany`) go as one JSON text value,
  * read with `json_each`, as `OwnersD1.ts` sends its lists: D1 binds at most
  * 100 values to a statement, in one statement however long. Counting is
@@ -17,13 +21,15 @@
  */
 import { failAs } from "@durablehooks/kernel/PersistenceError";
 import { WorkspaceDirectoryRepository } from "@durablehooks/tenancy/application/WorkspaceDirectoryRepository";
+import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
+import { WorkspaceMemberEntry } from "@durablehooks/tenancy/domain/WorkspaceMemberEntry";
 import { WorkspaceSummary } from "@durablehooks/tenancy/domain/WorkspaceSummary";
-import { and, desc, eq, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, type SQL, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
-import { organization, StoredDate } from "./authTables.ts";
+import { member, organization, StoredDate, user } from "./authTables.ts";
 import { ControlDatabase } from "./ControlDatabase.ts";
-import * as WorkspaceMembership from "./WorkspaceMembership.ts";
+import { disabledAccounts } from "./schema.ts";
 
 const decodeRows = Schema.decodeUnknownEffect(
   Schema.Array(
@@ -33,6 +39,18 @@ const decodeRows = Schema.decodeUnknownEffect(
       createdAt: StoredDate,
       memberCount: Schema.Int,
       environmentCount: Schema.Int,
+    }),
+  ),
+);
+
+const decodeMembers = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      userId: UserId,
+      email: Schema.String,
+      role: Schema.String,
+      disabledAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
+      lastActiveAt: Schema.NullOr(StoredDate),
     }),
   ),
 );
@@ -58,7 +76,6 @@ export const layer = Layer.effect(
   WorkspaceDirectoryRepository,
   Effect.gen(function* () {
     const db = yield* ControlDatabase;
-    const { membersOf } = yield* WorkspaceMembership.make;
 
     const list = Effect.fn("WorkspaceDirectoryRepository.list")(
       function* (query: {
@@ -128,12 +145,39 @@ export const layer = Layer.effect(
       failAs("WorkspaceDirectoryRepository.count"),
     );
 
+    const membersOf = Effect.fn("WorkspaceDirectoryRepository.membersOf")(
+      function* (id: WorkspaceId, limit: number) {
+        // Joined and subqueried, not read by a list of members: one
+        // statement binding two values, however many members there are.
+        const rows = yield* db
+          .select({
+            userId: member.userId,
+            email: user.email,
+            role: member.role,
+            disabledAt: disabledAccounts.disabledAt,
+            lastActiveAt: sql`(select max("session"."updatedAt") from "session" where "session"."userId" = "member"."userId")`,
+          })
+          .from(member)
+          .innerJoin(user, eq(user.id, member.userId))
+          .leftJoin(
+            disabledAccounts,
+            eq(disabledAccounts.userId, member.userId),
+          )
+          .where(eq(member.organizationId, id))
+          .orderBy(asc(member.createdAt), asc(member.id))
+          .limit(limit);
+        const decoded = yield* decodeMembers(rows);
+        return decoded.map((row) => new WorkspaceMemberEntry(row));
+      },
+      failAs("WorkspaceDirectoryRepository.membersOf"),
+    );
+
     return WorkspaceDirectoryRepository.of({
       list,
       find,
       findMany,
       count,
-      membersOf: (id, limit) => membersOf(id, limit),
+      membersOf,
     });
   }),
 );

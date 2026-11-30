@@ -26,6 +26,7 @@ import { Effect, Schema } from "effect";
 import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
+import { eventually, holds } from "../../support/Eventually.ts";
 import { journey } from "../../support/Journey.ts";
 import { attemptsUntilFailed, OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
@@ -66,6 +67,11 @@ const routed = Effect.gen(function* () {
   );
   expect((yield* dh.run("apply")).code).toBe(0);
   return { open, acme, environment, receiver, dh };
+});
+
+/** `dh deliveries get --json`: only whether the delivery has settled. */
+const Settling = Schema.Struct({
+  delivery: Schema.Struct({ status: Schema.String }),
 });
 
 /** `dh tail`, started and watching. */
@@ -252,6 +258,22 @@ journey(
   Effect.gen(function* () {
     const { dh } = yield* routed;
     const before = yield* dh.json(Accepted.Accepted, "send", "stripe");
+    // Its delivery is sent after it is stored. Until that has settled it is
+    // not yet "before": an attempt made once `dh tail` watches is news, and
+    // is rightly printed, with the request it is for.
+    const [delivery = ""] = before.deliveries;
+    yield* eventually(
+      Effect.flatMap(
+        dh.json(Settling, "deliveries", "get", delivery),
+        (found) =>
+          holds(
+            "the earlier delivery to be settled",
+            found,
+            (shown) => shown.delivery.status !== "pending",
+          ),
+      ),
+      { what: "the earlier delivery to be settled", within: "30 seconds" },
+    );
     const tail = yield* tailing(dh);
     const after = yield* dh.json(Accepted.Accepted, "send", "stripe");
     yield* tail.line(new RegExp(`-->  ${after.id}`), "15 seconds");

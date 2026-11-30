@@ -8,6 +8,7 @@
  * program holds it. Never its token, which would let them act as the person.
  */
 import { Schema } from "effect";
+import { EnvironmentEntry } from "./EnvironmentEntry.ts";
 import { UserId } from "./UserId.ts";
 import { WorkspaceId } from "./Workspace.ts";
 
@@ -30,7 +31,10 @@ export class Person extends Schema.Class<Person>(
   lastActiveAt: Schema.NullOr(Schema.DateTimeUtc),
 }) {}
 
-/** A workspace a person is in, and their role there. */
+/**
+ * A workspace a person is in, their role there, and its environments, so
+ * an operator goes from a person to what they work on in one step.
+ */
 export class PersonWorkspace extends Schema.Class<PersonWorkspace>(
   "@durablehooks/tenancy/PersonWorkspace",
 )({
@@ -38,6 +42,8 @@ export class PersonWorkspace extends Schema.Class<PersonWorkspace>(
   name: Schema.String,
   /** The sign-in system's name for it: `owner`, `admin` or `member`. */
   role: Schema.String,
+  /** Oldest first. */
+  environments: Schema.Array(EnvironmentEntry),
 }) {}
 
 /** One of a person's sessions: a browser, or a terminal `dh login` signed in. */

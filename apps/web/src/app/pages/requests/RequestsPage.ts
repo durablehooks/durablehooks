@@ -21,7 +21,7 @@ import {
   TableHeader,
   TableRow,
 } from "#ui/table";
-import { Filter } from "../../components/Filter.ts";
+import { Filter } from "#ui/filter";
 import { Filters, Pager } from "#ui/listing";
 import {
   DeliverySummary,

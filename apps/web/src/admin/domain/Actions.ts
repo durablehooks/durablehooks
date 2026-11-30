@@ -35,6 +35,12 @@ const actions: Readonly<Record<string, string>> = {
   "environment.delete": "Delete an environment",
 };
 
+/** Every action this app knows, by name, in the order a list offers them. */
+export const known: ReadonlyArray<{
+  readonly name: string;
+  readonly text: string;
+}> = Object.entries(actions).map(([name, text]) => ({ name, text }));
+
 /** An action's phrase, and whether it is one this app knows. */
 export const action = (
   name: string,
@@ -89,6 +95,14 @@ export const targetHref = (target: Target): string | null => {
       return null;
   }
 };
+
+/** Every way an action ends, in the order a filter offers them. */
+export const outcomeOrder: ReadonlyArray<Outcome> = [
+  "succeeded",
+  "failed",
+  "started",
+  "interrupted",
+];
 
 /** How an action ended, as a status shows it. */
 export const outcomes: Readonly<

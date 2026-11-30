@@ -244,17 +244,25 @@ runs it.
 Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
 the way in, the way out for an account that is not an operator's, or
-`pages/ControlPlane.ts`: the layout (the bar, the tabs, sign-out) and the
-screen the address names. It opens on `pages/overview/OverviewPage.ts`
-at `/`: every tenant's usage over a window in the address (figures
-against the window before, a chart, the directory's sizes, the busiest
-and most failing workspaces, storage, reports not recorded), from the
-ledger, a few minutes behind. Usage is always a read of its own beside
-the directory's (`queries/GetUsageOverview.ts`, `ListWorkspacesUsage`,
-`RankWorkspaces`, `GetWorkspaceUsage`, `GetEnvironmentUsage`, tagged
-`UsageTag`, read again each minute), so a screen draws from the
-directory and gains its numbers, and says so in one line when they cannot
-be read. `services/` holds the admin contract's client,
+`pages/ControlPlane.ts`: the layout (the bar with its find, the tabs,
+sign-out) and the screen the address names. It opens on
+`pages/overview/OverviewPage.ts` at `/`: every tenant's usage over a
+window in the address (figures against the window before, a chart, the
+directory's sizes, the busiest and most failing workspaces, storage,
+reports not recorded), from the ledger, a few minutes behind. Usage is
+always a read of its own beside the directory's
+(`queries/GetUsageOverview.ts`, `ListWorkspacesUsage`, `RankWorkspaces`,
+`GetWorkspaceUsage`, `GetEnvironmentUsage`, tagged `UsageTag`, read again
+each minute), so a screen draws from the directory and gains its numbers,
+and says so in one line when they cannot be read. The bar's find reads
+what was pasted as `Schema.Redacted`, reads it with `FindQuery.read` (the
+server's own reading), refuses an API key's secret where it was typed, and
+opens anything else at `/find?q=` with only what it was read as
+(`FindQuery.sent`: of an ingest URL its path to the slug, never its
+query), on a screen (`pages/find/FindPage.ts`) that reads the address's
+text the same way before asking, and goes straight to one thing found,
+replacing itself in the history, or lists several by kind. `services/`
+holds the admin contract's client,
 the three sign-in endpoints the admin origin passes on, and `Failure`;
 `components/` holds `Problem` (a list that could not be read, with a
 retry where nothing answered), `ReasonDialog` (the question before a
@@ -262,21 +270,27 @@ change: what will and will not happen, the reason the log keeps, and for
 what cannot be undone a word to type before it can be confirmed),
 `Search` (the field that narrows a list, kept in the address), `Marks`
 (Suspended, Disabled), `Delivery` (a delivery's status and last
-response, said apart from the dashboard's) and `Usage` (a window's
-figures, its chart, a database against its limit, a table of workspaces
-by usage); `domain/Usage.ts` usage in words: a meter read out of the
-ledger's record (missing is zero), the share failed, a figure against
-the window before (never a percentage of nothing), a window's words;
-`domain/Actions.ts` the
+response, said apart from the dashboard's), `History` (a detail
+screen's own rows of the operator log, from `ListLog` narrowed to its
+target, which carries `LogTag`, so a change made there shows at once) and
+`Usage` (a window's figures, its chart, a database against its limit, a
+table of workspaces by usage); `domain/Usage.ts` usage in words: a meter
+read out of the ledger's record (missing is zero), the share failed, a
+figure against the window before (never a percentage of nothing), a
+window's words; `domain/Actions.ts` the
 operator log in words, each action named and never claimed as done, and
 where its target's screen is; `domain/People.ts` "last active", said no
 more precisely than it is known. A list's detail screens are under its
 folder (`workspaces/WorkspacePage.ts`, `people/PersonPage.ts`), an
 environment is `environments/EnvironmentPage.ts`, and `tabOf` in
-`routes.ts` keeps the list's tab current on them. What the control plane
-shares with the dashboard is in the component library: `#ui/chart`
-(with `chartCeiling`), `#ui/trend` (a figure's move, an arrow only when
-it moved), `#ui/gauge` (a share of a limit), and `Format.storage`.
+`routes.ts` keeps the list's tab current on them. An environment's
+deliveries are a query of their own (`ListEnvironmentDeliveries`), a page
+at a time and narrowed to a state in the address; the Log's filters
+(operator, action, outcome, target) are in its address too, and paging
+keeps them. What the control plane shares with the dashboard is in the
+component library: `#ui/chart` (with `chartCeiling`), `#ui/trend` (a
+figure's move, an arrow only when it moved), `#ui/gauge` (a share of a
+limit), and `Format.storage`.
 
 Inside the site (`src/site`): `pages/` has one component per page, and the
 home page's sections under `pages/home/`; `components/` what pages share;
@@ -500,15 +514,23 @@ tests set. The API, ingest and admin Workers all read that switch.
   `OperatorLog.record`, which writes the action before doing it; sign-ins
   are recorded too. With sign-in off it refuses everything. Its use cases
   are in `contexts/tenancy` (`SignUpAllowlist`, `People`,
-  `TenantDirectory`), each taking the `Operator`, so none can run without
+  `TenantDirectory`, `Find`), each taking the `Operator`, so none can run without
   one; reads are not logged, changes are, with a dotted action name
-  (`person.disable`) and a target. An environment's own data it gets from
+  (`person.disable`) and a target. The log is read narrowed, if asked, to
+  an operator, an action, an outcome or a target (`GET /v1/log`), which is
+  a thing's history. `Find` (`GET /v1/directory/find`) takes whatever an
+  operator pasted, read by `FindQuery.read` (`contexts/tenancy/src/domain`),
+  which the control plane's app runs too, to refuse an API key's secret
+  before sending it; the Worker looks nothing up for one, and puts the
+  text in no span. An environment's own data it gets from
   the object, as the API Worker does, and copies into the admin contract's
   own Schemas field by field (`apps/admin/src/OperatorView.ts`): an operator
   is never shown a webhook's body or headers, nor any of a destination's URL
-  but its host, nor which machine listens (only whether one does). Never
+  but its host, nor a destination's name (the object's counts by
+  destination are added up by host, from the object's routing), nor which
+  machine listens (only whether one does). Never
   pass a public API type through to `AdminApi`. The directory's record
-  reaches an operator as `EnvironmentEntry` (`TenantDirectory.ts`), copied
+  reaches an operator as `EnvironmentEntry` (`domain/EnvironmentEntry.ts`), copied
   field by field from tenancy's `Environment` by `entryOf`, so a field added
   to `Environment`, such as its `machine`, reaches the control plane only
   if it is added there too.
@@ -730,7 +752,8 @@ site and the dashboard, and the linter holds every file to them.
   a file may be ahead of or behind it. The kit's components are
   controlled: the parent's Model holds whether a menu is open. Where a
   screen has several, wrap one in a small component that keeps that to
-  itself, as `app/components/Filter.ts` does.
+  itself, as `ui/filter.ts` does (the dashboard's lists and the control
+  plane's log both narrow with it).
 - Style with Tailwind classes, and write every class inside `cn(...)`:
   `h.div.class(cn("flex items-center gap-2"))`. `cn` settles conflicts, so
   a `class` option overrides a component's own classes, and it is where
@@ -860,10 +883,12 @@ As "Add a dashboard screen", in `apps/web/src/admin`:
    A command that changes something names `LogTag` in `invalidates`, as
    every change is in the operator log, and asks first with
    `ReasonDialog`. A list pages with `Pager` from `#ui/listing`, narrows
-   with `Search`, and says why it could not be read with `Problem`. A
-   detail screen keeps in its Model only which question is open, the
-   server's last error for it and what was typed to confirm one; the
-   thing itself stays in the query's result.
+   with `Search` (or, by a choice, `Filter` from `#ui/filter`), and says
+   why it could not be read with `Problem`. A detail screen keeps in its
+   Model only which question is open, the server's last error for it and
+   what was typed to confirm one; the thing itself stays in the query's
+   result. A detail screen of something operators act on shows its
+   `History`, which links to the Log narrowed to it (`historyHref`).
 4. Draw it from `pages/ControlPlane.ts`, in the screen switch and, if it
    has one, in `tabs`; a screen opened from a list goes under that tab in
    `tabOf`.
@@ -998,14 +1023,17 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   inside the transaction you hold, and split a list with
   `BoundParameters.chunks`. `BunDatabase` refuses past the same limit, so
   a unit test given the most a use case allows catches a statement that
-  would fail deployed. D1 has the same limit.
+  would fail deployed. D1 has the same limit: a read by a list there sends
+  the list as one JSON value (the next note).
 - **D1 has no transactions and no `db.batch` in this Drizzle build.** Every
   method of a control-database repository is one statement. Do not call
   `db.transaction` there: it dies at runtime. The ledger
   (`LedgerRepositoryD1.ts`) writes a batch in several statements, each
   harmless to repeat, and passes a list as one JSON value read with
   `json_each`, never as a value per row, so no statement binds more than
-  100; its tests' database refuses one that does (`usageSupport.ts`).
+  100; its tests' database refuses one that does (`usageSupport.ts`). The
+  control database's reads by a list (`findMany`, `listByWorkspaces`) send
+  theirs the same way.
 - **The control database sends a statement again after a transient
   failure,** below Drizzle and Better Auth alike (`adapters/d1/src/RetryingD1.ts`).
   Which failures count, and which allow a write to be repeated, is decided

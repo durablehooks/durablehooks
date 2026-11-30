@@ -11,7 +11,7 @@ interface ClassOption {
 }
 
 const item =
-  "inline-flex h-6 items-center gap-1 rounded-xs px-2.5 text-xs text-muted-foreground no-underline " +
+  "inline-flex h-6 items-center gap-1 rounded-xs px-2.5 text-xs whitespace-nowrap text-muted-foreground no-underline " +
   "transition-colors duration-150 hover:text-foreground";
 
 const current = "bg-accent font-medium text-foreground";

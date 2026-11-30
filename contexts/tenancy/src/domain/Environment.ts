@@ -11,7 +11,7 @@
  *
  * And the machine it was last listened to from (`LinkedMachine`), for its
  * tenants' list of environments. Operators are never shown which machine:
- * the control plane is given `EnvironmentEntry` (`TenantDirectory.ts`),
+ * the control plane is given `EnvironmentEntry` (`EnvironmentEntry.ts`),
  * which does not have the field.
  *
  * And whose local environment it is, if it is one (`localTo`): every

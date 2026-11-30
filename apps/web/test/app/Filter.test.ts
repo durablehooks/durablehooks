@@ -7,7 +7,7 @@ import { it } from "@durablehooks/testing/it";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Select, SelectEvents } from "@effect/ui-kit";
 import { Effect } from "effect";
-import { Filter, FilterEvents } from "../../src/app/components/Filter.ts";
+import { Filter, FilterEvents } from "#ui/filter";
 
 const choices = [
   { value: "", label: "All" },

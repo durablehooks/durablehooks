@@ -348,6 +348,17 @@ describe("WorkspacePage", () => {
         ).toHaveAttribute("href", "/people/usr_mara");
         s.expect(Locator.text("owner")).toExist();
         s.expect(Locator.text("member")).toExist();
+        // Each member's marks: last active as nearly as it is known, and
+        // the one an operator disabled.
+        s.expect(
+          HtmlLocator.role("columnheader", { name: "Last active" }),
+        ).toExist();
+        s.expect(Locator.text("Within the last day")).toHaveCount(2);
+        s.expect(Locator.text("No session")).toHaveCount(2);
+        s.expect(Locator.attr("data-slot", "disabled")).toHaveCount(1);
+        s.expect(Locator.attr("data-disabled", "")).toHaveText(
+          /jo@example.test.*Disabled/,
+        );
         s.expect(
           HtmlLocator.role("link", { name: "Workspaces" }),
         ).toHaveAttribute("href", "/workspaces");

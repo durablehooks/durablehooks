@@ -3,6 +3,7 @@
  * current choice, in one button that opens the choices. It keeps whether
  * it is open to itself and tells its screen only what was picked, so a
  * screen with three of them has no three sets of open and close to hold.
+ * The dashboard's lists and the control plane's log both narrow with it.
  */
 import { UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";

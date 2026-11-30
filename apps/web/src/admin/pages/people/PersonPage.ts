@@ -1,6 +1,7 @@
 /**
- * One person: their account, the workspaces they are in, and their
- * sessions, with what an operator can do to the account. Ending their
+ * One person: their account, the workspaces they are in with each one's
+ * environments, their sessions, and what operators did to the account
+ * before, with what an operator can do to it now. Ending their
  * sessions signs them out everywhere and they can sign in again;
  * disabling the account signs them out and keeps them out until it is
  * enabled. Neither touches their workspaces' webhooks or API keys, which
@@ -9,6 +10,7 @@
  * Of a session an operator is shown when it began and ends and what
  * program holds it: never its token.
  */
+import type { EnvironmentEntry } from "@durablehooks/tenancy/domain/EnvironmentEntry";
 import type {
   PersonDetail,
   PersonSession,
@@ -32,11 +34,11 @@ import {
 import { Button, buttonVariants } from "#ui/button";
 import { Code } from "#ui/code";
 import { Detail, Details } from "#ui/details";
+import { TextLink } from "#ui/link";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
 import { Dot, Status } from "#ui/status";
 import {
-  RowLink,
   Table,
   TableBody,
   TableCell,
@@ -45,7 +47,8 @@ import {
   TableHeader,
   TableRow,
 } from "#ui/table";
-import { DisabledBadge } from "../../components/Marks.ts";
+import { History, historyLength } from "../../components/History.ts";
+import { DisabledBadge, SuspendedBadge } from "../../components/Marks.ts";
 import { failureOf, Problem } from "../../components/Problem.ts";
 import {
   maxReasonLength,
@@ -53,8 +56,15 @@ import {
 } from "../../components/ReasonDialog.ts";
 import { lastActive, lastActiveMeans } from "../../domain/People.ts";
 import { GetPerson } from "../../queries/GetPerson.ts";
+import { ListLog } from "../../queries/ListLog.ts";
 import { LogTag, PeopleTag } from "../../queries/tags.ts";
-import { AdminRoute, href, workspaceHref } from "../../routes.ts";
+import {
+  AdminRoute,
+  environmentHref,
+  historyHref,
+  href,
+  workspaceHref,
+} from "../../routes.ts";
 import { AdminClient } from "../../services/AdminClient.ts";
 import * as Failure from "../../services/Failure.ts";
 
@@ -177,6 +187,13 @@ export const PersonPageNoDeps = Html.component({
       query: GetPerson,
       args: ({ props }) => ({ userId: props.route.params.userId }),
     },
+    history: {
+      query: ListLog,
+      args: ({ props }) => ({
+        target: { kind: "user", id: props.route.params.userId },
+        limit: historyLength,
+      }),
+    },
   },
 }).make({
   init: () => ({ asking: null, error: null, notice: null }),
@@ -258,15 +275,44 @@ export const PersonPageNoDeps = Html.component({
         BreadcrumbCurrent(h).children(current),
       );
 
+    const environmentItem = (environment: EnvironmentEntry) =>
+      h.li
+        .key(environment.id)
+        .class(cn("flex min-w-0 items-center gap-1.5"))
+        .attr(
+          "data-suspended",
+          environment.suspendedAt === null ? undefined : "",
+        )
+        .children(
+          TextLink(h, {
+            href: environmentHref(environment.id),
+            class: cn("truncate"),
+          }).children(environment.name),
+          Code(h, { class: cn("text-muted-foreground") }).children(
+            environment.slug,
+          ),
+          environment.suspendedAt !== null && SuspendedBadge(h),
+        );
+
+    // A row holds several links (the workspace and its environments), so
+    // it is not one link: each is its own.
     const workspaceRow = (workspace: PersonWorkspace) =>
-      TableRow(h, { link: true })
+      TableRow(h)
         .key(workspace.workspaceId)
         .children(
-          TableCell(h).children(
-            RowLink(h, {
+          TableCell(h, { class: cn("py-2") }).children(
+            TextLink(h, {
               href: workspaceHref(workspace.workspaceId),
               class: cn("font-medium"),
             }).children(workspace.name),
+            workspace.environments.length === 0
+              ? h.p
+                  .class(cn("mt-1 text-xs text-muted-foreground"))
+                  .children("No environments")
+              : h.ul
+                  .class(cn("mt-1 flex flex-col gap-1 text-xs"))
+                  .attr("aria-label", `Environments of ${workspace.name}`)
+                  .children(workspace.environments.map(environmentItem)),
           ),
           TableCell(h, {
             align: "end",
@@ -407,7 +453,8 @@ export const PersonPageNoDeps = Html.component({
         Section(h).children(
           SectionHeader(h, {
             title: "Workspaces",
-            description: "The workspaces they are a member of, and their role.",
+            description:
+              "The workspaces they are a member of, their role, and each workspace's environments.",
           }),
           TableFrame(h).children(
             detail.workspaces.length === 0
@@ -450,6 +497,12 @@ export const PersonPageNoDeps = Html.component({
                 ),
           ),
         ),
+        History(h, {
+          result: h.queries.history,
+          now,
+          log: historyHref({ kind: "user", id: person.id }),
+          noun: "person",
+        }),
         ReasonDialog(h, {
           key: "end-sessions",
           open: model.asking === "end-sessions",
@@ -534,6 +587,7 @@ export const PersonPageNoDeps = Html.component({
 export const PersonPage = PersonPageNoDeps.pipe(
   Component.provide([
     GetPerson.layer,
+    ListLog.layer,
     EndSessions.layer,
     DisablePerson.layer,
     EnablePerson.layer,

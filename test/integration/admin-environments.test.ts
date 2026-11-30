@@ -9,6 +9,11 @@
  * machine and sending what waited) and for a purge (the
  * socket closed, then every call refused by an instance constructed again
  * from the marker alone, ingest forgetting the slug it had cached).
+ *
+ * And it reads what an operator is shown of an environment's own data: its
+ * counts step by step and by destination host (never a destination's
+ * name), its deliveries narrowed and paged, and its history in the
+ * operator log.
  */
 import {
   afterAll as afterAllBun,
@@ -42,6 +47,8 @@ process.env["DURABLEHOOKS_AUTH"] = "true";
 // file is let in by an operator.
 process.env["DURABLEHOOKS_SIGNUP_ALLOWLIST"] = "operator@example.test";
 process.env["DURABLEHOOKS_OPERATORS"] = "operator@example.test";
+// A delivery to a destination that keeps failing fails in seconds, not a day.
+process.env["DURABLEHOOKS_RETRY_SECONDS"] = "1,1";
 
 const { test, stack } = Stack.make();
 
@@ -57,8 +64,12 @@ beforeAllBun(() => {
   destination = Bun.serve({
     port: 0,
     fetch: (request) => {
-      received.push(new URL(request.url).pathname);
-      return new Response("thanks");
+      const path = new URL(request.url).pathname;
+      received.push(path);
+      // A destination under `/fail` always fails.
+      return path.startsWith("/fail")
+        ? new Response("no", { status: 500 })
+        : new Response("thanks");
     },
   });
 });
@@ -700,5 +711,233 @@ test(
       expect(answer.text).not.toContain('"machine"');
     }
   }).pipe(Effect.scoped),
+  timeout,
+);
+
+const Hosts = Schema.Struct({
+  activity: Schema.Struct({
+    stepMillis: Schema.Number,
+    steps: Schema.Array(
+      Schema.Struct({ delivered: Schema.Number, failed: Schema.Number }),
+    ),
+    destinations: Schema.Array(
+      Schema.Struct({
+        host: Schema.NullOr(Schema.String),
+        delivered: Schema.Number,
+        failed: Schema.Number,
+        retried: Schema.Number,
+      }),
+    ),
+  }),
+});
+
+const DeliveryPage = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      status: Schema.String,
+      destinationHost: Schema.NullOr(Schema.String),
+    }),
+  ),
+  next: Schema.NullOr(Schema.String),
+});
+
+test(
+  "an operator is shown an environment's counts step by step and by host, its failed deliveries a page at a time, and its history",
+  Effect.gen(function* () {
+    const { cookie, api, environment } = yield* tenantEnvironment("hosts");
+    const params = { environmentId: environment.id };
+    const path = `/v1/directory/environments/${environment.id}`;
+    const named = "named-7f3a";
+    const port = destination.port;
+    // Two destinations on one host, and one on another that always fails.
+    const routing = (withBroken: boolean) =>
+      Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: {
+          [`${named}-a`]: { url: `http://localhost:${port}/ok/a?k=${named}` },
+          [`${named}-b`]: { url: `http://localhost:${port}/ok/b` },
+          ...(withBroken
+            ? { [`${named}-broken`]: { url: `http://127.0.0.1:${port}/fail` } }
+            : {}),
+        },
+        connections: [
+          { source: "stripe", destination: `${named}-a` },
+          { source: "stripe", destination: `${named}-b` },
+          ...(withBroken
+            ? [{ source: "stripe", destination: `${named}-broken` }]
+            : []),
+        ],
+      });
+    yield* api.routing.apply({ params, payload: routing(true) });
+    expect((yield* post(environment.slug)).status).toBe(200);
+    expect((yield* post(environment.slug)).status).toBe(200);
+
+    // Each delivery to the failing host fails once its two retries are used.
+    const failedPage = (query: string) =>
+      Effect.gen(function* () {
+        const sent = yield* admin(cookie, `${path}/deliveries?${query}`);
+        expect(sent.status).toBe(200);
+        return yield* Schema.decodeUnknownEffect(DeliveryPage)(json(sent));
+      });
+    // And the four to the host that answers settle on their own: the
+    // counts read below are exact only once every delivery has settled.
+    yield* Effect.all([
+      failedPage("status=failed"),
+      failedPage("status=delivered&limit=100"),
+    ]).pipe(
+      Effect.flatMap(([failed, settled]) =>
+        failed.items.length === 2 && settled.items.length === 4
+          ? Effect.void
+          : Effect.fail("not yet settled"),
+      ),
+      Effect.retry({ schedule: Schedule.spaced("500 millis"), times: 60 }),
+    );
+    const first = yield* failedPage("status=failed&limit=1");
+    const second = yield* failedPage(
+      `status=failed&limit=1&before=${first.next ?? ""}`,
+    );
+    const delivered = yield* failedPage("status=delivered&limit=100");
+    const shown = yield* admin(cookie, path);
+    const hosts = yield* Schema.decodeUnknownEffect(Hosts)(json(shown));
+
+    expect(first.items).toHaveLength(1);
+    expect(first.next).not.toBeNull();
+    expect(second.items).toHaveLength(1);
+    expect(second.next).toBeNull();
+    expect(second.items[0]?.id).not.toBe(first.items[0]?.id);
+    for (const item of [...first.items, ...second.items]) {
+      expect(item).toMatchObject({
+        status: "failed",
+        destinationHost: `127.0.0.1:${port}`,
+      });
+    }
+    expect(delivered.items).toHaveLength(4);
+    expect(hosts.activity.stepMillis).toBeGreaterThan(0);
+    expect(hosts.activity.steps.length).toBeGreaterThan(1);
+    expect(
+      hosts.activity.steps.reduce((sum, step) => sum + step.delivered, 0),
+    ).toBe(4);
+    expect(
+      hosts.activity.steps.reduce((sum, step) => sum + step.failed, 0),
+    ).toBe(2);
+    // Most failures first; the two destinations on one host together.
+    expect(hosts.activity.destinations).toEqual([
+      { host: `127.0.0.1:${port}`, delivered: 0, failed: 2, retried: 4 },
+      { host: `localhost:${port}`, delivered: 4, failed: 0, retried: 0 },
+    ]);
+    expect(shown.text).not.toContain(named);
+    expect(shown.text).not.toContain("/fail");
+    expect(shown.text).not.toContain("/ok/");
+
+    // A destination routing no longer has is counted under no host.
+    yield* api.routing.apply({ params, payload: routing(false) });
+    const afterRemoval = yield* Schema.decodeUnknownEffect(Hosts)(
+      json(yield* admin(cookie, path)),
+    );
+    expect(afterRemoval.activity.destinations).toEqual([
+      { host: null, delivered: 0, failed: 2, retried: 4 },
+      { host: `localhost:${port}`, delivered: 4, failed: 0, retried: 0 },
+    ]);
+
+    // Its history: what was done to it, and nothing done to anything else.
+    yield* admin(cookie, `${path}/suspend`, { reason: "checking history" });
+    yield* admin(cookie, `${path}/resume`, { reason: "checked" });
+    const history = yield* admin(
+      cookie,
+      `/v1/log?targetKind=environment&targetId=${environment.id}&limit=1`,
+    );
+    const older = yield* admin(
+      cookie,
+      `/v1/log?targetKind=environment&targetId=${environment.id}&before=${
+        (json(history) as { next: string }).next
+      }`,
+    );
+    const halfNamed = yield* admin(cookie, `/v1/log?targetKind=environment`);
+    const resumes = yield* admin(
+      cookie,
+      "/v1/log?action=environment.resume&outcome=succeeded&operator=OPERATOR@example.test",
+    );
+
+    expect(json(history)).toMatchObject({
+      items: [
+        {
+          action: "environment.resume",
+          target: { kind: "environment", id: environment.id },
+        },
+      ],
+    });
+    expect(json(older)).toMatchObject({
+      items: [
+        {
+          action: "environment.suspend",
+          target: { kind: "environment", id: environment.id },
+        },
+      ],
+      next: null,
+    });
+    expect(halfNamed.status).toBe(400);
+    const resumed = yield* Schema.decodeUnknownEffect(LogPage)(json(resumes));
+    expect(resumed.items.length).toBeGreaterThan(0);
+    expect(
+      resumed.items.every(
+        (item) =>
+          item.action === "environment.resume" && item.outcome === "succeeded",
+      ),
+    ).toBe(true);
+    expect(
+      (yield* admin(
+        cookie,
+        `${path.replace(environment.id, "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC")}/deliveries`,
+      )).status,
+    ).toBe(404);
+  }),
+  timeout,
+);
+
+test(
+  "an operator finds an environment by its identifier, its slug, its ingest address and a key's hint",
+  Effect.gen(function* () {
+    const { ingestUrl } = yield* stack;
+    const { cookie, api, environment, workspace } =
+      yield* tenantEnvironment("found");
+    const issued = yield* api.keys.issue({
+      params: { environmentId: environment.id },
+      payload: { name: "ci" },
+    });
+    const find = (text: string) =>
+      admin(cookie, `/v1/directory/find?q=${encodeURIComponent(text)}`);
+    const hit = {
+      _tag: "Environment",
+      environmentId: environment.id,
+      slug: environment.slug,
+      name: "production",
+      workspaceId: workspace.id,
+      workspaceName: workspace.name,
+    };
+
+    const byId = yield* find(environment.id);
+    const bySlug = yield* find(environment.slug);
+    const byUrl = yield* find(`${ingestUrl}/in/${environment.slug}/stripe`);
+    const byHint = yield* find(`${issued.key.hint}…`);
+    const bySecret = yield* find(Redacted.value(issued.secret));
+
+    expect(json(byId)).toEqual({
+      reading: "EnvironmentId",
+      hits: [{ ...hit, matched: "id" }],
+    });
+    expect(json(bySlug)).toEqual({
+      reading: "Slug",
+      hits: [{ ...hit, matched: "slug" }],
+    });
+    expect(json(byUrl)).toEqual({
+      reading: "IngestAddress",
+      hits: [{ ...hit, matched: "ingest-address" }],
+    });
+    expect(json(byHint)).toMatchObject({
+      reading: "KeyHint",
+      hits: expect.arrayContaining([{ ...hit, matched: "key" }]),
+    });
+    expect(json(bySecret)).toEqual({ reading: "Secret", hits: [] });
+  }),
   timeout,
 );

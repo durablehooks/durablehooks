@@ -14,11 +14,7 @@
 import { failAs } from "@durablehooks/kernel/PersistenceError";
 import { PeopleRepository } from "@durablehooks/tenancy/application/PeopleRepository";
 import type { Operator } from "@durablehooks/tenancy/domain/Operator";
-import {
-  Person,
-  PersonSession,
-  PersonWorkspace,
-} from "@durablehooks/tenancy/domain/Person";
+import { Person, PersonSession } from "@durablehooks/tenancy/domain/Person";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { and, asc, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
@@ -161,8 +157,7 @@ export const layer = Layer.effect(
         .innerJoin(organization, eq(organization.id, member.organizationId))
         .where(eq(member.userId, id))
         .orderBy(asc(member.createdAt), asc(member.id));
-      const decoded = yield* decodeWorkspaces(rows);
-      return decoded.map((row) => new PersonWorkspace(row));
+      return yield* decodeWorkspaces(rows);
     }, failAs("PeopleRepository.workspacesOf"));
 
     const sessionsOf = Effect.fn("PeopleRepository.sessionsOf")(function* (

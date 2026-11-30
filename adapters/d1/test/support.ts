@@ -12,6 +12,7 @@ import { Access } from "@durablehooks/tenancy/application/Access";
 import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
 import { EnvironmentStore } from "@durablehooks/tenancy/application/EnvironmentStore";
+import { Find } from "@durablehooks/tenancy/application/Find";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
 import { OperatorLogRepository } from "@durablehooks/tenancy/application/OperatorLogRepository";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
@@ -317,6 +318,7 @@ export const controlPlaneLayerWith = (
     SignInPolicy.layer(configuredAllowlist),
     People.layer,
     TenantDirectory.layer,
+    Find.layer,
   ).pipe(
     Layer.provideMerge(OperatorLog.layer),
     Layer.provide(Operators.layer.pipe(Layer.provide(operatorList))),

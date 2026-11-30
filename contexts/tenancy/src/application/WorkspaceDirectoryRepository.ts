@@ -5,8 +5,8 @@
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, type Effect, type Option } from "effect";
-import type { Member } from "../domain/Member.ts";
 import type { WorkspaceId } from "../domain/Workspace.ts";
+import type { WorkspaceMemberEntry } from "../domain/WorkspaceMemberEntry.ts";
 import type { WorkspaceSummary } from "../domain/WorkspaceSummary.ts";
 
 export class WorkspaceDirectoryRepository extends Context.Service<
@@ -46,10 +46,13 @@ export class WorkspaceDirectoryRepository extends Context.Service<
       PersistenceError
     >;
 
-    /** A workspace's members, in the order they joined, up to `limit`. */
+    /**
+     * A workspace's members, in the order they joined, up to `limit`, each
+     * with whether their account is disabled and when it was last active.
+     */
     readonly membersOf: (
       id: WorkspaceId,
       limit: number,
-    ) => Effect.Effect<ReadonlyArray<Member>, PersistenceError>;
+    ) => Effect.Effect<ReadonlyArray<WorkspaceMemberEntry>, PersistenceError>;
   }
 >()("@durablehooks/tenancy/application/WorkspaceDirectoryRepository") {}

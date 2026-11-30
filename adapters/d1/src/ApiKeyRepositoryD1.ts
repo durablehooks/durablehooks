@@ -5,13 +5,16 @@
  * one statement, so neither can undo the other however they interleave
  * across Workers. A revocation keeps the time already stored, in SQL
  * (`coalesce`), not by reading the row first.
+ *
+ * Keys are found by the start of their hint for the control plane's find,
+ * as a range over the hint's index.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { failAs } from "@durablehooks/kernel/PersistenceError";
 import { ApiKeyRepository } from "@durablehooks/tenancy/application/ApiKeyRepository";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { DisplayName } from "@durablehooks/tenancy/domain/Workspace";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { ControlDatabase } from "./ControlDatabase.ts";
 import { apiKeys } from "./schema.ts";
@@ -35,6 +38,16 @@ const toKeys = (rows: ReadonlyArray<unknown>) =>
 
 const millisOrNull = (time: DateTime.Utc | null): number | null =>
   time === null ? null : DateTime.toEpochMillis(time);
+
+/**
+ * The smallest text greater than every text that starts with `prefix`: the
+ * prefix with its last character one higher. A range between the two reads
+ * the hint's index, where `LIKE` would not (and would read `_`, which every
+ * hint has, as a wildcard).
+ */
+const pastPrefix = (prefix: string): string =>
+  prefix.slice(0, -1) +
+  String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
 
 export const layer = Layer.effect(
   ApiKeyRepository,
@@ -79,6 +92,22 @@ export const layer = Layer.effect(
         .limit(1);
       return Option.fromNullishOr((yield* toKeys(rows))[0]);
     }, failAs("ApiKeyRepository.findById"));
+
+    const findByHint = Effect.fn("ApiKeyRepository.findByHint")(function* (
+      hint: string,
+      limit: number,
+    ) {
+      if (hint === "") {
+        return [];
+      }
+      const rows = yield* db
+        .select()
+        .from(apiKeys)
+        .where(and(gte(apiKeys.hint, hint), lt(apiKeys.hint, pastPrefix(hint))))
+        .orderBy(desc(apiKeys.id))
+        .limit(limit);
+      return yield* toKeys(rows);
+    }, failAs("ApiKeyRepository.findByHint"));
 
     const listByEnvironment = Effect.fn("ApiKeyRepository.listByEnvironment")(
       function* (environmentId: EnvironmentId) {
@@ -127,6 +156,7 @@ export const layer = Layer.effect(
       add,
       findBySecretHash,
       findById,
+      findByHint,
       listByEnvironment,
       recordUse,
       revoke,
