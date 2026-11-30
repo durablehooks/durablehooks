@@ -96,9 +96,11 @@ const ingestSegment = /(?:^|\/)in\/([^/?#]+)/;
  * A URL anywhere in the text: anything with `://` after a scheme, and a
  * web address written without the slashes (`https:example.test/x`), which
  * a URL parser reads as one all the same. Not `Acme: Corp`, nor an
- * address with a colon in it, which are text.
+ * address with a colon in it, which are text. `http:` and `https:` need
+ * no word boundary before them: with the line breaks dropped, as a URL
+ * parser drops them, a URL on the line after a word runs on from it.
  */
-const urlInText = /\b[a-z][a-z0-9+.-]*:\/\/\S+|\b(?:https?|wss?):\S+/gi;
+const urlInText = /\b[a-z][a-z0-9+.-]*:\/\/\S+|(?:https?|\bwss?):\S+/gi;
 
 /** The host of a URL found in the text, or nothing for what is not one. */
 const hostOf = (url: string): string =>

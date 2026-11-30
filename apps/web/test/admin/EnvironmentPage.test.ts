@@ -680,6 +680,7 @@ describe("EnvironmentPage", () => {
               reason: "Still sending spam",
               operatorEmail: "ben@example.test",
               at: DateTime.add(suspendedAt, { minutes: 30 }),
+              endedAt: DateTime.add(suspendedAt, { minutes: 30 }),
             }),
             // The one that made the pause; its end could not be recorded.
             entry(4, {
@@ -698,6 +699,7 @@ describe("EnvironmentPage", () => {
               reason: "A runaway destination",
               operatorEmail: "cy@example.test",
               at: DateTime.subtract(suspendedAt, { days: 3 }),
+              endedAt: DateTime.subtract(suspendedAt, { days: 3 }),
             }),
           ],
           next: null,
