@@ -411,8 +411,8 @@ const chainOf = (
           "Once the service says it was delivered, Acme replays it through the API.",
         ...fields,
       });
-    // A replay claimed with no outcome kept (no answer, a 5xx, or the tick
-    // stopped) may have reached the service: if its attempt arrived, it
+    // A replay claimed with no outcome kept (no answer, a status that is
+    // not a refusal, or the tick stopped) may have reached the service: if its attempt arrived, it
     // did, and it is judged from the claim.
     const claimed =
       event.replayedAt === null && event.replayError === null
@@ -629,6 +629,16 @@ const intactStep = (
   });
 };
 
+/** The first of attempts 1 to `attempts` the API does not list, if any. */
+const unlisted = (said: SaidDelivery, attempts: number): number | null => {
+  for (let number = 1; number <= attempts; number++) {
+    if (!said.attempts.some((attempt) => attempt.number === number)) {
+      return number;
+    }
+  }
+  return null;
+};
+
 /** Every attempt a delivery took, in words, for the settled step. */
 const settledStep = (
   input: CheckInput,
@@ -715,6 +725,20 @@ const settledStep = (
         ...base,
         verdict: "wrong",
         finding: `the service counts ${plural(said.attemptCount, "attempt")}`,
+      });
+    }
+    // Only the replay is excused: every automatic attempt must be listed.
+    // One missing from a pending answer is waited for, as it would be
+    // without the replay; from a settled one, or at the deadline, wrong.
+    const missing = unlisted(said, chain.attempts);
+    if (missing !== null) {
+      return step({
+        ...base,
+        verdict: said.status === "pending" && !pastDeadline ? "open" : "wrong",
+        finding:
+          said.status === "pending" && !pastDeadline
+            ? null
+            : `the service has no record of attempt ${missing}`,
       });
     }
     return step({ ...base, verdict: "right" });
@@ -1021,8 +1045,14 @@ export const check = (input: CheckInput): CheckResult => {
         readsApi(event) &&
         !saidSettled &&
         // A pending the API says after an unobserved replay may be the
-        // replay's: what it says is read once, not waited on.
-        !(chain.replayUnobserved && saidFresh && said !== undefined)) ||
+        // replay's: what it says is read once, not waited on, once it
+        // lists every automatic attempt.
+        !(
+          chain.replayUnobserved &&
+          saidFresh &&
+          said !== undefined &&
+          unlisted(said, chain.attempts) === null
+        )) ||
       // A replayed attempt that failed: what the service says of it now,
       // so the Settled step can say whether it still calls it delivered.
       (chain.replayFailed && !saidFresh);

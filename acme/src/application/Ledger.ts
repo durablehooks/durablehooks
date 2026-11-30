@@ -154,7 +154,11 @@ export class Ledger extends Context.Service<
     readonly insert: (
       events: ReadonlyArray<NewEvent>,
     ) => Effect.Effect<ReadonlySet<string>, LedgerError>;
-    /** Ingest's answers, each kept only over the send it answers. */
+    /**
+     * Ingest's answers, each kept only over the send it answers. Each
+     * counts the revision up, and opens an event that came out right
+     * without it again, due at once, so the answer is judged.
+     */
     readonly recordSends: (
       sends: ReadonlyArray<Sending>,
     ) => Effect.Effect<void, LedgerError>;
@@ -214,7 +218,9 @@ export class Ledger extends Context.Service<
      * service (its API's account, a replay made or refused) is kept
      * either way, and a change to the replay counts the
      * revision up, so no check that read the replay as it was is saved
-     * over it.
+     * over it. Kept on an event that came out right without it, either
+     * opens the event again, due at once, so it is judged; the replay's
+     * claim stays, so it is never asked for again.
      */
     readonly save: (
       checks: ReadonlyArray<Checked>,

@@ -1016,6 +1016,37 @@ describe("replay", () => {
       "Attempt 1 replay: the service has no record of it",
       "Settled replay: the service counts 0 attempts",
     ]);
+    // Only the replay is excused: an automatic attempt the API does not
+    // list is waited for while it says pending, and wrong at the deadline.
+    const unlisted = judged(saidAs("pending", [unreachable], 2));
+    expect(wrongSteps(unlisted)).toEqual([]);
+    expect(unlisted.verdict).toBe("open");
+    expect(unlisted.needsApi).toBe(true);
+    const deadline = deadlineOf(plan, noon);
+    expect(DateTime.toEpochMillis(now)).toBeLessThan(
+      DateTime.toEpochMillis(deadline),
+    );
+    const late = run(plan, {
+      arrivals: first,
+      said: saidAs("pending", [unreachable], 2),
+      event: { replayedAt: null, replayClaimedAt: claimed },
+      now: deadline,
+    });
+    expect(late.verdict).toBe("wrong");
+    expect(late.finding).toBe(
+      "Settled (replay): the service has no record of attempt 1.",
+    );
+    // From a settled answer it is wrong at once.
+    const settled = judged(saidAs("delivered", [unreachable], 2));
+    expect(settled.verdict).toBe("wrong");
+    expect(wrongSteps(settled)).toEqual([
+      "Attempt 1 replay: the service has no record of it",
+      "Settled replay: the service has no record of attempt 1",
+    ]);
+    // A pending that lists the automatic attempts as they were still passes.
+    const listed = judged(saidAs("pending", [delivered, unreachable]));
+    expect(listed.verdict).toBe("right");
+    expect(listed.needsApi).toBe(false);
     // And an observed replay is judged as it always was.
     const observed = run(plan, {
       arrivals: first,

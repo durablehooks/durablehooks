@@ -1,8 +1,8 @@
 /**
  * Replaying, when checks overlap or stop midway, against the model of the
  * service on a `TestClock`. Two checks at once replay an event once. A
- * replay asked for and whose outcome is not known (no answer, a 503, the
- * tick stopped) is never asked for again, and never blamed on the
+ * replay asked for and whose outcome is not known (no answer, a 503, a
+ * 304, the tick stopped) is never asked for again, and never blamed on the
  * service: judged on its attempt if one
  * arrives, not judged if none does. And the replayed attempt's window
  * opens when the replay is asked for, not when the tick began.
@@ -192,7 +192,11 @@ it.effect(
   { timeout: 30_000 },
 );
 
-for (const answered of ["unanswered", "answered 503"] as const) {
+for (const answered of [
+  "unanswered",
+  "answered 503",
+  "answered 304",
+] as const) {
   for (const made of ["made", "not made"] as const) {
     it.effect(
       `a replay ${answered} (${made}) keeps its claim: never asked for again, and never the service's fault`,
@@ -232,7 +236,9 @@ for (const answered of ["unanswered", "answered 503"] as const) {
               faults:
                 answered === "unanswered"
                   ? { replayUnanswered: made }
-                  : { replayUnavailable: made },
+                  : answered === "answered 304"
+                    ? { replayUnavailable: made, replayStatus: 304 }
+                    : { replayUnavailable: made },
             }),
           ),
           Effect.provideService(Scenarios, [replay]),

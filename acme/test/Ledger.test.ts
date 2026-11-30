@@ -12,13 +12,19 @@ import { sql } from "drizzle-orm";
 import { DateTime, Duration, Effect, Layer, Option } from "effect";
 import * as LedgerD1 from "../src/adapters/LedgerD1.ts";
 import { LedgerDatabase } from "../src/adapters/LedgerDatabase.ts";
-import { Ledger, type NewEvent } from "../src/application/Ledger.ts";
+import {
+  Ledger,
+  type NewEvent,
+  type StoredEvent,
+} from "../src/application/Ledger.ts";
 import { Arrival } from "../src/domain/Arrival.ts";
+import { check } from "../src/domain/Check.ts";
 import * as EventIds from "../src/domain/EventIds.ts";
 import { deadlineOf } from "../src/domain/Plan.ts";
 import { Said } from "../src/domain/Said.ts";
 import { planOf, type Scenario } from "../src/domain/Scenario.ts";
 import * as Schedule from "../src/domain/Schedule.ts";
+import { replay } from "../src/scenarios/Replay.ts";
 import { retry } from "../src/scenarios/Retry.ts";
 import { steady } from "../src/scenarios/Steady.ts";
 import { at, nth, TestLedger, testDatabase } from "./support.ts";
@@ -431,7 +437,7 @@ it.effect(
 );
 
 it.effect(
-  "a check that read an older revision never overwrites a verdict, but keeps a replay it made",
+  "a check that read an older revision never overwrites a verdict, but keeps a replay it made, and opens a right event again to judge it",
   () =>
     Effect.gen(function* () {
       const ledger = yield* Ledger;
@@ -446,9 +452,14 @@ it.effect(
         },
       ]);
       const kept = Option.getOrThrow(yield* ledger.find(event.id));
-      expect(kept.verdict).toBe("right");
+      // Its verdict is not saved; the replay it kept is judged next.
+      expect(kept.verdict).toBe("open");
       expect(kept.finding).toBeNull();
       expect(kept.checkedAt).toEqual(plus(noon, 10));
+      expect(kept.revision).toBe(2);
+      expect(
+        (yield* ledger.due(plus(noon, 11), 10)).map((one) => one.id),
+      ).toEqual([event.id]);
       // The replay was made: it is never asked for again.
       expect(kept.replayedAt).toEqual(plus(noon, 11));
     }).pipe(Effect.provide(TestLedger)),
@@ -742,4 +753,219 @@ it.effect(
       ).toHaveLength(2);
     }).pipe(Effect.provide(LedgerD1.layer.pipe(Layer.provide(counted))));
   },
+);
+
+/** What the checker gives the check of an event as it is kept. */
+const judged = (
+  stored: StoredEvent,
+  arrivals: ReadonlyArray<Arrival>,
+  now: DateTime.Utc,
+) =>
+  check({
+    event: {
+      sentAt: stored.sentAt,
+      deadline: stored.deadline,
+      plan: stored.plan,
+      ingestStatus: stored.ingestStatus,
+      ingestError: stored.ingestError,
+      ingestAnswer: stored.ingestAnswer,
+      requestId: stored.requestId,
+      deliveryIds: stored.deliveryIds,
+      replayedAt: stored.replayedAt,
+      replayClaimedAt: stored.replayClaimedAt,
+      replayError: stored.replayError,
+    },
+    arrivals,
+    said: stored.said,
+    now,
+  });
+
+/** An unsampled event of `scenario`, and its first attempt, answered 200. */
+const unsampled = (scenario: Scenario, n = 0) => {
+  const plan = planOf(scenario, {
+    body: "json",
+    bodyHash: "aaaa",
+    waits: [30],
+    readApi: false,
+  });
+  const event: NewEvent = {
+    id: EventIds.make(Schedule.minuteOf(noon), scenario.name, n),
+    scenario: scenario.name,
+    sentAt: noon,
+    deadline: deadlineOf(plan, noon),
+    plan,
+  };
+  const first = new Arrival({
+    ...arrival(1, plus(noon, 2)),
+    receiver: scenario.name,
+    missingHeaders: [],
+    answeredStatus: 200,
+  });
+  return { event, first };
+};
+
+it.effect(
+  "ingest's answer recorded after its event came out right opens it again: a malformed 200 is judged wrong, a good one right again",
+  () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger;
+      const malformed = unsampled(steady, 0);
+      const good = unsampled(steady, 1);
+      yield* ledger.insert([malformed.event, good.event]);
+      for (const { event, first } of [malformed, good]) {
+        yield* ledger.arrive(event.id, first);
+        // Checked on its attempt, before ingest's answer was recorded.
+        const read = Option.getOrThrow(yield* ledger.find(event.id));
+        expect(read.ingestStatus).toBeNull();
+        const result = judged(read, [first], plus(noon, 10));
+        expect(result.verdict).toBe("right");
+        yield* ledger.save([
+          { ...checkOf(event, read.revision, "right", plus(noon, 10)) },
+        ]);
+      }
+      expect(yield* ledger.due(plus(noon, 11), 10)).toHaveLength(0);
+
+      yield* ledger.recordSends([
+        {
+          id: malformed.event.id,
+          sentAt: noon,
+          ingestStatus: 200,
+          ingestError: "its answer was not the request it stored",
+          ingestAnswer: "malformed" as const,
+          requestId: null,
+          deliveryIds: null,
+        },
+        {
+          id: good.event.id,
+          sentAt: noon,
+          ingestStatus: 200,
+          ingestError: null,
+          ingestAnswer: "read" as const,
+          requestId: "req_1",
+          deliveryIds: ["dlv_1"],
+        },
+      ]);
+      const due = yield* ledger.due(plus(noon, 11), 10);
+      expect(due.map((one) => one.verdict)).toEqual(["open", "open"]);
+      expect(due.map((one) => one.id).sort()).toEqual(
+        [malformed.event.id, good.event.id].sort(),
+      );
+
+      const wrong = judged(
+        Option.getOrThrow(yield* ledger.find(malformed.event.id)),
+        [malformed.first],
+        plus(noon, 12),
+      );
+      expect(wrong.verdict).toBe("wrong");
+      expect(wrong.finding).toBe(
+        "Sent: ingest answered 200 without the request it stored.",
+      );
+      const right = judged(
+        Option.getOrThrow(yield* ledger.find(good.event.id)),
+        [good.first],
+        plus(noon, 12),
+      );
+      expect(right.verdict).toBe("right");
+    }).pipe(Effect.provide(TestLedger)),
+);
+
+it.effect(
+  "a replay refusal saved after another check closed its event right opens it again, to be judged, and the claim stays",
+  () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger;
+      const { event, first } = unsampled(replay);
+      yield* ledger.insert([event]);
+      yield* ledger.recordSends([
+        {
+          id: event.id,
+          sentAt: noon,
+          ingestStatus: 200,
+          ingestError: null,
+          ingestAnswer: "read" as const,
+          requestId: "req_1",
+          deliveryIds: ["dlv_1"],
+        },
+      ]);
+      yield* ledger.arrive(event.id, first);
+      const read = Option.getOrThrow(yield* ledger.find(event.id));
+      const claimed = Option.getOrThrow(
+        yield* ledger.claimReplay({
+          id: event.id,
+          sentAt: noon,
+          revision: read.revision,
+          at: plus(noon, 30),
+        }),
+      );
+      // An overlapping check read the claim and closed the event first.
+      yield* ledger.save([checkOf(event, claimed, "right", plus(noon, 31))]);
+      // Then the refusal comes back, saved over what its check read.
+      yield* ledger.save([
+        {
+          ...checkOf(event, claimed, "wrong", plus(noon, 32)),
+          replayError: "You do not have access to this environment.",
+        },
+      ]);
+      const kept = Option.getOrThrow(yield* ledger.find(event.id));
+      expect(kept.verdict).toBe("open");
+      expect(kept.replayError).toBe(
+        "You do not have access to this environment.",
+      );
+      expect(kept.replayClaimedAt).toEqual(plus(noon, 30));
+      expect(
+        (yield* ledger.due(plus(noon, 32), 10)).map((one) => one.id),
+      ).toEqual([event.id]);
+      // Never asked for again.
+      expect(
+        Option.isNone(
+          yield* ledger.claimReplay({
+            id: event.id,
+            sentAt: noon,
+            revision: kept.revision,
+            at: plus(noon, 33),
+          }),
+        ),
+      ).toBe(true);
+      const result = judged(kept, [first], plus(noon, 33));
+      expect(result.verdict).toBe("wrong");
+      expect(result.finding).toBe("Replay (replay): the replay was refused.");
+      expect(result.needsReplay).toBeNull();
+    }).pipe(Effect.provide(TestLedger)),
+);
+
+it.effect(
+  "the API's account saved after its event came out right opens it again, if it is newer than the one kept",
+  () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger;
+      const event = eventAt(retry, noon);
+      yield* ledger.insert([event]);
+      yield* ledger.save([
+        {
+          ...checkOf(event, 0, "right", plus(noon, 10)),
+          said: new Said({ readAt: 2000, deliveries: [] }),
+        },
+      ]);
+      // An older account, from a check that overlapped: nothing to judge.
+      yield* ledger.save([
+        {
+          ...checkOf(event, 0, "right", plus(noon, 11)),
+          said: new Said({ readAt: 1000, deliveries: [] }),
+        },
+      ]);
+      expect(Option.getOrThrow(yield* ledger.find(event.id)).verdict).toBe(
+        "right",
+      );
+      // A newer one, which the verdict did not see: judged next.
+      const newer = new Said({ readAt: 3000, deliveries: [] });
+      yield* ledger.save([
+        { ...checkOf(event, 0, "wrong", plus(noon, 12)), said: newer },
+      ]);
+      const kept = Option.getOrThrow(yield* ledger.find(event.id));
+      expect(kept.verdict).toBe("open");
+      expect(kept.said).toEqual(newer);
+      expect(
+        (yield* ledger.due(plus(noon, 12), 10)).map((one) => one.id),
+      ).toEqual([event.id]);
+    }).pipe(Effect.provide(TestLedger)),
 );

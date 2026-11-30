@@ -44,6 +44,8 @@ export interface Faults {
    * environment was lost: the service `made` it or did `not make` it.
    */
   readonly replayUnavailable?: "made" | "not made";
+  /** The status `replayUnavailable` answers with, if not 503: a 304, say. */
+  readonly replayStatus?: number;
   /**
    * Ingest gives no answer at all (the connection ends first): it `stored`
    * the webhook and delivers it, or `not stored`, an outage.
@@ -304,11 +306,16 @@ export class FakeService {
               const lost = faults.replayUnanswered ?? faults.replayUnavailable;
               const unanswered = new ServiceError({
                 operation: "replay",
-                status: faults.replayUnavailable === undefined ? null : 503,
+                status:
+                  faults.replayUnavailable === undefined
+                    ? null
+                    : (faults.replayStatus ?? 503),
                 message:
                   faults.replayUnavailable === undefined
                     ? "no answer"
-                    : "The service is unavailable.",
+                    : faults.replayStatus === undefined
+                      ? "The service is unavailable."
+                      : `answered ${faults.replayStatus}`,
               });
               if (lost === "not made") {
                 return yield* unanswered;

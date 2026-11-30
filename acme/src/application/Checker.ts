@@ -22,8 +22,9 @@
  * A replay is asked for only by the check whose write to the ledger
  * claimed it (`Ledger.claimReplay`), so two checks at once replay an event
  * once. Only a 4xx is a refusal, and the finding. A replay that may have
- * reached the service and whose outcome is not known (no answer, a 5xx,
- * which does not say none was made, or the tick stopped) is never asked
+ * reached the service and whose outcome is not known (no answer, any other
+ * status that is not a 2xx, which does not say none was made, or the tick
+ * stopped) is never asked
  * for again, and is judged on what arrived (`Check.ts`, the Replay step).
  *
  * An event kept with no answer from ingest recorded and nothing arrived
@@ -161,20 +162,22 @@ export const run = Effect.fn("Checker.run")(function* (
         if (replayed._tag === "Success") {
           replay = { ...replay, at: dispatchedAt };
         } else if (
-          replayed.failure.status === null ||
-          replayed.failure.status >= 500
+          replayed.failure.status !== null &&
+          replayed.failure.status >= 400 &&
+          replayed.failure.status <= 499
         ) {
-          // It may have reached the service: a 5xx does not say none was
-          // made (the API answers 503 when its call to the environment was
-          // lost, which may have committed it). Never asked for again, and
-          // judged on what arrives.
-          yield* Effect.logWarning(
-            "a replay went unanswered or was answered 5xx; whether it was made is not known, so it is not asked for again",
-            replayed.failure,
-          );
-        } else {
           // A refusal it gave: the finding.
           replay = { ...replay, error: replayed.failure.message };
+        } else {
+          // It may have reached the service: no answer, a 5xx (the API
+          // answers 503 when its call to the environment was lost, which
+          // may have committed it) or any other status that is not a
+          // refusal does not say none was made. Never asked for again, and
+          // judged on what arrives.
+          yield* Effect.logWarning(
+            "a replay went unanswered or was answered neither 2xx nor 4xx; whether it was made is not known, so it is not asked for again",
+            replayed.failure,
+          );
         }
       }
       // Claimed by another check: that one asks for it. This check, read

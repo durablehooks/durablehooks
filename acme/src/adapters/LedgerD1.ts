@@ -206,6 +206,9 @@ export const layer = Layer.effect(
             send.deliveryIds === null ? null : JSON.stringify(send.deliveryIds),
         })),
       );
+      // An answer a check reads: one that came out right without it (from
+      // its attempts) is opened again and due at once, so the answer is
+      // judged. One that came out wrong stays wrong.
       yield* db
         .run(
           sql`update events set
@@ -214,7 +217,9 @@ export const layer = Layer.effect(
               ingest_answer = sent.value ->> 'answer',
               request_id = sent.value ->> 'requestId',
               delivery_ids = sent.value ->> 'deliveryIds',
-              revision = events.revision + 1
+              revision = events.revision + 1,
+              next_check_at = case events.verdict when 'right' then events.sent_at else events.next_check_at end,
+              verdict = case events.verdict when 'right' then 'open' else events.verdict end
             from json_each(${json}) as sent
             where events.id = sent.value ->> 'id'
               and events.sent_at = sent.value ->> 'sentAt'`,
@@ -366,6 +371,11 @@ export const layer = Layer.effect(
         // A change to the replay is a change a check reads: a check that
         // read it as it was must not be saved over it.
         const changesReplay = `(${fillsReplayedAt} or ${fillsReplayError})`;
+        // The API's account, kept where it is newer than the one kept.
+        const changesSaid = `(checked.value ->> 'said' is not null and (events.said is null or (checked.value ->> 'said') ->> 'readAt' > events.said ->> 'readAt'))`;
+        // Anything a check reads, written to an event that came out right
+        // without it, opens it again, due at once, so it is judged.
+        const reopens = `(events.verdict = 'right' and (${changesReplay} or ${changesSaid}))`;
         const ifCurrent = (column: string, field: string) =>
           sql.raw(
             `case when ${current} then checked.value ->> '${field}' else events.${column} end`,
@@ -373,19 +383,24 @@ export const layer = Layer.effect(
         yield* db
           .run(
             sql`update events set
-                verdict = ${ifCurrent("verdict", "verdict")},
+                verdict = ${sql.raw(
+                  `case when ${current} then checked.value ->> 'verdict'
+                    when ${reopens} then 'open'
+                    else events.verdict end`,
+                )},
                 finding = ${ifCurrent("finding", "finding")},
                 steps = ${ifCurrent("steps", "steps")},
                 checked_at = ${ifCurrent("checked_at", "checkedAt")},
                 next_check_at = ${sql.raw(
                   `case when ${current} then checked.value ->> 'nextCheckAt'
                     when ${changesReplay} and events.verdict = 'open' then min(events.next_check_at, checked.value ->> 'checkedAt')
+                    when ${reopens} then checked.value ->> 'checkedAt'
                     else events.next_check_at end`,
                 )},
                 first_attempt_millis = ${ifCurrent("first_attempt_millis", "firstAttemptMillis")},
                 repeats = ${ifCurrent("repeats", "repeats")},
                 revision = ${sql.raw(
-                  `case when ${current} or ${changesReplay} then events.revision + 1 else events.revision end`,
+                  `case when ${current} or ${changesReplay} or ${reopens} then events.revision + 1 else events.revision end`,
                 )},
                 said = case
                   when checked.value ->> 'said' is null then events.said
