@@ -340,7 +340,9 @@ export const EnvironmentBarNoDeps = Html.component({
 
     /** The machine's name as a tag, and whether it is online. */
     const machineTag = (link: Linked.Link) =>
-      Badge(h, { class: cn("max-w-40 truncate") }).children(link.machine);
+      Badge(h, { class: cn("max-w-40 truncate max-sm:max-w-24") }).children(
+        link.machine,
+      );
     const linkWords = (link: Linked.Link) =>
       h.span
         .class(cn("ml-auto pl-4 text-xs text-faint-foreground"))
@@ -480,9 +482,9 @@ export const EnvironmentBarNoDeps = Html.component({
     /**
      * The bar's compact form of it, on every tab. A region whose words are
      * read out when they change: it is there from the start, empty until
-     * presence answers, so the first answer is read out too. A phone has
-     * no room for it, and a dot alone would say nothing: there the
-     * Overview's panel says it.
+     * presence answers, so the first answer is read out too. On a phone
+     * the machine's name is cut shorter, and the words stay: a dot alone
+     * would say nothing.
      */
     const connectionStatus = (connection: Local.Connection) =>
       h.span
@@ -493,7 +495,7 @@ export const EnvironmentBarNoDeps = Html.component({
         })
         .class(
           cn(
-            "flex min-w-0 items-center gap-2 text-xs font-normal text-faint-foreground max-sm:hidden",
+            "flex min-w-0 items-center gap-2 text-xs font-normal text-faint-foreground",
           ),
         )
         .children(
@@ -502,7 +504,7 @@ export const EnvironmentBarNoDeps = Html.component({
               tone: connection._tag === "Online" ? "success" : "none",
             }),
             (connection._tag === "Online" || connection._tag === "Offline") &&
-              Badge(h, { class: cn("max-w-40 truncate max-md:hidden") })
+              Badge(h, { class: cn("max-w-40 truncate max-sm:max-w-24") })
                 .attr("title", connection.machine)
                 .children(connection.machine),
             h.span
