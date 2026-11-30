@@ -193,12 +193,14 @@ export const CanaryPageNoDeps = Html.component({
             )
             .children(
               Dot(h, {
+                // Green only once something has come out right: a canary
+                // that has checked nothing has not shown the service well.
                 tone:
-                  report.scenarios.length === 0
-                    ? "none"
-                    : wrong > 0
-                      ? "destructive"
-                      : "success",
+                  wrong > 0
+                    ? "destructive"
+                    : report.scenarios.some((scenario) => scenario.right > 0)
+                      ? "success"
+                      : "none",
               }),
               Canary.verdictLine(report),
             ),

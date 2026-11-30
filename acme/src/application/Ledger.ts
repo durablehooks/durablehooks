@@ -11,8 +11,9 @@
  * With no transaction, two ticks (the cron and `POST /tick`) can run at
  * once, and an attempt can arrive while a check runs. So the writes that
  * decide something are conditional: an event is sent only by the tick
- * whose write made it (`insert`, `reclaim`), and a check is saved only
- * over the event as the check read it (`revision`).
+ * whose write made it (`insert`, `reclaim`), a replay is asked for only by
+ * the check whose write claimed it (`claimReplay`), and a check is saved
+ * only over the event as the check read it (`revision`).
  */
 import type {
   CanaryEventId,
@@ -30,6 +31,7 @@ import {
 import type { Arrival } from "../domain/Arrival.ts";
 import type { Plan } from "../domain/Plan.ts";
 import type { Said } from "../domain/Said.ts";
+import type { IngestAnswer } from "./Service.ts";
 
 /** The ledger could not be read or written right now. */
 export class LedgerError extends Schema.TaggedError<LedgerError>()(
@@ -53,6 +55,7 @@ export interface Sending {
   readonly sentAt: DateTime.Utc;
   readonly ingestStatus: number;
   readonly ingestError: string | null;
+  readonly ingestAnswer: IngestAnswer | null;
   readonly requestId: string | null;
   readonly deliveryIds: ReadonlyArray<string> | null;
 }
@@ -79,9 +82,12 @@ export interface StoredEvent {
   readonly plan: Plan;
   readonly ingestStatus: number | null;
   readonly ingestError: string | null;
+  readonly ingestAnswer: IngestAnswer | null;
   readonly requestId: string | null;
   readonly deliveryIds: ReadonlyArray<string> | null;
   readonly replayedAt: DateTime.Utc | null;
+  /** When a check claimed the replay; with no outcome kept, it may or may not have been made. */
+  readonly replayClaimedAt: DateTime.Utc | null;
   readonly replayError: string | null;
   readonly said: Said | null;
   readonly verdict: CanaryVerdict;
@@ -93,7 +99,9 @@ export interface StoredEvent {
 /** What a check of an event came to. */
 export interface Checked {
   readonly id: CanaryEventId;
-  /** The event's revision when the check read it. */
+  /** Which event of that id: the moment of the send it read. */
+  readonly sentAt: DateTime.Utc;
+  /** The event's revision when the check read it, or when it claimed the replay. */
   readonly revision: number;
   readonly verdict: CanaryVerdict;
   readonly finding: string | null;
@@ -103,6 +111,11 @@ export interface Checked {
   readonly said: Said | null;
   readonly replayedAt: DateTime.Utc | null;
   readonly replayError: string | null;
+  /**
+   * The claim this check made, given back: the service refused the replay
+   * for now (a 5xx), so none was made and a later check may ask again.
+   */
+  readonly releasedClaim: DateTime.Utc | null;
   readonly firstAttemptMillis: number | null;
   readonly repeats: number;
 }
@@ -204,12 +217,26 @@ export class Ledger extends Context.Service<
       limit: number,
     ) => Effect.Effect<ReadonlyArray<StoredEvent>, LedgerError>;
     /**
+     * Claims an event's replay, before it is asked for: only while the
+     * event is open, as the check read it (`sentAt`, `revision`), and its
+     * replay unclaimed and unanswered. Gives the event's revision after the
+     * claim, which the check saves over; none if another check has it.
+     */
+    readonly claimReplay: (input: {
+      readonly id: CanaryEventId;
+      readonly sentAt: DateTime.Utc;
+      readonly revision: number;
+      readonly at: DateTime.Utc;
+    }) => Effect.Effect<Option.Option<number>, LedgerError>;
+    /**
      * Saves each check over the event as it read it: only where the event
-     * is still open and at the revision the check read. Anywhere else the
-     * verdict is not saved, and the event stays as it is, due again if
-     * something arrived. What the check learnt of the service (its API's
-     * account, a replay made or refused) is kept either way: a replay is
-     * made once.
+     * of that `sentAt` is still open and at the revision the check read.
+     * Anywhere else the verdict is not saved, and the event stays as it
+     * is, due again if something arrived. What the check learnt of the
+     * service (its API's account, a replay made or refused, a claim given
+     * back) is kept either way, and a change to the replay counts the
+     * revision up, so no check that read the replay as it was is saved
+     * over it.
      */
     readonly save: (
       checks: ReadonlyArray<Checked>,
@@ -230,7 +257,8 @@ export class Ledger extends Context.Service<
     /**
      * Deletes up to `limit` events due before `rightBefore` that came out
      * right, and as many due before `wrongBefore` that came out wrong, with
-     * their arrivals. Says how many events went.
+     * their arrivals, in one statement: one opened again meanwhile is not
+     * deleted. Says how many events went.
      */
     readonly prune: (input: {
       readonly rightBefore: string;

@@ -6,8 +6,8 @@
  * comes before checking in the budget of fetches, but leaves the checker
  * a share, so a tick that has much to send still reads the API.
  *
- * A tick that could not send (its ledger failing midway) still checks and
- * prunes, with what sending spent taken from the budget, and says why it
+ * A tick that could not send (its ledger failing midway, or no signing
+ * secret to sign with) still checks and prunes, with what sending spent taken from the budget, and says why it
  * could not send in `sendFailed`: the cron logs it as an error, and
  * `POST /tick` answers 503 with the whole result. Sending that keeps
  * failing never stops the checking.

@@ -67,14 +67,18 @@ export class Target extends Context.Service<
         if (known !== null && now - known.at < keptMillis) {
           return Option.some(known.value);
         }
-        // Two lookups, paid for together or not at all: one paid for and
-        // never made would be counted as a fetch.
+        // Two lookups, made only if the budget has both, and each paid for
+        // as it starts: the second is not made, nor counted, when the
+        // first fails.
         if ((yield* budget.left) < 2) {
           return Option.fromNullishOr(known?.value);
         }
-        yield* budget.take;
-        yield* budget.take;
-        const found = yield* Effect.all([service.ingestOrigin, address]).pipe(
+        const paid = <A, E>(lookup: Effect.Effect<A, E>) =>
+          Effect.andThen(budget.take, lookup);
+        const found = yield* Effect.all([
+          paid(service.ingestOrigin),
+          paid(address),
+        ]).pipe(
           Effect.map(
             ([origin, at]) => `${origin.replace(/\/+$/, "")}/in/${at}`,
           ),

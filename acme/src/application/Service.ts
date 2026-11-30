@@ -22,12 +22,21 @@ export class ServiceError extends Schema.TaggedError<ServiceError>()(
   },
 ) {}
 
+/**
+ * What became of ingest's answer: `read`, and what Acme expects;
+ * `malformed`, read whole and not what is expected; `unreadable`, never
+ * read whole (cut off, or not finished in time).
+ */
+export type IngestAnswer = "read" | "malformed" | "unreadable";
+
 /** How ingest answered a webhook. */
 export interface Ingested {
   /** The status; `0` when nothing answered. */
   readonly status: number;
-  /** Why nothing answered, or what a refusal said, briefly. */
+  /** Why nothing answered, what a refusal said, or what was wrong with an answer, briefly. */
   readonly error: string | null;
+  /** `null` when nothing answered. */
+  readonly answer: IngestAnswer | null;
   readonly requestId: string | null;
   /** The deliveries ingest said it made; `null` when it did not say. */
   readonly deliveryIds: ReadonlyArray<string> | null;

@@ -506,8 +506,11 @@ tests set. The API, ingest and admin Workers all read that switch.
   did not record is judged on what arrived, sent again by a later tick, or
   forgotten, and only the tick whose insert made an event sends it. A
   check's verdict is saved only over the event as that check read it (a
-  revision every arrival advances); `wrong` is for good, and an arrival
-  for an event already `right` opens it again. Its report
+  revision every arrival advances, in the arrival's own statement, by a
+  trigger); `wrong` is for good, and an arrival for an event already
+  `right` opens it again. A replay is asked for only by the check whose
+  write claimed it, and never again once it may have reached the service.
+  Its report
   (`CanaryApi`) is behind a bearer token of its own. The admin Worker
   reads that report server-side (`apps/admin/src/Canary.ts`), with a
   client derived from `CanaryApi`, sending the token and nothing of the

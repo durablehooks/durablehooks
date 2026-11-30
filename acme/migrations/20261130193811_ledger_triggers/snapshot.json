@@ -1,8 +1,8 @@
 {
+  "id": "e605e241-8211-4166-8180-0d66e730e6de",
+  "prevIds": ["9cff644a-480b-4ffa-a146-ac7e4662d591"],
   "version": "7",
   "dialect": "sqlite",
-  "id": "fb20dedf-e9eb-47a3-840f-6fd355c8d858",
-  "prevIds": ["00000000-0000-0000-0000-000000000000"],
   "ddl": [
     {
       "name": "arrivals",
@@ -218,6 +218,16 @@
     },
     {
       "table": "events",
+      "name": "ingest_answer",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "events",
       "name": "request_id",
       "type": "text",
       "notNull": false,
@@ -239,6 +249,16 @@
     {
       "table": "events",
       "name": "replayed_at",
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "events",
+      "name": "replay_claimed_at",
       "type": "integer",
       "notNull": false,
       "autoincrement": false,

@@ -19,8 +19,15 @@
  * any attempt that arrives later, so an attempt the service should not
  * have made is still judged.
  *
+ * A replay is asked for only by the check whose write to the ledger
+ * claimed it (`Ledger.claimReplay`), so two checks at once replay an event
+ * once. A replay the service refused for now (a 5xx) is given back, to be
+ * asked for again; one that may have reached the service and whose outcome
+ * was not kept (no answer, or the tick stopped) is never asked for again,
+ * and is judged on what arrived (`Check.ts`, the Replay step).
+ *
  * An event kept and never sent (`Sender.ts`) is deleted here once no tick
- * can send it any more, with nothing to judge it on.
+ * can send it any more, with nothing to judge it on, and the log says so.
  */
 import { Clock, DateTime, Effect, Option } from "effect";
 import * as Check from "../domain/Check.ts";
@@ -40,6 +47,7 @@ const inputOf = (
   said: Said | null,
   replay: {
     readonly at: DateTime.Utc | null;
+    readonly claimedAt: DateTime.Utc | null;
     readonly error: string | null;
   },
   now: DateTime.Utc,
@@ -50,9 +58,11 @@ const inputOf = (
     plan: event.plan,
     ingestStatus: event.ingestStatus,
     ingestError: event.ingestError,
+    ingestAnswer: event.ingestAnswer,
     requestId,
     deliveryIds: event.deliveryIds,
     replayedAt: replay.at,
+    replayClaimedAt: replay.claimedAt,
     replayError: replay.error,
   },
   arrivals,
@@ -92,7 +102,15 @@ export const run = Effect.fn("Checker.run")(function* (
       mine.find((arrival) => arrival.requestId !== null)?.requestId ??
       null;
     let said = event.said;
-    let replay = { at: event.replayedAt, error: event.replayError };
+    let replay = {
+      at: event.replayedAt,
+      claimedAt: event.replayClaimedAt,
+      error: event.replayError,
+    };
+    // The revision the check is saved over: the one it read, or the one
+    // its claim of the replay made.
+    let revision = event.revision;
+    let releasedClaim: DateTime.Utc | null = null;
     const inputNow = () => inputOf(event, requestId, mine, said, replay, now);
     let result = Check.check(inputNow());
     let unread = false;
@@ -119,18 +137,44 @@ export const run = Effect.fn("Checker.run")(function* (
       result = Check.check(inputNow());
     }
 
+    // Paid for before the claim, so a claim won is always asked for; one
+    // lost to another check costs a fetch that is not made.
     if (result.needsReplay !== null && (yield* budget.take)) {
-      const replayed = yield* service
-        .replay(result.needsReplay)
-        .pipe(Effect.result);
-      replay =
-        replayed._tag === "Success"
-          ? { at: now, error: null }
-          : // A refusal the service could still change its mind about is
-            // tried again on the next tick; one it gave is the finding.
-            replayed.failure.status === null || replayed.failure.status >= 500
-            ? replay
-            : { at: null, error: replayed.failure.message };
+      const claimedAt = yield* DateTime.now;
+      const claim = yield* ledger.claimReplay({
+        id: event.id,
+        sentAt: event.sentAt,
+        revision: event.revision,
+        at: claimedAt,
+      });
+      if (Option.isSome(claim)) {
+        revision = claim.value;
+        replay = { ...replay, claimedAt };
+        // The replayed attempt's window opens when the replay is asked for.
+        const dispatchedAt = yield* DateTime.now;
+        const replayed = yield* service
+          .replay(result.needsReplay)
+          .pipe(Effect.result);
+        if (replayed._tag === "Success") {
+          replay = { ...replay, at: dispatchedAt };
+        } else if (replayed.failure.status === null) {
+          // It may have reached the service: never asked for again, and
+          // judged on what arrives.
+          yield* Effect.logWarning(
+            "a replay went unanswered; it is not asked for again",
+            replayed.failure,
+          );
+        } else if (replayed.failure.status >= 500) {
+          // Refused for now: none was made, so a later check asks again.
+          releasedClaim = claimedAt;
+          replay = { ...replay, claimedAt: null };
+        } else {
+          // A refusal it gave: the finding.
+          replay = { ...replay, error: replayed.failure.message };
+        }
+      }
+      // Claimed by another check: that one asks for it. This check, read
+      // before the claim, is not saved over it.
       result = Check.check(inputNow());
     }
 
@@ -142,7 +186,8 @@ export const run = Effect.fn("Checker.run")(function* (
       result.verdict === "wrong" && unread && said === null && !pastDeadline;
     const checked: Checked = {
       id: event.id,
-      revision: event.revision,
+      sentAt: event.sentAt,
+      revision,
       verdict: hold ? "open" : result.verdict,
       finding: hold ? null : result.finding,
       steps: result.steps,
@@ -151,6 +196,7 @@ export const run = Effect.fn("Checker.run")(function* (
       said,
       replayedAt: replay.at,
       replayError: replay.error,
+      releasedClaim,
       firstAttemptMillis: result.firstAttemptMillis,
       repeats: result.repeats,
     };
@@ -158,6 +204,15 @@ export const run = Effect.fn("Checker.run")(function* (
   });
 
   const outcomes = yield* Effect.forEach(due, checkOne, { concurrency: 6 });
+  for (const outcome of outcomes) {
+    if (outcome._tag === "Forget") {
+      // Not a verdict, so the report never shows it: the log does.
+      yield* Effect.logWarning(
+        "forgetting an event kept and never recorded as sent: nothing arrived for it, and no tick can send it any more",
+        { eventId: outcome.event.id, keptAt: outcome.event.sentAt },
+      );
+    }
+  }
   yield* ledger.save(
     outcomes.flatMap((outcome) =>
       outcome._tag === "Save" ? [outcome.checked] : [],

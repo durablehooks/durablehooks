@@ -4,7 +4,9 @@
  *
  * Change this file, then run `bun run generate` in `acme/` and commit the
  * new migration with it. Migrations are applied when the stack is
- * deployed, and only ever add.
+ * deployed, and only ever add. The triggers are not here, as Drizzle does
+ * not model them: they are a migration of hand-written SQL
+ * (`drizzle-kit generate --custom`), `migrations/*_ledger_triggers`.
  *
  * Times are milliseconds since the epoch. What the check needs whole (the
  * plan, the API's last answer, the steps) is JSON text in one column each:
@@ -33,10 +35,21 @@ export const events = sqliteTable(
     /** Ingest's status, `0` for no answer; `NULL` until the send ends. */
     ingestStatus: integer("ingest_status"),
     ingestError: text("ingest_error"),
+    /**
+     * Whether ingest's answer was `read` (and was what Acme expects),
+     * `malformed` (it arrived, and was not), or `unreadable` (it never
+     * arrived whole); `NULL` until the send ends, or when nothing answered.
+     */
+    ingestAnswer: text("ingest_answer"),
     requestId: text("request_id"),
     /** The deliveries ingest said it made, as a JSON array. */
     deliveryIds: text("delivery_ids"),
     replayedAt: integer("replayed_at"),
+    /**
+     * When a check claimed the replay, just before asking for it: a replay
+     * is asked for only by the check whose write claimed it.
+     */
+    replayClaimedAt: integer("replay_claimed_at"),
     replayError: text("replay_error"),
     /** `Said`, as JSON: the API's account when last read. */
     said: text("said"),
@@ -49,9 +62,10 @@ export const events = sqliteTable(
     /** While open, when it is next due a check. */
     nextCheckAt: integer("next_check_at").notNull(),
     /**
-     * Counted up by every write a check reads: an arrival, ingest's answer,
-     * a send claimed again, a check saved. A check is saved only over the
-     * revision it read (`Ledger.save`).
+     * Counted up by every write a check reads: an arrival (by the triggers
+     * in `migrations/*_ledger_triggers`), ingest's answer, a send claimed
+     * again, a replay claimed or its outcome kept, a check saved. A check is
+     * saved only over the revision it read (`Ledger.save`).
      */
     revision: integer("revision").notNull().default(0),
     firstAttemptMillis: integer("first_attempt_millis"),

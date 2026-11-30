@@ -1,7 +1,9 @@
 /**
  * The service over HTTP, against a server that answers its headers and
  * then never finishes its body: the call still ends at its deadline, with
- * the status it was given, and a webhook's send ends too.
+ * the status it was given, and a webhook's send ends too. A replay
+ * answered 2xx is accepted whatever its body does, and ingest's 200 says
+ * whether its answer was cut off or came whole and wrong.
  */
 import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
@@ -21,6 +23,22 @@ const stalling = (status: number) =>
         Promise.resolve(
           new Response(new ReadableStream({ start: () => {} }), {
             status,
+            headers: { "content-type": "application/json" },
+          }),
+        )) as unknown as typeof globalThis.fetch),
+    ),
+    Layer.provide(settingsLayer()),
+  );
+
+/** Answers every request 200, with this body, whole. */
+const answering = (body: string) =>
+  ServiceHttp.layer.pipe(
+    Layer.provide(FetchHttpClient.layer),
+    Layer.provide(
+      Layer.succeed(FetchHttpClient.Fetch, (() =>
+        Promise.resolve(
+          new Response(body, {
+            status: 200,
             headers: { "content-type": "application/json" },
           }),
         )) as unknown as typeof globalThis.fetch),
@@ -99,5 +117,50 @@ it.effect(
       );
       expect(sent.status).toBe(200);
       expect(sent.requestId).toBeNull();
+      // Cut off, not wrong: it may be the network's doing.
+      expect(sent.answer).toBe("unreadable");
     }).pipe(Effect.provide(stalling(200))),
+);
+
+it.effect("a replay answered 2xx is accepted, whatever its body does", () =>
+  Effect.gen(function* () {
+    const service = yield* Service;
+    const replayed = yield* service.replay("dlv_1").pipe(Effect.result);
+    expect(replayed._tag).toBe("Success");
+  }).pipe(Effect.provide(stalling(200))),
+);
+
+const webhook = { headers: {}, body: new Uint8Array() };
+
+it.effect(
+  "ingest's 200 with its request and deliveries is read; one with anything else is told apart",
+  () =>
+    Effect.gen(function* () {
+      const read = yield* Effect.provide(
+        Effect.flatMap(Service, (service) =>
+          service.send("https://in.example.test/in/x/steady", webhook),
+        ),
+        answering('{"id":"req_1","deliveries":["dlv_1"]}'),
+      );
+      expect(read).toEqual({
+        status: 200,
+        error: null,
+        answer: "read",
+        requestId: "req_1",
+        deliveryIds: ["dlv_1"],
+      });
+      for (const body of ['{"ok":true}', "stored"]) {
+        const malformed = yield* Effect.provide(
+          Effect.flatMap(Service, (service) =>
+            service.send("https://in.example.test/in/x/steady", webhook),
+          ),
+          answering(body),
+        );
+        expect(malformed.status).toBe(200);
+        expect(malformed.answer).toBe("malformed");
+        expect(malformed.error).toBe(
+          "its answer had no request id and deliveries",
+        );
+      }
+    }),
 );

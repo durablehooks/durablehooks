@@ -49,15 +49,29 @@ export const scenariosWrong = (
   of: report.scenarios.length,
 });
 
-/** "All 8 scenarios right", "1 of 8 scenarios wrong". */
+/**
+ * "All 8 scenarios right", "1 of 8 scenarios wrong", "6 of 8 scenarios
+ * right, 2 not yet checked".
+ *
+ * A scenario is called right only when an event of it has come out right
+ * in the window. One that sent nothing, or whose events are all still
+ * open, has shown nothing yet, and "no wrong" is not "right": it is counted
+ * apart, so the line never claims more than was checked.
+ */
 export const verdictLine = (
   report: Pick<CanaryReport, "scenarios">,
 ): string => {
   const { wrong, of } = scenariosWrong(report);
+  const scenarios = of === 1 ? "scenario" : "scenarios";
   if (of === 0) return "No scenarios yet";
-  if (wrong === 0)
-    return of === 1 ? "The one scenario is right" : `All ${of} scenarios right`;
-  return `${wrong} of ${of} ${of === 1 ? "scenario" : "scenarios"} wrong`;
+  if (wrong > 0) return `${wrong} of ${of} ${scenarios} wrong`;
+  const unchecked = report.scenarios.filter(
+    (scenario) => scenario.right === 0,
+  ).length;
+  if (unchecked === of) return "Nothing checked yet";
+  if (unchecked > 0)
+    return `${of - unchecked} of ${of} ${scenarios} right, ${unchecked} not yet checked`;
+  return of === 1 ? "The one scenario is right" : `All ${of} scenarios right`;
 };
 
 /** When something last happened, as a phrase: "40s ago", "never". */

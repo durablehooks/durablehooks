@@ -54,11 +54,13 @@ const sentOf = (
   plan,
   ingestStatus: 200,
   ingestError: null,
+  ingestAnswer: "read",
   requestId: "req_1",
   deliveryIds: plan.destinations.map(
     (destination) => `dlv_${destination.receiver}`,
   ),
   replayedAt: null,
+  replayClaimedAt: null,
   replayError: null,
   ...overrides,
 });
@@ -471,6 +473,42 @@ describe("sent", () => {
     expect(result.steps[0]?.saw).toBe("Answered 403.");
   });
 
+  test("a 200 whose answer arrived and is not the request and its deliveries is the service's fault", () => {
+    const result = run(plan, {
+      event: {
+        ingestAnswer: "malformed",
+        ingestError: "its answer had no request id and deliveries",
+        requestId: null,
+        deliveryIds: null,
+      },
+    });
+    expect(result.verdict).toBe("wrong");
+    expect(result.finding).toBe(
+      "Sent: ingest answered 200 without the request it stored.",
+    );
+    expect(result.steps[0]?.saw).toBe(
+      "Answered 200, but not with the request it stored and its deliveries: its answer had no request id and deliveries.",
+    );
+  });
+
+  test("a 200 whose answer was cut off is not the service's fault, and the API is read for it, sampled or not", () => {
+    const unsampled = planFor(steady, { readApi: false });
+    const event = {
+      ingestAnswer: "unreadable" as const,
+      ingestError: "its answer did not finish within 20 seconds",
+      requestId: null,
+      deliveryIds: null,
+    };
+    const unread = run(unsampled, { event, said: null });
+    expect(unread.steps[0]?.verdict).toBe("right");
+    expect(unread.verdict).toBe("open");
+    expect(unread.needsApi).toBe(true);
+    expect(unread.steps.map((step) => step.name)).toContain("Settled");
+    // It cannot pass on its arrivals alone: only with the API's account.
+    const read = run(unsampled, { event });
+    expect(read.verdict).toBe("right");
+  });
+
   test("ingest's answer not recorded, nothing arrived: open, never the service's fault", () => {
     const event = { ingestStatus: null, requestId: null, deliveryIds: null };
     for (const seconds of [10, 90, 600]) {
@@ -735,6 +773,96 @@ describe("replay", () => {
     );
     // And a timely 2xx still comes out right.
     expect(run(plan).verdict).toBe("right");
+  });
+
+  test("a replayed attempt that failed asks for the API again, so the Settled step can say what the service says", () => {
+    const failing = planOf(
+      {
+        ...replay,
+        receivers: [
+          {
+            name: "replay",
+            answers: new Fixed({ answers: [answer(200)], then: answer(500) }),
+          },
+        ],
+      },
+      { body: "json", bodyHash, waits: [30, 120], readApi: true },
+    );
+    const world = perfect(failing);
+    const arrivals = world.arrivals.map((one) =>
+      one.attempt === 2 ? new Arrival({ ...one, answeredStatus: 500 }) : one,
+    );
+    const replayedAttempt = arrivals.find((one) => one.attempt === 2);
+    if (replayedAttempt === undefined) throw new Error("no replayed attempt");
+    // Read when it was delivered, before the replay: not fresh.
+    const stale = new Said({
+      readAt: DateTime.toEpochMillis(replayedAttempt.arrivedAt) - 30_000,
+      deliveries: [
+        new SaidDelivery({
+          id: "dlv_replay",
+          destination: "replay",
+          status: "delivered",
+          attemptCount: 1,
+          attempts: [
+            new SaidAttempt({ number: 1, outcome: "Responded", status: 200 }),
+          ],
+        }),
+      ],
+    });
+    const result = run(failing, { arrivals, said: stale });
+    expect(result.verdict).toBe("open");
+    expect(result.needsApi).toBe(true);
+    expect(result.wakeAt).toEqual(world.now);
+  });
+
+  test("a replay asked for and its outcome lost: judged from its claim if its attempt arrives, never the service's fault if none does", () => {
+    const world = perfect(plan);
+    const claimed = world.replayedAt ?? noon;
+    // Its attempt arrived: judged as replayed when it was claimed.
+    const arrived = run(plan, {
+      event: { replayedAt: null, replayClaimedAt: claimed },
+    });
+    expect(arrived.verdict).toBe("right");
+    expect(arrived.needsReplay).toBeNull();
+    expect(arrived.steps.find((step) => step.name === "Replay")?.saw).toBe(
+      "Acme did not record the service's answer to its replay, but the replayed attempt arrived.",
+    );
+    // Nothing yet: waited for, never asked for again.
+    const first = world.arrivals.slice(0, 1);
+    const waiting = run(plan, {
+      arrivals: first,
+      event: { replayedAt: null, replayClaimedAt: claimed },
+      now: plus(claimed, 60),
+    });
+    expect(waiting.verdict).toBe("open");
+    expect(waiting.needsReplay).toBeNull();
+    expect(waiting.wakeAt).toEqual(plus(claimed, 30 + 45 + 600));
+    // Nothing ever: the replay is not judged, and the event is not wrong.
+    const settled = new Said({
+      readAt: DateTime.toEpochMillis(plus(claimed, 700)),
+      deliveries: [
+        new SaidDelivery({
+          id: "dlv_replay",
+          destination: "replay",
+          status: "delivered",
+          attemptCount: 1,
+          attempts: [
+            new SaidAttempt({ number: 1, outcome: "Responded", status: 200 }),
+          ],
+        }),
+      ],
+    });
+    const lost = run(plan, {
+      arrivals: first,
+      said: settled,
+      event: { replayedAt: null, replayClaimedAt: claimed },
+      now: plus(claimed, 30 + 45 + 600),
+    });
+    expect(wrongSteps(lost)).toEqual([]);
+    expect(lost.verdict).toBe("right");
+    expect(lost.steps.find((step) => step.name === "Replay")?.saw).toBe(
+      "Acme did not record the service's answer to its replay, and no replayed attempt arrived: the replay is not judged.",
+    );
   });
 
   test("a replay the service refused", () => {

@@ -3,7 +3,7 @@
  * in-memory model of the service (`FakeService.ts`) and the ledger on
  * SQLite in memory: what the loop and the served API are tested on.
  */
-import { Layer } from "effect";
+import { type Effect, Layer } from "effect";
 import type { Ledger } from "../src/application/Ledger.ts";
 import type { SettingsShape } from "../src/application/Settings.ts";
 import { Target } from "../src/application/Target.ts";
@@ -16,6 +16,8 @@ export const worldOf = (options: {
   readonly faults?: Faults;
   readonly settings?: Partial<SettingsShape>;
   readonly onSend?: (url: string) => void;
+  readonly onReplay?: (deliveryId: string) => void;
+  readonly beforeRead?: () => Effect.Effect<void>;
   /** The ledger in its place, made from the real one: to make it fail or wait. */
   readonly ledger?: Layer.Layer<Ledger, never, Ledger>;
 }) =>
@@ -25,6 +27,12 @@ export const worldOf = (options: {
         waits: options.waits,
         ...(options.faults === undefined ? {} : { faults: options.faults }),
         ...(options.onSend === undefined ? {} : { onSend: options.onSend }),
+        ...(options.onReplay === undefined
+          ? {}
+          : { onReplay: options.onReplay }),
+        ...(options.beforeRead === undefined
+          ? {}
+          : { beforeRead: options.beforeRead }),
       }),
     ),
     Layer.provideMerge(

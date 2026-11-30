@@ -6,6 +6,11 @@
  * a JSON array, unpacked by SQLite's `json_each`. A tick then costs a
  * handful of statements whatever it sends or checks, which matters as much
  * as its fetches: an invocation on the free plan may make only 50.
+ *
+ * With no transaction, what must happen with a write happens in its
+ * statement: an arrival advances its event, and a deleted event takes its
+ * arrivals, by triggers (`migrations/*_ledger_triggers`), which SQLite runs
+ * inside the statement that fires them.
  */
 import {
   CanaryEventId,
@@ -45,6 +50,9 @@ const decodeSteps = Schema.decodeUnknownSync(StepsFromJson);
 const decodeIds = Schema.decodeUnknownSync(IdsFromJson);
 const decodeVerdict = Schema.decodeUnknownSync(CanaryVerdict);
 const decodeId = Schema.decodeUnknownSync(CanaryEventId);
+const decodeAnswer = Schema.decodeUnknownSync(
+  Schema.NullOr(Schema.Literals(["read", "malformed", "unreadable"])),
+);
 
 /** A failed statement, as the ledger's error. */
 const failing =
@@ -77,9 +85,11 @@ const toEvent = (row: EventRow): StoredEvent => ({
   plan: decodePlan(row.plan),
   ingestStatus: row.ingestStatus,
   ingestError: row.ingestError,
+  ingestAnswer: decodeAnswer(row.ingestAnswer),
   requestId: row.requestId,
   deliveryIds: row.deliveryIds === null ? null : decodeIds(row.deliveryIds),
   replayedAt: maybeMoment(row.replayedAt),
+  replayClaimedAt: maybeMoment(row.replayClaimedAt),
   replayError: row.replayError,
   said: row.said === null ? null : decodeSaid(row.said),
   verdict: decodeVerdict(row.verdict),
@@ -245,6 +255,7 @@ export const layer = Layer.effect(
           sentAt: millis(send.sentAt),
           status: send.ingestStatus,
           error: send.ingestError,
+          answer: send.ingestAnswer,
           requestId: send.requestId,
           deliveryIds:
             send.deliveryIds === null ? null : JSON.stringify(send.deliveryIds),
@@ -255,6 +266,7 @@ export const layer = Layer.effect(
           sql`update events set
               ingest_status = sent.value ->> 'status',
               ingest_error = sent.value ->> 'error',
+              ingest_answer = sent.value ->> 'answer',
               request_id = sent.value ->> 'requestId',
               delivery_ids = sent.value ->> 'deliveryIds',
               revision = events.revision + 1
@@ -302,10 +314,12 @@ export const layer = Layer.effect(
       arrival: Arrival,
     ) {
       const at = millis(arrival.arrivedAt);
-      // Kept only while its event is: one pruned meanwhile leaves no row
-      // that nothing would ever delete.
-      const kept = yield* db
-        .all(
+      // One statement: kept only while its event is (one pruned meanwhile
+      // leaves no row that nothing would ever delete), and its event
+      // advanced with it, by the triggers on `arrivals`. So no check is
+      // saved between the two, and neither is kept without the other.
+      yield* db
+        .run(
           sql`insert into arrivals (event_id, receiver, delivery_id, attempt, request_id, arrived_at, body_hash,
               signature_ok, missing_headers, hop_arrived, answered_status, answered_delay_seconds, repeats)
             select ${id}, ${arrival.receiver}, ${arrival.deliveryId ?? ""}, ${arrival.attempt ?? 0},
@@ -313,26 +327,7 @@ export const layer = Layer.effect(
               ${JSON.stringify(arrival.missingHeaders)}, ${arrival.hopArrived ? 1 : 0},
               ${arrival.answeredStatus}, ${arrival.answeredDelaySeconds}, 0
             where exists (select 1 from events where id = ${id})
-            on conflict (event_id, receiver, delivery_id, attempt) do update set repeats = arrivals.repeats + 1
-            returning event_id as id`,
-        )
-        .pipe(failing("Ledger.arrive"));
-      if (kept.length === 0) {
-        return;
-      }
-      // After the arrival, never before: a check that read the event
-      // before this write cannot be saved over it, and one that read it
-      // after also read the arrival.
-      yield* db
-        .run(
-          sql`update events set
-              revision = revision + 1,
-              next_check_at = case verdict
-                when 'open' then min(next_check_at, ${at})
-                when 'right' then ${at}
-                else next_check_at end,
-              verdict = case verdict when 'right' then 'open' else verdict end
-            where id = ${id}`,
+            on conflict (event_id, receiver, delivery_id, attempt) do update set repeats = arrivals.repeats + 1`,
         )
         .pipe(failing("Ledger.arrive"));
     });
@@ -372,6 +367,26 @@ export const layer = Layer.effect(
       return rows.map(toEvent);
     });
 
+    const claimReplay = Effect.fn("Ledger.claimReplay")(function* (input: {
+      readonly id: CanaryEventId;
+      readonly sentAt: DateTime.Utc;
+      readonly revision: number;
+      readonly at: DateTime.Utc;
+    }) {
+      const rows = yield* db
+        .all(
+          sql`update events set replay_claimed_at = ${millis(input.at)}, revision = revision + 1
+            where id = ${input.id} and sent_at = ${millis(input.sentAt)} and revision = ${input.revision}
+              and verdict = 'open' and replay_claimed_at is null and replayed_at is null and replay_error is null
+            returning revision`,
+        )
+        .pipe(failing("Ledger.claimReplay"));
+      const [won] = Schema.decodeUnknownSync(
+        Schema.Array(Schema.Struct({ revision: Schema.Number })),
+      )(rows);
+      return Option.map(Option.fromNullishOr(won), (row) => row.revision);
+    });
+
     const save = Effect.fn("Ledger.save")(function* (
       checks: ReadonlyArray<Checked>,
     ) {
@@ -381,6 +396,7 @@ export const layer = Layer.effect(
         const json = JSON.stringify(
           chunk.map((checked) => ({
             id: checked.id,
+            sentAt: millis(checked.sentAt),
             revision: checked.revision,
             verdict: checked.verdict,
             finding: checked.finding,
@@ -391,6 +407,10 @@ export const layer = Layer.effect(
             replayedAt:
               checked.replayedAt === null ? null : millis(checked.replayedAt),
             replayError: checked.replayError,
+            released:
+              checked.releasedClaim === null
+                ? null
+                : millis(checked.releasedClaim),
             firstAttemptMillis: checked.firstAttemptMillis,
             repeats: checked.repeats,
           })),
@@ -398,6 +418,15 @@ export const layer = Layer.effect(
         // `current`: the event is as the check read it. Every expression
         // reads the row as it was before this statement, so they agree.
         const current = `(events.verdict = 'open' and events.revision = (checked.value ->> 'revision'))`;
+        // What the check learnt of the replay, kept whatever else changed:
+        // an outcome where none is kept, and a claim given back by the
+        // check that made it, while no outcome is kept.
+        const fillsReplayedAt = `(events.replayed_at is null and checked.value ->> 'replayedAt' is not null)`;
+        const fillsReplayError = `(events.replay_error is null and checked.value ->> 'replayError' is not null)`;
+        const releases = `(events.replayed_at is null and events.replay_error is null and checked.value ->> 'replayedAt' is null and checked.value ->> 'replayError' is null and events.replay_claimed_at = (checked.value ->> 'released'))`;
+        // A change to the replay is a change a check reads: a check that
+        // read it as it was must not be saved over it.
+        const changesReplay = `(${fillsReplayedAt} or ${fillsReplayError} or ${releases})`;
         const ifCurrent = (column: string, field: string) =>
           sql.raw(
             `case when ${current} then checked.value ->> '${field}' else events.${column} end`,
@@ -409,19 +438,29 @@ export const layer = Layer.effect(
                 finding = ${ifCurrent("finding", "finding")},
                 steps = ${ifCurrent("steps", "steps")},
                 checked_at = ${ifCurrent("checked_at", "checkedAt")},
-                next_check_at = ${ifCurrent("next_check_at", "nextCheckAt")},
+                next_check_at = ${sql.raw(
+                  `case when ${current} then checked.value ->> 'nextCheckAt'
+                    when ${changesReplay} and events.verdict = 'open' then min(events.next_check_at, checked.value ->> 'checkedAt')
+                    else events.next_check_at end`,
+                )},
                 first_attempt_millis = ${ifCurrent("first_attempt_millis", "firstAttemptMillis")},
                 repeats = ${ifCurrent("repeats", "repeats")},
-                revision = case when ${sql.raw(current)} then events.revision + 1 else events.revision end,
+                revision = ${sql.raw(
+                  `case when ${current} or ${changesReplay} then events.revision + 1 else events.revision end`,
+                )},
                 said = case
                   when checked.value ->> 'said' is null then events.said
                   when events.said is null then checked.value ->> 'said'
                   when (checked.value ->> 'said') ->> 'readAt' > events.said ->> 'readAt' then checked.value ->> 'said'
                   else events.said end,
                 replayed_at = coalesce(events.replayed_at, checked.value ->> 'replayedAt'),
-                replay_error = coalesce(events.replay_error, checked.value ->> 'replayError')
+                replay_error = coalesce(events.replay_error, checked.value ->> 'replayError'),
+                replay_claimed_at = ${sql.raw(
+                  `case when ${releases} then null else events.replay_claimed_at end`,
+                )}
               from json_each(${json}) as checked
-              where events.id = checked.value ->> 'id'`,
+              where events.id = checked.value ->> 'id'
+                and events.sent_at = checked.value ->> 'sentAt'`,
           )
           .pipe(failing("Ledger.save"));
       }
@@ -526,27 +565,18 @@ export const layer = Layer.effect(
       readonly wrongBefore: string;
       readonly limit: number;
     }) {
+      // One statement: what it picks is what it deletes, so an event
+      // opened again by an arrival meanwhile is not, and its arrivals go
+      // with it (`events_take_arrivals`).
       const rows = yield* db
         .all(
-          sql`select id from (select id from events indexed by events_verdict where verdict = 'right' and id < ${input.rightBefore} order by id limit ${input.limit})
-            union all
-            select id from (select id from events indexed by events_verdict where verdict = 'wrong' and id < ${input.wrongBefore} order by id limit ${input.limit})`,
+          sql`delete from events
+            where id in (select id from events indexed by events_verdict where verdict = 'right' and id < ${input.rightBefore} order by id limit ${input.limit})
+              or id in (select id from events indexed by events_verdict where verdict = 'wrong' and id < ${input.wrongBefore} order by id limit ${input.limit})
+            returning id`,
         )
         .pipe(failing("Ledger.prune"));
-      const ids = Schema.decodeUnknownSync(
-        Schema.Array(Schema.Struct({ id: Schema.String })),
-      )(rows).map((row) => row.id);
-      for (const chunk of chunks(ids)) {
-        yield* db
-          .delete(arrivals)
-          .where(inArray(arrivals.eventId, chunk))
-          .pipe(failing("Ledger.prune"));
-        yield* db
-          .delete(events)
-          .where(inArray(events.id, chunk))
-          .pipe(failing("Ledger.prune"));
-      }
-      return ids.length;
+      return decodeIdRows(rows).length;
     });
 
     const beat = Effect.fn("Ledger.beat")(function* (
@@ -585,6 +615,7 @@ export const layer = Layer.effect(
       arrive,
       arrivals: arrivalsOf,
       due,
+      claimReplay,
       save,
       window,
       list,

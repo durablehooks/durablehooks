@@ -15,6 +15,7 @@ import {
   Effect,
   Layer,
   Option,
+  Redacted,
   Ref,
 } from "effect";
 import { TestClock } from "effect/testing";
@@ -252,6 +253,45 @@ it.effect(
       );
     }).pipe(
       Effect.provide(worldOf({ waits: [1, 1], volume: 1, ledger: recording })),
+      Effect.provideService(Scenarios, [steady]),
+    );
+  },
+  { timeout: 30_000 },
+);
+
+it.effect(
+  "a tick with no signing secret sends nothing, keeps nothing, says why, and still checks",
+  () => {
+    let sends = 0;
+    return Effect.gen(function* () {
+      const ledger = yield* Ledger;
+      yield* TestClock.setTime(DateTime.toEpochMillis(noon));
+      // An event kept by an earlier tick, due a check.
+      const earlier = reserved(noon, 0);
+      yield* ledger.insert([earlier]);
+      yield* pass(10);
+      const tick = yield* Tick.run(yield* DateTime.now);
+      expect(tick.sent).toBe(0);
+      expect(tick.sendFailed).toBe(
+        "Sender.send: Acme has no signing secret: the stack did not bind one. Nothing was sent.",
+      );
+      expect(sends).toBe(0);
+      expect((yield* all).map((event) => event.id)).toEqual([earlier.id]);
+      expect(tick.checked).toBe(1);
+      expect(
+        Option.getOrThrow(yield* ledger.find(earlier.id)).checkedAt,
+      ).not.toBeNull();
+    }).pipe(
+      Effect.provide(
+        worldOf({
+          waits: [1, 1],
+          volume: 1,
+          settings: { signingSecret: Redacted.make("") },
+          onSend: () => {
+            sends++;
+          },
+        }),
+      ),
       Effect.provideService(Scenarios, [steady]),
     );
   },

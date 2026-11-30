@@ -32,7 +32,7 @@
  * and forgets what it kept and did not start, so a tick's sends are over
  * long before another tick may take its events.
  */
-import { Clock, DateTime, Effect, Redacted } from "effect";
+import { Clock, DateTime, Effect, Redacted, Schema } from "effect";
 import * as EventIds from "../domain/EventIds.ts";
 import { deadlineOf, type Plan } from "../domain/Plan.ts";
 import { planOf } from "../domain/Scenario.ts";
@@ -48,6 +48,12 @@ import {
 } from "./Ledger.ts";
 import { type Ingested, Service } from "./Service.ts";
 import { Settings } from "./Settings.ts";
+
+/** Sending could not start: Acme is not set up to send. */
+export class SendingError extends Schema.TaggedError<SendingError>()(
+  "SendingError",
+  { operation: Schema.String, message: Schema.String },
+) {}
 
 /** How many minutes back a tick still sends what was due and not sent. */
 export const catchUpMinutes = 2;
@@ -138,12 +144,13 @@ export const send = Effect.fn("Sender.send")(function* (
   const secret = Redacted.value(settings.signingSecret);
   if (secret === "") {
     // The stack binds it (`acme.run.ts`). Without it nothing Acme sent
-    // could be told from a stranger's, so nothing is sent.
-    return yield* Effect.die(
-      new Error(
+    // could be told from a stranger's, so nothing is sent, before anything
+    // is kept; the tick still checks.
+    return yield* new SendingError({
+      operation: "Sender.send",
+      message:
         "Acme has no signing secret: the stack did not bind one. Nothing was sent.",
-      ),
-    );
+    });
   }
   const prepared = yield* Effect.forEach(todo, (item) =>
     Effect.gen(function* () {
@@ -218,6 +225,7 @@ export const send = Effect.fn("Sender.send")(function* (
           sentAt: event.sentAt,
           ingestStatus: ingested.status,
           ingestError: ingested.error,
+          ingestAnswer: ingested.answer,
           requestId: ingested.requestId,
           deliveryIds: ingested.deliveryIds,
         };

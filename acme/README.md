@@ -29,7 +29,10 @@ runs a tick now and says what it did (a 503, with what it did, if it could
 not send).
 
 Two ticks may run at once (the cron and `POST /tick`): an event is sent
-only by the tick whose write to the ledger kept it. An event Acme kept and
+only by the tick whose write to the ledger kept it, and replayed only by
+the check whose write claimed the replay. A replay that may have reached
+the service and whose outcome Acme did not keep is never asked for again:
+judged on its attempt if one arrives, not judged if none does. An event Acme kept and
 never recorded sending is never blamed on the service: judged on its
 attempts if any arrived, sent by a later tick if it is still due, deleted
 once it is not.

@@ -571,6 +571,21 @@ describe("Canary", () => {
         "1 of 1 scenario wrong",
       );
       expect(Canary.verdictLine({ scenarios: [] })).toBe("No scenarios yet");
+      // No wrong is not right: a scenario with nothing checked is said apart.
+      const silent = { ...scenario(), sent: 0, right: 0, open: 0, wrong: 0 };
+      const waiting = { ...scenario(), sent: 3, right: 0, open: 3, wrong: 0 };
+      expect(Canary.verdictLine({ scenarios: [scenario(), silent] })).toBe(
+        "1 of 2 scenarios right, 1 not yet checked",
+      );
+      expect(
+        Canary.verdictLine({ scenarios: [scenario(), silent, waiting] }),
+      ).toBe("1 of 3 scenarios right, 2 not yet checked");
+      expect(Canary.verdictLine({ scenarios: [silent, waiting] })).toBe(
+        "Nothing checked yet",
+      );
+      expect(Canary.verdictLine({ scenarios: [retry, silent] })).toBe(
+        "1 of 2 scenarios wrong",
+      );
     }),
   );
 

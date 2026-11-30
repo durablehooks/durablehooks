@@ -11,7 +11,11 @@
  */
 import { Effect, Layer, Ref, Scope } from "effect";
 import * as Receiver from "../src/application/Receiver.ts";
-import { type Ingested, Service } from "../src/application/Service.ts";
+import {
+  type Ingested,
+  Service,
+  ServiceError,
+} from "../src/application/Service.ts";
 import { RoutingDocument } from "../src/domain/Routing.ts";
 import { SaidAttempt, SaidDelivery } from "../src/domain/Said.ts";
 import { defaultTimeoutSeconds } from "../src/domain/Scenario.ts";
@@ -30,6 +34,11 @@ export interface Faults {
    * for none.
    */
   readonly againAfterSeconds?: (destination: string) => number | undefined;
+  /**
+   * A replay goes unanswered: the service `made` it and its answer was
+   * lost, or it was `not made` at all. Either way Acme hears nothing.
+   */
+  readonly replayUnanswered?: "made" | "not made";
 }
 
 interface Delivery {
@@ -59,6 +68,10 @@ export class FakeService {
     readonly faults?: Faults;
     /** Told of every webhook sent to ingest. */
     readonly onSend?: (url: string) => void;
+    /** Told of every replay asked for. */
+    readonly onReplay?: (deliveryId: string) => void;
+    /** Run after the API has read a request's deliveries, before it answers: to hold one. */
+    readonly beforeRead?: () => Effect.Effect<void>;
   }) =>
     Layer.effect(
       Service,
@@ -228,6 +241,7 @@ export class FakeService {
             const ingested: Ingested = {
               status: 200,
               error: null,
+              answer: "read",
               requestId,
               deliveryIds: ids,
             };
@@ -241,22 +255,37 @@ export class FakeService {
           applyRouting: (document) => Ref.set(routing, document),
           send,
           deliveries: (requestId) =>
-            Effect.map(Ref.get(deliveries), (all) =>
-              [...all.values()]
-                .filter((delivery) => delivery.requestId === requestId)
-                .map(
-                  (delivery) =>
-                    new SaidDelivery({
-                      id: delivery.id,
-                      destination: delivery.destination,
-                      status: delivery.status,
-                      attemptCount: delivery.attempts.length,
-                      attempts: delivery.attempts,
-                    }),
-                ),
+            Effect.map(
+              // Read, then held: what it answers is as it was when asked.
+              Effect.tap(
+                Ref.get(deliveries),
+                () => options.beforeRead?.() ?? Effect.void,
+              ),
+              (all) =>
+                [...all.values()]
+                  .filter((delivery) => delivery.requestId === requestId)
+                  .map(
+                    (delivery) =>
+                      new SaidDelivery({
+                        id: delivery.id,
+                        destination: delivery.destination,
+                        status: delivery.status,
+                        attemptCount: delivery.attempts.length,
+                        attempts: delivery.attempts,
+                      }),
+                  ),
             ),
           replay: (deliveryId) =>
             Effect.gen(function* () {
+              options.onReplay?.(deliveryId);
+              const unanswered = new ServiceError({
+                operation: "replay",
+                status: null,
+                message: "no answer",
+              });
+              if (faults.replayUnanswered === "not made") {
+                return yield* unanswered;
+              }
               const delivery = (yield* Ref.get(deliveries)).get(deliveryId);
               if (delivery === undefined) {
                 return;
@@ -272,6 +301,9 @@ export class FakeService {
                   ),
                 ),
               );
+              if (faults.replayUnanswered === "made") {
+                return yield* unanswered;
+              }
             }),
         });
       }),

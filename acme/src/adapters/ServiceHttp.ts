@@ -12,7 +12,7 @@
  * Webhooks are sent with no trace headers of Acme's, as a provider sends
  * them: what arrives at a receiver is only what the webhook carried.
  */
-import { Duration, Effect, Layer, Redacted, Schema } from "effect";
+import { Duration, Effect, Layer, Option, Redacted, Schema } from "effect";
 import {
   HttpClient,
   HttpClientRequest,
@@ -56,7 +56,11 @@ const DeliveryDetail = Schema.Struct({
   ),
 });
 
-/** What ingest answers a webhook it stored. Not documented, so optional. */
+/**
+ * What ingest answers a webhook it stored: the request and its deliveries.
+ * A 200 without them is the service's fault; one whose answer never
+ * arrived whole may be the network's.
+ */
 const IngestAnswer = Schema.Struct({
   id: Schema.String,
   deliveries: Schema.Array(Schema.String),
@@ -67,6 +71,18 @@ const Refusal = Schema.Struct({ message: Schema.String });
 
 /** What ingest says when it refuses a webhook: `{ "error": "..." }`. */
 const IngestRefusal = Schema.Struct({ error: Schema.String });
+
+/** An answer's text as `schema` says, or `undefined` when it is not. */
+const readAs =
+  <A>(decode: (text: unknown) => Option.Option<A>) =>
+  (text: string): A | undefined =>
+    Option.getOrUndefined(decode(text));
+const decodeAnswer = readAs(
+  Schema.decodeUnknownOption(Schema.fromJsonString(IngestAnswer)),
+);
+const decodeRefusal = readAs(
+  Schema.decodeUnknownOption(Schema.fromJsonString(IngestRefusal)),
+);
 
 /** The most of a refusal's words kept with an event. */
 const refusalLength = 200;
@@ -217,49 +233,77 @@ export const layer = Layer.effect(
               }),
             ),
             Effect.flatMap((response) =>
-              response.json.pipe(
-                Effect.flatMap(Schema.decodeUnknownEffect(IngestAnswer)),
-                Effect.map((answer): Ingested => ({
-                  status: response.status,
-                  error: null,
-                  requestId: answer.id,
-                  deliveryIds: answer.deliveries,
-                })),
-                Effect.catch(() =>
-                  response.json.pipe(
-                    Effect.flatMap(Schema.decodeUnknownEffect(IngestRefusal)),
-                    Effect.map((refusal) =>
-                      refusal.error.trim().slice(0, refusalLength),
-                    ),
-                    Effect.orElseSucceed(() => ""),
-                    Effect.map((said): Ingested => ({
+              // Read whole first, then judged: a body cut off on the way is
+              // told apart from one that came, and was not what it should be.
+              response.text.pipe(
+                Effect.map((text) => ({ text })),
+                Effect.catch((cause) =>
+                  Effect.succeed({ unread: cause.message }),
+                ),
+                Effect.map((body): Ingested => {
+                  if ("unread" in body) {
+                    return {
                       status: response.status,
-                      // What a refusal said, so the report can say why.
-                      error:
-                        response.status === 200
-                          ? null
-                          : said === ""
-                            ? `answered ${response.status}`
-                            : said,
+                      error: `its answer could not be read: ${body.unread}`,
+                      answer: "unreadable",
                       requestId: null,
                       deliveryIds: null,
-                    })),
-                  ),
-                ),
+                    };
+                  }
+                  const answer = decodeAnswer(body.text);
+                  if (answer !== undefined) {
+                    return {
+                      status: response.status,
+                      error: null,
+                      answer: "read",
+                      requestId: answer.id,
+                      deliveryIds: answer.deliveries,
+                    };
+                  }
+                  if (response.status === 200) {
+                    return {
+                      status: response.status,
+                      error: "its answer had no request id and deliveries",
+                      answer: "malformed",
+                      requestId: null,
+                      deliveryIds: null,
+                    };
+                  }
+                  // What a refusal said, so the report can say why.
+                  const said =
+                    decodeRefusal(body.text)
+                      ?.error.trim()
+                      .slice(0, refusalLength) ?? "";
+                  return {
+                    status: response.status,
+                    error: said === "" ? `answered ${response.status}` : said,
+                    answer: "read",
+                    requestId: null,
+                    deliveryIds: null,
+                  };
+                }),
               ),
             ),
             // Over the answer read too: a body that never ends holds nothing.
             Effect.timeout(timeout),
             Effect.catch((cause) =>
-              Effect.succeed<Ingested>({
-                status: status ?? 0,
-                error:
-                  status === null
-                    ? cause.message
-                    : `its answer did not finish within ${Duration.format(timeout)}`,
-                requestId: null,
-                deliveryIds: null,
-              }),
+              Effect.succeed<Ingested>(
+                status === null
+                  ? {
+                      status: 0,
+                      error: cause.message,
+                      answer: null,
+                      requestId: null,
+                      deliveryIds: null,
+                    }
+                  : {
+                      status,
+                      error: `its answer did not finish within ${Duration.format(timeout)}`,
+                      answer: "unreadable",
+                      requestId: null,
+                      deliveryIds: null,
+                    },
+              ),
             ),
           );
       }).pipe(
@@ -296,14 +340,52 @@ export const layer = Layer.effect(
         ),
       );
 
+    // A 2xx is a replay accepted, whatever becomes of its body: its body
+    // is never read, so it cannot be mistaken for a refusal.
     const replay = (deliveryId: string) =>
-      call(
-        "replay",
-        HttpClientRequest.post(
-          `${api}${environment}/deliveries/${encodeURIComponent(deliveryId)}/replay`,
-        ),
-        Schema.Unknown,
-      ).pipe(Effect.asVoid);
+      Effect.suspend(() => {
+        let status: number | null = null;
+        return client
+          .execute(
+            authorized(
+              HttpClientRequest.acceptJson(
+                HttpClientRequest.post(
+                  `${api}${environment}/deliveries/${encodeURIComponent(deliveryId)}/replay`,
+                ),
+              ),
+            ),
+          )
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ServiceError({
+                  operation: "replay",
+                  status: null,
+                  message: cause.message,
+                }),
+            ),
+            Effect.flatMap((response) => {
+              status = response.status;
+              return response.status >= 200 && response.status < 300
+                ? Effect.void
+                : refusal("replay", response);
+            }),
+            Effect.timeoutOrElse({
+              duration: timeout,
+              orElse: () =>
+                Effect.fail(
+                  new ServiceError({
+                    operation: "replay",
+                    status,
+                    message:
+                      status === null
+                        ? `no answer within ${Duration.format(timeout)}`
+                        : `its answer did not finish within ${Duration.format(timeout)}`,
+                  }),
+                ),
+            }),
+          );
+      }).pipe(Effect.withSpan("Service.replay"));
 
     return Service.of({
       ingestOrigin,

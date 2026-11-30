@@ -23,7 +23,8 @@
  *
  * Acme's own failings are never the service's: an event whose sending Acme
  * did not record is judged on what arrived for it, and is never wrong for
- * the answer Acme lost (the Sent step). Every sentence
+ * the answer Acme lost (the Sent step); nor is one whose replay Acme asked
+ * for and did not record the outcome of (the Replay step). Every sentence
  * here is short and carries no clock time and no body or header value:
  * the moments are beside it, as times, for the reader to format.
  */
@@ -43,10 +44,18 @@ export interface Sent {
   /** Ingest's status; `0` for no answer at all; `null` while none is recorded. */
   readonly ingestStatus: number | null;
   readonly ingestError: string | null;
+  /** What became of ingest's answer (`Service.ts`); `null` when nothing answered or none is recorded. */
+  readonly ingestAnswer: "read" | "malformed" | "unreadable" | null;
   readonly requestId: string | null;
   /** The deliveries ingest said it made; `null` when it did not say. */
   readonly deliveryIds: ReadonlyArray<string> | null;
   readonly replayedAt: DateTime.Utc | null;
+  /**
+   * When Acme claimed the replay, just before asking for it. With neither
+   * `replayedAt` nor `replayError`, its outcome was never recorded: it may
+   * or may not have reached the service.
+   */
+  readonly replayClaimedAt: DateTime.Utc | null;
   readonly replayError: string | null;
 }
 
@@ -74,6 +83,21 @@ export interface CheckResult {
 
 /** How long ingest is given to answer before its silence is wrong. */
 const ingestWithin = Duration.minutes(1);
+
+/**
+ * How long after its claim a replay whose outcome Acme did not record is
+ * surely over: the service adapter gives a call 20 seconds.
+ */
+const replayClaimSeconds = 30;
+
+/**
+ * Whether the API must be read for the event: it is sampled, or ingest's
+ * answer never arrived whole, so which deliveries it made is known only
+ * from the API.
+ */
+const readsApi = (event: Sent): boolean =>
+  event.plan.readApi ||
+  (event.ingestStatus === 200 && event.ingestAnswer === "unreadable");
 
 const millis = DateTime.toEpochMillis;
 const plus = (moment: DateTime.Utc, seconds: number) =>
@@ -366,19 +390,33 @@ const chainOf = (
           "Once the service says it was delivered, Acme replays it through the API.",
         ...fields,
       });
-    if (event.replayedAt !== null) {
+    // A replay claimed and never recorded may have reached the service:
+    // if its attempt arrived, it did, and it is judged from the claim.
+    const claimed =
+      event.replayedAt === null && event.replayError === null
+        ? event.replayClaimedAt
+        : null;
+    const replayArrived = [...byAttempt.keys()].some(
+      (other) => other > delivered,
+    );
+    const replayedAt =
+      event.replayedAt ?? (claimed !== null && replayArrived ? claimed : null);
+    if (replayedAt !== null) {
       steps.push(
         replayStep({
-          saw: "Replayed.",
-          sawAt: event.replayedAt,
+          saw:
+            event.replayedAt !== null
+              ? "Replayed."
+              : "Acme did not record the service's answer to its replay, but the replayed attempt arrived.",
+          sawAt: replayedAt,
           verdict: "right",
         }),
       );
       const replayed = judge(
         delivered + 1,
         `Arrives after the replay, as attempt ${delivered + 1} of the same delivery, and is ${planPhrase(destination.answers, delivered + 1)}.`,
-        event.replayedAt,
-        plus(event.replayedAt, limits.firstWithinSeconds),
+        replayedAt,
+        plus(replayedAt, limits.firstWithinSeconds),
       );
       attempts = delivered + 1;
       done = replayed !== undefined;
@@ -398,6 +436,33 @@ const chainOf = (
           finding: "the replay was refused",
         }),
       );
+    } else if (claimed !== null) {
+      // Asked for, and its outcome lost: never asked for again, and never
+      // the service's fault. Its attempt is waited for; if none comes, the
+      // replay is not judged.
+      const givenUp = plus(
+        claimed,
+        replayClaimSeconds + limits.firstWithinSeconds + limits.graceSeconds,
+      );
+      if (millis(now) < millis(givenUp) && !pastDeadline) {
+        done = false;
+        waits.push(givenUp);
+        steps.push(
+          replayStep({
+            saw: "Asked for; Acme did not record the service's answer.",
+            sawAt: claimed,
+            verdict: "open",
+          }),
+        );
+      } else {
+        steps.push(
+          replayStep({
+            saw: "Acme did not record the service's answer to its replay, and no replayed attempt arrived: the replay is not judged.",
+            sawAt: claimed,
+            verdict: "right",
+          }),
+        );
+      }
     } else {
       done = false;
       if (confirmed && deliveryId !== null) {
@@ -595,7 +660,7 @@ const settledStep = (
       finding: pastDeadline ? "not settled by the deadline" : null,
     });
   }
-  if (!event.plan.readApi && input.said === null) {
+  if (!readsApi(event) && input.said === null) {
     return step({ ...base, verdict: "right" });
   }
   if (said === undefined || !saidFresh) {
@@ -655,6 +720,28 @@ const sentStep = (input: CheckInput): CanaryStep => {
     sawAt: event.sentAt,
   };
   if (event.ingestStatus === 200) {
+    const detail =
+      event.ingestError === null
+        ? ""
+        : `: ${event.ingestError.replace(/[.\s]+$/, "")}`;
+    if (event.ingestAnswer === "malformed") {
+      // It answered, whole, and not as it answers a webhook it stored.
+      return step({
+        ...base,
+        saw: `Answered 200, but not with the request it stored and its deliveries${detail}.`,
+        verdict: "wrong",
+        finding: "ingest answered 200 without the request it stored",
+      });
+    }
+    if (event.ingestAnswer === "unreadable") {
+      // Its answer was cut off on the way, which may be the network's
+      // doing: which deliveries it made is read from the API instead.
+      return step({
+        ...base,
+        saw: `Answered 200; the rest of its answer did not arrive${detail}, so the API is read for it.`,
+        verdict: "right",
+      });
+    }
     return step({ ...base, saw: "Answered 200.", verdict: "right" });
   }
   if (event.ingestStatus === null) {
@@ -824,11 +911,16 @@ export const check = (input: CheckInput): CheckResult => {
       saidFresh && said !== undefined && said.status !== "pending";
     const chain = chainOf(input, destination, said, saidSettled);
     steps.push(...chain.steps, intactStep(input, destination, chain.done));
-    if (plan.readApi || input.said !== null) {
+    if (readsApi(event) || input.said !== null) {
       steps.push(settledStep(input, destination, chain, said, saidFresh));
     }
     waits.push(...chain.waits);
-    needsApi ||= chain.apiDue || (chain.done && plan.readApi && !saidSettled);
+    needsApi ||=
+      chain.apiDue ||
+      (chain.done && readsApi(event) && !saidSettled) ||
+      // A replayed attempt that failed: what the service says of it now,
+      // so the Settled step can say whether it still calls it delivered.
+      (chain.replayFailed && !saidFresh);
     needsReplay ??= chain.replayDue;
   }
 
