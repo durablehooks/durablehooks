@@ -17,10 +17,18 @@
  *   database. `<id>` is what workerd derives from the database's id:
  *   HMAC-SHA256, keyed with the SHA-256 of the namespace's unique key, of the
  *   name for the first 16 bytes, and of those 16 bytes for the next 16.
+ * - `local/cache/alchemy-secrets-store-gateway-<store id>/`: the cache of
+ *   the gateway Alchemy boots to write the operators' secret into the
+ *   local Secrets Store, and to delete it when the stage is destroyed.
+ * - `local/secrets-store/<store id>/`: the store's blobs (an empty folder;
+ *   the id spelt as a path, `dev:` as `dev_`).
+ * - `local/secrets-store/cloudflare-runtime-secrets-store-KVNamespaceObject/<id>.sqlite*`:
+ *   the store's values, in a KV namespace object addressed by the store's
+ *   id, named as the control database's file is.
  * - `log/<time>-pid<pid>.ndjson`: the run log of `alchemy dev`.
  *
- * Worker names and the database id are random, so they are read from the
- * stage's state before it is removed. Only names that are in that state, or
+ * Worker names, the database id and the store id are random, so they are
+ * read from the stage's state before it is removed. Only names that are in that state, or
  * that carry the stage's own random name, are ever removed.
  *
  * Two layers use this, so it lives outside both and imports nothing of
@@ -54,12 +62,20 @@ const StateFile = Schema.fromJsonString(
       Schema.Struct({
         workerName: Schema.optionalKey(Schema.String),
         databaseId: Schema.optionalKey(Schema.String),
+        storeId: Schema.optionalKey(Schema.String),
       }),
     ),
   }),
 );
 
 const decodeState = Schema.decodeUnknownOption(StateFile);
+
+/**
+ * The unique key of the local Secrets Store's object namespace: the runtime
+ * keeps every store in a KV namespace object, and names its folder by this.
+ */
+export const secretsStoreNamespace =
+  "cloudflare-runtime-secrets-store-KVNamespaceObject";
 
 const entries = (directory: string): ReadonlyArray<string> =>
   existsSync(directory) ? readdirSync(directory) : [];
@@ -75,15 +91,30 @@ export const durableObjectFile = (uniqueKey: string, name: string): string => {
   return Buffer.concat([first, second]).toString("hex");
 };
 
-/** The random names a stage gives its Workers and its database. */
+/**
+ * The folder the local Secrets Store keeps a store's blobs in: its id with
+ * the characters a file name cannot have replaced, as the runtime's
+ * `sanitisePath` does (`dev:<uuid>` is `dev_<uuid>`). Its other rules, for
+ * dots, spaces and reserved names, never apply to an id Alchemy makes.
+ */
+export const storeFolder = (storeId: string): string =>
+  storeId.replace(/[?<>*"'^/\\:|]/g, "_");
+
+/** The name Alchemy gives a local gateway's cache, from the resource's id. */
+const gateway = (prefix: string, id: string): string =>
+  `${prefix}-${id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+
+/** The random names a stage gives its Workers, database and secrets store. */
 export interface Names {
   readonly workers: Set<string>;
   readonly databases: Set<string>;
+  readonly stores: Set<string>;
 }
 
 export const noNames = (): Names => ({
   workers: new Set(),
   databases: new Set(),
+  stores: new Set(),
 });
 
 /**
@@ -99,16 +130,17 @@ export const remember = (
   into: Names,
   root: string = alchemy,
 ): Names => {
-  const { workers, databases } = into;
+  const { workers, databases, stores } = into;
   const directory = join(root, "state", stack, stage);
   for (const file of entries(directory).filter((name) =>
     name.endsWith(".json"),
   )) {
     const parsed = decodeState(readFileSync(join(directory, file), "utf8"));
     if (parsed._tag === "Some") {
-      const { workerName, databaseId } = parsed.value.attr ?? {};
+      const { workerName, databaseId, storeId } = parsed.value.attr ?? {};
       if (workerName !== undefined) workers.add(workerName);
       if (databaseId !== undefined) databases.add(databaseId);
+      if (storeId !== undefined) stores.add(storeId);
     }
   }
   return into;
@@ -126,11 +158,12 @@ export const footprint = (
 ): Effect.Effect<ReadonlyArray<string>> =>
   Effect.sync(() => {
     const at = (...parts: ReadonlyArray<string>) => join(root, ...parts);
-    const { workers, databases } = remember(
+    const { workers, databases, stores } = remember(
       stage,
       {
         workers: new Set(remembered.workers),
         databases: new Set(remembered.databases),
+        stores: new Set(remembered.stores),
       },
       root,
     );
@@ -153,13 +186,7 @@ export const footprint = (
       if (ownedBy || name.includes(token)) found.push(at("local", name));
     }
     for (const id of databases) {
-      found.push(
-        at(
-          "local",
-          "cache",
-          `alchemy-d1-gateway-${id.replace(/[^a-zA-Z0-9_-]/g, "-")}`,
-        ),
-      );
+      found.push(at("local", "cache", gateway("alchemy-d1-gateway", id)));
       const file = durableObjectFile("cloudflare-runtime-D1DatabaseObject", id);
       for (const suffix of ["", "-shm", "-wal"]) {
         found.push(
@@ -167,6 +194,23 @@ export const footprint = (
             "local",
             "d1",
             "cloudflare-runtime-D1DatabaseObject",
+            `${file}.sqlite${suffix}`,
+          ),
+        );
+      }
+    }
+    for (const id of stores) {
+      found.push(
+        at("local", "cache", gateway("alchemy-secrets-store-gateway", id)),
+        at("local", "secrets-store", storeFolder(id)),
+      );
+      const file = durableObjectFile(secretsStoreNamespace, id);
+      for (const suffix of ["", "-shm", "-wal"]) {
+        found.push(
+          at(
+            "local",
+            "secrets-store",
+            secretsStoreNamespace,
             `${file}.sqlite${suffix}`,
           ),
         );
@@ -188,7 +232,10 @@ export const footprint = (
  * The control database's files that no stage's state names and that were
  * made after `since` (milliseconds): a stage stopped while it was starting
  * can have made its database before its state recorded the database's id,
- * so `footprint` cannot find them by name. Every stage's state is read, so
+ * so `footprint` cannot find them by name. The secrets store needs no such
+ * search: Alchemy makes a local store without a file, and records its id
+ * before the secret that first writes to it is made. Every stage's state is
+ * read, so
  * a database some stage still records (the owner's dev stage, another
  * run's) is never one of them. A stage starting at the same moment whose
  * state does not yet name its database could lose that database's cache;
@@ -215,9 +262,7 @@ export const unclaimedSince = (
     }
   }
   const gateways = new Set(
-    [...claimed].map(
-      (id) => `alchemy-d1-gateway-${id.replace(/[^a-zA-Z0-9_-]/g, "-")}`,
-    ),
+    [...claimed].map((id) => gateway("alchemy-d1-gateway", id)),
   );
   const files = new Set(
     [...claimed].map((id) =>
@@ -295,6 +340,8 @@ export const listing = Effect.sync(() => {
     ["local"],
     ["local", "cache"],
     ["local", "d1", "cloudflare-runtime-D1DatabaseObject"],
+    ["local", "secrets-store"],
+    ["local", "secrets-store", secretsStoreNamespace],
     ["log"],
     ["e2e"],
   ];
