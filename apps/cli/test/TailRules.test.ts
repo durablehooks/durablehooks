@@ -1,5 +1,7 @@
 /**
- * `dh tail`'s rules, as tables: which row prints what, where tail resumes,
+ * `dh tail`'s rules, as tables: which row prints what and which needs a
+ * read first, the line a row prints byte for byte the one the API's request
+ * gives, where tail resumes,
  * a row it has had and a kind it does not know skipped, what an attempt
  * prints from the delivery as read, and what each close means.
  */
@@ -14,10 +16,12 @@ import {
   RequestReceived,
 } from "@durablehooks/delivery/domain/DeliveryEvent";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Option, Schema } from "effect";
 import type * as RelayRules from "../src/RelayRules.ts";
+import * as RequestFormat from "../src/RequestFormat.ts";
 import * as TailRules from "../src/TailRules.ts";
 
 const environmentId = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
@@ -37,6 +41,7 @@ const change = (sequence: number, event: DeliveryEvent) =>
     payload: encodeEvent(event) as Schema.Json,
   });
 
+/** As an older server wrote it: without `query`, `source`, `contentType`. */
 const received = new RequestReceived({
   requestId,
   environmentId,
@@ -45,6 +50,14 @@ const received = new RequestReceived({
   path: "/stripe",
   bodySize: 2,
 });
+/** As it is written now, carrying the whole summary. */
+const receivedWhole = new RequestReceived({
+  ...received,
+  query: "a=1",
+  source: "stripe",
+  contentType: "application/json",
+});
+const wholeSummary = Option.getOrThrow(receivedWhole.summary);
 const created = new DeliveryCreated({
   deliveryId,
   environmentId,
@@ -103,7 +116,14 @@ describe("TailRules.onFrame", () => {
       { _tag: "Watching", heartbeatSeconds: 30, missed: true },
     ],
     [
-      "a request received is read and shown",
+      "a request received is printed from the row, with nothing read",
+      cursorAt(41),
+      change(42, receivedWhole),
+      cursorAt(42),
+      { _tag: "Print", event: { _tag: "Received", request: wholeSummary } },
+    ],
+    [
+      "a request received by an older server is read, then shown",
       cursorAt(41),
       change(42, received),
       cursorAt(42),
@@ -197,6 +217,105 @@ describe("TailRules.onFrame", () => {
   for (const [name, cursor, frame, nextCursor, step] of cases) {
     test(name, () => {
       expect(TailRules.onFrame(cursor, frame)).toEqual([nextCursor, step]);
+    });
+  }
+});
+
+describe("TailRules.toStep: which rows need a read", () => {
+  const without = (
+    field: "query" | "source" | "contentType",
+  ): RequestReceived => {
+    const { [field]: _, ...rest } = receivedWhole;
+    return new RequestReceived(rest);
+  };
+  const cases: ReadonlyArray<
+    readonly [string, DeliveryEvent, TailRules.Step["_tag"]]
+  > = [
+    [
+      "a request received with the whole summary prints",
+      receivedWhole,
+      "Print",
+    ],
+    [
+      "one whose source and content type are null still prints",
+      new RequestReceived({
+        ...received,
+        query: "",
+        source: null,
+        contentType: null,
+      }),
+      "Print",
+    ],
+    ["one with none of the three is read", received, "Show"],
+    ["one without query is read", without("query"), "Show"],
+    ["one without source is read", without("source"), "Show"],
+    ["one without contentType is read", without("contentType"), "Show"],
+    ["an attempt is always read", attempt(1, "delivered"), "Show"],
+    ["a delivery created prints nothing", created, "Skip"],
+  ];
+  for (const [name, event, expected] of cases) {
+    test(name, () => {
+      expect(TailRules.toStep(change(1, event))._tag).toBe(expected);
+    });
+  }
+});
+
+describe("a request's line, from the row and from the API", () => {
+  const encodeTail = Schema.encodeSync(Schema.toCodecJson(TailRules.TailEvent));
+  const requestCodec = Schema.toCodecJson(ReceivedRequest);
+  const request = (
+    query: string,
+    source: string | null,
+    headers: Record<string, string>,
+  ) =>
+    new ReceivedRequest({
+      id: requestId,
+      environmentId,
+      receivedAt: DateTime.makeUnsafe("2026-11-28T12:00:00.123Z"),
+      method: "PUT",
+      path: "/stripe/events",
+      query,
+      source,
+      headers,
+      body: new TextEncoder().encode('{"type":"invoice.paid"}'),
+    });
+  const cases: ReadonlyArray<readonly [string, ReceivedRequest]> = [
+    [
+      "with a query, a source and a content type",
+      request("a=1&b=2", "stripe", {
+        "content-type": "application/json; charset=utf-8",
+        "x-signature": "abc",
+      }),
+    ],
+    ["with none of them", request("", null, {})],
+  ];
+  for (const [name, original] of cases) {
+    test(`${name}, is the same byte for byte`, () => {
+      // From the API: the request as its Schema encodes it, read by dh.
+      const fromApi = TailRules.received(
+        Schema.decodeUnknownSync(requestCodec)(
+          JSON.parse(JSON.stringify(Schema.encodeSync(requestCodec)(original))),
+        ),
+      );
+      // From the row: the event as the log stores it, sent as a frame.
+      const frame = Schema.decodeUnknownSync(Relay.WatchFrame)(
+        Schema.encodeSync(Relay.WatchFrame)(
+          change(9, RequestReceived.of(original)),
+        ),
+      );
+      const [, step] = TailRules.onFrame(TailRules.start, frame);
+      if (step._tag !== "Print") throw new Error(`Not printed: ${step._tag}`);
+      const fromRow = step.event;
+
+      expect(JSON.stringify(encodeTail(fromRow))).toBe(
+        JSON.stringify(encodeTail(fromApi)),
+      );
+      if (fromRow._tag !== "Received" || fromApi._tag !== "Received") {
+        throw new Error("Not a request's line");
+      }
+      expect(RequestFormat.arrivalLine(fromRow.request)).toBe(
+        RequestFormat.arrivalLine(fromApi.request),
+      );
     });
   }
 });

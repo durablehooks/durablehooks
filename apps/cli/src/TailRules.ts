@@ -11,12 +11,16 @@
  * was there before it started is not shown: that is what
  * `dh requests list` is for.
  *
- * A row says what happened but not all a line shows, so tail reads the
- * rest over the API (`Show`): the request, for a `RequestReceived`, and the
- * delivery, for an `AttemptRecorded`. Every attempt is recorded through one
- * path, a sender's report and the sweep giving up alike, so every way a
- * delivery settles comes as an `AttemptRecorded`. The other kinds, and any
- * this build does not know, print nothing.
+ * A `RequestReceived` carries all of the request's summary, so its line is
+ * printed from the row (`Print`) and nothing is read. Only a row written
+ * before the event carried `query`, `source` and `contentType` (by an older
+ * server, reached by resuming across a deploy) lacks them: then tail reads
+ * the request over the API (`Show`), as it always did. An `AttemptRecorded`
+ * says less than a line shows, so tail always reads the delivery. Every
+ * attempt is recorded through one path, a sender's report and the sweep
+ * giving up alike, so every way a delivery settles comes as an
+ * `AttemptRecorded`. The other kinds, and any this build does not know,
+ * print nothing.
  *
  * Closes: as every relay socket (`RelayRules.ts`), and 4005, the
  * environment has as many watchers as it allows, stops it.
@@ -91,27 +95,48 @@ export type Step =
       readonly heartbeatSeconds: number;
       readonly missed: boolean;
     }
+  /** Print this, in the order of the rows: the row said all of it. */
+  | { readonly _tag: "Print"; readonly event: TailEvent }
   /** Read this, then print it, in the order of the rows. */
   | { readonly _tag: "Show"; readonly show: Show }
   /** A row seen before, or one that prints nothing. */
   | { readonly _tag: "Skip" };
 
-/** What a row asks tail to read, if it prints anything. */
-export const toShow = (change: Change): Option.Option<Show> =>
-  Option.flatMap(eventOf(change), (event): Option.Option<Show> => {
-    switch (event._tag) {
-      case "RequestReceived":
-        return Option.some({ _tag: "Request", requestId: event.requestId });
-      case "AttemptRecorded":
-        return Option.some({
-          _tag: "Attempt",
-          deliveryId: event.deliveryId,
-          number: event.number,
-          settled: event.deliveryStatus !== "pending",
-        });
-      default:
-        return Option.none();
-    }
+/**
+ * What a row prints: the line itself, when the row carries all of it, or
+ * what tail must read to print it, or nothing.
+ */
+export const toStep = (change: Change): Step =>
+  Option.match(eventOf(change), {
+    onNone: (): Step => ({ _tag: "Skip" }),
+    onSome: (event): Step => {
+      switch (event._tag) {
+        case "RequestReceived":
+          return Option.match(event.summary, {
+            // Written before the event carried the whole summary.
+            onNone: (): Step => ({
+              _tag: "Show",
+              show: { _tag: "Request", requestId: event.requestId },
+            }),
+            onSome: (request): Step => ({
+              _tag: "Print",
+              event: { _tag: "Received", request },
+            }),
+          });
+        case "AttemptRecorded":
+          return {
+            _tag: "Show",
+            show: {
+              _tag: "Attempt",
+              deliveryId: event.deliveryId,
+              number: event.number,
+              settled: event.deliveryStatus !== "pending",
+            },
+          };
+        default:
+          return { _tag: "Skip" };
+      }
+    },
   });
 
 export const onFrame = (
@@ -136,18 +161,16 @@ export const onFrame = (
         return [cursor, { _tag: "Skip" }];
       }
       const next: Cursor = { last: Option.some(frame.sequence) };
-      return [
-        next,
-        Option.match(toShow(frame), {
-          onNone: (): Step => ({ _tag: "Skip" }),
-          onSome: (show): Step => ({ _tag: "Show", show }),
-        }),
-      ];
+      return [next, toStep(frame)];
     }
   }
 };
 
-/** A request as the line that says it arrived. */
+/**
+ * A request as the line that says it arrived, read over the API for a row
+ * that did not carry its summary. The same line as `Print` gives for a row
+ * that did.
+ */
 export const received = (request: ReceivedRequest): TailEvent => ({
   _tag: "Received",
   request: request.summary,

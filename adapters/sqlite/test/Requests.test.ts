@@ -150,6 +150,9 @@ describe("Requests on SQLite", () => {
         _tag: "RequestReceived",
         requestId: first.id,
         path: "/a",
+        query: "attempt=1",
+        source: "stripe",
+        contentType: "application/json",
       });
     }).pipe(Effect.provide(TestLayer)),
   );

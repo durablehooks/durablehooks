@@ -8,9 +8,10 @@
  * - The first connection asks for rows from now; each later one for the
  *   rows after the last it was told, so nothing between two sockets is
  *   lost, and the cursor outlives every connection.
- * - A row that prints is read over the API (`read`, the caller's). The
- *   reads run beside the socket, at most `readsAtOnce` at a time, and are
- *   printed in the order of the rows, however they finish. A read the API
+ * - A row that carries its whole line is printed from the row. One that
+ *   does not is read over the API (`read`, the caller's). The reads run
+ *   beside the socket, at most `readsAtOnce` at a time, and every line is
+ *   printed in the order of the rows, however the reads finish. A read the API
  *   could not answer (a 503, nothing answering) is asked again a few times,
  *   and then said on stderr not to be shown; any other failure is the
  *   command's, and stops it, as a refused credential stops any command.
@@ -160,6 +161,13 @@ export const run = <E, R, E2, R2>(
                 yield* options.report({ _tag: "Missed" });
               }
               return;
+            case "Print": {
+              // Queued behind any read before it, so the order holds.
+              const fiber = yield* Effect.succeed(Option.some(step.event)).pipe(
+                Effect.forkIn(scope),
+              );
+              return yield* Queue.offer(lines, Option.some(fiber));
+            }
             case "Show": {
               // Read beside the socket, in the command's scope, so a read
               // outlives the connection it came on; printed in this order.

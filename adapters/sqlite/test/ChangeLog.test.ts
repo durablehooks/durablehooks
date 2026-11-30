@@ -63,6 +63,9 @@ describe("the change log, read back", () => {
           _tag: "RequestReceived",
           requestId: request.id,
           path: "/stripe",
+          query: "attempt=1",
+          source: "stripe",
+          contentType: "application/json",
         });
         expect(all[2]!.payload).toMatchObject({
           _tag: "RoutingApplied",

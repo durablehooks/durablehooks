@@ -111,6 +111,25 @@ const attemptRecorded = {
   deliveryStatus: "delivered",
 };
 
+/** A request received, as a row written before it carried the summary's rest. */
+const requestReceivedBefore = {
+  _tag: "RequestReceived",
+  requestId: "req_01M8F0TE5CYABT9AWXMDS4RYV2",
+  environmentId: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+  occurredAt: "2026-11-30T09:00:00.000Z",
+  method: "POST",
+  path: "/stripe",
+  bodySize: 2,
+};
+
+/** The same, as written since. */
+const requestReceived = {
+  ...requestReceivedBefore,
+  query: "a=1",
+  source: "stripe",
+  contentType: null,
+};
+
 const change = (kind: string, payload: Schema.Json) =>
   new Relay.Change({
     sequence: 7,
@@ -204,6 +223,26 @@ describe("eventOf", () => {
         ),
       ),
     ).toBe(true);
+  });
+
+  test("reads a request received with the summary's rest, and one written before it", () => {
+    const now = Option.getOrThrow(
+      Relay.eventOf(change("RequestReceived", requestReceived)),
+    );
+    const before = Option.getOrThrow(
+      Relay.eventOf(change("RequestReceived", requestReceivedBefore)),
+    );
+
+    expect(now).toMatchObject({
+      _tag: "RequestReceived",
+      query: "a=1",
+      source: "stripe",
+      contentType: null,
+    });
+    expect(before._tag).toBe("RequestReceived");
+    expect(before).not.toHaveProperty("query");
+    expect(before).not.toHaveProperty("source");
+    expect(before).not.toHaveProperty("contentType");
   });
 
   test("says none for a kind it does not know, a payload that does not read, or one that is not its kind", () => {

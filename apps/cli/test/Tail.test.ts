@@ -1,7 +1,8 @@
 /**
  * `Tail.run`, the loop that holds `dh tail`'s watcher socket, against a
  * relay stood in for by `Bun.serve`: rows in, lines out, in the order of
- * the rows however the reads finish; a drop and the resume from the last
+ * the rows however the reads finish; a request's row that carries its
+ * summary printed with no read, and one that does not read; a drop and the resume from the last
  * row seen; a row sent twice; `missed`; a full environment; and a read
  * the API does not answer, or refuses.
  *
@@ -78,6 +79,26 @@ const receivedRow = (sequence: number, n: number) =>
       method: "POST",
       path: "/stripe",
       bodySize: 2,
+    }),
+  );
+
+/**
+ * Row `sequence`: request `n` received, carrying its whole summary, as a
+ * server writes it now. Its path is the line the test expects printed.
+ */
+const receivedWholeRow = (sequence: number, n: number) =>
+  row(
+    sequence,
+    new RequestReceived({
+      requestId: requestId(n),
+      environmentId,
+      occurredAt: at,
+      method: "POST",
+      path: `whole-${n}`,
+      bodySize: 2,
+      query: "",
+      source: "stripe",
+      contentType: null,
     }),
   );
 
@@ -231,6 +252,39 @@ describe("Tail.run", () => {
         expect(finished).toEqual([requestId(2), deliveryId(1), requestId(1)]);
         expect(printed).toEqual([requestId(1), deliveryId(1), requestId(2)]);
         expect(stand.connections[0]?.events).toBe("now");
+        yield* Fiber.interrupt(fiber);
+      }),
+  );
+
+  it.effect(
+    "a request's row that carries its summary prints with no read; an older one is read",
+    () =>
+      Effect.gen(function* () {
+        const stand = yield* relay(({ socket }) => {
+          socket.send(watching(10));
+          socket.send(receivedRow(11, 1));
+          socket.send(receivedWholeRow(12, 2));
+          socket.send(deliveredRow(13, 1));
+          socket.send(receivedWholeRow(14, 3));
+        });
+        const asked: Array<string> = [];
+        const { printed, fiber } = yield* tailing(stand.url, (show) =>
+          Effect.sync(() => asked.push(named(show))).pipe(
+            // The older row's read is slow: the rows after it wait for it.
+            Effect.andThen(realSleep(named(show) === requestId(1) ? 40 : 0)),
+            Effect.as(named(show)),
+          ),
+        );
+        yield* until("four lines", () => printed.length === 4, {
+          step: "1 millis",
+        });
+        expect(asked).toEqual([requestId(1), deliveryId(1)]);
+        expect(printed).toEqual([
+          requestId(1),
+          "whole-2",
+          deliveryId(1),
+          "whole-3",
+        ]);
         yield* Fiber.interrupt(fiber);
       }),
   );
