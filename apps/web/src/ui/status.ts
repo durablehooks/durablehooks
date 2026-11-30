@@ -58,9 +58,23 @@ export const DotRow = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
     .attr("aria-hidden", "true")
     .class(cn("mr-0.5 inline-flex items-center gap-0.5", options.class));
 
-/** "Live": what is shown is kept up to date without a reload. */
-export const Live = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
-  h.span
+/**
+ * "Live", with its pulse: what is shown is kept up to date as it happens.
+ * Given `live: false`, the quieter words given instead, beside a dot that
+ * does not move, for something kept up to date less eagerly: the dot never
+ * claims more than the words. The words are read out when they change.
+ */
+export const Live = <Msg>(
+  h: Html.H<Msg>,
+  options: ClassOption & {
+    readonly live?: boolean | undefined;
+    readonly quiet?: string | undefined;
+  } = {},
+) => {
+  const live = options.live ?? true;
+  return h.span
+    .attr("aria-live", "polite")
+    .attr("data-live", live ? "true" : "false")
     .class(
       cn(
         "inline-flex items-center gap-1.5 text-xs text-muted-foreground",
@@ -68,13 +82,18 @@ export const Live = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
       ),
     )
     .children(
-      h.span
-        .attr("aria-hidden", "true")
-        .class(
-          cn(
-            "relative size-1.5 rounded-full bg-success",
-            "before:absolute before:inset-0 before:animate-pulse-ring before:rounded-full before:bg-success",
-          ),
-        ),
-      "Live",
+      live
+        ? h.span
+            .attr("aria-hidden", "true")
+            .class(
+              cn(
+                "relative size-1.5 rounded-full bg-success",
+                "before:absolute before:inset-0 before:animate-pulse-ring before:rounded-full before:bg-success",
+              ),
+            )
+        : h.span
+            .attr("aria-hidden", "true")
+            .class(cn("size-1.5 rounded-full bg-faint-foreground")),
+      live ? "Live" : (options.quiet ?? ""),
     );
+};

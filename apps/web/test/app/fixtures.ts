@@ -2,6 +2,7 @@
  * Values the dashboard's tests share: an environment and its workspace, a
  * person, a time, some rows.
  */
+import { Presence } from "@durablehooks/api/Presence";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { RequestListItem } from "@durablehooks/delivery/application/RequestPage";
@@ -238,6 +239,11 @@ export const environment = (
     readonly name?: string;
     /** When an operator suspended it, as ISO text. */
     readonly suspendedAt?: string | null;
+    /** The machine it was last listened to from, with ISO text. */
+    readonly machine?: {
+      readonly name: string;
+      readonly connectedAt: string;
+    } | null;
   } = {},
 ): Environment =>
   Schema.decodeUnknownSync(Schema.toCodecJson(Environment))({
@@ -247,6 +253,31 @@ export const environment = (
     name: "production",
     createdAt: "2026-11-03T09:00:00.000Z",
     ...overrides,
+  });
+
+/**
+ * Who is listening to an environment, as the API answers: nobody, or
+ * `machine`, online or not, connected at `connectedAt` (ISO text).
+ */
+export const presence = (
+  listening: {
+    readonly machine: string;
+    readonly online: boolean;
+    readonly connectedAt?: string;
+  } | null,
+): Presence =>
+  Schema.decodeUnknownSync(Schema.toCodecJson(Presence))({
+    listening:
+      listening === null
+        ? null
+        : {
+            listener: "lsn_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+            machine: listening.machine,
+            principal: { _tag: "Anyone" },
+            connectedAt: listening.connectedAt ?? "2026-11-27T09:00:00.000Z",
+            heardAt: "2026-11-27T11:59:50.000Z",
+            online: listening.online,
+          },
   });
 
 export const person = {

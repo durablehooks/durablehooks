@@ -188,8 +188,11 @@ DevTools.ts  the switch for Effect UI's devtools, in development only
 
 Inside the dashboard (`src/app`): `pages/` has one component per screen, in
 folders that follow the address; `queries/` the reads, one `Query` each;
-`services/` the two things it talks to (the API client and the sign-in
-system's endpoints); `domain/` pure helpers; `components/` what screens
+`services/` the three things it talks to (the API client, the sign-in
+system's endpoints, and `Watcher`, the environment's socket that says what
+changed); `domain/` pure helpers (`WatchRules.ts` is what the socket's
+frames and closes lead to, and every timing of how fresh the screens are
+kept); `components/` what screens
 share that knows about webhooks (a delivery's status, a list's filter);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
@@ -326,7 +329,11 @@ tests set. The API, ingest and admin Workers all read that switch.
   101 and its socket come back whole. The dashboard asks who is looking
   first (`GetViewer`): `Local` when sign-in is off, and otherwise a person
   or nobody, and someone signed out is shown the way in at whatever address
-  they opened.
+  they opened. While it shows an environment it holds that environment's
+  watcher socket (`services/Watcher.ts`, docs/relay.md, section 1), on its
+  own origin with the scheme made `ws`/`wss`: the browser sends the
+  session cookie, the API Worker lets it in only from the dashboard's
+  `Origin`, and script holds no credential for it.
 - **The relay.** `dh listen` upgrades
   `/v1/environments/<id>/relay` on the API Worker, beside the `HttpApi`
   router, with the credential every command sends, as a bearer token. A
@@ -559,7 +566,10 @@ what a screen looks like; the devtools show what it holds and why.
   and look at it. The Commands are real: a message that issues a key
   issues one, on whatever stack the page is on.
 - **Keep the log readable.** The App's five-second clock is not recorded
-  (`exclude` in `DevTools.ts`). While investigating, `set_recording`
+  (`exclude` in `DevTools.ts`), nor is `EnvironmentPage`'s `TickedPoll`,
+  the five-second poll while nothing is pushed. What the watcher says that
+  matters is: `ChangedFreshness` (the socket up, lost, given up on) and
+  `HeardChanges` (at most one a second), each with its `ReadAgain`. While investigating, `set_recording`
   stops more, by message, component or subtree, until the tab closes.
   Give a new identifier field one of the names in `fields` there, or add
   its name, so its value shows beside its entries.
@@ -961,6 +971,20 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   (`...dialogs(environment)`).
 - **A count shown beside a label needs a space of its own,** or a screen
   reader hears "Failed40". Give the space as a child, not as CSS.
+- **A dashboard query does not poll on its own.** What happens in an
+  environment is pushed (`services/Watcher.ts`): `EnvironmentPage` turns
+  it into `ReadAgain`, which invalidates `DeliveriesTag` or `RoutingTag`,
+  and while the socket is down the watcher asks every five seconds the
+  same way. A query of an environment's data carries the tag of what it
+  reads and `refetchInterval: WatchRules.safetyRead`, a minute, as a
+  safety net. Give it a five-second interval and it polls even while the
+  page says **Live**; give it no tag and nothing pushed ever reaches it.
+  Only presence (`GetPresence`) polls, because it is not in the change log.
+- **"Live" is said only while the socket is up.** Screens draw it with
+  `Freshness` (`components/Parts.ts`) from the `freshness` prop
+  `EnvironmentPage` passes them, never with `Live` from `#ui/status`
+  directly. A journey that waits for "Live" before it sends a webhook
+  proves the push: then nothing else would show it within a minute.
 - **A Worker that must name another's address is given it by the stack.**
   `alchemy.run.ts` binds the web Worker's `url` into the API Worker
   (`apps/api/src/WebOrigin.ts`: trusted origin, where `/device` sends

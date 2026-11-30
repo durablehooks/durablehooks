@@ -18,6 +18,12 @@ you are in. Open the workspace's name to choose another workspace, and the
 environment's name to choose another environment of this one; each
 environment is listed with the short name its ingest address ends in.
 
+An environment you have run `dh listen` against from your computer is
+listed apart, under **Linked from a machine**, with the machine's name. It
+says **online** while `dh listen` is running there, and otherwise when the
+machine last connected. With sign-in off, the bar names the machine beside
+**local** while it is listening.
+
 ## Making an environment
 
 Choose **New environment** from the environment menu, or open **Settings**,

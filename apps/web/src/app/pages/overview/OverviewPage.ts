@@ -37,15 +37,17 @@ import { Page, PageHeader } from "#ui/page";
 import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Stat, Stats } from "#ui/stat";
 import { Loading, State } from "#ui/state";
-import { Dot, Live, Status } from "#ui/status";
+import { Dot, Status } from "#ui/status";
 import { RowLink, Table, TableBody, TableCell, TableRow } from "#ui/table";
 import { CopyButton } from "../../components/CopyButton.ts";
 import {
   failureOf,
+  Freshness,
   Problem,
   Response,
   stateTones,
 } from "../../components/Parts.ts";
+import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Format from "#lib/format";
 import { GetActivity } from "../../queries/GetActivity.ts";
 import { ListDeliveries } from "../../queries/ListDeliveries.ts";
@@ -90,6 +92,8 @@ export const OverviewPageNoDeps = Html.component({
     now: Schema.DateTimeUtc,
     /** Where this environment's webhooks are sent, without the source. */
     ingest: Schema.String,
+    /** How fresh the environment's screens are kept (`EnvironmentPage`). */
+    freshness: WatchRules.Freshness,
   }),
   model: Schema.Struct({}),
   message: Schema.Never,
@@ -471,7 +475,7 @@ export const OverviewPageNoDeps = Html.component({
       PageHeader(h, {
         title: "Overview",
         actions: [
-          Live(h),
+          Freshness(h, h.props.freshness),
           Segmented(h, { label: "Window" }).children(
             windows.map((each) =>
               SegmentedLink(h, {

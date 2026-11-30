@@ -393,16 +393,21 @@ Purging closes every socket, watchers' too.
 
 **What `dh tail` does with it.** It connects with `events=now`, so what was
 there before it started is not shown, and says it is watching once
-`Watching` arrives. A row does not hold all a line shows, so on a
-`RequestReceived` it reads the request, and on an `AttemptRecorded` the
-delivery, over the API, and prints from what it read: `Retrying` when the
-attempt left the delivery pending, `Settled` when it settled it. Every
+`Watching` arrives. A `RequestReceived` carries the request's whole
+summary (`query`, `source` and `contentType` beside the rest), so tail
+prints its line from the row and reads nothing; only a row written before
+the event carried those three, reached by resuming across the deploy that
+added them, is read over the API, request and all. An `AttemptRecorded`
+holds less than a line shows, so tail reads the delivery over the API and
+prints from what it read: `Retrying` when the attempt left the delivery
+pending, `Settled` when it settled it. Every
 attempt is recorded through one path (`settle`), a sender's report and the
 sweep giving up a machine's delivery alike, so every way a delivery
 settles reaches it as an `AttemptRecorded`. A delivery read after it moved
 on (another attempt, a replay) prints nothing for that row, since the row
 that moved it on follows. The reads run beside the socket, eight at a
-time, and print in the order of the rows. Other kinds print nothing.
+time, and every line prints in the order of the rows, read or not. Other
+kinds print nothing.
 
 It holds the socket as `dh listen` does, with the same code
 (`apps/cli/src/RelaySocket.ts`, its rules in `RelayRules.ts`): the
@@ -808,8 +813,15 @@ case" recipe: domain, use case, SQLite, `Environment`, `EnvironmentLive`,
    directory records the machine (`machine_name`, `machine_connected_at`
    on `environments`), every answer that carries an environment carries it
    as `machine`, and `dh environments list` names it. The dashboard's
-   switcher, showing "Linked from a machine" and "online", is not built
-   yet. _Runs:_ the mockup's screen, against a real `dh listen`.
+   environment menu is built (`EnvironmentBar.ts`, its rules in
+   `app/domain/Linked.ts`): environments the directory says a machine
+   linked are grouped under "Linked from a machine", with the machine's
+   name and "online" from presence, or when it last connected; presence is
+   asked of the environment shown, and of the linked ones while the menu
+   is open, every half minute. With sign-in off the bar names the machine
+   presence reports. _Runs:_ end to end, the menu against a real
+   `dh listen`, hosted, and the bar with sign-in off
+   (`e2e/journeys/*/dashboard.test.ts`).
 5. **Events on the same socket** (milestone 6). The server side is built:
    `events=` in the query, `Watching` and `Change` frames from the change
    log (`WatcherSockets.ts`, its rules in `Watcher.ts`, the log read back in
@@ -820,9 +832,21 @@ case" recipe: domain, use case, SQLite, `Environment`, `EnvironmentLive`,
    `dh listen` (`RelaySocket.ts`, `RelayRules.ts`), and reads over the API
    what a row does not carry (`Tail.ts`, its rules in `TailRules.ts`).
    _Runs:_ end to end, a request, its retries and its outcome, and a
-   delivery `dh listen` sends, each shown by `dh tail`. The dashboard's
-   live deliveries are not built yet; they are being built on this
-   contract separately.
+   delivery `dh listen` sends, each shown by `dh tail`. The dashboard is
+   built on it too: `EnvironmentPage` holds one watcher per environment
+   shown (`apps/web/src/app/services/Watcher.ts`, its rules in
+   `app/domain/WatchRules.ts`), on the page's own origin with its session
+   cookie. A row makes the screens read again what it touched, through the
+   queries' tags, at most once a second; the first connection, `missed`
+   and a resume after a drop read everything once; while the socket is
+   down the screens are read every five seconds, as before, and while it is
+   up only once a minute, in case a row is lost. "Live" is said only while
+   it is up. 4003 connects again at once; 4005 and a socket that never
+   opens wait 15 seconds, doubling to two minutes; 4002, 1007 and 1008 stop
+   it and say a reload is needed. _Runs:_ end to end, a webhook shown in
+   the open Requests list within ten seconds once it says "Live", local
+   and hosted, in Chrome, which also shows a same-origin socket passes
+   `connect-src 'self'`.
 
 No new Cloudflare resource or binding is added, so the token CI deploys
 `prod` with needs nothing new.
@@ -982,7 +1006,16 @@ does not answer or refuses.
 - **The directory failing to record a machine.** Nothing in a test makes
   the control database refuse or stall the write, so the socket opening
   all the same, and the two-second bound, are read, not run.
-- **Presence in the dashboard's list of environments**, which is not built.
+- **The dashboard's socket on Cloudflare.** Its upgrade passes through
+  the web Worker by service binding, which is **[read]** only there, as
+  above. Locally, the journeys run it in Chrome, with sign-in on and off.
+- **The dashboard's watcher at its hour, and its heartbeat against a real
+  relay.** Both are tested against a stand-in socket with the test's clock
+  (`apps/web/test/app/Watcher.test.ts`), as are 4005 and the closes that
+  stop it; no real socket is held an hour, or filled to 32 by a browser.
+- **A hidden tab.** The watcher holds what it owes while the tab is hidden
+  or offline, from the query cache's own signals; that the browser host
+  provides them to a Subscription is read, not run in a browser.
 
 ## Known gaps in this design
 
@@ -1003,15 +1036,26 @@ does not answer or refuses.
   rows together at its end.
 - **A watcher may be sent a row twice** if two publishes overlap. Each
   carries its sequence, and a watcher skips one it has seen.
-- **`dh tail` makes a call to the API per request and per attempt** it
-  shows, since a row carries less than a line prints. Reading a request
-  reads its body too.
+- **`dh tail` makes a call to the API per attempt** it shows, since an
+  `AttemptRecorded` carries less than a line prints. A request's line comes
+  from its row, except for a row written before `RequestReceived` carried
+  the whole summary: that one is read, body and all.
 - **`dh tail` can miss an outcome that is replayed at once.** It reads the
   delivery after the row: one replayed in between, and not yet attempted
   again, is pending with the same attempts, and its outcome is not
   printed. Its next attempt is.
 - **Presence can be up to 75 seconds stale** after a machine vanishes
   without closing.
+- **The dashboard reads everything when it first connects.** It asks
+  for rows from now, so whatever was written between its first reads and
+  the socket opening is unsent: each screen reads once more as the socket
+  comes up, a second request for what it had just read.
+- **A busy environment is read once a second by every dashboard watching
+  it,** each read a page of a list, however many rows arrived. A row says
+  which request or delivery changed, but the screens read whole lists, to
+  keep filters, pages and counts right, rather than patch rows.
+- **The menu's linked machines are asked only while it is open,** so the
+  first opening shows "last connected" for a moment before "online".
 - **Offline says nothing about when.** The directory remembers the
   machine's name and when it last connected, not when it left.
 - **The directory's record can be missing or late.** It is written once

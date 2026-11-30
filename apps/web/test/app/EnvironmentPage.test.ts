@@ -7,11 +7,18 @@
  * failed delivery replayed and delivered leaves it, and the tab agrees
  * with the failed list it leads to. An environment an operator suspended
  * says so above every screen, and nothing is said of one that is not.
+ *
+ * The page holds the environment's watcher once it knows the environment
+ * is the person's, keeps how fresh it says the screens are, and turns
+ * what it says into reads of what a change touched. The environment menu
+ * groups what is hosted apart from what a machine has linked, and says
+ * of a linked one whether its machine is online, or when it last
+ * connected.
  */
 import { describe, expect } from "bun:test";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { it } from "@durablehooks/testing/it";
-import { Router } from "@effect/ui";
+import { Component, Query, Router, Subscription } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { Effect } from "effect";
@@ -22,7 +29,14 @@ import {
   SignOut,
 } from "../../src/app/components/EnvironmentBar.ts";
 import { Viewer } from "../../src/app/domain/Viewer.ts";
-import { EnvironmentPageNoDeps } from "../../src/app/pages/EnvironmentPage.ts";
+import {
+  EnvironmentPageMessage,
+  EnvironmentPageNoDeps,
+  ReadAgain,
+} from "../../src/app/pages/EnvironmentPage.ts";
+import { CountDeliveries } from "../../src/app/queries/CountDeliveries.ts";
+import { GetRouting } from "../../src/app/queries/GetRouting.ts";
+import { ListRequests } from "../../src/app/queries/ListRequests.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
 import {
@@ -30,6 +44,7 @@ import {
   environment,
   environmentId,
   now,
+  presence,
   requestId,
   signedIn,
   workspace,
@@ -177,11 +192,12 @@ describe("EnvironmentPage", () => {
 });
 
 describe("EnvironmentBar", () => {
-  const props = { environmentId, viewer: signedIn, places };
+  const props = { environmentId, viewer: signedIn, places, now };
 
   it.effect("names the workspace and the environment, with their menus", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(EnvironmentBarNoDeps, props);
+      s.keepPending("presence");
 
       s.expect(
         HtmlLocator.role("button", { name: "Workspace: Acme" }),
@@ -202,7 +218,9 @@ describe("EnvironmentBar", () => {
         environmentId: EnvironmentId.local,
         viewer: Viewer.Local(),
         places: [],
+        now,
       });
+      s.keepPending("presence");
 
       s.expect(Locator.text("Sign-in off")).toExist();
       s.expect(Locator.text("local")).toExist();
@@ -214,6 +232,7 @@ describe("EnvironmentBar", () => {
   it.effect("finds the request a request's identifier names", () =>
     Effect.gen(function* () {
       const story = yield* Story.make(EnvironmentBarNoDeps, props);
+      story.keepPending("presence");
       story
         .send(
           EnvironmentBarMessage.SubmittedFind({ text: `  ${requestId(1)} ` }),
@@ -242,6 +261,7 @@ describe("EnvironmentBar", () => {
   it.effect("asks the API about a delivery's, and says what it found", () =>
     Effect.gen(function* () {
       const story = yield* Story.make(EnvironmentBarNoDeps, props);
+      story.keepPending("presence");
       story
         .send(EnvironmentBarMessage.SubmittedFind({ text: deliveryId(2) }))
         .expectExact(FindRequest);
@@ -263,6 +283,7 @@ describe("EnvironmentBar", () => {
   it.effect("says what it takes, without asking, to anything else", () =>
     Effect.gen(function* () {
       const story = yield* Story.make(EnvironmentBarNoDeps, props);
+      story.keepPending("presence");
       story.send(EnvironmentBarMessage.SubmittedFind({ text: "stripe" }));
       story.expectNone();
       expect(story.model.findError).toMatch(/req_…\) or a delivery's \(dlv_…/);
@@ -277,6 +298,7 @@ describe("EnvironmentBar", () => {
   it.effect("reads the box when it is submitted, and shows what it said", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(EnvironmentBarNoDeps, props);
+      s.keepPending("presence");
       s.fire(HtmlLocator.role("search"), "submit", {
         entries: [["id", "nonsense"]],
       });
@@ -289,6 +311,7 @@ describe("EnvironmentBar", () => {
   it.effect("keeps one menu open at a time, and signs out", () =>
     Effect.gen(function* () {
       const story = yield* Story.make(EnvironmentBarNoDeps, props);
+      story.keepPending("presence");
       story.send(
         EnvironmentBarMessage.RequestedOpenMenu({ menu: "workspaces" }),
       );
@@ -304,5 +327,315 @@ describe("EnvironmentBar", () => {
       story.send(EnvironmentBarMessage.ClickedSignOut()).expectExact(SignOut);
       story.resolve(SignOut, EnvironmentBarMessage.FailedSignOut());
     }),
+  );
+});
+
+describe("EnvironmentPage, watching the environment", () => {
+  const watch = Subscription.keyOf("watch", environmentId);
+  const none = { count: 0, more: false };
+
+  const open = (viewer: Viewer = signedIn) =>
+    Story.make(EnvironmentPageNoDeps, {
+      route: AppRoute.Requests({ params: { environmentId } }),
+      viewer,
+      now,
+    });
+
+  it.effect(
+    "watches only once the environment is found to be the person's",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* open();
+        story.loaded("addresses", addresses).loaded("failed", none);
+        expect(() =>
+          story.subscription(
+            watch,
+            EnvironmentPageMessage.ChangedFreshness({ freshness: "live" }),
+          ),
+        ).toThrow();
+
+        story.loaded("places", places);
+        story.subscription(
+          watch,
+          EnvironmentPageMessage.ChangedFreshness({ freshness: "live" }),
+        );
+        expect(story.model.freshness).toBe("live");
+      }),
+  );
+
+  it.effect("never watches an environment that is not the person's", () =>
+    Effect.gen(function* () {
+      const story = yield* open();
+      story
+        .loaded("addresses", addresses)
+        .loaded("failed", none)
+        .loaded("places", [places[1]!]);
+      expect(() =>
+        story.subscription(
+          watch,
+          EnvironmentPageMessage.ChangedFreshness({ freshness: "live" }),
+        ),
+      ).toThrow();
+    }),
+  );
+
+  it.effect(
+    "with sign-in off, watches at once, and keeps how fresh the screens are",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* open(Viewer.Local());
+        story.loaded("addresses", addresses).loaded("failed", none);
+        // Asking, until the socket says otherwise.
+        expect(story.model.freshness).toBe("polling");
+
+        story.subscription(
+          watch,
+          EnvironmentPageMessage.ChangedFreshness({ freshness: "live" }),
+        );
+        expect(story.model.freshness).toBe("live");
+        story.subscription(
+          watch,
+          EnvironmentPageMessage.ChangedFreshness({ freshness: "polling" }),
+        );
+        expect(story.model.freshness).toBe("polling");
+        story.subscription(
+          watch,
+          EnvironmentPageMessage.ChangedFreshness({ freshness: "reload" }),
+        );
+        expect(story.model.freshness).toBe("reload");
+      }),
+  );
+
+  it.effect("reads again what a change touched, and only that", () =>
+    Effect.gen(function* () {
+      const story = yield* open(Viewer.Local());
+      story.loaded("addresses", addresses).loaded("failed", none);
+
+      story
+        .subscription(
+          watch,
+          EnvironmentPageMessage.HeardChanges({
+            deliveries: true,
+            routing: false,
+          }),
+        )
+        .expectExact(ReadAgain);
+      const deliveries = story.pending[0]!.command;
+      expect(deliveries.args).toEqual({
+        environmentId,
+        deliveries: true,
+        routing: false,
+      });
+      const list = { environmentId, since: "24h" } as const;
+      expect(Query.invalidatesEntry(deliveries, ListRequests, list)).toBe(true);
+      expect(
+        Query.invalidatesEntry(deliveries, CountDeliveries, {
+          ...list,
+          status: "failed",
+        }),
+      ).toBe(true);
+      expect(
+        Query.invalidatesEntry(deliveries, GetRouting, { environmentId }),
+      ).toBe(false);
+      story.resolve(ReadAgain, Component.noop);
+
+      story
+        .subscription(
+          watch,
+          EnvironmentPageMessage.TickedPoll({
+            deliveries: false,
+            routing: true,
+          }),
+        )
+        .expectExact(ReadAgain);
+      const routing = story.pending[0]!.command;
+      expect(
+        Query.invalidatesEntry(routing, GetRouting, { environmentId }),
+      ).toBe(true);
+      expect(Query.invalidatesEntry(routing, ListRequests, list)).toBe(false);
+      story.resolve(ReadAgain, Component.noop);
+    }),
+  );
+});
+
+describe("the environment menu", () => {
+  const machine = {
+    name: "Mara's MacBook",
+    connectedAt: "2026-11-27T09:00:00.000Z",
+  };
+  const local = environment({
+    id: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TE",
+    slug: "r4c4k5x7w9ab",
+    name: "local",
+    machine,
+  });
+  const linkedPlaces = [
+    { workspace: workspace(), environments: [production, staging, local] },
+  ];
+
+  const opened = (
+    shown: string,
+    places: typeof linkedPlaces,
+    answers: ReadonlyArray<{
+      readonly environmentId: string;
+      readonly presence: ReturnType<typeof presence>;
+    }>,
+  ) =>
+    Effect.map(
+      HtmlScene.make(EnvironmentBarNoDeps, {
+        environmentId: EnvironmentId.EnvironmentId.make(shown),
+        viewer: signedIn,
+        places,
+        now,
+      }),
+      (s) =>
+        s.given(
+          { menu: "environments", findError: null },
+          {
+            presence: answers.map((answer) => ({
+              args: {
+                environmentId: EnvironmentId.EnvironmentId.make(
+                  answer.environmentId,
+                ),
+              },
+              value: answer.presence,
+            })),
+          },
+        ),
+    );
+
+  const group = (name: string) => HtmlLocator.role("group", { name });
+
+  it.effect(
+    "lists every environment as hosted when no machine linked one",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* opened(environmentId, places, [
+          { environmentId, presence: presence(null) },
+        ]);
+        s.expect(group("Hosted")).toHaveText(/production.*staging/);
+        s.expect(group("Linked from a machine")).toBeAbsent();
+        s.expect(Locator.text("online")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "groups one a machine linked under its machine's name, and says it is online",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* opened(environmentId, linkedPlaces, [
+          { environmentId, presence: presence(null) },
+          {
+            environmentId: local.id,
+            presence: presence({ machine: "Mara's MacBook", online: true }),
+          },
+        ]);
+        s.expect(group("Hosted")).toHaveText(
+          "Hostedproductionp561ts4k0ercstagings7d2kq0vx9ab",
+        );
+        s.expect(
+          Locator.inside(
+            group("Linked from a machine"),
+            HtmlLocator.role("menuitem"),
+          ),
+        ).toHaveText(/local.*Mara's MacBook.*online/);
+      }),
+  );
+
+  it.effect(
+    "never shows a linked machine that is not listening as online, but when it last connected",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* opened(environmentId, linkedPlaces, [
+          { environmentId, presence: presence(null) },
+          { environmentId: local.id, presence: presence(null) },
+        ]);
+        // Its name and when it was last there, and nothing else: not
+        // online, and not who listened from it.
+        s.expect(group("Linked from a machine")).toHaveText(
+          "Linked from a machinelocalMara's MacBooklast connected 3h ago",
+        );
+        s.expect(Locator.text("online")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "says so of a linked machine still connected but no longer heard from",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* opened(environmentId, linkedPlaces, [
+          { environmentId, presence: presence(null) },
+          {
+            environmentId: local.id,
+            presence: presence({
+              machine: "Mara's MacBook",
+              online: false,
+              connectedAt: "2026-11-27T11:30:00.000Z",
+            }),
+          },
+        ]);
+        s.expect(group("Linked from a machine")).toHaveText(
+          /last connected 30m ago/,
+        );
+        s.expect(Locator.text("online")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "asks the presence of the environment shown, and of the linked ones only while the menu is open",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(EnvironmentBarNoDeps, {
+          environmentId,
+          viewer: signedIn,
+          places: linkedPlaces,
+          now,
+        });
+        story.loaded("presence", { environmentId }, presence(null));
+        story.send(
+          EnvironmentBarMessage.RequestedOpenMenu({ menu: "environments" }),
+        );
+        // Only now is the linked one asked; the hosted one never is.
+        story.loaded(
+          "presence",
+          { environmentId: EnvironmentId.EnvironmentId.make(local.id) },
+          presence(null),
+        );
+        expect(() =>
+          story.loaded(
+            "presence",
+            { environmentId: EnvironmentId.EnvironmentId.make(staging.id) },
+            presence(null),
+          ),
+        ).toThrow();
+      }),
+  );
+
+  it.effect(
+    "with sign-in off, says which machine is listening beside the environment",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(EnvironmentBarNoDeps, {
+          environmentId: EnvironmentId.local,
+          viewer: Viewer.Local(),
+          places: [],
+          now,
+        });
+        s.loaded(
+          "presence",
+          { environmentId: EnvironmentId.local },
+          presence(null),
+        );
+        s.expect(Locator.text("Sign-in off")).toExist();
+        s.expect(Locator.text("online")).toBeAbsent();
+
+        s.loaded(
+          "presence",
+          { environmentId: EnvironmentId.local },
+          presence({ machine: "build-box", online: true }),
+        );
+        s.expect(Locator.text("build-box")).toExist();
+        s.expect(Locator.text("online")).toExist();
+      }),
   );
 });
