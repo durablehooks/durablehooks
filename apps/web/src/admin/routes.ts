@@ -6,7 +6,8 @@
  * What narrows a list (a fragment of a name, a state, an operator, the
  * page) is in the address's search, so a link to a list shows the same
  * list, and the back button undoes a filter. So is the window an
- * environment's activity covers.
+ * environment's activity covers, and what was pasted into the find: never
+ * an API key's secret, which the bar refuses before it gets here.
  */
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
@@ -73,6 +74,10 @@ export const AdminRoute = Route.union({
       targetId: Schema.optional(Schema.String),
     },
   }),
+  /** What was pasted into the bar's find. */
+  Find: Route.make("/find", {
+    search: { q: Schema.optional(Schema.String) },
+  }),
   NotFound: Route.make("/*"),
 });
 export type AdminRoute = typeof AdminRoute.Type;
@@ -87,6 +92,7 @@ export const ScreenRoute = AdminRoute.subset([
   "SignUp",
   "Operators",
   "Log",
+  "Find",
   "NotFound",
 ]);
 export type ScreenRoute = typeof ScreenRoute.Type;
@@ -94,7 +100,10 @@ export type ScreenRoute = typeof ScreenRoute.Type;
 /** The address of a route, as a link's `href`. */
 export const href = (route: AdminRoute): string => AdminRoute.print(route);
 
-/** The tab a screen is under: a workspace or an environment is under Workspaces. */
+/**
+ * The tab a screen is under: a workspace or an environment is under
+ * Workspaces. What was found is under none: it can be anything.
+ */
 export const tabOf = (
   route: ScreenRoute,
 ): "Workspaces" | "People" | "SignUp" | "Operators" | "Log" | null => {
@@ -110,6 +119,7 @@ export const tabOf = (
     case "Operators":
     case "Log":
       return route._tag;
+    case "Find":
     case "NotFound":
       return null;
   }
