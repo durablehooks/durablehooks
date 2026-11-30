@@ -19,7 +19,7 @@
  * context never sees a webhook. Of a key, an operator sees what its owners
  * see in a list: never the secret, which is not stored, nor its hash. Of
  * an environment's record, everything but the machine it was last listened
- * to from (`EnvironmentEntry`).
+ * to from and whose local environment it is (`EnvironmentEntry`).
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
@@ -58,10 +58,15 @@ export class WorkspaceMemberEntry extends Schema.Class<WorkspaceMemberEntry>(
 
 /**
  * An environment's record as an operator sees it: the directory's
- * `Environment` without the machine it was last listened to from. An
- * operator may learn whether a machine is listening, from the object's
- * presence, but not which, nor whose (docs/definition.md). Copied field by
- * field (`entryOf`), so a field added to `Environment` does not reach an
+ * `Environment` without the machine it was last listened to from, and
+ * without whose local environment it is (`localTo`). An operator may learn
+ * whether a machine is listening, from the object's presence, but not
+ * which, nor whose (docs/definition.md). Whether an environment is a
+ * member's own to develop against tells an operator nothing they need to
+ * suspend, resume or delete it, and with whose it is it would say which
+ * person works on what: so it is left out, and a local environment reads
+ * as any other, by the name it was given (`local`). Copied field by field
+ * (`entryOf`), so a field added to `Environment` does not reach an
  * operator unless it is added here.
  */
 export class EnvironmentEntry extends Schema.Class<EnvironmentEntry>(

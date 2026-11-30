@@ -2,6 +2,11 @@
  * `EnvironmentRepository` on the control database. A row's machine is two
  * nullable columns, read back as one `LinkedMachine` or `null`, and written
  * together in one `UPDATE`.
+ *
+ * A member's local environment is made with one `INSERT` that does nothing
+ * when the member already has one in the workspace (the unique index on
+ * workspace and `local_to`): D1 has no transactions, so a read and then a
+ * write could make two, and the index is what makes it one.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { failAs } from "@durablehooks/kernel/PersistenceError";
@@ -16,7 +21,8 @@ import {
   DisplayName,
   WorkspaceId,
 } from "@durablehooks/tenancy/domain/Workspace";
-import { asc, eq } from "drizzle-orm";
+import { UserId } from "@durablehooks/tenancy/domain/UserId";
+import { and, asc, eq } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { ControlDatabase } from "./ControlDatabase.ts";
 import { environments } from "./schema.ts";
@@ -30,6 +36,7 @@ const Row = Schema.Struct({
   suspendedAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
   machineName: Schema.NullOr(MachineLabel),
   machineConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromMillis),
+  localTo: Schema.NullOr(UserId),
 });
 
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
@@ -57,26 +64,57 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const db = yield* ControlDatabase;
 
+    const rowOf = (environment: Environment) => ({
+      id: environment.id,
+      workspaceId: environment.workspaceId,
+      slug: environment.slug,
+      name: environment.name,
+      createdAt: DateTime.toEpochMillis(environment.createdAt),
+      suspendedAt:
+        environment.suspendedAt === null
+          ? null
+          : DateTime.toEpochMillis(environment.suspendedAt),
+      machineName: environment.machine?.name ?? null,
+      machineConnectedAt:
+        environment.machine === null
+          ? null
+          : DateTime.toEpochMillis(environment.machine.connectedAt),
+      localTo: environment.localTo,
+    });
+
     const add = Effect.fn("EnvironmentRepository.add")(function* (
       environment: Environment,
     ) {
-      yield* db.insert(environments).values({
-        id: environment.id,
-        workspaceId: environment.workspaceId,
-        slug: environment.slug,
-        name: environment.name,
-        createdAt: DateTime.toEpochMillis(environment.createdAt),
-        suspendedAt:
-          environment.suspendedAt === null
-            ? null
-            : DateTime.toEpochMillis(environment.suspendedAt),
-        machineName: environment.machine?.name ?? null,
-        machineConnectedAt:
-          environment.machine === null
-            ? null
-            : DateTime.toEpochMillis(environment.machine.connectedAt),
-      });
+      yield* db.insert(environments).values(rowOf(environment));
     }, failAs("EnvironmentRepository.add"));
+
+    const addLocal = Effect.fn("EnvironmentRepository.addLocal")(function* (
+      environment: Environment,
+    ) {
+      yield* db
+        .insert(environments)
+        .values(rowOf(environment))
+        .onConflictDoNothing({
+          target: [environments.workspaceId, environments.localTo],
+        });
+    }, failAs("EnvironmentRepository.addLocal"));
+
+    const findLocal = Effect.fn("EnvironmentRepository.findLocal")(function* (
+      workspaceId: WorkspaceId,
+      userId: UserId,
+    ) {
+      const rows = yield* db
+        .select()
+        .from(environments)
+        .where(
+          and(
+            eq(environments.workspaceId, workspaceId),
+            eq(environments.localTo, userId),
+          ),
+        )
+        .limit(1);
+      return Option.fromNullishOr((yield* toEnvironments(rows))[0]);
+    }, failAs("EnvironmentRepository.findLocal"));
 
     const findById = Effect.fn("EnvironmentRepository.findById")(function* (
       id: EnvironmentId,
@@ -145,6 +183,8 @@ export const layer = Layer.effect(
 
     return EnvironmentRepository.of({
       add,
+      addLocal,
+      findLocal,
       findById,
       findBySlug,
       listByWorkspace,

@@ -197,6 +197,19 @@ export class EnvironmentsGroup extends HttpApiGroup.make("environments")
       success: Environment,
       error: refused,
     }).annotateMerge(summary("Create an environment in a workspace")),
+    HttpApiEndpoint.post(
+      "local",
+      "/workspaces/:workspaceId/environments/local",
+      {
+        params: { workspaceId: WorkspaceId },
+        success: Environment,
+        error: refused,
+      },
+    ).annotateMerge(
+      summary(
+        "Open your own local environment in a workspace, making it the first time",
+      ),
+    ),
     HttpApiEndpoint.get("get", "/environments/:environmentId", {
       params: { environmentId: EnvironmentId },
       success: Environment,

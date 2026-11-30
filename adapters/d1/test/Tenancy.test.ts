@@ -1,7 +1,8 @@
 /**
  * Workspaces, environments and API keys, run for real against SQLite in
- * memory: who can create what, and who is refused; and the machine an
- * environment was last listened to from, as the directory keeps it.
+ * memory: who can create what, and who is refused; the machine an
+ * environment was last listened to from, as the directory keeps it; and a
+ * member's local environment, made once however often it is asked for.
  */
 import { describe, expect } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -15,6 +16,7 @@ import { EnvironmentRepository } from "@durablehooks/tenancy/application/Environ
 import { Environments } from "@durablehooks/tenancy/application/Environments";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
 import { useRecordedEvery } from "@durablehooks/tenancy/domain/ApiKey";
+import { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { LinkedMachine } from "@durablehooks/tenancy/domain/LinkedMachine";
 import { Anyone, KeyHolder } from "@durablehooks/tenancy/domain/Principal";
@@ -217,6 +219,7 @@ describe("The machine an environment was last listened to from", () => {
             suspendedAt: null,
             machineName: "Mara's MacBook",
             machineConnectedAt: start + 60_000,
+            localTo: null,
           },
         ]);
       }).pipe(Effect.provide(WithRepository)),
@@ -283,6 +286,148 @@ describe("The machine an environment was last listened to from", () => {
 
         expect(yield* machineOf(environment.id)).toBeNull();
       }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+describe("A member's local environment", () => {
+  /** The tenancy use cases, and the repository itself on the same database. */
+  const WithRepository = EnvironmentRepositoryD1.layer.pipe(
+    Layer.provideMerge(TestLayer),
+  );
+
+  it.effect(
+    "it is made the first time it is asked for, and is an ordinary environment",
+    () =>
+      Effect.gen(function* () {
+        const environments = yield* Environments;
+        yield* TestClock.setTime(start);
+        const { workspace, environment: production } = yield* maraEnvironment;
+
+        const local = yield* environments.local(mara, workspace.id);
+
+        expect(local.localTo).toBe(mara.userId);
+        expect(local.name).toBe("local");
+        expect(local.workspaceId).toBe(workspace.id);
+        expect(local.id).toMatch(/^env_/);
+        expect(local.slug).toMatch(/^[0-9a-hjkmnp-tv-z]{12}$/);
+        expect(local.machine).toBeNull();
+        expect(production.localTo).toBeNull();
+        expect(yield* environments.list(mara, workspace.id)).toEqual([
+          production,
+          local,
+        ]);
+        expect(yield* environments.bySlug(local.slug)).toEqual(
+          Option.some(local),
+        );
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("asked again, or twice at once, it is the same one", () =>
+    Effect.gen(function* () {
+      const environments = yield* Environments;
+      const db = yield* ControlDatabase;
+      const { workspace } = yield* maraEnvironment;
+
+      const [one, two] = yield* Effect.all(
+        [
+          environments.local(mara, workspace.id),
+          environments.local(mara, workspace.id),
+        ],
+        { concurrency: 2 },
+      );
+      const again = yield* environments.local(mara, workspace.id);
+      const rows = yield* db.select().from(environmentsTable);
+
+      expect(two).toEqual(one);
+      expect(again).toEqual(one);
+      expect(rows.filter((row) => row.localTo !== null)).toHaveLength(1);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "the store keeps one per member per workspace, and one for each member",
+    () =>
+      Effect.gen(function* () {
+        const repository = yield* EnvironmentRepository;
+        const environments = yield* Environments;
+        const { workspace } = yield* maraEnvironment;
+        const mine = yield* environments.local(mara, workspace.id);
+        const another = (localTo: typeof mara.userId, id: string) =>
+          new Environment({
+            ...mine,
+            id: EnvironmentId.make(id),
+            slug: EnvironmentSlug.make(`${id.slice(-11)}x`.toLowerCase()),
+            localTo,
+          });
+
+        // A second for Mara is not written; one for Tomás beside it is.
+        yield* repository.addLocal(
+          another(mara.userId, "env_01JDK3V8Q2Z5X7W9B4N6M0R1TA"),
+        );
+        yield* repository.addLocal(
+          another(tomas.userId, "env_01JDK3V8Q2Z5X7W9B4N6M0R1TB"),
+        );
+
+        expect(yield* repository.findLocal(workspace.id, mara.userId)).toEqual(
+          Option.some(mine),
+        );
+        expect(
+          Option.map(
+            yield* repository.findLocal(workspace.id, tomas.userId),
+            (found) => found.id,
+          ),
+        ).toEqual(
+          Option.some(EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TB")),
+        );
+        expect(yield* repository.listByWorkspace(workspace.id)).toHaveLength(3);
+      }).pipe(Effect.provide(WithRepository)),
+  );
+
+  it.effect(
+    "each person's is their own: in their own workspace, and never in one they are not in",
+    () =>
+      Effect.gen(function* () {
+        const environments = yield* Environments;
+        const workspaces = yield* Workspaces;
+        const { workspace: acme } = yield* maraEnvironment;
+        const globex = yield* workspaces.create(tomas, { name: "Globex" });
+
+        const maras = yield* environments.local(mara, acme.id);
+        const tomass = yield* environments.local(tomas, globex.id);
+        const refused = yield* environments
+          .local(tomas, acme.id)
+          .pipe(Effect.flip);
+
+        expect(maras.localTo).toBe(mara.userId);
+        expect(tomass.localTo).toBe(tomas.userId);
+        expect(tomass.id).not.toBe(maras.id);
+        expect(refused).toBeInstanceOf(Forbidden);
+        expect(yield* environments.list(mara, acme.id)).toHaveLength(2);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("a key cannot make one, and with sign-in off nobody can", () =>
+    Effect.gen(function* () {
+      const environments = yield* Environments;
+      const keys = yield* ApiKeys;
+      const { environment, secret } = yield* maraKey;
+      const holder = Option.getOrThrow(yield* keys.authenticate(secret));
+
+      const byKey = yield* environments
+        .local(holder, environment.workspaceId)
+        .pipe(Effect.flip);
+      const signedOut = yield* environments
+        .local(new Anyone(), environment.workspaceId)
+        .pipe(Effect.flip);
+
+      expect(byKey).toBeInstanceOf(Forbidden);
+      expect(byKey.message).toContain("An API key cannot do this");
+      expect(signedOut).toBeInstanceOf(Forbidden);
+      expect(signedOut.message).toContain("sign-in off");
+      expect(
+        yield* environments.list(mara, environment.workspaceId),
+      ).toHaveLength(1);
+    }).pipe(Effect.provide(TestLayer)),
   );
 });
 

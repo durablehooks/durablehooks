@@ -263,6 +263,11 @@ export default ApiWorker.make(
               }),
             ).pipe(unavailable),
           )
+          .handle("local", ({ params }) =>
+            Effect.flatMap(caller, (principal) =>
+              use.local(principal, params.workspaceId),
+            ).pipe(unavailable),
+          )
           .handle("get", ({ params }) =>
             Effect.flatMap(caller, (principal) =>
               use.get(principal, params.environmentId),
