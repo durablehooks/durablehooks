@@ -283,6 +283,41 @@ describe("the commands", () => {
     });
   });
 
+  test("a destination through the machine that no source reaches is not done, and says what is missing", () => {
+    const [, , route] = Local.steps({
+      stack: hostedStack,
+      environment: { id: mineId, slug: "m1n3k0ca1abc" },
+      ingest,
+      routing: routing({
+        destinations: {
+          app: { url: "http://localhost:3000/webhooks", via: "listen" },
+          billing: { url: "https://api.acme.test/hooks" },
+        },
+        // Only the destination the cloud sends to is connected.
+        connections: [{ source: "github", destination: "billing" }],
+      }),
+      online: false,
+    });
+    expect(route).toMatchObject({ id: "route", done: false, doneText: null });
+    expect(route?.text).toContain(
+      "Routing has app going through your machine, but no source is connected to it, so nothing would arrive.",
+    );
+    expect(route?.file?.text).toBe(Local.exampleConfig);
+  });
+
+  test("listening again names the environment where dh could be pointed elsewhere", () => {
+    expect(Local.listenAgainCommand(hostedStack, mineId)).toBe(
+      `dh listen -e ${mineId}`,
+    );
+    // With sign-in off the flags already say which.
+    expect(Local.listenAgainCommand(openStack, EnvironmentId.local)).toBe(
+      "dh listen --local",
+    );
+    expect(Local.listenAgainCommand(openStack, environmentId)).toBe(
+      `dh listen --local -e ${environmentId}`,
+    );
+  });
+
   test("the example's provider address is this environment's", () => {
     const [, , route] = Local.steps({
       stack: hostedStack,
@@ -677,7 +712,8 @@ describe("the Overview of a local environment", () => {
           ),
         ).toExist();
         s.expect(commands).toHaveCount(1);
-        s.expect(commands).toHaveText("dh listen");
+        // Named, since dh may have been pointed elsewhere since.
+        s.expect(commands).toHaveText(`dh listen -e ${mineId}`);
         s.expect(steps).toBeAbsent();
       }),
   );

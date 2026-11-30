@@ -42,7 +42,8 @@ approve the sign-in. The page gives the address of this service's API.
 Save the config file shown as `durablehooks.config.ts`, with your app's
 address in place of the example's, and run `dh apply`. A destination
 marked `via: "listen"` is sent by your machine, not from the cloud, so it
-can be on `localhost`. Once it is applied, the step says **Done**.
+can be on `localhost`. Once it is applied and a source is connected to that
+destination, the step says **Done**.
 
 ### Start listening
 
@@ -73,7 +74,8 @@ is shown as online for up to a little over a minute after it went, and
 
 When the machine that was connected is not, the Overview says **Your
 machine is not connected**, when it last was, and the one command that
-brings it back: `dh listen`.
+brings it back: `dh listen` with this environment named (`-e`), so it
+listens to this one whichever environment `dh` was last pointed at.
 
 One machine listens to an environment at a time. Starting `dh listen`
 elsewhere takes over, and the first stops.

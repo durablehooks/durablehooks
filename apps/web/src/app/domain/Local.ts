@@ -237,6 +237,21 @@ const localFlags = (environmentId: string): string =>
 export const listenCommand = (stack: Stack, environmentId: string): string =>
   stack.signIn ? "dh listen" : `dh listen${localFlags(environmentId)}`;
 
+/**
+ * `dh listen` for a machine that was connected before, which names the
+ * environment. The first-run steps point `dh` at it just before (`dh
+ * use`), but a person coming back may have pointed it somewhere else
+ * since: a plain `dh listen` would then listen to that one, and this
+ * environment's deliveries would wait their hour and fail.
+ */
+export const listenAgainCommand = (
+  stack: Stack,
+  environmentId: string,
+): string =>
+  stack.signIn
+    ? `dh listen -e ${environmentId}`
+    : listenCommand(stack, environmentId);
+
 /** `dh apply`, as this stack needs it. */
 export const applyCommand = (stack: Stack, environmentId: string): string =>
   stack.signIn ? "dh apply" : `dh apply${localFlags(environmentId)}`;
@@ -286,21 +301,23 @@ export const steps = (input: {
     routing === undefined || through.length === 0
       ? []
       : sourcesTo(routing, through);
-  const routed = through.length > 0;
+  // Done only when a webhook can reach the machine: a destination through
+  // it, and a source connected to that destination. A destination alone
+  // receives nothing, so the config stays on screen.
+  const routed = sources.length > 0;
+  const unconnected = through.length > 0 && !routed;
 
   const route: Step = {
     id: "route",
     title: "Send a destination through your machine",
-    text: `Save this as durablehooks.config.ts with your app's address in place of ${exampleApp}, then apply it. A destination marked via: "listen" is sent by your machine instead of from the cloud, so it can be on localhost. Your provider sends to ${ingest}/${exampleSource}.`,
+    text: unconnected
+      ? `Routing has ${through.join(", ")} going through your machine, but no source is connected to it, so nothing would arrive. Add a connection from a source, as below, and apply it. Your provider sends to ${ingest}/${exampleSource}.`
+      : `Save this as durablehooks.config.ts with your app's address in place of ${exampleApp}, then apply it. A destination marked via: "listen" is sent by your machine instead of from the cloud, so it can be on localhost. Your provider sends to ${ingest}/${exampleSource}.`,
     file: { name: "durablehooks.config.ts", text: exampleConfig },
     command: applyCommand(stack, environment.id),
     done: routed,
     doneText: routed
-      ? `Routing sends ${through.join(", ")} through your machine${
-          sources.length === 0
-            ? ", though no source is connected to it yet."
-            : `, from ${sources.map((source) => `${ingest}/${source}`).join(", ")}.`
-        }`
+      ? `Routing sends ${through.join(", ")} through your machine, from ${sources.map((source) => `${ingest}/${source}`).join(", ")}.`
       : null,
   };
   const listen: Step = {
