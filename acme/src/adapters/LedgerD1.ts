@@ -368,14 +368,15 @@ export const layer = Layer.effect(
         // an outcome where none is kept. A claim is never given back.
         const fillsReplayedAt = `(events.replayed_at is null and checked.value ->> 'replayedAt' is not null)`;
         const fillsReplayError = `(events.replay_error is null and checked.value ->> 'replayError' is not null)`;
-        // A change to the replay is a change a check reads: a check that
-        // read it as it was must not be saved over it.
         const changesReplay = `(${fillsReplayedAt} or ${fillsReplayError})`;
         // The API's account, kept where it is newer than the one kept.
         const changesSaid = `(checked.value ->> 'said' is not null and (events.said is null or (checked.value ->> 'said') ->> 'readAt' > events.said ->> 'readAt'))`;
+        // Either is a change a check reads: a check that read the event
+        // without it must not be saved over it.
+        const changesRead = `(${changesReplay} or ${changesSaid})`;
         // Anything a check reads, written to an event that came out right
         // without it, opens it again, due at once, so it is judged.
-        const reopens = `(events.verdict = 'right' and (${changesReplay} or ${changesSaid}))`;
+        const reopens = `(events.verdict = 'right' and ${changesRead})`;
         const ifCurrent = (column: string, field: string) =>
           sql.raw(
             `case when ${current} then checked.value ->> '${field}' else events.${column} end`,
@@ -393,14 +394,14 @@ export const layer = Layer.effect(
                 checked_at = ${ifCurrent("checked_at", "checkedAt")},
                 next_check_at = ${sql.raw(
                   `case when ${current} then checked.value ->> 'nextCheckAt'
-                    when ${changesReplay} and events.verdict = 'open' then min(events.next_check_at, checked.value ->> 'checkedAt')
+                    when ${changesRead} and events.verdict = 'open' then min(events.next_check_at, checked.value ->> 'checkedAt')
                     when ${reopens} then checked.value ->> 'checkedAt'
                     else events.next_check_at end`,
                 )},
                 first_attempt_millis = ${ifCurrent("first_attempt_millis", "firstAttemptMillis")},
                 repeats = ${ifCurrent("repeats", "repeats")},
                 revision = ${sql.raw(
-                  `case when ${current} or ${changesReplay} or ${reopens} then events.revision + 1 else events.revision end`,
+                  `case when ${current} or ${changesRead} then events.revision + 1 else events.revision end`,
                 )},
                 said = case
                   when checked.value ->> 'said' is null then events.said

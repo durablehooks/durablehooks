@@ -1047,6 +1047,31 @@ describe("replay", () => {
     const listed = judged(saidAs("pending", [delivered, unreachable]));
     expect(listed.verdict).toBe("right");
     expect(listed.needsApi).toBe(false);
+    // A pending answer that has not yet counted or listed the attempt
+    // that arrived is waited for, not called wrong for its count.
+    const behind = judged(saidAs("pending", [], 0));
+    expect(wrongSteps(behind)).toEqual([]);
+    expect(behind.verdict).toBe("open");
+    expect(behind.needsApi).toBe(true);
+    const stillBehind = run(plan, {
+      arrivals: first,
+      said: saidAs("pending", [], 0),
+      event: { replayedAt: null, replayClaimedAt: claimed },
+      now: deadline,
+    });
+    expect(stillBehind.verdict).toBe("wrong");
+    // With no attempt counted beyond the automatic ones, the replay made
+    // none: pending, or delivered as attempt 1 left it, and nothing else.
+    for (const status of ["pending", "delivered"]) {
+      const result = judged(saidAs(status, [delivered]));
+      expect(wrongSteps(result)).toEqual([]);
+      expect(result.verdict).toBe("right");
+    }
+    const failed = judged(saidAs("failed", [delivered]));
+    expect(failed.verdict).toBe("wrong");
+    expect(wrongSteps(failed)).toEqual([
+      "Settled replay: the service says failed",
+    ]);
     // And an observed replay is judged as it always was.
     const observed = run(plan, {
       arrivals: first,

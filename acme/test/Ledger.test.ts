@@ -969,3 +969,64 @@ it.effect(
       ).toEqual([event.id]);
     }).pipe(Effect.provide(TestLedger)),
 );
+
+it.effect(
+  "a stale check's newer account on an open event counts its revision up and makes it due, so a check that read it without that account is not saved",
+  () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger;
+      const event = eventAt(retry, noon);
+      yield* ledger.insert([event]);
+      // A check saves an account read at 1000, and the event stays open.
+      yield* ledger.save([
+        {
+          ...checkOf(event, 0, "open", plus(noon, 10)),
+          said: new Said({ readAt: 1000, deliveries: [] }),
+        },
+      ]);
+      const read = Option.getOrThrow(yield* ledger.find(event.id));
+      expect(read.revision).toBe(1);
+      // A check that overlapped it saves a newer account: its verdict is
+      // not saved, but the account is, and it is a change a check reads.
+      const newer = new Said({ readAt: 2000, deliveries: [] });
+      yield* ledger.save([
+        { ...checkOf(event, 0, "right", plus(noon, 11)), said: newer },
+      ]);
+      const after = Option.getOrThrow(yield* ledger.find(event.id));
+      expect(after.verdict).toBe("open");
+      expect(after.said).toEqual(newer);
+      expect(after.revision).toBe(2);
+      expect(
+        (yield* ledger.due(plus(noon, 11), 10)).map((one) => one.id),
+      ).toEqual([event.id]);
+      // The check that read the event before that account is not saved.
+      yield* ledger.save([
+        checkOf(event, read.revision, "wrong", plus(noon, 12)),
+      ]);
+      const kept = Option.getOrThrow(yield* ledger.find(event.id));
+      expect(kept.verdict).toBe("open");
+      expect(kept.said).toEqual(newer);
+      // An older or equal account from a stale check changes nothing.
+      for (const readAt of [1500, 2000]) {
+        yield* ledger.save([
+          {
+            ...checkOf(event, 0, "right", plus(noon, 13)),
+            said: new Said({ readAt, deliveries: [] }),
+          },
+        ]);
+        const same = Option.getOrThrow(yield* ledger.find(event.id));
+        expect(same.revision).toBe(2);
+        expect(same.said).toEqual(newer);
+      }
+      // A current check saving the account it read is saved as ever.
+      yield* ledger.save([
+        {
+          ...checkOf(event, 2, "right", plus(noon, 14)),
+          said: new Said({ readAt: 3000, deliveries: [] }),
+        },
+      ]);
+      const saved = Option.getOrThrow(yield* ledger.find(event.id));
+      expect(saved.verdict).toBe("right");
+      expect(saved.revision).toBe(3);
+    }).pipe(Effect.provide(TestLedger)),
+);

@@ -720,6 +720,14 @@ const settledStep = (
         finding: `the service lists another delivery for ${name} than the one that arrived`,
       });
     }
+    // Only the replay is excused: every automatic attempt must be listed.
+    // One missing from a pending answer is waited for, as it would be
+    // without the replay, before its count is held to them; from a
+    // settled one, or at the deadline, wrong.
+    const missing = unlisted(said, chain.attempts);
+    if (missing !== null && said.status === "pending" && !pastDeadline) {
+      return step({ ...base, verdict: "open" });
+    }
     if (said.attemptCount < chain.attempts) {
       return step({
         ...base,
@@ -727,18 +735,25 @@ const settledStep = (
         finding: `the service counts ${plural(said.attemptCount, "attempt")}`,
       });
     }
-    // Only the replay is excused: every automatic attempt must be listed.
-    // One missing from a pending answer is waited for, as it would be
-    // without the replay; from a settled one, or at the deadline, wrong.
-    const missing = unlisted(said, chain.attempts);
     if (missing !== null) {
       return step({
         ...base,
-        verdict: said.status === "pending" && !pastDeadline ? "open" : "wrong",
-        finding:
-          said.status === "pending" && !pastDeadline
-            ? null
-            : `the service has no record of attempt ${missing}`,
+        verdict: "wrong",
+        finding: `the service has no record of attempt ${missing}`,
+      });
+    }
+    // With no attempt counted beyond the automatic ones, the replay made
+    // none: the delivery is pending (the replay reopened it) or as those
+    // attempts settled it. A delivery fails only on an attempt it counts.
+    if (
+      said.attemptCount === chain.attempts &&
+      said.status !== "pending" &&
+      said.status !== chain.settled
+    ) {
+      return step({
+        ...base,
+        verdict: "wrong",
+        finding: `the service says ${said.status}`,
       });
     }
     return step({ ...base, verdict: "right" });

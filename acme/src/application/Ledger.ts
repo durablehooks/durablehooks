@@ -216,9 +216,9 @@ export class Ledger extends Context.Service<
      * Anywhere else the verdict is not saved, and the event stays as it
      * is, due again if something arrived. What the check learnt of the
      * service (its API's account, a replay made or refused) is kept
-     * either way, and a change to the replay counts the
-     * revision up, so no check that read the replay as it was is saved
-     * over it. Kept on an event that came out right without it, either
+     * either way, and a change to either counts the revision up and
+     * makes an open event due at once, so no check that read it as it
+     * was is saved over it. Kept on an event that came out right without it, either
      * opens the event again, due at once, so it is judged; the replay's
      * claim stays, so it is never asked for again.
      */
