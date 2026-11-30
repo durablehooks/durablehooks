@@ -91,6 +91,18 @@ const ellipsis = /(?:…|\.\.\.)$/;
 /** The first segment after `/in/` in a URL or a path. */
 const ingestSegment = /(?:^|\/)in\/([^/?#]+)/;
 
+/**
+ * A URL anywhere in the text: anything with `://` after a scheme, and a
+ * web address written without the slashes (`https:example.test/x`), which
+ * a URL parser reads as one all the same. Not `Acme: Corp`, nor an
+ * address with a colon in it, which are text.
+ */
+const urlInText = /\b[a-z][a-z0-9+.-]*:\/\/\S+|\b(?:https?|wss?):\S+/gi;
+
+/** The host of a URL found in the text, or nothing for what is not one. */
+const hostOf = (url: string): string =>
+  URL.canParse(url) ? new URL(url).host : "";
+
 const isEnvironmentId = Schema.is(EnvironmentId);
 const isApiKeyId = Schema.is(ApiKeyId);
 const isSlug = Schema.is(EnvironmentSlug);
@@ -132,14 +144,12 @@ export const read = (input: string): FindQuery => {
   if (isSlug(text)) {
     return BySlug.make({ slug: text });
   }
-  // Any other URL (a destination's, pasted from a ticket) names nothing the
-  // find knows, and its path or query can be a credential: a chat
-  // webhook's URL has its secret in the path. Only its host is kept.
-  if (text.includes("://") && URL.canParse(text)) {
-    const { host } = new URL(text);
-    return host === "" ? Empty.make({}) : ByText.make({ text: host });
-  }
-  return ByText.make({ text });
+  // Any other URL (a destination's, pasted from a ticket, alone or in a
+  // sentence) names nothing the find knows, and its path or query can be a
+  // credential: a chat webhook's URL has its secret in the path. Only its
+  // host is kept.
+  const reduced = text.replace(urlInText, hostOf).trim();
+  return reduced === "" ? Empty.make({}) : ByText.make({ text: reduced });
 };
 
 /**

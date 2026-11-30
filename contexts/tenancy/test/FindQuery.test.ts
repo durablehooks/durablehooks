@@ -99,6 +99,21 @@ const cases: ReadonlyArray<readonly [string, string, FindQuery.FindQuery]> = [
     { _tag: "Text", text: "hooks.example.test" },
   ],
   [
+    "a web address written without its slashes is a URL all the same",
+    "https:hooks.example.test/services/T0/B0/s3cr3t?token=t0p",
+    { _tag: "Text", text: "hooks.example.test" },
+  ],
+  [
+    "a URL in a sentence keeps only its host, and the sentence",
+    "failing: https://hooks.example.test/services/T0/B0/s3cr3t for Acme",
+    { _tag: "Text", text: "failing: hooks.example.test for Acme" },
+  ],
+  [
+    "a name with a colon is text",
+    "Acme: Corp",
+    { _tag: "Text", text: "Acme: Corp" },
+  ],
+  [
     "a URL with a port keeps it",
     "http://localhost:3000/webhooks",
     { _tag: "Text", text: "localhost:3000" },
