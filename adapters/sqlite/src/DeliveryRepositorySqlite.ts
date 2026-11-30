@@ -30,12 +30,14 @@ import * as BoundParameters from "./BoundParameters.ts";
 import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
 import { failAs } from "./failAs.ts";
+import * as MeterRows from "./MeterRows.ts";
 import {
   attempts,
   changeLog,
   deliveries,
   deliveryStats,
   requests,
+  usageHours,
 } from "./schema.ts";
 import * as StatsRows from "./StatsRows.ts";
 
@@ -614,6 +616,11 @@ export const layer = Layer.effect(
               .insert(deliveryStats)
               .values(counted.values)
               .onConflictDoUpdate(counted.onConflict);
+            const metered = MeterRows.attemptRecorded(delivery, attempt, at);
+            yield* tx
+              .insert(usageHours)
+              .values(metered.values)
+              .onConflictDoUpdate(metered.onConflict);
             yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
               tx.insert(changeLog).values(run),
             );

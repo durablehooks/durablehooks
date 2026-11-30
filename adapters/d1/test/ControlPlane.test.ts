@@ -730,6 +730,96 @@ describe("The directory across tenants", () => {
   );
 });
 
+describe("The directory's sizes, and names by identifier", () => {
+  it.effect(
+    "workspaces, people and environments are counted, with those made since a time and those suspended, and nothing is logged",
+    () =>
+      Effect.gen(function* () {
+        const directory = yield* TenantDirectory;
+        const people = yield* People;
+        const log = yield* OperatorLog;
+        const environments = yield* EnvironmentRepository;
+        const since = DateTime.makeUnsafe(start + hour);
+
+        const empty = yield* directory.sizes(operator, { since });
+        const nobody = yield* people.count(operator, { since });
+        yield* acmeEnvironment;
+        yield* environments.add(
+          new Environment({
+            ...acmeProduction,
+            id: EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TD"),
+            slug: EnvironmentSlug.make("bbbbbbbbbbbb"),
+            name: "staging",
+          }),
+        );
+        yield* environments.setSuspendedAt(
+          acmeProduction.id,
+          DateTime.makeUnsafe(start),
+        );
+
+        const sizes = yield* directory.sizes(operator, { since });
+        const counted = yield* people.count(operator, { since });
+        // Made exactly at the time asked about counts as made since it.
+        const later = yield* directory.sizes(operator, {
+          since: DateTime.makeUnsafe(start + hour + 1),
+        });
+
+        expect(empty).toMatchObject({
+          workspaces: 0,
+          workspacesCreated: 0,
+          environments: 0,
+          suspendedEnvironments: 0,
+        });
+        expect(nobody).toMatchObject({ people: 0, created: 0 });
+        expect(sizes).toMatchObject({
+          workspaces: 2,
+          workspacesCreated: 1,
+          environments: 2,
+          suspendedEnvironments: 1,
+        });
+        // Tomas and the operator were made an hour and two after Mara.
+        expect(counted).toMatchObject({ people: 3, created: 2 });
+        expect(later.workspacesCreated).toBe(0);
+        expect((yield* log.list({ limit: 10 })).items).toEqual([]);
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
+  it.effect(
+    "names are found for the workspaces and environments the directory still has, and the rest are left out",
+    () =>
+      Effect.gen(function* () {
+        const directory = yield* TenantDirectory;
+        yield* acmeEnvironment;
+        const gone = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TD");
+        // More than one statement's worth, so the list is asked in parts.
+        const many = Array.from({ length: 1_100 }, (_, n) =>
+          WorkspaceId.make(`org_gone_${n}`),
+        );
+
+        const found = yield* directory.lookUp(operator, {
+          workspaceIds: [
+            WorkspaceId.make("org_globex"),
+            ...many,
+            WorkspaceId.make("org_acme"),
+            WorkspaceId.make("org_acme"),
+          ],
+          environmentIds: [gone, acmeProduction.id],
+        });
+        const none = yield* directory.lookUp(operator, {
+          workspaceIds: [],
+          environmentIds: [],
+        });
+
+        expect(
+          found.workspaces.map((workspace) => workspace.name).sort(),
+        ).toEqual(["Acme", "Globex 100%"]);
+        expect(found.environments).toEqual([entryOf(acmeProduction)]);
+        expect(none.workspaces).toEqual([]);
+        expect(none.environments).toEqual([]);
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+});
+
 describe("Suspending, resuming and deleting an environment", () => {
   it.effect(
     "a suspension is the store's first and the directory's after, and is logged",

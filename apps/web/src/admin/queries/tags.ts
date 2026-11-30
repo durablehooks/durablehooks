@@ -20,3 +20,8 @@ export const PeopleTag = Query.Tag("people");
 export const DirectoryTag = Query.Tag("directory");
 /** The canary's report and its events, read from the canary each time. */
 export const CanaryTag = Query.Tag("canary");
+/**
+ * What environments counted, from the usage ledger. Nothing an operator
+ * does writes it; usage queries read it again on their own, every minute.
+ */
+export const UsageTag = Query.Tag("usage");

@@ -46,6 +46,8 @@ const notFound = new Set([
   "ApiKeyNotFound",
   "CanaryEventNotFound",
   "CanaryNotConfigured",
+  "WorkspaceUsageNotFound",
+  "EnvironmentUsageNotFound",
 ]);
 
 const conflicts = new Set(["OperatorAccount", "EnvironmentSlugMismatch"]);

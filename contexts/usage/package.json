@@ -1,0 +1,21 @@
+{
+  "name": "@durablehooks/usage",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The usage context: what each environment counts by the hour, and how its totals are reported to the ledger. Pure domain and use cases.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@durablehooks/kernel": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

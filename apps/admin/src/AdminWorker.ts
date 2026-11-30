@@ -13,6 +13,22 @@
  * binding it suspends, resumes and purges an environment's object, as
  * `TenantDirectory`'s `EnvironmentStore`.
  *
+ * It binds the Usage database too, the ledger (docs/usage.md): to answer
+ * what environments counted (`UsageReads`: every tenant at once, workspaces
+ * ranked or listed, one workspace, one environment), named from the
+ * directory where it still has them (`TenantDirectory.lookUp`) and copied
+ * into the admin contract by `UsageView.ts`, and to keep a deleted
+ * environment's usage.
+ * Before a delete removes the directory's row, the environment's workspace
+ * is stored in the ledger (`Ledger.attribute`); the object's purge answers
+ * the hours the ledger had not confirmed, as final reports, and they are
+ * recorded here (`Ledger.record`) before the purge counts as done. So a
+ * delete succeeds only once its usage is in the ledger, and a delete run
+ * again purges again, gets the same reports from the object's marker and
+ * records them again, which changes nothing. The tenancy context knows
+ * none of this: its `EnvironmentStore` port is the same, and the joining
+ * is here.
+ *
  * - **Who may.** An operator is a person whose account's address is on
  *   the operators' list (`Operators`): the `DURABLEHOOKS_OPERATORS` secret
  *   in the account's Secrets Store, bound here read-only
@@ -56,10 +72,17 @@ import {
   CurrentOperator,
   defaultDirectoryPageSize,
   defaultLogPageSize,
+  defaultUsageWindow,
   defaultWindow,
+  defaultUsageRanking,
+  EnvironmentUsageNotFound,
   OperatorAuthentication,
   OperatorEnvironment,
+  overviewDeadLetters,
+  overviewStorage,
+  overviewWorkspaces,
   recentDeliveries,
+  WorkspaceUsageNotFound,
 } from "@durablehooks/api/AdminApi";
 import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
 import { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
@@ -68,6 +91,10 @@ import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as TransientFailure from "@durablehooks/d1/TransientFailure";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
+import * as LedgerRepositoryD1 from "@durablehooks/d1/LedgerRepositoryD1";
+import * as OwnersD1 from "@durablehooks/d1/OwnersD1";
+import { UsageDatabase } from "@durablehooks/d1/UsageDatabase";
+import * as UsageDatabaseResource from "@durablehooks/d1/UsageDatabaseResource";
 import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepositoryD1";
 import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
 import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
@@ -82,6 +109,7 @@ import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient"
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
+import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
 import { EnvironmentStore } from "@durablehooks/tenancy/application/EnvironmentStore";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
@@ -99,8 +127,23 @@ import {
   SignupPolicy,
 } from "@durablehooks/tenancy/domain/SignupPolicy";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
+import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
+import { Ledger } from "@durablehooks/usage/application/Ledger";
+import { UsageReads } from "@durablehooks/usage/application/UsageReads";
+import { durableObjectStorageLimitBytes } from "@durablehooks/usage/domain/EnvironmentStorage";
+import type { Meter } from "@durablehooks/usage/domain/Meter";
+import * as UsageScope from "@durablehooks/usage/domain/UsageScope";
+import * as UsageWindow from "@durablehooks/usage/domain/UsageWindow";
 import { RuntimeContext, Stage } from "alchemy";
-import { Config, Effect, Layer, Option, Predicate, Schema } from "effect";
+import {
+  Config,
+  DateTime,
+  Effect,
+  Layer,
+  Option,
+  Predicate,
+  Schema,
+} from "effect";
 import { SecureRandom } from "effect/crypto";
 import {
   Etag,
@@ -119,6 +162,7 @@ import * as Canary from "./Canary.ts";
 import * as OperatorView from "./OperatorView.ts";
 import * as SameOrigin from "./SameOrigin.ts";
 import * as SignIn from "./SignIn.ts";
+import * as UsageView from "./UsageView.ts";
 
 /**
  * The port this Worker is served on locally: 4403, unless
@@ -164,6 +208,10 @@ const signUpList = Config.schema(
   SignupAllowlist,
   "DURABLEHOOKS_SIGNUP_ALLOWLIST",
 ).pipe(Config.withDefault(SignupPolicy.closed));
+
+/** What the Overview ranks workspaces by: what they received, and what failed. */
+const received: Meter = "requests";
+const failed: Meter = "failed";
 
 /** The ways a store (the control database, an object) can fail. */
 type StoreFailure = PersistenceError | EnvironmentClient.EnvironmentUnreachable;
@@ -319,6 +367,30 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         ),
       ),
     );
+    const usage = yield* UsageDatabaseResource.bind;
+
+    // The ledger and its reads, and the directory's rows, built here once
+    // per isolate. The ledger asks the directory for a workspace only for
+    // an environment it does not know one for.
+    const { ledger, usageReads, environmentRows } = yield* Effect.gen(
+      function* () {
+        return {
+          ledger: yield* Ledger,
+          usageReads: yield* UsageReads,
+          environmentRows: yield* EnvironmentRepository,
+        };
+      },
+    ).pipe(
+      Effect.provide(
+        Layer.mergeAll(Ledger.layer, UsageReads.layer).pipe(
+          Layer.provide(LedgerRepositoryD1.layer),
+          Layer.provide(OwnersD1.layerFor(signIn)),
+          Layer.provide(Layer.succeed(UsageDatabase, usage)),
+          Layer.provideMerge(EnvironmentRepositoryD1.layer),
+          Layer.provide(Layer.succeed(ControlDatabase, db)),
+        ),
+      ),
+    );
     // This Worker's own address, which Alchemy binds into it, as `Auth.ts`
     // reads the API Worker's. While the stack is planned there is none.
     const bound = yield* (yield* Cloudflare.Worker.URL).pipe(
@@ -375,9 +447,15 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
               Effect.provide(RuntimeContext.phantom),
             ),
         purge: (id) =>
-          EnvironmentClient.make(objects, id)
-            .purge()
-            .pipe(store("purge"), Effect.provide(RuntimeContext.phantom)),
+          EnvironmentClient.make(objects, id).purge().pipe(
+            store("purge"),
+            // The environment's last usage, as final reports: recorded
+            // before the purge counts as done. Nobody is told it is
+            // settled: the object is gone, and its marker keeps them.
+            Effect.flatMap(ledger.record),
+            Effect.asVoid,
+            Effect.provide(RuntimeContext.phantom),
+          ),
       }),
     );
 
@@ -697,10 +775,25 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           )
           .handle("deleteEnvironment", ({ params, payload }) =>
             asOperator((operator) =>
-              directory.deleteEnvironment(operator, {
-                environmentId: params.environmentId,
-                slug: payload.slug,
-                reason: payload.reason,
+              Effect.gen(function* () {
+                // Its workspace goes into the ledger before the directory's
+                // row goes, so its usage keeps an owner. Run again once the
+                // row is gone, there is nothing to read: the first run
+                // stored it.
+                const row = yield* environmentRows.findById(
+                  params.environmentId,
+                );
+                if (Option.isSome(row) && row.value.slug === payload.slug) {
+                  yield* ledger.attribute(
+                    params.environmentId,
+                    row.value.workspaceId,
+                  );
+                }
+                yield* directory.deleteEnvironment(operator, {
+                  environmentId: params.environmentId,
+                  slug: payload.slug,
+                  reason: payload.reason,
+                });
               }),
             ),
           )
@@ -720,6 +813,184 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         .handle("report", () => canary.report)
         .handle("events", ({ query }) => canary.events(query))
         .handle("event", ({ params }) => canary.event(params.eventId)),
+    );
+
+    /** The window a usage read covers, and its range now. */
+    const usageRange = (window: UsageWindow.UsageWindow | undefined) =>
+      Effect.map(DateTime.now, (now) => {
+        const chosen = window ?? defaultUsageWindow;
+        return { window: chosen, range: UsageWindow.rangeOf(chosen, now) };
+      });
+
+    /** The workspaces among usage rows, as the directory names them. */
+    const workspaceIdsOf = (
+      rows: ReadonlyArray<{ readonly workspaceId: string | null }>,
+    ): ReadonlyArray<WorkspaceId> =>
+      rows.flatMap((row) =>
+        row.workspaceId === null ? [] : [WorkspaceId.make(row.workspaceId)],
+      );
+
+    /**
+     * The usage reads: the ledger's numbers, named from the directory
+     * where it still has them. None is logged. Each answers whole or not
+     * at all: a part that cannot be read fails it, and a ledger that
+     * cannot answer is a 503 (`storesUnavailable`), as the control
+     * database is. The directory's own screens read nothing here, so they
+     * answer while the ledger does not.
+     */
+    const usageGroup = HttpApiBuilder.group(AdminApi, "usage", (handlers) =>
+      handlers
+        .handle("overview", ({ query }) =>
+          asOperator((operator) =>
+            Effect.gen(function* () {
+              const { window, range } = yield* usageRange(query.window);
+              const read = yield* Effect.all(
+                {
+                  totals: usageReads.totals(UsageScope.all, range),
+                  previousTotals: usageReads.totals(
+                    UsageScope.all,
+                    range.previous,
+                  ),
+                  series: usageReads.series(UsageScope.all, range),
+                  active: usageReads.active(UsageScope.all, range),
+                  busiest: usageReads.workspaces(range, {
+                    _tag: "Ranked",
+                    meter: received,
+                    limit: overviewWorkspaces,
+                  }),
+                  failing: usageReads.workspaces(range, {
+                    _tag: "Ranked",
+                    meter: failed,
+                    limit: overviewWorkspaces,
+                  }),
+                  largestStorage: usageReads.largestStorage(overviewStorage),
+                  deadLetters: usageReads.deadLetters(overviewDeadLetters),
+                  directory: directory.sizes(operator, { since: range.from }),
+                  people: people.count(operator, { since: range.from }),
+                },
+                { concurrency: "unbounded" },
+              );
+              const names = yield* directory.lookUp(operator, {
+                workspaceIds: workspaceIdsOf([
+                  ...read.busiest,
+                  ...read.failing,
+                  ...read.largestStorage,
+                ]),
+                environmentIds: read.largestStorage.map(
+                  (entry) => entry.environmentId,
+                ),
+              });
+              return UsageView.overview({
+                ...read,
+                window,
+                range,
+                storageLimitBytes: durableObjectStorageLimitBytes,
+                names: UsageView.namesOf(names),
+              });
+            }),
+          ),
+        )
+        .handle("workspaces", ({ query }) =>
+          asOperator((operator) =>
+            Effect.gen(function* () {
+              const { window, range } = yield* usageRange(query.window);
+              // The query's check lets exactly one of the two through.
+              const rows = yield* usageReads.workspaces(
+                range,
+                query.rank === undefined
+                  ? { _tag: "Listed", workspaceIds: query.ids ?? [] }
+                  : {
+                      _tag: "Ranked",
+                      meter: query.rank,
+                      limit: query.limit ?? defaultUsageRanking,
+                    },
+              );
+              const names = yield* directory.lookUp(operator, {
+                workspaceIds: workspaceIdsOf(rows),
+                environmentIds: [],
+              });
+              return UsageView.workspaces({
+                window,
+                range,
+                workspaces: rows,
+                names: UsageView.namesOf(names),
+              });
+            }),
+          ),
+        )
+        .handle("workspace", ({ params, query }) =>
+          asOperator((operator) =>
+            Effect.gen(function* () {
+              const { window, range } = yield* usageRange(query.window);
+              const scope = UsageScope.workspace(params.workspaceId);
+              const read = yield* Effect.all(
+                {
+                  totals: usageReads.totals(scope, range),
+                  previousTotals: usageReads.totals(scope, range.previous),
+                  series: usageReads.series(scope, range),
+                  environments: usageReads.environments(range, {
+                    _tag: "InWorkspace",
+                    workspaceId: params.workspaceId,
+                  }),
+                },
+                { concurrency: "unbounded" },
+              );
+              const names = yield* directory.lookUp(operator, {
+                workspaceIds: [params.workspaceId],
+                environmentIds: read.environments.map(
+                  (entry) => entry.environmentId,
+                ),
+              });
+              // The ledger holds a workspace only through its
+              // environments; one it has none for and the directory has
+              // not got either is unknown.
+              if (
+                read.environments.length === 0 &&
+                names.workspaces.length === 0
+              ) {
+                return yield* new WorkspaceUsageNotFound({
+                  workspaceId: params.workspaceId,
+                });
+              }
+              return UsageView.workspaceDetail({
+                ...read,
+                workspaceId: params.workspaceId,
+                window,
+                range,
+                names: UsageView.namesOf(names),
+              });
+            }),
+          ),
+        )
+        .handle("environment", ({ params, query }) =>
+          Effect.gen(function* () {
+            const { window, range } = yield* usageRange(query.window);
+            const found = yield* usageReads.environment(
+              params.environmentId,
+              range,
+            );
+            if (Option.isNone(found)) {
+              return yield* new EnvironmentUsageNotFound({
+                environmentId: params.environmentId,
+              });
+            }
+            const scope = UsageScope.environment(params.environmentId);
+            const { series, previousTotals } = yield* Effect.all(
+              {
+                series: usageReads.series(scope, range),
+                previousTotals: usageReads.totals(scope, range.previous),
+              },
+              { concurrency: "unbounded" },
+            );
+            return UsageView.environment({
+              window,
+              range,
+              usage: found.value,
+              previousTotals,
+              series,
+            });
+          }).pipe(storesUnavailable),
+        ),
     );
 
     /** Signs an operator in, and records it; anyone else is turned away. */
@@ -868,6 +1139,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           signUp,
           peopleGroup,
           directoryGroup,
+          usageGroup,
           canaryGroup,
         ]),
         Layer.provide(AuthenticationLive),

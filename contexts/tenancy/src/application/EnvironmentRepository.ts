@@ -43,6 +43,23 @@ export class EnvironmentRepository extends Context.Service<
       userId: UserId,
     ) => Effect.Effect<Option.Option<Environment>, PersistenceError>;
 
+    /**
+     * The environments among `ids` that the directory has, in no order. One
+     * the directory no longer has is left out.
+     */
+    readonly findMany: (
+      ids: ReadonlyArray<EnvironmentId>,
+    ) => Effect.Effect<ReadonlyArray<Environment>, PersistenceError>;
+
+    /**
+     * How many environments there are, and how many of them the
+     * directory's copy says are suspended. One statement.
+     */
+    readonly count: () => Effect.Effect<
+      { readonly total: number; readonly suspended: number },
+      PersistenceError
+    >;
+
     /** A workspace's environments, oldest first. */
     readonly listByWorkspace: (
       workspaceId: WorkspaceId,

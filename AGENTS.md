@@ -29,9 +29,9 @@ are quicker still.
   `bootstrap/`, docs: nothing more. The unit tests cover them. Never run
   the bootstrap stack to check it: it changes the real account and
   repository.
-- `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/api`,
-  `apps/admin`, `packages/api`, `alchemy.run.ts`: the integration file for
-  that path.
+- `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/meter`,
+  `apps/api`, `apps/admin`, `packages/api`, `alchemy.run.ts`: the
+  integration file for that path.
   `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
   is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
   sign-in, workspaces, keys, slugs, local environments and `dh login`; `admin.test.ts` is the
@@ -40,6 +40,12 @@ are quicker still.
   directory, and what an operator is never shown). `admin.test.ts` also
   covers how the admin Worker serves the control plane's app, and
   `admin-canary.test.ts` how it reads a canary, against a stand-in for one.
+  `usage.test.ts` is usage through the whole pipeline (ingest, the
+  meter, the ledger, the admin API's usage reads: the Overview, workspaces
+  ranked and listed, one workspace, one environment; a deleted
+  environment's last usage), and `usage-object.test.ts` the object's side alone (its
+  reports, re-sending, settling, a purge's final reports), on a stack of
+  its own with a probe Worker in the meter's place.
 - `acme/`: `bun test acme`, which runs the whole loop against a model of
   the service. To see it against the real thing, run it beside a local
   stack (`acme/README.md`); never deploy it to check it.
@@ -104,18 +110,27 @@ apps/          thin deployables: wiring only, no business rules
                  relay's upgrade, with the origins a session cookie may act
                  from (`TrustedOrigins.ts`)
   environment/   the environment Durable Object, the Worker that hosts it,
-                 the dispatch queue, and the object's side of the relay's
+                 the dispatch queue, the usage queue and its dead letters
+                 (`UsageReportQueueResource.ts`), the object's one alarm
+                 for its two askers (`Alarm.ts`, its rules in
+                 `AlarmTimes.ts`), and the object's side of the relay's
                  socket (`RelaySockets.ts`, `ListenerAttachment.ts`,
                  `PrincipalHeader.ts`), and of a watcher's, which is sent
                  the change log as it is written, and told when who is
                  listening changes (`WatcherSockets.ts`, its
                  rules in `Watcher.ts`)
   dispatcher/    Worker: takes deliveries off the queue and sends them
+  meter/         Worker: takes usage reports off their queue and its dead
+                 letters, writes them to the ledger and settles each
+                 environment (`Batches.ts` decides, `MeterWorker.ts`
+                 wires)
   admin/         Worker: the control plane, for whoever runs the hosted
                  service, on its own origin: the admin API, operators'
                  sign-in, the operator log, the narrowing of an
                  environment's data to what an operator may see
-                 (`OperatorView.ts`), the canary's report, read from
+                 (`OperatorView.ts`) and of the usage ledger
+                 (`UsageView.ts`), a deleted environment's last usage
+                 recorded in the ledger, the canary's report, read from
                  where it is deployed (`Canary.ts`), and the control
                  plane's app: its built files and its one document
                  (`AdminShell.ts`)
@@ -136,10 +151,24 @@ contexts/      bounded contexts: pure domain and use cases
   tenancy/       workspaces, environments, API keys, who may reach what,
                  who may sign up and sign in, and the operators, their
                  use cases across tenants and their log
+  usage/         what an environment counts by the hour (its meters) and
+                 how it reports them to the ledger (`Metering`: report,
+                 settle, when to wake); the ledger's side: `Ledger`
+                 (record a batch of reports, attribute an environment,
+                 keep a dead letter) and `UsageReads` (totals, series,
+                 workspaces, environments over a `UsageRange` and a
+                 `UsageScope`), docs/usage.md
 adapters/      implementations of the contexts' ports
-  sqlite/        Drizzle on SQLite: Durable Object storage, or a file
+  sqlite/        Drizzle on SQLite: Durable Object storage, or a file;
+                 the delivery, routing and usage contexts' ports. The
+                 usage meter is counted in the delivery repositories'
+                 transactions (`MeterRows.ts`, beside `StatsRows.ts`)
   d1/            Drizzle on D1: the control database (directory, keys,
-                 the operator log, sign-up and disabled accounts)
+                 the operator log, sign-up and disabled accounts), and
+                 the Usage database, the ledger (`usageSchema.ts`,
+                 `usage-migrations/`, `UsageDatabaseResource.ts`,
+                 `LedgerRepositoryD1.ts`); usage's `Owners` port on the
+                 directory (`OwnersD1.ts`)
   http/          sends a delivery over HTTP and reports the outcome, for the
                  dispatcher and `dh listen` alike
   secrets-store/ the operators' list: a Cloudflare Secrets Store secret,
@@ -232,21 +261,38 @@ Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
 the way in, the way out for an account that is not an operator's, or
 `pages/ControlPlane.ts`: the layout (the bar, the tabs, sign-out) and the
-screen the address names. `services/` holds the admin contract's client,
+screen the address names. It opens on `pages/overview/OverviewPage.ts`
+at `/`: every tenant's usage over a window in the address (figures
+against the window before, a chart, the directory's sizes, the busiest
+and most failing workspaces, storage, reports not recorded), from the
+ledger, a few minutes behind. Usage is always a read of its own beside
+the directory's (`queries/GetUsageOverview.ts`, `ListWorkspacesUsage`,
+`RankWorkspaces`, `GetWorkspaceUsage`, `GetEnvironmentUsage`, tagged
+`UsageTag`, read again each minute), so a screen draws from the
+directory and gains its numbers, and says so in one line when they cannot
+be read. `services/` holds the admin contract's client,
 the three sign-in endpoints the admin origin passes on, and `Failure`;
 `components/` holds `Problem` (a list that could not be read, with a
 retry where nothing answered), `ReasonDialog` (the question before a
 change: what will and will not happen, the reason the log keeps, and for
 what cannot be undone a word to type before it can be confirmed),
 `Search` (the field that narrows a list, kept in the address), `Marks`
-(Suspended, Disabled) and `Delivery` (a delivery's status and last
-response, said apart from the dashboard's); `domain/Actions.ts` the
+(Suspended, Disabled), `Delivery` (a delivery's status and last
+response, said apart from the dashboard's) and `Usage` (a window's
+figures, its chart, a database against its limit, a table of workspaces
+by usage); `domain/Usage.ts` usage in words: a meter read out of the
+ledger's record (missing is zero), the share failed, a figure against
+the window before (never a percentage of nothing), a window's words;
+`domain/Actions.ts` the
 operator log in words, each action named and never claimed as done, and
 where its target's screen is; `domain/People.ts` "last active", said no
 more precisely than it is known. A list's detail screens are under its
 folder (`workspaces/WorkspacePage.ts`, `people/PersonPage.ts`), an
 environment is `environments/EnvironmentPage.ts`, and `tabOf` in
-`routes.ts` keeps the list's tab current on them.
+`routes.ts` keeps the list's tab current on them. What the control plane
+shares with the dashboard is in the component library: `#ui/chart`
+(with `chartCeiling`), `#ui/trend` (a figure's move, an arrow only when
+it moved), `#ui/gauge` (a share of a limit), and `Format.storage`.
 `pages/canary/CanaryPage.ts` is the canary's status page
 (`GET /v1/canary`), with its list of events below it, narrowed by
 `scenario` and `verdict` in the address (wrong by default, `all` for
@@ -325,14 +371,18 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    with `EnvironmentPaused`, which ingest answers 403, and nothing is
    stored. `claim` and `take` hand nothing out, and the sweep queues
    nothing (a retry whose wait is over included), nudges nobody, fails
-   nothing and takes the alarm back. A replay is stored but told to
+   nothing and takes back the sweep's wake-up (usage keeps its own, and
+   still reports). A replay is stored but told to
    nobody (`Announce.ts`), due at once, so it waits for the pause to end.
    Reads and routing still work, and an attempt already under way is
    recorded. `Pauses.resume` gives a machine's deliveries their hour
    again, sets the wake-up again and nudges the listener, and what waited
    goes out.
 9. A deleted environment's object holds only a marker (`goneKey` in
-   `EnvironmentLive.ts`) and answers every call with `EnvironmentGone`:
+   `EnvironmentLive.ts`), with its last usage as final reports, which
+   `purge` put on the usage queue before emptying storage and answers
+   every time it is run, and answers every other call with
+   `EnvironmentGone`:
    ingest answers it as an unknown address and forgets the slug, the API
    as an environment that never existed, the dispatcher drops the message.
 10. Each step above that changes something writes its event to the
@@ -342,7 +392,26 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     (`publish`, docs/relay.md, "Watchers"). And when a listener's socket is
     let in or closes, every watcher is sent `ListenerChanged`, a nudge with
     no sequence, so the dashboard reads presence again at once.
-11. Each member has a local environment of their own in each workspace
+11. Usage is counted in the transactions above (a request stored, an
+    attempt recorded, a delivery settled) into the hour's row of
+    `usage_hours`. After each call that can count, the object asks for
+    usage's wake-up within the flush interval (`Metering.counted`, cheap:
+    `Alarm.ts` keeps what was asked in memory). When it comes, the alarm
+    sends one report on the usage queue (`Metering.report`), and sends
+    what is unconfirmed again, further apart, until the meter Worker
+    calls `settleUsage` (docs/usage.md). A report names its environment,
+    which the object keeps in storage the first time a call carries it.
+    The meter Worker takes reports off the queue a hundred at a time,
+    records them in the ledger (`Ledger.record`: the environment's
+    workspace from the directory the first time, the hours newest version
+    wins, the days recomputed) and then settles each environment. A
+    report that does not decode, and whatever the queue gives up on, is
+    kept in the ledger as a dead letter. When an operator deletes an
+    environment, the admin Worker stores its workspace in the ledger
+    before the directory's row goes, and records the final reports the
+    purge answers before the delete counts as done (the meter records the
+    same reports from the queue; the second changes nothing).
+12. Each member has a local environment of their own in each workspace
     (`localTo` on the directory's row, `Environments.local`), made the
     first time they open it from the dashboard's menu. It is an ordinary
     environment: none of the steps above changes for it.
@@ -473,6 +542,20 @@ tests set. The API, ingest and admin Workers all read that switch.
   field by field from tenancy's `Environment` by `entryOf`, so a field added
   to `Environment`, such as its `machine`, reaches the control plane only
   if it is added there too.
+  Usage it reads from the ledger (`UsageReads`), under
+  `/v1/directory/usage`, apart from the directory's endpoints so the
+  directory still answers when the ledger does not: the Overview (every
+  tenant's totals and the window before's, a series, who was active, the
+  directory's sizes from `TenantDirectory.sizes` and `People.count`, the
+  busiest and most failing workspaces, the largest environments against
+  the 10 GB an object may hold, and reports that could not be recorded),
+  workspaces ranked by any meter or listed by id, one workspace with each
+  of its environments, and one environment. `apps/admin/src/UsageView.ts`
+  copies each into the admin contract's own Schemas: counts by meter name,
+  identifiers, times, and names and slugs from the directory
+  (`TenantDirectory.lookUp`), `null` where it no longer has them; of a
+  report that could not be recorded, when, which environment and why,
+  never the message it carried.
   An operator suspends, resumes and deletes an environment through
   `TenantDirectory`, which reaches the object through the
   `EnvironmentStore` port (the admin Worker implements it on
@@ -842,7 +925,8 @@ As "Add a dashboard screen", in `apps/web/src/admin`:
    in `ScreenRoute` so the layout draws it.
 2. A `Query` per read in `admin/queries/`, on `AdminClient`, failures
    mapped with `Failure.from`; give it the tag of what it reads
-   (`queries/tags.ts`).
+   (`queries/tags.ts`). A usage read is a query of its own, apart from
+   the directory's, with `UsageTag` and a minute's `refetchInterval`.
 3. The component in `admin/pages/`, exported as `XPageNoDeps` and `XPage`.
    A command that changes something names `LogTag` in `invalidates`, as
    every change is in the operator log, and asks first with
@@ -914,6 +998,12 @@ Migrations only add. Never edit or delete an applied migration: each
 environment's database migrates itself when it is next opened, and an edited
 file fails every one of them.
 
+The two D1 databases are migrated when the stack deploys, each from its own
+folder in `adapters/d1`: the control database from `src/schema.ts` with
+`bun run generate` (into `migrations/`), the Usage database from
+`src/usageSchema.ts` with `bun run generate:usage` (into
+`usage-migrations/`). The same rule holds for both.
+
 ### Add something to the config file
 
 The config file is deliberately small. Add to it only what a milestone
@@ -982,7 +1072,11 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   would fail deployed. D1 has the same limit.
 - **D1 has no transactions and no `db.batch` in this Drizzle build.** Every
   method of a control-database repository is one statement. Do not call
-  `db.transaction` there: it dies at runtime.
+  `db.transaction` there: it dies at runtime. The ledger
+  (`LedgerRepositoryD1.ts`) writes a batch in several statements, each
+  harmless to repeat, and passes a list as one JSON value read with
+  `json_each`, never as a value per row, so no statement binds more than
+  100; its tests' database refuses one that does (`usageSupport.ts`).
 - **The control database sends a statement again after a transient
   failure,** below Drizzle and Better Auth alike (`adapters/d1/src/RetryingD1.ts`).
   Which failures count, and which allow a write to be repeated, is decided
@@ -1214,6 +1308,12 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   tables as it does on SQLite, for the tests: never in our migrations.
 - **The integration test files set `DURABLEHOOKS_AUTH` themselves,** because
   the stack reads it when it is built. A new one must set it too.
+- **Any other variable an integration file sets, it sets with
+  `Stack.setting`,** which puts it back when the file ends. The files run
+  in one process, in an order that differs between machines, so one set
+  with `process.env` stays set for whichever files come after: a
+  one-second `DURABLEHOOKS_USAGE_FLUSH_SECONDS` left set woke the relay
+  file's object every second, and its eviction test failed on CI alone.
 - **A failing destination takes a day to fail unless the stack is told
   otherwise.** The default retry waits add up to 24 hours, and the stacks
   under test run in real time. `deliver.test.ts` sets
@@ -1247,10 +1347,14 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   class instance (a `DateTime`) fails the call with a `DataCloneError`,
   which arrives as `RpcCallError`. Give an error in `errors` only strings,
   numbers and plain values.
-- **An object has one alarm.** Never call `setAlarm` or `deleteAlarm`
-  outside the `Wakeup` adapter (`alarm` in `EnvironmentLive.ts`, which a
-  pause and a purge take it back through too): a second caller would move
-  the sweep's wake-up. The relay sets
+- **An object has one alarm, and two askers.** Never call `setAlarm`,
+  `getAlarm` or `deleteAlarm` outside `apps/environment/src/Alarm.ts`: a
+  second caller would move another's wake-up. The sweep asks through
+  `Wakeup` and usage through `UsageWakeup`; each has its own time, kept
+  in storage, and the alarm is the earlier. A pause takes back only the
+  sweep's, a purge both. When it fires the sweep runs every time, and the
+  usage report only once usage's own time has come. A third asker gets a
+  time of its own there (`AlarmTimes.ts`), never a call of its own. The relay sets
   none: everything it must do later is a pending delivery's `dueAt`, which
   the sweep already wakes for, and a watcher's old socket is closed when
   `publish` next comes across it. Alchemy's `makeCallback` and `scheduleEvent`

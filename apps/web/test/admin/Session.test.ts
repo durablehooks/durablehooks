@@ -10,7 +10,6 @@ import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { it } from "@durablehooks/testing/it";
-import { Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { Effect, Redacted } from "effect";
@@ -158,18 +157,23 @@ describe("App", () => {
       }),
   );
 
-  it.effect("goes on from the root to Workspaces", () =>
+  it.effect("opens on the Overview at the root, going nowhere else", () =>
     Effect.gen(function* () {
       const story = yield* Story.make(AppNoDeps, {
-        route: AdminRoute.Home(),
+        route: AdminRoute.Overview({ search: {} }),
         startedAt: now,
       });
-      story.expectExact(Router.Replace);
-      expect(story.pending[0]?.command.args).toMatchObject({
-        route: { _tag: "Workspaces" },
-      });
-      story.resolve(Router.Replace, "navigated");
+      // Nothing is asked of the router: the root is the Overview's address.
+      expect(story.pending).toEqual([]);
       story.loaded("viewer", Viewer.Operator({ operator }));
+
+      const s = yield* open(AdminRoute.Overview({ search: {} }));
+      s.loaded("viewer", Viewer.Operator({ operator }));
+      expect(s.root).toMatchObject({
+        _tag: "Child",
+        key: "control-plane",
+        props: { route: { _tag: "Overview", search: { window: "24h" } } },
+      });
     }),
   );
 
@@ -206,6 +210,7 @@ describe("ControlPlane", () => {
         const nav = HtmlLocator.role("navigation", { name: "Control plane" });
         s.expect(nav).toExist();
         for (const [name, address] of [
+          ["Overview", "/"],
           ["Workspaces", "/workspaces"],
           ["People", "/people"],
           ["Sign-up", "/sign-up"],
@@ -301,7 +306,9 @@ describe("ControlPlane", () => {
       );
 
       s.expect(Locator.text("Page not found")).toExist();
-      s.expect(HtmlLocator.role("link", { name: "Open Workspaces" })).toExist();
+      s.expect(
+        HtmlLocator.role("link", { name: "Open the Overview" }),
+      ).toHaveAttribute("href", "/");
     }),
   );
 });

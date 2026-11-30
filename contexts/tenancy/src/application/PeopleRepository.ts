@@ -35,6 +35,17 @@ export class PeopleRepository extends Context.Service<
     ) => Effect.Effect<Option.Option<Person>, PersistenceError>;
 
     /**
+     * How many accounts there are, and how many of them were made at or
+     * after `createdSince`. One statement.
+     */
+    readonly count: (query: {
+      readonly createdSince: DateTime.Utc;
+    }) => Effect.Effect<
+      { readonly total: number; readonly created: number },
+      PersistenceError
+    >;
+
+    /**
      * The people whose address is one of `emails`, compared in lower case.
      * `emails` are given in lower case. In no particular order.
      */

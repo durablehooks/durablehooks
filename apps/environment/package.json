@@ -19,6 +19,7 @@
     "@durablehooks/routing": "workspace:*",
     "@durablehooks/sqlite": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
+    "@durablehooks/usage": "workspace:*",
     "@effect/sql-sqlite-do": "catalog:",
     "alchemy": "catalog:",
     "drizzle-orm": "catalog:",

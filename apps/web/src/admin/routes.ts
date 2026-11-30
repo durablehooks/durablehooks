@@ -5,8 +5,9 @@
  *
  * What narrows a list (a fragment of a name, the page) is in the address's
  * search, so a link to a list shows the same list, and the back button
- * undoes a filter. So is the window an environment's activity covers, and
- * which of the canary's events are listed.
+ * undoes a filter. So is the window an environment's activity covers, the
+ * window of usage the Overview and a workspace show, the order of the
+ * Workspaces list, and which of the canary's events are listed.
  */
 import { CanaryEventId } from "@durablehooks/api/Canary";
 import { Window } from "@durablehooks/delivery/domain/Stats";
@@ -14,6 +15,7 @@ import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { OperatorActionId } from "@durablehooks/tenancy/domain/OperatorAction";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
+import { UsageWindow } from "@durablehooks/usage/domain/UsageWindow";
 import { Route } from "@effect/ui";
 import { Effect, Schema } from "effect";
 
@@ -29,12 +31,26 @@ export const CanaryListVerdict = Schema.Literals([
   "all",
 ]);
 export type CanaryListVerdict = typeof CanaryListVerdict.Type;
+/** A window of usage, with the one a screen shows when none is asked for. */
+const usageWindow = (fallback: UsageWindow) =>
+  UsageWindow.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)));
+
+/** How the Workspaces list is ordered: newest first, or most received first. */
+export const WorkspacesOrder = Schema.Literals(["newest", "busiest"]);
+export type WorkspacesOrder = typeof WorkspacesOrder.Type;
 
 export const AdminRoute = Route.union({
-  /** Where the control plane opens: it goes on to Workspaces. */
-  Home: Route.make("/"),
+  /** Where the control plane opens: every tenant at once. */
+  Overview: Route.make("/", {
+    search: {
+      /** What the usage covers: a day, as the API's own default. */
+      window: usageWindow("24h"),
+    },
+  }),
   Workspaces: Route.make("/workspaces", {
     search: {
+      /** Newest first when not given. A name narrows only that order. */
+      order: Schema.optional(WorkspacesOrder),
       /** A fragment of the name, matched without regard to case. */
       name: Schema.optional(Schema.String),
       before: Schema.optional(WorkspaceId),
@@ -42,6 +58,10 @@ export const AdminRoute = Route.union({
   }),
   Workspace: Route.make("/workspaces/:workspaceId", {
     params: { workspaceId: WorkspaceId },
+    search: {
+      /** What its usage covers: the week the Workspaces list counts. */
+      window: usageWindow("7d"),
+    },
   }),
   Environment: Route.make("/environments/:environmentId", {
     params: { environmentId: EnvironmentId },
@@ -84,6 +104,7 @@ export type AdminRoute = typeof AdminRoute.Type;
 
 /** The routes drawn inside the layout: every screen but the way in. */
 export const ScreenRoute = AdminRoute.subset([
+  "Overview",
   "Workspaces",
   "Workspace",
   "Environment",
@@ -108,6 +129,7 @@ export const href = (route: AdminRoute): string => AdminRoute.print(route);
 export const tabOf = (
   route: ScreenRoute,
 ):
+  | "Overview"
   | "Workspaces"
   | "People"
   | "SignUp"
@@ -116,6 +138,8 @@ export const tabOf = (
   | "Canary"
   | null => {
   switch (route._tag) {
+    case "Overview":
+      return "Overview";
     case "Workspaces":
     case "Workspace":
     case "Environment":
@@ -135,9 +159,19 @@ export const tabOf = (
   }
 };
 
-/** A link to a workspace's screen. */
-export const workspaceHref = (workspaceId: WorkspaceId): string =>
-  href(AdminRoute.Workspace({ params: { workspaceId } }));
+/**
+ * A link to a workspace's screen, its usage over `window` when given, so
+ * a row read over one window opens on the same numbers.
+ */
+export const workspaceHref = (
+  workspaceId: WorkspaceId,
+  window?: UsageWindow,
+): string =>
+  href(
+    window === undefined
+      ? AdminRoute.Workspace({ params: { workspaceId } })
+      : AdminRoute.Workspace({ params: { workspaceId }, search: { window } }),
+  );
 
 /** A link to an environment's screen, over the API's default window. */
 export const environmentHref = (environmentId: EnvironmentId): string =>
