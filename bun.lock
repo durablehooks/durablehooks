@@ -239,6 +239,8 @@
         "@durablehooks/api": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/notices": "workspace:*",
+        "@durablehooks/notices-queue": "workspace:*",
         "@durablehooks/routing": "workspace:*",
         "@durablehooks/sqlite": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
@@ -297,6 +299,7 @@
       "dependencies": {
         "@alchemy.run/cloudflare": "catalog:",
         "@durablehooks/d1": "workspace:*",
+        "@durablehooks/kernel": "workspace:*",
         "@durablehooks/notices": "workspace:*",
         "@durablehooks/notices-queue": "workspace:*",
         "@durablehooks/slack": "workspace:*",

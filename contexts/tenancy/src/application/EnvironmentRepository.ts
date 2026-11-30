@@ -93,6 +93,18 @@ export class EnvironmentRepository extends Context.Service<
       machine: LinkedMachine,
     ) => Effect.Effect<void, PersistenceError>;
 
+    /**
+     * Writes the machine only if the environment has none recorded yet, in
+     * one statement, and answers whether it did: true for the first machine
+     * the environment was ever listened to from. Two at once, one is.
+     * False, and nothing written, for one that has a machine or is not
+     * there.
+     */
+    readonly setFirstMachine: (
+      id: EnvironmentId,
+      machine: LinkedMachine,
+    ) => Effect.Effect<boolean, PersistenceError>;
+
     /** Removes the environment's record. Nothing if it is not there. */
     readonly remove: (
       id: EnvironmentId,

@@ -15,12 +15,14 @@
  *
  * Identifiers are the sign-in system's, which the tenancy context brands;
  * this context may not import tenancy, so they are plain non-empty strings
- * here, as the usage ledger keeps a workspace's.
+ * here, as the usage ledger keeps a workspace's. An environment's is the
+ * kernel's own `EnvironmentId`.
  *
  * A notice crosses the queue as its JSON form (`Schema.toCodecJson`), and
  * the queue's producers and its consumer may be deployed a moment apart: a
  * kind is never renamed, and a field added later is optional.
  */
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Schema } from "effect";
 import type { Channel } from "./Channel.ts";
 
@@ -64,7 +66,63 @@ export class WorkspaceCreated extends Schema.TaggedClass<WorkspaceCreated>()(
   },
 ) {}
 
-export const Notice = Schema.Union([SignedUp, WorkspaceCreated]);
+/**
+ * Who sent a delivery: the dispatcher Worker (`dispatch`), or a machine
+ * running `dh listen` (`listen`). The delivery context's `DeliveryVia`,
+ * which this context may not import.
+ */
+export const Sender = Schema.Literals(["dispatch", "listen"]);
+export type Sender = typeof Sender.Type;
+
+/**
+ * An environment stored its first webhook ever. Sent by its object, once
+ * for good. The source is the name the path gave (configuration, like a
+ * workspace's name), or null when it named none; never anything of the
+ * webhook itself.
+ */
+export class FirstRequest extends Schema.TaggedClass<FirstRequest>()(
+  "FirstRequest",
+  {
+    environmentId: EnvironmentId,
+    source: Schema.NullOr(Schema.String),
+    at: Schema.DateTimeUtc,
+  },
+) {}
+
+/**
+ * An environment's first delivery to be delivered: a destination answered
+ * one of its attempts with a 2xx. Sent by its object, once for good. Says
+ * who sent it, and never where it went: no destination's URL or name.
+ */
+export class FirstDelivery extends Schema.TaggedClass<FirstDelivery>()(
+  "FirstDelivery",
+  {
+    environmentId: EnvironmentId,
+    via: Sender,
+    at: Schema.DateTimeUtc,
+  },
+) {}
+
+/**
+ * An environment was listened to from a machine (`dh listen`) for the
+ * first time. Sent by the API Worker when the directory had no machine for
+ * it. Never which machine: operators are not shown that either.
+ */
+export class MachineLinked extends Schema.TaggedClass<MachineLinked>()(
+  "MachineLinked",
+  {
+    environmentId: EnvironmentId,
+    at: Schema.DateTimeUtc,
+  },
+) {}
+
+export const Notice = Schema.Union([
+  SignedUp,
+  WorkspaceCreated,
+  FirstRequest,
+  FirstDelivery,
+  MachineLinked,
+]);
 export type Notice = typeof Notice.Type;
 
 /** The channel each kind of notice is posted to. */
@@ -72,6 +130,9 @@ export const channelOf = (notice: Notice): Channel => {
   switch (notice._tag) {
     case "SignedUp":
     case "WorkspaceCreated":
+    case "FirstRequest":
+    case "FirstDelivery":
+    case "MachineLinked":
       return "growth";
   }
 };

@@ -225,6 +225,42 @@ describe("The machine an environment was last listened to from", () => {
       }).pipe(Effect.provide(WithRepository)),
   );
 
+  it.effect(
+    "the first machine is written only over none, and says so; a later one is not the first",
+    () =>
+      Effect.gen(function* () {
+        const repository = yield* EnvironmentRepository;
+        const { environment } = yield* maraEnvironment;
+        const desk = new LinkedMachine({
+          name: "desk",
+          connectedAt: DateTime.makeUnsafe(start),
+        });
+        const laptop = new LinkedMachine({
+          name: "laptop",
+          connectedAt: DateTime.makeUnsafe(start + 60_000),
+        });
+
+        const both = yield* Effect.all(
+          [
+            repository.setFirstMachine(environment.id, desk),
+            repository.setFirstMachine(environment.id, laptop),
+          ],
+          { concurrency: "unbounded" },
+        );
+
+        expect(both.filter(Boolean)).toEqual([true]);
+        expect(yield* repository.setFirstMachine(environment.id, laptop)).toBe(
+          false,
+        );
+        expect(
+          yield* repository.setFirstMachine(unknownEnvironment, desk),
+        ).toBe(false);
+        expect(yield* machineOf(environment.id)).toEqual(
+          both[0] === true ? desk : laptop,
+        );
+      }).pipe(Effect.provide(WithRepository)),
+  );
+
   it.effect("writing one for an environment not there changes nothing", () =>
     Effect.gen(function* () {
       const repository = yield* EnvironmentRepository;
@@ -255,10 +291,21 @@ describe("The machine an environment was last listened to from", () => {
         const { environment, secret } = yield* maraKey;
         const holder = Option.getOrThrow(yield* keys.authenticate(secret));
 
-        yield* environments.recordMachine(mara, environment.id, "desk");
+        const first = yield* environments.recordMachine(
+          mara,
+          environment.id,
+          "desk",
+        );
         const bySession = yield* environments.get(mara, environment.id);
         yield* TestClock.adjust("5 minutes");
-        yield* environments.recordMachine(holder, environment.id, "ci runner");
+        const second = yield* environments.recordMachine(
+          holder,
+          environment.id,
+          "ci runner",
+        );
+
+        // Only the first machine the environment was listened to from is.
+        expect([first, second]).toEqual([true, false]);
 
         expect(bySession.machine).toEqual(
           new LinkedMachine({
@@ -282,8 +329,13 @@ describe("The machine an environment was last listened to from", () => {
         const environments = yield* Environments;
         const { environment } = yield* maraEnvironment;
 
-        yield* environments.recordMachine(new Anyone(), environment.id, "desk");
+        const first = yield* environments.recordMachine(
+          new Anyone(),
+          environment.id,
+          "desk",
+        );
 
+        expect(first).toBe(false);
         expect(yield* machineOf(environment.id)).toBeNull();
       }).pipe(Effect.provide(TestLayer)),
   );

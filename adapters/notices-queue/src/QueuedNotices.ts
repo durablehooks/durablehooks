@@ -10,14 +10,15 @@
  *
  * `bind` is for a Worker's outer Effect, with
  * `Cloudflare.Queues.WriteQueueBinding` provided: it binds the queue to the
- * Worker being built. `make` is the same over any way of sending, for the
- * tests.
+ * Worker being built. `layer` is the same as the `Notices` service, for a
+ * Worker where more than one part sends: the queue is bound once. `make`
+ * is the same over any way of sending, for the tests.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import type { Notice } from "@durablehooks/notices/domain/Notice";
 import { RuntimeContext } from "alchemy";
-import { Duration, Effect, Schema } from "effect";
+import { Duration, Effect, Layer, Schema } from "effect";
 import { NoticeMessage, NoticeQueue } from "./NoticeQueueResource.ts";
 
 /** How long a send may take before the notice is given up on. */
@@ -66,3 +67,6 @@ export const bind = Effect.gen(function* () {
     queue.send(body).pipe(Effect.provide(RuntimeContext.phantom)),
   );
 });
+
+/** `bind`, as the `Notices` service. */
+export const layer = Layer.effect(Notices, bind);

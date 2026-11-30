@@ -6,23 +6,32 @@
  *
  * What is checked is what reaches the channel: each post's words, that it
  * went to the webhook for its channel (alerts have one of their own here,
- * and neither notice is an alert), that a refused sign-up is announced to
+ * and no notice is an alert), that a refused sign-up is announced to
  * nobody, and that nothing private is in any post: no password and no
  * session token. A stack with no Slack setting (every other
  * file's, `hosted.test.ts` among them) signs up as before.
+ *
+ * An environment's milestones too: its first webhook and its first
+ * delivery delivered, from its object, and the first machine linked to it,
+ * from the API Worker, each posted once, named as the directory has the
+ * environment, and with nothing of the webhook, the destination or the
+ * machine in them.
  */
 import { afterAll, expect } from "bun:test";
 import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
+import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Effect, Schedule, Schema } from "effect";
+import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
+import * as RelaySocket from "./RelaySocket.ts";
 import * as Stack from "./Stack.ts";
 
 process.env["DURABLEHOOKS_AUTH"] = "true";
 Stack.setting(
   "DURABLEHOOKS_SIGNUP_ALLOWLIST",
-  "ada@example.test, babbage@example.test",
+  "ada@example.test, babbage@example.test, hopper@example.test",
 );
 Stack.setting("DURABLEHOOKS_OPERATORS", "operator@example.test");
 
@@ -41,6 +50,14 @@ const slack = Bun.serve({
   },
 });
 afterAll(() => slack.stop(true));
+
+/** A destination that takes every webhook. */
+const destination = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch: () => new Response("thanks"),
+});
+afterAll(() => destination.stop(true));
 
 const growthPath = "/services/T000/B000/growth";
 const alertsPath = "/services/T000/B111/alerts";
@@ -185,6 +202,104 @@ test(
       expect(sent.path).not.toBe(alertsPath);
       expect(sent.body).not.toContain(password);
       expect(sent.body).not.toContain(session);
+    }
+  }),
+  timeout,
+);
+
+test(
+  "an environment's first webhook, first delivery and first machine are each posted once, and say nothing of what was sent, where or from what",
+  Effect.gen(function* () {
+    const { apiUrl, ingestUrl } = yield* stack;
+    const session = yield* signUp("hopper@example.test", "Grace Hopper");
+    const hopper = yield* HttpApiClient.make(Api, {
+      baseUrl: apiUrl,
+      transformClient: HttpClient.mapRequest(
+        HttpClientRequest.bearerToken(session),
+      ),
+    });
+    const workspace = yield* hopper.workspaces.create({
+      payload: { name: "Compilers" },
+    });
+    const environment = yield* hopper.environments.create({
+      params: { workspaceId: workspace.id },
+      payload: { name: "production" },
+    });
+    const destinationUrl = `http://127.0.0.1:${destination.port}/hooks/secret-path`;
+    yield* hopper.routing.apply({
+      params: { environmentId: environment.id },
+      payload: Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: { billing: { url: destinationUrl } },
+        connections: [{ source: "stripe", destination: "billing" }],
+      }),
+    });
+    const body = new TextEncoder().encode('{"card":"4242 4242 4242 4242"}');
+
+    const first = yield* Stack.post(ingestUrl, environment.slug, "/stripe", {
+      body,
+    });
+    const [firstDelivery] = first.deliveries;
+    expect(firstDelivery).toBeDefined();
+    const texts = yield* postedWith("First delivery from production");
+    expect(texts).toContain(
+      "First webhook into production in Compilers, within a minute of being made",
+    );
+    expect(texts).toContain(
+      "First delivery from production in Compilers, sent by the dispatcher, within a minute of being made",
+    );
+
+    // A second webhook, delivered too, is neither.
+    const second = yield* Stack.post(ingestUrl, environment.slug, "/stripe", {
+      body,
+    });
+    const [secondDelivery] = second.deliveries;
+    if (secondDelivery === undefined) {
+      return yield* Effect.die(new Error("no delivery was created"));
+    }
+    expect(
+      (yield* Stack.settled(hopper, environment.id, secondDelivery)).delivery
+        .status,
+    ).toBe("delivered");
+
+    // A machine linked, twice: the first is posted. It is sent after the
+    // second webhook's notices would have been, so once it is posted they
+    // would have been too.
+    const listener = yield* RelaySocket.newListener.pipe(
+      Effect.provide(SecureRandom.layerWebCrypto),
+    );
+    const relayUrl = `${apiUrl.replace(/^http/, "ws")}/v1/environments/${environment.id}/relay?${RelaySocket.query(listener, "graces-laptop")}`;
+    for (let n = 0; n < 2; n++) {
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const machine = yield* RelaySocket.open(relayUrl, {
+            headers: { authorization: `Bearer ${session}` },
+          });
+          expect((yield* machine.nextFrame)._tag).toBe("Welcome");
+          yield* machine.close();
+        }),
+      );
+    }
+    yield* postedWith("First machine linked to production");
+
+    const about = postsAbout(environment.id);
+    expect(
+      about
+        .map((post) => (JSON.parse(post.body) as { text: string }).text)
+        .map((text) => text.split(" in Compilers")[0]),
+    ).toEqual([
+      "First webhook into production",
+      "First delivery from production",
+      "First machine linked to production",
+    ]);
+    for (const post of about) {
+      expect(post.path).toBe(growthPath);
+      expect(post.body).toContain(environment.slug);
+      expect(post.body).not.toContain("4242");
+      expect(post.body).not.toContain(String(destination.port));
+      expect(post.body).not.toContain("secret-path");
+      expect(post.body).not.toContain("billing");
+      expect(post.body).not.toContain("graces-laptop");
+      expect(post.body).not.toContain(session);
     }
   }),
   timeout,

@@ -10,7 +10,8 @@
  * posted, and acknowledges each notice.
  *
  * It binds the control database for its lookups, through tenancy's ports
- * (`DirectoryFacts.ts`): reads only.
+ * (`DirectoryFacts.ts`): a creator's workspaces, an environment and its
+ * workspace. Reads only.
  *
  * Batches of up to ten, gathered for at most five seconds: notices are
  * few, and a few seconds late is still news. They are posted one at a
@@ -22,6 +23,8 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
+import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
+import * as WorkspaceDirectoryRepositoryD1 from "@durablehooks/d1/WorkspaceDirectoryRepositoryD1";
 import * as WorkspaceRepositoryD1 from "@durablehooks/d1/WorkspaceRepositoryD1";
 import { Announcer } from "@durablehooks/notices/application/Announcer";
 import { NoticeQueue } from "@durablehooks/notices-queue/NoticeQueueResource";
@@ -66,10 +69,14 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
               // The notifier only reads the directory: it never makes a
               // workspace, so it is given no way to.
               Layer.provide(
-                WorkspaceRepositoryD1.layer({
-                  create: () =>
-                    Effect.fail("the notifier does not make workspaces"),
-                }),
+                Layer.mergeAll(
+                  WorkspaceRepositoryD1.layer({
+                    create: () =>
+                      Effect.fail("the notifier does not make workspaces"),
+                  }),
+                  EnvironmentRepositoryD1.layer,
+                  WorkspaceDirectoryRepositoryD1.layer,
+                ),
               ),
               Layer.provide(Layer.succeed(ControlDatabase, control)),
               Layer.provide(SecureRandom.layerWebCrypto),

@@ -4,11 +4,28 @@
  * it. Every field is optional, and one that is missing is left out of the
  * words, never guessed: a lookup that fails still posts the notice.
  *
- * Later kinds add the fields they need here (an environment's name and
- * slug, its workspace's name), each optional, so the kinds already worded
- * do not change for them.
+ * Later kinds add the fields they need here, each optional, so the kinds
+ * already worded do not change for them.
  */
 import { Schema } from "effect";
+
+/**
+ * An environment as the directory has it, for a notice that names one by
+ * its identifier alone (an environment's object knows nothing else).
+ */
+export class EnvironmentFacts extends Schema.Class<EnvironmentFacts>(
+  "@durablehooks/notices/EnvironmentFacts",
+)({
+  name: Schema.String,
+  slug: Schema.String,
+  workspaceId: Schema.String,
+  /** Its workspace's name, if the directory still has the workspace. */
+  workspaceName: Schema.optionalKey(Schema.String),
+  /** Whether it is a member's local environment (`localTo`). */
+  local: Schema.Boolean,
+  /** When it was made: the notice says how long it took to get here. */
+  createdAt: Schema.DateTimeUtc,
+}) {}
 
 export class Facts extends Schema.Class<Facts>("@durablehooks/notices/Facts")({
   /**
@@ -16,6 +33,12 @@ export class Facts extends Schema.Class<Facts>("@durablehooks/notices/Facts")({
    * workspaces, so the first they belong to.
    */
   firstWorkspace: Schema.optionalKey(Schema.Boolean),
+  /**
+   * For a notice about an environment: the directory's record of it.
+   * Missing when the directory does not have it (deleted, or sign-in off,
+   * where there is no directory) or could not be read.
+   */
+  environment: Schema.optionalKey(EnvironmentFacts),
 }) {
   /** Nothing looked up. */
   static readonly none = new Facts({});

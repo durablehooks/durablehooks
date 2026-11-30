@@ -4,9 +4,13 @@
  * not decode.
  */
 import { expect, test } from "bun:test";
+import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Result, Schema } from "effect";
 import {
   channelOf,
+  FirstDelivery,
+  FirstRequest,
+  MachineLinked,
   Notice,
   SignedUp,
   WorkspaceCreated,
@@ -30,6 +34,14 @@ const notices: ReadonlyArray<Notice> = [
     creatorEmail: "ada@example.com",
     at,
   }),
+  new FirstRequest({
+    environmentId: EnvironmentId.local,
+    source: "stripe",
+    at,
+  }),
+  new FirstRequest({ environmentId: EnvironmentId.local, source: null, at }),
+  new FirstDelivery({ environmentId: EnvironmentId.local, via: "listen", at }),
+  new MachineLinked({ environmentId: EnvironmentId.local, at }),
 ];
 
 const Json = Schema.toCodecJson(Notice);
@@ -49,11 +61,13 @@ test("a body that is not a notice does not decode", () => {
     "text",
     { _tag: "Nonsense" },
     { _tag: "SignedUp" },
+    { _tag: "FirstRequest", environmentId: "not-an-id", source: null, at },
+    { _tag: "FirstDelivery", environmentId: EnvironmentId.local, via: "email" },
   ]) {
     expect(Result.isFailure(Schema.decodeUnknownResult(Json)(body))).toBe(true);
   }
 });
 
-test("sign-ups and new workspaces go to the growth channel", () => {
-  expect(notices.map(channelOf)).toEqual(["growth", "growth"]);
+test("sign-ups, new workspaces and milestones go to the growth channel", () => {
+  expect(new Set(notices.map(channelOf))).toEqual(new Set(["growth"]));
 });

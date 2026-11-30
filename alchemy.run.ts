@@ -21,8 +21,9 @@
  * Worker writes them to the ledger and tells each object what it holds
  * (docs/usage.md). It and the dispatcher consume queues and serve nothing.
  *
- * Notices for whoever runs the service (a sign-up, a new workspace) go on
- * the notices queue, which the API Worker sends to; the notifier Worker
+ * Notices for whoever runs the service (a sign-up, a new workspace, an
+ * environment's first webhook) go on the notices queue, which the API
+ * Worker and the environment object send to; the notifier Worker
  * takes them off and posts them to Slack (docs/notices.md). It is the one
  * Worker given the Slack settings, `DURABLEHOOKS_SLACK_WEBHOOK_URL` and
  * `DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL`, read from the environment the

@@ -47,7 +47,8 @@ are quicker still.
   reports, re-sending, settling, a purge's final reports), on a stack of
   its own with a probe Worker in the meter's place.
   `notices.test.ts` is notices through the stack (a sign-up and a new
-  workspace, the queue, the notifier, what reaches a stand-in for Slack,
+  workspace; an environment's first webhook, first delivery and first
+  machine; the queue, the notifier, what reaches a stand-in for Slack,
   and that nothing private does).
 - `acme/`: `bun test acme`, which runs the whole loop against a model of
   the service. To see it against the real thing, run it beside a local
@@ -114,7 +115,9 @@ apps/          thin deployables: wiring only, no business rules
                  from (`TrustedOrigins.ts`)
   environment/   the environment Durable Object, the Worker that hosts it,
                  the dispatch queue, the usage queue and its dead letters
-                 (`UsageReportQueueResource.ts`), the object's one alarm
+                 (`UsageReportQueueResource.ts`), the environment's
+                 milestones told as notices once each (`Milestones.ts`),
+                 the object's one alarm
                  for its two askers (`Alarm.ts`, its rules in
                  `AlarmTimes.ts`), and the object's side of the relay's
                  socket (`RelaySockets.ts`, `ListenerAttachment.ts`,
@@ -167,7 +170,8 @@ contexts/      bounded contexts: pure domain and use cases
                  workspaces, environments over a `UsageRange` and a
                  `UsageScope`), docs/usage.md
   notices/       what the service tells whoever runs it, as data: the
-                 `Notice` union (`SignedUp`, `WorkspaceCreated`), each
+                 `Notice` union (`SignedUp`, `WorkspaceCreated`,
+                 `FirstRequest`, `FirstDelivery`, `MachineLinked`), each
                  kind's channel (`growth` or `alerts`) and its wording
                  (`Wording.ts`); the ports `Notices` (producers send,
                  never failing) and `Slack` (the notifier posts), and the
@@ -176,7 +180,9 @@ adapters/      implementations of the contexts' ports
   sqlite/        Drizzle on SQLite: Durable Object storage, or a file;
                  the delivery, routing and usage contexts' ports. The
                  usage meter is counted in the delivery repositories'
-                 transactions (`MeterRows.ts`, beside `StatsRows.ts`)
+                 transactions (`MeterRows.ts`, beside `StatsRows.ts`).
+                 Whether a request or a delivery is an environment's
+                 first, for its milestones (`Firsts.ts`)
   d1/            Drizzle on D1: the control database (directory, keys,
                  the operator log, sign-up and disabled accounts), and
                  the Usage database, the ledger (`usageSchema.ts`,
@@ -365,13 +371,17 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    delivery context stores the request with one delivery per destination, in
    one transaction. Then it puts a message per delivery for the dispatcher
    on the queue, nudges the machine listening if any delivery is for a
-   machine, and answers the sender.
+   machine, and answers the sender. If it is the environment's first
+   webhook ever, it also puts `FirstRequest` on the notices queue
+   (`Milestones.ts`, docs/notices.md), once for good.
 3. The dispatcher Worker takes a message, asks the object for the job
    (`claimDelivery`), sends it with `HttpSender`, and reports the outcome
    (`recordAttempt`). The job goes where the delivery's destination points
    in routing at that moment (the `Destinations` port, which
    `EnvironmentLive.ts` fills from routing), and the attempt records the
-   URL. The object settles the delivery if the attempt succeeded.
+   URL. The object settles the delivery if the attempt succeeded. The
+   first delivery an environment ever delivers, by the dispatcher or a
+   machine, is told as `FirstDelivery` on the notices queue, once for good.
 4. A failed attempt is retried: the delivery stays pending, with `readyAt`
    and `dueAt` at the end of a wait from `RetrySchedule`, and fails only
    when the waits are used up. Nobody may claim it before `readyAt`, so a
@@ -516,7 +526,10 @@ tests set. The API, ingest and admin Workers all read that switch.
   the time on the environment's row in the directory
   (`Environments.recordMachine`) before passing the 101 on, bounded, and
   logs and passes over a control database that cannot answer: the upgrade
-  never fails for it. Every answer that carries an environment carries it
+  never fails for it. When the directory had no machine for the
+  environment, it is the first ever linked, and the API Worker puts
+  `MachineLinked` on the notices queue (which environment, never which
+  machine; docs/notices.md). Every answer that carries an environment carries it
   as `machine` ("linked from a machine"). It is never cleared; whether the
   machine is online is the object's `presence`. A watcher is told when
   that changes (`ListenerChanged`, from `fetch` and `webSocketClose` in

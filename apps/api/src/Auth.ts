@@ -31,8 +31,9 @@
  * the address was let in, which the `before` hook found out and left on
  * the request's context for it, and `WorkspaceCreated` from the
  * organization plugin's `afterCreateOrganization`. Each is put on the
- * notices queue (`QueuedNotices`), which never fails and gives up after a
- * second, so neither can fail or hold up what it announces. A sign-up's
+ * notices queue (the Worker's `Notices`, `QueuedNotices`), which never
+ * fails and gives up after a second, so neither can fail or hold up what
+ * it announces. A sign-up's
  * notice is sent in the background: Better Auth hands it to
  * `runInBackground`, which Alchemy keeps the request alive for with
  * workerd's `waitUntil` once the answer has gone. The organization
@@ -80,13 +81,12 @@ import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
 import * as RetryingD1 from "@durablehooks/d1/RetryingD1";
 import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import type { Notices } from "@durablehooks/notices/application/Notices";
+import { Notices } from "@durablehooks/notices/application/Notices";
 import {
   type Notice,
   SignedUp,
   WorkspaceCreated,
 } from "@durablehooks/notices/domain/Notice";
-import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
 import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
 import { Operators } from "@durablehooks/tenancy/application/Operators";
@@ -200,8 +200,8 @@ const notify = (
 
 const make = Effect.gen(function* () {
   const db = yield* ControlDatabaseResource.bind;
-  // Bound where the Worker is built: the queue every notice goes on.
-  const notices = yield* QueuedNotices.bind;
+  // The notices queue, bound where the Worker is built (`ApiWorker.ts`).
+  const notices = yield* Notices;
   // How each account being made was let in, from its `before` hook, which
   // asks, to its `after` hook, which announces it. Keyed by the request's
   // context, the one object Better Auth gives both, and held weakly, so it

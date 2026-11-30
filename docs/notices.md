@@ -9,7 +9,8 @@ under Observability.
 **What is built.** Slice 1: the shape below, the notices queue, the
 notifier Worker, the Slack adapter, and the first two kinds, `SignedUp`
 and `WorkspaceCreated`. And each deploy of `prod` posts its outcome.
-Checked by the unit tests beside each package and by
+Slice 2: an environment's milestones, `FirstRequest`, `FirstDelivery` and
+`MachineLinked`. Checked by the unit tests beside each package and by
 `test/integration/notices.test.ts`, against a stand-in for Slack.
 
 ## Shape
@@ -62,8 +63,8 @@ JSON form (`Schema.toCodecJson(Notice)`).
 
 Two channels:
 
-- `growth`: sign-ups, new workspaces, and later milestones, what
-  operators did and a daily digest. Read when convenient.
+- `growth`: sign-ups, new workspaces, an environment's milestones, and
+  later what operators did and a daily digest. Read when convenient.
 - `alerts`: later, checks that found something wrong and errors. Read
   now.
 
@@ -103,10 +104,13 @@ channel or make a link.
 
 ## Every kind
 
-| Kind               | Sent by                                                                         | When                                                     | Channel | Repeats  |
-| ------------------ | ------------------------------------------------------------------------------- | -------------------------------------------------------- | ------- | -------- |
-| `SignedUp`         | The API Worker, from Better Auth's `user.create.after` (`apps/api/src/Auth.ts`) | An account is made                                       | growth  | Each one |
-| `WorkspaceCreated` | The API Worker, from the organization plugin's `afterCreateOrganization`        | A workspace is made, from the dashboard, `dh` or the API | growth  | Each one |
+| Kind               | Sent by                                                                          | When                                                         | Channel | Repeats  |
+| ------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------ | ------- | -------- |
+| `SignedUp`         | The API Worker, from Better Auth's `user.create.after` (`apps/api/src/Auth.ts`)  | An account is made                                           | growth  | Each one |
+| `WorkspaceCreated` | The API Worker, from the organization plugin's `afterCreateOrganization`         | A workspace is made, from the dashboard, `dh` or the API     | growth  | Each one |
+| `FirstRequest`     | The environment's object, after `receive` (`apps/environment/src/Milestones.ts`) | An environment stores its first webhook ever                 | growth  | Never    |
+| `FirstDelivery`    | The environment's object, after an attempt is recorded                           | An environment's first delivery is delivered                 | growth  | Never    |
+| `MachineLinked`    | The API Worker, from the relay's upgrade (`apps/api/src/RelayUpgrade.ts`)        | An environment is listened to from a machine, the first time | growth  | Never    |
 
 ### `SignedUp`
 
@@ -137,6 +141,78 @@ a second).
 > New workspace: Analytical Engines, made by ada@example.com, their first
 > workspace `org_…` · slug `ws-…` · by account `usr_…` · 2026-11-30 12:04 UTC
 
+### An environment's milestones
+
+Three moments that say a new environment is being used: its first
+webhook, its first delivery, its first machine. Each is told once for
+good, to the growth channel, and none says anything of the webhook, the
+destination or the machine.
+
+Each carries the environment's identifier and when. Its object knows no
+more of it, so the notifier looks up the rest in the directory
+(`DirectoryFacts.ts`, through `EnvironmentRepository` and
+`WorkspaceDirectoryRepository`): its name and slug, its workspace's name
+and identifier, whether it is a member's local environment (`localTo`),
+and when it was made, which the message turns into how long the
+milestone took ("2 hours after it was made"). An environment the
+directory does not have (deleted since, or a stack with sign-in off,
+whose environments are in no directory) is named by its identifier alone.
+A member's local environment is called that, not by its name, which is
+always `local`.
+
+> First webhook into production in Analytical Engines, 2 hours after it was made
+> environment `env_…` · slug `k3v8…` · workspace `org_…` · source `stripe` · 2026-11-30 12:04 UTC
+
+> First delivery from production in Analytical Engines, sent by the dispatcher, 2 hours after it was made
+
+> First machine linked to production in Analytical Engines, 5 minutes after it was made
+
+- **`FirstRequest`** also carries the source the path named (the name in
+  `/in/<address>/<source>`, which is routing's configuration), or nothing
+  when it named none.
+- **`FirstDelivery`** also says who sent it: the dispatcher, or a machine
+  running `dh listen`. Never where it went.
+- **`MachineLinked`** says that a machine was linked, never which: the
+  control plane is not shown that either.
+
+**How "first" is decided.**
+
+- The webhook and the delivery are decided by the environment's object
+  (`Milestones.ts`), after the call that stored them: `receive`, and every
+  attempt recorded, the dispatcher's `recordAttempt` and a machine's
+  `Outcome` alike. It asks its own rows of the thing just stored
+  (`adapters/sqlite/src/Firsts.ts`): a request is the first when no request
+  has a lower identifier (identifiers sort by time, and requests are never
+  deleted); a delivery is the first delivered when no other delivered one
+  was completed before it. Exactly one thing is first, however calls
+  interleave, so exactly one call sends. Once it is decided, a key in the
+  object's storage (`durablehooks.noticed.first_request`,
+  `durablehooks.noticed.first_delivery`) says so, read once per instance,
+  and after that nothing is asked at all. When something came before the
+  thing, and before this instance started, the milestone is decided
+  without a notice: that is how an environment from before this was built
+  stays quiet. When what came before is the same instance's own, its call
+  may still be on its way to deciding, so nothing is decided and the next
+  call asks again. The key also keeps a replayed first delivery, pending
+  again, from letting the next one delivered be taken for the first.
+- The machine is decided by the directory: `Environments.recordMachine`
+  first writes the machine with an `UPDATE` that touches only a row with
+  none (`setFirstMachine`), which returns the row if it wrote it, and
+  only then, if it did not, writes over the machine there. With sign-in
+  off there is no directory, and no `MachineLinked`.
+- A paused environment stores nothing, so reaches no milestone. A replay
+  stores no request; a delivery it delivers is the first only if none was
+  delivered before. A deleted environment's object answers nothing.
+
+**What it gets wrong, rarely.** A notice the queue would not take, or one
+whose object stopped, or whose read failed, before it was sent, is never
+sent: the calls after it are not the first. Two deliveries delivered in
+the same millisecond by calls that interleave may both be taken for the
+first. A first machine written by a statement whose answer was lost, and
+sent again by the control database's retries, is not told. None of this
+costs the call it follows anything: the decision never fails it, and the
+send is the queue's, bounded to a second.
+
 ## The deploy's own line
 
 The last step of `.github/workflows/deploy.yml` posts one line to
@@ -162,6 +238,9 @@ deploy that failed may have no notifier to go through.
    with something its producer cannot cheaply know, add an optional field
    to `Facts` and look it up in `apps/notifier/src/DirectoryFacts.ts`.
 3. Send it with `Notices.send` where it happens. A Worker binds the queue
-   with `QueuedNotices.bind` (and `Cloudflare.Queues.WriteQueueBinding`).
+   with `QueuedNotices.bind` (and `Cloudflare.Queues.WriteQueueBinding`),
+   once: where more than one part of a Worker sends, provide
+   `QueuedNotices.layer` and take `Notices` from it, as the API Worker
+   does for Better Auth's hooks and the relay's upgrade.
 4. A row in the table above, and a case in
    `test/integration/notices.test.ts`.

@@ -46,6 +46,8 @@ import {
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { Notices } from "@durablehooks/notices/application/Notices";
+import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
 import {
   Access,
   noEnvironment,
@@ -151,6 +153,9 @@ export default ApiWorker.make(
         : null;
     const auth = yield* Auth;
     const db = yield* ControlDatabaseResource.bind;
+    // The notices queue, bound once: Better Auth's hooks and the relay's
+    // upgrade both send on it.
+    const notices = yield* Notices;
 
     // Workspaces are the sign-in system's organizations: it creates them,
     // and membership is read from its tables.
@@ -460,12 +465,13 @@ export default ApiWorker.make(
         ]),
         Layer.provide(AuthenticationLive),
         Layer.provide(Tenancy),
+        Layer.provide(Layer.succeed(Notices, notices)),
         Layer.provide([HttpPlatform.layer, Etag.layer]),
         HttpRouter.toHttpEffect,
       ),
     };
   }).pipe(
-    Effect.provide(Auth.layer),
+    Effect.provide(Auth.layer.pipe(Layer.provideMerge(QueuedNotices.layer))),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
     Effect.provide(Cloudflare.SecretsStore.ReadSecretBinding),
     Effect.provide(Cloudflare.Queues.WriteQueueBinding),
