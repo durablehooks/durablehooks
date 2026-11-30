@@ -24,7 +24,7 @@ export const generateId = prefixed.generate(ApiKeyId);
 export const secretPrefix = "dh_";
 
 /** How much of a secret is kept in the clear, to recognise a key by. */
-const hintLength = secretPrefix.length + 6;
+export const hintLength = secretPrefix.length + 6;
 
 /**
  * A use is recorded at most this often, so a busy key does not turn every

@@ -1,0 +1,134 @@
+/**
+ * What an operator pasted into the control plane's find, read as what it
+ * most likely is: an environment's identifier, a key's, a key's hint, an
+ * ingest address, a slug, or text to search people and workspaces by.
+ *
+ * It is one pure function so the browser reads text exactly as the admin
+ * Worker does: the screen refuses a whole API key before it is ever sent,
+ * and the Worker, reading the same text the same way, looks nothing up for
+ * one that arrives anyway. A secret is the one reading that keeps nothing of
+ * the text, so it cannot travel further by accident.
+ *
+ * Identifiers are recognised by their own Schemas. The sign-in system's
+ * identifiers (people's and workspaces') have no shape of their own that
+ * tells them from text, so they are not a reading here: a search for text
+ * also tries the text as one of them.
+ */
+import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { Schema } from "effect";
+import { ApiKeyId, hintLength, secretPrefix } from "./ApiKey.ts";
+import { EnvironmentSlug } from "./EnvironmentSlug.ts";
+
+/** Nothing to look up. */
+export const Empty = Schema.TaggedStruct("Empty", {});
+
+/**
+ * An API key's secret, or text with one in it. Never looked up, and none
+ * of the text is kept.
+ */
+export const Secret = Schema.TaggedStruct("Secret", {});
+
+export const ByEnvironmentId = Schema.TaggedStruct("EnvironmentId", {
+  id: EnvironmentId,
+});
+
+export const ByApiKeyId = Schema.TaggedStruct("ApiKeyId", { id: ApiKeyId });
+
+/** The start of a key's secret as its owners are shown it: `dh_` and up to six more. */
+export const ByKeyHint = Schema.TaggedStruct("KeyHint", {
+  hint: Schema.String,
+});
+
+/** An ingest URL or path, `/in/<slug>` with or without a source after it. */
+export const ByIngestAddress = Schema.TaggedStruct("IngestAddress", {
+  slug: EnvironmentSlug,
+});
+
+export const BySlug = Schema.TaggedStruct("Slug", { slug: EnvironmentSlug });
+
+/** Anything else: a fragment of an address or a name, or the sign-in system's identifier. */
+export const ByText = Schema.TaggedStruct("Text", { text: Schema.String });
+
+export const FindQuery = Schema.Union([
+  Empty,
+  Secret,
+  ByEnvironmentId,
+  ByApiKeyId,
+  ByKeyHint,
+  ByIngestAddress,
+  BySlug,
+  ByText,
+]);
+export type FindQuery = typeof FindQuery.Type;
+
+/** How a text was read: the tag of its `FindQuery`. */
+export const Reading = Schema.Literals([
+  "Empty",
+  "Secret",
+  "EnvironmentId",
+  "ApiKeyId",
+  "KeyHint",
+  "IngestAddress",
+  "Slug",
+  "Text",
+]);
+export type Reading = typeof Reading.Type;
+
+/**
+ * A secret's characters after the prefix, more of them than a hint has,
+ * standing as a word of its own: what the find refuses wherever in the text
+ * it is, so a pasted `Authorization` header is refused too.
+ */
+const secretInText = new RegExp(
+  `(?:^|[^A-Za-z0-9_-])${secretPrefix}[A-Za-z0-9_-]{${hintLength - secretPrefix.length + 1},}`,
+);
+
+/** What owners are shown after a hint, and may be pasted with it. */
+const ellipsis = /(?:…|\.\.\.)$/;
+
+/** The first segment after `/in/` in a URL or a path. */
+const ingestSegment = /(?:^|\/)in\/([^/?#]+)/;
+
+const isEnvironmentId = Schema.is(EnvironmentId);
+const isApiKeyId = Schema.is(ApiKeyId);
+const isSlug = Schema.is(EnvironmentSlug);
+
+/** The path of a URL, or the text itself when it is not one. */
+const pathOf = (text: string): string =>
+  URL.canParse(text) ? new URL(text).pathname : text;
+
+/** Reads what an operator pasted. */
+export const read = (input: string): FindQuery => {
+  const text = input.trim();
+  if (text === "") {
+    return Empty.make({});
+  }
+  if (secretInText.test(text)) {
+    return Secret.make({});
+  }
+  if (text.startsWith(secretPrefix)) {
+    const hint = text.replace(ellipsis, "");
+    // Longer than a hint and not caught above: a secret with something
+    // after it a secret does not have. Refused all the same.
+    if (hint.length > hintLength) {
+      return Secret.make({});
+    }
+    if (hint.length > secretPrefix.length) {
+      return ByKeyHint.make({ hint });
+    }
+  }
+  if (isEnvironmentId(text)) {
+    return ByEnvironmentId.make({ id: text });
+  }
+  if (isApiKeyId(text)) {
+    return ByApiKeyId.make({ id: text });
+  }
+  const segment = ingestSegment.exec(pathOf(text))?.[1];
+  if (segment !== undefined && isSlug(segment)) {
+    return ByIngestAddress.make({ slug: segment });
+  }
+  if (isSlug(text)) {
+    return BySlug.make({ slug: text });
+  }
+  return ByText.make({ text });
+};
