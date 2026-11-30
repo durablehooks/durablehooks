@@ -132,14 +132,21 @@ contexts/      bounded contexts: pure domain and use cases
                  use cases across tenants and their log
   usage/         what an environment counts by the hour (its meters) and
                  how it reports them to the ledger (`Metering`: report,
-                 settle, when to wake), docs/usage.md
+                 settle, when to wake); the ledger's side: `Ledger`
+                 (record a batch of reports, attribute an environment,
+                 keep a dead letter) and `UsageReads` (totals, series,
+                 workspaces, environments over a `UsageRange` and a
+                 `UsageScope`), docs/usage.md
 adapters/      implementations of the contexts' ports
   sqlite/        Drizzle on SQLite: Durable Object storage, or a file;
                  the delivery, routing and usage contexts' ports. The
                  usage meter is counted in the delivery repositories'
                  transactions (`MeterRows.ts`, beside `StatsRows.ts`)
   d1/            Drizzle on D1: the control database (directory, keys,
-                 the operator log, sign-up and disabled accounts)
+                 the operator log, sign-up and disabled accounts), and
+                 the Usage database, the ledger (`usageSchema.ts`,
+                 `usage-migrations/`, `UsageDatabaseResource.ts`,
+                 `LedgerRepositoryD1.ts`)
   http/          sends a delivery over HTTP and reports the outcome, for the
                  dispatcher and `dh listen` alike
   secrets-store/ the operators' list: a Cloudflare Secrets Store secret,
@@ -849,6 +856,12 @@ Migrations only add. Never edit or delete an applied migration: each
 environment's database migrates itself when it is next opened, and an edited
 file fails every one of them.
 
+The two D1 databases are migrated when the stack deploys, each from its own
+folder in `adapters/d1`: the control database from `src/schema.ts` with
+`bun run generate` (into `migrations/`), the Usage database from
+`src/usageSchema.ts` with `bun run generate:usage` (into
+`usage-migrations/`). The same rule holds for both.
+
 ### Add something to the config file
 
 The config file is deliberately small. Add to it only what a milestone
@@ -917,7 +930,11 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   would fail deployed. D1 has the same limit.
 - **D1 has no transactions and no `db.batch` in this Drizzle build.** Every
   method of a control-database repository is one statement. Do not call
-  `db.transaction` there: it dies at runtime.
+  `db.transaction` there: it dies at runtime. The ledger
+  (`LedgerRepositoryD1.ts`) writes a batch in several statements, each
+  harmless to repeat, and passes a list as one JSON value read with
+  `json_each`, never as a value per row, so no statement binds more than
+  100; its tests' database refuses one that does (`usageSupport.ts`).
 - **The control database sends a statement again after a transient
   failure,** below Drizzle and Better Auth alike (`adapters/d1/src/RetryingD1.ts`).
   Which failures count, and which allow a write to be repeated, is decided

@@ -5,12 +5,16 @@ already names, "No SQL across environments", with the way out it names: a
 feed from each environment into a store that can be asked about all of
 them.
 
-**What is built.** Slice 1 of the build plan, the meter: `contexts/usage`
-(the domain, and `Metering`, the object's side), and in `adapters/sqlite`
-the `usage_hours` table with its backfill, the counts written beside the
-chart's (`MeterRows.ts`) and `MeterRepositorySqlite.ts`. Nothing outside an
-object's own database uses it yet: the object does not call `Metering`,
-and no report leaves it. The rest is a plan.
+**What is built.** Slices 1 and 2 of the build plan. The meter:
+`contexts/usage` (the domain, and `Metering`, the object's side), and in
+`adapters/sqlite` the `usage_hours` table with its backfill, the counts
+written beside the chart's (`MeterRows.ts`) and `MeterRepositorySqlite.ts`.
+The ledger: the `Usage` database in `adapters/d1` (`usageSchema.ts`, its
+own `usage-migrations/`, `UsageDatabaseResource.ts`), and its use cases in
+`contexts/usage` (`Ledger`, `UsageReads`, behind `LedgerRepository` and
+`Owners`) on `LedgerRepositoryD1.ts`. Nothing runs either yet: the object
+does not call `Metering`, no report leaves it, and no Worker binds `Usage`.
+The rest is a plan.
 
 **What it is for.** Three things read one set of numbers:
 
@@ -222,29 +226,48 @@ re-sending is.
 `apps/meter`, a queue consumer like the dispatcher, with batches of up to
 100 messages, the most a consumer is given **[read]**. For a batch:
 
-1. **Attribute.** For an environment the ledger has not seen, look its
-   workspace up in the directory and store it in `usage_environments`. It
-   is stored once and kept, so a deleted environment's usage still has an
-   owner. With sign-in off there is no directory, and the workspace is
-   null.
-2. **Write the hours.** One statement for the whole batch, each row kept
-   only if its version is newer than the one stored. Not "the larger
-   number": a total we one day have to correct downward must be able to
-   replace the wrong one.
+1. **Attribute.** For an environment the ledger has no workspace for (not
+   seen yet, or seen when the directory had no row for it), look its
+   workspace up in the directory (the `Owners` port) and store it in
+   `usage_environments`, or a row with none. A workspace is stored once
+   and kept, never replaced by null, so a deleted environment's usage
+   still has an owner. With sign-in off there is no directory, and the
+   workspace is null. A directory that cannot answer is logged and does
+   not hold up the batch: the environment is asked about again with its
+   next one.
+2. **Write the hours.** Each hour is written at the highest version the
+   batch holds for it, whatever the batch's order, and a row is kept only
+   if that version is newer than the one stored. Not "the larger number":
+   a total we one day have to correct downward must be able to replace
+   the wrong one. A report is an hour's whole totals, so a meter it leaves
+   out, or names as zero, is set to zero at its version if the ledger has
+   a row for it; a zero is never written as a new row. Two statements per
+   run of hours: one writes the meters, one sets the rest to zero; both
+   pass over an hour the ledger holds a newer version of.
 3. **Roll up.** One statement recomputes the day's totals for the
    environments and days in the batch, from the hours. Derived numbers are
    always recomputed, never added to: the control database code has no
    transactions, and a recomputation is safe to repeat.
-4. **Note the storage reading**, on the environment's row and the day's.
-5. **Settle.** Tell each object which hours and versions are stored. A
-   call that fails is logged and nothing more: the object sends again.
+4. **Note the reports**, on the environment's row: the earliest and latest
+   time it sent, its newest storage reading (by when it was read, not when
+   it arrived), when its final report was sent; and each day's largest
+   reading.
+5. **Settle.** Tell each object which hours and versions are stored.
+   `Ledger.record` answers, per environment, every hour its reports named,
+   at the highest version they carried: the ledger holds that version or
+   a newer one, so it is safe to settle. A call that fails is logged and
+   nothing more: the object sends again.
 
 Every step is one statement and harmless to repeat. A batch that fails
 part-way is delivered again and ends in the same state.
 
 A query may bind 100 parameters **[read]**, which a batch of rows passes
 at once. The rows go as one JSON parameter, read with `json_each`
-**[untested]** on D1; SQLite has it, and `adapters/d1/test` runs on SQLite.
+**[untested]** on D1; SQLite has it, and `adapters/d1/test` runs on SQLite,
+on a database that refuses a statement binding more than 100. A list
+longer than 500 rows (tens of kilobytes) is split over several statements,
+so no one value grows large either. The zeroing statement is an
+`UPDATE ... FROM` (SQLite 3.33) **[untested]** on D1.
 
 The meter also consumes the dead-letter queue: each dead letter is logged
 as an error and kept in `usage_dead_letters`, so the control plane can say
@@ -291,13 +314,20 @@ own schema file and migrations folder, bound through the same
 no new permission for CI: `D1 Write` and `Queues Write` are in
 `CiDeployToken.ts` already.
 
-| Table                 | Key                           | Holds                                                                                                  |
-| --------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `usage_environments`  | `environment_id`              | Its workspace (or null), first and last report, latest storage reading, whether its final report came. |
-| `usage_hourly`        | `environment_id, hour, meter` | The total, the version it came with, and when it last changed. Only hours with activity have rows.     |
-| `usage_daily`         | `environment_id, day, meter`  | The day's total, recomputed from the hours.                                                            |
-| `usage_storage_daily` | `environment_id, day`         | The largest storage reading that day.                                                                  |
-| `usage_dead_letters`  | `id`                          | Reports that could not be recorded: when, which environment, why.                                      |
+| Table                 | Key                           | Holds                                                                                                        |
+| --------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `usage_environments`  | `environment_id`              | Its workspace (or null), first and last report, latest storage reading and when, when its final report came. |
+| `usage_hourly`        | `environment_id, hour, meter` | The total, the version it came with, and when it last changed. Only hours with activity have rows.           |
+| `usage_daily`         | `environment_id, day, meter`  | The day's total, recomputed from the hours.                                                                  |
+| `usage_storage_daily` | `environment_id, day`         | The largest storage reading that day.                                                                        |
+| `usage_dead_letters`  | `id`                          | Reports that could not be recorded: when, which environment, why, the message as text.                       |
+
+A meter is any name: one an object starts counting later is stored and
+read back with no change here. A row's version is its hour's: every meter
+of an hour is written at the version of the report that wrote it. A dead
+letter's `id` is the queue's identifier of the message, so one delivered
+twice is kept once. Times are milliseconds since the epoch, a day by its
+start in UTC.
 
 One row per meter, not a column each as in the object: the ledger lives
 longer than any list of meters, and outbound webhooks will add theirs.
@@ -306,9 +336,13 @@ The workspace is only on `usage_environments`. Every question by workspace
 joins through it, inside the one database, so an environment attributed
 late is attributed everywhere at once.
 
-**Indexes.** `usage_hourly (meter, hour)` for "everything in the last 24
-hours", `usage_daily (meter, day)` for "everything this month", and
-`usage_environments (workspace_id)`.
+**Indexes.** `usage_hourly (hour)` and `usage_daily (day)` for
+"everything in the last 24 hours" and "everything this month";
+`usage_hourly (meter, hour)` and `usage_daily (meter, day)` for ranking by
+a meter; `usage_environments (workspace_id)`, from which a workspace's
+rows are reached by the primary keys; `usage_environments (storage_bytes,
+environment_id)` and `usage_dead_letters (at, id)`. `LedgerRepositoryD1.test.ts`
+checks every read's plan.
 
 **Size.** Rows exist only for hours with activity. An environment busy
 every hour of a month writes about 4,300 hourly rows and 180 daily ones.
@@ -327,9 +361,31 @@ tests set to one second.
 
 A new context, `contexts/usage`, holds the domain (`Meter`, `UsageReport`,
 a window of time), the object's side (`Metering`: report, settle, when to
-wake) and the ledger's side (`Ledger`: record a batch; `UsageReads`: the
-questions below), each behind ports. `adapters/sqlite` implements the
-object's port, `adapters/d1` the ledger's.
+wake) and the ledger's side (`Ledger`: record a batch, attribute an
+environment, keep a dead letter; `UsageReads`: the questions below), each
+behind ports. `adapters/sqlite` implements the object's port, `adapters/d1`
+the ledger's.
+
+The reads are general rather than one per screen, since the screens and
+billing will change. Each takes a `UsageRange` (from and until on whole
+hours or whole UTC days, and which: hours are read from `usage_hourly`,
+days from `usage_daily`) and, where it can, a `UsageScope` (everyone, a
+workspace, the environments with no workspace, one environment), and
+answers meters as a record by name:
+
+- `totals` and `series` (every step of the range, empty ones included) for
+  a scope;
+- `workspaces`: ranked by a meter, or a given list; each with its meters
+  and how many of its environments counted anything, the environments with
+  no workspace as one group;
+- `environments`: of a workspace, a given list, or ranked by a meter; each
+  with its meters, workspace, latest storage reading and last report;
+- `active`: how many environments and workspaces counted anything;
+- `largestStorage` and `deadLetters`.
+
+The reads know nothing of windows. `UsageWindow.rangeOf` turns the control
+plane's (`24h` by the hour, `7d` and `30d` by the UTC day, each ending with
+the step `now` is in) into a range; a billing period will be its own.
 
 **The control plane** (`AdminApi`, served by the admin Worker, which binds
 `Usage` read-only in practice):
@@ -441,3 +497,11 @@ way out is taken), the architecture's list of Workers and stores, and
   The interval is the longest a count waits, not the shortest.
 - **A report that never decodes is sent for ever**, at most once an hour.
   It is visible, and stops when the bug is fixed.
+- **The largest batch is hundreds of statements.** A hundred reports of a
+  week of hours each is about 240 runs of 500 rows, two statements each.
+  D1 allows 1,000 queries per Worker invocation on a paid plan
+  **[untested]**, from memory,
+  and the ordinary batch is a few statements; the meter Worker should
+  check this when it is built.
+- **`RetryingD1` names the control database** in its log and its
+  `ControlDatabaseUnavailable`, and the ledger uses it too.

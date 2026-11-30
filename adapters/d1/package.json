@@ -2,7 +2,7 @@
   "name": "@durablehooks/d1",
   "version": "0.0.0",
   "private": true,
-  "description": "The control database on Cloudflare D1: the directory of environments, their API keys and the operator log, on Drizzle.",
+  "description": "The control database and the Usage database (the ledger) on Cloudflare D1: the directory of environments, their API keys and the operator log, and every environment's usage by the hour, on Drizzle.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
@@ -15,6 +15,7 @@
     "@alchemy.run/drizzle": "catalog:",
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
+    "@durablehooks/usage": "workspace:*",
     "@effect/sql-d1": "catalog:",
     "alchemy": "catalog:",
     "drizzle-orm": "catalog:",
@@ -28,6 +29,7 @@
     "drizzle-kit": "catalog:"
   },
   "scripts": {
-    "generate": "drizzle-kit generate"
+    "generate": "drizzle-kit generate",
+    "generate:usage": "drizzle-kit generate --config drizzle.usage.config.ts"
   }
 }

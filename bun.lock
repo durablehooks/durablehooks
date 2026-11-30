@@ -36,6 +36,7 @@
         "@alchemy.run/drizzle": "catalog:",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
         "@effect/sql-d1": "catalog:",
         "alchemy": "catalog:",
         "drizzle-orm": "catalog:",
