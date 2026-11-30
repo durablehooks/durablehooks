@@ -105,13 +105,19 @@ const lookedUp = Cloudflare.SecretsStore.Secret.lookup({
  * The list a local stack starts with, from the environment of the process
  * that plans it. Read past the Worker's own configuration, which would also
  * bind it to the Worker as plain text, under the secret's own name.
+ *
+ * The provider is made anew for each read: `ConfigProvider.fromEnv()` keeps
+ * the environment as it found it on its first read, so one made once would
+ * seed every later deploy in the same process with the first one's list.
+ * The integration tests deploy the stack once per file, in one process,
+ * each file with its own list.
  */
 const localList = Effect.gen(function* () {
   return yield* Config.String(secretName).pipe(Config.withDefault(""));
 }).pipe(
-  Effect.provideService(
+  Effect.provideServiceEffect(
     ConfigProvider.ConfigProvider,
-    ConfigProvider.fromEnv(),
+    Effect.sync(() => ConfigProvider.fromEnv()),
   ),
 );
 
