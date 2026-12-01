@@ -23,6 +23,7 @@ import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
+import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import * as Alchemy from "alchemy";
 import { Config, Effect, Layer, Option } from "effect";
 import * as IngestAddress from "./IngestAddress.ts";
@@ -67,8 +68,10 @@ const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
 
 export default class IngestWorker extends Cloudflare.Worker<IngestWorker>()(
   "Ingest",
-  Effect.map(named, (named) => ({
+  Effect.map(Effect.all([named, ErrorTail.props]), ([named, tail]) => ({
     main: import.meta.url,
+    // Its traces go to the notifier, which tells of the errors in them.
+    ...tail,
     dev: { port: devPort },
     ...named,
     domain,

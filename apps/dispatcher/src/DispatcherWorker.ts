@@ -30,6 +30,7 @@ import { Environment } from "@durablehooks/environment/Environment";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import * as HttpSender from "@durablehooks/http/HttpSender";
+import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
 import { Effect, Option, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
@@ -40,13 +41,15 @@ const maxConcurrentSends = 6;
 
 export default class DispatcherWorker extends Cloudflare.Worker<DispatcherWorker>()(
   "Dispatcher",
-  {
+  // Its traces go to the notifier, which tells of the errors in them. A
+  // fetch to an address on one of the account's own zones goes in through
+  // Cloudflare's front door, as anyone's would, rather than straight to the
+  // zone's origin past its security settings.
+  Effect.map(ErrorTail.props, (tail) => ({
     main: import.meta.url,
-    // A fetch to an address on one of the account's own zones goes in
-    // through Cloudflare's front door, as anyone's would, rather than
-    // straight to the zone's origin past its security settings.
     compatibility: { flags: ["global_fetch_strictly_public"] },
-  },
+    ...tail,
+  })),
   Effect.gen(function* () {
     const environments = yield* Environment.from(EnvironmentHost);
     const queue = yield* DeliveryDispatch;

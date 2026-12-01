@@ -267,7 +267,12 @@ test(
     const { adminUrl } = yield* stack;
     yield* accounts;
 
-    for (const path of ["/v1/operator", "/v1/operators", "/v1/log"]) {
+    for (const path of [
+      "/v1/operator",
+      "/v1/operators",
+      "/v1/log",
+      "/v1/settings/slack",
+    ]) {
       const sent = yield* send(`${adminUrl}${path}`);
       expect(sent.status).toBe(401);
       expect(json(sent)).toMatchObject({ _tag: "Unauthorized" });
@@ -306,6 +311,57 @@ test(
       expect(sent.status).toBe(404);
       expect(json(sent)).toMatchObject({ _tag: "CanaryNotConfigured" });
     }
+    // Nothing was attempted, so nothing is in the log.
+    expect(json(logged)).toMatchObject({ items: [] });
+  }),
+  Stack.timeout,
+);
+
+test(
+  "with no Slack app, the settings say so and nothing can be chosen, and a choice must come from the admin origin",
+  Effect.gen(function* () {
+    const { adminUrl } = yield* stack;
+    const cookie = yield* operatorCookie;
+    const choice = {
+      growth: "C0GROWTH01",
+      alerts: null,
+      reason: "where notices go",
+    };
+
+    const shown = yield* send(`${adminUrl}/v1/settings/slack`, {
+      headers: { cookie },
+    });
+    const chosen = yield* send(`${adminUrl}/v1/settings/slack`, {
+      method: "PUT",
+      headers: { cookie, origin: adminUrl },
+      json: choice,
+    });
+    const fromElsewhere = yield* send(`${adminUrl}/v1/settings/slack`, {
+      method: "PUT",
+      headers: { cookie, origin: "https://elsewhere.example" },
+      json: choice,
+    });
+    const byName = yield* send(`${adminUrl}/v1/settings/slack`, {
+      method: "PUT",
+      headers: { cookie, origin: adminUrl },
+      json: { ...choice, growth: "#growth" },
+    });
+    const logged = yield* send(`${adminUrl}/v1/log?action=slack.channels`, {
+      headers: { cookie },
+    });
+
+    expect(shown.status).toBe(200);
+    expect(json(shown)).toEqual({
+      app: { _tag: "NotSet" },
+      channels: { _tag: "NotAsked" },
+      choice: null,
+    });
+    expect(chosen.status).toBe(409);
+    expect(json(chosen)).toMatchObject({ _tag: "SlackNotSet" });
+    expect(fromElsewhere.status).toBe(403);
+    expect(json(fromElsewhere)).toMatchObject({ _tag: "Forbidden" });
+    // A channel is given by its ID, never its name.
+    expect(byName.status).toBe(400);
     // Nothing was attempted, so nothing is in the log.
     expect(json(logged)).toMatchObject({ items: [] });
   }),
@@ -449,6 +505,7 @@ test(
         "/v1/log?targetKind=environment&targetId=env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
         "/v1/directory/find?q=acme",
         "/v1/directory/environments/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC/deliveries",
+        "/v1/settings/slack",
       ]) {
         const sent = yield* send(`${origin}${path}`, { headers: { cookie } });
         expect(sent.status).toBe(unknown.status);

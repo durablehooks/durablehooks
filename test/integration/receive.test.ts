@@ -9,6 +9,7 @@
 import { expect } from "bun:test";
 import * as Test from "@alchemy.run/test/Bun";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
+import * as Analytics from "@durablehooks/web/Analytics";
 import { Effect } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import * as Stack from "./Stack.ts";
@@ -147,6 +148,17 @@ test(
       `${webUrl}/assets/docs-search.json`,
     );
     const missing = yield* HttpClient.get(`${webUrl}/assets/nope.js`);
+    // No stack under test has a PostHog token: analytics' path is any
+    // unknown one, and the script carries nothing of PostHog.
+    const post = (path: string) =>
+      HttpClient.execute(
+        HttpClientRequest.post(`${webUrl}${path}`).pipe(
+          HttpClientRequest.bodyText("{}", "text/plain"),
+        ),
+      );
+    const analytics = yield* post(`${Analytics.path}/e/`);
+    const unknown = yield* post("/nowhere/e/");
+    const scriptText = yield* script.text;
 
     // The head is what a bundle that dropped Effect UI's head support
     // would be missing (`build.pure` in `WebWorker.ts`).
@@ -167,6 +179,8 @@ test(
     expect(docsScript.headers["content-type"]).toContain("javascript");
     expect(searchIndex.status).toBe(200);
     expect(missing.status).toBe(404);
+    expect(analytics.status).toBe(unknown.status);
+    expect(scriptText.toLowerCase()).not.toContain("posthog");
   }),
   timeout,
 );

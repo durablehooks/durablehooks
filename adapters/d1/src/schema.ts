@@ -217,6 +217,83 @@ export const clientCounts = sqliteTable("client_counts", {
   count: integer("count").notNull(),
 });
 
+/**
+ * What the notifier has said of each thing its scheduled checks found, so
+ * a finding still true is said again only after its cool-down, and one
+ * that is over is said to be (docs/notices.md, "Not saying it twice"). One
+ * row per finding's key (`storage:<environmentId>`, `canary`), written only
+ * by the notifier. A row goes when its finding is over or forgotten, so
+ * the table stays small.
+ *
+ * The errors the notifier hears from the other Workers are kept here too,
+ * one row per signature (`error:<signature>`, check `errors`), with the
+ * three columns the checks' rows leave empty: how many times it happened
+ * since it was last said, when it last happened, and the error itself
+ * (docs/notices.md, "Errors").
+ */
+export const noticeCooldowns = sqliteTable("notice_cooldowns", {
+  /** The finding's key: what it is about. */
+  key: text("key").primaryKey(),
+  /** The check that found it, such as `storage`, or `errors`. */
+  checkName: text("check_name").notNull(),
+  /** When it was first said, in milliseconds since the Unix epoch. */
+  firstAt: integer("first_at").notNull(),
+  /** When it was last said. */
+  lastAt: integer("last_at").notNull(),
+  /** An error's: how many times it happened since it was last said. */
+  pending: integer("pending").notNull().default(0),
+  /** An error's: when it last happened. Null on a check's row. */
+  seenAt: integer("seen_at"),
+  /** An error's: the error first said, as JSON. Null on a check's row. */
+  detail: text("detail"),
+});
+
+/**
+ * The notifier's threads in Slack (`ThreadsD1.ts`): a row per key
+ * (`person:<id>`, `finding:<key>`...), naming the thread's first message.
+ * Several keys may name one message, and every row for it carries the
+ * same notes. Forgotten 30 days after it was opened.
+ */
+export const noticeThreads = sqliteTable(
+  "notice_threads",
+  {
+    key: text("key").primaryKey(),
+    /** The first message's channel ID, as Slack gave it. */
+    channel: text("channel").notNull(),
+    /** The first message's `ts`, as Slack gave it. */
+    ts: text("ts").notNull(),
+    /** The first message as it was posted, before any note: its JSON. */
+    message: text("message").notNull(),
+    /** The lines its replies added to it, oldest first: a JSON array. */
+    notes: text("notes").notNull().default("[]"),
+    /** When the key was given this thread, in milliseconds since the epoch. */
+    openedAt: integer("opened_at").notNull(),
+  },
+  (table) => [
+    index("notice_threads_message").on(table.channel, table.ts),
+    index("notice_threads_opened_at").on(table.openedAt),
+  ],
+);
+
+/**
+ * The Slack channels an operator chose for notices (`ChannelChoicesD1.ts`):
+ * one row, keyed `slack`, replaced whole by each choice. Each channel by
+ * its ID, with its name as it was when chosen; alerts' none when they go
+ * to the growth channel.
+ */
+export const noticeChannels = sqliteTable("notice_channels", {
+  /** Always `slack`: the one row. */
+  key: text("key").primaryKey(),
+  growthId: text("growth_id").notNull(),
+  growthName: text("growth_name").notNull(),
+  alertsId: text("alerts_id"),
+  alertsName: text("alerts_name"),
+  /** When it was chosen, in milliseconds since the Unix epoch. */
+  chosenAt: integer("chosen_at").notNull(),
+  /** The address of the operator who chose it. */
+  chosenBy: text("chosen_by").notNull(),
+});
+
 export const relations = defineRelations({
   environments,
   apiKeys,
@@ -227,4 +304,7 @@ export const relations = defineRelations({
   codeTries,
   invitationMails,
   clientCounts,
+  noticeCooldowns,
+  noticeThreads,
+  noticeChannels,
 });

@@ -43,6 +43,7 @@ import { OverviewPage } from "./overview/OverviewPage.ts";
 import { PeoplePage } from "./people/PeoplePage.ts";
 import { PersonPage } from "./people/PersonPage.ts";
 import { SecretsKeyPage } from "./secrets-key/SecretsKeyPage.ts";
+import { SettingsPage } from "./settings/SettingsPage.ts";
 import { SignUpPage } from "./signup/SignUpPage.ts";
 import { WorkspacePage } from "./workspaces/WorkspacePage.ts";
 import { WorkspacesPage } from "./workspaces/WorkspacesPage.ts";
@@ -87,6 +88,7 @@ export const tabs = [
   ["SecretsKey", "Secrets key"],
   ["Log", "Log"],
   ["Canary", "Canary"],
+  ["Settings", "Settings"],
 ] as const;
 
 export const ControlPlaneNoDeps = Html.component({
@@ -247,6 +249,8 @@ export const ControlPlaneNoDeps = Html.component({
           return CanaryPage(h, { key, props: { route, now } });
         case "CanaryEvent":
           return CanaryEventPage(h, { key, props: { route, now } });
+        case "Settings":
+          return SettingsPage(h, { key, props: { now } });
         case "Find":
           return FindPage(h, { key, props: { route } });
         case "NotFound":

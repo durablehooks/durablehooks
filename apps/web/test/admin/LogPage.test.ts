@@ -83,6 +83,7 @@ describe("Actions", () => {
             "environment.resume",
             "environment.delete",
             "canary.run",
+            "slack.channels",
           ].map((name) => [name, Actions.action(name)]),
         );
         expect(phrases).toEqual({
@@ -114,6 +115,7 @@ describe("Actions", () => {
           "environment.resume": { text: "Resume an environment", known: true },
           "environment.delete": { text: "Delete an environment", known: true },
           "canary.run": { text: "Run the canary", known: true },
+          "slack.channels": { text: "Choose the Slack channels", known: true },
         });
         // Nothing in the past tense, which would claim it was done.
         for (const { text } of Object.values(phrases)) {
@@ -167,6 +169,14 @@ describe("Actions", () => {
         expect(
           Actions.targetHref({ kind: "canary", id: "retry, steady" }),
         ).toBe("/canary");
+        // A choice of Slack channels: the Settings screen, where it is made.
+        expect(
+          Actions.targetHref({
+            kind: "slack",
+            id: "channels",
+            label: "#growth",
+          }),
+        ).toBe("/settings");
         expect(
           Actions.target({ kind: "canary", id: "*", label: "Every scenario" }),
         ).toEqual({ kind: "Canary", name: "Every scenario" });

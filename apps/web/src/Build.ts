@@ -9,7 +9,9 @@
  *   dashboard's script; the docs' script (`docs.js`, the kit's browser
  *   entry: search, copying code, the outline); and the docs' search index
  *   (`docs-search.json`), which that script fetches when search is first
- *   opened. The rest of the site has no script.
+ *   opened. The rest of the site has no script. The dashboard's script
+ *   carries the PostHog SDK only when built with a project's token
+ *   (`Analytics.ts`); without one it carries nothing of PostHog.
  * - `dist-admin/`, for the admin Worker: the control plane's script and the
  *   same stylesheet, built again, as `admin.js` and `admin.css`. It is a
  *   directory of its own so that nothing of the control plane can be
@@ -110,6 +112,13 @@ export interface Options {
    */
   readonly devtools?: boolean;
   /**
+   * The PostHog project's token the dashboard's script sends its product
+   * analytics with, as `DURABLEHOOKS_POSTHOG_KEY` says (`Analytics.ts`).
+   * Without one the script carries nothing of PostHog. The control plane's
+   * never does.
+   */
+  readonly analytics?: string;
+  /**
    * Where the two directories are written: this package, unless a test
    * builds somewhere of its own. The docs' manifest is always this
    * package's, since the Worker bundles it from there.
@@ -123,6 +132,7 @@ const bundle = async (options: {
   readonly out: string;
   readonly naming: string;
   readonly devtools: boolean;
+  readonly analytics: string;
 }) => {
   const result = await Bun.build({
     // The stylesheet is an entry of its own: nothing imports it, so the
@@ -143,6 +153,8 @@ const bundle = async (options: {
       "process.env.DURABLEHOOKS_DEVTOOLS": JSON.stringify(
         String(options.devtools),
       ),
+      // Likewise: empty, and `app/main.ts` drops PostHog with its branch.
+      "process.env.DURABLEHOOKS_POSTHOG_KEY": JSON.stringify(options.analytics),
     },
   });
   if (!result.success) {
@@ -168,6 +180,7 @@ export const build = async (options: Options = {}): Promise<Built> => {
       out: webAssets(into),
       naming: "[name].[ext]",
       devtools: options.devtools === true,
+      analytics: options.analytics?.trim() ?? "",
     }),
     bundle({
       scripts: [`${source}/admin/main.ts`],
@@ -175,8 +188,10 @@ export const build = async (options: Options = {}): Promise<Built> => {
       // `admin.js` and `admin.css`, so neither is ever taken for the
       // dashboard's files of the same names.
       naming: "admin.[ext]",
-      // The control plane carries no devtools (`admin/main.ts`).
+      // The control plane carries no devtools (`admin/main.ts`), and sends
+      // no analytics.
       devtools: false,
+      analytics: "",
     }),
   ]);
   return {
@@ -197,6 +212,7 @@ if (import.meta.main) {
       // The same switch the stack reads, so a rebuild by hand matches it.
       const built = await build({
         devtools: process.env.DURABLEHOOKS_DEVTOOLS === "true",
+        analytics: process.env.DURABLEHOOKS_POSTHOG_KEY ?? "",
       });
       console.log(
         `web: script ${(built.script / 1024).toFixed(0)} KB, styles ${(built.styles / 1024).toFixed(0)} KB, docs script ${(built.docsScript / 1024).toFixed(1)} KB, search index ${(built.searchIndex / 1024).toFixed(1)} KB, control plane ${(built.admin / 1024).toFixed(0)} KB, gzipped; ${built.docs} docs pages`,

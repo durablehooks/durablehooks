@@ -12,11 +12,21 @@ import * as BunDrizzle from "drizzle-orm/effect-sqlite-bun";
 import { migrate } from "drizzle-orm/effect-sqlite-bun/migrator";
 import { DateTime, Effect, Layer, Redacted } from "effect";
 import { Digest, Mac, SecureRandom } from "effect/crypto";
+import type { CanaryVerdict } from "@durablehooks/api/Canary";
 import * as LedgerD1 from "../src/adapters/LedgerD1.ts";
 import { LedgerDatabase } from "../src/adapters/LedgerDatabase.ts";
 import { relations } from "../src/adapters/schema.ts";
 import { DestinationSecrets } from "../src/application/DestinationSecrets.ts";
+import {
+  type Checked,
+  Ledger,
+  type NewEvent,
+} from "../src/application/Ledger.ts";
 import { Settings, type SettingsShape } from "../src/application/Settings.ts";
+import * as EventIds from "../src/domain/EventIds.ts";
+import { deadlineOf } from "../src/domain/Plan.ts";
+import { planOf } from "../src/domain/Scenario.ts";
+import { steady } from "../src/scenarios/Steady.ts";
 
 const migrationsFolder = new URL("../migrations", import.meta.url).pathname;
 
@@ -136,6 +146,61 @@ export const nth = <A>(items: ReadonlyArray<A>, index: number): A => {
   }
   return item;
 };
+
+/**
+ * An event of `scenario` (steady's plan, whatever the name) sent at
+ * `sentAt`, the `n`th of its minute.
+ */
+export const eventAt = (
+  sentAt: DateTime.Utc,
+  n: number,
+  scenario: string = steady.name,
+): NewEvent => {
+  const plan = planOf(steady, {
+    body: "json",
+    bodyHash: "aaaa",
+    waits: [30],
+    readApi: true,
+  });
+  return {
+    id: EventIds.make(
+      EventIds.minuteOf(sentAt),
+      scenario,
+      n.toString(16).padStart(12, "0"),
+    ),
+    scenario,
+    sentAt,
+    deadline: deadlineOf(plan, sentAt),
+    plan,
+  };
+};
+
+/** Keeps an event in the ledger, checked as `verdict` with `finding`. */
+export const judged = (
+  event: NewEvent,
+  verdict: CanaryVerdict,
+  finding: string | null,
+) =>
+  Effect.gen(function* () {
+    const ledger = yield* Ledger;
+    yield* ledger.insert([event]);
+    const checked: Checked = {
+      id: event.id,
+      sentAt: event.sentAt,
+      revision: 0,
+      verdict,
+      finding,
+      steps: [],
+      checkedAt: event.sentAt,
+      nextCheckAt: event.sentAt,
+      said: null,
+      replayedAt: null,
+      replayError: null,
+      firstAttemptMillis: null,
+      repeats: 0,
+    };
+    yield* ledger.save([checked]);
+  });
 
 /**
  * For a test of no `verified` event: no destination's secret is ever

@@ -9,8 +9,9 @@
  * on, and one event, and the canary is sent the token and nothing of the
  * operator's request. An operator runs a round, or one scenario, and each
  * run is in the operator log with what was asked for; the canary's own
- * refusals of a run come back as they are, and a canary from before runs
- * is said so. A canary that refuses the token, or does not answer, is said
+ * refusals of a run come back as they are, one naming an empty scenario
+ * is refused before anything is logged or asked, and a canary from before
+ * runs is said so. A canary that refuses the token, or does not answer, is said
  * so, as a 502. A tenant is refused, and someone signed out is told to
  * sign in, before the canary is ever asked.
  */
@@ -458,6 +459,20 @@ test(
       _tag: "CanaryCannotSend",
       message: "Acme could not confirm its routing. Nothing was sent.",
     });
+  }),
+  Stack.timeout,
+);
+
+test(
+  "a run naming an empty scenario is refused as a 400, unlogged, and the canary is never asked",
+  Effect.gen(function* () {
+    const before = yield* runsLogged;
+    standIn.asked.length = 0;
+    const sent = yield* runAsOperator({ scenarios: ["retry", ""] });
+
+    expect(sent.status).toBe(400);
+    expect(standIn.asked).toHaveLength(0);
+    expect(yield* runsLogged).toEqual(before);
   }),
   Stack.timeout,
 );

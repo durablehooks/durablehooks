@@ -16,7 +16,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 import { TestClock } from "effect/testing";
-import * as Canary from "../src/Canary.ts";
+import * as Canary from "../src/CanaryClient.ts";
 
 const token = "canary-token-for-tests-only";
 const origin = "https://canary.example.test";
@@ -663,30 +663,5 @@ describe("Canary.run", () => {
         ).toBe(true);
       });
     },
-  );
-});
-
-describe("Canary.runTarget", () => {
-  it.effect("names a round, or the scenarios asked for once each", () =>
-    Effect.sync(() => {
-      expect(Canary.runTarget(undefined)).toEqual({
-        kind: "canary",
-        id: "*",
-        label: "Every scenario",
-      });
-      expect(Canary.runTarget([])).toEqual(Canary.runTarget(undefined));
-      expect(Canary.runTarget(["retry"])).toEqual({
-        kind: "canary",
-        id: "retry",
-      });
-      expect(Canary.runTarget(["retry", "steady", "retry"]).id).toBe(
-        "retry, steady",
-      );
-      const long = Canary.runTarget(
-        Array.from({ length: 40 }, (_, index) => `scenario-${index}`),
-      );
-      expect(long.id).toHaveLength(128);
-      expect(long.id.endsWith("…")).toBe(true);
-    }),
   );
 });

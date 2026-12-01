@@ -9,12 +9,17 @@
  *
  * A file that reads a canary says where it is (`canary`), and every other
  * file is deployed with none: the files share one process, so the settings
- * one file set would otherwise reach the next.
+ * one file set would otherwise reach the next. Slack is the same: a file
+ * that stands in for its Web API says where, with the app's token
+ * (`slack`), and every other file's notifier posts nothing. Which channels
+ * notices go to is not a setting: the file chooses them in the control
+ * plane, as an operator does.
  *
  * The environment object's console is captured from before the deploy
  * (`objectLog`), so a test can see what the object said: that an instance
  * started, which is how an eviction is told apart from a socket that was
- * merely quiet.
+ * merely quiet. The notifier's is too (`notifierLog`), so a test can see
+ * which of its scheduled checks ran.
  */
 import { afterAll as restoreAfterFile } from "bun:test";
 import * as Cloudflare from "@alchemy.run/cloudflare";
@@ -35,6 +40,9 @@ import * as StageFiles from "../support/StageFiles.ts";
 /** The logical id of the Worker that hosts the environment objects. */
 const objectHost = "EnvironmentHost";
 
+/** The notifier's logical id: a test reads what its scheduled jobs logged. */
+const notifier = "Notifier";
+
 /**
  * The file's test API, and the stack: its addresses (ingest, the API, the
  * web Worker and the admin Worker) and what the environment object has
@@ -46,6 +54,15 @@ export const make = (
   options: {
     /** The canary the admin Worker reads: its origin and its token. */
     readonly canary?: { readonly url: string; readonly token: string };
+    /**
+     * The Slack app the notifier posts as, and the admin Worker lists the
+     * channels of: its bot token, and the stand-in for Slack's Web API it
+     * is sent to.
+     */
+    readonly slack?: {
+      readonly token: string;
+      readonly apiUrl: string;
+    };
   } = {},
 ) => {
   // Built as a deploy builds it, whatever the shell running the tests says.
@@ -53,14 +70,12 @@ export const make = (
   // Delivered to any address, unlike a deploy: every file's receivers are
   // on `localhost`. `destinations.test.ts` sets it to `public` itself.
   process.env["DURABLEHOOKS_DESTINATIONS"] = "any";
-  if (options.canary === undefined) {
-    delete process.env["DURABLEHOOKS_CANARY_URL"];
-    delete process.env["DURABLEHOOKS_CANARY_TOKEN"];
-  } else {
-    // Put back when the file ends, as every variable a file sets is.
-    setting("DURABLEHOOKS_CANARY_URL", options.canary.url);
-    setting("DURABLEHOOKS_CANARY_TOKEN", options.canary.token);
-  }
+  // Set, or unset, and put back when the file ends, as every variable a
+  // file sets is.
+  setting("DURABLEHOOKS_CANARY_URL", options.canary?.url);
+  setting("DURABLEHOOKS_CANARY_TOKEN", options.canary?.token);
+  setting("DURABLEHOOKS_SLACK_BOT_TOKEN", options.slack?.token);
+  setting("DURABLEHOOKS_SLACK_API_URL", options.slack?.apiUrl);
   const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
     providers: Cloudflare.providers(),
     dev: true,
@@ -68,8 +83,9 @@ export const make = (
   const stack = beforeAll(
     Effect.gen(function* () {
       const objectLog = yield* captureResourceLog(objectHost);
+      const notifierLog = yield* captureResourceLog(notifier);
       const urls = yield* deploy(Durablehooks);
-      return { ...urls, objectLog };
+      return { ...urls, objectLog, notifierLog };
     }),
   );
   afterAll(destroy(Durablehooks));
@@ -89,9 +105,9 @@ export const make = (
 };
 
 /**
- * Sets a variable the stack reads when it is deployed, for the file that
- * calls this and no other, and puts back what was there when the file's
- * tests end.
+ * Sets a variable the stack reads when it is deployed, or unsets it when
+ * `value` is undefined, for the file that calls this and no other, and
+ * puts back what was there when the file's tests end.
  *
  * Every file of the layer runs in one process, one after another, in an
  * order that is not the same on every machine. A variable set and left
@@ -100,9 +116,13 @@ export const make = (
  * being evicted, on CI only. `DURABLEHOOKS_AUTH` is the exception, since
  * every file sets it.
  */
-export const setting = (name: string, value: string): void => {
+export const setting = (name: string, value: string | undefined): void => {
   const before = process.env[name];
-  process.env[name] = value;
+  if (value === undefined) {
+    delete process.env[name];
+  } else {
+    process.env[name] = value;
+  }
   restoreAfterFile(() => {
     if (before === undefined) {
       delete process.env[name];

@@ -5,7 +5,7 @@
  * which names the `durablehooks` profile itself: the default profile is
  * someone's own account.
  *
- * It owns four things:
+ * It owns five things:
  *
  * - The operators' list: the `DURABLEHOOKS_OPERATORS` secret in the
  *   account's Secrets Store, which the admin and API Workers look up and
@@ -35,6 +35,14 @@
  *   GitHub, and nobody sees it.
  * - The GitHub environment `production`, which only `main` may deploy
  *   from, and its secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+ * - The Slack app's bot token CI deploys with, the secret
+ *   `DURABLEHOOKS_SLACK_BOT_TOKEN` on `production`, from the variable of
+ *   the same name in the shell (`SlackInputs`), checked first. Optional:
+ *   given, it is set; not given, it is removed, so the run says the whole
+ *   of it, and running the bootstrap without it turns Slack off at the
+ *   next deploy. It is not protected (below), since removing it is what
+ *   leaving it out asks. Which channels notices go to is not here:
+ *   operators choose them in the control plane.
  *
  * Its state is in Cloudflare's state store, as `prod`'s is, so it is not
  * tied to one laptop: `bun alchemy state bootstrap --backend cloudflare` is
@@ -43,19 +51,20 @@
  * name the Workers look it up by, and the secret's name is theirs too
  * (`OperatorListSecretName`), so the two stacks cannot drift apart.
  *
- * Every resource is protected: a plan that would delete or replace one,
+ * Every other resource is protected: a plan that would delete or replace one,
  * `alchemy destroy` included, stops before anything is applied. Deleting
  * any of them would stop the service or its deploys. The operators' list
  * was made by hand before this stack existed, so it is adopted, whoever
  * made it: Cloudflare keeps no owner on a secret, and a secret of that name
  * in that store is the list. The secrets key is the opposite, never
  * adopted: a key this stack did not make is one whose value it does not
- * hold, and writing its own over it would lose every stored secret. GitHub's environment and secrets need no adopting:
- * GitHub's API creates or replaces them alike. The token cannot be
+ * hold, and writing its own over it would lose every stored secret.
+ * GitHub's environment and secrets need no adopting: GitHub's API creates
+ * or replaces them alike. The token cannot be
  * adopted, as Cloudflare never shows an existing token's value again, so
  * the first run makes a new one and the token made by hand is revoked by
- * hand after it. A key of a `retiring` line of the keyring is the one
- * resource not protected, so that a later run may delete it.
+ * hand after it. A key of a `retiring` line of the keyring is not
+ * protected either, so that a later run may delete it.
  *
  * It is a package of its own, which nothing imports, so the GitHub
  * provider is installed only here: installed at the root, it would be one
@@ -77,6 +86,7 @@ import {
   ConfigProvider,
   Effect,
   Layer,
+  Option,
   Redacted,
   Result,
   Schema,
@@ -86,6 +96,7 @@ import { filesSetting } from "./src/EnvFiles.ts";
 import { KeptKeyProvider } from "./src/KeptKey.ts";
 import { anyRestoreVariable, restoresFrom } from "./src/Restore.ts";
 import { secretsKeys } from "./src/SecretsKey.ts";
+import * as SlackInputs from "./src/SlackInputs.ts";
 
 /** The one stage, as `bun run bootstrap` names it. */
 const stage = "prod";
@@ -96,8 +107,41 @@ const repository = { owner: "durablehooks", repository: "durablehooks" };
 /** How to run it, for every message that stops it. */
 const usage = `${secretName}=you@example.com,them@example.com bun run bootstrap`;
 
+/** How to run it with Slack. */
+const usageWithSlack = `${SlackInputs.tokenName}=xoxb-... ${usage}`;
+
 /** The workspace root, where Bun looks for `.env` files. */
 const root = fileURLToPath(new URL("..", import.meta.url));
+
+/** A variable from the shell, read past Alchemy's own configuration. */
+const fromShell = (variable: string) =>
+  Effect.gen(function* () {
+    return yield* Config.String(variable).pipe(Config.withDefault(""));
+  }).pipe(
+    Effect.provideServiceEffect(
+      ConfigProvider.ConfigProvider,
+      Effect.sync(() => ConfigProvider.fromEnv()),
+    ),
+    Effect.orDie,
+  );
+
+/** Stops the run if a `.env` file sets the variable. */
+const notFromAFile = (variable: string, howToRun: string) =>
+  Effect.gen(function* () {
+    const files = filesSetting(root, new RegExp(`^${variable}$`));
+    if (files.length > 0) {
+      return yield* Effect.die(
+        new Error(
+          [
+            `${files.join(", ")} at the workspace root sets ${variable}, and Bun loads it into every command, so it could have come from it instead of your shell.`,
+            `Remove ${variable} from it, and run the bootstrap again:`,
+            `  ${howToRun}`,
+            "Nothing was changed.",
+          ].join("\n"),
+        ),
+      );
+    }
+  });
 
 /**
  * The operators' list, from the environment of the process running the
@@ -106,28 +150,8 @@ const root = fileURLToPath(new URL("..", import.meta.url));
  * Checked, and written in the form the Workers compare it in.
  */
 const operators = Effect.gen(function* () {
-  const files = filesSetting(root, new RegExp(`^${secretName}$`));
-  if (files.length > 0) {
-    return yield* Effect.die(
-      new Error(
-        [
-          `${files.join(", ")} at the workspace root sets ${secretName}, and Bun loads it into every command, so the list could have come from it instead of your shell.`,
-          `Remove ${secretName} from it, and run the bootstrap again:`,
-          `  ${usage}`,
-          "Nothing was changed.",
-        ].join("\n"),
-      ),
-    );
-  }
-  const text = yield* Effect.gen(function* () {
-    return yield* Config.String(secretName).pipe(Config.withDefault(""));
-  }).pipe(
-    Effect.provideServiceEffect(
-      ConfigProvider.ConfigProvider,
-      Effect.sync(() => ConfigProvider.fromEnv()),
-    ),
-    Effect.orDie,
-  );
+  yield* notFromAFile(secretName, usage);
+  const text = yield* fromShell(secretName);
   const decoded = Schema.decodeUnknownResult(OperatorListValue)(text);
   if (Result.isFailure(decoded)) {
     const { message } = decoded.failure;
@@ -148,6 +172,30 @@ const operators = Effect.gen(function* () {
     );
   }
   return Redacted.make(Schema.encodeSync(OperatorListValue)(decoded.success));
+});
+
+/**
+ * The Slack app's token, from the shell and never from a file, as the
+ * list is, and checked (`SlackInputs`). None is no Slack.
+ */
+const slack = Effect.gen(function* () {
+  yield* notFromAFile(SlackInputs.tokenName, usageWithSlack);
+  const decoded = SlackInputs.decode({
+    token: yield* fromShell(SlackInputs.tokenName),
+  });
+  if (Result.isFailure(decoded)) {
+    return yield* Effect.die(
+      new Error(
+        [
+          decoded.failure,
+          "Give the app's bot token, or leave it unset for no Slack, and run the bootstrap again:",
+          `  ${usageWithSlack}`,
+          "Nothing was changed.",
+        ].join("\n"),
+      ),
+    );
+  }
+  return decoded.success;
 });
 
 /**
@@ -193,6 +241,7 @@ export default Alchemy.Stack(
       );
     }
     const list = yield* operators;
+    const app = yield* slack;
     const restoring = yield* restores;
     const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
 
@@ -231,6 +280,26 @@ export default Alchemy.Stack(
       value: Redacted.make(accountId),
     });
 
-    return { ciToken: token.name, environment: production.htmlUrl };
+    // Set when given, and removed when not: a resource left out of a run is
+    // deleted, which is why it is not protected. The channels are not
+    // here: operators choose them in the control plane. The two variables
+    // that once named them are gone from this stack, so a run deletes them
+    // if an earlier one made them.
+    if (Option.isSome(app.token)) {
+      yield* GitHub.Secret("SlackBotToken", {
+        ...repository,
+        environment: production,
+        name: SlackInputs.tokenName,
+        value: app.token.value,
+      }).pipe(Alchemy.RemovalPolicy.destroy());
+    }
+
+    return {
+      ciToken: token.name,
+      environment: production.htmlUrl,
+      slack: Option.isSome(app.token)
+        ? "set: choose its channels in the control plane, under Settings"
+        : "not set: notices are not posted",
+    };
   }).pipe(Alchemy.RemovalPolicy.protect()),
 );

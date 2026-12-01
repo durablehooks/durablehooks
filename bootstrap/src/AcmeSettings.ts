@@ -11,8 +11,15 @@
  *
  * They are checked here, as data, so a mistyped one stops the run with what
  * is wrong, instead of becoming a secret CI deploys with and fails on.
+ *
+ * A fifth is optional: `ACME_SLACK_WEBHOOK_URL`, the Slack channel Acme
+ * tells what it finds (`acme/README.md`, "Slack"). Acme posts through an
+ * incoming webhook of its own, not the service's Slack app, so that it
+ * shares no credential with the service it watches. Given, it must be
+ * Slack's own address (`webhookUrlProblem`), and it is never repeated in a
+ * message: the address is the channel's credential.
  */
-import { Result, Schema } from "effect";
+import { Option, Redacted, Result, Schema } from "effect";
 
 /** An origin over `https`: scheme and host, with no path, query or credentials. */
 const HttpsOrigin = Schema.String.check(
@@ -71,3 +78,65 @@ export const decode = (given: Record<keyof AcmeSettings, string>) =>
     apiUrl: origin(settings.apiUrl),
     acmeUrl: origin(settings.acmeUrl),
   }));
+
+/** The name the Slack webhook is read under, here and by Acme itself. */
+export const slackName = "ACME_SLACK_WEBHOOK_URL";
+
+/** Slack's host for incoming webhooks. */
+const slackHost = "hooks.slack.com";
+
+/**
+ * An incoming webhook's path: `/services/`, then the workspace, the
+ * channel's webhook and its secret, each a segment. Slack's host alone
+ * names no channel, so it could deliver nothing.
+ */
+const webhookPath = /^\/services\/[^/]+\/[^/]+\/[^/]+$/;
+
+/**
+ * What is wrong with an incoming webhook's address, or `None` if it will
+ * do: Slack's own, over `https`, with no user name or password, at an
+ * incoming webhook's path, so a mistyped value cannot send Acme's posts
+ * anywhere else, or nowhere. The reason never repeats the address.
+ */
+export const webhookUrlProblem = (
+  name: string,
+  text: string,
+): Option.Option<string> => {
+  if (!URL.canParse(text)) {
+    return Option.some(
+      `${name} is not an address. Give the channel's incoming webhook, which starts https://${slackHost}/services/.`,
+    );
+  }
+  const url = new URL(text);
+  if (url.username !== "" || url.password !== "") {
+    return Option.some(`${name} must not carry a user name or password.`);
+  }
+  if (url.protocol !== "https:" || url.hostname !== slackHost) {
+    return Option.some(
+      `${name} must be a Slack incoming webhook, https://${slackHost}/services/...: the address is the channel's credential, and Acme's posts go nowhere else.`,
+    );
+  }
+  if (!webhookPath.test(url.pathname)) {
+    return Option.some(
+      `${name} is not a whole incoming webhook: give the channel's, https://${slackHost}/services/ and three parts after it, as Slack shows it.`,
+    );
+  }
+  return Option.none();
+};
+
+/**
+ * The Slack webhook from what was given: `None` when unset or empty (no
+ * Slack), or the reason it will not do.
+ */
+export const decodeSlack = (
+  given: string | undefined,
+): Result.Result<Option.Option<Redacted.Redacted<string>>, string> => {
+  const text = given?.trim() ?? "";
+  if (text === "") {
+    return Result.succeed(Option.none());
+  }
+  const problem = webhookUrlProblem(slackName, text);
+  return Option.isSome(problem)
+    ? Result.fail(problem.value)
+    : Result.succeed(Option.some(Redacted.make(text)));
+};

@@ -135,6 +135,7 @@ it.effect(
         checked: did.sent,
         pruned: 0,
         fetches: 2,
+        told: 0,
       });
 
       const report = yield* client.report.get();

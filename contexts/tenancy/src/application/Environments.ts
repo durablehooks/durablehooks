@@ -1,7 +1,8 @@
 /**
  * The use cases for the directory of environments: create one in a
  * workspace, list a workspace's, find the one an ingest address names, and
- * remember the machine one was last listened to from.
+ * remember the machine one was last listened to from, saying whether it is
+ * the first it ever was (for a notice to whoever runs the service).
  *
  * And a member's local environment (`local`): the one of their own they
  * develop against with `dh listen`. It is made the first time its owner
@@ -76,16 +77,24 @@ export class Environments extends Context.Service<
 
     /**
      * Records that a machine called `name` began listening to the
-     * environment now, in place of any machine before it. Asked by the
-     * relay's upgrade once the environment's object has accepted the
-     * listener, after access was checked: it is not checked again. With
-     * sign-in off (`Anyone`) there is no directory, and nothing is done.
+     * environment now, in place of any machine before it, and answers
+     * whether it is the first machine the environment was ever listened to
+     * from: the directory had none for it. Asked by the relay's upgrade
+     * once the environment's object has accepted the listener, after
+     * access was checked: it is not checked again. With sign-in off
+     * (`Anyone`) there is no directory, nothing is done, and it is never
+     * the first.
+     *
+     * The control database has no transactions, so this is two statements
+     * when the environment already has a machine: one that writes only
+     * over none (and says whether it did), then one that writes over any.
+     * Each is harmless to repeat, and two at once still make one first.
      */
     readonly recordMachine: (
       principal: Principal,
       environmentId: EnvironmentId.EnvironmentId,
       name: MachineLabel,
-    ) => Effect.Effect<void, PersistenceError>;
+    ) => Effect.Effect<boolean, PersistenceError>;
   }
 >()("@durablehooks/tenancy/application/Environments") {
   static readonly layer = Layer.effect(
@@ -188,12 +197,17 @@ export class Environments extends Context.Service<
         name: MachineLabel,
       ) {
         if (principal._tag === "Anyone") {
-          return;
+          return false;
         }
-        yield* environments.setMachine(
-          environmentId,
-          new LinkedMachine({ name, connectedAt: yield* DateTime.now }),
-        );
+        const machine = new LinkedMachine({
+          name,
+          connectedAt: yield* DateTime.now,
+        });
+        if (yield* environments.setFirstMachine(environmentId, machine)) {
+          return true;
+        }
+        yield* environments.setMachine(environmentId, machine);
+        return false;
       });
 
       return Environments.of({
