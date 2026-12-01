@@ -17,11 +17,14 @@
  * banner above everything, which leads to its screen.
  *
  * On the person's own local environment it also says how to connect a
- * machine, while none is listening (`components/ConnectMachine.ts`, its
- * rules in `domain/Local.ts`): the steps, as the screen's only content
- * while nothing has been received either, or above the rest once
- * something has; and for a machine that was connected before, when it
- * last was and the command that brings it back. It reads presence and
+ * machine, while none is listening and routing calls for one: a
+ * destination `via: "listen"`, or no connections yet. Routing that sends
+ * everything straight to its destinations needs no machine, and then
+ * nothing is said of one (`components/ConnectMachine.ts`, its rules in
+ * `domain/Local.ts`). Where one is called for: the steps, as the screen's
+ * only content while nothing has been received either, or above the rest
+ * once something has; and for a machine that was connected before, when
+ * it last was and the command that brings it back. It reads presence and
  * routing for that, and only for that environment: presence is read again
  * the moment the environment's watcher says the listener changed, so the
  * steps give way to the ordinary screen as soon as a machine connects.
@@ -669,10 +672,14 @@ export const OverviewPageNoDeps = Html.component({
               ? h.queries.presence.value
               : undefined,
           );
+          const routing = AsyncResult.isSuccess(h.queries.routing)
+            ? h.queries.routing.value
+            : undefined;
           const panel = Local.panelOf({
             whose: "mine",
             connection,
             received: !empty,
+            routing,
           });
           const stack = { signIn: local.signIn, api: local.api };
           switch (panel._tag) {
@@ -696,9 +703,7 @@ export const OverviewPageNoDeps = Html.component({
                   stack,
                   environment: { id: environmentId, slug: local.slug },
                   ingest,
-                  routing: AsyncResult.isSuccess(h.queries.routing)
-                    ? h.queries.routing.value
-                    : undefined,
+                  routing,
                   online: false,
                 }),
               });

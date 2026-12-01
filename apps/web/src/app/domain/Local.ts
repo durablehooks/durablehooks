@@ -15,7 +15,11 @@
  *   not now, never, or not known yet. Presence says who is listening now;
  *   the directory remembers the last machine (`Linked.ts`).
  * - What its routing sends through a machine: a destination
- *   `via: "listen"`. Until one does, `dh listen` has nothing to send.
+ *   `via: "listen"`. Until one does, `dh listen` has nothing to send, so
+ *   a machine is called for only while routing names one, or has no
+ *   connections yet (a first-time reader, who is shown the steps). Routing
+ *   that sends everything straight to its destinations needs no machine,
+ *   and the Overview says nothing of one.
  *
  * Every command printed here is one `dh` runs today, with flags it takes
  * where they are written (`apps/cli`): `dh login --api-url`, `dh use`,
@@ -148,10 +152,12 @@ export const connectionText = (
  * What the Overview of a local environment shows above, or instead of, its
  * ordinary content:
  *
- * - `None`: a machine is listening (or presence has not said yet), or the
- *   environment is another member's, whose machine is theirs to connect.
- * - `Reconnect`: a machine was connected before and is not now: when, and
- *   the one command that brings it back.
+ * - `None`: a machine is listening (or presence has not said yet); or
+ *   routing sends nothing through one (`callsForMachine`), so there is
+ *   nothing for one to do, connected before or not; or the environment is
+ *   another member's, whose machine is theirs to connect.
+ * - `Reconnect`: a machine was connected before and is not now, and
+ *   routing calls for one: when, and the one command that brings it back.
  * - `Setup`: no machine ever has: the steps, in order. Alone on the screen
  *   (`alone`) while nothing has been received either, since an empty
  *   chart and empty lists say nothing a first-time reader needs.
@@ -166,8 +172,10 @@ export const panelOf = (input: {
   readonly connection: Connection;
   /** Anything received, delivered, failed or waiting, ever. */
   readonly received: boolean;
+  /** The routing in force; `undefined` while it is read, or could not be. */
+  readonly routing: AppliedRouting | undefined;
 }): Panel => {
-  if (input.whose !== "mine") {
+  if (input.whose !== "mine" || !callsForMachine(input.routing)) {
     return { _tag: "None" };
   }
   switch (input.connection._tag) {
@@ -192,6 +200,18 @@ export const listening = (routing: AppliedRouting): ReadonlyArray<string> =>
   Object.entries(routing.definition.destinations).flatMap(
     ([name, destination]) => (destination.via === "listen" ? [name] : []),
   );
+
+/**
+ * Whether routing calls for a machine: it names a destination
+ * `via: "listen"`, or it connects nothing yet, so a first-time reader is
+ * shown how. Routing that sends every connection straight to its
+ * destination does not. Until routing is read, it is taken to, as before
+ * routing was asked.
+ */
+export const callsForMachine = (routing: AppliedRouting | undefined): boolean =>
+  routing === undefined ||
+  routing.definition.connections.length === 0 ||
+  listening(routing).length > 0;
 
 /** The sources whose webhooks go to one of `destinations`. */
 export const sourcesTo = (

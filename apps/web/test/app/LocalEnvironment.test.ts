@@ -166,12 +166,24 @@ describe("what the Overview shows", () => {
     presence({ machine: "desk", online: true }),
   );
   const never = Local.connectionOf(null, presence(null));
+  const nothingYet = routing({ destinations: {}, connections: [] });
+  const direct = routing({
+    destinations: {
+      app: { url: "http://localhost:3000/webhooks" },
+      billing: { url: "https://api.acme.test/hooks" },
+    },
+    connections: [
+      { source: "stripe", destination: "app" },
+      { source: "github", destination: "billing" },
+    ],
+  });
   test.each([
     [
       "the steps, alone, when nothing came",
       "mine",
       never,
       false,
+      viaListen,
       { _tag: "Setup", alone: true },
     ],
     [
@@ -179,20 +191,55 @@ describe("what the Overview shows", () => {
       "mine",
       never,
       true,
+      viaListen,
       { _tag: "Setup", alone: false },
+    ],
+    [
+      "the steps while routing connects nothing yet",
+      "mine",
+      never,
+      false,
+      nothingYet,
+      { _tag: "Setup", alone: true },
+    ],
+    [
+      "the steps, as before, while routing is not read",
+      "mine",
+      never,
+      false,
+      undefined,
+      { _tag: "Setup", alone: true },
     ],
     [
       "the way back for a machine connected before",
       "mine",
       offline,
       true,
+      viaListen,
       { _tag: "Reconnect" },
+    ],
+    [
+      "nothing when routing sends everything straight to its destinations",
+      "mine",
+      never,
+      false,
+      direct,
+      { _tag: "None" },
+    ],
+    [
+      "nor a way back for a machine that has nothing to send",
+      "mine",
+      offline,
+      true,
+      direct,
+      { _tag: "None" },
     ],
     [
       "nothing while a machine is listening",
       "mine",
       online,
       false,
+      viaListen,
       { _tag: "None" },
     ],
     [
@@ -200,15 +247,24 @@ describe("what the Overview shows", () => {
       "mine",
       { _tag: "Unknown" },
       false,
+      viaListen,
       { _tag: "None" },
     ],
-    ["nothing on another member's", "member", never, false, { _tag: "None" }],
-  ] as const)("%s", (_, whose, connection, received, panel) => {
+    [
+      "nothing on another member's",
+      "member",
+      never,
+      false,
+      viaListen,
+      { _tag: "None" },
+    ],
+  ] as const)("%s", (_, whose, connection, received, applied, panel) => {
     expect(
       Local.panelOf({
         whose,
         connection: connection as Local.Connection,
         received,
+        routing: applied,
       }),
     ).toEqual(panel);
   });
@@ -758,6 +814,47 @@ describe("the Overview of a local environment", () => {
         s.expect(commandOf("route")).toHaveText("dh apply --local");
         s.expect(commandOf("listen")).toHaveText("dh listen --local");
         s.expect(Locator.text("dh login")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "routing that sends everything straight to its destinations: no machine is called for, and the ordinary screen",
+    () =>
+      Effect.gen(function* () {
+        const direct = routing({
+          destinations: { app: { url: "http://localhost:3000/webhooks" } },
+          connections: [{ source: "stripe", destination: "app" }],
+        });
+        // With sign-in off, never connected, nothing received.
+        const open1 = yield* open(
+          { signIn: false, slug: "local", machine: null, api: null },
+          EnvironmentId.local,
+        );
+        open1
+          .loaded("activity", empty)
+          .loaded("failed", { items: [], next: null })
+          .loaded("presence", presence(null))
+          .loaded("routing", direct);
+        open1.expect(Locator.text("Send through dh listen")).toBeAbsent();
+        open1.expect(steps).toBeAbsent();
+        open1.expect(Locator.text("Send your first webhook")).toExist();
+
+        // Hosted, a machine connected before: nothing for it to send, so
+        // no way back is offered either.
+        const open2 = yield* open({
+          ...hosted,
+          machine: mine({ machine }).machine,
+        });
+        open2
+          .loaded("activity", activity())
+          .loaded("failed", { items: [], next: null })
+          .loaded("presence", presence(null))
+          .loaded("routing", direct);
+        open2
+          .expect(Locator.text("Your machine is not connected"))
+          .toBeAbsent();
+        open2.expect(steps).toBeAbsent();
+        open2.expect(Locator.text("Requests received")).toExist();
       }),
   );
 });
