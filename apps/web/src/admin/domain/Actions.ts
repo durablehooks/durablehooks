@@ -19,7 +19,12 @@ import type {
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Schema } from "effect";
-import { environmentHref, personHref, workspaceHref } from "../routes.ts";
+import {
+  canaryHref,
+  environmentHref,
+  personHref,
+  workspaceHref,
+} from "../routes.ts";
 
 /** Every action the server records, by the name it records it with. */
 const actions: Readonly<Record<string, string>> = {
@@ -33,6 +38,7 @@ const actions: Readonly<Record<string, string>> = {
   "environment.suspend": "Suspend an environment",
   "environment.resume": "Resume an environment",
   "environment.delete": "Delete an environment",
+  "canary.run": "Run the canary",
 };
 
 /** Every action this app knows, by name, in the order a list offers them. */
@@ -57,6 +63,7 @@ const kinds: Readonly<Record<string, string>> = {
   "api-key": "API key",
   environment: "Environment",
   workspace: "Workspace",
+  canary: "Canary",
 };
 
 /** What kind of thing a target is, as a word: the kind itself if unknown. */
@@ -78,10 +85,12 @@ const isWorkspaceId = Schema.is(WorkspaceId);
 const isEnvironmentId = Schema.is(EnvironmentId);
 
 /**
- * Where a target's own screen is, for a person, a workspace or an
- * environment: `null` for anything else, or an identifier that is not one.
- * An environment's link leads to it even after it was deleted, where its
- * screen says it is gone.
+ * Where a target's own screen is, for a person, a workspace, an
+ * environment or the canary: `null` for anything else, or an identifier
+ * that is not one. An environment's link leads to it even after it was
+ * deleted, where its screen says it is gone. A run of the canary leads to
+ * its screen, with the events of the one scenario it named if it named
+ * one (its `id` is the names, `*` for every scenario).
  */
 export const targetHref = (target: Target): string | null => {
   switch (target.kind) {
@@ -91,6 +100,10 @@ export const targetHref = (target: Target): string | null => {
       return isWorkspaceId(target.id) ? workspaceHref(target.id) : null;
     case "environment":
       return isEnvironmentId(target.id) ? environmentHref(target.id) : null;
+    case "canary":
+      return target.id === "*" || target.id.includes(",")
+        ? canaryHref()
+        : canaryHref(target.id);
     default:
       return null;
   }

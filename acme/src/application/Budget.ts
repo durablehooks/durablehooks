@@ -1,10 +1,11 @@
 /**
- * How many fetches to the service a tick may still make.
+ * How many fetches to the service a tick, or a run, may still make.
  *
  * Acme may run on the Workers free plan, which allows an invocation 50
- * external subrequests; a tick stays under the budget it is given
- * (`ACME_FETCH_BUDGET`, 40 by default) and leaves what it could not do to
- * the next one. Every send and every read of the API takes one first.
+ * external subrequests; a tick or a run stays under the budget it is given
+ * (`ACME_FETCH_BUDGET`, 40 by default). A tick leaves what it could not
+ * check to the next one; a run says what it could not send. Every send and
+ * every read of the API takes one first.
  */
 import { Effect, Ref, Schema } from "effect";
 
@@ -27,9 +28,9 @@ export const make = (limit: number): Effect.Effect<Budget> =>
   }));
 
 /**
- * The smallest budget a tick can send with: of the three quarters sending
- * gets, two fetches confirm the routing (read and apply), two learn where
- * to send, and one sends; the checker keeps its quarter.
+ * The smallest budget a run can send with: two fetches confirm the routing
+ * (read and apply), two learn where to send, and at least four are left to
+ * send with. A tick, which only checks, can do with less.
  */
 export const minimumFetchBudget = 8;
 

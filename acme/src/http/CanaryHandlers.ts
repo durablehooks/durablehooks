@@ -1,19 +1,25 @@
 /**
- * `CanaryApi`, served: the report, the list of events and one event, behind
- * the report token. The admin Worker of the service reads it with a client
- * derived from the same contract (`@durablehooks/api/Canary`), and the
- * control plane shows what it says as it is.
+ * `CanaryApi`, served: the report, the list of events and one event, and
+ * runs (`POST /runs`, `application/Run.ts`), behind the report token. The
+ * admin Worker of the service calls it with a client derived from the same
+ * contract (`@durablehooks/api/Canary`), and the control plane shows what
+ * it says as it is.
  *
  * A ledger that cannot answer is `CanaryUnavailable`, a 503: nothing is
- * known about the service from that.
+ * known about the service from that. A run that could send nothing is
+ * `CanaryCannotSend`, with Acme's own sentence for why.
  */
 import {
   CanaryApi,
   CanaryAuthentication,
+  CanaryCannotSend,
   CanaryEventNotFound,
   CanaryReader,
+  CanaryRun,
+  CanaryRunEvent,
   CanaryUnauthorized,
   CanaryUnavailable,
+  CanaryUnknownScenario,
   defaultEventPageSize,
 } from "@durablehooks/api/Canary";
 import { DateTime, Effect, Layer, Option } from "effect";
@@ -22,6 +28,7 @@ import { HttpServerRequest } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import type { LedgerError } from "../application/Ledger.ts";
 import * as Report from "../application/Report.ts";
+import * as Run from "../application/Run.ts";
 import { Settings } from "../application/Settings.ts";
 import * as BearerToken from "./BearerToken.ts";
 
@@ -85,8 +92,57 @@ export const report = HttpApiBuilder.group(CanaryApi, "report", (handlers) =>
     ),
 );
 
+/**
+ * What a ledger that failed midway in a run means: if it was recording
+ * ingest's answers, the events were sent, and are judged on what arrives.
+ */
+const ledgerFailedInRun = (error: LedgerError) =>
+  new CanaryUnavailable({
+    message:
+      error.operation === "Ledger.recordSends"
+        ? `Acme sent the events but its ledger could not record ingest's answers (${error.message}): they are judged on what arrives for them.`
+        : `The canary's ledger could not answer: ${error.message}`,
+  });
+
+export const runs = HttpApiBuilder.group(CanaryApi, "runs", (handlers) =>
+  handlers.handle("fire", ({ payload }) =>
+    DateTime.now.pipe(
+      Effect.flatMap((now) => Run.fire(payload.scenarios, now)),
+      Effect.tap((result) => Effect.logInfo("run", result)),
+      Effect.map(
+        (result) =>
+          new CanaryRun({
+            sentAt: result.sentAt,
+            events: result.events.map(
+              (event) =>
+                new CanaryRunEvent({ id: event.id, scenario: event.scenario }),
+            ),
+            unsent: result.unsent,
+          }),
+      ),
+      Effect.catchTags({
+        UnknownScenario: (error) =>
+          Effect.fail(
+            new CanaryUnknownScenario({
+              scenarios: error.names,
+              message: error.message,
+            }),
+          ),
+        CannotSend: (error) =>
+          Effect.logError("a run sent nothing", error).pipe(
+            Effect.andThen(
+              Effect.fail(new CanaryCannotSend({ message: error.message })),
+            ),
+          ),
+        LedgerError: (error) => Effect.fail(ledgerFailedInRun(error)),
+      }),
+    ),
+  ),
+);
+
 /** The contract's routes, with their handlers and the token's check. */
 export const layer = HttpApiBuilder.layer(CanaryApi).pipe(
   Layer.provide(report),
+  Layer.provide(runs),
   Layer.provide(authentication),
 );

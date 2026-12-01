@@ -176,18 +176,27 @@ edge).
 - The product's delivery views are rendered from the environment's own
   tables, never from a tracing vendor.
 - A canary watches the hosted service from outside. Acme (`acme/`) is a
-  customer in another Cloudflare account: each minute it sends webhooks in
-  named scenarios (a steady stream, a fan-out, large and binary bodies, a
-  destination that fails then recovers, one that is down for a while, one
-  that times out, one that never succeeds, a replay), receives the
-  deliveries itself, and checks each event three ways: what it expected,
-  written when the event was sent; what arrived; and what the API says.
-  An event is open until its deadline, then right or wrong; wrong is for
-  good, and a right one is opened again if anything more arrives for it. It
-  is the tests' end-to-end layer run for ever against `prod`, and it
-  reaches the service only as a customer can, so it also proves the
-  public path. The control plane shows its report (the Canary tab); the
-  admin Worker reads it server-side. A repeat is counted, not wrong:
+  customer in another Cloudflare account: when asked to (a run, from the
+  control plane) it sends webhooks in named scenarios (a plain event, a
+  fan-out, large and binary bodies, a destination that fails then
+  recovers, one that is down for a while, one that times out, one that
+  never succeeds, a replay), one event of each scenario asked for, receives
+  the deliveries itself, and checks each event three ways: what it
+  expected, written when the event was sent; what arrived; and what the
+  API says. An event is open until its deadline, then right or wrong;
+  wrong is for good, and a right one is opened again if anything more
+  arrives for it. It is the tests' end-to-end layer run against `prod`
+  whenever someone wants to know, and it reaches the service only as a
+  customer can, so it also proves the public path. It sends nothing on its
+  own: a steady stream, every minute, cost the service's account more
+  queue operations and Durable Object writes a day than the Workers Free
+  plan allows. The control plane shows its report (the Canary tab) and
+  fires its runs ("Run every scenario", "Send one" on a scenario's row);
+  the admin Worker reads and asks it server-side, and records each run in
+  the operator log, with no reason asked: a run sends webhooks only into
+  the canary's own environment. The canary is judged to have stopped when
+  it has not checked for five minutes, never by how long since it last
+  sent. A repeat is counted, not wrong:
   delivery is at least once. It does not cover `dh listen` (a Worker
   cannot be the listening machine) or what only an operator does.
 

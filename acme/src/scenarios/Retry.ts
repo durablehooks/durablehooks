@@ -10,7 +10,6 @@ export const retry: Scenario = {
   name: "retry",
   expects:
     "Answered 500 twice, it is retried after each wait and delivered on the third attempt.",
-  perHour: 30,
   source: "retry",
   provider: "stripe",
   body: () => "json",
@@ -21,5 +20,4 @@ export const retry: Scenario = {
     },
   ],
   replay: false,
-  sampled: false,
 };

@@ -11,7 +11,6 @@ export const fanOut: Scenario = {
   name: "fan-out",
   expects:
     "One delivery to each of the three destinations its source is connected to, each delivered on its first attempt.",
-  perHour: 60,
   source: "fan-out",
   provider: "github",
   body: () => "json",
@@ -21,5 +20,4 @@ export const fanOut: Scenario = {
     { name: "fan-out-c", answers: ok },
   ],
   replay: false,
-  sampled: false,
 };

@@ -14,7 +14,7 @@ import type {
   CanaryReport,
   CanaryStep,
 } from "@durablehooks/api/Canary";
-import { Component, Head } from "@effect/ui";
+import { Component, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { DateTime, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -48,9 +48,13 @@ import * as Canary from "../../domain/Canary.ts";
 import { GetCanary } from "../../queries/GetCanary.ts";
 import { GetCanaryEvent } from "../../queries/GetCanaryEvent.ts";
 import { AdminRoute, environmentHref, href } from "../../routes.ts";
-import { CanaryPageMessage, NoCanary, ReadCanaryAgain } from "./CanaryPage.ts";
+import { NoCanary, ReadCanaryAgain } from "./CanaryPage.ts";
 
 const CanaryEventRoute = AdminRoute.subset(["CanaryEvent"]);
+
+export const CanaryEventPageMessage = UiSchema.TaggedEnum({
+  ClickedRetry: {},
+});
 
 /**
  * The heading line: what is wrong, or where the event stands. An open event
@@ -77,7 +81,7 @@ export const CanaryEventPageNoDeps = Html.component({
   name: "CanaryEventPage",
   props: Schema.Struct({ route: CanaryEventRoute, now: Schema.DateTimeUtc }),
   model: Schema.Struct({}),
-  message: CanaryPageMessage,
+  message: CanaryEventPageMessage,
   queries: {
     report: { query: GetCanary, args: () => ({}) },
     event: {
@@ -374,7 +378,11 @@ export const CanaryEventPageNoDeps = Html.component({
                         text: "The canary does not have it. It keeps events that came out right for a week, so an older one is gone.",
                         action: back(),
                       })
-                    : Problem(h, failure, CanaryPageMessage.ClickedRetry()),
+                    : Problem(
+                        h,
+                        failure,
+                        CanaryEventPageMessage.ClickedRetry(),
+                      ),
                 ),
               ];
             },

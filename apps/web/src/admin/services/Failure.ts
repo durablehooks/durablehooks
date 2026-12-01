@@ -72,6 +72,11 @@ const canaryReasons = {
     message:
       "The canary answered with a report this control plane cannot read. The two are deployed apart, and one may be ahead of the other: deploy the one that is behind.",
   },
+  unsupported: {
+    reason: "unreadable",
+    message:
+      "This canary cannot be asked to send from here: it is older than this control plane. Deploy the canary.",
+  },
 } as const satisfies Record<
   string,
   { readonly reason: FailureReason; readonly message: string }
@@ -135,4 +140,54 @@ export const from = (error: unknown): Failure => {
     message:
       worded && wordedByServer(error) ? error.message : fallbacks[reason],
   });
+};
+
+/**
+ * Why a run did not answer, where that differs from a read: a run that
+ * got no answer, or one that could not be read, may have sent something,
+ * so it is never said that nothing was.
+ */
+const runReasons = {
+  ...canaryReasons,
+  unreachable: {
+    reason: "unreachable",
+    message:
+      "The canary did not answer, so whether it sent anything is not known: its events will show what it did. This says nothing about the service.",
+  },
+  unreadable: {
+    reason: "unreadable",
+    message:
+      "The canary's answer is not one this control plane can read, so whether it sent anything is not known: its events will show what it did. The two are deployed apart: deploy the one that is behind.",
+  },
+} as const satisfies Record<
+  string,
+  { readonly reason: FailureReason; readonly message: string }
+>;
+
+/**
+ * An error of asking the canary to run, as a `Failure`. The canary's own
+ * refusals (a scenario it does not have, a run it could send nothing of)
+ * are said in its own sentence, as the texts of its report are.
+ */
+export const fromRun = (error: unknown): Failure => {
+  if (
+    Predicate.isTagged(error, "CanaryUnreadable") &&
+    Predicate.hasProperty(error, "reason") &&
+    isCanaryReason(error.reason)
+  ) {
+    return new Failure(runReasons[error.reason]);
+  }
+  if (
+    (Predicate.isTagged(error, "CanaryUnknownScenario") ||
+      Predicate.isTagged(error, "CanaryCannotSend")) &&
+    wordedByServer(error)
+  ) {
+    return new Failure({
+      reason: Predicate.isTagged(error, "CanaryUnknownScenario")
+        ? "not-found"
+        : "unreachable",
+      message: error.message,
+    });
+  }
+  return from(error);
 };
