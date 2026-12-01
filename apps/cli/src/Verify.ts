@@ -106,12 +106,19 @@ export const stepLine = (step: Step): string => {
   }
 };
 
+/**
+ * What a check's verdict is told with: the scheme's name and how it says
+ * a reason. A `Scheme` is one, and so is `VerdictFormat.describedAs`, for
+ * a check read back from a request, which keeps only the scheme's name.
+ */
+export type Described = Pick<Scheme, "name" | "sentence">;
+
 /** The verdict as a sentence, with the preset's hint when it failed. */
-export const verdictLine = (check: Check, scheme: Scheme): string =>
+export const verdictLine = (check: Check, scheme: Described): string =>
   check.verdict._tag === "Verified"
     ? `Verified as ${scheme.name}, with ${secretWords(check.verdict.key)}.`
     : `Not verified as ${scheme.name}. ${scheme.sentence(check.verdict.reason)}`;
 
 /** A whole check, as `dh verify` prints it. */
-export const report = (check: Check, scheme: Scheme): string =>
+export const report = (check: Check, scheme: Described): string =>
   [...check.steps.map(stepLine), "", verdictLine(check, scheme)].join("\n");

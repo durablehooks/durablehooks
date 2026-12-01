@@ -54,9 +54,19 @@ export default defineConfig({
 
 ```
 $ dh apply
-Applied routing v4 to acme-prod.
+In acme-prod, at https://api.durablehooks.dev.
+Routing version 4, applied 2026-12-01T12:00:00.000Z
+
+https://in.durablehooks.dev/in/k3x9/stripe
+  -> app (http://localhost:3000/webhooks, via dh listen)
+
+Sources
+  stripe  verifies as stripe
+  github  verifies as github, in report mode: what fails is delivered anyway
 stripe verifies as stripe and has no secret: every webhook from it will be held.
   dh secrets set stripe
+github verifies as github in report mode and has no secret: every webhook from it will fail verification, and be delivered anyway.
+  dh secrets set github
 
 $ dh secrets set stripe
 Stripe signing secret (whsec_...): ········
@@ -325,6 +335,10 @@ body for whoever can read a request.
 
 In the object, inside `receive`, where routing and delivery already meet:
 
+0. A paused environment refuses first (`Requests.accepting`, the delivery
+   context's own rule, which `Requests.receive` checks again): ingest
+   answers 403, no secret is decrypted, and a secrets key that cannot be
+   read does not turn the 403 into a 503.
 1. The source's `verify`, from routing in force, is read as a pattern and
    its settings (`Verification.schemeOf`). If the source has none, nothing
    below runs and the request is stored as today.
@@ -371,8 +385,10 @@ docs say so beside **Check again**.
 A held request is checked with what its source says now. If the source no
 longer verifies, or now only reports, checking again releases it. A
 replay of a held request (`replayRequest`) is refused with
-`RequestHeld` (409), which says to check it again: nothing is delivered
-round a failed check. The refusal is built with verifying at receive, so
+`RequestHeld` (409), which says to check it again (`dh` says it is held,
+that a replay never goes round the check, how to read why, and that it
+stays held until it is checked again; slice 5 adds the command's name):
+nothing is delivered round a failed check. The refusal is built with verifying at receive, so
 no slice ships a way round it. A request made by `dh trigger` or **Send test event** is
 stored with `test` set, shown as a test, and counted on no meter.
 
@@ -501,6 +517,19 @@ New groups in `packages/api/src/Api.ts`, above
 | `POST /environments/:id/requests/:requestId/verify`            | Checks one held request again                                                                               |
 | `POST /environments/:id/requests/verify`                       | Checks held requests again, a hundred a call                                                                |
 
+Built in slice 3, `GET /environments/:id/sources` answers
+`SourcesOverview` (`packages/api/src/Sources.ts`): one entry per source
+routing names (in `sources` or a connection) or a webhook came from in the
+last day, by name, each with `inRouting`, `destinations`, `verify` (the
+scheme's name, the pattern, the preset's name, title and secret
+description, the mode, `toleranceSeconds`, `goesStale`) or `null`,
+`secret` (last four, set when and by whom, each previous one's end) or
+`null`, `counts` over the day (`received`, `verified`, `failed`, `held`,
+`unchecked`) and `lastFailure` (the request, when, the reason's tag,
+whether held) whenever it was. The object answers it in one call
+(`sources`), reading routing, the secrets and the counts at one moment;
+it decrypts nothing.
+
 Requests are listed by `verification`, and a request's summary and detail
 carry its verdict. There is no endpoint that signs a body and hands the
 signature back.
@@ -526,6 +555,19 @@ example when it is written.
   set and reveal nothing.
 - **Counts.** The activity chart gains held webhooks. Usage gains the
   meter `requests_rejected`, counted in the transaction that stores one.
+  Built in slice 3: `received` stays every webhook stored, and `held` is a
+  part of it, as failed deliveries are of those settled, so no figure that
+  was there changes meaning. The activity answer gains `held` over the
+  window, per step and per source, each read as 0 from a server before
+  it. `request_stats` counts each slot's `verified`, `failed` and `held`
+  beside `received` (a request not checked is in neither), in the
+  transaction that stores the request, and the sources' day is read from
+  it; a source's last failure is read off an index of failed requests by
+  source (`requests_failed_verification_source`), one seek each. A held
+  webhook is counted on `requests_rejected` and not on `requests` or
+  `request_bytes`; one that failed under `report` counts as any other.
+  All of these begin with the migration that added them, with no
+  backfill.
 - **The canary** gains two scenarios, written from the docs with its own
   code: a verified source whose delivery, and whose retry, arrive with a
   fresh provider signature and a valid one of ours; and a forged webhook,

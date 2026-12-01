@@ -37,6 +37,14 @@ import type { SelectionUnclear, WorkspaceUnclear } from "./Selection.ts";
 import type { VerifyUsage } from "./Verify.ts";
 import * as Target from "./Target.ts";
 
+/**
+ * What a replay of a held request is answered with. True before a held
+ * request can be checked again; the command that checks one is named
+ * here once there is one.
+ */
+export const heldNotReplayed = (id: string): string =>
+  `${id} is held: it failed verification, and a replay never goes round the check. \`dh requests get ${id}\` shows why it failed. Once its source's secret is right, the webhooks that come after it are verified; this one stays held until it is checked again.`;
+
 /** Prints a message for a failure the user can act on, and exits 1. */
 export const exitWith = (message: string) =>
   Console.error(message).pipe(
@@ -99,7 +107,7 @@ export const handled = <A, R>(
     Effect.catchTags({
       RequestNotFound: (error) =>
         exitWith(`No request ${error.id} in this environment.`),
-      RequestHeld: (error) => exitWith(error.message),
+      RequestHeld: (error) => exitWith(heldNotReplayed(error.id)),
       DeliveryNotFound: (error) =>
         exitWith(`No delivery ${error.id} in this environment.`),
       ApiKeyNotFound: (error) =>
@@ -117,11 +125,11 @@ export const handled = <A, R>(
       // secret.
       InvalidSecret: (error) =>
         exitWith(
-          `The secret was refused: ${error.message} Nothing was set: the source's verify says how its secret is written.`,
+          `The secret was refused, and nothing was set: ${error.message} How a source verifies says what its secret looks like (\`dh routing\`).`,
         ),
       InvalidVerify: (error) =>
         exitWith(
-          `Routing was refused: source ${error.source} cannot be verified as it says.\n${error.message}`,
+          `Routing was refused, and the routing in force is unchanged: source ${error.source}'s verify is not one Durablehooks can check.\n${error.message}`,
         ),
       SecretUnreadable: (error) =>
         exitWith(

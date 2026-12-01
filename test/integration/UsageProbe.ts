@@ -14,6 +14,8 @@
  * an environment that is gone:
  *
  * - `POST /environments/<id>/receive` with `{ path, body }`
+ * - `POST /environments/<id>/secret` with `{ source, secret }`: sets a
+ *   source's secret
  * - `POST /environments/<id>/routing` with a routing definition
  * - `GET /environments/<id>/usage`: `usageHours`
  * - `POST /environments/<id>/settle` with settled hours
@@ -42,13 +44,17 @@ import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import { UsageReportQueue } from "@durablehooks/environment/UsageReportQueueResource";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { RuntimeContext } from "alchemy";
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Redacted, Schema, Stream } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 
 /** Every message the usage queue gave this isolate, as it came. */
 const messages: Array<unknown> = [];
 
 const ReceiveBody = Schema.Struct({ path: Schema.String, body: Schema.String });
+const SecretBody = Schema.Struct({
+  source: Schema.String,
+  secret: Schema.String,
+});
 
 const isGone = Schema.is(EnvironmentGone);
 
@@ -105,6 +111,19 @@ export default class UsageProbe extends Cloudflare.Worker<UsageProbe>()(
                   }),
                 ),
                 Effect.flatMap(Schema.encodeEffect(ReceivedWire)),
+              );
+            case "secret":
+              return body.pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(SecretBody)),
+                Effect.flatMap((input) =>
+                  environment.setSourceSecret({
+                    source: input.source,
+                    secret: Redacted.make(input.secret),
+                    keepPreviousSeconds: 0,
+                    setBy: "probe",
+                  }),
+                ),
+                Effect.as(null),
               );
             case "routing":
               return body.pipe(

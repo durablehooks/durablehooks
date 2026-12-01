@@ -9,6 +9,7 @@ import {
   PreviousSecret,
   SecretSummary,
 } from "@durablehooks/signatures/domain/SecretSummary";
+import type { SourceVerify } from "@durablehooks/api/Sources";
 import { DateTime, Option, Result } from "effect";
 import * as SecretInput from "../src/SecretInput.ts";
 import * as Secrets from "../src/Secrets.ts";
@@ -175,6 +176,88 @@ describe("what a person is told", () => {
     );
     expect(Secrets.rolledDestination("app", 86_400, now)).toBe(
       "app has a new signing secret. The old one stays in force beside it until 2026-12-01T12:00:00.000Z.",
+    );
+  });
+
+  const stripeVerify: SourceVerify = {
+    scheme: "stripe",
+    pattern: "hmac",
+    preset: {
+      name: "stripe",
+      title: "Stripe",
+      secret: {
+        label: "Signing secret",
+        looksLike: "whsec_...",
+        foundAt: "Developers, Webhooks",
+      },
+    },
+    mode: "enforce",
+    toleranceSeconds: 300,
+    goesStale: true,
+  };
+
+  test("a preset's secret is asked for in its own words", () => {
+    expect(Secrets.promptFor("stripe", stripeVerify)).toBe(
+      "Stripe signing secret (whsec_...)",
+    );
+    expect(Secrets.promptFor("custom", { ...stripeVerify, preset: null })).toBe(
+      "custom's secret",
+    );
+    expect(
+      Secrets.secretFrom({
+        source: "stripe",
+        dash: Option.none(),
+        fromEnv: Option.none(),
+        verify: stripeVerify,
+      }),
+    ).toEqual(
+      Result.succeed({
+        _tag: "Prompt",
+        message: "Stripe signing secret (whsec_...)",
+      }),
+    );
+  });
+
+  test("a source that verifies is told what it now verifies with", () => {
+    expect(
+      Secrets.setLine(
+        new SecretSummary({ ...stripe, previous: [] }),
+        stripeVerify,
+      ),
+    ).toBe("Set. stripe now verifies with the secret ending 9f2c.");
+  });
+
+  test("a source routing does not verify is told what to add", () => {
+    expect(Secrets.notVerified("stripe")).toBe(
+      [
+        "Routing does not verify stripe, so its secret checks nothing yet. To verify its webhooks, add it to the config file's sources and run `dh apply`:",
+        '  sources: { stripe: { verify: "stripe" } },',
+      ].join("\n"),
+    );
+    expect(Secrets.notVerified("billing")).toContain(
+      'verify: "<stripe | github | shopify | standard-webhooks | svix | gitlab>"',
+    );
+  });
+
+  test("the list says how each source verifies, and one with no secret", () => {
+    expect(
+      Secrets.listLines(
+        [stripe, app],
+        new Map([
+          ["stripe", stripeVerify],
+          [
+            "github",
+            { ...stripeVerify, mode: "report" as const, preset: null },
+          ],
+        ]),
+      ),
+    ).toBe(
+      [
+        "source       stripe  ending 9f2c  set 2026-11-30T12:00:00.000Z by u_owner  verifies as stripe",
+        "                     ending 1111  accepted until 2026-12-01T12:00:00.000Z",
+        "destination  app     ending ab12  set 2026-11-29T08:00:00.000Z by durablehooks",
+        "source       github  no secret  verifies with an HMAC signature, in report mode: every webhook from it fails",
+      ].join("\n"),
     );
   });
 });

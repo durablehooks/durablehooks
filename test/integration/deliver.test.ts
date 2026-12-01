@@ -417,8 +417,22 @@ test(
     expect(hour.responseMillis).not.toBeNull();
     expect(hour.steps).toHaveLength(12);
     expect(hour.sources).toEqual([
-      { source: "linear", received: 1, delivered: 0, failed: 0, retried: 0 },
-      { source: "stripe", received: 1, delivered: 1, failed: 1, retried: 2 },
+      {
+        source: "linear",
+        received: 1,
+        held: 0,
+        delivered: 0,
+        failed: 0,
+        retried: 0,
+      },
+      {
+        source: "stripe",
+        received: 1,
+        held: 0,
+        delivered: 1,
+        failed: 1,
+        retried: 2,
+      },
     ]);
     expect(hour.destinations).toEqual([
       { destination: "crm", delivered: 0, failed: 1, retried: 2 },

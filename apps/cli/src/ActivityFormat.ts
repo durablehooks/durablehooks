@@ -1,4 +1,10 @@
-/** How an environment's activity is shown in a terminal. */
+/**
+ * How an environment's activity is shown in a terminal.
+ *
+ * Held webhooks (failed verification, given no delivery) are a part of
+ * those received, and are shown beside them only when there were some:
+ * an environment whose sources do not verify reads as it always did.
+ */
 import type { Activity } from "@durablehooks/delivery/application/Activity";
 import { DateTime } from "effect";
 
@@ -39,6 +45,15 @@ export const summary = (activity: Activity): string => {
         count(activity.received),
         `(${count(activity.receivedBefore)} in the ${span} before)`,
       ],
+      ...(activity.held > 0
+        ? [
+            [
+              "held",
+              count(activity.held),
+              "(of those received: failed verification, not delivered)",
+            ],
+          ]
+        : []),
       ["delivered", count(activity.delivered)],
       ["failed", count(activity.failed)],
       [
@@ -57,6 +72,7 @@ export const summary = (activity: Activity): string => {
     }`,
   ];
   if (activity.sources.length > 0) {
+    const anyHeld = activity.sources.some((source) => source.held > 0);
     lines.push(
       "",
       "Sources",
@@ -64,6 +80,7 @@ export const summary = (activity: Activity): string => {
         activity.sources.map((source) => [
           source.source ?? "(none)",
           `${count(source.received)} received`,
+          ...(anyHeld ? [`${count(source.held)} held`] : []),
           `${count(source.delivered)} delivered`,
           `${count(source.failed)} failed`,
           `${count(source.retried)} retried`,

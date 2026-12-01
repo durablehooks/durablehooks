@@ -63,6 +63,7 @@ import {
   OpenApi,
 } from "effect/http-api";
 import { Presence } from "./Presence.ts";
+import { SourcesOverview } from "./Sources.ts";
 import { CheckedAppliedRouting } from "./SourcesVerify.ts";
 import { RequestDetail, RequestListPage } from "./Verdicts.ts";
 
@@ -639,6 +640,32 @@ export class SecretsGroup extends HttpApiGroup.make("secrets")
     }),
   ) {}
 
+/**
+ * An environment's sources (docs/signatures.md): each one routing names or
+ * a webhook has come from, how it verifies, its secret's state, and the
+ * verdicts on its webhooks over the last day (`Sources.ts`).
+ */
+export class SourcesGroup extends HttpApiGroup.make("sources")
+  .add(
+    HttpApiEndpoint.get("list", "/environments/:environmentId/sources", {
+      params: { environmentId: EnvironmentId },
+      success: SourcesOverview,
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "List an environment's sources: where routing sends each, how it verifies, its secret by its last four characters, and its verdicts over the last day",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Sources",
+      description:
+        "Where webhooks come from, and how each source's are verified.",
+    }),
+  ) {}
+
 // `middleware` covers only the groups added before it, so it comes last.
 export class Api extends HttpApi.make("durablehooks")
   .add(SessionGroup)
@@ -652,5 +679,6 @@ export class Api extends HttpApi.make("durablehooks")
   .add(RoutingGroup)
   .add(RelayGroup)
   .add(SecretsGroup)
+  .add(SourcesGroup)
   .middleware(Authentication)
   .annotateMerge(OpenApi.annotations({ title: "Durablehooks API" })) {}

@@ -66,6 +66,7 @@ import {
   SecretSummaryWire,
   SettledHoursWire,
   SinceWire,
+  SourcesWire,
   UsageReportsWire,
 } from "./Environment.ts";
 import * as Jurisdiction from "./Jurisdiction.ts";
@@ -109,6 +110,7 @@ const decodeUsageReports = decode(UsageReportsWire);
 const decodeSecretSummary = decode(SecretSummaryWire);
 const decodeSecretSummaries = decode(SecretSummariesWire);
 const decodeRevealedWire = decode(RevealedSecretWire);
+const decodeSources = decode(SourcesWire);
 
 /** A destination's secret as the object answered it, made `Redacted`. */
 const decodeRevealed = (wire: unknown) =>
@@ -298,6 +300,10 @@ export const make = <Stub extends EnvironmentStub>(
     /** What secrets are set: never a secret. */
     listSecrets: () =>
       reachable(stub.listSecrets()).pipe(Effect.flatMap(decodeSecretSummaries)),
+
+    /** Each source, how it verifies, its secret's state and its verdicts. */
+    sources: () =>
+      reachable(stub.sources()).pipe(Effect.flatMap(decodeSources)),
 
     /** Who is listening through the relay, or nobody. */
     presence: () =>

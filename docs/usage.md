@@ -83,18 +83,28 @@ marks:
 
 One row per hour in each object, a column per meter:
 
-| Meter            | Counts                                          | Billable?       |
-| ---------------- | ----------------------------------------------- | --------------- |
-| `requests`       | Webhooks accepted and stored.                   | The candidate.  |
-| `request_bytes`  | The bodies of those, in bytes.                  | Recorded.       |
-| `attempts`       | Attempts the dispatcher made, a retry included. | Recorded.       |
-| `relay_attempts` | Attempts a machine running `dh listen` made.    | Recorded.       |
-| `delivered`      | Deliveries settled as delivered.                | No: for health. |
-| `failed`         | Deliveries settled as failed.                   | No: for health. |
+| Meter               | Counts                                          | Billable?       |
+| ------------------- | ----------------------------------------------- | --------------- |
+| `requests`          | Webhooks accepted and stored.                   | The candidate.  |
+| `request_bytes`     | The bodies of those, in bytes.                  | Recorded.       |
+| `attempts`          | Attempts the dispatcher made, a retry included. | Recorded.       |
+| `relay_attempts`    | Attempts a machine running `dh listen` made.    | Recorded.       |
+| `delivered`         | Deliveries settled as delivered.                | No: for health. |
+| `failed`            | Deliveries settled as failed.                   | No: for health. |
+| `requests_rejected` | Webhooks stored and held by verification.       | Not decided.    |
 
 A webhook refused (paused, unknown address, too large) is never stored, so
 it is not counted. A delivery the sweep fails as `Unreachable` counts as
 `failed` and as no attempt: nothing was sent.
+
+A webhook held by verification (docs/signatures.md: it failed its check
+under `enforce`, and is stored and given no delivery) is counted on
+`requests_rejected` alone, in the transaction that stores it, and not on
+`requests` or `request_bytes`, so billing can leave it out. One that
+failed its check under `report` was delivered, and counts as any other.
+The meter begins with the migration that added it (`source_verdicts`),
+and nothing before it is counted again. The ledger, the meter Worker and
+the admin API's usage reads carry it as they carry any name.
 
 Which meters are billed, and at what price, is not in the schema. Every
 meter is recorded the same way, so the choice can be made, or changed,

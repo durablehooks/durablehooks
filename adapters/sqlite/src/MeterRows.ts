@@ -27,7 +27,8 @@ type MeterColumn =
   | "attempts"
   | "relayAttempts"
   | "delivered"
-  | "failed";
+  | "failed"
+  | "requestsRejected";
 
 /** One upsert adding `counts` to the hour `at` falls in. */
 const add = (
@@ -48,12 +49,19 @@ const add = (
   };
 };
 
-/** A request stored: one more, and its body's bytes, in the hour it came. */
+/**
+ * A request stored: one more, and its body's bytes, in the hour it came.
+ * One held by verification is counted apart, as rejected, and not as a
+ * request or its bytes, so billing can leave it out (docs/signatures.md).
+ * One that failed under `report` was delivered, and counts as any other.
+ */
 export const requestStored = (request: ReceivedRequest) =>
-  add(request.receivedAt, {
-    requests: 1,
-    requestBytes: request.body.byteLength,
-  });
+  add(
+    request.receivedAt,
+    request.held
+      ? { requestsRejected: 1 }
+      : { requests: 1, requestBytes: request.body.byteLength },
+  );
 
 /**
  * An attempt recorded, counted in the hour it was recorded in, the moment

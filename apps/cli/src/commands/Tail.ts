@@ -1,7 +1,8 @@
 /**
  * `dh tail`: follows the environment live until Ctrl-C, printing each
- * request as it arrives, each attempt that failed and will be retried, and
- * each delivery as it settles. The environment tells it each change as it
+ * request as it arrives (with its verdict when its source verifies, and
+ * why a held one was held), each attempt that failed and will be retried,
+ * and each delivery as it settles. The environment tells it each change as it
  * is made, over a watcher's socket (`Tail.ts`); what each change prints is
  * decided in `TailRules.ts`, and this module says it, for a person.
  *
@@ -146,6 +147,6 @@ export const tail = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Watch the environment live: each request as it arrives, each attempt that failed and will be retried, and each delivery as it settles, until Ctrl-C",
+    "Watch the environment live: each request as it arrives, with its verdict when its source verifies, each attempt that failed and will be retried, and each delivery as it settles, until Ctrl-C",
   ),
 );

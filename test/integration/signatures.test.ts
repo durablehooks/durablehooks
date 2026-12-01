@@ -18,6 +18,12 @@
  * and never in ingest's answer); in report mode it is delivered anyway.
  * Routing whose `verify` no preset has is refused naming the source, and a
  * secret a source's scheme cannot use is refused when it is set.
+ *
+ * Then what is counted of it: the sources' overview (where each goes, how
+ * it verifies, its secret by its last four, the day's verdicts and the
+ * last failure), and held webhooks in the activity's figures. That a
+ * paused environment refuses before it checks is `usage-object.test.ts`'s,
+ * whose probe can pause one.
  */
 import { expect } from "bun:test";
 import { createHmac } from "node:crypto";
@@ -628,6 +634,106 @@ test(
         (summary) => summary.name,
       ),
     ).toEqual(["linear"]);
+  }),
+  timeout,
+);
+
+test(
+  "the sources' overview says where each goes, how it verifies, its secret by its last four, and the day's verdicts",
+  Effect.gen(function* () {
+    const { api, environmentId, setSecret, send } = yield* setUpVerifying;
+    yield* setSecret("stripe", stripeSecret);
+    yield* setSecret("report", stripeSecret);
+
+    const verified = yield* send("stripe", {
+      "stripe-signature": stripeSignature(stripeSecret, yield* nowSeconds),
+    });
+    const held = yield* send("stripe", { "stripe-signature": "t=1,v1=abc" });
+    yield* send("report", { "stripe-signature": "t=1,v1=abc" });
+    yield* send("linear", {});
+
+    const overview = yield* api.sources.list({ params: { environmentId } });
+    const byName = new Map(
+      overview.sources.map((source) => [source.name, source]),
+    );
+    const activity = yield* api.activity.get({
+      params: { environmentId },
+      query: { window: "1h" },
+    });
+
+    expect([verified.status, held.status]).toEqual([200, 401]);
+    expect(overview.sources.map((source) => source.name)).toEqual([
+      "github",
+      "gitlab",
+      "linear",
+      "report",
+      "stripe",
+      "webhooks",
+    ]);
+    expect(byName.get("stripe")).toMatchObject({
+      inRouting: true,
+      destinations: ["app"],
+      verify: {
+        scheme: "stripe",
+        pattern: "hmac",
+        preset: { name: "stripe", title: "Stripe" },
+        mode: "enforce",
+        toleranceSeconds: 300,
+        goesStale: true,
+      },
+      secret: { lastFour: "7a1c", setBy: "anyone", previous: [] },
+      counts: { received: 2, verified: 1, failed: 1, held: 1, unchecked: 0 },
+      lastFailure: { requestId: held.answer.id, held: true },
+    });
+    // `abc` is no hex signature.
+    expect(byName.get("stripe")?.lastFailure?.reason).toBe("MalformedHeader");
+    expect(byName.get("report")).toMatchObject({
+      verify: { mode: "report" },
+      counts: { received: 1, verified: 0, failed: 1, held: 0 },
+      lastFailure: { held: false },
+    });
+    expect(byName.get("github")).toMatchObject({
+      verify: { scheme: "github", toleranceSeconds: null, goesStale: false },
+      secret: null,
+      counts: { received: 0 },
+      lastFailure: null,
+    });
+    expect(byName.get("github")?.unsecured).toBe(true);
+    // Not in routing: here because a webhook came from it.
+    expect(byName.get("linear")).toMatchObject({
+      inRouting: false,
+      destinations: [],
+      verify: null,
+      counts: { received: 1, unchecked: 1 },
+    });
+    expect(JSON.stringify(overview)).not.toContain(stripeSecret);
+
+    // The overview's figures: held is a part of received.
+    expect(activity.received).toBe(4);
+    expect(activity.held).toBe(1);
+    expect(activity.steps.reduce((sum, step) => sum + step.held, 0)).toBe(1);
+    expect(
+      activity.sources.find((source) => source.source === "stripe"),
+    ).toMatchObject({ received: 2, held: 1 });
+  }),
+  timeout,
+);
+
+test(
+  "an environment that verifies nothing has sources with no verdicts",
+  Effect.gen(function* () {
+    const { api, environmentId } = yield* setUp;
+    const overview = yield* api.sources.list({ params: { environmentId } });
+    expect(overview.sources).toMatchObject([
+      {
+        name: "stripe",
+        inRouting: true,
+        destinations: ["app"],
+        verify: null,
+        secret: null,
+        lastFailure: null,
+      },
+    ]);
   }),
   timeout,
 );

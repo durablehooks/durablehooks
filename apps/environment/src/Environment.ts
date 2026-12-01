@@ -22,6 +22,7 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Presence } from "@durablehooks/api/Presence";
+import { SourcesOverview } from "@durablehooks/api/Sources";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
@@ -107,6 +108,7 @@ export const SinceWire = Schema.toCodecJson(Schema.DateTimeUtc);
 export const SettledHoursWire = Schema.toCodecJson(Schema.Array(SettledHour));
 export const MeterHoursWire = Schema.toCodecJson(Schema.Array(MeterHour));
 export const UsageReportsWire = Schema.toCodecJson(Schema.Array(UsageReport));
+export const SourcesWire = Schema.toCodecJson(SourcesOverview);
 export const SecretSummaryWire = Schema.toCodecJson(SecretSummary);
 export const SecretSummariesWire = Schema.toCodecJson(
   Schema.Array(SecretSummary),
@@ -309,6 +311,14 @@ export interface EnvironmentRpc {
 
   /** What secrets are set, of sources and destinations: never a secret. */
   readonly listSecrets: () => Call<typeof SecretSummariesWire>;
+
+  /**
+   * Each source routing names or a webhook came from in the last day:
+   * where routing sends it, how it verifies, its secret's state and the
+   * day's verdicts, read at one moment (`@durablehooks/api/Sources`).
+   * Changes nothing, and decrypts nothing.
+   */
+  readonly sources: () => Call<typeof SourcesWire>;
 
   /**
    * Who is listening through the relay, from the runtime alone: nothing is

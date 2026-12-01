@@ -44,7 +44,9 @@ const beforeRetries = migrationsBefore("_retries");
 const beforeUsage = migrationsBefore("_usage");
 const beforeSentAt = migrationsBefore("_usage_sent_at");
 const beforeVerification = migrationsBefore("_verification");
+const beforeSourceVerdicts = migrationsBefore("_source_verdicts");
 afterAll(() => {
+  rmSync(beforeSourceVerdicts, { recursive: true, force: true });
   rmSync(beforeVerification, { recursive: true, force: true });
   rmSync(beforeUsage, { recursive: true, force: true });
   rmSync(beforeSentAt, { recursive: true, force: true });
@@ -853,5 +855,65 @@ describe("Migrations", () => {
         expect(found.every((row) => row.verification === "failed")).toBe(true);
         expect(found).toHaveLength(10);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "a source's last failure is one seek on its own index, with no statistics gathered",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        // 2000 requests from two sources, one in fifty failed.
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, source,
+             headers, body_size, delivery_count, body, verification,
+             verification_mode, verification_reason, verification_detail)
+          SELECT printf('req_%05d', i), 'env', i, 'POST', '/x', '',
+                 CASE WHEN i % 2 = 0 THEN 'stripe' ELSE 'github' END,
+                 '{}', 0, 1, x'',
+                 CASE WHEN i % 50 < 2 THEN 'failed' ELSE 'verified' END,
+                 'enforce',
+                 CASE WHEN i % 50 < 2 THEN 'NoMatch' ELSE NULL END,
+                 '{"scheme":"stripe","check":{}}'
+          FROM n
+        `;
+
+        const query = RequestRepositorySqlite.lastFailureQuery(db, "stripe");
+        const plan = (yield* planOf(db, query.getSQL())).join("\n");
+        const found = yield* query;
+
+        expect(plan).toContain("requests_failed_verification_source");
+        expect(plan).not.toMatch(/SCAN requests/);
+        // The newest failed from stripe: i = 2000, even and i % 50 < 2.
+        expect(found.map((row) => row.id)).toEqual(["req_02000"]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("slots and hours counted before verdicts were have none", () =>
+    Effect.gen(function* () {
+      const db = yield* BunDrizzle.makeWithDefaults({ relations });
+      yield* migrate(db, { migrationsFolder: beforeSourceVerdicts });
+      const sql = yield* SqliteClient.SqliteClient;
+      yield* sql`INSERT INTO request_stats (slot, source, received) VALUES (0, 'stripe', 3)`;
+      yield* sql`INSERT INTO usage_hours (hour, requests, version) VALUES (0, 3, 3)`;
+
+      yield* migrate(db, { migrationsFolder });
+      const stats = yield* sql<{
+        received: number;
+        verified: number;
+        failed: number;
+        held: number;
+      }>`SELECT received, verified, failed, held FROM request_stats`;
+      const hours = yield* sql<{
+        requests: number;
+        requests_rejected: number;
+      }>`SELECT requests, requests_rejected FROM usage_hours`;
+
+      expect(stats).toEqual([{ received: 3, verified: 0, failed: 0, held: 0 }]);
+      expect(hours).toEqual([{ requests: 3, requests_rejected: 0 }]);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 });

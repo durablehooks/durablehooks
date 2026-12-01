@@ -139,6 +139,18 @@ export class Requests extends Context.Service<
       PayloadTooLarge | EnvironmentPaused | PersistenceError
     >;
 
+    /**
+     * Whether a webhook would be taken now: `EnvironmentPaused` while the
+     * environment is paused, as `receive` would refuse it. For a caller
+     * with work to do before `receive` (checking a signature, which
+     * decrypts the source's secrets), so a paused environment refuses
+     * first and does none of it. `receive` still checks for itself.
+     */
+    readonly accepting: Effect.Effect<
+      void,
+      EnvironmentPaused | PersistenceError
+    >;
+
     /** One page of requests, newest first. */
     readonly list: (
       query: ListRequestsQuery,
@@ -163,12 +175,16 @@ export class Requests extends Context.Service<
         random,
       );
 
-      const receive = Effect.fn("Requests.receive")(function* (
-        input: ReceiveRequestInput,
-      ) {
+      const accepting = Effect.gen(function* () {
         if (Option.isSome(yield* pauses.pausedSince)) {
           return yield* new EnvironmentPaused({});
         }
+      });
+
+      const receive = Effect.fn("Requests.receive")(function* (
+        input: ReceiveRequestInput,
+      ) {
+        yield* accepting;
         const size = input.body.byteLength;
         if (size > maxBodyBytes) {
           return yield* new PayloadTooLarge({ size, limit: maxBodyBytes });
@@ -264,7 +280,12 @@ export class Requests extends Context.Service<
         return found.value;
       });
 
-      return Requests.of({ receive, list, get });
+      return Requests.of({
+        receive,
+        accepting: accepting.pipe(Effect.withSpan("Requests.accepting")),
+        list,
+        get,
+      });
     }),
   );
 }

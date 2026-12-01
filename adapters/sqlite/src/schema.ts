@@ -99,6 +99,11 @@ export const requests = sqliteTable(
     index("requests_failed_verification")
       .on(table.id)
       .where(sql`verification = 'failed'`),
+    // The same requests by source, newest first: when each source last
+    // failed, and why, one seek per source.
+    index("requests_failed_verification_source")
+      .on(table.source, table.id)
+      .where(sql`verification = 'failed'`),
   ],
 );
 
@@ -244,8 +249,9 @@ export const attempts = sqliteTable(
 );
 
 /**
- * How many requests each source sent in each five-minute slot. A row is
- * added to in the same transaction as the request it counts.
+ * How many requests each source sent in each five-minute slot, and their
+ * verdicts. A row is added to in the same transaction as the request it
+ * counts.
  */
 export const requestStats = sqliteTable(
   "request_stats",
@@ -254,7 +260,18 @@ export const requestStats = sqliteTable(
     slot: integer("slot").notNull(),
     /** The source's name. Empty for requests whose path named none. */
     source: text("source").notNull(),
+    /** Every request stored, whatever its verdict: held ones included. */
     received: integer("received").notNull().default(0),
+    /**
+     * Of those, the ones verified, and the ones that failed verification,
+     * held or delivered under `report`. A request not checked is in
+     * neither: it is `received` less both. Counted from the migration
+     * that added them; slots from before have none.
+     */
+    verified: integer("verified").notNull().default(0),
+    failed: integer("failed").notNull().default(0),
+    /** Of the failed, the ones held: given no delivery. */
+    held: integer("held").notNull().default(0),
   },
   (table) => [primaryKey({ columns: [table.slot, table.source] })],
 );
@@ -327,6 +344,11 @@ export const usageHours = sqliteTable(
     relayAttempts: meter("relay_attempts"),
     delivered: meter("delivered"),
     failed: meter("failed"),
+    /**
+     * Webhooks stored and held by verification: counted here and not in
+     * `requests` or `request_bytes`, so billing can leave them out.
+     */
+    requestsRejected: meter("requests_rejected"),
     /** Goes up by one with every count added to the row. */
     version: integer("version").notNull(),
     /** The newest version put in a report. Zero until one is. */

@@ -97,7 +97,7 @@ describe("OperatorView", () => {
   test("activity is shown by host, without the destinations' names", () => {
     const activity = activityWith(
       [{ destination: `chat-${marker}`, delivered: 2, failed: 1, retried: 2 }],
-      [{ at, delivered: 2, failed: 1, retried: 2 }],
+      [{ at, delivered: 2, failed: 1, retried: 2, held: 0 }],
     );
 
     const shown = OperatorView.activity(activity, {

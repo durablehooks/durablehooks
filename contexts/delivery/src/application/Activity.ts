@@ -3,9 +3,21 @@
  * what it received and delivered, step by step, by source and by
  * destination. A read model, in its own module so the API and its clients
  * can name it without loading `ActivityOverview`, which reads it.
+ *
+ * **Held** webhooks (docs/signatures.md) are a part of those received, as
+ * failed deliveries are a part of those settled: `received` is every
+ * webhook stored, whatever its verdict, and `held` the ones of them given
+ * no delivery because they failed verification. The fields were added
+ * after the rest, so an answer without them reads as none held.
  */
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import * as Stats from "../domain/Stats.ts";
+
+/** A count added later: an answer from before it reads as 0. */
+const Later = Schema.Int.pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed(0)),
+  Schema.withConstructorDefault(Effect.succeed(0)),
+);
 
 /**
  * One bar of the chart: what settled in one step of the window, and how
@@ -17,6 +29,8 @@ export const ActivityStep = Schema.Struct({
   delivered: Schema.Int,
   failed: Schema.Int,
   retried: Schema.Int,
+  /** Webhooks received in the step and held by verification. */
+  held: Later,
 });
 export type ActivityStep = typeof ActivityStep.Type;
 
@@ -24,6 +38,8 @@ export const SourceActivity = Schema.Struct({
   /** The source's name, or `null` for requests whose path names none. */
   source: Schema.NullOr(Schema.String),
   received: Schema.Int,
+  /** Of those received, the ones held by verification. */
+  held: Later,
   delivered: Schema.Int,
   failed: Schema.Int,
   retried: Schema.Int,
@@ -52,6 +68,11 @@ export class Activity extends Schema.Class<Activity>(
   received: Schema.Int,
   /** Requests received in the window of the same length before this one. */
   receivedBefore: Schema.Int,
+  /**
+   * Of the requests received in the window, those held: stored, failed
+   * verification under `enforce`, and given no delivery.
+   */
+  held: Later,
   /** Deliveries settled in the window as delivered. */
   delivered: Schema.Int,
   /** Deliveries settled in the window as failed. */

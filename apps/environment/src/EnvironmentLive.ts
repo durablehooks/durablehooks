@@ -73,6 +73,15 @@
  * secret that cannot be read is no verdict: the call fails, and ingest
  * answers 503. A `verify` stored in routing that no longer reads was
  * checked when it was applied, so it is a defect, never "not checked".
+ * A paused environment is refused before any of that (`Requests.accepting`,
+ * the delivery context's rule), so nothing is decrypted for a webhook that
+ * will not be taken.
+ *
+ * **Sources** (`sources`) is the third join: routing names the sources and
+ * says how each verifies, the signatures context keeps their secrets, and
+ * the delivery context counts their verdicts (`ActivityOverview.verdicts`).
+ * One call reads all three, and the API's `Sources.overviewOf` describes
+ * them.
  *
  * **Secrets** (`@durablehooks/signatures`, docs/signatures.md) are kept
  * encrypted in the environment's database, under a key derived from the
@@ -94,6 +103,7 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Cloudflare";
+import * as Sources from "@durablehooks/api/Sources";
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
@@ -220,6 +230,7 @@ import {
   SetSourceSecretWire,
   SettledHoursWire,
   SinceWire,
+  SourcesWire,
   UsageHoursLimit,
   UsageReportsWire,
 } from "./Environment.ts";
@@ -297,6 +308,7 @@ const encodeUsageReportMessage = encode(UsageReportMessage);
 const encodeSecretSummary = encode(SecretSummaryWire);
 const encodeSecretSummaries = encode(SecretSummariesWire);
 const encodeRevealed = encode(RevealedSecretWire);
+const encodeSources = encode(SourcesWire);
 const encodeCheck = encode(Schema.toCodecJson(Check));
 
 const decodeStoredEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
@@ -591,6 +603,7 @@ export default Environment.make(
         rollDestinationSecret: (_environmentId: unknown, _input: unknown) =>
           gone,
         listSecrets: () => gone,
+        sources: () => gone,
         getRequest: (_id: unknown) => gone,
         requestDeliveries: (_id: unknown) => gone,
         activity: (_window: unknown) => gone,
@@ -1088,6 +1101,11 @@ export default Environment.make(
             refuseIfPurged(
               Effect.gen(function* () {
                 const incoming = yield* decodeIncoming(input);
+                // A paused environment refuses before a signature is
+                // checked: no secret is decrypted for a webhook that will
+                // not be taken, and a key that cannot be read does not
+                // turn the 403 into a 503. `Requests.receive` checks too.
+                yield* requests.accepting;
                 yield* rememberId(incoming.environmentId);
                 // The moment of receipt, which a signature's timestamp is
                 // read against, and which the request is stored with.
@@ -1351,6 +1369,31 @@ export default Environment.make(
         listSecrets: () =>
           refuseIfPurged(
             secrets.list.pipe(Effect.flatMap(encodeSecretSummaries)),
+          ),
+        // Routing, the secrets and the verdicts, read in one call so they
+        // agree: three contexts, joined here and described by the API.
+        sources: () =>
+          refuseIfPurged(
+            Effect.gen(function* () {
+              const { definition } = yield* routing.current;
+              const schemes = new Map<string, Scheme>();
+              for (const source of definition.sourceNames) {
+                const scheme = yield* schemeInForce(definition, source);
+                if (scheme !== undefined) {
+                  schemes.set(source, scheme);
+                }
+              }
+              return yield* encodeSources(
+                Sources.overviewOf({
+                  definition,
+                  schemes,
+                  secrets: yield* secrets.list,
+                  verdicts: yield* activity.verdicts(
+                    Sources.namedSources(definition),
+                  ),
+                }),
+              );
+            }),
           ),
       };
     });

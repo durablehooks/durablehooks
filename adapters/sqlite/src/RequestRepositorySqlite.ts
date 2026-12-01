@@ -230,6 +230,45 @@ export const listQuery = (db: Database["Service"], query: ListQuery) => {
     .limit(query.limit);
 };
 
+/**
+ * The statement that reads a source's newest failed request: exported so
+ * its plan can be checked (`Migrations.test.ts`). The index's condition is
+ * written into the SQL, which SQLite must see to use a partial index, and
+ * the index is named, as the sweep's queries name theirs: with no
+ * statistics, the planner could prefer `requests_source_id` and walk every
+ * request of the source.
+ */
+export const lastFailureQuery = (db: Database["Service"], source: string) =>
+  db
+    .select({
+      id: requests.id,
+      receivedAt: requests.receivedAt,
+      reason: requests.verificationReason,
+      mode: requests.verificationMode,
+    })
+    .from(requests)
+    .where(
+      inArray(
+        requests.id,
+        sql`(
+          SELECT id FROM requests INDEXED BY requests_failed_verification_source
+          WHERE verification = 'failed' AND source = ${source}
+          ORDER BY id DESC
+          LIMIT 1
+        )`,
+      ),
+    );
+
+const LastFailureRow = Schema.Struct({
+  id: RequestId,
+  receivedAt: Schema.DateTimeUtcFromMillis,
+  reason: Schema.String,
+  mode: VerificationMode,
+});
+const decodeLastFailureRows = Schema.decodeUnknownEffect(
+  Schema.Array(LastFailureRow),
+);
+
 export const layer = Layer.effect(
   RequestRepository,
   Effect.gen(function* () {
@@ -321,6 +360,20 @@ export const layer = Layer.effect(
       );
     }, failAs("RequestRepository.findById"));
 
-    return RequestRepository.of({ add, list, findById });
+    const lastFailure = Effect.fn("RequestRepository.lastFailure")(function* (
+      source: string,
+    ) {
+      const rows = yield* decodeLastFailureRows(
+        yield* lastFailureQuery(db, source),
+      );
+      return Option.map(Option.fromNullishOr(rows[0]), (row) => ({
+        requestId: row.id,
+        at: row.receivedAt,
+        reason: row.reason,
+        held: row.mode === "enforce",
+      }));
+    }, failAs("RequestRepository.lastFailure"));
+
+    return RequestRepository.of({ add, list, findById, lastFailure });
   }),
 );

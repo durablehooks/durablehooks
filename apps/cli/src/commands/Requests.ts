@@ -1,12 +1,16 @@
 /**
  * `dh requests`: webhooks as the environment received them. `list` pages
- * through them newest first, `get` shows one with its headers and body,
- * `deliveries` what the routing made of one, and `replay` sends one again
- * to where routing sends its source now.
+ * through them newest first, each with its verdict when it was checked
+ * (narrowed by one with `--verification`), `get` shows one with its check
+ * step by step, its headers and body, `deliveries` what the routing made
+ * of one, and `replay` sends one again to where routing sends its source
+ * now. A held request is not replayed (`RequestHeld`, said in
+ * `Failures.ts`).
  */
 import { RequestsGroup } from "@durablehooks/api/Api";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
 import { Effect, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import * as DeliveryFormat from "../DeliveryFormat.ts";
@@ -45,9 +49,25 @@ const list = Command.make(
       ),
       Flag.optional,
     ),
+    verification: Flag.Literals(
+      "verification",
+      VerificationFilter.literals,
+    ).pipe(
+      Flag.withDescription(
+        "Show only requests verified, failed verification (held or delivered anyway), or not checked (none)",
+      ),
+      Flag.optional,
+    ),
     since: Paging.since,
   },
-  Effect.fn(function* ({ limit, before, source, deliveries, since }) {
+  Effect.fn(function* ({
+    limit,
+    before,
+    source,
+    deliveries,
+    verification,
+    since,
+  }) {
     const environmentId = yield* environment;
     const api = yield* client;
     const page = yield* api.requests.list({
@@ -57,6 +77,7 @@ const list = Command.make(
         before: Option.getOrUndefined(before),
         source: Option.getOrUndefined(source),
         deliveries: Option.getOrUndefined(deliveries),
+        verification: Option.getOrUndefined(verification),
         since: yield* Paging.sinceTime(since),
       },
     });
@@ -65,7 +86,9 @@ const list = Command.make(
     );
   }, sessionEnded),
 ).pipe(
-  Command.withDescription("List received requests, newest first"),
+  Command.withDescription(
+    "List received requests, newest first, each with its verdict when its source verifies",
+  ),
   Command.withAlias("ls"),
 );
 
@@ -80,7 +103,11 @@ const get = Command.make(
     });
     yield* show(answerOf(endpoints.get), request, RequestFormat.detail);
   }, sessionEnded),
-).pipe(Command.withDescription("Show one request with its headers and body"));
+).pipe(
+  Command.withDescription(
+    "Show one request with its check step by step, its headers and body",
+  ),
+);
 
 const deliveries = Command.make(
   "deliveries",

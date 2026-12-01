@@ -11,17 +11,25 @@
  * --destination app)` is it; what changed is said on stderr. With
  * `--json`, stdout is the API's answer exactly. What is printed is decided
  * in `Secrets.ts`.
+ *
+ * `set`, `roll` of a source and `list` read the routing in force first, to
+ * say what routing says of each source: the prompt in a preset's own
+ * words, what a source now verifies with once set, what to add to the
+ * config file for a source routing does not verify (on stderr), and in
+ * `list` how each source verifies.
  */
 import { SecretsGroup } from "@durablehooks/api/Api";
 import {
   DestinationName,
   SourceName,
 } from "@durablehooks/routing/domain/Names";
+import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Console, DateTime, Effect, Option, Redacted } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import {
   actedOnEnvironment,
   answerOf,
+  type ApiClient,
   client,
   dh,
   environment,
@@ -30,6 +38,7 @@ import {
 } from "../Dh.ts";
 import * as SecretInput from "../SecretInput.ts";
 import * as Secrets from "../Secrets.ts";
+import * as SourcesFormat from "../SourcesFormat.ts";
 
 const { endpoints } = SecretsGroup;
 
@@ -63,6 +72,12 @@ const destinationFlag = Flag.String("destination").pipe(
   Flag.withSchema(DestinationName),
 );
 
+/** Every source the routing in force verifies, read as the service does. */
+const verifiesNow = (api: ApiClient, environmentId: EnvironmentId) =>
+  Effect.map(api.routing.get({ params: { environmentId } }), (applied) =>
+    SourcesFormat.verifiesIn(applied.definition),
+  );
+
 /** Sets a source's secret, read as `SecretInput` reads one. */
 const setSource = Effect.fnUntraced(function* (input: {
   readonly source: SourceName;
@@ -73,19 +88,31 @@ const setSource = Effect.fnUntraced(function* (input: {
   const keepPreviousSeconds = yield* Effect.fromResult(
     Secrets.keepSeconds(input.keep),
   );
-  const from = yield* Effect.fromResult(Secrets.secretFrom(input));
+  // Refused before anything is asked of the API.
+  yield* Effect.fromResult(Secrets.secretFrom(input));
+  const environmentId = yield* environment;
+  const api = yield* client;
+  // What routing says of the source decides how it is asked for and
+  // what is said once it is set.
+  const verify = (yield* verifiesNow(api, environmentId)).get(input.source);
+  const from = yield* Effect.fromResult(
+    Secrets.secretFrom({ ...input, verify }),
+  );
   const secret = yield* SecretInput.read(from, {
     unset: Secrets.unsetVariable,
     none: Secrets.noSecret,
   });
-  const environmentId = yield* environment;
-  const api = yield* client;
   const summary = yield* api.secrets.setSource({
     params: { environmentId, source: input.source },
     payload: { secret, keepPreviousSeconds },
   });
   yield* actedOnEnvironment(environmentId);
-  yield* show(answerOf(endpoints.setSource), summary, Secrets.setLine);
+  if (verify === undefined) {
+    yield* Console.error(Secrets.notVerified(input.source));
+  }
+  yield* show(answerOf(endpoints.setSource), summary, (shown) =>
+    Secrets.setLine(shown, verify),
+  );
 });
 
 const set = Command.make(
@@ -179,11 +206,18 @@ const list = Command.make(
     const environmentId = yield* environment;
     const api = yield* client;
     const all = yield* api.secrets.list({ params: { environmentId } });
-    yield* show(answerOf(endpoints.list), all, Secrets.listLines);
+    // How each source verifies is said only to a person: `--json` is the
+    // API's answer, and needs no routing.
+    const verifies = (yield* dh).json
+      ? new Map()
+      : yield* verifiesNow(api, environmentId);
+    yield* show(answerOf(endpoints.list), all, (shown) =>
+      Secrets.listLines(shown, verifies),
+    );
   }, sessionEnded),
 ).pipe(
   Command.withDescription(
-    "List the environment's secrets by their last four characters",
+    "List the environment's secrets by their last four characters, and how routing says each source verifies",
   ),
   Command.withAlias("ls"),
 );

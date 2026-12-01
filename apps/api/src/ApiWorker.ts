@@ -497,6 +497,15 @@ export default ApiWorker.make(
       }),
     );
 
+    const sources = HttpApiBuilder.group(Api, "sources", (handlers) =>
+      Effect.gen(function* () {
+        const onEnvironment = yield* reach;
+        return handlers.handle("list", ({ params }) =>
+          onEnvironment(params, (object) => object.sources()),
+        );
+      }),
+    );
+
     // Better Auth serves its own endpoints: sign-up, sign-in, sign-out, and
     // the device codes `dh login` asks for.
     const signInRoutes = HttpRouter.add("*", `${basePath}/*`, auth.fetch);
@@ -538,6 +547,7 @@ export default ApiWorker.make(
         Layer.provide([
           relay,
           secrets,
+          sources,
           session,
           addresses,
           workspaces,

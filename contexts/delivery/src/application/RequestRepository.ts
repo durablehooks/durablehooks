@@ -13,6 +13,7 @@ import type {
 } from "../domain/ReceivedRequest.ts";
 import type { RequestId } from "../domain/RequestId.ts";
 import type { VerificationFilter } from "../domain/Verification.ts";
+import type { LastFailure } from "./SourceVerdicts.ts";
 
 export class RequestRepository extends Context.Service<
   RequestRepository,
@@ -50,5 +51,10 @@ export class RequestRepository extends Context.Service<
     readonly findById: (
       id: RequestId,
     ) => Effect.Effect<Option.Option<ReceivedRequest>, PersistenceError>;
+
+    /** The newest request from a source that failed verification. */
+    readonly lastFailure: (
+      source: string,
+    ) => Effect.Effect<Option.Option<LastFailure>, PersistenceError>;
   }
 >()("@durablehooks/delivery/application/RequestRepository") {}

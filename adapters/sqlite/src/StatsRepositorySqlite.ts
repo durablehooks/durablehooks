@@ -40,7 +40,20 @@ const SourceKey = Schema.String.pipe(
 );
 
 const decodeReceived = Schema.decodeUnknownEffect(
-  Schema.Array(Schema.Struct({ source: SourceKey, received: Count })),
+  Schema.Array(
+    Schema.Struct({
+      source: SourceKey,
+      received: Count,
+      verified: Count,
+      failed: Count,
+      held: Count,
+    }),
+  ),
+);
+const decodeHeld = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({ at: Schema.DateTimeUtcFromMillis, held: Count }),
+  ),
 );
 const decodeSteps = Schema.decodeUnknownEffect(
   Schema.Array(
@@ -104,6 +117,9 @@ export const layer = Layer.effect(
           .select({
             source: requestStats.source,
             received: total(requestStats.received),
+            verified: total(requestStats.verified),
+            failed: total(requestStats.failed),
+            held: total(requestStats.held),
           })
           .from(requestStats)
           .where(requestsIn(range))
@@ -112,6 +128,20 @@ export const layer = Layer.effect(
       },
       failAs("StatsRepository.receivedBySource"),
     );
+
+    const heldByStep = Effect.fn("StatsRepository.heldByStep")(function* (
+      range: Range,
+      step: Duration.Duration,
+    ) {
+      // The start of the step a slot falls in, counting from `from`.
+      const at = sql<number>`${requestStats.slot} - ((${requestStats.slot} - ${DateTime.toEpochMillis(range.from)}) % ${Duration.toMillis(step)})`;
+      const rows = yield* db
+        .select({ at, held: total(requestStats.held) })
+        .from(requestStats)
+        .where(requestsIn(range))
+        .groupBy(at);
+      return yield* decodeHeld(rows);
+    }, failAs("StatsRepository.heldByStep"));
 
     const settledByStep = Effect.fn("StatsRepository.settledByStep")(function* (
       range: Range,
@@ -169,6 +199,7 @@ export const layer = Layer.effect(
 
     return StatsRepository.of({
       receivedBySource,
+      heldByStep,
       settledByStep,
       settledBySource,
       settledByDestination,
