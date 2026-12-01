@@ -179,6 +179,13 @@ edge).
 - One trace per attempt, linked to the ingest trace.
 - The product's delivery views are rendered from the environment's own
   tables, never from a tracing vendor.
+- How the dashboard is used, and what fails in it, goes to PostHog: page
+  views by route, Command runs by name and outcome, and defects, from the
+  dashboard alone, for every viewer. Only signed-in people are identified,
+  by user id only. Nothing a person
+  typed or was shown leaves, and the browser talks only to the
+  dashboard's own origin, whose Worker passes the events on. It is off
+  unless a project's token is set. Delivery telemetry is never sent there.
 - A canary watches the hosted service from outside. Acme (`acme/`) is a
   customer in another Cloudflare account: when asked to (a run, from the
   control plane) it sends webhooks in named scenarios (a plain event, a

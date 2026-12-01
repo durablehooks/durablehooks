@@ -15,6 +15,9 @@
  *   relay's WebSocket upgrade, which the dashboard opens to watch an
  *   environment, is passed on there too, as the request the runtime gave
  *   (`passUpgrade`), so the API Worker's 101 and its socket come back whole.
+ * - The dashboard's product analytics, under `Analytics.path`, passed on to
+ *   PostHog when a project's token is set (`AnalyticsProxy.ts`), and
+ *   answered as any unknown path otherwise.
  *
  * This file only turns those answers into responses.
  */
@@ -29,7 +32,9 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
+import * as Analytics from "../Analytics.ts";
 import * as DevTools from "../DevTools.ts";
+import * as AnalyticsProxy from "./AnalyticsProxy.ts";
 import * as AppShell from "./AppShell.ts";
 import { isForwarded, isUpgrade } from "./Forwarded.ts";
 import * as Links from "../site/Links.ts";
@@ -148,6 +153,10 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
           (env as Record<string, unknown>)[ApiWorker.LogicalId] as RawBinding,
         ).fetch(request),
       );
+    // PostHog's ingest host, when a project's token is set: both read
+    // here, where the Worker is set up, so the deploy binds them.
+    const analyticsKey = yield* Analytics.key;
+    const analytics = Option.as(analyticsKey, yield* Analytics.host);
     const shell = AppShell.make({
       // Matches the bundle `alchemy.run.ts` built with the same switch.
       devtools: yield* DevTools.enabled,
@@ -162,6 +171,20 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
         const request = yield* HttpServerRequest.HttpServerRequest;
         const url = new URL(request.url, "http://web");
 
+        if (
+          Option.isSome(analytics) &&
+          AnalyticsProxy.isProxied(url.pathname)
+        ) {
+          return toResponse(
+            yield* AnalyticsProxy.pass(analytics.value, {
+              method: request.method,
+              path: url.pathname,
+              search: url.search,
+              headers: request.headers,
+              body: request.stream,
+            }),
+          );
+        }
         if (isForwarded(url.pathname) && isUpgrade(request.headers)) {
           // As the runtime gave it: this origin's own address, which a
           // service binding ignores for routing, and the browser's

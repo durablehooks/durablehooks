@@ -66,6 +66,7 @@ import * as AdminOrigin from "@durablehooks/api-worker/AdminOrigin";
 import ApiWorkerLive, { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
 import * as IngestOrigin from "@durablehooks/api-worker/IngestOrigin";
 import * as WebOrigin from "@durablehooks/api-worker/WebOrigin";
+import * as Analytics from "@durablehooks/web/Analytics";
 import * as Web from "@durablehooks/web/Build";
 import * as DevTools from "@durablehooks/web/DevTools";
 import * as SecretsKeySecret from "@durablehooks/secrets-store/SecretsKeySecret";
@@ -122,7 +123,11 @@ export default Alchemy.Stack(
     yield* DispatcherWorker;
     yield* MeterWorker;
     // A web module that does not build stops the stack from starting.
-    yield* Effect.promise(() => Web.build({ devtools }));
+    // With a PostHog project's token, the dashboard's script sends its
+    // product analytics (`apps/web/src/Analytics.ts`); the web Worker reads
+    // the same setting and passes them on.
+    const analytics = Option.getOrElse(yield* Analytics.key, () => "");
+    yield* Effect.promise(() => Web.build({ devtools, analytics }));
     const web = yield* WebWorker;
     const admin = yield* AdminWorker;
 
