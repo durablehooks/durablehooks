@@ -1,0 +1,310 @@
+/**
+ * What product analytics may say: the pages, the scrubbing every event
+ * goes through last, and which entries of Effect UI's message log are
+ * reported, as what. None of it needs the SDK.
+ */
+import { describe, expect, test } from "bun:test";
+import type { MessageLog } from "@effect/ui";
+import { Cause } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import {
+  isNewPage,
+  pageOf,
+  sanitize,
+  scrubPath,
+  scrubText,
+} from "../../src/app/domain/Analytics.ts";
+import { AppRoute } from "../../src/app/routes.ts";
+import { errorOf, makeReader } from "../../src/app/services/AnalyticsLog.ts";
+import { environmentId } from "./fixtures.ts";
+
+describe("a page", () => {
+  test("is the route's name and pattern, never its search", () => {
+    expect(
+      pageOf(AppRoute.Device({ search: { user_code: "ABCD-EFGH" } })),
+    ).toEqual({ route: "Device", pattern: "/device" });
+    expect(
+      pageOf(
+        AppRoute.Requests({
+          params: { environmentId },
+          search: { source: "stripe" },
+        }),
+      ),
+    ).toEqual({ route: "Requests", pattern: "/env/:environmentId/requests" });
+  });
+
+  test("changes with the path, not the search", () => {
+    const overview = AppRoute.Overview({ params: { environmentId } });
+    expect(
+      isNewPage(
+        overview,
+        AppRoute.Overview({
+          params: { environmentId },
+          search: { window: "7d" },
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      isNewPage(overview, AppRoute.Connections({ params: { environmentId } })),
+    ).toBe(true);
+  });
+});
+
+describe("scrubbing", () => {
+  test("cuts every address at its query or fragment", () => {
+    expect(
+      scrubText(
+        "GET https://dash.test/v1/environments/env_1/requests?source=stripe#top failed",
+      ),
+    ).toBe("GET https://dash.test/v1/environments/env_1/requests failed");
+    expect(scrubText("at /app/device?user_code=ABCD-EFGH")).toBe(
+      "at /app/device",
+    );
+  });
+
+  test("replaces anything shaped like an API key", () => {
+    expect(scrubText("refused dh_live_abc123XYZ")).toBe(
+      "refused dh_[redacted]",
+    );
+  });
+
+  test("keeps a message short", () => {
+    expect(scrubText("x".repeat(2000)).length).toBeLessThanOrEqual(501);
+  });
+
+  test("leaves no key in an instance's path", () => {
+    expect(scrubPath("/App/DevicePage[device:ABCD-EFGH]/Child[]")).toBe(
+      "/App/DevicePage[]/Child[]",
+    );
+  });
+});
+
+describe("every event, last", () => {
+  test("leaves no query or fragment in any address it carries", () => {
+    const event = sanitize({
+      event: "$pageview",
+      properties: {
+        $current_url: "https://dash.test/app/device?user_code=ABCD-EFGH",
+        $referrer: "https://elsewhere.test/a?token=secret#x",
+        $pathname: "/app/device",
+        route: "Device",
+        count: 3,
+      },
+      $set: { $current_url: "https://dash.test/app?x=1" },
+      $set_once: { $initial_current_url: "https://dash.test/app#frag" },
+    });
+
+    expect(event.properties).toEqual({
+      $current_url: "https://dash.test/app/device",
+      $referrer: "https://elsewhere.test/a",
+      $pathname: "/app/device",
+      route: "Device",
+      count: 3,
+    });
+    expect(event.$set).toEqual({ $current_url: "https://dash.test/app" });
+    expect(event.$set_once).toEqual({
+      $initial_current_url: "https://dash.test/app",
+    });
+  });
+
+  test("scrubs an exception's message, and sends none that quotes what was read", () => {
+    const event = sanitize({
+      event: "$exception",
+      properties: {
+        $exception_list: [
+          { type: "Error", value: "fetch https://dash.test/v1/x?y=1 failed" },
+          { type: "SchemaError", value: 'Expected string, got {"body":"…"}' },
+          {
+            type: "SyntaxError",
+            value: 'Unexpected token h, "hello body" is not valid JSON',
+          },
+        ],
+      },
+    });
+
+    expect(event.properties?.["$exception_list"]).toEqual([
+      { type: "Error", value: "fetch https://dash.test/v1/x failed" },
+      { type: "SchemaError", value: "SchemaError (its message is not sent)" },
+      { type: "SyntaxError", value: "SyntaxError (its message is not sent)" },
+    ]);
+  });
+});
+
+describe("an error, as it is sent", () => {
+  test("keeps its type and frames, and scrubs its message", () => {
+    const original = new Error("GET /v1/requests?source=a failed");
+    original.stack = [
+      "Error: GET /v1/requests?source=a failed",
+      "    at view (https://dash.test/assets/main.js:1:2)",
+    ].join("\n");
+
+    const error = errorOf(original);
+
+    expect(error.message).toBe("GET /v1/requests failed");
+    expect(error.stack).toBe(
+      "    at view (https://dash.test/assets/main.js:1:2)",
+    );
+  });
+
+  test("names a tagged error by its tag", () => {
+    class Tagged extends Error {
+      readonly _tag = "Boom";
+    }
+    expect(errorOf(new Tagged("no")).name).toBe("Boom");
+  });
+
+  test("says nothing of a defect that is not an Error but its kind", () => {
+    const error = errorOf({ body: "a webhook's body" });
+    expect(error.message).toBe("A defect that is not an Error (object)");
+    expect(JSON.stringify(error)).not.toContain("webhook");
+  });
+});
+
+/** Just enough of an entry for the reader, which reads no more. */
+const entry = (fields: Record<string, unknown>) =>
+  ({
+    seq: 1,
+    at: 0,
+    session: "s",
+    path: "/App/EnvironmentPage[env_1]/KeysSection[]",
+    instance: 1,
+    ...fields,
+  }) as unknown as MessageLog.Entry;
+
+const issued = { seq: 1, index: 0 };
+
+describe("the message log, read", () => {
+  test("reports a Command run by its name and the tag it ended with", () => {
+    const read = makeReader();
+    expect(
+      read(
+        entry({
+          _tag: "Update",
+          source: {
+            _tag: "Command",
+            name: "keys/IssueKey",
+            issued,
+            spanId: undefined,
+            traceId: undefined,
+          },
+          message: { _tag: "SucceededIssueKey", secret: "dh_live_secret" },
+        }),
+      ),
+    ).toEqual([
+      {
+        _tag: "CommandRan",
+        command: "keys/IssueKey",
+        outcome: "ended",
+        result: "SucceededIssueKey",
+      },
+    ]);
+  });
+
+  test("reports a silent run, and one interrupted, once each", () => {
+    const read = makeReader();
+    const ended = { name: "session/SignOut", issued };
+    expect(
+      read(entry({ _tag: "CommandEnded", ...ended, silent: true })),
+    ).toEqual([
+      {
+        _tag: "CommandRan",
+        command: "session/SignOut",
+        outcome: "ended",
+        result: "silent",
+      },
+    ]);
+    // A run that sent a message was reported with its message.
+    expect(
+      read(entry({ _tag: "CommandEnded", ...ended, silent: false })),
+    ).toEqual([]);
+    expect(
+      read(entry({ _tag: "CommandInterrupted", ...ended, reason: "unmount" })),
+    ).toEqual([
+      {
+        _tag: "CommandRan",
+        command: "session/SignOut",
+        outcome: "interrupted",
+        result: "unmount",
+      },
+    ]);
+  });
+
+  test("leaves out the Commands it is told to ignore", () => {
+    const read = makeReader();
+    for (const name of [
+      "environment/ReadAgain",
+      "@effect/ui/Router/Push",
+      "analytics/RecordPage",
+    ]) {
+      expect(
+        read(entry({ _tag: "CommandEnded", name, issued, silent: true })),
+      ).toEqual([]);
+    }
+  });
+
+  test("reports a Command that died, and its defect, once", () => {
+    const read = makeReader();
+    const cause = Cause.die(new Error("boom"));
+    const failed = entry({
+      _tag: "Failed",
+      in: "command",
+      name: "keys/RevokeKey",
+      cause,
+      props: { secret: "never sent" },
+    });
+
+    const reports = read(failed);
+
+    expect(reports.map((report) => report._tag)).toEqual([
+      "CommandRan",
+      "Defect",
+    ]);
+    const defect = reports[1];
+    expect(defect?._tag === "Defect" && defect.where).toEqual({
+      component: "KeysSection",
+      in: "command",
+      path: "/App/EnvironmentPage[]/KeysSection[]",
+    });
+    expect(defect?._tag === "Defect" && defect.error.message).toBe("boom");
+    // The same Cause again is not reported again.
+    expect(read(failed).map((report) => report._tag)).toEqual(["CommandRan"]);
+  });
+
+  test("reports a query whose fetch died, not one that failed as expected", () => {
+    const read = makeReader();
+    expect(
+      read(
+        entry({
+          _tag: "QueryChanged",
+          name: "keys",
+          result: AsyncResult.failure(Cause.fail({ reason: "unauthorized" })),
+        }),
+      ),
+    ).toEqual([]);
+
+    const died = read(
+      entry({
+        _tag: "QueryChanged",
+        name: "keys",
+        result: AsyncResult.failure(Cause.die(new TypeError("undefined"))),
+      }),
+    );
+    expect(died).toHaveLength(1);
+    expect(died[0]?._tag === "Defect" && died[0].where.in).toBe("query keys");
+    expect(died[0]?._tag === "Defect" && died[0].error.name).toBe("TypeError");
+  });
+
+  test("reports nothing else", () => {
+    const read = makeReader();
+    expect(read(entry({ _tag: "Mounted", props: {}, model: {} }))).toEqual([]);
+    expect(
+      read(
+        entry({
+          _tag: "Update",
+          source: { _tag: "DomEvent", name: "click" },
+          message: { _tag: "ClickedIssue" },
+        }),
+      ),
+    ).toEqual([]);
+  });
+});

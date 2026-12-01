@@ -54,6 +54,7 @@ import * as AdminOrigin from "@durablehooks/api-worker/AdminOrigin";
 import ApiWorkerLive, { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
 import * as IngestOrigin from "@durablehooks/api-worker/IngestOrigin";
 import * as WebOrigin from "@durablehooks/api-worker/WebOrigin";
+import * as Analytics from "@durablehooks/web/Analytics";
 import * as Web from "@durablehooks/web/Build";
 import * as DevTools from "@durablehooks/web/DevTools";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
@@ -64,7 +65,7 @@ import EnvironmentHostLive, {
 import IngestWorker from "@durablehooks/ingest/IngestWorker";
 import WebWorker from "@durablehooks/web/worker/WebWorker";
 import * as Alchemy from "alchemy";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Option } from "effect";
 
 /** The stage `.github/workflows/deploy.yml` deploys on a merge to `main`. */
 const productionStage = "prod";
@@ -98,7 +99,11 @@ export default Alchemy.Stack(
     yield* DispatcherWorker;
     yield* MeterWorker;
     // A web module that does not build stops the stack from starting.
-    yield* Effect.promise(() => Web.build({ devtools }));
+    // With a PostHog project's token, the dashboard's script sends its
+    // product analytics (`apps/web/src/Analytics.ts`); the web Worker reads
+    // the same setting and passes them on.
+    const analytics = Option.getOrElse(yield* Analytics.key, () => "");
+    yield* Effect.promise(() => Web.build({ devtools, analytics }));
     const web = yield* WebWorker;
     const admin = yield* AdminWorker;
 

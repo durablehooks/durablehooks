@@ -7,8 +7,16 @@ import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Scene } from "@effect/ui/testing";
+import { Component } from "@effect/ui";
 import { Effect } from "effect";
-import { AppNoDeps } from "../../src/app/App.ts";
+import {
+  AppMessage,
+  AppNoDeps,
+  Forget,
+  Identify,
+  RecordPage,
+} from "../../src/app/App.ts";
+import { pageOf } from "../../src/app/domain/Analytics.ts";
 import { Viewer } from "../../src/app/domain/Viewer.ts";
 import { DevicePage } from "../../src/app/pages/device/DevicePage.ts";
 import { EnvironmentPage } from "../../src/app/pages/EnvironmentPage.ts";
@@ -18,8 +26,26 @@ import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
 import { environmentId, now, signedIn } from "./fixtures.ts";
 
+/** The root at an address, its page told to analytics. */
 const open = (route: AppRoute) =>
-  HtmlScene.make(AppNoDeps, { route, startedAt: now });
+  HtmlScene.make(AppNoDeps, { route, startedAt: now }).pipe(
+    Effect.map((s) =>
+      s.resolve(RecordPage.make({ page: pageOf(route) }), Component.noop),
+    ),
+  );
+
+type Opened = Effect.Success<ReturnType<typeof open>>;
+
+/** Who is looking, answered, and what analytics is told of it. */
+const answer = (s: Opened, viewer: Viewer) => {
+  s.loaded("viewer", viewer);
+  if (viewer._tag === "SignedIn") {
+    s.resolve(Identify.make({ personId: viewer.person.id }), Component.noop);
+  }
+  if (viewer._tag === "SignedOut") {
+    s.resolve(Forget.make(), Component.noop);
+  }
+};
 
 const overview = AppRoute.Overview({ params: { environmentId } });
 
@@ -38,14 +64,14 @@ describe("App", () => {
   it.effect("shows someone signed out the way in, wherever they were", () =>
     Effect.gen(function* () {
       const s = yield* open(overview);
-      s.loaded("viewer", Viewer.SignedOut());
+      answer(s, Viewer.SignedOut());
 
       const [signIn] = Scene.children(s.view, SignInPage);
       expect(signIn?.props).toEqual({ initialMode: "sign-in" });
       expect(Scene.children(s.view, EnvironmentPage)).toEqual([]);
 
       const signUp = yield* open(AppRoute.SignUp());
-      signUp.loaded("viewer", Viewer.SignedOut());
+      answer(signUp, Viewer.SignedOut());
       expect(Scene.children(signUp.view, SignInPage)[0]?.props).toEqual({
         initialMode: "sign-up",
       });
@@ -54,7 +80,7 @@ describe("App", () => {
       const device = yield* open(
         AppRoute.Device({ search: { user_code: "ABCDEFGH" } }),
       );
-      device.loaded("viewer", Viewer.SignedOut());
+      answer(device, Viewer.SignedOut());
       expect(Scene.children(device.view, SignInPage)[0]?.props).toEqual({
         initialMode: "sign-in",
         reason: "Sign in to approve the code from your terminal.",
@@ -65,7 +91,7 @@ describe("App", () => {
   it.effect("shows someone signed in the screen the address names", () =>
     Effect.gen(function* () {
       const s = yield* open(overview);
-      s.loaded("viewer", signedIn);
+      answer(s, signedIn);
 
       const [screen] = Scene.children(s.view, EnvironmentPage);
       expect(screen?.key).toBe(environmentId);
@@ -76,14 +102,14 @@ describe("App", () => {
 
       // The way in has nothing for them: they are taken to their environment.
       const signIn = yield* open(AppRoute.SignIn());
-      signIn.loaded("viewer", signedIn);
+      answer(signIn, signedIn);
       expect(Scene.children(signIn.view, HomePage)).toHaveLength(1);
       expect(Scene.children(signIn.view, SignInPage)).toEqual([]);
 
       const device = yield* open(
         AppRoute.Device({ search: { user_code: "ABCDEFGH" } }),
       );
-      device.loaded("viewer", signedIn);
+      answer(device, signedIn);
       expect(Scene.children(device.view, DevicePage)[0]?.props).toMatchObject({
         email: "mara@acme.test",
       });
@@ -93,7 +119,7 @@ describe("App", () => {
   it.effect("with sign-in off, has no code to approve", () =>
     Effect.gen(function* () {
       const s = yield* open(AppRoute.Device({ search: {} }));
-      s.loaded("viewer", Viewer.Local());
+      answer(s, Viewer.Local());
 
       s.expect(Locator.text("Nothing to approve")).toExist();
       s.expect(
@@ -106,7 +132,7 @@ describe("App", () => {
   it.effect("says there is nothing at an address it does not know", () =>
     Effect.gen(function* () {
       const s = yield* open(AppRoute.NotFound({ params: { "*": "nowhere" } }));
-      s.loaded("viewer", signedIn);
+      answer(s, signedIn);
 
       s.expect(Locator.text("Page not found")).toExist();
       s.expect(
@@ -124,6 +150,48 @@ describe("App", () => {
       );
 
       s.expect(Locator.text("Durablehooks could not be reached")).toExist();
+    }),
+  );
+
+  it.effect("tells analytics of a new page, not of a new search", () =>
+    Effect.gen(function* () {
+      const s = yield* open(overview);
+      answer(s, signedIn);
+
+      // Another window of the same Overview is the same page.
+      s.subscription(
+        "@effect/ui/Router",
+        AppMessage.ChangedRoute({
+          route: AppRoute.Overview({
+            params: { environmentId },
+            search: { window: "7d" },
+          }),
+        }),
+      );
+
+      const requests = AppRoute.Requests({
+        params: { environmentId },
+        search: { source: "stripe" },
+      });
+      s.subscription(
+        "@effect/ui/Router",
+        AppMessage.ChangedRoute({ route: requests }),
+      );
+      // Its name and pattern, and nothing of its search.
+      s.resolve(
+        RecordPage.make({
+          page: { route: "Requests", pattern: "/env/:environmentId/requests" },
+        }),
+        Component.noop,
+      );
+    }),
+  );
+
+  it.effect("tells analytics nothing of who is looking with sign-in off", () =>
+    Effect.gen(function* () {
+      const s = yield* open(overview);
+      s.loaded("viewer", Viewer.Local());
+      // Nothing to settle: the scene's end refuses a Command left running.
     }),
   );
 });
