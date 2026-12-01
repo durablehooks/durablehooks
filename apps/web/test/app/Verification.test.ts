@@ -254,6 +254,34 @@ describe("what checking one request again did", () => {
   ] as const)("%s", (_, check, tone, title, text) => {
     expect(CheckAgain.one(check)).toEqual({ tone, title, text });
   });
+
+  // Beside the verdict the page shows: its reason box already says why.
+  test.each([
+    [
+      "still held for the reason the page shows: not said twice",
+      checkedAgain("held", verdict(failures.MissingHeader)),
+      verdict(failures.MissingHeader),
+      "It failed the same way again, and is not delivered.",
+    ],
+    [
+      "still held for another reason than the page shows: the new one is said",
+      checkedAgain("held", verdict(failures.NoMatch)),
+      verdict(failures.NoSecret),
+      "No signature matched the secret ending 9f2c, nor the previous one ending 1a2b. Set the source's secret, then check it again.",
+    ],
+    [
+      "still held, and the page shows no verdict: the reason is said",
+      checkedAgain("held", verdict(failures.MissingHeader)),
+      null,
+      "No stripe-signature header. Is this sender Stripe? Make sure Stripe is what sends to this address, and that it signs what it sends. A request without the header cannot pass, whatever the secret.",
+    ],
+  ] as const)("%s", (_, check, shown, text) => {
+    expect(CheckAgain.one(check, shown)).toEqual({
+      tone: "destructive",
+      title: "Still held",
+      text,
+    });
+  });
 });
 
 describe("checking every held request again", () => {

@@ -580,11 +580,12 @@ export const RequestPageNoDeps = Html.component({
         .children(Icons.Refresh(h, 13), checking ? "Checking…" : "Check again");
 
     /**
-     * What the last check again did, in the endpoint's own outcome. It
-     * comes and goes, so it is keyed: what follows it (the commands, each
-     * with its copy button) is then never drawn anew.
+     * What the last check again did, in the endpoint's own outcome, beside
+     * the verdict the page shows now, so a reason it already gives is not
+     * said twice. It comes and goes, so it is keyed: what follows it (the
+     * commands, each with its copy button) is then never drawn anew.
      */
-    const checkedAgain = () => {
+    const checkedAgain = (shown: RequestDetail["verification"]) => {
       if (model.checkError !== null) {
         return Hint(h, { tone: "destructive", class: cn("mt-3") })
           .key("check-error")
@@ -594,7 +595,7 @@ export const RequestPageNoDeps = Html.component({
       if (model.checked === null) {
         return null;
       }
-      const said = CheckAgain.one(model.checked);
+      const said = CheckAgain.one(model.checked, shown);
       return Banner(h, {
         variant: said.tone === "default" ? "default" : said.tone,
         class: cn("mt-3 mb-0 items-start"),
@@ -686,7 +687,7 @@ export const RequestPageNoDeps = Html.component({
                     class: cn("mt-3"),
                     held,
                   }).key("reason"),
-                checkedAgain(),
+                checkedAgain(verification),
                 held &&
                   h.div
                     .key("from-the-terminal")
@@ -849,7 +850,9 @@ export const RequestPageNoDeps = Html.component({
             // released because its source no longer verifies has no verdict.
             request.verification !== null
               ? verificationCard(request, request.verification)
-              : h.div.class(cn("mb-4 empty:hidden")).children(checkedAgain()),
+              : h.div
+                  .class(cn("mb-4 empty:hidden"))
+                  .children(checkedAgain(null)),
             h.div
               .class(
                 cn("grid grid-cols-11 items-start gap-4 max-md:grid-cols-1"),

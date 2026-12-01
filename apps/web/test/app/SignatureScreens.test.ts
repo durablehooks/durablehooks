@@ -434,7 +434,9 @@ describe("a request's Verification card", () => {
         ]);
         root.send(RequestPageMessage.ClickedCheckAgain());
         yield* TestHost.settle;
-        expect(root.text()).toContain("Still held");
+        expect(root.text()).toContain(
+          "Still heldIt failed the same way again, and is not delivered.",
+        );
         expect(copyButtons()).toEqual([
           "Mounted CopyButton[verify-request]",
           "Mounted CopyButton[verify-locally]",
