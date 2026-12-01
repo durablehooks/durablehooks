@@ -60,16 +60,61 @@ export const requests = sqliteTable(
      */
     deliveryCount: integer("delivery_count").notNull().default(0),
     body: bytes("body").notNull(),
+    /**
+     * The verdict on who sent it (docs/signatures.md): `verified`,
+     * `failed`, or `NULL` when its source does not verify, as on every
+     * request stored before verdicts were. The columns below are `NULL`
+     * with it.
+     */
+    verification: text("verification", { enum: ["verified", "failed"] }),
+    /** `enforce` (a failed one is held) or `report`. */
+    verificationMode: text("verification_mode", {
+      enum: ["enforce", "report"],
+    }),
+    /** Why it failed: the failure reason's tag. `NULL` when verified. */
+    verificationReason: text("verification_reason"),
+    /**
+     * The scheme's name and the whole check, the steps a person is shown,
+     * as JSON the caller wrote: `{ "scheme": ..., "check": ... }`.
+     */
+    verificationDetail: text("verification_detail", { mode: "json" }).$type<{
+      readonly scheme: string;
+      readonly check: unknown;
+    }>(),
+    /** A test event, sent by Durablehooks rather than a sender. */
+    test: integer("test", { mode: "boolean" }).notNull().default(false),
   },
   (table) => [
     // A list narrowed to one source, newest first.
     index("requests_source_id").on(table.source, table.id),
     // Only requests that have no delivery are in it, so listing them stays
     // cheap however many requests an environment has. A replay that gives
-    // one a delivery takes it out.
+    // one a delivery takes it out. A held request has none, so it is here.
     index("requests_unrouted")
       .on(table.id)
       .where(sql`delivery_count = 0`),
+    // Only requests that failed verification, held or reported, newest
+    // first: the list narrowed to them, and checking them again. Small
+    // however many verified requests an environment has.
+    index("requests_failed_verification")
+      .on(table.id)
+      .where(sql`verification = 'failed'`),
+    // The same requests by source, newest first: when each source last
+    // failed, and why, one seek per source.
+    index("requests_failed_verification_source")
+      .on(table.source, table.id)
+      .where(sql`verification = 'failed'`),
+    // Only the held requests (failed under `enforce`), newest first:
+    // checking them again, a hundred at a time, however many requests an
+    // environment has, and however many failed under `report`.
+    index("requests_held")
+      .on(table.id)
+      .where(sql`verification = 'failed' AND verification_mode = 'enforce'`),
+    // The same by source: checking one source's again, and how many of a
+    // source's are held now.
+    index("requests_held_source")
+      .on(table.source, table.id)
+      .where(sql`verification = 'failed' AND verification_mode = 'enforce'`),
   ],
 );
 
@@ -215,8 +260,9 @@ export const attempts = sqliteTable(
 );
 
 /**
- * How many requests each source sent in each five-minute slot. A row is
- * added to in the same transaction as the request it counts.
+ * How many requests each source sent in each five-minute slot, and their
+ * verdicts. A row is added to in the same transaction as the request it
+ * counts.
  */
 export const requestStats = sqliteTable(
   "request_stats",
@@ -225,7 +271,18 @@ export const requestStats = sqliteTable(
     slot: integer("slot").notNull(),
     /** The source's name. Empty for requests whose path named none. */
     source: text("source").notNull(),
+    /** Every request stored, whatever its verdict: held ones included. */
     received: integer("received").notNull().default(0),
+    /**
+     * Of those, the ones verified, and the ones that failed verification,
+     * held or delivered under `report`. A request not checked is in
+     * neither: it is `received` less both. Counted from the migration
+     * that added them; slots from before have none.
+     */
+    verified: integer("verified").notNull().default(0),
+    failed: integer("failed").notNull().default(0),
+    /** Of the failed, the ones held: given no delivery. */
+    held: integer("held").notNull().default(0),
   },
   (table) => [primaryKey({ columns: [table.slot, table.source] })],
 );
@@ -298,6 +355,11 @@ export const usageHours = sqliteTable(
     relayAttempts: meter("relay_attempts"),
     delivered: meter("delivered"),
     failed: meter("failed"),
+    /**
+     * Webhooks stored and held by verification: counted here and not in
+     * `requests` or `request_bytes`, so billing can leave them out.
+     */
+    requestsRejected: meter("requests_rejected"),
     /** Goes up by one with every count added to the row. */
     version: integer("version").notNull(),
     /** The newest version put in a report. Zero until one is. */
@@ -341,6 +403,44 @@ export const usageFlush = sqliteTable("usage_flush", {
   unconfirmedSends: integer("unconfirmed_sends").notNull().default(0),
 });
 
+/**
+ * The environment's secrets: a provider's, set for a source, and ours,
+ * made for a destination (`@durablehooks/signatures`). Each is encrypted
+ * by the `Cipher`, bound to this environment, its kind, its name and its
+ * version, so a row copied anywhere else does not decrypt. A secret rolled
+ * keeps its old version beside the new one until `accepted_until`.
+ */
+export const secrets = sqliteTable(
+  "secrets",
+  {
+    /** `source` or `destination`. */
+    kind: text("kind").notNull(),
+    /** The source's or the destination's name in routing. */
+    name: text("name").notNull(),
+    /** Counts up from 1 for each secret set under this kind and name. */
+    version: integer("version").notNull(),
+    /** The secret encrypted, with its authentication tag. */
+    ciphertext: bytes("ciphertext").notNull(),
+    /** The nonce it was encrypted with, never used for another. */
+    nonce: bytes("nonce").notNull(),
+    /** Which version of the key encrypted it, so the key can be rotated. */
+    keyVersion: integer("key_version").notNull(),
+    /** What is shown in its place: its last four characters. */
+    lastFour: text("last_four").notNull(),
+    /** Milliseconds since the Unix epoch. */
+    setAt: integer("set_at").notNull(),
+    /** Who set it: a label the caller gave. */
+    setBy: text("set_by").notNull(),
+    /**
+     * When it stops being accepted, in milliseconds since the Unix epoch.
+     * `NULL` for the current secret of its kind and name.
+     */
+    acceptedUntil: integer("accepted_until"),
+  },
+  // Every read is of one kind and name, which this is the key of.
+  (table) => [primaryKey({ columns: [table.kind, table.name, table.version] })],
+);
+
 export const relations = defineRelations({
   requests,
   changeLog,
@@ -352,4 +452,5 @@ export const relations = defineRelations({
   deliveryStats,
   usageHours,
   usageFlush,
+  secrets,
 });

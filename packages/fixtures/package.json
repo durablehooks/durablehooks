@@ -1,0 +1,21 @@
+{
+  "name": "@durablehooks/fixtures",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Test events as data: each provider's events, with the headers it sends and a body built from a time and fresh identifiers, for a client to send and the service to sign.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@durablehooks/signatures": "workspace:*",
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

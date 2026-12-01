@@ -100,7 +100,9 @@ const outcomeText = (outcome: AttemptOutcome): string => {
 
 /**
  * What `dh listen` prints once a delivery it sent is settled: identifier,
- * status, how long it took, where it went, and what came of it.
+ * status, how long it took, where it went, and what came of it; then, for
+ * a webhook from a source that verifies, whether it was verified
+ * (`verified`, `failed verification`).
  */
 export const sentLine = (sent: {
   readonly deliveryId: DeliveryId;
@@ -108,6 +110,7 @@ export const sentLine = (sent: {
   readonly durationMillis: number;
   readonly url: string;
   readonly outcome: AttemptOutcome;
+  readonly verified?: string | undefined;
 }): string =>
   [
     sent.deliveryId,
@@ -115,6 +118,7 @@ export const sentLine = (sent: {
     `${sent.durationMillis}ms`.padStart(7),
     sent.url,
     outcomeText(sent.outcome),
+    ...(sent.verified === undefined ? [] : [sent.verified]),
   ].join("  ");
 
 /**

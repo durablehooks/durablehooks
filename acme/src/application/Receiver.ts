@@ -13,14 +13,31 @@
  * time, a hash of the body, whether the signature still verifies, which of
  * the sender's headers did not arrive, whether the hop's did, and what was
  * answered. Never the body or a header's value.
+ *
+ * An attempt of a `verified` event is also checked for its signatures as
+ * it arrives (`ArrivedSignatures`): the Stripe signature, as Stripe's own
+ * check reads it, with the source's secret (which is then what
+ * `signatureOk` says); the service's own, as the Standard Webhooks
+ * specification says, with the destination's signing secret
+ * (`DestinationSecrets`, waited for a few seconds at most, read again
+ * before a signature is said to fail, since the one kept may have been
+ * rolled, and `unchecked` when it could not be read: Acme's failing); the times each carries, the
+ * `webhook-id`, and `x-durablehooks-verified`. An attempt of any other
+ * event carries the service's headers too, and they are not looked at.
  */
 import { CanaryEventId } from "@durablehooks/api/Canary";
-import { DateTime, Effect, Option, Redacted, Schema } from "effect";
+import { DateTime, Duration, Effect, Option, Redacted, Schema } from "effect";
 import { Answer, answerFor } from "../domain/Answer.ts";
-import { Arrival } from "../domain/Arrival.ts";
+import { Arrival, ArrivedSignatures } from "../domain/Arrival.ts";
+import * as OurSignature from "../domain/OurSignature.ts";
+import type { Plan } from "../domain/Plan.ts";
 import { acmeEventHeader, acmeTokenHeader } from "../domain/Scenario.ts";
 import * as Signing from "../domain/Signing.ts";
 import * as Webhook from "../domain/Webhook.ts";
+import {
+  DestinationSecrets,
+  receiverWaitSeconds,
+} from "./DestinationSecrets.ts";
 import { Ledger } from "./Ledger.ts";
 import { Settings } from "./Settings.ts";
 
@@ -60,6 +77,72 @@ export const claims = Effect.fn("Receiver.claims")(function* (
   return ours ? id : Option.none<CanaryEventId>();
 });
 
+/** The header that says whether the service verified the request. */
+export const verifiedHeader = "x-durablehooks-verified";
+
+/** `x-durablehooks-verified`, as the few words it may be. */
+const verifiedOf = (value: string | undefined) =>
+  value === undefined
+    ? null
+    : value === "true" || value === "false"
+      ? value
+      : ("other" as const);
+
+/**
+ * The signatures on an attempt of a `verified` event, checked as a
+ * receiver of the provider's and of the service's would check them.
+ */
+const signaturesOf = Effect.fn("Receiver.signaturesOf")(function* (
+  plan: Plan,
+  receiver: string,
+  headers: Readonly<Record<string, string>>,
+  body: Uint8Array,
+  signingSecret: string,
+) {
+  const sourceSecret = yield* Signing.sourceSecret(signingSecret, plan.source);
+  const stripe = yield* Signing.stripeCheck(
+    sourceSecret,
+    headers[Signing.stripeHeader],
+    body,
+  );
+  const destinationSecrets = yield* DestinationSecrets;
+  const within = Effect.timeout(Duration.seconds(receiverWaitSeconds));
+  const secret = yield* destinationSecrets
+    .get(receiver)
+    .pipe(within, Effect.option);
+  const first = Option.isNone(secret)
+    ? "unchecked"
+    : yield* OurSignature.verify(Redacted.value(secret.value), headers, body);
+  // The secret kept may have been rolled since: one that fails is checked
+  // again with the secret read now, and unread is Acme's failing.
+  const again =
+    first === "fails"
+      ? yield* destinationSecrets.reread(receiver).pipe(within, Effect.option)
+      : Option.none();
+  const ours =
+    first !== "fails"
+      ? first
+      : Option.isNone(again)
+        ? "unchecked"
+        : yield* OurSignature.verify(
+            Redacted.value(again.value),
+            headers,
+            body,
+          );
+  const webhookId = headers[OurSignature.idHeader];
+  return new ArrivedSignatures({
+    providerTimestamp: stripe.timestamp,
+    providerMatches: stripe.matches,
+    webhookId:
+      webhookId === undefined || webhookId === ""
+        ? null
+        : webhookId.slice(0, 256),
+    webhookTimestamp: OurSignature.timestampOf(headers),
+    ours,
+    verified: verifiedOf(headers[verifiedHeader]),
+  });
+});
+
 /** Records an attempt that arrived and says how to answer it. */
 export const receive = Effect.fn("Receiver.receive")(function* (input: {
   readonly receiver: string;
@@ -90,12 +173,27 @@ export const receive = Effect.fn("Receiver.receive")(function* (input: {
     destination === undefined
       ? notOurs
       : answerFor(destination.answers, attempt ?? 1, now);
-  const signatureOk = yield* Signing.verify(
-    plan.provider,
-    Redacted.value(settings.signingSecret),
-    input.headers,
-    input.body,
-  );
+  const signatures =
+    plan.signed === "verified" && destination !== undefined
+      ? yield* signaturesOf(
+          plan,
+          input.receiver,
+          input.headers,
+          input.body,
+          Redacted.value(settings.signingSecret),
+        )
+      : undefined;
+  // A verifying source's signature is made fresh with its own secret;
+  // any other's arrives as Acme sent it.
+  const signatureOk =
+    signatures !== undefined
+      ? signatures.providerMatches
+      : yield* Signing.verify(
+          plan.provider,
+          Redacted.value(settings.signingSecret),
+          input.headers,
+          input.body,
+        );
   yield* ledger.arrive(
     id.value,
     new Arrival({
@@ -113,6 +211,7 @@ export const receive = Effect.fn("Receiver.receive")(function* (input: {
       answeredStatus: answer.status,
       answeredDelaySeconds: answer.delaySeconds,
       repeats: 0,
+      ...(signatures === undefined ? {} : { signatures }),
     }),
   );
   return answer;

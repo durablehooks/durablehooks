@@ -21,8 +21,19 @@ export type Meters = { readonly [name: string]: number };
 export const meter = (meters: Meters, name: string): number =>
   meters[name] ?? 0;
 
-/** Webhooks accepted and stored. */
+/**
+ * Webhooks accepted and stored, and delivered or to be: a webhook held by
+ * verification is not among them (`held`).
+ */
 export const received = (meters: Meters): number => meter(meters, "requests");
+
+/**
+ * Webhooks stored and held, because they failed verification under
+ * `enforce` (the meter `requests_rejected`): counted apart from those
+ * received, so billing can leave them out.
+ */
+export const held = (meters: Meters): number =>
+  meter(meters, "requests_rejected");
 
 export const delivered = (meters: Meters): number => meter(meters, "delivered");
 

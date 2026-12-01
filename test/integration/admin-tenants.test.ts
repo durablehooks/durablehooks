@@ -20,6 +20,10 @@ import {
 } from "bun:test";
 import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
+import {
+  DestinationName,
+  SourceName,
+} from "@durablehooks/routing/domain/Names";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Effect, Redacted, Schedule, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
@@ -582,6 +586,153 @@ test(
 );
 
 test(
+  "an operator sees how each source verifies and whether it has a secret, and nothing of the secret or the check",
+  Effect.gen(function* () {
+    const { ingestUrl } = yield* stack;
+    const cookie = yield* operatorCookie;
+    const owner = yield* tenant("verifier");
+    const api = yield* apiAs(owner.token);
+    const workspace = yield* api.workspaces.create({
+      payload: { name: `Verifying ${crypto.randomUUID().slice(0, 8)}` },
+    });
+    const environment = yield* api.environments.create({
+      params: { workspaceId: workspace.id },
+      payload: { name: "production" },
+    });
+    yield* api.routing.apply({
+      params: { environmentId: environment.id },
+      payload: Schema.decodeUnknownSync(RoutingDefinition)({
+        sources: {
+          stripe: { verify: "stripe" },
+          github: { verify: { as: "github", mode: "report" } },
+          billing: {
+            verify: {
+              as: "hmac",
+              algorithm: "sha256",
+              encoding: "hex",
+              signature: { header: `x-${marker}` },
+              signed: ["body"],
+            },
+          },
+        },
+        destinations: {
+          [`app-${marker}`]: { url: `http://localhost:${destination.port}/` },
+        },
+        connections: [
+          { source: "stripe", destination: `app-${marker}` },
+          { source: "plain", destination: `app-${marker}` },
+        ],
+      }),
+    });
+    // A secret whose last four are unmistakable, set by the tenant.
+    const lastFour = "q9z7";
+    yield* api.secrets.setSource({
+      params: {
+        environmentId: environment.id,
+        source: SourceName.make("stripe"),
+      },
+      payload: { secret: Redacted.make(`whsec_${marker}${lastFour}`) },
+    });
+    // The destination's signing secret is made, so it exists to leak.
+    const signing = yield* api.secrets.revealDestination({
+      params: {
+        environmentId: environment.id,
+        destination: DestinationName.make(`app-${marker}`),
+      },
+    });
+    // Unsigned: Stripe's check fails, and under `enforce` it is held.
+    const held = yield* send(`${ingestUrl}/in/${environment.slug}/stripe`, {
+      json: { secret: marker },
+    });
+
+    const sources = yield* admin(
+      cookie,
+      `/v1/directory/environments/${environment.id}/sources`,
+    );
+    const missing = yield* admin(
+      cookie,
+      "/v1/directory/environments/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC/sources",
+    );
+
+    expect(held.status).toBe(401);
+    expect(sources.status).toBe(200);
+    expect(missing.status).toBe(404);
+    const body = json(sources) as {
+      sources: ReadonlyArray<Record<string, unknown>>;
+    };
+    expect(body.sources).toEqual([
+      {
+        name: "billing",
+        inRouting: true,
+        verify: {
+          scheme: "hmac",
+          title: null,
+          pattern: "hmac",
+          mode: "enforce",
+        },
+        secretSet: false,
+        counts: { received: 0, verified: 0, failed: 0, held: 0 },
+        heldNow: { count: 0, more: false },
+      },
+      {
+        name: "github",
+        inRouting: true,
+        verify: {
+          scheme: "github",
+          title: "GitHub",
+          pattern: "hmac",
+          mode: "report",
+        },
+        secretSet: false,
+        counts: { received: 0, verified: 0, failed: 0, held: 0 },
+        heldNow: { count: 0, more: false },
+      },
+      {
+        name: "plain",
+        inRouting: true,
+        verify: null,
+        secretSet: false,
+        counts: { received: 0, verified: 0, failed: 0, held: 0 },
+        heldNow: { count: 0, more: false },
+      },
+      {
+        name: "stripe",
+        inRouting: true,
+        verify: {
+          scheme: "stripe",
+          title: "Stripe",
+          pattern: "hmac",
+          mode: "enforce",
+        },
+        secretSet: true,
+        counts: { received: 1, verified: 0, failed: 1, held: 1 },
+        heldNow: { count: 1, more: false },
+      },
+    ]);
+    // Nothing of a secret (its last four, who set it, the destination's
+    // signing secret), a check (its steps, its reason) or the tenant's
+    // routing (a destination's name, a custom header's).
+    for (const kept of [
+      marker,
+      lastFour,
+      Redacted.value(signing.secret),
+      signing.lastFour,
+      owner.userId,
+      "lastFour",
+      "setBy",
+      "steps",
+      "lastFailure",
+      "NoMatch",
+      "MissingHeader",
+      "destinations",
+    ]) {
+      expect(sources.text).not.toContain(kept);
+    }
+  }),
+  Stack.timeout,
+);
+
+test(
   "an operator finds a person by a fragment of their address, a workspace by its name, and either by its identifier",
   Effect.gen(function* () {
     const cookie = yield* operatorCookie;
@@ -691,6 +842,7 @@ const oneOfEach = [
   "/v1/directory/workspaces",
   "/v1/directory/find?q=acme",
   "/v1/directory/environments/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC/deliveries",
+  "/v1/directory/environments/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC/sources",
   "/v1/directory/usage/environments/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
   "/v1/directory/usage/overview",
   "/v1/directory/usage/workspaces?rank=requests",

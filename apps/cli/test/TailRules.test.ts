@@ -13,12 +13,20 @@ import {
   AttemptRecorded,
   DeliveryCreated,
   DeliveryEvent,
+  RequestCheckedAgain,
   RequestReceived,
 } from "@durablehooks/delivery/domain/DeliveryEvent";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import {
+  SecretEvent,
+  SecretRemoved,
+  SecretRolled,
+  SecretSet,
+} from "@durablehooks/signatures/domain/SecretEvent";
 import { DateTime, Option, Schema } from "effect";
 import type * as RelayRules from "../src/RelayRules.ts";
 import * as RequestFormat from "../src/RequestFormat.ts";
@@ -58,6 +66,72 @@ const receivedWhole = new RequestReceived({
   contentType: "application/json",
 });
 const wholeSummary = Option.getOrThrow(receivedWhole.summary);
+/** Held: failed verification under `enforce`, carried whole on the row. */
+const receivedHeld = new RequestReceived({
+  ...receivedWhole,
+  verification: new Verification({
+    status: "failed",
+    mode: "enforce",
+    reason: "NoMatch",
+    scheme: "stripe",
+    check: { steps: [], verdict: { _tag: "Failed" } },
+  }),
+  test: false,
+});
+const heldSummary = Option.getOrThrow(receivedHeld.summary);
+
+/** A held request checked again: still held, and why. */
+const checkedHeld = new RequestCheckedAgain({
+  requestId,
+  environmentId,
+  occurredAt: at,
+  source: "stripe",
+  outcome: "held",
+  verification: receivedHeld.verification ?? null,
+  deliveries: 0,
+});
+/** Released when checked again: its source no longer verifies. */
+const checkedReleased = new RequestCheckedAgain({
+  ...checkedHeld,
+  outcome: "released",
+  verification: null,
+  deliveries: 2,
+});
+
+const encodeSecretEvent = Schema.encodeSync(Schema.toCodecJson(SecretEvent));
+
+/** Row `sequence`, carrying a secret's event. */
+const secretChange = (sequence: number, event: SecretEvent) =>
+  new Relay.Change({
+    sequence,
+    occurredAt: at,
+    kind: event._tag,
+    subjectId: `source/${event.name}`,
+    payload: encodeSecretEvent(event),
+  });
+
+const secretEvents: ReadonlyArray<SecretEvent> = [
+  new SecretSet({
+    kind: "source",
+    name: "stripe",
+    lastFour: "1111",
+    occurredAt: at,
+  }),
+  new SecretRolled({
+    kind: "destination",
+    name: "app",
+    lastFour: "2222",
+    previousLastFour: "1111",
+    previousUntil: at,
+    occurredAt: at,
+  }),
+  new SecretRemoved({
+    kind: "source",
+    name: "stripe",
+    lastFour: "2222",
+    occurredAt: at,
+  }),
+];
 const created = new DeliveryCreated({
   deliveryId,
   environmentId,
@@ -122,6 +196,59 @@ describe("TailRules.onFrame", () => {
       cursorAt(42),
       { _tag: "Print", event: { _tag: "Received", request: wholeSummary } },
     ],
+    [
+      "a request received with its verdict is printed from the row, verdict and all",
+      cursorAt(41),
+      change(42, receivedHeld),
+      cursorAt(42),
+      { _tag: "Print", event: { _tag: "Received", request: heldSummary } },
+    ],
+    [
+      "a request checked again and still held is printed from the row, verdict and all",
+      cursorAt(41),
+      change(42, checkedHeld),
+      cursorAt(42),
+      {
+        _tag: "Print",
+        event: {
+          _tag: "CheckedAgain",
+          requestId,
+          occurredAt: at,
+          source: "stripe",
+          outcome: "held",
+          verification: checkedHeld.verification,
+          deliveries: 0,
+        },
+      },
+    ],
+    [
+      "a request checked again and released is printed from the row",
+      cursorAt(41),
+      change(42, checkedReleased),
+      cursorAt(42),
+      {
+        _tag: "Print",
+        event: {
+          _tag: "CheckedAgain",
+          requestId,
+          occurredAt: at,
+          source: "stripe",
+          outcome: "released",
+          verification: null,
+          deliveries: 2,
+        },
+      },
+    ],
+    ...secretEvents.map(
+      (event) =>
+        [
+          `a secret's ${event._tag} prints nothing and moves the cursor on`,
+          cursorAt(41),
+          secretChange(42, event),
+          cursorAt(42),
+          { _tag: "Skip" },
+        ] as const,
+    ),
     [
       "a request received by an older server is read, then shown",
       cursorAt(41),
@@ -422,7 +549,10 @@ describe("TailRules.attempted", () => {
     test(name, () => {
       const event = TailRules.attempted(show, read);
       expect(Option.map(event, (each) => each._tag)).toEqual(expected);
-      if (Option.isSome(event) && event.value._tag !== "Received") {
+      if (
+        Option.isSome(event) &&
+        (event.value._tag === "Retrying" || event.value._tag === "Settled")
+      ) {
         expect(event.value.delivery).toBe(read);
       }
     });

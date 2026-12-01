@@ -226,6 +226,20 @@ bun dh listen --local        # stderr says where it listens; stdout a line per d
 bun dh listener              # who is listening, and whether they are online
 ```
 
+To try signature verification, say in `durablehooks.config.ts` how a
+source verifies (`sources: { stripe: { verify: "stripe" } }`), apply it,
+give the source a secret, and send a test event the stack signs with it:
+
+```bash
+bun dh secrets set stripe    # asked for without echo; any whsec_... will do locally
+bun dh trigger stripe payment_intent.succeeded
+bun dh trigger stripe invoice.paid --fault tampered   # held, and why
+```
+
+The local stack encrypts secrets under a fixed development key unless
+`DURABLEHOOKS_SECRETS_KEY` is set (see "Deploying"), so they survive a
+restart. `docs/signatures.md` is the design.
+
 To run a second stack beside one that is already up, give it its own stage
 as well as its own ports, or the two will share state:
 
@@ -286,6 +300,24 @@ and taking an address off ends that operator's access the same way. The
 bootstrap compares the list with the one it last wrote, not with what the
 store holds, so an edit made in the Cloudflare dashboard stays until the
 bootstrap runs with a different list: change the list only this way.
+
+An environment's secrets (a provider's secret set for a source, and the
+signing secret of each destination) are kept in its own database,
+encrypted with a key derived from the secrets key in the same Secrets
+Store, which has versions, one secret each (`DURABLEHOOKS_SECRETS_KEY` for
+version 1, `DURABLEHOOKS_SECRETS_KEY_<n>` after), listed in the keyring
+(`adapters/secrets-store/src/SecretsKeyring.ts`). The bootstrap stack
+makes each, once: 32 random bytes it generates the first time it sees the
+version and keeps in its state. No later run changes it, and its only
+other copy is the offline one `bun run bootstrap:key` prints. Only the
+environment Worker binds them. A deploy to an account without one stops
+and says to run the bootstrap. Losing a key, or replacing it, makes every
+secret stored under it unreadable, unless it is restored from the offline
+copy; it is rotated, and restored, as docs/signatures.md says ("The
+secrets key's life"). Locally the stack makes each in the simulator, as it
+makes the operators' list, with a development key per version unless the
+variable of its name is set (64 hexadecimal characters, such as
+`openssl rand -hex 32` prints).
 
 The deploy needs no Worker's address: the stack gives each Worker the
 addresses of the others that Alchemy reports, `workers.dev` ones without a
@@ -364,11 +396,13 @@ shell you run the bootstrap from, and nowhere else.
 
 What `prod` is deployed into, and cannot make for itself, is a stack of
 its own, `bootstrap/bootstrap.run.ts`, run by hand from a laptop, never by
-CI. It owns the operators' list; CI's Cloudflare token, an account API
-token named `durablehooks-ci-deploy`; and the repository's `production`
-environment, from which only `main` may deploy, with the secrets
-`CLOUDFLARE_API_TOKEN` (that token) and `CLOUDFLARE_ACCOUNT_ID`, and the
-Slack app's token and channels, when it is given them. Its state
+CI. It owns five things: the operators' list; the key environments'
+secrets are encrypted with, `DURABLEHOOKS_SECRETS_KEY`; CI's Cloudflare
+token, an account API token named `durablehooks-ci-deploy`; the
+repository's `production` environment, from which only `main` may deploy,
+with the secrets `CLOUDFLARE_API_TOKEN` (that token) and
+`CLOUDFLARE_ACCOUNT_ID`; and the Slack app's token and channels on that
+environment, when it is given them. Its state
 is in Cloudflare's state store, beside `prod`'s, so any laptop signed in
 to the account can run it.
 
@@ -399,10 +433,16 @@ stays the same, and the deploy after the merge has what it needs. CI
 cannot use the OAuth sign-in a laptop does: there is no browser, and with
 `CI` set Alchemy reads `CLOUDFLARE_API_TOKEN` instead.
 
-Every resource of the bootstrap but the three Slack settings is
-protected: a plan that would delete or replace one, `alchemy destroy`
-included, stops before anything is applied. The Slack settings are
-removed when they are left out, which is what leaving them out asks for.
+Every resource of the bootstrap but the three Slack settings, and a key
+of a `retiring` line of the keyring, is protected: a plan that would
+delete or replace one, `alchemy destroy` included, stops before anything
+is applied. The Slack settings are removed when they are left out, which
+is what leaving them out asks for.
+The secrets key is also never adopted, even with `--adopt`: a run that
+finds a `DURABLEHOOKS_SECRETS_KEY` it did not make (its state lost, or the
+key made by hand) stops rather than write a new key over it. Its only
+other copy is the bootstrap's state, since Cloudflare never shows a secret
+back, so that state is not to be deleted.
 
 ### Setting it up, once
 
@@ -438,7 +478,30 @@ removed when they are left out, which is what leaving them out asks for.
    ```
 
    Then sign up on the site with an operator's address: it needs no
-   allowlist.
+   allowlist. The first run also makes the secrets key, a key for each
+   line of the keyring, which needs nothing given: a later run keeps it.
+   Then take its offline copy, and keep each version's key and
+   fingerprint in a password manager, away from the account: with them a
+   lost state or a lost secret can be given its key back
+   (docs/signatures.md, "The secrets key's life"):
+
+   ```bash
+   bun run bootstrap:key
+   ```
+
+   Take it again whenever a run of the bootstrap adds a line to the
+   keyring. Once the stack is deployed with that line, check the copy
+   against the key the service runs with: the control plane's **Secrets
+   key** screen shows each version's fingerprint under **Keys in use**,
+   never the key, and the same fingerprint is the same key. A rotation
+   re-encrypts every environment's secrets from the same screen before an
+   older version is retired (docs/signatures.md, "The secrets key's
+   life").
+
+   An account bootstrapped before the secrets key existed needs only the
+   same command, run again with the list as it is, before the change
+   that binds the key is deployed: that run makes the key and changes
+   nothing else.
 
    An account and a repository set up by hand, before the bootstrap
    existed, need nothing more for its first run. It takes the

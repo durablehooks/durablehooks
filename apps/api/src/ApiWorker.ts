@@ -29,7 +29,10 @@
  * let in by a session cookie must come from the dashboard's origin
  * (`TrustedOrigins.ts`). A store that cannot answer for now
  * is a 503 with `Retry-After` (`Unavailable.ts`, `RetryAfter.ts`); one that
- * failed for good is a 500. This file is the wiring. Sign-in is on unless
+ * failed for good is a 500. An environment's secrets are the object's to
+ * keep: this Worker passes a secret on as it arrived, `Redacted`, says who
+ * set it (`SetBy.ts`), and sends every answer under a secret's path
+ * `no-store` (`NoStore.ts`). This file is the wiring. Sign-in is on unless
  * `DURABLEHOOKS_AUTH=false`, which `bun run dev` sets: with it off, every
  * request is `Anyone` and may reach any environment, which is right for a
  * stack that only its developer can reach and wrong anywhere else.
@@ -40,6 +43,7 @@ import {
   Api,
   Authentication,
   CurrentPrincipal,
+  DestinationSecret,
   defaultPageSize,
   defaultWindow,
   ServiceUnavailable,
@@ -47,6 +51,10 @@ import {
   TooManyRequests,
 } from "@durablehooks/api/Api";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
+import { checkOf, checksOf } from "@durablehooks/api/CheckAgain";
+import { refusedVerify } from "@durablehooks/api/SourcesVerify";
+import { receivedOf } from "@durablehooks/api/TestEvents";
+import { detailOf, pageOf } from "@durablehooks/api/Verdicts";
 import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
 import * as ClientLimitsD1 from "@durablehooks/d1/ClientLimitsD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
@@ -64,6 +72,7 @@ import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
+import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import {
   Access,
   noEnvironment,
@@ -77,6 +86,7 @@ import { Mailer } from "@durablehooks/tenancy/application/Mailer";
 import { MailOff } from "@durablehooks/tenancy/application/SignUpAllowlist";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
+import type { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
 import { RuntimeContext, Stage } from "alchemy";
 import {
   Config,
@@ -99,9 +109,11 @@ import { HttpApiBuilder } from "effect/http-api";
 import { Auth, basePath } from "./Auth.ts";
 import { clientAddress } from "./ClientAddress.ts";
 import * as IngestOrigin from "./IngestOrigin.ts";
+import * as NoStore from "./NoStore.ts";
 import * as Principals from "./Principals.ts";
 import * as RelayUpgrade from "./RelayUpgrade.ts";
 import * as RetryAfter from "./RetryAfter.ts";
+import { setBy } from "./SetBy.ts";
 import { unavailable } from "./Unavailable.ts";
 import * as WebOrigin from "./WebOrigin.ts";
 
@@ -547,33 +559,55 @@ export default ApiWorker.make(
     const requests = HttpApiBuilder.group(Api, "requests", (handlers) =>
       Effect.gen(function* () {
         const onEnvironment = yield* reach;
-        return handlers
-          .handle("list", ({ params, query }) =>
-            onEnvironment(params, (object) =>
-              object.listRequests({
-                ...query,
-                limit: query.limit ?? defaultPageSize,
-              }),
-            ),
-          )
-          .handle("get", ({ params }) =>
-            onEnvironment(params, (object) =>
-              object.getRequest(params.requestId),
-            ),
-          )
-          .handle("deliveries", ({ params }) =>
-            onEnvironment(params, (object) =>
-              object.requestDeliveries(params.requestId),
-            ),
-          )
-          .handle("replay", ({ params, payload }) =>
-            onEnvironment(params, (object) =>
-              object.replayRequest(
-                params.requestId,
-                payload.destination ?? null,
+        // A request's verdict is kept with its check as JSON; the API
+        // types the check (`Verdicts.ts`).
+        return (
+          handlers
+            .handle("list", ({ params, query }) =>
+              onEnvironment(params, (object) =>
+                object
+                  .listRequests({
+                    ...query,
+                    limit: query.limit ?? defaultPageSize,
+                  })
+                  .pipe(Effect.flatMap(pageOf)),
               ),
-            ),
-          );
+            )
+            .handle("get", ({ params }) =>
+              onEnvironment(params, (object) =>
+                object
+                  .getRequest(params.requestId)
+                  .pipe(Effect.flatMap(detailOf)),
+              ),
+            )
+            .handle("deliveries", ({ params }) =>
+              onEnvironment(params, (object) =>
+                object.requestDeliveries(params.requestId),
+              ),
+            )
+            // Checking held requests again: the check is typed as a
+            // request's is (`CheckAgain.ts`).
+            .handle("verify", ({ params }) =>
+              onEnvironment(params, (object) =>
+                object
+                  .verifyRequest(params.requestId)
+                  .pipe(Effect.flatMap(checkOf)),
+              ),
+            )
+            .handle("verifyHeld", ({ params, payload }) =>
+              onEnvironment(params, (object) =>
+                object.verifyRequests(payload).pipe(Effect.flatMap(checksOf)),
+              ),
+            )
+            .handle("replay", ({ params, payload }) =>
+              onEnvironment(params, (object) =>
+                object.replayRequest(
+                  params.requestId,
+                  payload.destination ?? null,
+                ),
+              ),
+            )
+        );
       }),
     );
 
@@ -622,12 +656,22 @@ export default ApiWorker.make(
     const routing = HttpApiBuilder.group(Api, "routing", (handlers) =>
       Effect.gen(function* () {
         const onEnvironment = yield* reach;
+        // A source's `verify` the registry refuses is refused once the
+        // caller may reach the environment, naming the source, before the
+        // object is asked; the object checks too.
+        const checked = (definition: RoutingDefinition) =>
+          Option.match(refusedVerify(definition), {
+            onSome: Effect.fail,
+            onNone: () => Effect.void,
+          });
         return handlers
           .handle("get", ({ params }) =>
             onEnvironment(params, (object) => object.getRouting()),
           )
           .handle("apply", ({ params, payload }) =>
-            onEnvironment(params, (object) => object.applyRouting(payload)),
+            onEnvironment(params, (object) =>
+              Effect.andThen(checked(payload), object.applyRouting(payload)),
+            ),
           );
       }),
     );
@@ -638,6 +682,96 @@ export default ApiWorker.make(
         return handlers.handle("presence", ({ params }) =>
           onEnvironment(params, (object) => object.presence()),
         );
+      }),
+    );
+
+    /** A destination's secret as the API answers it. */
+    const destinationSecret = (revealed: {
+      readonly secret: DestinationSecret["secret"];
+      readonly record: SecretRecord;
+    }) =>
+      new DestinationSecret({
+        destination: revealed.record.name,
+        secret: revealed.secret,
+        lastFour: revealed.record.lastFour,
+        setAt: revealed.record.setAt,
+        setBy: revealed.record.setBy,
+      });
+
+    const secrets = HttpApiBuilder.group(Api, "secrets", (handlers) =>
+      Effect.gen(function* () {
+        const onEnvironment = yield* reach;
+        return handlers
+          .handle("list", ({ params }) =>
+            onEnvironment(params, (object) => object.listSecrets()),
+          )
+          .handle("setSource", ({ params, payload }) =>
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object.setSourceSecret({
+                  source: params.source,
+                  secret: payload.secret,
+                  keepPreviousSeconds: payload.keepPreviousSeconds ?? 0,
+                  setBy: setBy(who),
+                }),
+              ),
+            ),
+          )
+          .handle("removeSource", ({ params }) =>
+            onEnvironment(params, (object) =>
+              object.removeSourceSecret(params.source),
+            ),
+          )
+          .handle("revealDestination", ({ params }) =>
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object
+                  .revealDestinationSecret(params.destination, setBy(who))
+                  .pipe(Effect.map(destinationSecret)),
+              ),
+            ),
+          )
+          .handle("rollDestination", ({ params, payload }) =>
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object
+                  .rollDestinationSecret({
+                    destination: params.destination,
+                    keepPreviousSeconds: payload.keepPreviousSeconds ?? 0,
+                    setBy: setBy(who),
+                  })
+                  .pipe(Effect.map(destinationSecret)),
+              ),
+            ),
+          );
+      }),
+    );
+
+    const sources = HttpApiBuilder.group(Api, "sources", (handlers) =>
+      Effect.gen(function* () {
+        const onEnvironment = yield* reach;
+        return handlers
+          .handle("list", ({ params }) =>
+            onEnvironment(params, (object) => object.sources()),
+          )
+          .handle("test", ({ params, payload }) =>
+            onEnvironment(params, (object) =>
+              object
+                .testEvent({
+                  source: params.source,
+                  headers: payload.headers ?? {
+                    "content-type": "application/json",
+                  },
+                  body: new TextEncoder().encode(payload.body),
+                  fault: payload.fault ?? null,
+                })
+                .pipe(
+                  Effect.flatMap((received) =>
+                    receivedOf(received, payload.fault ?? null),
+                  ),
+                ),
+            ),
+          );
       }),
     );
 
@@ -677,9 +811,12 @@ export default ApiWorker.make(
         // on a tenant's relay.
         RelayUpgrade.layer(objects, principals, Option.toArray(web)),
         RetryAfter.layer,
+        NoStore.layer,
       ).pipe(
         Layer.provide([
           relay,
+          secrets,
+          sources,
           session,
           signInGroup,
           addresses,

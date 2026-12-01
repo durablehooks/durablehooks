@@ -3,7 +3,7 @@
  * implements it for one database; use cases never see which.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { Context, type Effect, type Option } from "effect";
+import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { DeliveriesFilter } from "../domain/DeliveriesFilter.ts";
 import type { Delivery } from "../domain/Delivery.ts";
 import type { DeliveryEvent } from "../domain/DeliveryEvent.ts";
@@ -12,6 +12,11 @@ import type {
   ReceivedRequestSummary,
 } from "../domain/ReceivedRequest.ts";
 import type { RequestId } from "../domain/RequestId.ts";
+import type {
+  Verification,
+  VerificationFilter,
+} from "../domain/Verification.ts";
+import type { LastFailure } from "./SourceVerdicts.ts";
 
 export class RequestRepository extends Context.Service<
   RequestRepository,
@@ -30,15 +35,22 @@ export class RequestRepository extends Context.Service<
     /**
      * The newest requests first. With `before`, only requests older than that
      * one, so the last item of a page is the `before` of the next. With
-     * `notBefore`, none older than that identifier. `deliveries` keeps the
+     * `notBefore`, none older than that identifier, and with
+     * `receivedSince`, none received before that moment (an identifier is
+     * made once a request is stored, a little after it was received, so
+     * the two together bound "since" by the index and keep it exact).
+     * `deliveries` keeps the
      * requests with a delivery in that state, or with none at all.
+     * `verification` keeps the requests with that verdict, or with none.
      */
     readonly list: (query: {
       readonly limit: number;
       readonly before: RequestId | undefined;
       readonly notBefore: RequestId | undefined;
+      readonly receivedSince?: DateTime.Utc | undefined;
       readonly source: string | undefined;
       readonly deliveries: DeliveriesFilter | undefined;
+      readonly verification: VerificationFilter | undefined;
     }) => Effect.Effect<
       ReadonlyArray<ReceivedRequestSummary>,
       PersistenceError
@@ -47,5 +59,47 @@ export class RequestRepository extends Context.Service<
     readonly findById: (
       id: RequestId,
     ) => Effect.Effect<Option.Option<ReceivedRequest>, PersistenceError>;
+
+    /** The newest request from a source that failed verification. */
+    readonly lastFailure: (
+      source: string,
+    ) => Effect.Effect<Option.Option<LastFailure>, PersistenceError>;
+
+    /**
+     * The held requests (failed under `enforce`), newest first, no more
+     * than `limit`: older than `before`, and from `source`, when given.
+     */
+    readonly held: (query: {
+      readonly limit: number;
+      readonly before: RequestId | undefined;
+      readonly source: string | undefined;
+    }) => Effect.Effect<ReadonlyArray<RequestId>, PersistenceError>;
+
+    /**
+     * How many requests from `source` are held now, but no more than
+     * `limit`: the count stops there, never reading on.
+     */
+    readonly heldCount: (query: {
+      readonly source: string;
+      readonly limit: number;
+    }) => Effect.Effect<number, PersistenceError>;
+
+    /**
+     * Stores what checking a held request again reached: its verdict now,
+     * the deliveries it is given (none if it is still held), and the events
+     * that record them, at `at`. Only over a request still held: one that
+     * is not any more (another check released it meanwhile) is left as it
+     * is, nothing is stored, and the answer is `false`. A request released
+     * is counted then, as one stored and not held is when it arrives (its
+     * usage; a test event's is not counted). Either all of it is stored or
+     * none of it is.
+     */
+    readonly recheck: (input: {
+      readonly request: ReceivedRequestSummary;
+      readonly verification: Verification | null;
+      readonly deliveries: ReadonlyArray<Delivery>;
+      readonly events: ReadonlyArray<DeliveryEvent>;
+      readonly at: DateTime.Utc;
+    }) => Effect.Effect<boolean, PersistenceError>;
   }
 >()("@durablehooks/delivery/application/RequestRepository") {}

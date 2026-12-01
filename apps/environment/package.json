@@ -19,6 +19,8 @@
     "@durablehooks/notices": "workspace:*",
     "@durablehooks/notices-queue": "workspace:*",
     "@durablehooks/routing": "workspace:*",
+    "@durablehooks/secrets-store": "workspace:*",
+    "@durablehooks/signatures": "workspace:*",
     "@durablehooks/sqlite": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
     "@durablehooks/usage": "workspace:*",

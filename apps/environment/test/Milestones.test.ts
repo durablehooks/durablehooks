@@ -6,14 +6,18 @@
  * first still on its way is not lost; a read that fails is asked again;
  * the key is written before the notice is sent, and one that could not be
  * is written, and the notice sent, by the next call;
+ * a test event and a held webhook ask nothing; a check again asks of the
+ * oldest it released, and tells it as of when it was released;
  * and only a delivered delivery asks anything at all.
  */
 import { describe, expect } from "bun:test";
+import type { CheckedAgain } from "@durablehooks/delivery/application/CheckedAgain";
 import { Received } from "@durablehooks/delivery/application/Requests";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Notices } from "@durablehooks/notices/application/Notices";
@@ -31,7 +35,14 @@ const startedAt = DateTime.makeUnsafe("2026-11-30T12:00:00Z");
 const before = DateTime.makeUnsafe("2026-11-30T11:00:00Z");
 const later = DateTime.makeUnsafe("2026-11-30T12:00:05Z");
 
-const received = (n: number, source = "stripe") =>
+const received = (
+  n: number,
+  source = "stripe",
+  extra: {
+    readonly verification?: Verification;
+    readonly test?: boolean;
+  } = {},
+) =>
   new Received({
     request: new ReceivedRequestSummary({
       id: RequestId.make(`req_01JDK3V8Q2Z5X7W9B4N6M0R1T${n}`),
@@ -43,9 +54,31 @@ const received = (n: number, source = "stripe") =>
       source,
       contentType: "application/json",
       bodySize: 2,
+      ...extra,
     }),
     deliveries: [],
   });
+
+/** A signature that failed under `enforce`: the webhook is held. */
+const held = new Verification({
+  status: "failed",
+  mode: "enforce",
+  reason: "NoMatch",
+  scheme: "stripe",
+  check: {},
+});
+
+const checked = (
+  n: number,
+  outcome: CheckedAgain["outcome"],
+  source = "stripe",
+): CheckedAgain => ({
+  requestId: RequestId.make(`req_01JDK3V8Q2Z5X7W9B4N6M0R1T${n}`),
+  source,
+  outcome,
+  verification: null,
+  deliveries: [],
+});
 
 const pending = Delivery.create({
   id: DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
@@ -89,11 +122,14 @@ const setUp = (
   const storage = options.storage ?? new Map<string, unknown>();
   const sent: Array<Notice> = [];
   const asked = { storage: 0, rows: 0 };
+  /** What the rows were asked of, in order. */
+  const of: Array<string> = [];
   const standing =
     options.standing ?? (() => Effect.succeed<Standing>({ first: true }));
-  const read = () =>
+  const read = (id: string) =>
     Effect.suspend(() => {
       asked.rows++;
+      of.push(id);
       return standing();
     });
   const milestones = Milestones.make({
@@ -115,7 +151,7 @@ const setUp = (
       send: (notice) => Effect.sync(() => void sent.push(notice)),
     }),
   });
-  return { milestones, storage, sent, asked };
+  return { milestones, storage, sent, asked, of };
 };
 
 describe("Milestones", () => {
@@ -132,6 +168,56 @@ describe("Milestones", () => {
       expect(storage.get(Milestones.firstRequestKey)).toBe(true);
       expect(asked).toEqual({ storage: 1, rows: 1 });
     }),
+  );
+
+  it.effect(
+    "a test event and a held webhook ask nothing, and the next webhook taken is told",
+    () =>
+      Effect.gen(function* () {
+        const { milestones, sent, asked } = setUp();
+
+        yield* milestones.received(received(1, "stripe", { test: true }));
+        yield* milestones.received(
+          received(2, "stripe", { verification: held }),
+        );
+        expect(asked).toEqual({ storage: 0, rows: 0 });
+
+        yield* milestones.received(received(3, "github"));
+        expect(sent).toEqual([
+          new FirstRequest({ environmentId, source: "github", at: later }),
+        ]);
+      }),
+  );
+
+  it.effect(
+    "a check again asks of the oldest it released, told as of when it was released",
+    () =>
+      Effect.gen(function* () {
+        const { milestones, sent, of } = setUp();
+        const releasedAt = DateTime.makeUnsafe("2026-11-30T12:30:00Z");
+
+        // Nothing released: nothing asked.
+        yield* milestones.released(
+          environmentId,
+          [checked(1, "held"), checked(2, "notHeld")],
+          releasedAt,
+        );
+        expect(of).toEqual([]);
+
+        yield* milestones.released(
+          environmentId,
+          [
+            checked(5, "released", "github"),
+            checked(4, "held"),
+            checked(3, "released", "stripe"),
+          ],
+          releasedAt,
+        );
+        expect(of).toEqual(["req_01JDK3V8Q2Z5X7W9B4N6M0R1T3"]);
+        expect(sent).toEqual([
+          new FirstRequest({ environmentId, source: "stripe", at: releasedAt }),
+        ]);
+      }),
   );
 
   it.effect("an instance after the one that decided reads only the key", () =>

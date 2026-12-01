@@ -573,8 +573,8 @@ export const send: FeatureBand = {
       title: "Sign every payload",
       body: "A secret per endpoint, so customers can verify it's you.",
       preview: lines(
-        line(clip("x-durablehooks-signature")),
-        line(clip("t=1795813200,v1=9f2c41d07ab3…")),
+        line(clip("webhook-signature")),
+        line(clip("v1,K5oZfzN95Z9UVu1EsfQmfVNQ…")),
         line(
           dot("delivered"),
           bold("Signed"),

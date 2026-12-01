@@ -32,6 +32,6 @@ export const activity = Command.make(
   }, sessionEnded),
 ).pipe(
   Command.withDescription(
-    "Count what the environment received and delivered lately",
+    "Count what the environment received, held and delivered lately",
   ),
 );

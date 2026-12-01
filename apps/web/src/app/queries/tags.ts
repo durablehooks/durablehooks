@@ -19,6 +19,12 @@ export const DeliveriesTag = Query.Tag("deliveries");
 /** The routing an environment has applied. */
 export const RoutingTag = Query.Tag("routing");
 /**
+ * What verification says: a request's verdict, the sources' secrets and
+ * state, and a destination's signing secret's. A secret set, rolled or
+ * removed changes them, and so does a held request checked again.
+ */
+export const VerificationTag = Query.Tag("verification");
+/**
  * Invitations to a workspace: those it has pending, and the one a person
  * was sent. Inviting, sending again, revoking, accepting and declining
  * change them.

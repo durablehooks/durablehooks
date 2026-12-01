@@ -6,8 +6,8 @@
  *
  * `listening` wraps the `Service` every use case calls, so each call is
  * noted where it is made, by whichever use case makes it (the routing,
- * where to send, sending, checking, replaying), without any of them
- * passing its outcome back. A tick or a run gives its own record as the
+ * the secrets the signed scenarios need, where to send, sending,
+ * checking, replaying), without any of them passing its outcome back. A tick or a run gives its own record as the
  * `Hearing` reference, which a call reads as it runs, so ticks and runs
  * at once (the cron, `POST /tick`, `POST /runs`) each hear only their own
  * calls. Outside them nothing is noted.
@@ -65,6 +65,12 @@ export const listening = Layer.effect(
       address: api(service.address),
       routing: api(service.routing),
       applyRouting: (routing) => api(service.applyRouting(routing)),
+      secrets: api(service.secrets),
+      setSourceSecret: (source, secret) =>
+        api(service.setSourceSecret(source, secret)),
+      destinationSecret: (destination) =>
+        api(service.destinationSecret(destination)),
+      request: (requestId) => api(service.request(requestId)),
       send: (url, webhook) =>
         Effect.tap(service.send(url, webhook), (ingested) =>
           note("ingest", ingested.status),

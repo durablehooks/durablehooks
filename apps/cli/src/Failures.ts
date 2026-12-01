@@ -13,9 +13,19 @@
  */
 import type { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
 import type { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
+import type { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import type { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import type { Forbidden } from "@durablehooks/tenancy/application/Access";
 import type { ApiKeyNotFound } from "@durablehooks/tenancy/application/ApiKeys";
+import type { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
+import type { SecretUnreadable } from "@durablehooks/signatures/application/Cipher";
+import type { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
+import type { TestEventRefused } from "@durablehooks/signatures/application/TestEventRefused";
+import type { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
+import type { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
+import type { SecretNotFound } from "@durablehooks/signatures/application/SecretNotFound";
+import type { TooManySecrets } from "@durablehooks/signatures/application/TooManySecrets";
+import type { InvalidSecret } from "@durablehooks/signatures/domain/Pattern";
 import { Console, Effect, type Schema } from "effect";
 import type { CliError } from "effect/cli";
 import type { HttpClientError } from "effect/http";
@@ -23,10 +33,18 @@ import type { ConfigFileError } from "./ConfigFile.ts";
 import type { CredentialsUnreadable } from "./Credentials.ts";
 import type { SignInError } from "./DeviceSignIn.ts";
 import { localStack, type SessionEnded } from "./Dh.ts";
+import type { CheckAgainUsage } from "./CheckAgain.ts";
 import type { ReplayUsage } from "./Replay.ts";
+import type { TriggerUsage } from "./Trigger.ts";
+import type { SecretsUsage } from "./Secrets.ts";
 import type { IngestRefused, IngestUnreachable, SendUsage } from "./Send.ts";
 import type { SelectionUnclear, WorkspaceUnclear } from "./Selection.ts";
+import type { VerifyUsage } from "./Verify.ts";
 import * as Target from "./Target.ts";
+
+/** What a replay of a held request is answered with. */
+export const heldNotReplayed = (id: string): string =>
+  `${id} is held: it failed verification, and a replay never goes round the check. \`dh requests get ${id}\` shows why it failed. Once its source's secret is right, the webhooks that come after it are verified; this one stays held until it is checked again with \`dh requests verify ${id}\`.`;
 
 /** Prints a message for a failure the user can act on, and exits 1. */
 export const exitWith = (message: string) =>
@@ -37,8 +55,16 @@ export const exitWith = (message: string) =>
 /** Every error a command fails with that is the person's to act on. */
 export type Failure =
   | RequestNotFound
+  | RequestHeld
   | DeliveryNotFound
   | ApiKeyNotFound
+  | SecretNotFound
+  | DestinationNotFound
+  | TooManySecrets
+  | InvalidSecret
+  | InvalidVerify
+  | SecretUnreadable
+  | SecretsUsage
   | ConfigFileError
   | ServiceUnavailable
   | Unauthorized
@@ -51,7 +77,13 @@ export type Failure =
   | WorkspaceUnclear
   | CredentialsUnreadable
   | SendUsage
+  | VerifyUsage
   | ReplayUsage
+  | CheckAgainUsage
+  | TriggerUsage
+  | TestEventRefused
+  | EnvironmentPaused
+  | PayloadTooLarge
   | IngestUnreachable
   | IngestRefused
   | HttpClientError.HttpClientError
@@ -81,10 +113,37 @@ export const handled = <A, R>(
     Effect.catchTags({
       RequestNotFound: (error) =>
         exitWith(`No request ${error.id} in this environment.`),
+      RequestHeld: (error) => exitWith(heldNotReplayed(error.id)),
       DeliveryNotFound: (error) =>
         exitWith(`No delivery ${error.id} in this environment.`),
       ApiKeyNotFound: (error) =>
         exitWith(`No API key ${error.id} in this environment.`),
+      SecretNotFound: (error) => exitWith(`${error.name} has no secret set.`),
+      DestinationNotFound: (error) =>
+        exitWith(
+          `No destination ${error.name} in this environment's routing. A destination's secret is for a destination routing has: add it to the config file and run \`dh apply\`.`,
+        ),
+      TooManySecrets: (error) =>
+        exitWith(
+          `${error.name} already has ${error.max} secrets accepted at once. Roll it without --keep, which leaves only the new one, or after ${error.freeAt}, when the oldest one ends.`,
+        ),
+      // Its message names what the source's scheme expects, never the
+      // secret.
+      InvalidSecret: (error) =>
+        exitWith(
+          `The secret was refused, and nothing was set: ${error.message} How a source verifies says what its secret looks like (\`dh routing\`).`,
+        ),
+      InvalidVerify: (error) =>
+        exitWith(
+          `Routing was refused, and the routing in force is unchanged: source ${error.source} says something Durablehooks cannot read.\n${error.message}`,
+        ),
+      SecretUnreadable: (error) =>
+        exitWith(
+          error.kind === "source"
+            ? `${error.name}'s secret could not be decrypted. Set it again with \`dh secrets set ${error.name}\`.`
+            : `${error.name}'s signing secret could not be decrypted. Make a new one with \`dh secrets roll --destination ${error.name}\`.`,
+        ),
+      SecretsUsage: (error) => exitWith(error.message),
       ConfigFileError: (error) => exitWith(`${error.path}\n${error.message}`),
       ServiceUnavailable: (error) => exitWith(error.message),
       Unauthorized: (error) =>
@@ -100,7 +159,20 @@ export const handled = <A, R>(
       WorkspaceUnclear: (error) => exitWith(error.message),
       CredentialsUnreadable: (error) => exitWith(error.message),
       SendUsage: (error) => exitWith(error.message),
+      VerifyUsage: (error) => exitWith(error.message),
       ReplayUsage: (error) => exitWith(error.message),
+      CheckAgainUsage: (error) => exitWith(error.message),
+      TriggerUsage: (error) => exitWith(error.message),
+      TestEventRefused: (error) =>
+        exitWith(`Nothing was sent. ${error.message}`),
+      EnvironmentPaused: () =>
+        exitWith(
+          "This environment is suspended: it takes no webhooks, a test event among them, until it is resumed.",
+        ),
+      PayloadTooLarge: (error) =>
+        exitWith(
+          `The body is ${error.size} bytes, more than the ${error.limit} a webhook may carry. Nothing was sent.`,
+        ),
       IngestUnreachable: (error) => exitWith(error.message),
       IngestRefused: (error) => exitWith(error.message),
       HttpClientError: nothingAnswered,

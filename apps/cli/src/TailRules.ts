@@ -19,8 +19,11 @@
  * says less than a line shows, so tail always reads the delivery. Every
  * attempt is recorded through one path, a sender's report and the sweep
  * giving up alike, so every way a delivery settles comes as an
- * `AttemptRecorded`. The other kinds, and any this build does not know,
- * print nothing.
+ * `AttemptRecorded`. A held request checked again (`RequestCheckedAgain`)
+ * carries its outcome and its verdict whole, so its line is printed from
+ * the row: delivered, or still held and why. The other kinds, and any this
+ * build does not know, print nothing: a secret set, rolled or removed
+ * (`SecretSet`, `SecretRolled`, `SecretRemoved`) among them, for now.
  *
  * Closes: as every relay socket (`RelayRules.ts`), and 4005, the
  * environment has as many watchers as it allows, stops it.
@@ -32,13 +35,15 @@ import {
   watcherLimit,
   type WatchDown,
 } from "@durablehooks/api/Relay";
+import { CheckOutcome } from "@durablehooks/delivery/domain/CheckOutcome";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import {
   type ReceivedRequest,
   ReceivedRequestSummary,
 } from "@durablehooks/delivery/domain/ReceivedRequest";
-import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { Option, Schema } from "effect";
 import * as RelayRules from "./RelayRules.ts";
 
@@ -51,9 +56,20 @@ import * as RelayRules from "./RelayRules.ts";
  *   outcome on it, `attemptCount` the attempts so far and `readyAt` when
  *   the next is.
  * - `Settled`: a delivery has its outcome, delivered or failed.
+ * - `CheckedAgain`: a held request was checked again: `verified` or
+ *   `released` and given `deliveries`, or still `held`, with the verdict
+ *   it has now.
  */
 export const TailEvent = Schema.Union([
   Schema.TaggedStruct("Received", { request: ReceivedRequestSummary }),
+  Schema.TaggedStruct("CheckedAgain", {
+    requestId: RequestId,
+    occurredAt: Schema.DateTimeUtc,
+    source: Schema.NullOr(Schema.String),
+    outcome: CheckOutcome,
+    verification: Schema.NullOr(Verification),
+    deliveries: Schema.Int,
+  }),
   Schema.TaggedStruct("Retrying", { delivery: Delivery }),
   Schema.TaggedStruct("Settled", { delivery: Delivery }),
 ]);
@@ -123,6 +139,19 @@ export const toStep = (change: Change): Step =>
               event: { _tag: "Received", request },
             }),
           });
+        case "RequestCheckedAgain":
+          return {
+            _tag: "Print",
+            event: {
+              _tag: "CheckedAgain",
+              requestId: event.requestId,
+              occurredAt: event.occurredAt,
+              source: event.source,
+              outcome: event.outcome,
+              verification: event.verification,
+              deliveries: event.deliveries,
+            },
+          };
         case "AttemptRecorded":
           return {
             _tag: "Show",
@@ -133,6 +162,11 @@ export const toStep = (change: Change): Step =>
               settled: event.deliveryStatus !== "pending",
             },
           };
+        // A secret changed: nothing a line of tail shows.
+        case "SecretSet":
+        case "SecretRolled":
+        case "SecretRemoved":
+          return { _tag: "Skip" };
         default:
           return { _tag: "Skip" };
       }

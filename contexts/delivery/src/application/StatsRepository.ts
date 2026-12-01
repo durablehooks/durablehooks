@@ -20,13 +20,34 @@ export class StatsRepository extends Context.Service<
   StatsRepository,
   {
     /**
-     * Requests received in the range, by source. `null` for requests whose
-     * path named none.
+     * Requests received in the range, by source, and of those how many
+     * were verified, failed verification, and were held (a part of the
+     * failed). `null` for requests whose path named none.
      */
     readonly receivedBySource: (range: Range) => Effect.Effect<
       ReadonlyArray<{
         readonly source: string | null;
         readonly received: number;
+        readonly verified: number;
+        readonly failed: number;
+        readonly held: number;
+      }>,
+      PersistenceError
+    >;
+
+    /**
+     * Requests held in the range, in steps of `step` counted from
+     * `range.from`. A step in which nothing was received is not in the
+     * answer.
+     */
+    readonly heldByStep: (
+      range: Range,
+      step: Duration.Duration,
+    ) => Effect.Effect<
+      ReadonlyArray<{
+        /** When the step starts. */
+        readonly at: DateTime.Utc;
+        readonly held: number;
       }>,
       PersistenceError
     >;

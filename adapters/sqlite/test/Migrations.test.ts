@@ -21,6 +21,7 @@ import { Database } from "../src/Database.ts";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
 import * as MeterRepositorySqlite from "../src/MeterRepositorySqlite.ts";
 import * as RequestRepositorySqlite from "../src/RequestRepositorySqlite.ts";
+import * as SecretRepositorySqlite from "../src/SecretRepositorySqlite.ts";
 import { migrationsFolder } from "../src/migrations.ts";
 import { relations } from "../src/schema.ts";
 
@@ -42,7 +43,11 @@ const beforeVia = migrationsBefore("_delivery_via");
 const beforeRetries = migrationsBefore("_retries");
 const beforeUsage = migrationsBefore("_usage");
 const beforeSentAt = migrationsBefore("_usage_sent_at");
+const beforeVerification = migrationsBefore("_verification");
+const beforeSourceVerdicts = migrationsBefore("_source_verdicts");
 afterAll(() => {
+  rmSync(beforeSourceVerdicts, { recursive: true, force: true });
+  rmSync(beforeVerification, { recursive: true, force: true });
   rmSync(beforeUsage, { recursive: true, force: true });
   rmSync(beforeSentAt, { recursive: true, force: true });
   rmSync(before, { recursive: true, force: true });
@@ -458,6 +463,7 @@ describe("Migrations", () => {
               notBefore: undefined,
               source: undefined,
               deliveries: "failed",
+              verification: undefined,
             }),
             unrouted: yield* requestRepository.list({
               limit: 10,
@@ -465,6 +471,7 @@ describe("Migrations", () => {
               notBefore: undefined,
               source: undefined,
               deliveries: "none",
+              verification: undefined,
             }),
           };
         }).pipe(
@@ -697,5 +704,290 @@ describe("Migrations", () => {
           { sentAt: 8758 * 3600000 },
         ]);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "a name's secrets, and its newest version, are read by the table's key, with no statistics gathered",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        // 300 names of each kind, three versions each, the oldest ended.
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1800)
+          INSERT INTO secrets
+            (kind, name, version, ciphertext, nonce, key_version, last_four,
+             set_at, set_by, accepted_until)
+          SELECT CASE WHEN i % 2 = 0 THEN 'source' ELSE 'destination' END,
+                 printf('name%03d', (i - 1) / 6), ((i - 1) / 2) % 3 + 1,
+                 x'00', x'00', 1, 'abcd', i, 'test',
+                 CASE ((i - 1) / 2) % 3 WHEN 2 THEN NULL WHEN 1 THEN 5000 ELSE 10 END
+          FROM n
+        `;
+
+        const read = SecretRepositorySqlite.readQuery(
+          db,
+          "source",
+          "name007",
+          DateTime.makeUnsafe(1000),
+        );
+        const latest = SecretRepositorySqlite.latestQuery(
+          db,
+          "source",
+          "name007",
+        );
+        const readPlan = (yield* planOf(db, read.getSQL())).join("\n");
+        const latestPlan = (yield* planOf(db, latest.getSQL())).join("\n");
+        const found = yield* read;
+
+        for (const plan of [readPlan, latestPlan]) {
+          expect(plan).toMatch(
+            /SEARCH secrets USING (COVERING )?INDEX sqlite_autoindex_secrets_1 \(kind=\? AND name=\?\)/,
+          );
+          expect(plan).not.toMatch(/SCAN secrets/);
+        }
+        // The current one and the previous one not yet ended, newest first.
+        expect(found.map((row) => [row.version, row.acceptedUntil])).toEqual([
+          [3, null],
+          [2, 5000],
+        ]);
+        expect(yield* latest).toEqual([{ latest: 3 }]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "a request stored before verdicts has none, and is no test event",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder: beforeVerification });
+        const sql = yield* SqliteClient.SqliteClient;
+        yield* sql`
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, source,
+             headers, content_type, body_size, delivery_count, body)
+          VALUES
+            ('req_01JDK3V8Q2Z5X7W9B4N6M0R1TA', 'env_01JDK3V8Q2Z5X7W9B4N6M0R1TC',
+             1764158400000, 'POST', '/stripe', '', 'stripe', '{}', NULL, 2, 0,
+             x'7b7d')
+        `;
+
+        yield* migrate(db, { migrationsFolder });
+        const read = yield* Effect.gen(function* () {
+          const repository = yield* RequestRepository;
+          return {
+            found: yield* repository.findById(
+              RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TA"),
+            ),
+            none: yield* repository.list({
+              limit: 10,
+              before: undefined,
+              notBefore: undefined,
+              source: undefined,
+              deliveries: undefined,
+              verification: "none",
+            }),
+          };
+        }).pipe(
+          Effect.provide(
+            RequestRepositorySqlite.layer.pipe(
+              Layer.provide(Layer.succeed(Database, db)),
+            ),
+          ),
+        );
+
+        const request = Option.getOrThrow(read.found);
+        expect(request.verification).toBeNull();
+        expect(request.test).toBe(false);
+        expect(request.held).toBe(false);
+        expect(read.none.map((summary) => summary.id)).toEqual([request.id]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "the failed requests are read off their own index, with no statistics gathered",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        // 2000 requests, one in fifty failed, a third of them unchecked.
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, source,
+             headers, body_size, delivery_count, body, verification,
+             verification_mode, verification_reason, verification_detail)
+          SELECT printf('req_%05d', i), 'env', i, 'POST', '/stripe', '', 'stripe',
+                 '{}', 0, 1, x'',
+                 CASE WHEN i % 3 = 0 THEN NULL WHEN i % 50 = 1 THEN 'failed' ELSE 'verified' END,
+                 CASE WHEN i % 3 = 0 THEN NULL ELSE 'enforce' END,
+                 CASE WHEN i % 3 <> 0 AND i % 50 = 1 THEN 'NoMatch' ELSE NULL END,
+                 CASE WHEN i % 3 = 0 THEN NULL ELSE '{"scheme":"stripe","check":{}}' END
+          FROM n
+        `;
+
+        const query = {
+          limit: 10,
+          before: undefined,
+          notBefore: undefined,
+          source: undefined,
+          deliveries: undefined,
+          verification: "failed",
+        } as const;
+        const plan = (yield* planOf(
+          db,
+          RequestRepositorySqlite.listQuery(db, query).getSQL(),
+        )).join("\n");
+        const sourced = (yield* planOf(
+          db,
+          RequestRepositorySqlite.listQuery(db, {
+            ...query,
+            source: "stripe",
+          }).getSQL(),
+        )).join("\n");
+        const found = yield* RequestRepositorySqlite.listQuery(db, query);
+
+        expect(plan).toContain("requests_failed_verification");
+        expect(plan).not.toMatch(/SCAN requests$/m);
+        expect(sourced).not.toMatch(/SCAN requests$/m);
+        expect(found.every((row) => row.verification === "failed")).toBe(true);
+        expect(found).toHaveLength(10);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "a source's last failure is one seek on its own index, with no statistics gathered",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        // 2000 requests from two sources, one in fifty failed.
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, source,
+             headers, body_size, delivery_count, body, verification,
+             verification_mode, verification_reason, verification_detail)
+          SELECT printf('req_%05d', i), 'env', i, 'POST', '/x', '',
+                 CASE WHEN i % 2 = 0 THEN 'stripe' ELSE 'github' END,
+                 '{}', 0, 1, x'',
+                 CASE WHEN i % 50 < 2 THEN 'failed' ELSE 'verified' END,
+                 'enforce',
+                 CASE WHEN i % 50 < 2 THEN 'NoMatch' ELSE NULL END,
+                 '{"scheme":"stripe","check":{}}'
+          FROM n
+        `;
+
+        const query = RequestRepositorySqlite.lastFailureQuery(db, "stripe");
+        const plan = (yield* planOf(db, query.getSQL())).join("\n");
+        const found = yield* query;
+
+        expect(plan).toContain("requests_failed_verification_source");
+        expect(plan).not.toMatch(/SCAN requests/);
+        // The newest failed from stripe: i = 2000, even and i % 50 < 2.
+        expect(found.map((row) => row.id)).toEqual(["req_02000"]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "the held requests are read and counted off their own indexes, with no statistics gathered",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        // 2000 requests from two sources, one in fifty failed, half of
+        // those under report.
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, source,
+             headers, body_size, delivery_count, body, verification,
+             verification_mode, verification_reason, verification_detail)
+          SELECT printf('req_%05d', i), 'env', i, 'POST', '/x', '',
+                 CASE WHEN i % 2 = 0 THEN 'stripe' ELSE 'github' END,
+                 '{}', 0, 0, x'',
+                 CASE WHEN i % 50 < 4 THEN 'failed' ELSE 'verified' END,
+                 CASE WHEN i % 50 < 2 THEN 'report' ELSE 'enforce' END,
+                 CASE WHEN i % 50 < 4 THEN 'NoMatch' ELSE NULL END,
+                 '{"scheme":"stripe","check":{}}'
+          FROM n
+        `;
+
+        const all = RequestRepositorySqlite.heldQuery({
+          limit: 10,
+          before: undefined,
+          source: undefined,
+        });
+        const bySource = RequestRepositorySqlite.heldQuery({
+          limit: 10,
+          before: "req_01000" as RequestId,
+          source: "stripe",
+        });
+        const counted = RequestRepositorySqlite.heldCountQuery({
+          source: "stripe",
+          limit: 101,
+        });
+        const allPlan = (yield* planOf(db, all)).join("\n");
+        const sourcePlan = (yield* planOf(db, bySource)).join("\n");
+        const countPlan = (yield* planOf(db, counted)).join("\n");
+
+        expect(allPlan).toContain("requests_held");
+        expect(sourcePlan).toContain("requests_held_source");
+        expect(countPlan).toContain("requests_held_source");
+        for (const plan of [allPlan, sourcePlan, countPlan]) {
+          expect(plan).not.toMatch(/SCAN requests$/m);
+        }
+        // Held: failed under enforce, i % 50 of 2 or 3.
+        const found = yield* db.all<{ id: string }>(all);
+        expect(found.map((row) => row.id)).toEqual([
+          "req_01953",
+          "req_01952",
+          "req_01903",
+          "req_01902",
+          "req_01853",
+          "req_01852",
+          "req_01803",
+          "req_01802",
+          "req_01753",
+          "req_01752",
+        ]);
+        const fromStripe = yield* db.all<{ id: string }>(bySource);
+        expect(fromStripe[0]?.id).toBe("req_00952");
+        expect(
+          fromStripe.every((row) => Number(row.id.slice(4)) % 2 === 0),
+        ).toBe(true);
+        const [count] = yield* db.all<{ count: number }>(counted);
+        // Of stripe's (even i), those with i % 50 = 2: 40 of them.
+        expect(count?.count).toBe(40);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("slots and hours counted before verdicts were have none", () =>
+    Effect.gen(function* () {
+      const db = yield* BunDrizzle.makeWithDefaults({ relations });
+      yield* migrate(db, { migrationsFolder: beforeSourceVerdicts });
+      const sql = yield* SqliteClient.SqliteClient;
+      yield* sql`INSERT INTO request_stats (slot, source, received) VALUES (0, 'stripe', 3)`;
+      yield* sql`INSERT INTO usage_hours (hour, requests, version) VALUES (0, 3, 3)`;
+
+      yield* migrate(db, { migrationsFolder });
+      const stats = yield* sql<{
+        received: number;
+        verified: number;
+        failed: number;
+        held: number;
+      }>`SELECT received, verified, failed, held FROM request_stats`;
+      const hours = yield* sql<{
+        requests: number;
+        requests_rejected: number;
+      }>`SELECT requests, requests_rejected FROM usage_hours`;
+
+      expect(stats).toEqual([{ received: 3, verified: 0, failed: 0, held: 0 }]);
+      expect(hours).toEqual([{ requests: 3, requests_rejected: 0 }]);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 });

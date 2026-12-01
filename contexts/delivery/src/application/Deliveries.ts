@@ -31,6 +31,22 @@
  * reaches the deliveries still owed to it, and their next attempts record
  * the new URL. Reading deliveries back is `DeliveryReads`; replaying them
  * by hand is `Replays`.
+ *
+ * **Signed as it is handed out.** The job's headers are the forwarded ones
+ * with what `DeliverySigning` answers set over them, made at the time of
+ * the hand-out, so a retry and a replay carry a fresh time. Signing waits
+ * on things outside the environment (a key, an HMAC, and the first time a
+ * destination's secret is made), and other calls to the environment run
+ * meanwhile: another hand-out of the same delivery, an attempt, a replay,
+ * a pause. So a hand-out reads the delivery, signs, and only then claims
+ * it, with a write that applies only over the delivery exactly as it read
+ * it (`saveIfUnchanged`). Of two hand-outs of one delivery, one claims and
+ * the other gets nothing. A delivery that cannot be signed is not claimed
+ * at all: nothing is written, it stays pending and claimable at once, no
+ * attempt is recorded and no retry used up, and the caller is told
+ * (`SigningUnavailable`). The queue message is tried again, and the sweep
+ * queues it, or tells the machine of it, when it falls due, as it does
+ * any pending delivery.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option } from "effect";
@@ -41,6 +57,7 @@ import type { DeliveryId } from "../domain/DeliveryId.ts";
 import { forwardedHeaders } from "../domain/ForwardedHeaders.ts";
 import { DeliveryNotFound } from "./DeliveryNotFound.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
+import { DeliverySigning } from "./DeliverySigning.ts";
 import { Destinations } from "./Destinations.ts";
 import { DispatchJob } from "./DispatchJob.ts";
 import { PauseRepository } from "./PauseRepository.ts";
@@ -48,6 +65,7 @@ import type { RecordAttemptInput } from "./RecordAttemptInput.ts";
 import { RequestRepository } from "./RequestRepository.ts";
 import { RetryPolicy } from "./RetryPolicy.ts";
 import { settle } from "./settle.ts";
+import type { SigningUnavailable } from "./SigningUnavailable.ts";
 import { Wakeup } from "./Wakeup.ts";
 
 export class Deliveries extends Context.Service<
@@ -61,11 +79,15 @@ export class Deliveries extends Context.Service<
      * is paused. The caller has the
      * delivery to itself for `claimLease`. A dispatcher that gets `None` has
      * nothing to do, which makes a message delivered twice harmless, and
-     * keeps a retry from being sent early.
+     * keeps a retry from being sent early. `SigningUnavailable` when the
+     * job could not be signed: nothing was claimed.
      */
     readonly claim: (
       id: DeliveryId,
-    ) => Effect.Effect<Option.Option<DispatchJob>, PersistenceError>;
+    ) => Effect.Effect<
+      Option.Option<DispatchJob>,
+      SigningUnavailable | PersistenceError
+    >;
 
     /**
      * For a machine that asks for work: claims the oldest delivery a
@@ -73,9 +95,14 @@ export class Deliveries extends Context.Service<
      * a dispatcher, and returns its job. `None` when there is none. It does
      * not look at `dueAt`: a machine that connects is given whatever is
      * owed, at once, short of what has waited out `maxWaitForMachine`.
-     * `None` too while the environment is paused.
+     * `None` too while the environment is paused. `SigningUnavailable`
+     * when the job could not be signed: nothing was claimed, and the
+     * delivery waits for the sweep to tell the machine of it again.
      */
-    readonly take: Effect.Effect<Option.Option<DispatchJob>, PersistenceError>;
+    readonly take: Effect.Effect<
+      Option.Option<DispatchJob>,
+      SigningUnavailable | PersistenceError
+    >;
 
     /**
      * Records an attempt and settles the delivery: delivered if the attempt
@@ -99,6 +126,7 @@ export class Deliveries extends Context.Service<
       const deliveries = yield* DeliveryRepository;
       const requests = yield* RequestRepository;
       const destinations = yield* Destinations;
+      const signing = yield* DeliverySigning;
       const wakeup = yield* Wakeup;
       const pauses = yield* PauseRepository;
       const policy = yield* RetryPolicy;
@@ -145,8 +173,12 @@ export class Deliveries extends Context.Service<
       });
 
       /**
-       * Claims a delivery its sender may take now, and builds the job: the
-       * one way a delivery is handed out, by `claim` and `take` alike.
+       * Signs, then claims, a delivery its sender may take now, and builds
+       * the job: the one way a delivery is handed out, by `claim` and `take`
+       * alike. `found` is the delivery as the caller read it at `now`, and
+       * found it claimable. `None` when, by the time it is signed, it is no
+       * longer as it was read (another hand-out claimed it, an attempt or a
+       * replay landed) or the environment was paused meanwhile.
        */
       const handOut = Effect.fnUntraced(function* (
         found: Delivery,
@@ -156,11 +188,38 @@ export class Deliveries extends Context.Service<
         if (Option.isNone(request)) {
           return Option.none<DispatchJob>();
         }
-        const { delivery, events } = yield* retarget(found, now);
-        // Nothing waits on anything outside the environment between the
-        // caller's check and this write, so no other claim can come between.
-        // The new destination, if any, is stored in the same write.
-        yield* deliveries.save([delivery.claimed(now)], events);
+        // Waited on: other calls to the environment may run meanwhile. A
+        // failure leaves the delivery exactly as it was, unclaimed.
+        const signed = yield* signing.headers({
+          delivery: found,
+          request: request.value,
+          at: now,
+        });
+        if (yield* paused) {
+          return Option.none<DispatchJob>();
+        }
+        // The claim holds from when it is written, not from when the
+        // delivery was read: signing may take a while.
+        const claimedAt = yield* DateTime.now;
+        // And it must still be its sender's to take then: a machine's
+        // delivery whose hour ended while it was signed is not handed out.
+        if (
+          found.isDispatched
+            ? !found.isClaimable(claimedAt)
+            : !found.isTakeable(claimedAt)
+        ) {
+          return Option.none<DispatchJob>();
+        }
+        const { delivery, events } = yield* retarget(found, claimedAt);
+        // The claim, and the new destination if any, are stored only over
+        // the delivery as it was read before signing, so of two hand-outs
+        // that signed it at once, one claims it and the other gets nothing.
+        const claimed = yield* deliveries.saveIfUnchanged([
+          { read: found, next: delivery.claimed(claimedAt), events },
+        ]);
+        if (claimed.length === 0) {
+          return Option.none<DispatchJob>();
+        }
         return Option.some(
           new DispatchJob({
             deliveryId: delivery.id,
@@ -168,12 +227,16 @@ export class Deliveries extends Context.Service<
             url: delivery.url,
             timeoutSeconds: delivery.timeoutSeconds,
             method: request.value.method,
-            headers: forwardedHeaders(request.value.headers, {
-              requestId: request.value.id,
-              deliveryId: delivery.id,
-              // The number `settle` gives the attempt this job comes to.
-              attempt: delivery.attemptCount + 1,
-            }),
+            headers: {
+              ...forwardedHeaders(request.value.headers, {
+                requestId: request.value.id,
+                deliveryId: delivery.id,
+                // The number `settle` gives the attempt this job comes to.
+                attempt: delivery.attemptCount + 1,
+                test: request.value.test,
+              }),
+              ...signed,
+            },
             body: request.value.body,
           }),
         );
@@ -198,22 +261,35 @@ export class Deliveries extends Context.Service<
         return yield* handOut(found.value, now);
       });
 
+      /**
+       * How many times `take` reads the oldest again after losing it to
+       * another hand-out while it was being signed: a machine that asked
+       * while there is work is not told there is none.
+       */
+      const takeTries = 3;
+
       const take = Effect.gen(function* () {
-        if (yield* paused) {
-          return Option.none<DispatchJob>();
+        for (let tried = 0; tried < takeTries; tried++) {
+          if (yield* paused) {
+            return Option.none<DispatchJob>();
+          }
+          const now = yield* DateTime.now;
+          const found = yield* deliveries.oldestForMachine(now);
+          // The query finds it; the delivery's own rule decides. The two say
+          // the same, and should they ever not, nothing is handed out that
+          // the rule forbids.
+          if (Option.isNone(found) || !found.value.isTakeable(now)) {
+            return Option.none<DispatchJob>();
+          }
+          yield* Effect.annotateCurrentSpan({
+            "durablehooks.delivery.id": found.value.id,
+          });
+          const job = yield* handOut(found.value, now);
+          if (Option.isSome(job)) {
+            return job;
+          }
         }
-        const now = yield* DateTime.now;
-        const found = yield* deliveries.oldestForMachine(now);
-        // The query finds it; the delivery's own rule decides. The two say
-        // the same, and should they ever not, nothing is handed out that
-        // the rule forbids.
-        if (Option.isNone(found) || !found.value.isTakeable(now)) {
-          return Option.none<DispatchJob>();
-        }
-        yield* Effect.annotateCurrentSpan({
-          "durablehooks.delivery.id": found.value.id,
-        });
-        return yield* handOut(found.value, now);
+        return Option.none<DispatchJob>();
       }).pipe(Effect.withSpan("Deliveries.take"));
 
       const recordAttempt = Effect.fn("Deliveries.recordAttempt")(function* (

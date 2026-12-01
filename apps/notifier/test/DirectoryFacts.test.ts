@@ -155,6 +155,7 @@ const directory = (
         findLocal: () => Effect.die("not asked"),
         findMany: () => Effect.die("not asked"),
         count: () => Effect.die("not asked"),
+        listIds: () => Effect.die("not asked"),
         listByWorkspace: () => Effect.die("not asked"),
         listByWorkspaces: () => Effect.die("not asked"),
         setSuspendedAt: () => Effect.die("not asked"),

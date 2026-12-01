@@ -12,9 +12,13 @@
  * can tell whether that one was handled by an earlier instance of it
  * (`apps/environment/src/Milestones.ts`).
  *
- * - A request is the first when no stored request has a lower identifier.
- *   Identifiers sort by the time they were made, those made in the same
- *   millisecond included, and requests are never deleted.
+ * - A request is the first when it counts and no stored request that
+ *   counts has a lower identifier. Identifiers sort by the time they were
+ *   made, those made in the same millisecond included, and requests are
+ *   never deleted. A request counts when a sender sent it and it was taken:
+ *   a test event (sent by Durablehooks) never counts, nor does a request
+ *   held by verification (failed under `enforce`, given no delivery) while
+ *   it is held. One released by a check again counts from then on.
  * - A delivery is the first delivered when it is delivered and no other
  *   delivered delivery was completed before it (the identifier breaks a
  *   tie in the millisecond). The first delivered is not the first made: an
@@ -27,7 +31,7 @@
  */
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
-import { and, eq, lt, ne, or } from "drizzle-orm";
+import { and, eq, isNull, lt, ne, or } from "drizzle-orm";
 import { DateTime, Effect } from "effect";
 import { Database } from "./Database.ts";
 import { failAs } from "./failAs.ts";
@@ -39,7 +43,8 @@ export type Standing =
   | { readonly first: true }
   /**
    * Something did: one of them, when it was stored or completed, or `null`
-   * when the rows do not say (the delivery is not delivered at all).
+   * when the rows do not say (the request does not count, the delivery is
+   * not delivered at all).
    */
   | { readonly first: false; readonly earlierAt: DateTime.Utc | null };
 
@@ -50,14 +55,42 @@ const after = (millis: number | null): Standing => ({
   earlierAt: millis === null ? null : DateTime.makeUnsafe(millis),
 });
 
-/** Whether a request was stored before this one, and if so when. */
+/**
+ * Whether a request counts toward the first webhook: a sender's, not a
+ * test event, and not held. Written to be true of a row whose verdict
+ * columns are `NULL` (never checked), which a bare `NOT (... AND ...)`
+ * would not be.
+ */
+const counts = and(
+  eq(requests.test, false),
+  or(
+    isNull(requests.verification),
+    ne(requests.verification, "failed"),
+    isNull(requests.verificationMode),
+    ne(requests.verificationMode, "enforce"),
+  ),
+);
+
+/**
+ * Whether this request counts with no request that counts stored before
+ * it, and if one was, when. One that does not count (a test event, a held
+ * request, one not stored) is not the first, and says nothing more.
+ */
 export const ofRequest = (id: RequestId) =>
   Effect.gen(function* () {
     const db = yield* Database;
+    const [self] = yield* db
+      .select({ id: requests.id })
+      .from(requests)
+      .where(and(eq(requests.id, id), counts))
+      .limit(1);
+    if (self === undefined) {
+      return after(null);
+    }
     const [earlier] = yield* db
       .select({ receivedAt: requests.receivedAt })
       .from(requests)
-      .where(lt(requests.id, id))
+      .where(and(lt(requests.id, id), counts))
       .limit(1);
     return earlier === undefined ? first : after(earlier.receivedAt);
   }).pipe(failAs("Firsts.ofRequest"), Effect.withSpan("Firsts.ofRequest"));

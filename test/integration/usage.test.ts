@@ -14,6 +14,10 @@
  * The totals asked for are exact: a report is an hour's whole totals, so
  * one sent twice, or after a newer one, changes nothing, and none is lost.
  *
+ * A webhook held by verification reaches the ledger on its own meter,
+ * `requests_rejected`, which the ledger, the meter Worker and the admin
+ * API carry as any other name, and not on `requests`.
+ *
  * Reports go every second here (`DURABLEHOOKS_USAGE_FLUSH_SECONDS`), and a
  * failing destination fails after two retries a second apart
  * (`DURABLEHOOKS_RETRY_SECONDS`). `usage-object.test.ts` checks the
@@ -193,9 +197,13 @@ const tenantWorkspace = (name: string, count: number) =>
               url: `http://localhost:${destination.port}/broken/${environment.id}`,
             },
           },
+          // `forged` verifies, and has no secret: every webhook from it
+          // is held.
+          sources: { forged: { verify: "github" } },
           connections: [
             { source: "stripe", destination: "app" },
             { source: "failing", destination: "broken" },
+            { source: "forged", destination: "app" },
           ],
         }),
       });
@@ -787,6 +795,36 @@ test(
     });
     expect(signedOut.status).toBe(401);
     expect(badWindow.status).toBe(400);
+  }),
+  timeout,
+);
+
+test(
+  "a webhook held by verification reaches the ledger as rejected, and not as a request",
+  Effect.gen(function* () {
+    const { ingestUrl } = yield* stack;
+    const { cookie, environments } = yield* tenantWorkspace("rejected", 1);
+    const [environment] = environments;
+    if (environment === undefined) {
+      return yield* Effect.die("an environment was made");
+    }
+
+    const statuses: Array<number> = [];
+    for (let n = 0; n < 2; n++) {
+      const sent = yield* send(`${ingestUrl}/in/${environment.slug}/forged`, {
+        body,
+      });
+      statuses.push(sent.status);
+    }
+    yield* post(environment.slug, 1);
+    const expected = { ...delivered(1), requests_rejected: 2 };
+    const usage = yield* eventually(usageOf(cookie, environment.id), (read) =>
+      same(read.totals, expected),
+    );
+
+    expect(statuses).toEqual([401, 401]);
+    expect(usage.totals).toEqual(expected);
+    expect(summed(usage)).toEqual(expected);
   }),
   timeout,
 );

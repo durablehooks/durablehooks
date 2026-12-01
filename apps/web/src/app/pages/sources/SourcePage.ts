@@ -1,0 +1,499 @@
+/**
+ * One source (`/env/:id/sources/:source`, docs/signatures.md, "The
+ * dashboard"): where its webhooks come from and how they are verified.
+ *
+ * - For a source that verifies: the steps that connect its provider,
+ *   drawn as connecting a machine's are and marked done from what the
+ *   environment can see (`SourceSetup.steps`): the address added at the
+ *   provider, the secret set, a webhook verified. Its secret, set, rolled
+ *   or removed here (`SecretSection`). **Send test event**
+ *   (`TestEventSection`). What it has held, with **Check N again**
+ *   (`CheckHeldSection`), and its last failures.
+ * - In report mode: that what fails is delivered anyway, and how to
+ *   enforce.
+ * - For a source that does not verify: what to add to the config file,
+ *   and the command that applies it. Verification is routing, and routing
+ *   is the config file's: this screen never changes it.
+ *
+ * Everything is read from the sources' overview, and the last failures
+ * from the requests list narrowed to this source and failed. Neither is
+ * copied into the Model: this screen holds nothing of its own, and its
+ * sections what a person did in each.
+ */
+import type { SourceOverview } from "@durablehooks/api/Sources";
+import type { RequestListEntry } from "@durablehooks/api/Verdicts";
+import { Component, Head } from "@effect/ui";
+import { Html } from "@effect/ui/html";
+import { Schema } from "effect";
+import { AsyncResult } from "effect/reactivity";
+import { cn } from "#lib/cn";
+import * as Format from "#lib/format";
+import { Badge } from "#ui/badge";
+import { Banner } from "#ui/banner";
+import {
+  Breadcrumb,
+  BreadcrumbCurrent,
+  BreadcrumbLink,
+  BreadcrumbSeparator,
+} from "#ui/breadcrumb";
+import { buttonVariants } from "#ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "#ui/card";
+import { Code } from "#ui/code";
+import { Detail, Details } from "#ui/details";
+import { Page, PageHeader } from "#ui/page";
+import { Loading, State } from "#ui/state";
+import { Dot } from "#ui/status";
+import { FlowAddress } from "#ui/flow";
+import { Step, StepBody, Steps, StepTitle } from "#ui/steps";
+import { RowLink, Table, TableBody, TableCell, TableRow } from "#ui/table";
+import { Copyable } from "../../components/Copyable.ts";
+import { CopyButton } from "../../components/CopyButton.ts";
+import { failureOf, Problem } from "../../components/Parts.ts";
+import { TestMark, VerdictMark } from "../../components/Verification.ts";
+import * as SignatureCommands from "../../domain/SignatureCommands.ts";
+import * as SourceSetup from "../../domain/SourceSetup.ts";
+import * as Verdict from "../../domain/Verdict.ts";
+import { GetSources } from "../../queries/GetSources.ts";
+import { ListRequests } from "../../queries/ListRequests.ts";
+import { AppRoute, href } from "../../routes.ts";
+import { CheckHeldSection } from "./CheckHeldSection.ts";
+import { SecretSection } from "./SecretSection.ts";
+import { TestEventSection } from "./TestEventSection.ts";
+
+const SourceRoute = AppRoute.subset(["Source"]);
+
+/** How many of its last failures the screen lists. */
+export const failuresShown = 5;
+
+export const SourcePageNoDeps = Html.component({
+  name: "SourcePage",
+  props: Schema.Struct({
+    route: SourceRoute,
+    now: Schema.DateTimeUtc,
+    /** Where this environment's webhooks are sent, without the source. */
+    ingest: Schema.String,
+    /** Whether the stack runs with sign-in off: its commands say `--local`. */
+    local: Schema.Boolean,
+  }),
+  model: Schema.Struct({}),
+  message: Schema.Never,
+  queries: {
+    sources: {
+      query: GetSources,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+      }),
+    },
+    failures: {
+      query: ListRequests,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+        source: props.route.params.source,
+        verification: "failed" as const,
+        since: "all" as const,
+        limit: failuresShown,
+      }),
+    },
+  },
+}).make({
+  init: () => ({}),
+  update: {},
+  head: ({ props }) => [Head.title(props.route.params.source)],
+  view: (h) => {
+    const { route, now, ingest, local } = h.props;
+    const { environmentId, source: name } = route.params;
+    const address = `${ingest}/${name}`;
+    const target = { signIn: !local, environmentId };
+    const connections = href(
+      AppRoute.Connections({ params: { environmentId } }),
+    );
+
+    const setup = (source: SourceOverview) =>
+      Card(h, { class: cn("overflow-hidden") })
+        .attr("data-slot", "connect-source")
+        .children(
+          CardHeader(h).children(
+            CardTitle(h).children(
+              `Connect ${SourceSetup.providerOf(source.verify)}`,
+            ),
+          ),
+          CardContent(h).children(
+            Steps(h, { label: `Connect ${name}` }).children(
+              SourceSetup.steps({ source, address, now }).map((step, index) =>
+                Step(h, { number: index + 1, done: step.done })
+                  .key(step.id)
+                  .attr("data-step", step.id)
+                  .children(
+                    StepBody(h).children(
+                      StepTitle(h, { title: step.title, done: step.done }),
+                      h.p
+                        .class(cn("mt-0.5 text-muted-foreground"))
+                        .children(step.done ? step.doneText : step.text),
+                      step.id === "address" &&
+                        Copyable(h, {
+                          key: "address",
+                          text: address,
+                          label: `Copy the address ${name} is sent to`,
+                        }),
+                      step.id === "secret" &&
+                        !step.done &&
+                        h.a
+                          .class(
+                            buttonVariants({
+                              variant: "outline",
+                              size: "sm",
+                              class: cn("mt-2"),
+                            }),
+                          )
+                          .attr("href", "#secret")
+                          .children(`Set it below`),
+                    ),
+                  ),
+              ),
+            ),
+          ),
+        );
+
+    const notVerifying = () =>
+      Card(h)
+        .attr("data-slot", "not-verifying")
+        .children(
+          CardHeader(h).children(
+            CardTitle(h).children("This source does not verify"),
+          ),
+          CardContent(h).children(
+            h.p
+              .class(cn("max-w-2xl text-muted-foreground"))
+              .children(
+                "Its webhooks are stored and delivered without a check of who sent them. To check each one's signature, and hold back what fails, name how it verifies in the config file's sources, and apply it:",
+              ),
+            Copyable(h, {
+              key: "snippet",
+              name: "durablehooks.config.ts",
+              text: SignatureCommands.verifySnippet(name),
+              label: "Copy the line to add to the config file",
+            }),
+            Copyable(h, {
+              key: "apply",
+              text: SignatureCommands.apply(target),
+              label: "Copy the command that applies it",
+            }),
+            h.p
+              .class(cn("mt-3 text-xs text-muted-foreground"))
+              .children(
+                "Verification is part of routing, which comes from the config file. Then set the source's secret here.",
+              ),
+          ),
+        );
+
+    const reportMode = (source: SourceOverview) => {
+      const snippet = SignatureCommands.enforceSnippet(
+        name,
+        source.verify?.preset?.name ?? null,
+        source.verify?.toleranceSeconds ?? null,
+      );
+      return Banner(h, { variant: "warning", class: cn("mb-0 items-start") })
+        .attr("data-slot", "report-mode")
+        .children(
+          Dot(h, { tone: "warning", class: cn("mt-1.5") }),
+          h.div.class(cn("min-w-0 flex-1")).children(
+            h.strong
+              .class(cn("font-medium"))
+              .children("Report mode: what fails is delivered anyway"),
+            h.p
+              .class(cn("mt-0.5 text-muted-foreground"))
+              .children(
+                "Each webhook is checked and its verdict recorded, and one that fails is still delivered, marked x-durablehooks-verified: false. To hold back what fails instead, write the source without mode, which is enforce, and apply it:",
+              ),
+            snippet === undefined
+              ? h.p
+                  .class(cn("mt-2 text-muted-foreground"))
+                  .children(
+                    "Take ",
+                    Code(h).children('mode: "report"'),
+                    " out of its verify in the config file.",
+                  )
+              : Copyable(h, {
+                  key: "enforce",
+                  name: "durablehooks.config.ts",
+                  text: snippet,
+                  label: "Copy the line that enforces",
+                }),
+            Copyable(h, {
+              key: "apply-enforce",
+              text: SignatureCommands.apply(target),
+              label: "Copy the command that applies it",
+            }),
+          ),
+        );
+    };
+
+    const failureRow = (item: RequestListEntry) => {
+      const reason =
+        item.verification === null
+          ? undefined
+          : Verdict.reasonOf(item.verification.check);
+      return TableRow(h, { link: true })
+        .key(item.id)
+        .children(
+          TableCell(h, { class: cn("w-0 whitespace-nowrap") }).children(
+            RowLink(h, {
+              href: href(
+                AppRoute.Request({
+                  params: { environmentId, requestId: item.id },
+                }),
+              ),
+              class: cn("inline-flex items-center gap-1.5"),
+            }).children(
+              VerdictMark(h, item.verification),
+              item.test && TestMark(h),
+            ),
+          ),
+          // The reason is the row's point: it wraps rather than be cut.
+          TableCell(h, {
+            class: cn("max-w-none whitespace-normal text-muted-foreground"),
+          }).children(
+            h.span
+              .class(cn("line-clamp-2"))
+              .children(
+                reason === undefined || item.verification === null
+                  ? "Failed verification"
+                  : Verdict.reasonText(reason, item.verification.scheme),
+              ),
+          ),
+          TableCell(h, {
+            align: "end",
+            class: cn("whitespace-nowrap text-muted-foreground"),
+          })
+            .attr("title", Format.moment(item.receivedAt))
+            .children(Format.ago(now, item.receivedAt)),
+        );
+    };
+
+    const held = (source: SourceOverview) =>
+      Card(h, { class: cn("overflow-hidden") })
+        .attr("data-slot", "source-failures")
+        .children(
+          CardHeader(h).children(
+            CardTitle(h).children("Failed verification"),
+            h.span.class(cn("flex-1")),
+            h.a
+              .class(buttonVariants({ variant: "outline", size: "sm" }))
+              .attr(
+                "href",
+                href(
+                  AppRoute.Requests({
+                    params: { environmentId },
+                    search: { source: name, verification: "failed" },
+                  }),
+                ),
+              )
+              .children("See all"),
+          ),
+          // Report mode, and a source that no longer verifies, hold
+          // nothing new, but what was held before is still held.
+          (source.verify?.mode === "enforce" || source.heldNow.count > 0) &&
+            h.div.class(cn("border-b px-4 py-3.5")).children(
+              CheckHeldSection(h, {
+                props: {
+                  environmentId,
+                  source: name,
+                  held: SourceSetup.heldCount(source),
+                },
+              }),
+              source.heldNow.count > 0 &&
+                Copyable(h, {
+                  key: "verify-held",
+                  text: SignatureCommands.verifyHeld(target, name),
+                  label: "Copy the command that checks them again",
+                  class: cn("mt-3"),
+                }),
+            ),
+          AsyncResult.match(h.queries.failures, {
+            onInitial: () => Loading(h),
+            onFailure: (failed) => Problem(h, failureOf(failed)),
+            onSuccess: ({ value: page }) =>
+              page.items.length === 0
+                ? State(h, {
+                    title: "Nothing has failed",
+                    text: `No webhook from ${name} has failed verification.`,
+                  })
+                : Table(h).children(
+                    TableBody(h).children(page.items.map(failureRow)),
+                  ),
+          }),
+        );
+
+    const facts = (source: SourceOverview) =>
+      Details(h).children(
+        Detail(h, {
+          label: "Verifies",
+          value:
+            source.verify === null
+              ? "No"
+              : `${SourceSetup.verifyWords(source.verify).replace("Verifies ", "")}, ${source.verify.mode}`,
+        }),
+        source.verify?.toleranceSeconds !== null &&
+          source.verify?.toleranceSeconds !== undefined &&
+          Detail(h, {
+            label: "Tolerance",
+            value: `${Format.span(source.verify.toleranceSeconds * 1000)} either way`,
+          }),
+        Detail(h, {
+          label: "Sends to",
+          value:
+            source.destinations.length === 0
+              ? "Nowhere"
+              : source.destinations.join(", "),
+        }),
+        Detail(h, {
+          label: "Received, last day",
+          value: Format.count(source.counts.received),
+        }),
+        source.verify !== null &&
+          Detail(h, {
+            label: "Verified, last day",
+            value: Format.count(source.counts.verified),
+          }),
+        source.verify !== null &&
+          Detail(h, {
+            label: "Failed, last day",
+            value: Format.count(source.counts.failed),
+          }),
+        (source.verify !== null || source.heldNow.count > 0) &&
+          Detail(h, {
+            label: "Held now",
+            value: SourceSetup.heldCount(source),
+          }),
+      );
+
+    const screen = (source: SourceOverview) => {
+      const alert = SourceSetup.alertOf(source);
+      const verify = source.verify;
+      return [
+        PageHeader(h, {
+          title: name,
+          beside: [
+            verify?.preset !== null &&
+              verify?.preset !== undefined &&
+              Badge(h).children(verify.preset.title),
+            verify?.mode === "report" &&
+              Badge(h, { variant: "warning" }).children("Report mode"),
+          ],
+          description: SourceSetup.verifyWords(verify),
+        }),
+        FlowAddress(h, { class: cn("-mt-2 mb-4 w-fit max-w-full text-sm") })
+          .key("address")
+          .attr("data-slot", "source-address")
+          .children(
+            h.span.attr("title", address).children(address),
+            CopyButton(h, {
+              key: "copy-address",
+              props: {
+                text: address,
+                label: `Copy the address ${name} is sent to`,
+              },
+            }),
+          ),
+        alert !== undefined &&
+          alert._tag !== "Held" &&
+          Banner(h, { variant: "destructive", class: cn("items-start") })
+            .key("alert")
+            .attrs({ role: "status", "data-slot": "source-alert" })
+            .children(
+              Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
+              h.span
+                .class(cn("min-w-0 flex-1"))
+                .children(SourceSetup.alertText(source, alert)),
+            ),
+        // Keyed, as is everything around it that comes and goes: the
+        // banner above it goes once a source is put right, and an element
+        // that moved would be drawn anew, its sections with it, and what a
+        // person just did in them (a test event's result) would be gone.
+        h.div
+          .key("columns")
+          .class(
+            cn("flex items-start gap-4 max-md:flex-col max-md:items-stretch"),
+          )
+          .children(
+            h.div.class(cn("flex min-w-0 flex-1 flex-col gap-4")).children(
+              verify === null ? notVerifying() : setup(source),
+              verify?.mode === "report" && reportMode(source),
+              TestEventSection(h, {
+                props: { environmentId, source: name, verify, local },
+              }),
+              // A source that stopped verifying keeps what it held, and
+              // the way to release it.
+              (verify !== null || source.heldNow.count > 0) && held(source),
+            ),
+            h.div
+              .class(
+                cn("flex w-88 min-w-0 shrink-0 flex-col gap-4 max-md:w-full"),
+              )
+              .children(
+                facts(source),
+                (verify !== null || source.secret !== null) &&
+                  SecretSection(h, {
+                    props: {
+                      environmentId,
+                      source: name,
+                      verify,
+                      secret: source.secret,
+                      now,
+                      local,
+                    },
+                  }),
+              ),
+          ),
+      ];
+    };
+
+    return Page(h).children(
+      Breadcrumb(h).children(
+        BreadcrumbLink(h, { href: connections }).children("Connections"),
+        BreadcrumbSeparator(h),
+        BreadcrumbCurrent(h).children(Code(h).children(name)),
+      ),
+      AsyncResult.match(h.queries.sources, {
+        onInitial: () => Loading(h),
+        onFailure: (failed) => Problem(h, failureOf(failed)),
+        onSuccess: ({ value: overview }) => {
+          const source = overview.sources.find((each) => each.name === name);
+          // The overview lists only the busiest sources routing does not
+          // name: one left out may well have sent webhooks today.
+          return source === undefined && overview.unlisted > 0
+            ? State(h, {
+                title: "Not among the sources listed",
+                text: `Routing does not name ${name}, and only the busiest sources it does not name are listed here, so what came from ${name} is not shown on this screen. Its requests are.`,
+                action: h.a
+                  .class(buttonVariants({ variant: "outline", size: "sm" }))
+                  .attr(
+                    "href",
+                    href(
+                      AppRoute.Requests({
+                        params: { environmentId },
+                        search: { source: name },
+                      }),
+                    ),
+                  )
+                  .children("See its requests"),
+              })
+            : source === undefined
+              ? State(h, {
+                  title: "No such source",
+                  text: `Routing does not name ${name}, and nothing has come from it in the last day.`,
+                  action: h.a
+                    .class(buttonVariants({ variant: "outline", size: "sm" }))
+                    .attr("href", connections)
+                    .children("See connections"),
+                })
+              : screen(source);
+        },
+      }),
+    );
+  },
+});
+
+export const SourcePage = SourcePageNoDeps.pipe(
+  Component.provide([GetSources.layer, ListRequests.layer]),
+);

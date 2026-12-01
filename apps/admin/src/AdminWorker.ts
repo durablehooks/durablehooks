@@ -8,7 +8,8 @@
  * itself, for the operator log and the control plane's use cases
  * (`SignUpAllowlist`, `People`, `TenantDirectory`, `Find`), and the
  * environment objects, to ask one for its counts, deliveries, routing (for
- * its destinations' hosts) and listener. What
+ * its destinations' hosts), sources (how each verifies, whether it has a
+ * secret, its verdicts) and listener. What
  * those answer is narrowed to what an operator may see (`OperatorView.ts`)
  * before it leaves here: never a webhook's body or headers. Through the same
  * binding it suspends, resumes and purges an environment's object, as
@@ -80,6 +81,13 @@
  *   (`@durablehooks/api/CanaryClient`, which the notifier reads it with
  *   too). The browser never reaches the canary. Reads are not logged; a
  *   run, which asks the canary to send, is (`CanaryRun.ts`).
+ * - **The secrets key.** Operators are shown the versions the environment
+ *   Worker runs with, by fingerprint, and re-encrypt every environment's
+ *   secrets under the sealing one, a page of the directory per request
+ *   (`SecretsKeyRotation`, through `EnvironmentStore`'s `secretsKeys` and
+ *   `resealSecrets` on the objects). Only versions, fingerprints, counts
+ *   and identifiers cross, copied into the admin contract by
+ *   `SecretsKeyView.ts`; each page is in the operator log.
  * - **Its app.** The control plane's single-page app, built from
  *   `apps/web/src/admin` into `apps/web/dist-admin`, is this Worker's static
  *   assets, served before it runs: `/assets/admin.js` and
@@ -140,6 +148,7 @@ import {
 } from "@durablehooks/environment/Environment";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
+import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
@@ -147,16 +156,22 @@ import { Find } from "@durablehooks/tenancy/application/Find";
 import { InvitationMails } from "@durablehooks/tenancy/application/InvitationMails";
 import { Mailer } from "@durablehooks/tenancy/application/Mailer";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
-import { EnvironmentStore } from "@durablehooks/tenancy/application/EnvironmentStore";
+import {
+  EnvironmentStore,
+  EnvironmentStoreGone,
+  EnvironmentStoreUnavailable,
+} from "@durablehooks/tenancy/application/EnvironmentStore";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
 import { Operators } from "@durablehooks/tenancy/application/Operators";
 import { People } from "@durablehooks/tenancy/application/People";
+import { SecretsKeyRotation } from "@durablehooks/tenancy/application/SecretsKeyRotation";
 import { SignUpAllowlist } from "@durablehooks/tenancy/application/SignUpAllowlist";
 import {
   EnvironmentNotFound,
   type EnvironmentRecord,
   TenantDirectory,
 } from "@durablehooks/tenancy/application/TenantDirectory";
+import type { NotAskedReason } from "@durablehooks/tenancy/domain/KeyRotation";
 import type { Operator } from "@durablehooks/tenancy/domain/Operator";
 import {
   SignupAllowlist,
@@ -202,6 +217,7 @@ import * as OperatorNotices from "./OperatorNotices.ts";
 import * as DashboardOrigin from "./DashboardOrigin.ts";
 import * as OperatorView from "./OperatorView.ts";
 import * as SameOrigin from "./SameOrigin.ts";
+import * as SecretsKeyView from "./SecretsKeyView.ts";
 import * as SignIn from "./SignIn.ts";
 import * as UsageView from "./UsageView.ts";
 
@@ -476,6 +492,46 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           (error) => Effect.die(error),
         ),
       ) as Effect.Effect<A, Exclude<E, EnvironmentGone>, R>;
+    /**
+     * An object asked about the secrets key, its failures as the store's:
+     * gone is gone; anything else is why it could not be asked, which the
+     * walk reports and logs here by its tag alone, never the call's
+     * arguments or answer.
+     */
+    const askedAboutKeys = <A, E extends { readonly _tag: string }>(
+      environmentId: EnvironmentId,
+      call: Effect.Effect<A, E>,
+    ) =>
+      call.pipe(
+        Effect.catch(
+          (
+            error,
+          ): Effect.Effect<
+            never,
+            EnvironmentStoreGone | EnvironmentStoreUnavailable
+          > => {
+            if (error._tag === "EnvironmentGone") {
+              return Effect.fail(new EnvironmentStoreGone({ environmentId }));
+            }
+            const reason: NotAskedReason =
+              error._tag === "EnvironmentUnreachable"
+                ? "unreachable"
+                : error._tag === "SecretsKeyUnavailable"
+                  ? "key-unavailable"
+                  : "storage";
+            return Effect.logWarning(
+              `an environment could not be asked about the secrets key: ${error._tag}`,
+            ).pipe(
+              Effect.annotateLogs("durablehooks.environment.id", environmentId),
+              Effect.andThen(
+                Effect.fail(
+                  new EnvironmentStoreUnavailable({ environmentId, reason }),
+                ),
+              ),
+            );
+          },
+        ),
+      );
     const EnvironmentStoreLive = Layer.succeed(
       EnvironmentStore,
       EnvironmentStore.of({
@@ -505,6 +561,20 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
             Effect.asVoid,
             Effect.provide(RuntimeContext.phantom),
           ),
+        secretsKeys: (id) =>
+          askedAboutKeys(
+            id,
+            EnvironmentClient.make(objects, id)
+              .secretsKeys()
+              .pipe(Effect.provide(RuntimeContext.phantom)),
+          ),
+        resealSecrets: (id) =>
+          askedAboutKeys(
+            id,
+            EnvironmentClient.make(objects, id)
+              .resealSecrets()
+              .pipe(Effect.provide(RuntimeContext.phantom)),
+          ),
       }),
     );
 
@@ -525,7 +595,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
 
     // The control plane's use cases, all writing to the one operator log,
     // which tells the notices queue what each action came to.
-    const { operatorLog, signUpAllowlist, people, directory, find } =
+    const { operatorLog, signUpAllowlist, people, directory, find, rotation } =
       yield* Effect.gen(function* () {
         return {
           operatorLog: yield* OperatorLog,
@@ -533,6 +603,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           people: yield* People,
           directory: yield* TenantDirectory,
           find: yield* Find,
+          rotation: yield* SecretsKeyRotation,
         };
       }).pipe(
         Effect.provide(
@@ -541,6 +612,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
             People.layer,
             TenantDirectory.layer,
             Find.layer,
+            SecretsKeyRotation.layer,
           ).pipe(
             Layer.provideMerge(OperatorLog.layer),
             Layer.provide(OperatorNotices.layer),
@@ -877,6 +949,31 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
               ),
             ),
           )
+          .handle("environmentSources", ({ params }) =>
+            asOperator((operator) =>
+              Effect.gen(function* () {
+                // The directory first, as for the environment itself. Read
+                // apart from it, so the screen draws without this.
+                const record = yield* directory.getEnvironment(
+                  operator,
+                  params.environmentId,
+                );
+                const overview = yield* EnvironmentClient.make(
+                  objects,
+                  record.environment.id,
+                ).sources();
+                return OperatorView.sources(overview);
+              }).pipe(
+                Effect.catchTag("EnvironmentGone", () =>
+                  Effect.fail(
+                    new EnvironmentNotFound({
+                      environmentId: params.environmentId,
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          )
           .handle("suspendEnvironment", ({ params, payload }) =>
             asOperator((operator) =>
               directory
@@ -988,6 +1085,31 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
             ),
           ),
         ),
+    );
+
+    // The secrets key: what the service runs with (a read, not logged), and
+    // a page of the walk (logged by the use case, a page a row).
+    const secretsKeyGroup = HttpApiBuilder.group(
+      AdminApi,
+      "secretsKey",
+      (handlers) =>
+        handlers
+          .handle("keys", () =>
+            asOperator((operator) =>
+              Effect.map(rotation.keysInUse(operator), SecretsKeyView.keys),
+            ),
+          )
+          .handle("reseal", ({ payload }) =>
+            asOperator((operator) =>
+              Effect.map(
+                rotation.reseal(operator, {
+                  after: payload.after,
+                  reason: payload.reason,
+                }),
+                SecretsKeyView.page,
+              ),
+            ),
+          ),
     );
 
     /** The window a usage read covers, and its range now. */
@@ -1429,6 +1551,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           directoryGroup,
           usageGroup,
           canaryGroup,
+          secretsKeyGroup,
           operatorSignIn,
         ]),
         Layer.provide(AuthenticationLive),

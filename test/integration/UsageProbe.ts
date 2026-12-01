@@ -14,11 +14,17 @@
  * an environment that is gone:
  *
  * - `POST /environments/<id>/receive` with `{ path, body }`
+ * - `POST /environments/<id>/secret` with `{ source, secret }`: sets a
+ *   source's secret
  * - `POST /environments/<id>/routing` with a routing definition
  * - `GET /environments/<id>/usage`: `usageHours`
  * - `POST /environments/<id>/settle` with settled hours
  * - `POST /environments/<id>/pause`, `/resume`, `/purge`
  * - `GET /environments/<id>/deliveries/<deliveryId>`
+ * - `POST /environments/<id>/verify/<requestId>`: checks a held request
+ *   again (`verifyRequest`)
+ * - `POST /environments/<id>/test` with `{ source, body }`: a test event,
+ *   with no fault
  * - `GET /reports`: every message the queue gave, oldest first
  *
  * The messages are kept in the isolate's memory: the local runtime runs
@@ -26,7 +32,9 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import {
+  CheckedAgainWire,
   DeliveryDetailWire,
   Environment,
   EnvironmentGone,
@@ -42,13 +50,22 @@ import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import { UsageReportQueue } from "@durablehooks/environment/UsageReportQueueResource";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { RuntimeContext } from "alchemy";
-import { Effect, Schema, Stream } from "effect";
+import { Effect, Redacted, Schema, Stream } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 
 /** Every message the usage queue gave this isolate, as it came. */
 const messages: Array<unknown> = [];
 
 const ReceiveBody = Schema.Struct({ path: Schema.String, body: Schema.String });
+const SecretBody = Schema.Struct({
+  source: Schema.String,
+  secret: Schema.String,
+});
+
+const TestBody = Schema.Struct({
+  source: Schema.String,
+  body: Schema.String,
+});
 
 const isGone = Schema.is(EnvironmentGone);
 
@@ -106,6 +123,19 @@ export default class UsageProbe extends Cloudflare.Worker<UsageProbe>()(
                 ),
                 Effect.flatMap(Schema.encodeEffect(ReceivedWire)),
               );
+            case "secret":
+              return body.pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(SecretBody)),
+                Effect.flatMap((input) =>
+                  environment.setSourceSecret({
+                    source: input.source,
+                    secret: Redacted.make(input.secret),
+                    keepPreviousSeconds: 0,
+                    setBy: "probe",
+                  }),
+                ),
+                Effect.as(null),
+              );
             case "routing":
               return body.pipe(
                 Effect.flatMap(
@@ -138,6 +168,23 @@ export default class UsageProbe extends Cloudflare.Worker<UsageProbe>()(
               return environment
                 .getDelivery((argument ?? "") as DeliveryId)
                 .pipe(Effect.flatMap(Schema.encodeEffect(DeliveryDetailWire)));
+            case "verify":
+              return environment
+                .verifyRequest((argument ?? "") as RequestId)
+                .pipe(Effect.flatMap(Schema.encodeEffect(CheckedAgainWire)));
+            case "test":
+              return body.pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(TestBody)),
+                Effect.flatMap((input) =>
+                  environment.testEvent({
+                    source: input.source,
+                    headers: { "content-type": "application/json" },
+                    body: new TextEncoder().encode(input.body),
+                    fault: null,
+                  }),
+                ),
+                Effect.flatMap(Schema.encodeEffect(ReceivedWire)),
+              );
             default:
               return Effect.fail("no such operation" as const);
           }

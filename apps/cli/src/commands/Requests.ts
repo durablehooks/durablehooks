@@ -1,14 +1,21 @@
 /**
  * `dh requests`: webhooks as the environment received them. `list` pages
- * through them newest first, `get` shows one with its headers and body,
- * `deliveries` what the routing made of one, and `replay` sends one again
- * to where routing sends its source now.
+ * through them newest first, each with its verdict when it was checked
+ * (narrowed by one with `--verification`), `get` shows one with its check
+ * step by step, its headers and body, `deliveries` what the routing made
+ * of one, and `replay` sends one again to where routing sends its source
+ * now. A held request is not replayed (`RequestHeld`, said in
+ * `Failures.ts`): `verify` checks it again, or every held one, with what
+ * its source says now, and delivers each that passes (`CheckAgain.ts`).
  */
 import { RequestsGroup } from "@durablehooks/api/Api";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
+import type { RequestCheck } from "@durablehooks/api/CheckAgain";
 import { Effect, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
+import * as CheckAgain from "../CheckAgain.ts";
 import * as DeliveryFormat from "../DeliveryFormat.ts";
 import {
   actedOnEnvironment,
@@ -45,9 +52,25 @@ const list = Command.make(
       ),
       Flag.optional,
     ),
+    verification: Flag.Literals(
+      "verification",
+      VerificationFilter.literals,
+    ).pipe(
+      Flag.withDescription(
+        "Show only requests verified, failed verification (held or delivered anyway), or not checked (none)",
+      ),
+      Flag.optional,
+    ),
     since: Paging.since,
   },
-  Effect.fn(function* ({ limit, before, source, deliveries, since }) {
+  Effect.fn(function* ({
+    limit,
+    before,
+    source,
+    deliveries,
+    verification,
+    since,
+  }) {
     const environmentId = yield* environment;
     const api = yield* client;
     const page = yield* api.requests.list({
@@ -57,6 +80,7 @@ const list = Command.make(
         before: Option.getOrUndefined(before),
         source: Option.getOrUndefined(source),
         deliveries: Option.getOrUndefined(deliveries),
+        verification: Option.getOrUndefined(verification),
         since: yield* Paging.sinceTime(since),
       },
     });
@@ -65,7 +89,9 @@ const list = Command.make(
     );
   }, sessionEnded),
 ).pipe(
-  Command.withDescription("List received requests, newest first"),
+  Command.withDescription(
+    "List received requests, newest first, each with its verdict when its source verifies",
+  ),
   Command.withAlias("ls"),
 );
 
@@ -80,7 +106,11 @@ const get = Command.make(
     });
     yield* show(answerOf(endpoints.get), request, RequestFormat.detail);
   }, sessionEnded),
-).pipe(Command.withDescription("Show one request with its headers and body"));
+).pipe(
+  Command.withDescription(
+    "Show one request with its check step by step, its headers and body",
+  ),
+);
 
 const deliveries = Command.make(
   "deliveries",
@@ -132,7 +162,72 @@ const replay = Command.make(
   ),
 );
 
+const verify = Command.make(
+  "verify",
+  {
+    id: requestIdArgument(
+      "The held request to check again, such as req_01...",
+    ).pipe(Argument.optional),
+    failed: Flag.Boolean("failed").pipe(
+      Flag.withDescription(
+        "Check every held request again, instead of one, until none is left to check",
+      ),
+      Flag.withDefault(false),
+    ),
+    source: Flag.String("source").pipe(
+      Flag.withDescription("With --failed: only those from this source"),
+      Flag.optional,
+    ),
+  },
+  Effect.fn(function* (input) {
+    const chosen = yield* Effect.fromResult(CheckAgain.choose(input));
+    const environmentId = yield* environment;
+    const api = yield* client;
+
+    if (chosen._tag === "One") {
+      const check = yield* api.requests.verify({
+        params: { environmentId, requestId: chosen.id },
+      });
+      yield* actedOnEnvironment(environmentId);
+      yield* show(answerOf(endpoints.verify), check, CheckAgain.one);
+      if (CheckAgain.anyHeld([check])) {
+        process.exitCode = 1;
+      }
+      return;
+    }
+
+    // A batch at a time, until the API says none is left. Each batch
+    // starts below the last one's oldest, so it ends, even while some
+    // stay held.
+    const checked: Array<RequestCheck> = [];
+    let before: RequestId | undefined;
+    do {
+      const batch = yield* api.requests.verifyHeld({
+        params: { environmentId },
+        payload: { source: Option.getOrUndefined(chosen.source), before },
+      });
+      checked.push(...batch.checked);
+      before = batch.next ?? undefined;
+    } while (before !== undefined);
+    yield* actedOnEnvironment(environmentId);
+    // Every batch, as one: what a single call would have answered had
+    // there been no limit.
+    yield* show(
+      answerOf(endpoints.verifyHeld),
+      { checked, next: null },
+      (all) => CheckAgain.summary(all.checked, chosen.source),
+    );
+    if (CheckAgain.anyHeld(checked)) {
+      process.exitCode = 1;
+    }
+  }, sessionEnded),
+).pipe(
+  Command.withDescription(
+    "Check a held request again, or every held one with --failed, with what its source says now: each that passes is delivered, and one whose source no longer holds what fails is released. Run it once the source's secret is right",
+  ),
+);
+
 export const requests = Command.make("requests").pipe(
   Command.withDescription("Webhooks as they were received"),
-  Command.withSubcommands([list, get, deliveries, replay]),
+  Command.withSubcommands([list, get, deliveries, replay, verify]),
 );

@@ -128,11 +128,13 @@ it.effect(
       });
       expect(tick.status).toBe(200);
       // It checks what the run sent, which is due a check at once, and
-      // sends nothing.
+      // sends nothing. Only the forged event is read back yet: ingest
+      // answered it 401, so nothing more of it is waited for, and its
+      // deliveries and its request are two fetches.
       expect(yield* Effect.promise(() => tick.json())).toEqual({
         checked: did.sent,
         pruned: 0,
-        fetches: 0,
+        fetches: 2,
         told: 0,
       });
 

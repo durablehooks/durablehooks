@@ -24,21 +24,27 @@ The first part of the path after the address names the source; anything
 after it is kept as the request's path.
 
 A source needs no setting up. A source name is lower-case letters, digits,
-`-` and `_`, up to 63 characters. **Connections** shows the address of each
-source that is connected.
+`-` and `_`, up to 63 characters. **Connections** lists each source, with
+the address it is sent to; open one for its own screen.
+
+A source can also check that each of its webhooks was signed by its
+provider, and hold back any that was not: see
+[Verifying signatures](/docs/verifying-signatures).
 
 ## What the provider is answered
 
 The provider is answered as soon as the webhook is stored, before it is
 delivered anywhere. Your app's answer is not passed back.
 
-| Status | When                                                  |
-| ------ | ----------------------------------------------------- |
-| `200`  | The webhook is stored.                                |
-| `404`  | The address names no environment.                     |
-| `405`  | The method is not one a webhook is sent with.         |
-| `413`  | The body is larger than 5 MiB.                        |
-| `503`  | The webhook was not stored. Sending it again is safe. |
+| Status | When                                                                                               |
+| ------ | -------------------------------------------------------------------------------------------------- |
+| `200`  | The webhook is stored.                                                                             |
+| `401`  | The webhook is stored and held: its source verifies, and it failed the check. It is not delivered. |
+| `403`  | The environment is suspended. Nothing is stored; sending it again later is safe.                   |
+| `404`  | The address names no environment.                                                                  |
+| `405`  | The method is not one a webhook is sent with.                                                      |
+| `413`  | The body is larger than 5 MiB.                                                                     |
+| `503`  | The webhook was not stored. Sending it again is safe.                                              |
 
 A webhook may be sent with `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`
 or `OPTIONS`.
@@ -48,7 +54,9 @@ or `OPTIONS`.
 ```bash
 dh routing        # each connected source's address
 dh send stripe    # post a test event, as a provider would
+dh trigger stripe # a test event signed with the source's own secret
 ```
 
 See [the CLI reference](/docs/cli#sending-a-test-webhook) for its body and
-headers.
+headers, and [Verifying signatures](/docs/verifying-signatures#sending-a-test-event)
+for a signed test event.

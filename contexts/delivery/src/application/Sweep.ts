@@ -127,7 +127,15 @@ export class Sweep extends Context.Service<
         if (changes.length === 0) {
           return new Set<DeliveryId>();
         }
-        return new Set(yield* deliveries.saveIfUnchanged(changes));
+        return new Set(
+          yield* deliveries.saveIfUnchanged(
+            changes.map(({ read, next, event }) => ({
+              read,
+              next,
+              events: [event],
+            })),
+          ),
+        );
       });
 
       /**

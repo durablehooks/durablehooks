@@ -1,7 +1,14 @@
 /**
  * An environment's two milestones, told to whoever runs the service once
- * each, for good (docs/notices.md): its first webhook stored
+ * each, for good (docs/notices.md): its first webhook taken
  * (`FirstRequest`), and its first delivery delivered (`FirstDelivery`).
+ *
+ * The first webhook is a sender's that was taken: a test event is sent by
+ * Durablehooks, not a sender, and a webhook held by verification (a bad
+ * signature under `enforce`) is stored but given no delivery, so neither
+ * is one, and neither is asked about. A held webhook that a check again
+ * releases is taken then, and may be the first (`released`), told as of
+ * the moment it was released.
  *
  * The object is the only place that sees both happen, and there is one
  * per environment, so it decides, after the call that stored the thing:
@@ -42,12 +49,18 @@
  * take is dropped, and one whose call failed to read is never sent: the
  * calls after it are not the first. A notice owed when its instance ends
  * is never sent. Two deliveries delivered in the same millisecond by
- * interleaved calls may both be taken for the first: two notices.
+ * interleaved calls may both be taken for the first: two notices. A held
+ * webhook received before this instance started, released by it, is
+ * dated by when it arrived: a webhook whose call reads it before the
+ * release's own call decides takes it for an earlier instance's, and
+ * nothing is told.
  */
+import type { CheckedAgain } from "@durablehooks/delivery/application/CheckedAgain";
 import type { Received } from "@durablehooks/delivery/application/Requests";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { Notices } from "@durablehooks/notices/application/Notices";
 import {
   FirstDelivery,
@@ -75,9 +88,30 @@ export type Standing =
   | { readonly first: true }
   | { readonly first: false; readonly earlierAt: DateTime.Utc | null };
 
+/** A webhook taken: what the first webhook's notice is told of. */
+interface Taken {
+  readonly id: RequestId;
+  readonly environmentId: EnvironmentId;
+  readonly source: string | null;
+  /** When it was taken: received, or released by a check again. */
+  readonly at: DateTime.Utc;
+}
+
 export interface Milestones {
-  /** A webhook was stored. Never fails. */
+  /**
+   * A webhook was stored: a test event, or one held, asks nothing. Never
+   * fails.
+   */
   readonly received: (received: Received) => Effect.Effect<void>;
+  /**
+   * Held webhooks were checked again at `at`: the oldest released, if
+   * any, may be the first. Never fails.
+   */
+  readonly released: (
+    environmentId: EnvironmentId,
+    checked: ReadonlyArray<CheckedAgain>,
+    at: DateTime.Utc,
+  ) => Effect.Effect<void>;
   /** An attempt was recorded, and this is the delivery now. Never fails. */
   readonly attempted: (delivery: Delivery) => Effect.Effect<void>;
 }
@@ -176,12 +210,13 @@ export const make = (options: {
   const firstRequest = once({
     name: "first webhook",
     key: firstRequestKey,
-    standing: (received: Received) => options.ofRequest(received.request.id),
-    notice: (received) =>
+    // The rows decide whether it counts too (`Firsts.ofRequest`).
+    standing: (taken: Taken) => options.ofRequest(taken.id),
+    notice: (taken) =>
       new FirstRequest({
-        environmentId: received.request.environmentId,
-        source: received.request.source,
-        at: received.request.receivedAt,
+        environmentId: taken.environmentId,
+        source: taken.source,
+        at: taken.at,
       }),
   });
 
@@ -199,7 +234,37 @@ export const make = (options: {
   });
 
   return {
-    received: firstRequest,
+    received: ({ request }) =>
+      request.test || request.held
+        ? Effect.void
+        : firstRequest({
+            id: request.id,
+            environmentId: request.environmentId,
+            source: request.source,
+            at: request.receivedAt,
+          }),
+    // Only the oldest released can be the first: asked of a newer one, the
+    // older would be found before it, and, received before this instance
+    // started, decide the milestone with nothing told.
+    released: (environmentId, checked, at) => {
+      const oldest = checked
+        .filter((one) => one.outcome === "released")
+        .reduce<CheckedAgain | undefined>(
+          (found, one) =>
+            found === undefined || one.requestId < found.requestId
+              ? one
+              : found,
+          undefined,
+        );
+      return oldest === undefined
+        ? Effect.void
+        : firstRequest({
+            id: oldest.requestId,
+            environmentId,
+            source: oldest.source,
+            at,
+          });
+    },
     // Only a delivery that is delivered can be the first delivered; any
     // other attempt asks nothing, not even storage.
     attempted: (delivery) =>

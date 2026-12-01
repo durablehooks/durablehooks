@@ -450,6 +450,7 @@ describe("an operator's action", () => {
         "person.disable",
         "person.enable",
         "person.end-sessions",
+        "secrets-key.reseal",
         "sign-up.allow",
         "sign-up.disallow",
         "sign-up.invite",

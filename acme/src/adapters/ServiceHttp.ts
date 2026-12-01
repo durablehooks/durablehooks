@@ -11,6 +11,12 @@
  *
  * Webhooks are sent with no trace headers of Acme's, as a provider sends
  * them: what arrives at a receiver is only what the webhook carried.
+ *
+ * Secrets go both ways here, and are never logged or kept in an error: a
+ * source's secret Acme sets (sent, never read back: the API lists only its
+ * last four), and a destination's signing secret it reads, to check the
+ * service's signature on what arrives. Both answers are typed as `Redacted`
+ * as soon as they are read.
  */
 import { Duration, Effect, Layer, Option, Redacted, Schema } from "effect";
 import {
@@ -25,7 +31,12 @@ import {
   ServiceError,
 } from "../application/Service.ts";
 import { RoutingDocument } from "../domain/Routing.ts";
-import { SaidAttempt, SaidDelivery } from "../domain/Said.ts";
+import {
+  SaidAttempt,
+  SaidDelivery,
+  SaidRequest,
+  SaidVerification,
+} from "../domain/Said.ts";
 import type { Webhook } from "../domain/Webhook.ts";
 
 /** `GET /v1/addresses`. */
@@ -66,6 +77,35 @@ const IngestAnswer = Schema.Struct({
   deliveries: Schema.Array(Schema.String),
 });
 
+/** One entry of `GET .../secrets`: never the secret, only its last four. */
+const SecretEntry = Schema.Struct({
+  kind: Schema.String,
+  name: Schema.String,
+  lastFour: Schema.String,
+});
+
+/** `GET .../destinations/:destination/secret`: the signing secret, whole. */
+const DestinationSecret = Schema.Struct({ secret: Schema.String });
+
+/** `GET .../requests/:id`: only its verdict matters here. */
+const RequestVerdict = Schema.Struct({
+  verification: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        status: Schema.String,
+        mode: Schema.String,
+        reason: Schema.NullOr(Schema.String),
+      }),
+    ),
+  ),
+});
+
+/**
+ * What ingest answers a webhook it stored and held, its signature not
+ * matching: `401`, `{ "id": ..., "error": ... }`.
+ */
+const HeldAnswer = Schema.Struct({ id: Schema.String, error: Schema.String });
+
 /** A refusal's message, when the API gives one. */
 const Refusal = Schema.Struct({ message: Schema.String });
 
@@ -82,6 +122,9 @@ const decodeAnswer = readAs(
 );
 const decodeRefusal = readAs(
   Schema.decodeUnknownOption(Schema.fromJsonString(IngestRefusal)),
+);
+const decodeHeld = readAs(
+  Schema.decodeUnknownOption(Schema.fromJsonString(HeldAnswer)),
 );
 
 /** The most of a refusal's words kept with an event. */
@@ -209,8 +252,64 @@ export const layer = Layer.effect(
             "application/json",
           ),
         ),
+        AppliedRouting,
+      ).pipe(Effect.map((applied) => applied.definition));
+
+    const secrets = call(
+      "secrets",
+      HttpClientRequest.get(`${api}${environment}/secrets`),
+      Schema.Array(SecretEntry),
+    );
+
+    const setSourceSecret = (
+      source: string,
+      secret: Redacted.Redacted<string>,
+    ) =>
+      call(
+        "setSourceSecret",
+        HttpClientRequest.put(
+          `${api}${environment}/sources/${encodeURIComponent(source)}/secret`,
+        ).pipe(
+          HttpClientRequest.bodyText(
+            JSON.stringify({ secret: Redacted.value(secret) }),
+            "application/json",
+          ),
+        ),
         Schema.Unknown,
       ).pipe(Effect.asVoid);
+
+    const destinationSecret = (destination: string) =>
+      call(
+        "destinationSecret",
+        HttpClientRequest.get(
+          `${api}${environment}/destinations/${encodeURIComponent(destination)}/secret`,
+        ),
+        DestinationSecret,
+      ).pipe(Effect.map((answer) => Redacted.make(answer.secret)));
+
+    const request = (requestId: string) =>
+      call(
+        "request",
+        HttpClientRequest.get(
+          `${api}${environment}/requests/${encodeURIComponent(requestId)}`,
+        ),
+        RequestVerdict,
+      ).pipe(
+        Effect.map(
+          (answer) =>
+            new SaidRequest({
+              verification:
+                answer.verification === undefined ||
+                answer.verification === null
+                  ? null
+                  : new SaidVerification({
+                      status: answer.verification.status,
+                      mode: answer.verification.mode,
+                      reason: answer.verification.reason,
+                    }),
+            }),
+        ),
+      );
 
     const send = (url: string, webhook: Webhook): Effect.Effect<Ingested> =>
       Effect.suspend(() => {
@@ -270,6 +369,10 @@ export const layer = Layer.effect(
                           deliveryIds: null,
                         };
                   }
+                  // Stored and held: its signature did not match. The
+                  // request is named, so the API can be asked of it.
+                  const held =
+                    response.status === 401 ? decodeHeld(body.text) : undefined;
                   // What a refusal said, so the report can say why.
                   const said =
                     decodeRefusal(body.text)
@@ -279,7 +382,7 @@ export const layer = Layer.effect(
                     status: response.status,
                     error: said === "" ? `answered ${response.status}` : said,
                     answer: "read",
-                    requestId: null,
+                    requestId: held?.id ?? null,
                     deliveryIds: null,
                   };
                 }),
@@ -393,6 +496,10 @@ export const layer = Layer.effect(
       address,
       routing,
       applyRouting,
+      secrets,
+      setSourceSecret,
+      destinationSecret,
+      request,
       send,
       deliveries,
       replay,

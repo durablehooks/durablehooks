@@ -42,6 +42,7 @@ import * as ServiceHttp from "./adapters/ServiceHttp.ts";
 import * as SlackHttp from "./adapters/SlackHttp.ts";
 import * as ToldD1 from "./adapters/ToldD1.ts";
 import { FetchBudgetFromString } from "./application/Budget.ts";
+import { DestinationSecrets } from "./application/DestinationSecrets.ts";
 import * as Heard from "./application/Heard.ts";
 import { refusal, Settings, slackRefusal } from "./application/Settings.ts";
 import { Target } from "./application/Target.ts";
@@ -133,6 +134,8 @@ export default class AcmeWorker extends Cloudflare.Worker<AcmeWorker>()(
       Mac.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)),
     );
     const Live = Target.layer.pipe(
+      // Shared by the runs and the receivers of this isolate.
+      Layer.provideMerge(DestinationSecrets.layer),
       Layer.provideMerge(
         Layer.mergeAll(
           LedgerD1.layer,

@@ -15,6 +15,17 @@
  * is what says an arrival is for a webhook Acme sent, whoever carried it.
  * It does not cover the body, on purpose: a body the service changed must
  * still be recorded, so the check can say it changed.
+ *
+ * A source the service verifies (the `verified` and `forged` scenarios) has
+ * a secret of its own, which Acme sets on the source and signs that
+ * source's webhooks with, as a provider signs with an endpoint's secret.
+ * It is derived from Acme's signing secret and the source's name
+ * (`sourceSecret`), so it is never a setting and never in the repository,
+ * and every deploy that keeps the signing secret derives the same one. The
+ * service makes a Stripe signature fresh at every attempt of a webhook it
+ * verified, so a receiver checks it as Stripe's library does
+ * (`stripeCheck`): any `v1` of the header, over `<t>.<body>`, with the
+ * header's `t`; how old `t` may be is the check's to say.
  */
 import { Effect, Option, Result } from "effect";
 import { Mac } from "effect/crypto";
@@ -60,6 +71,95 @@ export const sign = Effect.fn("Signing.sign")(function* (
   return provider === "stripe"
     ? { name: stripeHeader, value: `t=${seconds},v1=${hex}` }
     : { name: githubHeader, value: `sha256=${hex}` };
+});
+
+/**
+ * A source's secret, as Acme sets it on the source and signs its webhooks
+ * with: `whsec_` and the hex of the HMAC of the source's name under Acme's
+ * signing secret. The same for every deploy that keeps the signing secret.
+ */
+export const sourceSecret = Effect.fn("Signing.sourceSecret")(function* (
+  signingSecret: string,
+  source: string,
+) {
+  const mac = yield* Mac.Mac;
+  const key = yield* keyOf(signingSecret);
+  const tag = yield* mac
+    .sign(key, encoder.encode(`acme-source-secret:${source}`))
+    .pipe(Effect.orDie);
+  return `whsec_${Hex.encode(tag)}`;
+});
+
+/**
+ * What the service shows in a secret's place: its last four characters
+ * ("only its last four characters", the API's documentation). Acme's
+ * secrets are long, so it is always four.
+ */
+export const lastFour = (secret: string): string => secret.slice(-4);
+
+/**
+ * A body altered after it was signed: one field added, so the signature
+ * the webhook carries is of other bytes. What a forger who changed an
+ * amount would send.
+ */
+export const forge = (body: Uint8Array): Uint8Array => {
+  const text = new TextDecoder().decode(body);
+  const end = text.lastIndexOf("}");
+  return encoder.encode(
+    end < 0
+      ? `${text} `
+      : `${text.slice(0, end)},"amount":1000000${text.slice(end)}`,
+  );
+};
+
+/** What a Stripe signature header says, and whether one of its signatures is good. */
+export interface StripeChecked {
+  /** Its `t`, in unix seconds, or `null` when it carries none that reads. */
+  readonly timestamp: number | null;
+  /** One of its `v1` signatures is the HMAC of `<t>.<body>` under the secret. */
+  readonly matches: boolean;
+}
+
+/**
+ * A `Stripe-Signature` checked as Stripe's own libraries check it: the
+ * header is `k=v` items separated by commas; `t` is the timestamp, and
+ * every `v1` is a signature, any one of which may match (two while a
+ * secret is rolled); any other item (`v0`) is passed over. Each is
+ * compared in constant time. How old `t` may be is not decided here.
+ */
+export const stripeCheck = Effect.fn("Signing.stripeCheck")(function* (
+  secret: string,
+  header: string | undefined,
+  body: Uint8Array,
+) {
+  const items = (header ?? "").split(",").map((item) => {
+    const at = item.indexOf("=");
+    return at < 0
+      ? { key: item.trim(), value: "" }
+      : { key: item.slice(0, at).trim(), value: item.slice(at + 1).trim() };
+  });
+  const t = items.find((item) => item.key === "t")?.value;
+  const timestamp = t !== undefined && /^\d{1,12}$/.test(t) ? Number(t) : null;
+  if (timestamp === null) {
+    return { timestamp: null, matches: false } satisfies StripeChecked;
+  }
+  const mac = yield* Mac.Mac;
+  const key = yield* keyOf(secret);
+  const signedBytes = signed("stripe", body, timestamp);
+  let matches = false;
+  for (const item of items) {
+    if (item.key !== "v1") {
+      continue;
+    }
+    const tag = Hex.decode(item.value);
+    if (Result.isFailure(tag)) {
+      continue;
+    }
+    if (yield* mac.verify(key, tag.success, signedBytes).pipe(Effect.orDie)) {
+      matches = true;
+    }
+  }
+  return { timestamp, matches } satisfies StripeChecked;
 });
 
 /** What an event's token is the HMAC of: never a body, never a provider's form. */

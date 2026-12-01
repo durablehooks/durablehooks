@@ -9,10 +9,19 @@
  * reads a file and `-d -` reads standard input. Unlike curl, the body is
  * sent as JSON unless a header says otherwise, because webhooks almost
  * always are.
+ *
+ * Ingest says nothing of a webhook's verdict but that it held one (a 401
+ * with the request's identifier): the reason is the API's to tell, to
+ * whoever may read the request. So `dh send` reads it back, and says the
+ * verdict in the line it already prints (`verified (stripe)`), or why it
+ * was held or failed (`VerdictFormat.ts`). A request not checked is told
+ * of exactly as before verdicts.
  */
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import type { Verification } from "@durablehooks/delivery/domain/Verification";
 import { DateTime, Result, Schema } from "effect";
+import * as VerdictFormat from "./VerdictFormat.ts";
 
 /** `-H` or `-d` was given something that cannot be sent. */
 export class SendUsage extends Schema.TaggedError<SendUsage>()("SendUsage", {
@@ -115,18 +124,45 @@ export type Accepted = typeof Accepted.Type;
 /** What ingest answers when it did not store the request. */
 export const Refused = Schema.Struct({ error: Schema.String });
 
-/** What a person is told once ingest has stored the request. */
-export const accepted = (answer: Accepted, source: string): string => {
+/**
+ * What ingest answers a sender whose webhook it held: stored, failed
+ * verification, given no delivery. The reason is not in it.
+ */
+export const Held = Schema.Struct({ id: RequestId, error: Schema.String });
+
+/** A request's verdict, as `dh send` reads it back to say it. */
+type Verdict = Pick<Verification, "status" | "mode" | "scheme" | "check">;
+
+/**
+ * What a person is told once ingest has stored the request, with its
+ * verdict when it was checked: `verified (stripe)` in the first line, or
+ * under `report`, after its deliveries, that it failed and why.
+ */
+export const accepted = (
+  answer: Accepted,
+  source: string,
+  verification: Verdict | null = null,
+): string => {
   const { id, deliveries } = answer;
+  const verified =
+    verification?.status === "verified"
+      ? `, verified (${verification.scheme})`
+      : "";
+  const failed =
+    verification !== null && verification.status === "failed"
+      ? [VerdictFormat.deliveredAnyway(verification)]
+      : [];
   if (deliveries.length === 0) {
     return [
-      `Received as ${id}.`,
+      `Received as ${id}${verified}.`,
+      ...failed,
       `No connection sends ${source} anywhere: it is stored and sent nowhere. \`dh routing\` shows the routing.`,
     ].join("\n");
   }
   return [
-    `Received as ${id}, with ${deliveries.length === 1 ? "1 delivery" : `${deliveries.length} deliveries`}:`,
+    `Received as ${id}${verified}, with ${deliveries.length === 1 ? "1 delivery" : `${deliveries.length} deliveries`}:`,
     ...deliveries.map((delivery) => `  ${delivery}`),
+    ...failed,
     "",
     "`dh tail` shows each outcome as it happens; `dh deliveries get <id>` shows one in full.",
   ].join("\n");

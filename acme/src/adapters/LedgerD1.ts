@@ -30,7 +30,7 @@ import {
   type Sending,
   type StoredEvent,
 } from "../application/Ledger.ts";
-import { Arrival } from "../domain/Arrival.ts";
+import { Arrival, ArrivedSignaturesFromJson } from "../domain/Arrival.ts";
 import { PlanFromJson } from "../domain/Plan.ts";
 import { SaidFromJson } from "../domain/Said.ts";
 import { LedgerDatabase } from "./LedgerDatabase.ts";
@@ -47,6 +47,8 @@ const decodePlan = Schema.decodeUnknownSync(PlanFromJson);
 const decodeSaid = Schema.decodeUnknownSync(SaidFromJson);
 const decodeSteps = Schema.decodeUnknownSync(StepsFromJson);
 const decodeIds = Schema.decodeUnknownSync(IdsFromJson);
+const encodeSignatures = Schema.encodeSync(ArrivedSignaturesFromJson);
+const decodeSignatures = Schema.decodeUnknownSync(ArrivedSignaturesFromJson);
 const decodeVerdict = Schema.decodeUnknownSync(CanaryVerdict);
 const decodeId = Schema.decodeUnknownSync(CanaryEventId);
 const decodeAnswer = Schema.decodeUnknownSync(
@@ -70,6 +72,9 @@ const millis = DateTime.toEpochMillis;
 const moment = (value: number) => DateTime.makeUnsafe(value);
 const maybeMoment = (value: number | null) =>
   value === null ? null : moment(value);
+
+/** The heartbeat's rows that say why a scenario is not sent: `note:<scenario>`. */
+const notePrefix = "note:";
 
 type EventRow = typeof events.$inferSelect;
 type ArrivalRow = typeof arrivals.$inferSelect;
@@ -111,6 +116,9 @@ const toArrival = (row: ArrivalRow): Arrival =>
     answeredStatus: row.answeredStatus,
     answeredDelaySeconds: row.answeredDelaySeconds,
     repeats: row.repeats,
+    ...(row.signatures === null
+      ? {}
+      : { signatures: decodeSignatures(row.signatures) }),
   });
 
 /** An event about to be sent, as a row of a JSON array to bind. */
@@ -254,11 +262,12 @@ export const layer = Layer.effect(
       yield* db
         .run(
           sql`insert into arrivals (event_id, receiver, delivery_id, attempt, request_id, arrived_at, body_hash,
-              signature_ok, missing_headers, hop_arrived, answered_status, answered_delay_seconds, repeats)
+              signature_ok, missing_headers, hop_arrived, answered_status, answered_delay_seconds, repeats, signatures)
             select ${id}, ${arrival.receiver}, ${arrival.deliveryId ?? ""}, ${arrival.attempt ?? 0},
               ${arrival.requestId}, ${at}, ${arrival.bodyHash}, ${arrival.signatureOk ? 1 : 0},
               ${JSON.stringify(arrival.missingHeaders)}, ${arrival.hopArrived ? 1 : 0},
-              ${arrival.answeredStatus}, ${arrival.answeredDelaySeconds}, 0
+              ${arrival.answeredStatus}, ${arrival.answeredDelaySeconds}, 0,
+              ${arrival.signatures === undefined ? null : encodeSignatures(arrival.signatures)}
             where exists (select 1 from events where id = ${id})
             on conflict (event_id, receiver, delivery_id, attempt) do update set repeats = arrivals.repeats + 1`,
         )
@@ -528,6 +537,30 @@ export const layer = Layer.effect(
         .pipe(failing("Ledger.beat"));
     });
 
+    const note = Effect.fn("Ledger.note")(function* (
+      scenarios: ReadonlyArray<string>,
+      text: string | null,
+      at: DateTime.Utc,
+    ) {
+      if (scenarios.length === 0) {
+        return;
+      }
+      yield* db
+        .insert(heartbeat)
+        .values(
+          scenarios.map((scenario) => ({
+            name: `${notePrefix}${scenario}`,
+            at: millis(at),
+            note: text,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: heartbeat.name,
+          set: { at: millis(at), note: sql`excluded.note` },
+        })
+        .pipe(failing("Ledger.note"));
+    });
+
     const heartbeatOf = db
       .select()
       .from(heartbeat)
@@ -536,7 +569,17 @@ export const layer = Layer.effect(
         Effect.map((rows) => {
           const at = (name: string) =>
             maybeMoment(rows.find((row) => row.name === name)?.at ?? null);
-          return { lastSentAt: at("sent"), lastCheckedAt: at("checked") };
+          const notes = new Map<string, string>();
+          for (const row of rows) {
+            if (row.name.startsWith(notePrefix) && row.note !== null) {
+              notes.set(row.name.slice(notePrefix.length), row.note);
+            }
+          }
+          return {
+            lastSentAt: at("sent"),
+            lastCheckedAt: at("checked"),
+            notes,
+          };
         }),
       );
 
@@ -554,6 +597,7 @@ export const layer = Layer.effect(
       list,
       prune,
       beat,
+      note,
       heartbeat: heartbeatOf,
     });
   }),

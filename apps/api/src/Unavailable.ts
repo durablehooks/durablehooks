@@ -11,6 +11,9 @@
  *
  * - `EnvironmentUnreachable` is always the first: the call never got an
  *   answer from the object, which was being started, moved or reset.
+ * - `SecretsKeyUnavailable` is always the first too: the object could not
+ *   read the key secrets are encrypted with from the Secrets Store, and
+ *   did nothing for it. The next call reads it again.
  * - A `PersistenceError` is the first only when the control database was
  *   unavailable (`TransientFailure.isUnavailable`), after its own retries.
  *
@@ -26,18 +29,22 @@ import { ServiceUnavailable } from "@durablehooks/api/Api";
 import * as TransientFailure from "@durablehooks/d1/TransientFailure";
 import type { EnvironmentUnreachable } from "@durablehooks/environment/EnvironmentClient";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import type { SecretsKeyUnavailable } from "@durablehooks/signatures/application/Cipher";
 import { Effect, Predicate } from "effect";
 
 /** The ways a store can fail to answer. */
-export type StoreFailure = PersistenceError | EnvironmentUnreachable;
+export type StoreFailure =
+  PersistenceError | EnvironmentUnreachable | SecretsKeyUnavailable;
 
 const isStoreFailure = (error: unknown): error is StoreFailure =>
   Predicate.isTagged(error, "PersistenceError") ||
-  Predicate.isTagged(error, "EnvironmentUnreachable");
+  Predicate.isTagged(error, "EnvironmentUnreachable") ||
+  Predicate.isTagged(error, "SecretsKeyUnavailable");
 
 /** Whether asking again, a moment later, could get a store's answer. */
 export const mayAskAgain = (error: StoreFailure): boolean =>
   error._tag === "EnvironmentUnreachable" ||
+  error._tag === "SecretsKeyUnavailable" ||
   TransientFailure.isUnavailable(error);
 
 /** What a caller told to try again is told. */

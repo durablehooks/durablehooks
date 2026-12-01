@@ -189,21 +189,21 @@ no bare address there is made a link either, and no link is unfurled
 
 ## Every kind
 
-| Kind               | Sent by                                                                                  | When                                                                | Channel | Repeats               |
-| ------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------- | --------------------- |
-| `SignedUp`         | The API Worker, from Better Auth's `user.create.after` (`apps/api/src/Auth.ts`)          | An account is made                                                  | growth  | Each one              |
-| `WorkspaceCreated` | The API Worker, from the organization plugin's `afterCreateOrganization`                 | A workspace is made, from the dashboard, `dh` or the API            | growth  | Each one              |
-| `FirstRequest`     | The environment's object, after `receive` (`apps/environment/src/Milestones.ts`)         | An environment stores its first webhook ever                        | growth  | Never                 |
-| `FirstDelivery`    | The environment's object, after an attempt is recorded                                   | An environment's first delivery is delivered                        | growth  | Never                 |
-| `MachineLinked`    | The API Worker, from the relay's upgrade (`apps/api/src/RelayUpgrade.ts`)                | An environment is listened to from a machine, the first time        | growth  | Never                 |
-| `OperatorActed`    | The admin Worker, as the operator log's listener (`apps/admin/src/OperatorNotices.ts`)   | An operator's action in the log has ended                           | growth  | Each one              |
-| `OperatorSignedIn` | The admin Worker, as the operator log's listener                                         | A sign-in to the control plane with an operator's address has ended | growth  | Each one              |
-| `Digest`           | The notifier, on its daily cron trigger, through the queue (`apps/notifier/src/Jobs.ts`) | 08:10 UTC, for the 24 hours to 08:00                                | growth  | Daily                 |
-| `Finding`          | The notifier, on its five-minute and hourly cron triggers, posted directly               | A check finds something, new or still true after its cool-down      | alerts  | Per check's cool-down |
-| `Recovered`        | The notifier, as `Finding`                                                               | A check of a state no longer finds it                               | alerts  | Each one              |
-| `ErrorsSeen`       | The notifier's `tail()` handler, through the queue (`apps/notifier/src/Tail.ts`)         | Another Worker's invocation had an error; never posted as it is     | alerts  | Not posted            |
-| `NewErrors`        | The notifier's queue consumer, posted directly (`ErrorAlerts.seen`)                      | An error's signature is new, or silent for six hours before         | alerts  | Once per signature    |
-| `ErrorsRolledUp`   | The notifier, on its hourly cron trigger, posted directly (`ErrorAlerts.rollUp`)         | Signatures already said kept happening                              | alerts  | Hourly, while they do |
+| Kind               | Sent by                                                                                           | When                                                                | Channel | Repeats               |
+| ------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------- | --------------------- |
+| `SignedUp`         | The API Worker, from Better Auth's `user.create.after` (`apps/api/src/Auth.ts`)                   | An account is made                                                  | growth  | Each one              |
+| `WorkspaceCreated` | The API Worker, from the organization plugin's `afterCreateOrganization`                          | A workspace is made, from the dashboard, `dh` or the API            | growth  | Each one              |
+| `FirstRequest`     | The environment's object, after `receive` or a check again (`apps/environment/src/Milestones.ts`) | An environment takes its first webhook from a sender, not held      | growth  | Never                 |
+| `FirstDelivery`    | The environment's object, after an attempt is recorded                                            | An environment's first delivery is delivered                        | growth  | Never                 |
+| `MachineLinked`    | The API Worker, from the relay's upgrade (`apps/api/src/RelayUpgrade.ts`)                         | An environment is listened to from a machine, the first time        | growth  | Never                 |
+| `OperatorActed`    | The admin Worker, as the operator log's listener (`apps/admin/src/OperatorNotices.ts`)            | An operator's action in the log has ended                           | growth  | Each one              |
+| `OperatorSignedIn` | The admin Worker, as the operator log's listener                                                  | A sign-in to the control plane with an operator's address has ended | growth  | Each one              |
+| `Digest`           | The notifier, on its daily cron trigger, through the queue (`apps/notifier/src/Jobs.ts`)          | 08:10 UTC, for the 24 hours to 08:00                                | growth  | Daily                 |
+| `Finding`          | The notifier, on its five-minute and hourly cron triggers, posted directly                        | A check finds something, new or still true after its cool-down      | alerts  | Per check's cool-down |
+| `Recovered`        | The notifier, as `Finding`                                                                        | A check of a state no longer finds it                               | alerts  | Each one              |
+| `ErrorsSeen`       | The notifier's `tail()` handler, through the queue (`apps/notifier/src/Tail.ts`)                  | Another Worker's invocation had an error; never posted as it is     | alerts  | Not posted            |
+| `NewErrors`        | The notifier's queue consumer, posted directly (`ErrorAlerts.seen`)                               | An error's signature is new, or silent for six hours before         | alerts  | Once per signature    |
+| `ErrorsRolledUp`   | The notifier, on its hourly cron trigger, posted directly (`ErrorAlerts.rollUp`)                  | Signatures already said kept happening                              | alerts  | Hourly, while they do |
 
 ### `SignedUp`
 
@@ -284,10 +284,17 @@ always `local`.
   (`Milestones.ts`), after the call that stored them: `receive`, and every
   attempt recorded, the dispatcher's `recordAttempt` and a machine's
   `Outcome` alike. It asks its own rows of the thing just stored
-  (`adapters/sqlite/src/Firsts.ts`): a request is the first when no request
-  has a lower identifier (identifiers sort by time, and requests are never
-  deleted); a delivery is the first delivered when no other delivered one
-  was completed before it. Exactly one thing is first, however calls
+  (`adapters/sqlite/src/Firsts.ts`): a request is the first when it counts
+  and no request that counts has a lower identifier (identifiers sort by
+  time, and requests are never deleted); a delivery is the first delivered
+  when no other delivered one was completed before it. A request counts
+  when a sender sent it and it was taken: a test event (sent by
+  Durablehooks, from the dashboard or `dh trigger`) never counts, and a
+  webhook held by verification (a bad signature under `enforce`: stored,
+  given no delivery, answered 401) does not while it is held. Checking
+  held webhooks again (`verifyRequest`, `verifyRequests`) asks too, of the
+  oldest it released: a held webhook released is taken then, and may be
+  the first, told as of the moment it was released. Exactly one thing is first, however calls
   interleave, so exactly one call sends. Once it is decided, a key in the
   object's storage (`durablehooks.noticed.first_request`,
   `durablehooks.noticed.first_delivery`) says so, read once per instance,
@@ -311,7 +318,10 @@ always `local`.
 whose object stopped, or whose read failed, before it was sent, is never
 sent: the calls after it are not the first. Two deliveries delivered in
 the same millisecond by calls that interleave may both be taken for the
-first. A first machine written by a statement whose answer was lost, and
+first. A held webhook released by a check again, while a new webhook's
+call is deciding, can be taken for an earlier instance's when it arrived
+before the object's instance started, and then nothing is told. A first
+machine written by a statement whose answer was lost, and
 sent again by the control database's retries, is not told. None of this
 costs the call it follows anything: the decision never fails it, and the
 send is the queue's, bounded to a second.
@@ -355,7 +365,10 @@ key's environment (`ApiKeyRepository.findById`), a workspace's name. A
 thing the directory no longer has (an environment just deleted) is named
 by the log's label or identifier. A sign-up address is its own name, and
 a run of the canary (`canary.run`) the scenarios it asked for, or "every
-scenario". And
+scenario". Re-encrypting every environment's secrets under the sealing
+key (`secrets-key.reseal`) names no target, and the log records it a
+page of the walk at a time, so a walk is told once per page, each with
+the same reason. And
 a link to the control plane's Log narrowed to the target's history
 (`/log?targetKind=...&targetId=...`), or, for a sign-in, to that
 address's sign-ins that way (`/log?operator=...&action=operator.sign-in`,

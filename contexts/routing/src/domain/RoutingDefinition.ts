@@ -1,9 +1,18 @@
 /**
- * An environment's routing, whole: every destination and every connection.
+ * An environment's routing, whole: every destination and every connection,
+ * and what is said of a source beyond where it goes (`sources`).
  *
  * It is one value on purpose. Routing is applied as a document, the way a
  * config file states it, and replaced as a document, so an environment is
  * never left half-way between two versions of its routing.
+ *
+ * A source needs no declaring: a connection may name one `sources` does
+ * not, and `sources` may name one no connection does. What a source says
+ * of how it is verified (`verify`) is kept here exactly as it was written,
+ * as JSON, and never read: it is the signatures context's to give a
+ * meaning to, and this context does not import that one. Whoever applies
+ * routing checks it first (docs/signatures.md, "Where a source's `verify`
+ * is kept").
  */
 import { Schema } from "effect";
 import { DestinationName, SourceName } from "./Names.ts";
@@ -71,6 +80,24 @@ export class Destination extends Schema.Class<Destination>(
   via: Schema.optionalKey(Schema.Literal("listen")),
 }) {}
 
+/** The keys a source takes. */
+const sourceFields = { verify: Schema.optionalKey(Schema.Json) };
+
+/**
+ * What is said of a source. Only how it is verified, for now, and that
+ * kept as written: a preset's name, or an object (`{ as: "stripe", mode:
+ * "report" }`). Absent: its webhooks are not verified.
+ *
+ * Any other key is kept too, as JSON, rather than dropped: a misspelt
+ * `verfiy` dropped here would be a source that silently does not verify.
+ * Whoever applies routing refuses a key a source does not take, naming it
+ * (`unknownKeys`), so none is ever stored.
+ */
+export const Source = Schema.StructWithRest(Schema.Struct(sourceFields), [
+  Schema.Record(Schema.String, Schema.Json),
+]);
+export type Source = typeof Source.Type;
+
 /** Webhooks from `source` are sent to `destination`. */
 export class Connection extends Schema.Class<Connection>(
   "@durablehooks/routing/Connection",
@@ -96,18 +123,107 @@ const RoutingFields = Schema.Struct({
   // destination that quietly disappears is worse than an error.
   destinations: Schema.Record(Schema.String, Destination),
   connections: Schema.Array(Connection),
+  /**
+   * Sources by name, checked below as destinations are. Absent: none is
+   * said anything of, so routing stored before the key existed reads, and
+   * writes back, as it did.
+   */
+  sources: Schema.optionalKey(Schema.Record(Schema.String, Source)),
 });
 
-const isDestinationName = Schema.is(DestinationName);
+/** The keys each part of routing takes, as a config file writes it. */
+const known = {
+  routing: Object.keys(RoutingFields.fields),
+  destination: Object.keys(Destination.fields),
+  connection: Object.keys(Connection.fields),
+  source: Object.keys(sourceFields),
+} as const;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** One key routing does not take, where it is, and what is taken there. */
+export interface UnknownKey {
+  /** Where it is, as a config file writes it: `sources.stripe`. Empty at the top. */
+  readonly at: string;
+  readonly key: string;
+  /** Which part of routing it is in: a source, a destination, a connection. */
+  readonly part: keyof typeof known;
+  readonly known: ReadonlyArray<string>;
+  /** Which key, and the keys there are, without where. */
+  readonly problem: string;
+  /** Said whole: where, which key, and the keys there are. */
+  readonly message: string;
+}
+
+const unknownIn = (
+  value: unknown,
+  part: keyof typeof known,
+  at: string,
+): ReadonlyArray<UnknownKey> => {
+  if (!isObject(value)) {
+    return [];
+  }
+  const taken = known[part];
+  const where = at === "" ? "" : `${at}: `;
+  const which = part === "routing" ? "routing" : `a ${part}`;
+  return Object.keys(value)
+    .filter((key) => !taken.includes(key))
+    .map((key) => {
+      const problem = `"${key}" is not a key ${which} takes. It takes ${taken.join(", ")}.`;
+      return { at, key, part, known: taken, problem, message: where + problem };
+    });
+};
 
 /**
- * Every destination has a well-formed name, every connection names a
- * destination that exists, and no connection is repeated.
+ * Every key in routing, as written, that routing does not take: at the
+ * top, in a destination, a connection or a source. A Schema drops a key
+ * it does not know, and a misspelt one (`verfiy`, `timeoutSecond`,
+ * `source` for `sources`) would be a setting silently not applied, so a
+ * config file is refused for any (`dh apply`), and routing to apply for
+ * one in a source wherever it is applied (`sources` keeps them, the rest
+ * never reach the server). What is inside `verify` is the signatures
+ * context's to check.
+ */
+export const unknownKeys = (input: unknown): ReadonlyArray<UnknownKey> => {
+  if (!isObject(input)) {
+    return [];
+  }
+  const entries = (value: unknown) =>
+    isObject(value) ? Object.entries(value) : [];
+  return [
+    ...unknownIn(input, "routing", ""),
+    ...entries(input["destinations"]).flatMap(([name, destination]) =>
+      unknownIn(destination, "destination", `destinations.${name}`),
+    ),
+    ...(Array.isArray(input["connections"])
+      ? input["connections"].flatMap((connection: unknown, index) =>
+          unknownIn(connection, "connection", `connections[${index}]`),
+        )
+      : []),
+    ...entries(input["sources"]).flatMap(([name, source]) =>
+      unknownIn(source, "source", `sources.${name}`),
+    ),
+  ];
+};
+
+const isDestinationName = Schema.is(DestinationName);
+const isSourceName = Schema.is(SourceName);
+
+/**
+ * Every destination and every source has a well-formed name, every
+ * connection names a destination that exists, and no connection is
+ * repeated.
  */
 const consistent = Schema.makeFilter((routing: typeof RoutingFields.Type) => {
   for (const name of Object.keys(routing.destinations)) {
     if (!isDestinationName(name)) {
       return `destination "${name}": a name is lower-case letters, digits, - or _, at most 63 characters`;
+    }
+  }
+  for (const name of Object.keys(routing.sources ?? {})) {
+    if (!isSourceName(name)) {
+      return `source "${name}": a name is lower-case letters, digits, - or _, at most 63 characters`;
     }
   }
   const seen = new Set<string>();
@@ -153,6 +269,24 @@ export class RoutingDefinition extends Schema.Class<RoutingDefinition>(
       timeoutSeconds: destination.timeoutSeconds ?? defaultTimeoutSeconds,
       via: destination.via ?? "dispatch",
     };
+  }
+
+  /**
+   * How this source is verified, exactly as it was written, or `undefined`
+   * when routing says nothing of it: its webhooks are then not verified.
+   * Read by the signatures context, never here.
+   */
+  verifyOf(source: SourceName): Schema.Json | undefined {
+    const sources = this.sources;
+    if (sources === undefined || !Object.hasOwn(sources, source)) {
+      return undefined;
+    }
+    return sources[source]?.verify;
+  }
+
+  /** The names `sources` says something of. */
+  get sourceNames(): ReadonlyArray<SourceName> {
+    return Object.keys(this.sources ?? {}).filter(isSourceName);
   }
 
   /** Where a webhook from this source is to be sent. Empty when nowhere. */

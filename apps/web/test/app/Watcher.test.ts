@@ -188,14 +188,23 @@ const watchingFrom = (after: number, heartbeatSeconds = 3600) =>
 
 const live = { _tag: "Freshness", freshness: "live" } as const;
 const polling = { _tag: "Freshness", freshness: "polling" } as const;
-const pushed = (deliveries: boolean, routing: boolean, presence = false) =>
-  ({ _tag: "Pushed", reads: { deliveries, routing, presence } }) as const;
+const pushed = (
+  deliveries: boolean,
+  routing: boolean,
+  presence = false,
+  verification = false,
+) =>
+  ({
+    _tag: "Pushed",
+    reads: { deliveries, routing, presence, verification },
+  }) as const;
 /** What a stream that starts with a gap behind it reads: everything. */
-const everything = pushed(true, true, true);
+const everything = pushed(true, true, true, true);
+/** Routing and verification are read on the same ticks of polling. */
 const polled = (deliveries: boolean, routing: boolean) =>
   ({
     _tag: "Polled",
-    reads: { deliveries, routing, presence: false },
+    reads: { deliveries, routing, presence: false, verification: routing },
   }) as const;
 
 describe("Watcher", () => {

@@ -42,9 +42,9 @@ export const ciDeployPermissions = [
   "Queues Write",
   // Write, not Read, though nothing in the store is changed: a Worker with
   // a Secrets Store binding is refused from a token that can only read.
-  // The admin, API and notifier Workers bind the operators' list, and CI
-  // reads the state store's credentials by binding them to a preview
-  // Worker.
+  // The admin, API and notifier Workers bind the operators' list, the
+  // environment Worker the secrets key, and CI reads the state store's
+  // credentials by binding them to a preview Worker.
   "Secrets Store Write",
 ] as const satisfies ReadonlyArray<PermissionGroupName>;
 

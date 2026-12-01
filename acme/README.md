@@ -18,13 +18,17 @@ environment. A run:
 1. makes sure its environment's routing is what its scenarios need, through
    the public API, and replaces it if not (an answer kept ten minutes);
 2. learns where ingest is and the environment's address, from the API;
-3. **sends** one event of each scenario asked for to the environment's
+3. if it was asked for `verified` or `forged`, makes sure the sources the
+   service verifies are set up (below), and leaves those two out if they
+   cannot be;
+4. **sends** one event of each scenario asked for to the environment's
    ingest address, signed as Stripe and GitHub sign, each named by the
    minute, its scenario and a random suffix, and kept in the ledger before
    it is sent;
-4. says what it sent, by name, and what it could not send and why. If it
+5. says what it sent, by name, and what it could not send and why. If it
    could send nothing (the routing could not be confirmed, ingest's
-   address could not be learnt, there is no signing secret), it is a 503
+   address could not be learnt, there is no signing secret, or it was
+   asked only for scenarios the service cannot be sent yet), it is a 503
    with Acme's own sentence for why, and nothing is kept.
 
 Every minute a cron tick, which sends nothing:
@@ -65,10 +69,80 @@ once, and the run says it was not sent.
 
 The scenarios are in `src/scenarios/`, one file each; adding coverage is
 adding a file and listing it in `Scenarios.ts`. A round is one event of
-each of the eight; the service's API is read back for every event. A run or
-a tick makes at most 40 fetches to the service: a round makes about a
-dozen, and each event's checks a few more, spread over the ticks while it
-is open.
+each of the ten; the service's API is read back for every event. A run or
+a tick makes at most 40 fetches to the service: a round makes under twenty
+(a few more the first time, to set the verifying sources' secrets), and
+each event's checks a few more, spread over the ticks while it is open.
+
+## Signatures
+
+Two scenarios hold the service to what it promises of a source it
+verifies. Each has a source of its own that routing says verifies as Stripe
+(`sources: { verified: { verify: "stripe" } }`, in `enforce` mode); every
+other source does not verify, so its provider's signature still arrives as
+it was sent, which `intact` checks. Every delivery also carries the
+service's own `webhook-*` headers, whatever its source; the other scenarios
+pass them over.
+
+- **`verified`**: a webhook signed as Stripe signs, with the
+  source's secret. Ingest answers 200; the receiver answers the first
+  attempt 500, so it is retried, and the second 200. Every attempt must
+  carry a `Stripe-Signature` made when that attempt was sent, which
+  Stripe's own check accepts with the source's secret (its five minutes
+  counted to when the attempt arrived), later than the attempt before it;
+  the service's own signature (`webhook-id`, `webhook-timestamp`,
+  `webhook-signature`, checked as the Standard Webhooks specification says
+  with the destination's signing secret), as fresh, under the same
+  `webhook-id` each time; and `x-durablehooks-verified: true`. The retry is
+  the point: a provider's signature forwarded as it was sent is too old for
+  the provider's check by the time a late retry arrives.
+- **`forged`**: a webhook signed as Stripe signs, then its body
+  changed, as a forger who altered an amount would send it. Ingest must
+  answer 401, naming the request it held; nothing may arrive at the
+  receiver its source is connected to by the event's deadline; and the API
+  must have the request held (failed verification, `enforce`) with no
+  delivery. One that arrives is wrong, and says it was a forged webhook
+  delivered. A 401 that does not name the request is wrong too, said at
+  the deadline, so a forged webhook delivered after it is still said.
+
+**The secrets.** A verifying source's secret is Acme's own: `whsec_` and the
+hex of an HMAC of the source's name under the signing secret the stack
+keeps, so it is never a setting and every deploy derives the same. Acme
+sets it on the source (`PUT .../sources/<source>/secret`) when the API's
+list of secrets (`GET .../secrets`) shows another by its last four, and
+reads the destination's signing secret (`GET
+.../destinations/verified/secret`) to check the service's signature on what
+arrives; a receiver in an isolate that has not read it reads it itself,
+waiting a few seconds at most, and reads it again before it says a
+signature does not verify, since the one it kept may have been rolled
+since. An attempt it could not check, or kept no record of
+the signatures on, is said as Acme's failing, not the service's, and the
+step says which attempts it did check. Neither secret is written to the ledger
+or a log. A stack that lost its state, and so its signing secret, sets new
+ones; events in flight then are lost to the event token anyway.
+
+**A service that is behind.** Acme and the service are deployed apart. If
+the service refuses routing with `sources`, which it does with a 400 (the
+API's answer to routing it will not take), Acme applies the routing every
+other scenario needs without these two. Any other refusal of routing (a
+401, a 403, a 429, a 5xx) says nothing of `sources`: it is Acme's setup
+failing, the run sends nothing, and no routing is changed, so a retry of
+`verified` still pending never goes out under routing without `verify`.
+If it keeps the routing and drops
+`sources`, or a secret's endpoint answers 404, the service does not verify
+sources yet. Either way, and when Acme could not finish setting them up
+(no answer, its fetches for the run spent), a run does not send the two,
+so nothing of them is judged and nothing is wrong. It sends every other
+scenario it was asked for as ever, and says why it left them out ("Acme
+did not send verified and forged: not yet available on this service, …");
+one asked only for them sends nothing and says the same, as a 503. Until
+a run sends them, the report's line for each starts with why: "Not sent:
+not yet available on this service, …" or "Not sent: Acme could not set up
+its verifying sources, which is Acme's failing, not the service's …".
+
+A forged event is sent as any other: a run lists it among what it sent,
+though ingest answers it 401, and its check reads the request back from
+the API like every event's.
 
 ## Settings
 

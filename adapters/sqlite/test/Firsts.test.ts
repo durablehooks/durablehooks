@@ -1,12 +1,15 @@
 /**
  * Whether a request or a delivery is an environment's first, on real
  * SQLite, through the use cases that store them: the first request stored
- * is, every later one is not, whatever order they are asked in; the first
+ * is, every later one is not, whatever order they are asked in; a test
+ * event and a held webhook neither are nor hold the place of one, and a
+ * held webhook released by a check again counts from then on; the first
  * delivery to be delivered is, which need not be the first made, and one
  * pending, failed or unknown never is.
  */
 import { describe, expect } from "bun:test";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
+import { Rechecks } from "@durablehooks/delivery/application/Rechecks";
 import { Requests } from "@durablehooks/delivery/application/Requests";
 import {
   type AttemptOutcome,
@@ -14,6 +17,7 @@ import {
 } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import * as DeliveryId from "@durablehooks/delivery/domain/DeliveryId";
+import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { it } from "@durablehooks/testing/it";
 import { DateTime, Effect } from "effect";
 import { SecureRandom } from "effect/crypto";
@@ -42,6 +46,34 @@ const receive = Effect.gen(function* () {
   const requests = yield* Requests;
   return yield* requests.receive(receiveInput({ targets: [billing] }));
 });
+
+/** A webhook whose signature failed under `enforce`: stored and held. */
+const held = new Verification({
+  status: "failed",
+  mode: "enforce",
+  reason: "NoMatch",
+  scheme: "stripe",
+  check: {
+    steps: [],
+    verdict: { _tag: "Failed", reason: { _tag: "NoMatch" } },
+  },
+});
+
+const receiveHeld = Effect.gen(function* () {
+  const requests = yield* Requests;
+  return yield* requests.receive(
+    receiveInput({ targets: [billing], verification: held }),
+  );
+});
+
+const receiveTest = Effect.gen(function* () {
+  const requests = yield* Requests;
+  return yield* requests.receive(
+    receiveInput({ targets: [billing], test: true }),
+  );
+});
+
+const nothingSaid = { first: false, earlierAt: null };
 
 /** Claims a delivery and reports an attempt, as the dispatcher does. */
 const attempt = (deliveryId: DeliveryId.DeliveryId, outcome: AttemptOutcome) =>
@@ -92,6 +124,54 @@ describe("Firsts", () => {
         });
         expect(yield* Firsts.ofRequest(first.request.id)).toEqual({
           first: true,
+        });
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "a test event and a held webhook are not the first, nor hold the place of one",
+    () =>
+      Effect.gen(function* () {
+        const test = yield* receiveTest;
+        const heldBack = yield* receiveHeld;
+        yield* TestClock.adjust("1 minute");
+        const taken = yield* receive;
+
+        expect(heldBack.request.held).toBe(true);
+        expect(yield* Firsts.ofRequest(test.request.id)).toEqual(nothingSaid);
+        expect(yield* Firsts.ofRequest(heldBack.request.id)).toEqual(
+          nothingSaid,
+        );
+        expect(yield* Firsts.ofRequest(taken.request.id)).toEqual({
+          first: true,
+        });
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "a held webhook released by a check again counts from then on, in its place",
+    () =>
+      Effect.gen(function* () {
+        const start = DateTime.toEpochMillis(yield* DateTime.now);
+        const heldBack = yield* receiveHeld;
+        yield* TestClock.adjust("1 minute");
+        const taken = yield* receive;
+        expect(yield* Firsts.ofRequest(taken.request.id)).toEqual({
+          first: true,
+        });
+
+        const rechecks = yield* Rechecks;
+        const checked = yield* rechecks.checkAgain(heldBack.request.id, () =>
+          Effect.succeed({ verification: null, targets: [billing] }),
+        );
+        expect(checked.outcome).toBe("released");
+
+        expect(yield* Firsts.ofRequest(heldBack.request.id)).toEqual({
+          first: true,
+        });
+        expect(yield* Firsts.ofRequest(taken.request.id)).toEqual({
+          first: false,
+          earlierAt: at(start),
         });
       }).pipe(Effect.provide(TestLayer)),
   );

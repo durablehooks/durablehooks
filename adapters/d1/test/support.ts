@@ -11,7 +11,11 @@
 import { Access } from "@durablehooks/tenancy/application/Access";
 import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
-import { EnvironmentStore } from "@durablehooks/tenancy/application/EnvironmentStore";
+import {
+  EnvironmentStore,
+  EnvironmentStoreGone,
+  EnvironmentStoreUnavailable,
+} from "@durablehooks/tenancy/application/EnvironmentStore";
 import { Find } from "@durablehooks/tenancy/application/Find";
 import { InvitationMails } from "@durablehooks/tenancy/application/InvitationMails";
 import { Mailer, MailNotSent } from "@durablehooks/tenancy/application/Mailer";
@@ -22,10 +26,15 @@ import { Operators } from "@durablehooks/tenancy/application/Operators";
 import { People } from "@durablehooks/tenancy/application/People";
 import { SignInPolicy } from "@durablehooks/tenancy/application/SignInPolicy";
 import { SignUpAllowlist } from "@durablehooks/tenancy/application/SignUpAllowlist";
+import { SecretsKeyRotation } from "@durablehooks/tenancy/application/SecretsKeyRotation";
 import { TenantDirectory } from "@durablehooks/tenancy/application/TenantDirectory";
 import { WorkspaceRepository } from "@durablehooks/tenancy/application/WorkspaceRepository";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
 import type { AccountMail } from "@durablehooks/tenancy/domain/AccountMail";
+import type {
+  KeyInUse,
+  NotAskedReason,
+} from "@durablehooks/tenancy/domain/KeyRotation";
 import { Member } from "@durablehooks/tenancy/domain/Member";
 import { SignedInUser } from "@durablehooks/tenancy/domain/Principal";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
@@ -272,6 +281,9 @@ export const operator = new Operator({
 /**
  * The store of a test: whether each environment is suspended, which were
  * purged, every call in order, and a switch to make the next calls fail.
+ * Of the secrets key: the versions it runs with, how many secrets each
+ * environment holds under an older one and how many do not decrypt, which
+ * environments refuse and why, and how many were asked at once at most.
  */
 export class TestStore extends Context.Service<
   TestStore,
@@ -280,6 +292,17 @@ export class TestStore extends Context.Service<
     readonly purged: Ref.Ref<ReadonlyArray<EnvironmentId>>;
     readonly calls: Ref.Ref<ReadonlyArray<string>>;
     readonly broken: Ref.Ref<boolean>;
+    readonly keys: Ref.Ref<{
+      readonly sealing: number;
+      readonly keys: ReadonlyArray<KeyInUse>;
+    }>;
+    readonly underOlderKey: Ref.Ref<ReadonlyMap<EnvironmentId, number>>;
+    readonly unreadable: Ref.Ref<ReadonlyMap<EnvironmentId, number>>;
+    readonly refusing: Ref.Ref<
+      ReadonlyMap<EnvironmentId, NotAskedReason | "gone">
+    >;
+    readonly inFlight: Ref.Ref<number>;
+    readonly mostAtOnce: Ref.Ref<number>;
   }
 >()("@durablehooks/d1/test/TestStore") {
   static readonly layer = Layer.effect(
@@ -289,6 +312,23 @@ export class TestStore extends Context.Service<
       purged: Ref.make<ReadonlyArray<EnvironmentId>>([]),
       calls: Ref.make<ReadonlyArray<string>>([]),
       broken: Ref.make(false),
+      keys: Ref.make<{
+        readonly sealing: number;
+        readonly keys: ReadonlyArray<KeyInUse>;
+      }>({
+        sealing: 2,
+        keys: [
+          { version: 1, fingerprint: "1111aaaa2222bbbb" },
+          { version: 2, fingerprint: "3333cccc4444dddd" },
+        ],
+      }),
+      underOlderKey: Ref.make<ReadonlyMap<EnvironmentId, number>>(new Map()),
+      unreadable: Ref.make<ReadonlyMap<EnvironmentId, number>>(new Map()),
+      refusing: Ref.make<ReadonlyMap<EnvironmentId, NotAskedReason | "gone">>(
+        new Map(),
+      ),
+      inFlight: Ref.make(0),
+      mostAtOnce: Ref.make(0),
     }),
   );
 }
@@ -304,6 +344,21 @@ const EnvironmentStoreTest = Layer.effect(
           return yield* new PersistenceError({
             operation: `EnvironmentStore.${name}`,
             cause: "the store is down",
+          });
+        }
+      });
+    /** Records the call, and fails it as the environment refuses, if it does. */
+    const refused = (name: string, id: EnvironmentId) =>
+      Effect.gen(function* () {
+        yield* Ref.update(test.calls, (all) => [...all, `${name} ${id}`]);
+        const refusal = (yield* Ref.get(test.refusing)).get(id);
+        if (refusal === "gone") {
+          return yield* new EnvironmentStoreGone({ environmentId: id });
+        }
+        if (refusal !== undefined) {
+          return yield* new EnvironmentStoreUnavailable({
+            environmentId: id,
+            reason: refusal,
           });
         }
       });
@@ -333,6 +388,29 @@ const EnvironmentStoreTest = Layer.effect(
           yield* call("purge", id);
           yield* Ref.update(test.purged, (all) => [...all, id]);
         }),
+      secretsKeys: (id) =>
+        Effect.gen(function* () {
+          yield* refused("secretsKeys", id);
+          return yield* Ref.get(test.keys);
+        }),
+      resealSecrets: (id) =>
+        Effect.gen(function* () {
+          const now = yield* Ref.updateAndGet(test.inFlight, (n) => n + 1);
+          yield* Ref.update(test.mostAtOnce, (most) => Math.max(most, now));
+          // Lets the others of the page start meanwhile.
+          yield* Effect.yieldNow;
+          yield* Ref.update(test.inFlight, (n) => n - 1);
+          yield* refused("resealSecrets", id);
+          // Re-encrypted once; a second time there is nothing to do.
+          const resealed = yield* Ref.modify(test.underOlderKey, (all) => [
+            all.get(id) ?? 0,
+            new Map([...all].filter(([key]) => key !== id)),
+          ]);
+          return {
+            resealed,
+            unreadable: (yield* Ref.get(test.unreadable)).get(id) ?? 0,
+          };
+        }),
     });
   }),
 );
@@ -352,6 +430,7 @@ export const controlPlaneLayerWith = <R = never>(
     SignInPolicy.layer(configuredAllowlist),
     People.layer,
     TenantDirectory.layer,
+    SecretsKeyRotation.layer,
     Find.layer,
   ).pipe(
     Layer.provideMerge(OperatorLog.layer),
