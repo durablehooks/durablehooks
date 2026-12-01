@@ -28,7 +28,7 @@ import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
 import { InvitationId } from "@durablehooks/tenancy/domain/Invitation";
 import type { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
-import { Effect, Schema } from "effect";
+import { DateTime, Effect, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as StageFiles from "../support/StageFiles.ts";
@@ -493,6 +493,17 @@ test(
     });
 
     expect(third.invitation.id).toBe(second.invitation.id);
+    // Sent again, it works for 7 days from then, written on its own row.
+    const sevenDays = 7 * 24 * 60 * 60 * 1000;
+    const left =
+      DateTime.toEpochMillis(third.invitation.expiresAt) - Date.now();
+    expect(left).toBeGreaterThan(sevenDays - 60_000);
+    expect(left).toBeLessThanOrEqual(sevenDays);
+    expect(
+      DateTime.toEpochMillis(third.invitation.expiresAt),
+    ).toBeGreaterThanOrEqual(
+      DateTime.toEpochMillis(second.invitation.expiresAt),
+    );
     expect(fourth._tag).toBe("InvitedRecently");
     expect(fourth.message).toBe(
       "This address was already invited a moment ago. Try again in an hour.",

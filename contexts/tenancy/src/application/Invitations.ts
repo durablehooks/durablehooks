@@ -35,10 +35,10 @@
  * member. The replacing revokes exactly the invitations that were read and
  * checked, by identifier, and the sign-in system makes no invitation while
  * another is pending for the address, so one made between the read and
- * the write stands, and the invite is `InvitedMeanwhile`. Sending again is
- * checked the same way: the sign-in system finds the pending invitation by
- * address, and if that is not the one checked nothing is mailed and it is
- * `InvitationNotFound`.
+ * the write stands, and the invite is `InvitedMeanwhile`. Sending again
+ * extends exactly the invitation checked, by identifier, only while it is
+ * still pending with the role checked; otherwise nothing changes, nothing
+ * is mailed, and it is `InvitationNotFound`.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -48,6 +48,7 @@ import {
   AcceptedInvitation,
   type InvitationId,
   InvitationState,
+  invitationLifetime,
   invitationLink,
   type MailSent,
   PendingInvitation,
@@ -397,15 +398,25 @@ export class Invitations extends Context.Service<
           workspaceId,
         );
         const stored = yield* pendingInWorkspace(workspaceId, role, id);
+        const expiresAt = DateTime.addDuration(
+          yield* DateTime.now,
+          invitationLifetime,
+        );
         return yield* mailed(
           stored.email,
           repository
-            .sendAgain({ workspaceId, email: stored.email, role: stored.role })
+            .sendAgain({
+              id: stored.id,
+              workspaceId,
+              role: stored.role,
+              expiresAt,
+            })
             .pipe(
-              // The sign-in system finds the pending invitation by address:
-              // one that is not the invitation checked is not mailed.
-              Effect.flatMap((id) =>
-                id === stored.id ? Effect.succeed(id) : notInWorkspace,
+              // Only the invitation checked, still as it was checked: one
+              // revoked, answered or replaced since is not extended, and
+              // nothing is mailed.
+              Effect.flatMap((written) =>
+                written ? Effect.succeed(stored.id) : notInWorkspace,
               ),
             ),
         );

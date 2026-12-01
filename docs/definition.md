@@ -358,14 +358,15 @@ Each ends in something that runs.
 - **What is left of the race in inviting.** Replacing revokes exactly
   the invitations it checked, by identifier, and the sign-in system makes
   none while another is pending, so a higher-role invitation made in
-  between stands. What D1 still cannot close: the sign-in system's own
-  "none pending, so insert" is two statements, so two invitations made for
-  one address at the same instant can both stand; and sending again asks
-  it by address, so if the invitation checked was revoked a moment before,
-  it extends another pending one's 7 days, or, with none, makes a new one
-  with the checked role, which the caller may give. Neither is mailed, and
-  the caller is told the invitation is not there. All of it is within a
-  workspace whose invitations the caller may already manage.
+  between stands; sending again extends only the invitation checked, by
+  identifier, in one conditional write. What D1 still cannot close: the
+  sign-in system's own "none pending, so insert" is two statements, so two
+  invitations made for one address at the same instant can both stand.
+  And replacing revokes before it makes: if making the new one then fails,
+  or another was made meanwhile (`InvitedMeanwhile`), the old one is
+  already revoked and its link dead until someone invites the address
+  again. All of it is within a workspace whose invitations the caller may
+  already manage.
 - **Anyone can use up an address's tries.** The fifteen are counted for
   the address, not for whoever asks, so sixteen wrong codes from anyone
   hold off its owner's confirmation or reset until the hour is over. This

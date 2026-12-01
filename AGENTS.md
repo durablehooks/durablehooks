@@ -674,8 +674,13 @@ tests set. The API, ingest and admin Workers all read that switch.
   is pending, so one made between the read and the write stands and the
   invite is `InvitedMeanwhile` (409). An invitation's role never changes
   once made, which is what makes revoking by identifier sound. Sending
-  again asks the plugin by address, so an answer naming another invitation
-  than the one checked mails nothing and is `InvitationNotFound`. Only
+  again is the one write to an invitation that does not go through the
+  plugin, which resends only by address (and with nothing pending makes a
+  new one): `InvitationRepositoryD1.sendAgain` gives the row checked a new
+  expiry in one conditional statement, only while its identifier,
+  workspace, `pending` status and role still match; no row written is
+  `InvitationNotFound`, with nothing changed or mailed. Nothing else about
+  an invitation is written directly. Only
   the account with the invited address, confirmed, may read or answer
   one: anyone else is answered `InvitationNotFound` exactly as for an
   identifier that never was, and an unconfirmed account

@@ -19,6 +19,7 @@ import { Access } from "@durablehooks/tenancy/application/Access";
 import { AccountMails } from "@durablehooks/tenancy/application/AccountMails";
 import { ClientLimits } from "@durablehooks/tenancy/application/ClientLimits";
 import { InvitationMails } from "@durablehooks/tenancy/application/InvitationMails";
+import { InvitationRepository } from "@durablehooks/tenancy/application/InvitationRepository";
 import { Invitations } from "@durablehooks/tenancy/application/Invitations";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
@@ -128,7 +129,7 @@ const SignInStandIn = Layer.unwrap(
       // As the organization plugin does with nothing replaced for it
       // (`cancelPendingInvitationsOnReInvite` off): no invitation is made
       // while one is pending for the address.
-      invite: ({ organizationId, email, role, resend }) =>
+      invite: ({ organizationId, email, role }) =>
         Effect.gen(function* () {
           yield* first;
           const now = yield* DateTime.now;
@@ -137,13 +138,7 @@ const SignInStandIn = Layer.unwrap(
             sql`select "id" from "invitation" where "organizationId" = ${organizationId} and "email" = ${email} and "status" = 'pending' and "expiresAt" > ${iso(now)}`,
           );
           const existing = pending[0];
-          if (resend && existing !== undefined) {
-            yield* db.run(
-              sql`update "invitation" set "expiresAt" = ${expiresAt} where "id" = ${existing.id}`,
-            );
-            return { id: existing.id };
-          }
-          if (!resend && existing !== undefined) {
+          if (existing !== undefined) {
             return yield* new InvitationRepositoryD1.AlreadyInvited();
           }
           const id = `inv${yield* Ref.updateAndGet(made, (n) => n + 1)}`;
@@ -183,7 +178,19 @@ const SignInStandIn = Layer.unwrap(
           sql`update "invitation" set "status" = 'rejected' where "id" = ${id}`,
         ),
     };
-    return InvitationRepositoryD1.layer(signIn);
+    // Sending again writes the row itself, never through the sign-in
+    // system, so what happens meanwhile happens just before that write.
+    return Layer.effect(
+      InvitationRepository,
+      Effect.gen(function* () {
+        const inner = yield* InvitationRepository;
+        return InvitationRepository.of({
+          ...inner,
+          sendAgain: (input) =>
+            Effect.andThen(Effect.orDie(first), inner.sendAgain(input)),
+        });
+      }),
+    ).pipe(Layer.provide(InvitationRepositoryD1.layer(signIn)));
   }),
 );
 
@@ -427,11 +434,19 @@ describe("Invitations", () => {
   );
 
   it.effect(
-    "sending again mails nothing when the pending invitation is not the one checked",
+    "sending again extends only the invitation checked: one replaced or revoked meanwhile is not extended, another is untouched, nothing is mailed",
     () =>
       Effect.gen(function* () {
         yield* acmeWithPeople;
         const first = yield* invite("mara", "nia@example.com", "member");
+        const row = (id: string) =>
+          Effect.gen(function* () {
+            const db = yield* ControlDatabase;
+            return yield* db.all<{ status: string; expiresAt: string }>(
+              sql`select "status", "expiresAt" from "invitation" where "id" = ${id}`,
+            );
+          });
+        yield* TestClock.adjust("1 day");
         yield* Ref.set(
           yield* Meanwhile,
           Effect.gen(function* () {
@@ -459,7 +474,41 @@ describe("Invitations", () => {
 
         expect(again._tag).toBe("InvitationNotFound");
         expect((yield* mailed).length).toBe(mailedBefore);
+        // The one checked stays revoked, with its old expiry; the other
+        // pending one is as it was made.
+        expect(yield* row(first.invitation.id)).toEqual([
+          {
+            status: "canceled",
+            expiresAt: iso(first.invitation.expiresAt),
+          },
+        ]);
+        expect((yield* row("inv_other"))[0]?.expiresAt).toBe(
+          iso(
+            DateTime.addDuration(
+              DateTime.makeUnsafe(start + day),
+              Duration.days(7),
+            ),
+          ),
+        );
       }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("sending again gives the invitation checked 7 days from now", () =>
+    Effect.gen(function* () {
+      yield* acmeWithPeople;
+      const first = yield* invite("mara", "nia@example.com", "member");
+      yield* TestClock.adjust("2 days");
+      const again = yield* as("mara", (caller) =>
+        Effect.flatMap(Invitations, (use) =>
+          use.sendAgain(caller, acme, first.invitation.id),
+        ),
+      );
+      expect(again.invitation.id).toBe(first.invitation.id);
+      expect(DateTime.toEpochMillis(again.invitation.expiresAt) - start).toBe(
+        9 * day,
+      );
+      expect(again.mail).toBe("sent");
+    }).pipe(Effect.provide(TestLayer)),
   );
 
   it.effect(

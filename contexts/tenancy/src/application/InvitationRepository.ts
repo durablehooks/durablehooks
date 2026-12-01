@@ -15,7 +15,8 @@
  * revoked nor replaced (`InvitedMeanwhile`). An invitation's role never
  * changes once it is made, which is what makes revoking by identifier
  * sound. Sending one again keeps the invitation and gives it 7 days from
- * then.
+ * then, written by identifier on its row (the one exception to writing
+ * through the sign-in system: see `sendAgain`).
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import {
@@ -119,15 +120,19 @@ export class InvitationRepository extends Context.Service<
     }) => Effect.Effect<InvitationId, InvitedMeanwhile | PersistenceError>;
 
     /**
-     * Gives the address's pending invitation to the workspace 7 days from
-     * now, and says which invitation that was: the caller checks it is the
-     * one it meant.
+     * Gives the invitation `id` a new expiry, `expiresAt`, only while it is
+     * still pending, of `workspaceId`, with `role`: one conditional write
+     * by identifier, and says whether it wrote. The one write to an
+     * invitation that is not the sign-in system's own: it offers sending
+     * again only by address, which could extend, or make, another
+     * invitation than the one checked, and `Access` has already decided.
      */
     readonly sendAgain: (input: {
+      readonly id: InvitationId;
       readonly workspaceId: WorkspaceId;
-      readonly email: string;
       readonly role: WorkspaceRole;
-    }) => Effect.Effect<InvitationId, PersistenceError>;
+      readonly expiresAt: DateTime.Utc;
+    }) => Effect.Effect<boolean, PersistenceError>;
 
     readonly revoke: (
       id: InvitationId,

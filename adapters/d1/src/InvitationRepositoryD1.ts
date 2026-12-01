@@ -17,6 +17,17 @@
  * one is pending for the address (`AlreadyInvited`), so one made since the
  * check stands, and this answers `InvitedMeanwhile`.
  *
+ * Sending one again is the one write this makes itself, on the
+ * invitation's row: the sign-in system resends only by address, which
+ * could extend, or with nothing pending make, another invitation than the
+ * one the use case checked, and it offers nothing by identifier. One
+ * conditional statement gives the row its new expiry only while its
+ * identifier, workspace, `pending` status and role are still those
+ * checked. The sign-in system's resend writes that one column and nothing
+ * else (no hook, and its mail is not configured: ours is sent), so for a
+ * row that matches the two are the same. Nothing else about an invitation
+ * is ever written here directly.
+ *
  * Dates are ISO 8601 text, as Better Auth writes them on SQLite, so "not
  * past its time" is compared as text with the time now in the same form.
  * A stored role that names none of ours is read as `member`, the least.
@@ -69,15 +80,13 @@ const invitedMeanwhile = new InvitedMeanwhile({
 export interface SignInInvitations {
   /**
    * Invites `email` to the organization with `role`, failing with
-   * `AlreadyInvited` while one is pending for it (`resend` false), or gives
-   * the pending one a new lifetime (`resend` true). Answers the
+   * `AlreadyInvited` while one is pending for it. Answers the
    * invitation's identifier.
    */
   readonly invite: (input: {
     readonly organizationId: string;
     readonly email: string;
     readonly role: WorkspaceRole;
-    readonly resend: boolean;
   }) => Effect.Effect<{ readonly id: string }, unknown>;
   readonly cancel: (invitationId: string) => Effect.Effect<unknown, unknown>;
   readonly accept: (invitationId: string) => Effect.Effect<unknown, unknown>;
@@ -255,7 +264,6 @@ export const layer = (signIn: SignInInvitations) =>
               organizationId: input.workspaceId,
               email: input.email,
               role: input.role,
-              resend: false,
             })
             .pipe(
               Effect.catchIf(
@@ -280,17 +288,24 @@ export const layer = (signIn: SignInInvitations) =>
 
       const sendAgain = Effect.fn("InvitationRepository.sendAgain")(
         function* (input: {
+          readonly id: InvitationId;
           readonly workspaceId: WorkspaceId;
-          readonly email: string;
           readonly role: WorkspaceRole;
+          readonly expiresAt: DateTime.Utc;
         }) {
-          const made = yield* signIn.invite({
-            organizationId: input.workspaceId,
-            email: input.email,
-            role: input.role,
-            resend: true,
-          });
-          return yield* decodeId(made.id);
+          const written = yield* db
+            .update(invitation)
+            .set({ expiresAt: asStored(input.expiresAt) })
+            .where(
+              and(
+                eq(invitation.id, input.id),
+                eq(invitation.organizationId, input.workspaceId),
+                eq(invitation.status, "pending"),
+                eq(invitation.role, input.role),
+              ),
+            )
+            .returning({ id: invitation.id });
+          return written.length > 0;
         },
         failAs("InvitationRepository.sendAgain"),
       );

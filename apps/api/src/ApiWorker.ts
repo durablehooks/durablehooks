@@ -226,11 +226,11 @@ export default ApiWorker.make(
         ? Invitations.layer.pipe(
             Layer.provide(
               InvitationRepositoryD1.layer({
-                invite: ({ organizationId, email, role, resend }) =>
+                invite: ({ organizationId, email, role }) =>
                   asCaller((headers) =>
                     auth.api.createInvitation({
                       headers,
-                      body: { organizationId, email, role, resend },
+                      body: { organizationId, email, role },
                     }),
                   ).pipe(
                     // One pending for the address already: made by
