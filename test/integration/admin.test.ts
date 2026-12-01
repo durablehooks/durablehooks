@@ -277,7 +277,7 @@ test(
 );
 
 test(
-  "with no canary, its report is null and it has no events",
+  "with no canary, its report is null, it has no events, and there is nothing to run",
   Effect.gen(function* () {
     const { adminUrl } = yield* stack;
     const cookie = yield* operatorCookie;
@@ -292,12 +292,22 @@ test(
       headers: { cookie },
     });
 
+    const run = yield* send(`${adminUrl}/v1/canary/runs`, {
+      headers: { cookie, origin: adminUrl },
+      json: {},
+    });
+    const logged = yield* send(`${adminUrl}/v1/log?action=canary.run`, {
+      headers: { cookie },
+    });
+
     expect(report.status).toBe(200);
     expect(json(report)).toEqual({ report: null });
-    for (const sent of [events, event]) {
+    for (const sent of [events, event, run]) {
       expect(sent.status).toBe(404);
       expect(json(sent)).toMatchObject({ _tag: "CanaryNotConfigured" });
     }
+    // Nothing was attempted, so nothing is in the log.
+    expect(json(logged)).toMatchObject({ items: [] });
   }),
   Stack.timeout,
 );
@@ -434,6 +444,7 @@ test(
         "/v1/canary",
         "/v1/canary/events",
         "/v1/canary/events/x",
+        "/v1/canary/runs",
         "/v1/log?targetKind=environment&targetId=env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
         "/v1/directory/find?q=acme",
         "/v1/directory/environments/env_01JDK3V8Q2Z5X7W9B4N6M0R1TC/deliveries",

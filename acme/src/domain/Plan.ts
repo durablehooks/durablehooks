@@ -97,7 +97,10 @@ export class Plan extends Schema.Class<Plan>("acme/Plan")({
   waits: Schema.Array(Schema.Int),
   /** Once delivered, Acme replays it through the API, once. */
   replay: Schema.Boolean,
-  /** The service's API is read for it. */
+  /**
+   * The service's API is read for it: for every event sent now, and kept
+   * for those sent when only a sample of `steady` events was read.
+   */
   readApi: Schema.Boolean,
   limits: Limits,
   /**

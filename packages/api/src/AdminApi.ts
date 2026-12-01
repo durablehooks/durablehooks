@@ -22,7 +22,8 @@
  * suspended or exists at all; each change is in the operator log. An
  * operator is also shown the canary's report, if the deployment has one
  * (`CanaryGroup`): that is the canary's own account of the events it made
- * up and sent, not a tenant's data. And of the secrets key
+ * up and sent, not a tenant's data, and an operator can ask the canary to
+ * send (a run), which is in the operator log too. And of the secrets key
  * (`SecretsKeyGroup`), the versions the environment Worker runs with, each
  * by its fingerprint, never a key, and re-encrypting every environment's
  * secrets under the sealing one, which is a change, so it is logged.
@@ -102,11 +103,15 @@ import {
 } from "effect/http-api";
 import { ServiceUnavailable, Unauthorized } from "./Api.ts";
 import {
+  CanaryCannotSend,
   CanaryEvent,
   CanaryEventId,
   CanaryEventNotFound,
   CanaryEventPage,
   CanaryReport,
+  CanaryRun,
+  CanaryRunRequest,
+  CanaryUnknownScenario,
   eventsQuery,
 } from "./Canary.ts";
 
@@ -1078,23 +1083,35 @@ export class CanaryNotConfigured extends Schema.TaggedError<CanaryNotConfigured>
 /**
  * The deployment has a canary, and it could not be read: it did not answer
  * (`unreachable`), it refused the token the control plane holds
- * (`refused`), or what it said is not a report this control plane can read
- * (`unreadable`: the two are deployed apart, and one may be ahead). Nothing
- * is known about the service from this; asking again later may work.
+ * (`refused`), what it said is not a report this control plane can read
+ * (`unreadable`: the two are deployed apart, and one may be ahead), or,
+ * asked to run, it has no way to be (`unsupported`: a canary older than
+ * runs). Nothing is known about the service from this; asking again later
+ * may work. Of a run that was `unreachable` or `unreadable`, whether the
+ * canary sent anything is not known: its events will say.
  */
 export class CanaryUnreadable extends Schema.TaggedError<CanaryUnreadable>()(
   "CanaryUnreadable",
   {
-    reason: Schema.Literals(["unreachable", "refused", "unreadable"]),
+    reason: Schema.Literals([
+      "unreachable",
+      "refused",
+      "unreadable",
+      "unsupported",
+    ]),
     message: Schema.String,
   },
   { httpApiStatus: 502 },
 ) {}
 
 /**
- * Reads only. The admin Worker asks the canary each time, with the token
- * it was deployed with, and passes on what it says: the browser never
- * reaches the canary. Nothing here is in the operator log, as no read is.
+ * The canary's report and events, and runs. The admin Worker asks the
+ * canary each time, with the token it was deployed with, and passes on
+ * what it says: the browser never reaches the canary. The reads are not in
+ * the operator log, as no read is; a run is, as everything an operator
+ * does is. Its payload and answer are the canary's own (`CanaryRunRequest`,
+ * `CanaryRun`), and so are its refusals: a scenario it does not have
+ * (400), and a run it could send nothing of, in its own sentence (503).
  */
 export class CanaryGroup extends HttpApiGroup.make("canary")
   .add(
@@ -1121,6 +1138,24 @@ export class CanaryGroup extends HttpApiGroup.make("canary")
       summary(
         "Show one of the canary's events: what it expected, what arrived, and what the service says",
       ),
+    ),
+    HttpApiEndpoint.post("run", "/canary/runs", {
+      payload: CanaryRunRequest,
+      success: CanaryRun,
+      error: [
+        CanaryNotConfigured,
+        CanaryUnreadable,
+        CanaryUnknownScenario,
+        CanaryCannotSend,
+        ...unavailable,
+      ],
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "Ask the canary to send one event of each scenario named, now: of every scenario when none is",
+        description:
+          "Recorded in the operator log, with the scenarios asked for, before the canary is asked; no reason is asked for, as a run only sends webhooks into the canary's own environment. Each event sent is checked as every event is, and shows in the report and the events from now on. 502 `unsupported` is a canary too old to be asked; 502 `unreachable` or `unreadable` leaves unknown whether anything was sent.",
+      }),
     ),
   )
   .prefix("/v1")

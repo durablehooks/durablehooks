@@ -10,8 +10,8 @@
  * that can have moved, however many are open.
  *
  * An event whose arrivals look wrong is read back from the API before it
- * is closed, sampled or not; if the budget is spent it waits for the next
- * tick, open, so its report says both sides.
+ * is closed, whatever its plan says; if the budget is spent it waits for
+ * the next tick, open, so its report says both sides.
  *
  * A check is saved only over the event as it was read (`Ledger.save`): an
  * attempt that arrived while it ran leaves the event open and due, to be

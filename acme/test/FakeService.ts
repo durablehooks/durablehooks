@@ -88,6 +88,8 @@ export interface Faults {
    * the webhook and delivers it, or `not stored`, an outage.
    */
   readonly ingestUnanswered?: "stored" | "not stored";
+  /** The API answers a read of the routing with a 503. */
+  readonly routingUnavailable?: boolean;
   /** What it gets wrong of signatures. */
   readonly signatures?: SignatureFaults;
 }
@@ -224,6 +226,8 @@ export class FakeService {
     readonly onReplay?: (deliveryId: string) => void;
     /** Run after the API has read a request's deliveries, before it answers: to hold one. */
     readonly beforeRead?: () => Effect.Effect<void>;
+    /** Told of every call made to the service, by method: each is a fetch. */
+    readonly onCall?: (method: string) => void;
   }) =>
     Layer.effect(
       Service,
@@ -529,12 +533,29 @@ export class FakeService {
             return ingested;
           });
 
+        const called = (method: string) =>
+          Effect.sync(() => options.onCall?.(method));
+
         const service = Service.of({
-          ingestOrigin: Effect.succeed("https://in.example.test"),
-          address: Effect.succeed("acme-slug"),
-          routing: Ref.get(routing),
+          ingestOrigin: Effect.as(
+            called("ingestOrigin"),
+            "https://in.example.test",
+          ),
+          address: Effect.as(called("address"), "acme-slug"),
+          routing: Effect.andThen(called("routing"), () =>
+            faults.routingUnavailable === true
+              ? Effect.fail(
+                  new ServiceError({
+                    operation: "routing",
+                    status: 503,
+                    message: "The service is unavailable.",
+                  }),
+                )
+              : Ref.get(routing),
+          ),
           applyRouting: (document) =>
             Effect.gen(function* () {
+              yield* called("applyRouting");
               if (
                 options.refuseRouting !== undefined &&
                 (yield* Ref.getAndUpdate(routingRefused, (n) => n + 1)) <
@@ -563,68 +584,83 @@ export class FakeService {
               yield* Ref.set(routing, held);
               return held;
             }),
-          secrets: options.before
-            ? Effect.fail(missing("secrets"))
-            : Effect.map(Ref.get(sourceSecrets), (all) =>
-                [...all.entries()].map(([name, secret]): SecretState => ({
-                  kind: "source",
-                  name,
-                  lastFour: secret.slice(-4),
-                })),
-              ),
-          setSourceSecret: (source, secret) =>
+          secrets: Effect.andThen(called("secrets"), () =>
             options.before
-              ? Effect.fail(missing("setSourceSecret"))
-              : Ref.update(sourceSecrets, (all) =>
-                  new Map(all).set(source, Redacted.value(secret)),
+              ? Effect.fail(missing("secrets"))
+              : Effect.map(Ref.get(sourceSecrets), (all) =>
+                  [...all.entries()].map(([name, secret]): SecretState => ({
+                    kind: "source",
+                    name,
+                    lastFour: secret.slice(-4),
+                  })),
                 ),
-          destinationSecret: (destination) =>
-            options.before
-              ? Effect.fail(missing("destinationSecret"))
-              : Effect.sync(() => Redacted.make(signingSecretOf(destination))),
-          request: (requestId) =>
-            options.before
-              ? Effect.fail(missing("request"))
-              : Effect.gen(function* () {
-                  const found = (yield* Ref.get(requests)).get(requestId);
-                  if (found === undefined) {
-                    return yield* missing("request");
-                  }
-                  return new SaidRequest({
-                    verification:
-                      found.verification === null
-                        ? null
-                        : new SaidVerification({
-                            status: found.verification.status,
-                            mode: "enforce",
-                            reason: found.verification.reason,
-                          }),
-                  });
-                }),
-          send,
-          deliveries: (requestId) =>
-            Effect.map(
-              // Read, then held: what it answers is as it was when asked.
-              Effect.tap(
-                Ref.get(deliveries),
-                () => options.beforeRead?.() ?? Effect.void,
-              ),
-              (all) =>
-                [...all.values()]
-                  .filter((delivery) => delivery.requestId === requestId)
-                  .map(
-                    (delivery) =>
-                      new SaidDelivery({
-                        id: delivery.id,
-                        destination: delivery.destination,
-                        status: delivery.status,
-                        attemptCount: delivery.attempts.length,
-                        attempts: delivery.attempts,
-                      }),
+          ),
+          setSourceSecret: (source, secret) =>
+            Effect.andThen(called("setSourceSecret"), () =>
+              options.before
+                ? Effect.fail(missing("setSourceSecret"))
+                : Ref.update(sourceSecrets, (all) =>
+                    new Map(all).set(source, Redacted.value(secret)),
                   ),
+            ),
+          destinationSecret: (destination) =>
+            Effect.andThen(called("destinationSecret"), () =>
+              options.before
+                ? Effect.fail(missing("destinationSecret"))
+                : Effect.sync(() =>
+                    Redacted.make(signingSecretOf(destination)),
+                  ),
+            ),
+          request: (requestId) =>
+            Effect.andThen(called("request"), () =>
+              options.before
+                ? Effect.fail(missing("request"))
+                : Effect.gen(function* () {
+                    const found = (yield* Ref.get(requests)).get(requestId);
+                    if (found === undefined) {
+                      return yield* missing("request");
+                    }
+                    return new SaidRequest({
+                      verification:
+                        found.verification === null
+                          ? null
+                          : new SaidVerification({
+                              status: found.verification.status,
+                              mode: "enforce",
+                              reason: found.verification.reason,
+                            }),
+                    });
+                  }),
+            ),
+          send: (url, webhook) =>
+            Effect.andThen(called("send"), send(url, webhook)),
+          deliveries: (requestId) =>
+            Effect.andThen(
+              called("deliveries"),
+              Effect.map(
+                // Read, then held: what it answers is as it was when asked.
+                Effect.tap(
+                  Ref.get(deliveries),
+                  () => options.beforeRead?.() ?? Effect.void,
+                ),
+                (all) =>
+                  [...all.values()]
+                    .filter((delivery) => delivery.requestId === requestId)
+                    .map(
+                      (delivery) =>
+                        new SaidDelivery({
+                          id: delivery.id,
+                          destination: delivery.destination,
+                          status: delivery.status,
+                          attemptCount: delivery.attempts.length,
+                          attempts: delivery.attempts,
+                        }),
+                    ),
+              ),
             ),
           replay: (deliveryId) =>
             Effect.gen(function* () {
+              yield* called("replay");
               options.onReplay?.(deliveryId);
               const lost = faults.replayUnanswered ?? faults.replayUnavailable;
               const unanswered = new ServiceError({

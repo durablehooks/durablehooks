@@ -1074,9 +1074,12 @@ Two groups in `packages/api/src/Api.ts`, above
   valid one of ours under one `webhook-id`, and
   `x-durablehooks-verified: true`. `forged`: answered 401, of which
   nothing arrives, held in the API. Against a service that refuses
-  `sources`, drops it, or has no secret endpoints, the two are not sent
-  and the report's line for each says why; every other scenario's routing
-  is still applied. Refusing `sources` is a 400, the answer the API gives
+  `sources`, drops it, or has no secret endpoints, a run does not send
+  the two: it sends the rest of what it was asked for and says why it left
+  them out (a run asked only for them sends nothing and says so), and the
+  report's line for each says why; every other scenario's routing is
+  still applied. They are scenarios as the others are: a round sends one
+  of each, and "Send one" on either's row in the control plane sends one. Refusing `sources` is a 400, the answer the API gives
   routing it will not take; any other refusal of routing (a 401, a 429) is
   Acme's setup failing, and changes no routing, so a retry still pending
   never goes out under routing without `verify`. Neither the canary contract nor the control plane

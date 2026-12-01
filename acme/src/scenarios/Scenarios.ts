@@ -5,8 +5,9 @@
  * A reference, so a test can run a few of them and the Worker all.
  *
  * `verified` and `forged` are sent only while their sources verify, which
- * Acme sets up through the API (`Target.verifying`); against a service
- * that cannot yet, they are not sent, and the report says why.
+ * Acme sets up through the API (`Target.verifying`) when a run asks for
+ * them; against a service that cannot yet, a run does not send them, and
+ * it and the report say why.
  */
 import { Context } from "effect";
 import type { Scenario } from "../domain/Scenario.ts";
@@ -30,8 +31,6 @@ export const all: ReadonlyArray<Scenario> = [
   timeout,
   exhausted,
   replay,
-  // Last, so the minutes every scenario before them sends in stay as they
-  // were (`Schedule.dueIn` shifts each by its place).
   verified,
   forged,
 ];

@@ -4,7 +4,9 @@
 #
 #   Check    format, lint, types and unit tests of Acme alone
 #   Deploy   `bun alchemy deploy acme/acme.run.ts --stage prod`, then one
-#            tick, and the report read back with its token
+#            round (an event of every scenario: Acme sends nothing on its
+#            own, so this is what shows its key and routing still work),
+#            one tick, and the report read back with its token
 #
 # Acme is deployed into the owner's personal account, never the service's:
 # it must reach the service only over the public internet, as a customer
@@ -68,12 +70,9 @@ jobs:
       ACME_ENVIRONMENT_ID: ${{ vars.ACME_ENVIRONMENT_ID }}
       ACME_API_KEY: ${{ secrets.ACME_API_KEY }}
       ACME_REPORT_TOKEN: ${{ secrets.ACME_REPORT_TOKEN }}
-      # Optional: unset, Acme holds the service to its documented schedule,
-      # sends at volume 1, reads 1 steady event in 10 back and makes at
-      # most 40 fetches a tick.
+      # Optional: unset, Acme holds the service to its documented schedule
+      # and makes at most 40 fetches a tick or a run.
       ACME_RETRY_SECONDS: ${{ vars.ACME_RETRY_SECONDS }}
-      ACME_VOLUME: ${{ vars.ACME_VOLUME }}
-      ACME_STEADY_SAMPLE: ${{ vars.ACME_STEADY_SAMPLE }}
       ACME_FETCH_BUDGET: ${{ vars.ACME_FETCH_BUDGET }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -98,17 +97,34 @@ jobs:
         run: |
           # An empty variable is not an unset one: drop the optional
           # settings nobody set, so Acme's defaults apply.
-          for name in ACME_RETRY_SECONDS ACME_VOLUME ACME_STEADY_SAMPLE ACME_FETCH_BUDGET ACME_API_KEY; do
+          for name in ACME_RETRY_SECONDS ACME_FETCH_BUDGET ACME_API_KEY; do
             if [ -z "${!name}" ]; then unset "$name"; fi
           done
           bun alchemy deploy acme/acme.run.ts --stage prod --yes | tee deploy.log
           url=$(grep -oE "https://[a-z0-9.-]+\.workers\.dev" deploy.log | tail -1)
           if [ -z "$url" ]; then echo "::error::The deploy did not say Acme's address"; exit 1; fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
-      - name: Tick once, and read the report
+      - name: Run one round, tick once, and read the report
         env:
           ACME_URL: ${{ steps.deploy.outputs.url }}
         run: |
+          # One event of every scenario, ten webhooks into Acme's own
+          # environment: a deploy that cannot send (a refused key, routing
+          # it cannot apply, ingest not found) fails here, not when someone
+          # next runs it. A service that does not verify sources yet is
+          # sent the other eight, and `unsent` says why: that is not a
+          # failure. Never re-sent on failure: ingest does not
+          # deduplicate. What it sent is checked by the cron from now on,
+          # and shown in the control plane.
+          # Its answer is kept in a file, so a refusal's own words are
+          # printed rather than lost in jq.
+          if ! curl --fail-with-body --silent --show-error --max-time 90 \
+            -X POST -H "authorization: Bearer $ACME_REPORT_TOKEN" \
+            -H "content-type: application/json" -d '{}' -o run.json "$ACME_URL/runs"; then
+            echo "::error::The round was refused: $(cat run.json)"
+            exit 1
+          fi
+          jq '{sentAt, events: [.events[].id], unsent}' run.json
           curl --fail-with-body --silent --show-error --max-time 60 \
             -X POST -H "authorization: Bearer $ACME_REPORT_TOKEN" "$ACME_URL/tick"
           echo

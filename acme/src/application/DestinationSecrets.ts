@@ -1,11 +1,11 @@
 /**
  * The signing secrets the service signs Acme's deliveries with, one per
  * destination, read from the API (`GET .../destinations/:name/secret`) and
- * kept in the isolate for ten minutes: the tick reads one to know the
+ * kept in the isolate for ten minutes: a run reads one to know the
  * `verified` scenario can be checked, and a receiver needs it to check the
  * service's signature on an attempt as it arrives.
  *
- * A receiver may run in an isolate no tick has run in, so one that finds
+ * A receiver may run in an isolate no run has run in, so one that finds
  * none kept reads it itself, once, given a few seconds. What it could not
  * read is said by the arrival as `unchecked`: Acme's failing, never the
  * service's. Kept only in memory, never in the ledger or a log.

@@ -1,7 +1,7 @@
 /**
  * What Acme is told: which service and environment it is a customer of,
  * its credentials, the retry schedule it holds the service to, and how
- * much it sends and spends. The Worker reads them once, where it is built
+ * many fetches to the service one invocation may make. The Worker reads them once, where it is built
  * (`AcmeWorker.ts`), and gives them to the use cases as this service.
  */
 import { Context, type Redacted } from "effect";
@@ -19,11 +19,7 @@ export interface SettingsShape {
   readonly signingSecret: Redacted.Redacted<string>;
   /** The service's retry waits, in seconds. */
   readonly retryWaits: ReadonlyArray<number>;
-  /** How many times the scenarios' rates Acme sends. */
-  readonly volume: number;
-  /** One `steady` event in this many is read back from the API. */
-  readonly steadySample: number;
-  /** The most fetches to the service one tick makes. */
+  /** The most fetches to the service one tick, or one run, makes. */
   readonly fetchBudget: number;
   /** Acme's own origin, where its receivers are. */
   readonly origin: string;

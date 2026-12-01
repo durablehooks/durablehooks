@@ -7,10 +7,11 @@
  * Acme and the service are deployed apart, so the service may not verify
  * sources yet: routing with `sources` refused or dropped, a secret's
  * endpoint answering 404. That is `Unavailable`, and Acme's own failure to
- * finish setting up (no answer, its fetches for the minute spent) is
- * `Unready`. Either way those scenarios are not sent, so nothing of them is
- * judged and nothing is wrong; the others are sent as ever, and the report
- * says why beside each (`noteOf`).
+ * finish setting up (no answer, its fetches for the run spent) is
+ * `Unready`. Either way a run does not send those scenarios, so nothing of
+ * them is judged and nothing is wrong; the others it was asked for are sent
+ * as ever. The run says why in its answer (`reasonOf`), and the report
+ * beside each, until a run sends them (`noteOf`).
  */
 export type Readiness =
   | { readonly _tag: "Ready" }
@@ -34,16 +35,25 @@ export const unready = (detail: string): Readiness => ({
 const sentence = (detail: string) => detail.replace(/[.\s]+$/, "");
 
 /**
- * What the report says beside a scenario that is not being sent, whose
- * failing it is first; `null` when it is being sent.
+ * Why those scenarios are not sent, whose failing it is first, as a clause
+ * with no full stop; `null` when they can be sent.
  */
-export const noteOf = (readiness: Readiness): string | null => {
+export const reasonOf = (readiness: Readiness): string | null => {
   switch (readiness._tag) {
     case "Ready":
       return null;
     case "Unavailable":
-      return `Not sent: not yet available on this service, which does not verify sources' signatures (${sentence(readiness.detail)}).`;
+      return `not yet available on this service, which does not verify sources' signatures (${sentence(readiness.detail)})`;
     case "Unready":
-      return `Not sent: Acme could not set up its verifying sources, which is Acme's failing, not the service's (${sentence(readiness.detail)}).`;
+      return `Acme could not set up its verifying sources, which is Acme's failing, not the service's (${sentence(readiness.detail)})`;
   }
+};
+
+/**
+ * What the report says beside a scenario the last run that asked for it
+ * did not send; `null` when it sent it.
+ */
+export const noteOf = (readiness: Readiness): string | null => {
+  const reason = reasonOf(readiness);
+  return reason === null ? null : `Not sent: ${reason}.`;
 };

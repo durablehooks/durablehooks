@@ -1,6 +1,6 @@
 /**
  * The whole loop against an in-memory model of the service
- * (`FakeService.ts`), on a `TestClock`: ticks send, the model delivers to
+ * (`FakeService.ts`), on a `TestClock`: runs send, the model delivers to
  * Acme's receivers and retries, ticks check and read the API back and
  * replay. Each scenario comes out right when the model does as the service
  * documents, and a model that drops, delays or corrupts an attempt makes
@@ -14,8 +14,9 @@ import { TestClock } from "effect/testing";
 import * as Budget from "../src/application/Budget.ts";
 import * as Checker from "../src/application/Checker.ts";
 import { Ledger } from "../src/application/Ledger.ts";
-import { Service } from "../src/application/Service.ts";
 import * as Report from "../src/application/Report.ts";
+import * as Run from "../src/application/Run.ts";
+import { Service } from "../src/application/Service.ts";
 import * as Tick from "../src/application/Tick.ts";
 import { documentedSeconds } from "../src/domain/RetryWaits.ts";
 import type { Scenario } from "../src/domain/Scenario.ts";
@@ -42,8 +43,10 @@ const minute = (step: number) =>
   });
 
 /**
- * Ticks for `sending` minutes, then only checks for `settling` more, and
- * gives every event the ledger keeps.
+ * A run and a tick each minute for `sending` minutes, then only checks for
+ * `settling` more, and gives every event the ledger keeps. Given `runs`, a
+ * run that sends nothing is put there with every other run's answer, and
+ * the loop goes on; without it, such a run fails the loop.
  */
 const loop = (options: {
   readonly scenarios: ReadonlyArray<Scenario>;
@@ -51,12 +54,24 @@ const loop = (options: {
   readonly settling: number;
   readonly startAt?: string;
   readonly step?: number;
+  readonly runs?: Array<Run.RunResult | Run.CannotSend>;
 }) =>
   Effect.gen(function* () {
     if (options.startAt !== undefined) {
       yield* TestClock.setTime(DateTime.toEpochMillis(at(options.startAt)));
     }
     for (let index = 0; index < options.sending; index++) {
+      const fired = Run.fire(undefined, yield* DateTime.now);
+      const { runs } = options;
+      if (runs === undefined) {
+        yield* fired;
+      } else {
+        runs.push(
+          yield* fired.pipe(
+            Effect.catchTag("CannotSend", (error) => Effect.succeed(error)),
+          ),
+        );
+      }
       yield* Tick.run(yield* DateTime.now);
       yield* minute(options.step ?? 1);
     }
@@ -81,18 +96,15 @@ const verdicts = (events: ReadonlyArray<CanaryEventSummary>) =>
       `${event.scenario} ${event.verdict}${event.finding === null ? "" : `: ${event.finding}`}`,
   );
 
-const allRight = (
-  events: ReadonlyArray<CanaryEventSummary>,
-  atLeast: number,
-) => {
+const allRight = (events: ReadonlyArray<CanaryEventSummary>, count: number) => {
   expect(verdicts(events).filter((line) => !line.endsWith(" right"))).toEqual(
     [],
   );
-  expect(events.length).toBeGreaterThanOrEqual(atLeast);
+  expect(events.length).toBe(count);
 };
 
 it.effect(
-  "steady: every event delivered at once, the API read for a sample",
+  "steady: every event delivered at once, and the API says so",
   () =>
     Effect.gen(function* () {
       const events = yield* loop({
@@ -100,8 +112,8 @@ it.effect(
         sending: 2,
         settling: 2,
       });
-      allRight(events, 12);
-    }).pipe(Effect.provide(worldOf({ waits: [1, 1], volume: 1 }))),
+      allRight(events, 2);
+    }).pipe(Effect.provide(worldOf({ waits: [1, 1] }))),
   { timeout: 30_000 },
 );
 
@@ -115,7 +127,7 @@ it.effect(
         settling: 2,
       });
       allRight(events, 3);
-    }).pipe(Effect.provide(worldOf({ waits: [1, 1], volume: 60 }))),
+    }).pipe(Effect.provide(worldOf({ waits: [1, 1] }))),
   { timeout: 30_000 },
 );
 
@@ -129,7 +141,7 @@ it.effect(
         settling: 5,
       });
       allRight(events, 3);
-    }).pipe(Effect.provide(worldOf({ waits: [30, 120], volume: 2 }))),
+    }).pipe(Effect.provide(worldOf({ waits: [30, 120] }))),
   { timeout: 30_000 },
 );
 
@@ -143,7 +155,7 @@ it.effect(
         settling: 3,
       });
       allRight(events, 2);
-    }).pipe(Effect.provide(worldOf({ waits: [30, 120], volume: 60 }))),
+    }).pipe(Effect.provide(worldOf({ waits: [30, 120] }))),
   { timeout: 30_000 },
 );
 
@@ -157,8 +169,8 @@ it.effect(
         sending: 8,
         settling: 50,
       });
-      allRight(events, 4);
-    }).pipe(Effect.provide(worldOf({ waits: documentedSeconds, volume: 1 }))),
+      allRight(events, 8);
+    }).pipe(Effect.provide(worldOf({ waits: documentedSeconds }))),
   { timeout: 60_000 },
 );
 
@@ -172,7 +184,7 @@ it.effect(
         settling: 3,
       });
       allRight(events, 2);
-    }).pipe(Effect.provide(worldOf({ waits: [5, 10], volume: 60 }))),
+    }).pipe(Effect.provide(worldOf({ waits: [5, 10] }))),
   { timeout: 30_000 },
 );
 
@@ -186,7 +198,7 @@ it.effect(
         settling: 4,
       });
       allRight(events, 2);
-    }).pipe(Effect.provide(worldOf({ waits: [1, 1], volume: 60 }))),
+    }).pipe(Effect.provide(worldOf({ waits: [1, 1] }))),
   { timeout: 30_000 },
 );
 
@@ -207,7 +219,6 @@ it.effect(
       Effect.provide(
         worldOf({
           waits: [30, 120],
-          volume: 2,
           faults: { drop: (_, attempt) => attempt === 2 },
         }),
       ),
@@ -234,7 +245,6 @@ it.effect(
       Effect.provide(
         worldOf({
           waits: [30, 120],
-          volume: 2,
           faults: { delaySeconds: (_, attempt) => (attempt === 2 ? 200 : 0) },
         }),
       ),
@@ -260,7 +270,6 @@ it.effect(
       Effect.provide(
         worldOf({
           waits: [1, 1],
-          volume: 1,
           faults: { corrupt: () => true },
         }),
       ),
@@ -272,7 +281,7 @@ it.effect(
   "a service that makes an attempt after one succeeded: the event, right, is opened again and wrong",
   () =>
     Effect.gen(function* () {
-      yield* Tick.run(yield* DateTime.now);
+      yield* Run.fire(undefined, yield* DateTime.now);
       yield* minute(1);
       yield* Checker.run(yield* DateTime.now, yield* Budget.make(40));
       yield* minute(1);
@@ -306,7 +315,6 @@ it.effect(
       Effect.provide(
         worldOf({
           waits: [1, 1],
-          volume: 1,
           faults: { againAfterSeconds: () => 240 },
         }),
       ),
@@ -320,11 +328,11 @@ it.effect(
     Effect.gen(function* () {
       const events = yield* loop({
         scenarios: [verified],
-        sending: 6,
+        sending: 2,
         settling: 5,
       });
-      allRight(events, 1);
-    }).pipe(Effect.provide(worldOf({ waits: [30, 120], volume: 1 }))),
+      allRight(events, 2);
+    }).pipe(Effect.provide(worldOf({ waits: [30, 120] }))),
   { timeout: 30_000 },
 );
 
@@ -339,7 +347,7 @@ it.effect(
         settling: 17,
       });
       allRight(events, 2);
-    }).pipe(Effect.provide(worldOf({ waits: [30, 120], volume: 10 }))),
+    }).pipe(Effect.provide(worldOf({ waits: [30, 120] }))),
   { timeout: 30_000 },
 );
 
@@ -347,7 +355,7 @@ it.effect(
 const signedWrong = (faults: SignatureFaults) =>
   loop({ scenarios: [verified], sending: 1, settling: 8 }).pipe(
     Effect.provide(
-      worldOf({ waits: [30, 120], volume: 60, faults: { signatures: faults } }),
+      worldOf({ waits: [30, 120], faults: { signatures: faults } }),
     ),
   );
 
@@ -374,7 +382,6 @@ it.effect(
       Effect.provide(
         worldOf({
           waits: [30, 120],
-          volume: 60,
           faults: { signatures: { forged: "delivered" } },
         }),
       ),
@@ -400,7 +407,6 @@ it.effect(
       Effect.provide(
         worldOf({
           waits: [30, 120],
-          volume: 60,
           faults: { signatures: { forged: "accepted" } },
         }),
       ),
@@ -478,7 +484,7 @@ it.effect(
   { timeout: 30_000 },
 );
 
-/** Every scenario but the volume one's, sending, against a service that is behind. */
+/** Runs of every scenario given, against a service that is behind. */
 const behind = (options: {
   readonly before?: boolean;
   readonly refuseSources?: boolean;
@@ -487,15 +493,21 @@ const behind = (options: {
   readonly scenarios?: ReadonlyArray<Scenario>;
 }) =>
   Effect.gen(function* () {
+    const runs: Array<Run.RunResult | Run.CannotSend> = [];
     const events = yield* loop({
       scenarios: options.scenarios ?? [steady, verified, forged],
       sending: options.sending ?? 3,
       settling: 2,
+      runs,
     });
     const ledger = yield* Ledger;
     const report = yield* Report.report(yield* DateTime.now);
     return {
       events,
+      /** What each run answered: what it left out, or why it sent nothing. */
+      said: runs.map((run) =>
+        "message" in run ? `refused: ${run.message}` : run.unsent,
+      ),
       routing: yield* (yield* Service).routing,
       notes: (yield* ledger.heartbeat).notes,
       expects: new Map(
@@ -506,7 +518,6 @@ const behind = (options: {
     Effect.provide(
       worldOf({
         waits: [1, 1],
-        volume: 60,
         ...(options.before === undefined ? {} : { before: options.before }),
         ...(options.refuseSources === undefined
           ? {}
@@ -522,14 +533,24 @@ it.effect(
   "against a service from before sources verified, the two are not sent, the report says why, and the others are judged as ever",
   () =>
     Effect.gen(function* () {
-      const { events, notes, expects } = yield* behind({ before: true });
+      const { events, notes, expects, said } = yield* behind({
+        before: true,
+      });
       // Only steady's, and all right: nothing of the two is judged.
       expect(new Set(events.map((event) => event.scenario))).toEqual(
         new Set(["steady"]),
       );
-      allRight(events, 12);
-      const note =
-        "Not sent: not yet available on this service, which does not verify sources' signatures (it applied Acme's routing without its sources' `verify`).";
+      allRight(events, 3);
+      const reason =
+        "not yet available on this service, which does not verify sources' signatures (it applied Acme's routing without its sources' `verify`)";
+      // Each run sent steady's, and said why it left the two out.
+      expect(said).toEqual(
+        Array.from(
+          { length: 3 },
+          () => `Acme did not send verified and forged: ${reason}.`,
+        ),
+      );
+      const note = `Not sent: ${reason}.`;
       expect(notes.get("verified")).toBe(note);
       expect(notes.get("forged")).toBe(note);
       expect(notes.get("steady")).toBeUndefined();
@@ -547,7 +568,7 @@ it.effect(
       expect(new Set(events.map((event) => event.scenario))).toEqual(
         new Set(["steady"]),
       );
-      allRight(events, 12);
+      allRight(events, 3);
       expect(notes.get("forged")).toBe(
         "Not sent: not yet available on this service, which does not verify sources' signatures (applying routing with sources that verify was answered 400: The routing could not be read).",
       );
@@ -557,22 +578,28 @@ it.effect(
 
 for (const status of [401, 429]) {
   it.effect(
-    `routing refused once with a ${status} is Acme's setup failing: nothing is applied without the verifying sources, and the next tick applies them all`,
+    `routing refused once with a ${status} is Acme's setup failing: nothing is applied without the verifying sources, and the next run applies them all`,
     () =>
       Effect.gen(function* () {
-        // Six minutes, inside the ten routing is kept for: each of the two
-        // sends every five.
-        const { events, notes, routing } = yield* behind({
+        const { events, notes, routing, said } = yield* behind({
           refuseRouting: { status, times: 1 },
-          sending: 6,
+          sending: 3,
           scenarios: [verified, forged],
         });
+        // The first run sent nothing, and said it was Acme's routing; the
+        // next two sent both.
+        expect(said).toEqual([
+          "refused: Acme could not apply its routing through the service's API: Not now. Nothing was sent.",
+          null,
+          null,
+        ]);
         // Never applied without `verified`'s and `forged`'s sources.
         expect(Object.keys(routing.sources ?? {}).length).toBeGreaterThan(0);
         // Each scenario sent once its routing was in force, and judged.
         expect(new Set(events.map((event) => event.scenario))).toEqual(
           new Set(["verified", "forged"]),
         );
+        expect(events.length).toBe(4);
         expect(events.some((event) => event.verdict === "wrong")).toBe(false);
         for (const note of notes.values()) {
           expect(note).not.toContain("not yet available on this service");
@@ -581,3 +608,32 @@ for (const status of [401, 429]) {
     { timeout: 30_000 },
   );
 }
+
+it.effect(
+  "a run of only the verifying scenarios, against a service that is behind, sends nothing and says why",
+  () =>
+    Effect.gen(function* () {
+      const refused = yield* Run.fire(["verified"], yield* DateTime.now).pipe(
+        Effect.flip,
+      );
+      expect(refused._tag).toBe("CannotSend");
+      expect(refused.message).toBe(
+        "Acme did not send verified: not yet available on this service, which does not verify sources' signatures (it applied Acme's routing without its sources' `verify`). Nothing was sent.",
+      );
+      const ledger = yield* Ledger;
+      const page = yield* ledger.list({
+        limit: 100,
+        before: undefined,
+        scenario: undefined,
+        verdict: undefined,
+      });
+      expect(page.events).toEqual([]);
+      // A round still sends the rest.
+      const round = yield* Run.fire(undefined, yield* DateTime.now);
+      expect(round.events.map((event) => event.scenario)).toEqual(["steady"]);
+    }).pipe(
+      Effect.provideService(Scenarios, [steady, verified, forged]),
+      Effect.provide(worldOf({ waits: [1, 1], before: true })),
+    ),
+  { timeout: 30_000 },
+);

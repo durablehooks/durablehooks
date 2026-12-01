@@ -10,7 +10,6 @@ export const replay: Scenario = {
   name: "replay",
   expects:
     "Delivered at once, then replayed through the API: one more attempt of the same delivery arrives, with the next attempt number.",
-  perHour: 1,
   source: "replay",
   provider: "github",
   body: () => "json",
@@ -18,5 +17,4 @@ export const replay: Scenario = {
     { name: "replay", answers: new Fixed({ answers: [], then: at(200) }) },
   ],
   replay: true,
-  sampled: false,
 };

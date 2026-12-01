@@ -15,7 +15,6 @@ export const forged: Scenario = {
   name: "forged",
   expects:
     "Its body changed after it was signed, it is held: ingest answers 401, nothing is delivered, and the API has it held.",
-  perHour: 6,
   source: "forged",
   provider: "stripe",
   body: () => "json",
@@ -23,6 +22,5 @@ export const forged: Scenario = {
     { name: "forged", answers: new Fixed({ answers: [], then: at(200) }) },
   ],
   replay: false,
-  sampled: false,
   signed: "forged",
 };

@@ -1,10 +1,10 @@
 /**
- * A scenario: a kind of event Acme keeps sending, and what must happen to
- * each. One file per scenario under `src/scenarios/`, listed in
- * `Scenarios.ts`; adding coverage is adding a file and listing it.
+ * A scenario: a kind of event Acme sends when it is asked to, and what
+ * must happen to each. One file per scenario under `src/scenarios/`,
+ * listed in `Scenarios.ts`; adding coverage is adding a file and listing it.
  *
- * Everything about a scenario is in its one value: how often it sends,
- * where, what the body is, which receivers its source is connected to,
+ * Everything about a scenario is in its one value: where it sends, what
+ * the body is, which receivers its source is connected to,
  * how each answers. The routing Acme applies (`Routing.ts`), what each
  * receiver answers, and what the checker expects all come from it, through
  * the plan written when an event is sent (`Plan.ts`).
@@ -37,21 +37,17 @@ export interface Scenario {
   readonly name: string;
   /** What must happen to each of its events, in one sentence. */
   readonly expects: string;
-  /** Events an hour at volume 1, spread evenly over the hour. */
-  readonly perHour: number;
   /** The source it sends to, which only it uses. */
   readonly source: string;
   readonly provider: Provider;
-  /** The body of its `n`th event of a minute. */
-  readonly body: (n: number) => BodyKind;
+  /**
+   * The body of its event sent in `minute`, counted from the epoch: a
+   * scenario whose body varies varies it by the minute.
+   */
+  readonly body: (minute: number) => BodyKind;
   readonly receivers: ReadonlyArray<ScenarioReceiver>;
   /** Once delivered, Acme replays the delivery through the API. */
   readonly replay: boolean;
-  /**
-   * The volume scenario: only one event in N is read back from the API
-   * (`ACME_STEADY_SAMPLE`). Every other scenario's events all are.
-   */
-  readonly sampled: boolean;
   /**
    * Its source verifies as Stripe's, in `enforce` mode, with a secret Acme
    * sets (`Signed`). Absent: the source does not verify, and the
@@ -65,8 +61,9 @@ export const acmeEventHeader = "x-acme-event";
 
 /**
  * Proof that Acme named the event in `x-acme-event`: the event's token
- * (`Signing.eventToken`). An event's name can be worked out from the
- * clock, so a receiver takes an arrival only with this beside it.
+ * (`Signing.eventToken`). An event's name is not a secret (it is in every
+ * attempt the service makes), so a receiver takes an arrival only with
+ * this beside it.
  */
 export const acmeTokenHeader = "x-acme-token";
 

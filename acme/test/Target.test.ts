@@ -1,10 +1,11 @@
 /**
  * Where Acme sends: the two lookups are each paid for as they start, so a
- * first that fails leaves the second's fetch to the rest of the tick.
+ * first that fails leaves the second's fetch to the rest of the run, and
+ * says why in a sentence.
  */
 import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
-import { Deferred, Effect, Fiber, Layer, Option, Redacted, Ref } from "effect";
+import { Deferred, Effect, Fiber, Layer, Redacted, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import * as Budget from "../src/application/Budget.ts";
 import { DestinationSecrets } from "../src/application/DestinationSecrets.ts";
@@ -42,7 +43,10 @@ it.effect("a first lookup that fails costs one fetch, not two", () =>
   Effect.gen(function* () {
     const target = yield* Target;
     const budget = yield* Budget.make(10);
-    expect(Option.isNone(yield* target.base(budget))).toBe(true);
+    const failed = yield* target.base(budget).pipe(Effect.flip);
+    expect(failed.message).toBe(
+      "Acme could not learn where to send from the service's API: down",
+    );
     expect(yield* budget.spent).toBe(1);
   }).pipe(
     Effect.provide(
@@ -61,7 +65,7 @@ it.effect("a first lookup that fails costs one fetch, not two", () =>
 );
 
 it.effect(
-  "a tick whose routing fell back to unsigned while it readied secrets is not ready",
+  "a run whose routing fell back to unsigned while it readied secrets is not ready",
   () =>
     Effect.gen(function* () {
       const listing = yield* Deferred.make<void>();
@@ -109,7 +113,7 @@ it.effect(
           target.verifying(yield* Budget.make(10)),
         );
         yield* Deferred.await(listed);
-        // Another tick, past the routing kept: refused with sources, so
+        // Another run, past the routing kept: refused with sources, so
         // applied without them.
         yield* TestClock.adjust("11 minutes");
         expect(yield* target.routing(yield* Budget.make(10))).toBe("applied");

@@ -18,7 +18,6 @@ export const verified: Scenario = {
   name: "verified",
   expects:
     "Signed as Stripe signs, it is verified; answered 500 once, it is retried, and each attempt carries a Stripe signature made when it was sent and the service's own, both verifying.",
-  perHour: 12,
   source: "verified",
   provider: "stripe",
   body: () => "json",
@@ -29,6 +28,5 @@ export const verified: Scenario = {
     },
   ],
   replay: false,
-  sampled: false,
   signed: "verified",
 };

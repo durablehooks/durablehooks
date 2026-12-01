@@ -8,12 +8,13 @@
  * statement each, and every read is by an index. The report reads only the
  * window it covers, the checker only the open events due a check.
  *
- * With no transaction, two ticks (the cron and `POST /tick`) can run at
- * once, and an attempt can arrive while a check runs. So the writes that
- * decide something are conditional: an event is sent only by the tick
- * whose write made it (`insert`), and never again; a replay is asked for only by
- * the check whose write claimed it (`claimReplay`), and a check is saved
- * only over the event as the check read it (`revision`).
+ * With no transaction, two ticks (the cron and `POST /tick`) and any
+ * number of runs can be at work at once, and an attempt can arrive while
+ * a check runs. So the writes that decide something are conditional: an
+ * event is sent only by the run whose write made it (`insert`), and never
+ * again; a replay is asked for only by the check whose write claimed it
+ * (`claimReplay`), and a check is saved only over the event as the check
+ * read it (`revision`).
  */
 import type {
   CanaryEventId,
@@ -52,9 +53,8 @@ export interface NewEvent {
 export interface Sending {
   readonly id: CanaryEventId;
   /**
-   * When the tick that sent it did: its answer is kept only over that
-   * tick's event, never over one of the same id kept again after it was
-   * forgotten.
+   * When the run that sent it did: its answer is kept only over that
+   * run's event, never over another kept under the same name.
    */
   readonly sentAt: DateTime.Utc;
   readonly ingestStatus: number;
@@ -138,8 +138,8 @@ export interface Heartbeat {
   readonly lastSentAt: DateTime.Utc | null;
   readonly lastCheckedAt: DateTime.Utc | null;
   /**
-   * Why a scenario is not being sent now, by its name, as the last tick
-   * that decided it said; a scenario being sent has none.
+   * Why a scenario was not sent, by its name, as the last run that asked
+   * for it said; a scenario that run sent has none.
    */
   readonly notes: ReadonlyMap<string, string>;
 }
@@ -147,14 +147,10 @@ export interface Heartbeat {
 export class Ledger extends Context.Service<
   Ledger,
   {
-    /** Which of these events are kept already. */
-    readonly existing: (
-      ids: ReadonlyArray<CanaryEventId>,
-    ) => Effect.Effect<ReadonlySet<string>, LedgerError>;
     /**
      * Keeps events about to be sent, before they are: a receiver must know
      * one when its first attempt arrives. Says which this call kept: one
-     * already kept, by another tick, is not, and is not this tick's to send.
+     * whose name is kept already is not, and is not this run's to send.
      */
     readonly insert: (
       events: ReadonlyArray<NewEvent>,
@@ -259,8 +255,8 @@ export class Ledger extends Context.Service<
       at: DateTime.Utc,
     ) => Effect.Effect<void, LedgerError>;
     /**
-     * Says why these scenarios are not being sent now, or with `null` that
-     * they are, as of `at`: the report shows it beside each.
+     * Says why a run did not send these scenarios, or with `null` that it
+     * did, as of `at`: the report shows it beside each.
      */
     readonly note: (
       scenarios: ReadonlyArray<string>,

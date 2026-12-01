@@ -9,6 +9,11 @@
  * definition and passes what it reads on to the control plane's Canary
  * screens (`CanaryGroup` in `AdminApi.ts`).
  *
+ * A canary sends nothing on its own: each event is sent because someone
+ * asked for it (`POST /runs`), a round of every scenario or a few of them,
+ * so the service is spent on only as many events as someone wants judged.
+ * What it does on its own is check what it sent, as answers arrive.
+ *
  * The two ends are deployed apart, so one can be ahead of the other. Two
  * rules keep that harmless:
  *
@@ -80,8 +85,8 @@ export class CanaryHour extends Schema.Class<CanaryHour>(
 }) {}
 
 /**
- * One scenario: a kind of event the canary keeps sending, and what must
- * happen to each.
+ * One scenario: a kind of event the canary sends, and what must happen to
+ * each.
  */
 export class CanaryScenario extends Schema.Class<CanaryScenario>(
   "@durablehooks/api/CanaryScenario",
@@ -124,9 +129,11 @@ export class CanaryReport extends Schema.Class<CanaryReport>(
   from: Schema.DateTimeUtc,
   until: Schema.DateTimeUtc,
   /**
-   * When the canary last sent, and last checked. A canary that has stopped
-   * says nothing is wrong, so a reader shows how old these are; `null` if
-   * it never has.
+   * When the canary last sent, and last checked; `null` if it never has.
+   * It sends only when asked to (`POST /runs`), so a `lastSentAt` long ago
+   * is a canary nobody has asked; it checks every minute, so an old
+   * `lastCheckedAt` is a canary that has stopped, which says nothing is
+   * wrong: a reader shows how old these are.
    */
   lastSentAt: Schema.NullOr(Schema.DateTimeUtc),
   lastCheckedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -243,6 +250,34 @@ export class CanaryUnavailable extends Schema.TaggedError<CanaryUnavailable>()(
   { httpApiStatus: 503 },
 ) {}
 
+/**
+ * A run named a scenario the canary does not have. Nothing was sent: a
+ * run sends all of what it was asked for that it can, or refuses it whole
+ * when it was asked for something it does not know.
+ */
+export class CanaryUnknownScenario extends Schema.TaggedError<CanaryUnknownScenario>()(
+  "CanaryUnknownScenario",
+  {
+    /** The names it does not have, as they were asked for. */
+    scenarios: Schema.Array(Schema.String),
+    message: Schema.String,
+  },
+  { httpApiStatus: 400 },
+) {}
+
+/**
+ * A run sent nothing, for a reason of the canary's own, in its own
+ * sentence: it could not confirm its routing in the service, learn where
+ * to send, or sign what it sends, or every scenario asked for is one it
+ * does not send to this service yet. This says nothing about the service
+ * except what the sentence says.
+ */
+export class CanaryCannotSend extends Schema.TaggedError<CanaryCannotSend>()(
+  "CanaryCannotSend",
+  { message: Schema.String },
+  { httpApiStatus: 503 },
+) {}
+
 /** Whoever holds the canary's token: the one caller it has. */
 export class CanaryReader extends Context.Service<
   CanaryReader,
@@ -274,6 +309,43 @@ export const eventsQuery = {
   scenario: Schema.optional(Schema.String),
   verdict: Schema.optional(CanaryVerdict),
 };
+
+/**
+ * What a run is asked to send: the scenarios by name, one event of each.
+ * Absent or empty, one event of every scenario the canary has: a round.
+ * A name given twice is sent once.
+ */
+export const CanaryRunRequest = Schema.Struct({
+  scenarios: Schema.optional(Schema.Array(Schema.String)),
+});
+export type CanaryRunRequest = typeof CanaryRunRequest.Type;
+
+/** One event a run sent, to be found in the list of events by its `id`. */
+export class CanaryRunEvent extends Schema.Class<CanaryRunEvent>(
+  "@durablehooks/api/CanaryRunEvent",
+)({
+  id: CanaryEventId,
+  scenario: Schema.String,
+}) {}
+
+/**
+ * What a run sent. Each event is kept and checked as every event is, and
+ * shows in the report and the list of events from now on, open until its
+ * check closes.
+ */
+export class CanaryRun extends Schema.Class<CanaryRun>(
+  "@durablehooks/api/CanaryRun",
+)({
+  /** When the run sent them: each event's `sentAt`. */
+  sentAt: Schema.DateTimeUtc,
+  /** In the order the canary lists its scenarios; never empty. */
+  events: Schema.Array(CanaryRunEvent),
+  /**
+   * What was asked for and not sent, and why, in one sentence; `null`
+   * when everything asked for was sent.
+   */
+  unsent: Schema.NullOr(Schema.String),
+}) {}
 
 const summary = (text: string) => OpenApi.annotations({ summary: text });
 
@@ -307,8 +379,30 @@ export class CanaryReportGroup extends HttpApiGroup.make("report")
     }),
   ) {}
 
+export class CanaryRunsGroup extends HttpApiGroup.make("runs")
+  .add(
+    HttpApiEndpoint.post("fire", "/runs", {
+      payload: CanaryRunRequest,
+      success: CanaryRun,
+      error: [CanaryUnknownScenario, CanaryCannotSend, CanaryUnavailable],
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary: "Send one event of each scenario asked for, now",
+        description:
+          "Nothing else makes the canary send. The routing its scenarios need is confirmed first, and an event is sent only once, whatever becomes of the answer.",
+      }),
+    ),
+  )
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Runs",
+      description: "Sending events on request, to be checked as they arrive.",
+    }),
+  ) {}
+
 // `middleware` covers only the groups added before it, so it comes last.
 export class CanaryApi extends HttpApi.make("durablehooks-canary")
   .add(CanaryReportGroup)
+  .add(CanaryRunsGroup)
   .middleware(CanaryAuthentication)
   .annotateMerge(OpenApi.annotations({ title: "Durablehooks canary" })) {}

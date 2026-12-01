@@ -21,11 +21,9 @@ export const outage: Scenario = {
   name: "outage",
   expects:
     "Sent during the daily 20-minute outage, it is retried until the outage is over and then delivered; sent outside it, it is delivered at once.",
-  perHour: 30,
   source: "outage",
   provider: "stripe",
   body: () => "json",
   receivers: [{ name: "outage", answers: outageWindow }],
   replay: false,
-  sampled: false,
 };

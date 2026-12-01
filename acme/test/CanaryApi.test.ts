@@ -1,12 +1,15 @@
 /**
  * `CanaryApi` as Acme serves it, through the same routes the Worker
- * serves, read with a client derived from the contract: what the admin
- * Worker of the service does. Without the token nothing is said; with it,
- * the report, a page of events and one event decode with the contract's
- * own Schemas, and an event Acme does not keep is `CanaryEventNotFound`.
+ * serves, called with a client derived from the contract: what the admin
+ * Worker of the service does. Without the token nothing is said or sent;
+ * with it, a run, the report, a page of events and one event decode with
+ * the contract's own Schemas, an event Acme does not keep is
+ * `CanaryEventNotFound`, a scenario it does not have
+ * `CanaryUnknownScenario`, and a run that could send nothing
+ * `CanaryCannotSend`.
  *
  * The routes run on the test's clock, set to noon and moved only by the
- * test, so the events the tick sent are still open when they are read.
+ * test, so the events the run sent are still open when they are read.
  */
 import { expect } from "bun:test";
 import { CanaryApi, CanaryEventId } from "@durablehooks/api/Canary";
@@ -26,16 +29,17 @@ import * as Hooks from "../src/http/Hooks.ts";
 import { all } from "../src/scenarios/Scenarios.ts";
 import * as Signing from "../src/domain/Signing.ts";
 import { at, CryptoAtOnce, reportToken, signingSecret } from "./support.ts";
+import type { Faults } from "./FakeService.ts";
 import { worldOf } from "./World.ts";
 
 const origin = "http://acme.test";
 
 /** Acme's routes as a web handler, on the services of a fresh world. */
-const served = Effect.gen(function* () {
+const servedWith = Effect.fnUntraced(function* (faults: Faults = {}) {
   yield* TestClock.setTime(DateTime.toEpochMillis(at("2026-11-30T12:00:00Z")));
   // The routes are run apart from the test, so they are given its clock.
   const services = Context.add(
-    yield* Layer.build(worldOf({ waits: [1, 1], volume: 1 })),
+    yield* Layer.build(worldOf({ waits: [1, 1], faults })),
     Clock.Clock,
     yield* Clock.Clock,
   );
@@ -67,6 +71,8 @@ const served = Effect.gen(function* () {
   return { fetch, client };
 });
 
+const served = servedWith();
+
 const bearer = { authorization: `Bearer ${reportToken}` };
 
 it.effect("says nothing without the report token", () =>
@@ -89,6 +95,15 @@ it.effect("says nothing without the report token", () =>
     expect(refused._tag).toBe("CanaryUnauthorized");
     const tick = yield* acme.fetch("/tick", { method: "POST" });
     expect(tick.status).toBe(401);
+    const run = yield* acme.fetch("/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    expect(run.status).toBe(401);
+    // Nothing was sent.
+    const client = yield* acme.client(reportToken);
+    expect((yield* client.report.events({ query: {} })).events).toHaveLength(0);
   }),
 );
 
@@ -97,22 +112,31 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const acme = yield* served;
+      const client = yield* acme.client(reportToken);
+      const run = yield* client.runs.fire({ payload: {} });
+      expect(run.events.map((event) => event.scenario)).toEqual(
+        all.map((scenario) => scenario.name),
+      );
+      expect(run.unsent).toBeNull();
+      const did = { sent: run.events.length };
+      // Read just after the run (the report counts what was sent before
+      // it), and before the model makes any attempt, a second after.
+      yield* TestClock.adjust("500 millis");
       const tick = yield* acme.fetch("/tick", {
         method: "POST",
         headers: bearer,
       });
       expect(tick.status).toBe(200);
-      const did = (yield* Effect.promise(() => tick.json())) as {
-        readonly routing: string;
-        readonly sent: number;
-      };
-      expect(did.routing).toBe("applied");
-      expect(did.sent).toBeGreaterThan(0);
-      // Read just after the tick (the report counts what was sent before
-      // it), and before the model makes any attempt, a second after.
-      yield* TestClock.adjust("500 millis");
+      // It checks what the run sent, which is due a check at once, and
+      // sends nothing. Only the forged event is read back yet: ingest
+      // answered it 401, so nothing more of it is waited for, and its
+      // deliveries and its request are two fetches.
+      expect(yield* Effect.promise(() => tick.json())).toEqual({
+        checked: did.sent,
+        pruned: 0,
+        fetches: 2,
+      });
 
-      const client = yield* acme.client(reportToken);
       const report = yield* client.report.get();
       expect(report.scenarios.map((scenario) => scenario.name)).toEqual(
         all.map((scenario) => scenario.name),
@@ -151,6 +175,60 @@ it.effect(
         })
         .pipe(Effect.flip);
       expect(missing._tag).toBe("CanaryEventNotFound");
+    }),
+);
+
+it.effect("a run of one scenario sends one event of it", () =>
+  Effect.gen(function* () {
+    const acme = yield* served;
+    const client = yield* acme.client(reportToken);
+    const run = yield* client.runs.fire({
+      payload: { scenarios: ["replay"] },
+    });
+    expect(run.events.map((event) => event.scenario)).toEqual(["replay"]);
+    const page = yield* client.report.events({ query: {} });
+    expect(page.events.map((event) => event.id)).toEqual(
+      run.events.map((event) => event.id),
+    );
+  }),
+);
+
+it.effect("a run naming a scenario Acme does not have is refused whole", () =>
+  Effect.gen(function* () {
+    const acme = yield* served;
+    const client = yield* acme.client(reportToken);
+    const refused = yield* client.runs
+      .fire({ payload: { scenarios: ["steady", "nope"] } })
+      .pipe(Effect.flip);
+    expect(refused._tag).toBe("CanaryUnknownScenario");
+    if (refused._tag !== "CanaryUnknownScenario") return;
+    expect(refused.scenarios).toEqual(["nope"]);
+    expect((yield* client.report.events({ query: {} })).events).toHaveLength(0);
+  }),
+);
+
+it.effect(
+  "a run that cannot confirm the routing is a 503 with Acme's own sentence, and sends nothing",
+  () =>
+    Effect.gen(function* () {
+      const acme = yield* servedWith({ routingUnavailable: true });
+      const response = yield* acme.fetch("/runs", {
+        method: "POST",
+        headers: { ...bearer, "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(response.status).toBe(503);
+      const client = yield* acme.client(reportToken);
+      const refused = yield* client.runs
+        .fire({ payload: {} })
+        .pipe(Effect.flip);
+      expect(refused._tag).toBe("CanaryCannotSend");
+      expect(refused.message).toBe(
+        "Acme could not read its routing from the service's API: The service is unavailable. Nothing was sent.",
+      );
+      expect((yield* client.report.events({ query: {} })).events).toHaveLength(
+        0,
+      );
     }),
 );
 

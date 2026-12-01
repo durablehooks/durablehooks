@@ -62,7 +62,8 @@ export const report = Effect.fn("Report.report")(function* (now: DateTime.Utc) {
     (_, index) => firstHour + index * hourMillis,
   );
 
-  // A scenario not being sent now says why, before what it expects.
+  // A scenario the last run asking for it did not send says why, before
+  // what it expects.
   const known = scenarios.map((scenario) => {
     const note = heartbeat.notes.get(scenario.name);
     return {
