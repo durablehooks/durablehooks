@@ -3,10 +3,12 @@
  *
  * A change is one transaction: it checks the name's newest version is still
  * the one the caller read; keeping the current one, deletes what is no
- * longer accepted and ends the current one, and keeping nothing, deletes
- * every secret of the name, previous ones included; adds the new one and writes its events to the
- * change log. A write that finds a newer version does none of it. Every read
- * is of one kind and name, by the table's key (`readQuery`), except the
+ * longer accepted and the versions the caller names as repeating the new
+ * secret, then ends the current one if it is still there; keeping nothing,
+ * deletes every secret of the name, previous ones included; adds the new
+ * one and writes its events to the change log. A write that finds a newer
+ * version does none of it. Every read is of one kind and name, by the
+ * table's key (`readQuery`), except the
  * list and the read of rows to re-encrypt, which read the whole table: an
  * environment has a secret per source and destination, a few at most per
  * name. Re-encrypting a row writes it only over the bytes it read, by its
@@ -28,6 +30,7 @@ import {
   desc,
   eq,
   gt,
+  inArray,
   isNotNull,
   isNull,
   lte,
@@ -172,6 +175,19 @@ export const layer = Layer.effect(
                   lte(secrets.acceptedUntil, DateTime.toEpochMillis(at)),
                 ),
               );
+            if (change.drop.length > 0) {
+              // The new secret repeated: deleted before the current one is
+              // ended, so a repeated current one is not kept at all. Three
+              // versions at most, so one statement binds few values.
+              yield* tx
+                .delete(secrets)
+                .where(
+                  and(
+                    ofName(kind, name),
+                    inArray(secrets.version, [...change.drop]),
+                  ),
+                );
+            }
             yield* tx
               .update(secrets)
               .set({

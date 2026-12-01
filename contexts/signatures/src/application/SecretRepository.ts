@@ -57,6 +57,14 @@ export interface SecretChange {
    * is the only secret of the name.
    */
   readonly currentUntil: Option.Option<DateTime.Utc>;
+  /**
+   * Versions deleted with the change, whatever `currentUntil` keeps: those
+   * holding the very secret being added, which is not kept beside itself.
+   * The current one among them is deleted rather than kept, so
+   * `currentUntil` then ends nothing, and the other previous ones keep
+   * their ends.
+   */
+  readonly drop: ReadonlyArray<number>;
   readonly events: ReadonlyArray<SecretEvent>;
 }
 
