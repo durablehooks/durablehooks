@@ -13,7 +13,7 @@ import { AsyncResult } from "effect/reactivity";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
 import * as WatchRules from "../domain/WatchRules.ts";
-import { DeliveriesTag, VerificationTag } from "./tags.ts";
+import { RequestTag, VerificationTag } from "./tags.ts";
 
 const args = { environmentId: EnvironmentId, requestId: RequestId };
 
@@ -60,8 +60,10 @@ const refused = (result: Deliveries): boolean =>
 
 /**
  * The deliveries a request was given, each with its attempts. Read again
- * when the environment says something changed (`services/Watcher.ts`), and
- * on its own now and then for as long as one of them is still pending,
+ * when the environment says something changed about this request
+ * (`services/Watcher.ts`, `requestOwn`), not when another request's
+ * deliveries move, and on its own now and then for as long as one of
+ * them is still pending,
  * which a delivery waiting for a retry is, but not once a read was refused
  * or found nothing: asking again would only be refused again. A read that
  * could not reach the API is tried again.
@@ -75,7 +77,7 @@ export class GetRequestDeliveries extends Query.Service<GetRequestDeliveries>()(
     staleTime: "2 seconds",
     refetchInterval: (result) =>
       settled(result) || refused(result) ? undefined : WatchRules.safetyRead,
-    tags: [DeliveriesTag],
+    tags: [RequestTag],
   },
 ) {
   static readonly layer = this.toLayer(
@@ -86,3 +88,19 @@ export class GetRequestDeliveries extends Query.Service<GetRequestDeliveries>()(
     }),
   ).pipe(Layer.provide(DashboardApi.layer));
 }
+
+/**
+ * What reads the pages of `requests` again: each one's own deliveries, by
+ * its entry, or every request's (`RequestTag`). A tag is one name for
+ * every request, so a request's own is its entry: a change about one
+ * request reads that page, and no other request's.
+ */
+export const requestOwn = (
+  environmentId: EnvironmentId,
+  requests: WatchRules.Requests,
+): ReadonlyArray<Query.Target> =>
+  requests === "all"
+    ? [RequestTag]
+    : requests.map((requestId) =>
+        GetRequestDeliveries.entry({ environmentId, requestId }),
+      );

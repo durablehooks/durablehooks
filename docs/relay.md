@@ -878,8 +878,10 @@ case" recipe: domain, use case, SQLite, `Environment`, `EnvironmentLive`,
    shown (`apps/web/src/app/services/Watcher.ts`, its rules in
    `app/domain/WatchRules.ts`), on the page's own origin with its session
    cookie. A row makes the screens read again what it touched, through the
-   queries' tags, at most once a second; the first connection, `missed`
-   and a resume after a drop read everything once; while the socket is
+   queries' tags (a delivery's row, the lists and only the page of the
+   request it names), at most once a second; the screens are held until
+   the first stream begins (a second at most) and read once then, and
+   `missed` and a resume after a drop read everything once; while the socket is
    down the screens are read every five seconds, as before, and while it is
    up only once a minute, in case a row is lost. "Live" is said only while
    it is up. 4003 connects again at once; 4005 and a socket that never
@@ -1112,14 +1114,18 @@ does not answer or refuses.
   Printing each would need the row to carry the delivery as it then was.
 - **Presence can be up to 75 seconds stale** after a machine vanishes
   without closing.
-- **The dashboard reads everything when it first connects.** It asks
-  for rows from now, so whatever was written between its first reads and
-  the socket opening is unsent: each screen reads once more as the socket
-  comes up, a second request for what it had just read.
+- **The dashboard holds an environment's screens until its socket is
+  up.** It asks for rows from now, so whatever was written between a read
+  and the socket opening would be unsent: the screens wait for the stream
+  to begin and read then, once. A socket slower than a second, or one
+  that fails, is not waited for, and then each screen reads once more as
+  it does come up. The list of environments, which finds the environment
+  before there is a socket, is always read twice.
 - **A busy environment is read once a second by every dashboard watching
   it,** each read a page of a list, however many rows arrived. A row says
   which request or delivery changed, but the screens read whole lists, to
-  keep filters, pages and counts right, rather than patch rows.
+  keep filters, pages and counts right, rather than patch rows. A
+  request's own page is read only for a row that names that request.
 - **The menu's linked machines are asked only while it is open,** so the
   first opening shows "last connected" for a moment before "online".
 - **A machine that vanishes without closing is not announced.** Watchers

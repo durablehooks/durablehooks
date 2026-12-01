@@ -46,6 +46,7 @@ import { Dot, Status } from "#ui/status";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
+import * as WatchRules from "../../domain/WatchRules.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { GetSources } from "../../queries/GetSources.ts";
 import { ListSecrets } from "../../queries/ListSecrets.ts";
@@ -94,6 +95,8 @@ export const ConnectionsPageNoDeps = Html.component({
     ingest: Schema.String,
     /** Whether the stack runs with sign-in off, on its developer's machine. */
     local: Schema.Boolean,
+    /** How fresh the page is kept: while Live, a command's change is pushed. */
+    freshness: WatchRules.Freshness,
   }),
   model: Schema.Struct({}),
   message: Schema.Never,
@@ -379,6 +382,7 @@ export const ConnectionsPageNoDeps = Html.component({
                   summary,
                   now,
                   lookup,
+                  pushed: WatchRules.pushes(h.props.freshness),
                 },
               }),
             ),

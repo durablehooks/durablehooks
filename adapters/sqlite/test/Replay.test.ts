@@ -161,6 +161,16 @@ const kindsOf = (subjectId: string) =>
       .map((row) => row.kind);
   });
 
+/** The request each row about `subjectId` names, in order. */
+const requestsNamedBy = (subjectId: string) =>
+  Effect.gen(function* () {
+    const db = yield* Database;
+    const log = yield* db.select().from(changeLog).orderBy(asc(changeLog.seq));
+    return log
+      .filter((row) => row.subjectId === subjectId)
+      .map((row) => (row.payload as { requestId?: string }).requestId);
+  });
+
 describe("A delivery replayed by hand", () => {
   it.effect(
     "a failed one is pending and queued again, at the start of its schedule, and its next attempt is one more of its own",
@@ -247,6 +257,14 @@ describe("A delivery replayed by hand", () => {
           "AttemptRecorded",
           "DeliveryReplayed",
           "AttemptRecorded",
+        ]);
+        // Each names the request it is about, so a watcher can tell which
+        // request's page it touches.
+        expect(yield* requestsNamedBy(deliveryId)).toEqual([
+          detail.delivery.requestId,
+          detail.delivery.requestId,
+          detail.delivery.requestId,
+          detail.delivery.requestId,
         ]);
       }).pipe(Effect.provide(TestLayer)),
   );

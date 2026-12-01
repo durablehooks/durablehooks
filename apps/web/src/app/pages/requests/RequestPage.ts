@@ -20,7 +20,10 @@ import type { DeliveryDetail } from "@durablehooks/delivery/application/Delivery
 import type { Attempt } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestCheck } from "@durablehooks/api/CheckAgain";
-import type { RequestDetail } from "@durablehooks/api/Verdicts";
+import {
+  type RequestDetail,
+  RequestVerification,
+} from "@durablehooks/api/Verdicts";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Command, Component, Head, UiSchema } from "@effect/ui";
@@ -60,8 +63,17 @@ import * as Curl from "../../domain/Curl.ts";
 import * as Format from "#lib/format";
 import * as DeliveryState from "../../domain/DeliveryState.ts";
 import * as Json from "../../domain/Json.ts";
-import { GetRequest, GetRequestDeliveries } from "../../queries/GetRequest.ts";
-import { DeliveriesTag, VerificationTag } from "../../queries/tags.ts";
+import {
+  GetRequest,
+  GetRequestDeliveries,
+  requestOwn,
+} from "../../queries/GetRequest.ts";
+import {
+  DeliveriesTag,
+  unlessPushed,
+  VerificationTag,
+} from "../../queries/tags.ts";
+import * as WatchRules from "../../domain/WatchRules.ts";
 import { AppRoute, href } from "../../routes.ts";
 import * as CheckAgain from "../../domain/CheckAgain.ts";
 import * as SignatureCommands from "../../domain/SignatureCommands.ts";
@@ -96,6 +108,19 @@ export const RequestPageMessage = UiSchema.TaggedEnum({
 const isPane = Schema.is(Pane);
 
 /**
+ * The arguments of a command on this page: the request, and whether what
+ * it changes is pushed to the page (`WatchRules.pushes`). While it is,
+ * the page reads the change it is pushed, in turn, and the command
+ * invalidates nothing; otherwise it reads the lists and this request's
+ * page again, so the person sees what they did at once.
+ */
+const onRequest = {
+  environmentId: EnvironmentId,
+  requestId: RequestId,
+  pushed: Schema.Boolean,
+};
+
+/**
  * Replays the request to wherever routing sends its source now: each
  * delivery it has to a destination routing names is attempted again, and
  * one it has none for is made.
@@ -103,27 +128,33 @@ const isPane = Schema.is(Pane);
 export class ReplayRequest extends Command.Service<ReplayRequest>()(
   "requests/ReplayRequest",
   {
-    args: { environmentId: EnvironmentId, requestId: RequestId },
+    args: onRequest,
     success: RequestPageMessage,
-    invalidates: () => [DeliveriesTag],
+    invalidates: ({ environmentId, requestId, pushed }) =>
+      unlessPushed(pushed, [
+        DeliveriesTag,
+        ...requestOwn(environmentId, [requestId]),
+      ]),
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return (params) =>
-        api.requests.replay({ params, payload: {} }).pipe(
-          Effect.match({
-            onSuccess: (replayed) =>
-              RequestPageMessage.SucceededReplayRequest({
-                replayed: replayed.length,
-              }),
-            onFailure: (error) =>
-              RequestPageMessage.FailedReplayRequest({
-                message: Failure.from(error).message,
-              }),
-          }),
-        );
+      return ({ environmentId, requestId }) =>
+        api.requests
+          .replay({ params: { environmentId, requestId }, payload: {} })
+          .pipe(
+            Effect.match({
+              onSuccess: (replayed) =>
+                RequestPageMessage.SucceededReplayRequest({
+                  replayed: replayed.length,
+                }),
+              onFailure: (error) =>
+                RequestPageMessage.FailedReplayRequest({
+                  message: Failure.from(error).message,
+                }),
+            }),
+          );
     }),
   ).pipe(Layer.provide(DashboardApi.layer));
 }
@@ -136,23 +167,27 @@ export class ReplayRequest extends Command.Service<ReplayRequest>()(
 export class ReplayDelivery extends Command.Service<ReplayDelivery>()(
   "deliveries/ReplayDelivery",
   {
-    args: { environmentId: EnvironmentId, deliveryId: DeliveryId },
+    args: { ...onRequest, deliveryId: DeliveryId },
     success: Schema.Union([RequestPageMessage, Component.Noop]),
     group: ["deliveryId"],
-    invalidates: () => [DeliveriesTag],
+    invalidates: ({ environmentId, requestId, pushed }) =>
+      unlessPushed(pushed, [
+        DeliveriesTag,
+        ...requestOwn(environmentId, [requestId]),
+      ]),
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return (params) =>
-        api.deliveries.replay({ params }).pipe(
+      return ({ environmentId, deliveryId }) =>
+        api.deliveries.replay({ params: { environmentId, deliveryId } }).pipe(
           Effect.match({
             // What it now is, the deliveries' read again shows.
             onSuccess: () => Component.noop,
             onFailure: (error) =>
               RequestPageMessage.FailedReplayDelivery({
-                deliveryId: params.deliveryId,
+                deliveryId,
                 message: Failure.from(error).message,
               }),
           }),
@@ -165,21 +200,27 @@ export class ReplayDelivery extends Command.Service<ReplayDelivery>()(
  * Checks a held request again, with what its source says now and its
  * timestamp read against when it arrived: delivered if it passes, or if
  * its source no longer holds what fails. One not held is left alone. Its
- * verdict and its deliveries change, so both are read again.
+ * verdict and its deliveries change, so both are read again, unless the
+ * change is pushed.
  */
 export class CheckRequest extends Command.Service<CheckRequest>()(
   "requests/CheckRequest",
   {
-    args: { environmentId: EnvironmentId, requestId: RequestId },
+    args: onRequest,
     success: RequestPageMessage,
-    invalidates: () => [VerificationTag, DeliveriesTag],
+    invalidates: ({ environmentId, requestId, pushed }) =>
+      unlessPushed(pushed, [
+        VerificationTag,
+        DeliveriesTag,
+        ...requestOwn(environmentId, [requestId]),
+      ]),
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return (params) =>
-        api.requests.verify({ params }).pipe(
+      return ({ environmentId, requestId }) =>
+        api.requests.verify({ params: { environmentId, requestId } }).pipe(
           Effect.match({
             onSuccess: (check) =>
               RequestPageMessage.SucceededCheckRequest({ check }),
@@ -193,6 +234,21 @@ export class CheckRequest extends Command.Service<CheckRequest>()(
   ).pipe(Layer.provide(DashboardApi.layer));
 }
 
+/** A command's arguments, on the request shown. */
+const onThis = (props: {
+  readonly route: {
+    readonly params: {
+      readonly environmentId: EnvironmentId;
+      readonly requestId: RequestId;
+    };
+  };
+  readonly freshness: WatchRules.Freshness;
+}) => ({
+  environmentId: props.route.params.environmentId,
+  requestId: props.route.params.requestId,
+  pushed: WatchRules.pushes(props.freshness),
+});
+
 export const RequestPageNoDeps = Html.component({
   name: "RequestPage",
   props: Schema.Struct({
@@ -202,10 +258,21 @@ export const RequestPageNoDeps = Html.component({
     ingest: Schema.String,
     /** Whether the stack runs with sign-in off: its commands say `--local`. */
     local: Schema.Boolean,
+    /** How fresh the page is kept: while Live, what a command changes is pushed. */
+    freshness: WatchRules.Freshness,
   }),
   model: Schema.Struct({
     /** What the last check again did, until the page is left. */
     checked: Schema.NullOr(RequestCheck),
+    /**
+     * The verdict the page showed when Check again was pressed, which is
+     * what the check is said against: a request held again is stored with
+     * its new verdict, and read again with it at once (pushed while Live,
+     * invalidated otherwise), so the verdict shown by the time the answer
+     * is drawn is already the new one, and every check would read as
+     * having failed the same way.
+     */
+    checkedFrom: Schema.NullOr(RequestVerification),
     /** Why the last check again could not be made. */
     checkError: Schema.NullOr(Schema.String),
     pane: Pane,
@@ -229,6 +296,7 @@ export const RequestPageNoDeps = Html.component({
 }).make({
   init: () => ({
     checked: null,
+    checkedFrom: null,
     checkError: null,
     pane: "body" as const,
     replayError: null,
@@ -239,24 +307,25 @@ export const RequestPageNoDeps = Html.component({
     ClickedPane: ($, { pane }) => $.evolve({ pane }),
     ClickedReplayRequest: ($) =>
       $.evolve({ replayError: null, replayedNowhere: false }).run(
-        ReplayRequest.make($.props.route.params),
+        ReplayRequest.make(onThis($.props)),
       ),
     SucceededReplayRequest: ($, { replayed }) =>
       $.evolve({ replayedNowhere: replayed === 0 }),
     FailedReplayRequest: ($, { message }) => $.evolve({ replayError: message }),
     ClickedReplayDelivery: ($, { deliveryId }) =>
       $.evolve({ deliveryError: null }).run(
-        ReplayDelivery.make({
-          environmentId: $.props.route.params.environmentId,
-          deliveryId,
-        }),
+        ReplayDelivery.make({ ...onThis($.props), deliveryId }),
       ),
     FailedReplayDelivery: ($, { deliveryId, message }) =>
       $.evolve({ deliveryError: { deliveryId, message } }),
     ClickedCheckAgain: ($) =>
-      $.evolve({ checked: null, checkError: null }).run(
-        CheckRequest.make($.props.route.params),
-      ),
+      $.evolve({
+        checked: null,
+        checkedFrom: AsyncResult.isSuccess($.queries.request)
+          ? $.queries.request.value.verification
+          : null,
+        checkError: null,
+      }).run(CheckRequest.make(onThis($.props))),
     SucceededCheckRequest: ($, { check }) => $.evolve({ checked: check }),
     FailedCheckRequest: ($, { message }) => $.evolve({ checkError: message }),
   },
@@ -527,21 +596,28 @@ export const RequestPageNoDeps = Html.component({
         .attr("aria-label", "Check this request again")
         .children(Icons.Refresh(h, 13), checking ? "Checking…" : "Check again");
 
-    /** What the last check again did, in the endpoint's own outcome. */
+    /**
+     * What the last check again did, in the endpoint's own outcome, beside
+     * the verdict the page showed when it was asked (`checkedFrom`), so a
+     * reason it already gave is not said twice. It comes and goes, so it is keyed: what follows it (the
+     * commands, each with its copy button) is then never drawn anew.
+     */
     const checkedAgain = () => {
       if (model.checkError !== null) {
         return Hint(h, { tone: "destructive", class: cn("mt-3") })
+          .key("check-error")
           .attr("role", "alert")
           .children(model.checkError);
       }
       if (model.checked === null) {
         return null;
       }
-      const said = CheckAgain.one(model.checked);
+      const said = CheckAgain.one(model.checked, model.checkedFrom);
       return Banner(h, {
         variant: said.tone === "default" ? "default" : said.tone,
         class: cn("mt-3 mb-0 items-start"),
       })
+        .key("checked-again")
         .attrs({ role: "status", "data-slot": "checked-again" })
         .children(
           h.div
@@ -609,9 +685,12 @@ export const RequestPageNoDeps = Html.component({
                   .attr("data-slot", "verdict")
                   .class(cn("text-md font-medium text-foreground"))
                   .children(Verdict.headline(verification)),
-                // The headline already says what a failure came to.
+                // The headline already says what a failure came to. What
+                // comes and goes in this column is keyed, so the rest keep
+                // their place (and the copy buttons what they were doing).
                 (request.test || reason === undefined) &&
                   h.p
+                    .key("about")
                     .class(cn("mt-1 text-muted-foreground"))
                     .children(
                       request.test
@@ -624,41 +703,47 @@ export const RequestPageNoDeps = Html.component({
                   Reason(h, reason, verification.scheme, {
                     class: cn("mt-3"),
                     held,
-                  }),
+                  }).key("reason"),
                 checkedAgain(),
                 held &&
-                  h.div.class(cn("mt-4")).children(
-                    h.p
-                      .class(cn("text-xs text-muted-foreground"))
-                      .children(
-                        "A webhook that passes is delivered now, as a new one would be. Its provider was answered 401, so it may also send the same webhook again by itself, and then both arrive.",
-                      ),
-                    h.p
-                      .class(cn("mt-3 text-xs font-medium"))
-                      .children("From the terminal"),
-                    Copyable(h, {
-                      key: "verify-request",
-                      text: SignatureCommands.verifyRequest(target, requestId),
-                      label: "Copy the command that checks it again",
-                    }),
-                    locally !== undefined && [
+                  h.div
+                    .key("from-the-terminal")
+                    .class(cn("mt-4"))
+                    .children(
                       h.p
-                        .class(cn("mt-3 text-xs text-muted-foreground"))
+                        .class(cn("text-xs text-muted-foreground"))
                         .children(
-                          "Try a secret on your machine before you set it: save the body as body.json, put the secret in ",
-                          Code(h).children(
-                            SignatureCommands.secretVariable(source ?? ""),
-                          ),
-                          ", and run the service's own check:",
+                          "A webhook that passes is delivered now, as a new one would be. Its provider was answered 401, so it may also send the same webhook again by itself, and then both arrive.",
                         ),
+                      h.p
+                        .class(cn("mt-3 text-xs font-medium"))
+                        .children("From the terminal"),
                       Copyable(h, {
-                        key: "verify-locally",
-                        text: locally,
-                        label:
-                          "Copy the command that checks it on your machine",
+                        key: "verify-request",
+                        text: SignatureCommands.verifyRequest(
+                          target,
+                          requestId,
+                        ),
+                        label: "Copy the command that checks it again",
                       }),
-                    ],
-                  ),
+                      locally !== undefined && [
+                        h.p
+                          .class(cn("mt-3 text-xs text-muted-foreground"))
+                          .children(
+                            "Try a secret on your machine before you set it: save the body as body.json, put the secret in ",
+                            Code(h).children(
+                              SignatureCommands.secretVariable(source ?? ""),
+                            ),
+                            ", and run the service's own check:",
+                          ),
+                        Copyable(h, {
+                          key: "verify-locally",
+                          text: locally,
+                          label:
+                            "Copy the command that checks it on your machine",
+                        }),
+                      ],
+                    ),
               ),
               h.div
                 .class(cn("min-w-0"))
@@ -735,12 +820,16 @@ export const RequestPageNoDeps = Html.component({
                     ),
               ],
             }),
+            // Keyed, as they come and go: what follows them is then never
+            // drawn anew.
             model.replayError !== null &&
               Hint(h, { tone: "destructive", class: cn("-mt-2 mb-3") })
+                .key("replay-error")
                 .attr("role", "alert")
                 .children(model.replayError),
             model.replayedNowhere &&
               Banner(h)
+                .key("replayed-nowhere")
                 .attr("role", "status")
                 .children(
                   request.source === null
