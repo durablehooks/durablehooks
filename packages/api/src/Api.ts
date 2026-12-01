@@ -32,6 +32,7 @@ import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
+import { InvalidDestination } from "@durablehooks/routing/application/InvalidDestination";
 import {
   DestinationName,
   SourceName,
@@ -717,11 +718,17 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
     HttpApiEndpoint.put("apply", "/environments/:environmentId/routing", {
       params: { environmentId: EnvironmentId },
       // Plain, so a `verify` the registry refuses is answered as
-      // `InvalidVerify`, naming the source, not as an empty 400
-      // (`SourcesVerify.ts`).
+      // `InvalidVerify`, naming the source, and a destination's URL this
+      // deployment does not send to as `InvalidDestination`, naming the
+      // destination, not as an empty 400 (`SourcesVerify.ts`,
+      // `DestinationAddress.ts`).
       payload: RoutingDefinition,
       success: CheckedAppliedRouting,
-      error: [InvalidVerify.pipe(HttpApiSchema.status(400)), ...refused],
+      error: [
+        InvalidVerify.pipe(HttpApiSchema.status(400)),
+        InvalidDestination.pipe(HttpApiSchema.status(400)),
+        ...refused,
+      ],
     }).annotateMerge(
       summary(
         "Replace the environment's routing with this definition, and how its sources are verified",

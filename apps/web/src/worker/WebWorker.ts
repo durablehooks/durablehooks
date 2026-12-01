@@ -15,11 +15,15 @@
  *   relay's WebSocket upgrade, which the dashboard opens to watch an
  *   environment, is passed on there too, as the request the runtime gave
  *   (`passUpgrade`), so the API Worker's 101 and its socket come back whole.
+ * - The dashboard's product analytics, under `Analytics.path`, passed on to
+ *   PostHog when a project's token is set (`AnalyticsProxy.ts`), and
+ *   answered as any unknown path otherwise.
  *
  * This file only turns those answers into responses.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
+import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import * as Alchemy from "alchemy";
 import { Config, Effect, Option } from "effect";
 import {
@@ -29,7 +33,9 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
+import * as Analytics from "../Analytics.ts";
 import * as DevTools from "../DevTools.ts";
+import * as AnalyticsProxy from "./AnalyticsProxy.ts";
 import * as AppShell from "./AppShell.ts";
 import { isForwarded, isUpgrade } from "./Forwarded.ts";
 import * as Links from "../site/Links.ts";
@@ -112,8 +118,10 @@ type RawBinding = Parameters<typeof Cloudflare.fromCloudflareFetcher>[0];
 
 export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
   "Web",
-  Effect.map(named, (named) => ({
+  Effect.map(Effect.all([named, ErrorTail.props]), ([named, tail]) => ({
     main: import.meta.url,
+    // Its traces go to the notifier, which tells of the errors in them.
+    ...tail,
     dev: { port: devPort },
     ...named,
     domain,
@@ -148,6 +156,10 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
           (env as Record<string, unknown>)[ApiWorker.LogicalId] as RawBinding,
         ).fetch(request),
       );
+    // PostHog's ingest host, when a project's token is set: both read
+    // here, where the Worker is set up, so the deploy binds them.
+    const analyticsKey = yield* Analytics.key;
+    const analytics = Option.as(analyticsKey, yield* Analytics.host);
     const shell = AppShell.make({
       // Matches the bundle `alchemy.run.ts` built with the same switch.
       devtools: yield* DevTools.enabled,
@@ -162,6 +174,20 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
         const request = yield* HttpServerRequest.HttpServerRequest;
         const url = new URL(request.url, "http://web");
 
+        if (
+          Option.isSome(analytics) &&
+          AnalyticsProxy.isProxied(url.pathname)
+        ) {
+          return toResponse(
+            yield* AnalyticsProxy.pass(analytics.value, {
+              method: request.method,
+              path: url.pathname,
+              search: url.search,
+              headers: request.headers,
+              body: request.stream,
+            }),
+          );
+        }
         if (isForwarded(url.pathname) && isUpgrade(request.headers)) {
           // As the runtime gave it: this origin's own address, which a
           // service binding ignores for routing, and the browser's

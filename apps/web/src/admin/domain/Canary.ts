@@ -20,35 +20,16 @@ import type {
   CanaryVerdict,
 } from "@durablehooks/api/Canary";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { DateTime, Duration, Schema } from "effect";
+import { DateTime, Schema } from "effect";
 import * as Format from "#lib/format";
 import type { CanaryListVerdict } from "../routes.ts";
 
 /**
- * How long the canary may go without checking before its report is
- * doubted. It checks every minute, whether or not anything is open, so
- * five is several missed in a row.
+ * Whether the canary may have stopped, and the rule behind it: the
+ * report's own module holds it (`@durablehooks/api/Canary`), since the
+ * notifier says the same thing to Slack.
  */
-export const quietLimit = Duration.minutes(5);
-
-/**
- * Whether a moment the canary reports is too long ago to trust the
- * report: more than `quietLimit` before `now`, or never.
- */
-export const isQuiet = (now: DateTime.Utc, at: DateTime.Utc | null): boolean =>
-  at === null ||
-  DateTime.toEpochMillis(now) - DateTime.toEpochMillis(at) >
-    Duration.toMillis(quietLimit);
-
-/**
- * Whether the canary may have stopped: it has not checked lately. When it
- * last sent says nothing of this: it sends only when it is run, so a long
- * while without sending is a canary nobody has run.
- */
-export const mayHaveStopped = (
-  now: DateTime.Utc,
-  report: Pick<CanaryReport, "lastCheckedAt">,
-): boolean => isQuiet(now, report.lastCheckedAt);
+export { isQuiet, mayHaveStopped, quietLimit } from "@durablehooks/api/Canary";
 
 /** When the canary was last run, from when it last sent: "Last run 40s ago". */
 export const lastRun = (now: DateTime.Utc, at: DateTime.Utc | null): string =>

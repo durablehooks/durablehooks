@@ -1,6 +1,7 @@
 /**
- * What Acme refuses to start with: a key it would send in the clear, and a
- * budget of fetches a tick could never send with.
+ * What Acme refuses to start with: a key it would send in the clear, a
+ * budget of fetches a tick could never send with, and a Slack webhook that
+ * is not Slack's.
  */
 import { describe, expect, test } from "bun:test";
 import { Result, Schema } from "effect";
@@ -8,7 +9,7 @@ import {
   FetchBudgetFromString,
   minimumFetchBudget,
 } from "../src/application/Budget.ts";
-import { refusal } from "../src/application/Settings.ts";
+import { refusal, slackRefusal } from "../src/application/Settings.ts";
 
 describe("the API's address", () => {
   test("with a key, https, or plain http to this machine only", () => {
@@ -37,6 +38,29 @@ describe("the budget of fetches", () => {
     expect(Result.isSuccess(decode("40"))).toBe(true);
     for (const refused of ["0", "1", String(minimumFetchBudget - 1), "2.5"]) {
       expect(Result.isFailure(decode(refused))).toBe(true);
+    }
+  });
+});
+
+describe("the Slack webhook", () => {
+  test("Slack's own, or plain http to this machine", () => {
+    expect(
+      slackRefusal("https://hooks.slack.com/services/T000/B000/abc"),
+    ).toBeNull();
+    expect(slackRefusal("http://127.0.0.1:4567/services/x")).toBeNull();
+    expect(slackRefusal("http://localhost:4567/services/x")).toBeNull();
+  });
+
+  test("anything else, without repeating the address", () => {
+    for (const refused of [
+      "http://hooks.slack.com/services/T000/B000/abc",
+      "https://example.com/services/T000/B000/abc",
+      "https://user:pass@hooks.slack.com/services/T000/B000/abc",
+      "not a url /services/T000/B000/abc",
+    ]) {
+      const reason = slackRefusal(refused);
+      expect(reason).toContain("ACME_SLACK_WEBHOOK_URL");
+      expect(reason).not.toContain("B000");
     }
   });
 });

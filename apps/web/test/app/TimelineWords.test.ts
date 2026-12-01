@@ -165,6 +165,15 @@ describe("a lane", () => {
       "Replayed with an API key",
     );
     expect(Words.replayedLine("anyone", names)).toBe("Replayed");
+    expect(
+      Words.noResponse({
+        _tag: "Unreachable",
+        reason: "Not sent: http://10.0.0.5/hooks is not a public address.",
+      }),
+    ).toBe("Nothing was sent: http://10.0.0.5/hooks is not a public address.");
+    expect(
+      Words.noResponse({ _tag: "Unreachable", reason: "Connection refused" }),
+    ).toBe("No response: it could not connect. Connection refused");
     expect(Words.replayedLine(null, names)).toBe("Replayed");
     expect(Words.replayedLine("user_gone", names)).toBe("Replayed by a member");
     expect(

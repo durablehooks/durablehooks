@@ -216,7 +216,7 @@ it.effect(
       yield* TestClock.setTime(DateTime.toEpochMillis(noon));
       for (let minute = 0; minute < 3; minute++) {
         const tick = yield* Tick.run(yield* DateTime.now);
-        expect(tick).toEqual({ checked: 0, pruned: 0, fetches: 0 });
+        expect(tick).toEqual({ checked: 0, pruned: 0, fetches: 0, told: 0 });
         yield* TestClock.adjust("1 minute");
       }
       expect(service.calls).toEqual([]);

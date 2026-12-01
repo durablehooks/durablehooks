@@ -26,6 +26,7 @@ import type {
   Signer,
 } from "@durablehooks/delivery/domain/SentHeaders";
 import type { FailureReason } from "@durablehooks/signatures/domain/FailureReason";
+import { notSentPrefix } from "@durablehooks/delivery/domain/Delivery";
 import { DateTime } from "effect";
 import * as Format from "#lib/format";
 import * as Verdict from "./Verdict.ts";
@@ -523,6 +524,7 @@ export const nextLine = (next: Next, now: DateTime.Utc): string => {
 
 /** What an attempt came to, as the bar says it: `200`, `Timed out`. */
 export const outcomeWord = (attempt: Attempt): string => {
+  if (attempt.notSent !== undefined) return "Not sent";
   switch (attempt.outcome) {
     case "Responded":
       return String(attempt.status ?? "");
@@ -755,4 +757,6 @@ export const noResponse = (
 ): string =>
   outcome._tag === "TimedOut"
     ? `No response: the destination did not answer within ${length(outcome.afterMillis)}, so the attempt was ended.`
-    : `No response: it could not connect. ${outcome.reason}`;
+    : outcome.reason.startsWith(notSentPrefix)
+      ? `Nothing was sent: ${outcome.reason.slice(notSentPrefix.length)}`
+      : `No response: it could not connect. ${outcome.reason}`;

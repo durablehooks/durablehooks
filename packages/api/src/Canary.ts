@@ -33,7 +33,7 @@
  * and sent itself. It still never carries a body or a header's value: a
  * report is read by operators, and they are shown neither anywhere else.
  */
-import { Context, Schema } from "effect";
+import { Context, DateTime, Duration, Schema } from "effect";
 import {
   HttpApi,
   HttpApiEndpoint,
@@ -154,6 +154,35 @@ export class CanaryReport extends Schema.Class<CanaryReport>(
   /** In the order the canary lists them. */
   scenarios: Schema.Array(CanaryScenario),
 }) {}
+
+/**
+ * How long a canary may go without checking before its report is
+ * doubted. It checks every minute, whether or not anything is open, so
+ * five is several missed in a row. A canary that has stopped finds nothing
+ * wrong, so its readers say so: the control plane's Canary screen above
+ * everything, and the notifier, as an alert (docs/notices.md). One rule,
+ * here, for both.
+ */
+export const quietLimit = Duration.minutes(5);
+
+/**
+ * Whether a moment a canary reports is too long ago to trust the report:
+ * more than `quietLimit` before `now`, or never.
+ */
+export const isQuiet = (now: DateTime.Utc, at: DateTime.Utc | null): boolean =>
+  at === null ||
+  DateTime.toEpochMillis(now) - DateTime.toEpochMillis(at) >
+    Duration.toMillis(quietLimit);
+
+/**
+ * Whether the canary may have stopped: it has not checked lately. When it
+ * last sent says nothing of this: it sends only when it is run, so a long
+ * while without sending is a canary nobody has run.
+ */
+export const mayHaveStopped = (
+  now: DateTime.Utc,
+  report: Pick<CanaryReport, "lastCheckedAt">,
+): boolean => isQuiet(now, report.lastCheckedAt);
 
 /** One event, as a list shows it. */
 export class CanaryEventSummary extends Schema.Class<CanaryEventSummary>(

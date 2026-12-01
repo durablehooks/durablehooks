@@ -16,11 +16,12 @@ import {
 } from "@durablehooks/tenancy/domain/Invitation";
 import { Member } from "@durablehooks/tenancy/domain/Member";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
-import { Router } from "@effect/ui";
+import { Component, Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Scene, Story } from "@effect/ui/testing";
 import { Effect, Schema } from "effect";
-import { AppNoDeps } from "../../src/app/App.ts";
+import { AppNoDeps, Identify, RecordPage } from "../../src/app/App.ts";
+import { pageOf } from "../../src/app/domain/Analytics.ts";
 import {
   ended,
   givable,
@@ -886,6 +887,11 @@ describe("App, at an invitation's address", () => {
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("viewer", signedIn);
+      // Who is looking, and with it the page, told to analytics.
+      s.resolve(
+        Identify.make({ personId: person.id, page: pageOf(route) }),
+        Component.noop,
+      );
       expect(Scene.children(s.view, InvitationPage)[0]?.props).toEqual({
         route,
         email: person.email,
@@ -897,6 +903,7 @@ describe("App, at an invitation's address", () => {
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("viewer", Viewer.Local());
+      s.resolve(RecordPage.make({ page: pageOf(route) }), Component.noop);
       s.expect(Locator.text("Page not found")).toExist();
       expect(Scene.children(s.view, InvitationPage)).toEqual([]);
     }),

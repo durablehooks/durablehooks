@@ -180,6 +180,14 @@ export const AttemptStep = Schema.TaggedStruct("Attempt", {
   status: Schema.NullOr(ResponseStatus),
   /** Where it was sent; `null` for an attempt from before this was kept. */
   url: Schema.NullOr(Schema.String),
+  /**
+   * Present when nothing was sent: the dispatcher refused the
+   * destination's URL (`notSent` in `Delivery.ts`), and this is the reason
+   * it recorded. Such an attempt is recorded as unreachable, so without
+   * this a reader would take it for a destination that could not be
+   * reached.
+   */
+  notSent: Schema.optionalKey(Schema.String),
 });
 
 /**
@@ -566,7 +574,10 @@ const laneOf = (
     switch (happening._tag) {
       case "Attempt": {
         const { attempt, recorded } = happening;
-        if (sentNothing(delivery, attempt)) {
+        // The sweep giving up a machine's delivery is how its lane ends,
+        // not an attempt. The dispatcher refusing a URL (also nothing
+        // sent) is drawn as the attempt it is recorded as, said below.
+        if (!delivery.isDispatched && sentNothing(delivery, attempt)) {
           wait("machine", readyFrom, attempt.startedAt);
           steps.push(
             EndedStep.make({
@@ -597,6 +608,11 @@ const laneOf = (
             outcome: attempt.outcome._tag,
             status: responseStatus(attempt.outcome),
             url: attempt.url,
+            ...(delivery.isDispatched &&
+            attempt.outcome._tag === "Unreachable" &&
+            sentNothing(delivery, attempt)
+              ? { notSent: attempt.outcome.reason }
+              : {}),
           }),
         );
         made += 1;

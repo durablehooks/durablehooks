@@ -31,10 +31,13 @@ are quicker still.
   the bootstrap stack to check it: it changes the real account and
   repository.
 - `apps/environment`, `apps/ingest`, `apps/dispatcher`, `apps/meter`,
-  `apps/api`, `apps/admin`, `packages/api`, `alchemy.run.ts`: the
-  integration file for that path.
+  `apps/notifier`, `apps/api`, `apps/admin`, `packages/api`,
+  `alchemy.run.ts`: the integration file for that path.
   `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
-  is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
+  is routing, the queue, the dispatcher and attempts;
+  `destinations.test.ts` is where the cloud may send (a destination that is
+  not a public address refused at apply, and again at send, on a stack
+  deployed again with `DURABLEHOOKS_DESTINATIONS=public`); `hosted.test.ts` is
   sign-in, workspaces, keys, slugs, local environments and `dh login`;
   `accounts-mail.test.ts` is account mail on a stack that sends it (codes
   that confirm an address, resets, one code a minute) and the limits on
@@ -61,8 +64,19 @@ are quicker still.
   environment's last usage), and `usage-object.test.ts` the object's side alone (its
   reports, re-sending, settling, a purge's final reports, a held webhook
   on `requests_rejected`), on a stack of its own with a probe Worker in
-  the meter's place. `signatures.test.ts` is signatures through the
-  stack: a source's and a destination's secrets (set, listed by their
+  the meter's place.
+  `notices.test.ts` is notices through the stack (the Slack channels
+  chosen in the control plane, nothing posted before, one refused, and
+  chosen again; a sign-up and a new
+  workspace; an environment's first webhook, first delivery and first
+  machine; a deploy's two notices, put on the queue as CI puts them; an operator's sign-ins and actions in the control plane; the
+  queue, the notifier, what reaches a stand-in for Slack, and that
+  nothing private does; the notifier's cron triggers, run by hand: the
+  canary going quiet and coming back, against a stand-in canary, the
+  daily digest, and every hourly check reading the stack's databases;
+  and an error in another Worker, heard as its Tail Worker, said once,
+  counted and rolled up, while a destination's 503 is said as nothing).
+  `signatures.test.ts` is signatures through the stack: a source's and a destination's secrets (set, listed by their
   last four, rolled, revealed, `no-store`, one environment's not
   another's), verifying in through ingest (verified, held with a 401,
   report mode, a `verify` or a secret refused), the sources' overview and
@@ -153,7 +167,9 @@ apps/          thin deployables: wiring only, no business rules
                  passkey plugin's options and rules (`Passkeys.ts`)
   environment/   the environment Durable Object, the Worker that hosts it,
                  the dispatch queue, the usage queue and its dead letters
-                 (`UsageReportQueueResource.ts`), the object's one alarm
+                 (`UsageReportQueueResource.ts`), the environment's
+                 milestones told as notices once each (`Milestones.ts`),
+                 the object's one alarm
                  for its two askers (`Alarm.ts`, its rules in
                  `AlarmTimes.ts`), and the object's side of the relay's
                  socket (`RelaySockets.ts`, `ListenerAttachment.ts`,
@@ -167,11 +183,30 @@ apps/          thin deployables: wiring only, no business rules
                  the secrets keys; the object re-encrypts its secrets
                  (`resealSecrets`) and says, by fingerprint, which keys it
                  read (`secretsKeys`), neither on the public API
-  dispatcher/    Worker: takes deliveries off the queue and sends them
+  dispatcher/    Worker: takes deliveries off the queue and sends them,
+                 never to a URL that is not a public address (`refuse` in
+                 `Dispatch.ts`, recorded as an `Unreachable` attempt that
+                 says why)
   meter/         Worker: takes usage reports off their queue and its dead
                  letters, writes them to the ledger and settles each
                  environment (`Batches.ts` decides, `MeterWorker.ts`
                  wires)
+  notifier/      Worker: takes notices off their queue, looks up what
+                 each needs (`DirectoryFacts.ts`), words it and posts it
+                 to Slack, to the channels operators chose (read from
+                 `notice_channels`, kept 30 seconds); the only Worker that
+                 posts with the Slack app's token (`Messages.ts` decides
+                 ack or retry, `NotifierWorker.ts` wires); where the control plane is, for its links, as
+                 the stack binds it (`ControlPlane.ts`); and its cron
+                 triggers (`Jobs.ts`: every five minutes, hourly, the
+                 daily digest; the hourly also forgets threads 30 days
+                 old), whose checks read the directory, the
+                 ledger, the operator log, the operators' list and the
+                 canary with no operator behind them (`Checks.ts`);
+                 and the `tail()` handler of every other Worker's
+                 traces (`Tail.ts`), which puts the errors in them on
+                 the queue, with each Worker's name as the stack binds
+                 it (`WorkerNames.ts`), docs/notices.md
   admin/         Worker: the control plane, for whoever runs the hosted
                  service, on its own origin: the admin API, operators'
                  sign-in, the operator log, the narrowing of an
@@ -180,11 +215,18 @@ apps/          thin deployables: wiring only, no business rules
                  (`UsageView.ts`), a deleted environment's last usage
                  recorded in the ledger, the canary's report, read from
                  where it is deployed, and its runs, asked for there
-                 (`Canary.ts`), the secrets key's
-                 versions and the walk that re-encrypts every
-                 environment (`SecretsKeyView.ts`, on the objects'
-                 `secretsKeys` and `resealSecrets`), and the control
-                 plane's app: its built files and its one document
+                 (`packages/api`'s `CanaryClient.ts`; how a run is
+                 recorded in the operator log, `CanaryRun.ts`), the
+                 secrets key's versions and the walk that re-encrypts
+                 every environment (`SecretsKeyView.ts`, on the objects'
+                 `secretsKeys` and `resealSecrets`), the Slack settings
+                 (`/v1/settings/slack`: the app's workspace and channels,
+                 asked of Slack with the app's token, and the channels
+                 operators choose, checked and logged,
+                 `SlackSettingsView.ts`), the operator log's
+                 listener, which tells each ended action and sign-in as a
+                 notice (`OperatorNotices.ts`), and the control plane's
+                 app: its built files and its one document
                  (`AdminShell.ts`)
   cli/           dh, a client of the API contract, and the config file's
                  types. `dh listen` is a dispatcher for one machine.
@@ -201,7 +243,9 @@ apps/          thin deployables: wiring only, no business rules
                  plane's app (served by `admin`, not here), the component
                  library they are all drawn with, and the Worker that
                  serves the site, the docs and the dashboard and passes
-                 `/v1` and `/api/auth` on to the API
+                 `/v1` and `/api/auth` on to the API, and the
+                 dashboard's product analytics on to PostHog when a
+                 project's token is set (`/ember`, `Analytics.ts`)
 contexts/      bounded contexts: pure domain and use cases
   delivery/      requests, deliveries and attempts, and the machine a
                  delivery `via: "listen"` goes to (`Listener.ts`: which
@@ -224,7 +268,11 @@ contexts/      bounded contexts: pure domain and use cases
                  `by` on its event, a label as a secret's setter is
   routing/       which destinations a source's webhooks go to, and what is
                  said of a source (`sources.<name>.verify`), kept as
-                 written and never read
+                 written and never read; which destination URLs the cloud
+                 may send to (`DestinationAddress.ts`: public addresses
+                 only, read as `fetch` reads a URL, and the
+                 `DURABLEHOOKS_DESTINATIONS` setting), refused as
+                 `InvalidDestination`
   signatures/    proving who sent a webhook, and proving it was us
                  (docs/signatures.md). Its domain is three layers: patterns,
                  code and few (`domain/patterns/`: `Hmac`, `Token`,
@@ -246,8 +294,10 @@ contexts/      bounded contexts: pure domain and use cases
                  workspace (`Invitations`, the roles in `WorkspaceRole`,
                  three invitation mails an hour to an address by
                  `InvitationMails`), and the operators, their use cases
-                 across tenants and their log, rotating the secrets key
-                 among them (`SecretsKeyRotation.ts`)
+                 across tenants (rotating the secrets key among them,
+                 `SecretsKeyRotation.ts`) and their log, which tells its
+                 listener each action once it has ended
+                 (`OperatorLogListener.ts`)
   usage/         what an environment counts by the hour (its meters) and
                  how it reports them to the ledger (`Metering`: report,
                  settle, when to wake); the ledger's side: `Ledger`
@@ -255,6 +305,33 @@ contexts/      bounded contexts: pure domain and use cases
                  keep a dead letter) and `UsageReads` (totals, series,
                  workspaces, environments over a `UsageRange` and a
                  `UsageScope`), docs/usage.md
+  notices/       what the service tells whoever runs it, as data: the
+                 `Notice` union (`SignedUp`, `WorkspaceCreated`,
+                 `FirstRequest`, `FirstDelivery`, `MachineLinked`,
+                 `OperatorActed`, `OperatorSignedIn`, `Digest`,
+                 `Finding`, `Recovered`, `DeployStarted`,
+                 `DeployEnded`), each kind's channel (`growth`
+                 or `alerts`) and its wording (`Wording.ts`); the ports
+                 `Notices` (producers send, never failing) and `Slack`
+                 (the notifier posts, to a channel by its ID), and the
+                 notifier's use case, `Announcer`. The Slack channels
+                 operators chose and the rules a choice is checked by
+                 (`SlackChannels.ts`), kept behind `ChannelChoices`, and
+                 the control plane's view of the app's workspace and
+                 channels, behind `SlackWorkspace`. Which notices are threaded in Slack, and
+                 how (`Threading.ts`: the thread each replies in, the
+                 keys it is kept under, the line it adds to the
+                 thread's first message), and the threads kept, behind
+                 `Threads`. The scheduled checks: what each finds
+                 (`Found.ts`), their rules and thresholds (`Checks.ts`),
+                 when a finding is said again or is over (`Cooldown.ts`),
+                 and `Alerting`, which says it, behind
+                 `CooldownRepository`. The other Workers' errors: what
+                 counts as one and what of it is kept (`ErrorTrace.ts`),
+                 signatures, grouping and the roll-up (`ErrorGroups.ts`),
+                 and `ErrorAlerts`, which says them, behind
+                 `ErrorCooldowns` (`ErrorsSeen`, `NewErrors`,
+                 `ErrorsRolledUp`), docs/notices.md
 adapters/      implementations of the contexts' ports
   sqlite/        Drizzle on SQLite: Durable Object storage, or a file;
                  the delivery, routing, usage and signatures contexts'
@@ -263,17 +340,26 @@ adapters/      implementations of the contexts' ports
                  `StatsRows.ts`, which counts verdicts too). A request's
                  verdict is in its row (`RequestRepositorySqlite.ts`), an
                  environment's secrets, encrypted, in `secrets`
-                 (`SecretRepositorySqlite.ts`). `DeliveryHistory` is the
-                 change log read by subject (`DeliveryHistorySqlite.ts`, on
+                 (`SecretRepositorySqlite.ts`). Whether a request or a
+                 delivery is an environment's first, for its milestones
+                 (`Firsts.ts`). `DeliveryHistory` is the change log read
+                 by subject (`DeliveryHistorySqlite.ts`, on
                  `ChangeLog.forSubjects`, a hundred identifiers a
                  statement)
   d1/            Drizzle on D1: the control database (directory, keys,
                  the operator log, sign-up and disabled accounts, when
                  each address was last sent a code or an invitation, the
                  tries at each address's codes, the counts per client
-                 address), invitations read from Better
-                 Auth's table and written through its server API
-                 (`InvitationRepositoryD1.ts`, `InvitedAddressesD1.ts`), and
+                 address, and the notifier's `notice_cooldowns`: the
+                 checks' rows, `CooldownRepositoryD1.ts`, and the errors'
+                 rows, `ErrorCooldownsD1.ts`; its `notice_threads`, the
+                 threads it keeps in Slack, `ThreadsD1.ts`; and
+                 `notice_channels`, the Slack channels operators chose,
+                 `ChannelChoicesD1.ts`, which the notifier reads through
+                 `CachedChannelChoices.ts`), invitations
+                 read from Better Auth's table and written through its
+                 server API (`InvitationRepositoryD1.ts`,
+                 `InvitedAddressesD1.ts`), and
                  the Usage database, the ledger (`usageSchema.ts`,
                  `usage-migrations/`, `UsageDatabaseResource.ts`,
                  `LedgerRepositoryD1.ts`); usage's `Owners` port on the
@@ -295,6 +381,23 @@ adapters/      implementations of the contexts' ports
                  (`SecretsKeyFingerprint.ts`), and the signatures context's
                  `Cipher` on them (`AeadCipher.ts`: AES-256-GCM, a key per
                  environment and version)
+  notices-queue/ the notices queue every producer binds
+                 (`NoticeQueueResource.ts`, named `durablehooks-notices`
+                 on `prod`, which CI finds it by to tell each deploy:
+                 `.github/scripts/deploy-notice.sh`) and the `Notices`
+                 port on it
+                 (`QueuedNotices.ts`: bounded, logs and drops a notice it
+                 cannot send), and the notifier as every other Worker's
+                 Tail Worker, which each Worker's props read
+                 (`ErrorTail.ts`)
+  slack/         the `Slack` port on a Slack app's Web API: the bot
+                 token and its check (`SlackSettings.ts`), the post and
+                 the edit (`chat.postMessage`, `chat.update`), and which
+                 answers are tried again (`SlackApi.ts`); and the
+                 `SlackWorkspace` port, for the control plane: the
+                 workspace and bot (`auth.test`) and the channels the app
+                 can see (`conversations.list`, `SlackWorkspaceApi.ts`);
+                 the app's manifest is `docs/slack-app.yaml`
   email/         account mail: tenancy's `Mailer` on a Cloudflare Email
                  Sending binding (`AccountMailer.ts`), made only when
                  `DURABLEHOOKS_MAIL_FROM` names a sender (`MailFrom.ts`),
@@ -304,12 +407,17 @@ packages/      shared primitives and contracts
   api/           the HttpApi contract (and `SignInGroup`, the one group
                  outside `Authentication`), the control plane's own contract
                  (`AdminApi.ts`), the relay's wire protocol
-                 (`Relay.ts`) and presence (`Presence.ts`), and the
+                 (`Relay.ts`) and presence (`Presence.ts`), the
                  canary's report and runs, and the API a canary serves
-                 them through (`Canary.ts`). Of signatures: the sources'
-                 overview (`Sources.ts`), routing whose `verify` the
-                 registry refuses (`SourcesVerify.ts`), a request's
-                 verdict typed (`Verdicts.ts`), checking again
+                 them through (`Canary.ts`, with `mayHaveStopped`, the
+                 rule the control plane and the notifier both say it
+                 by), and the client the admin and notifier Workers read
+                 a canary with, and the admin Worker runs it with
+                 (`CanaryClient.ts`: its two settings, bounded calls, its
+                 failures in the admin contract's words). Of signatures:
+                 the sources' overview (`Sources.ts`), routing whose
+                 `verify` the registry refuses (`SourcesVerify.ts`), a
+                 request's verdict typed (`Verdicts.ts`), checking again
                  (`CheckAgain.ts`) and a test event (`TestEvents.ts`). A
                  request's timeline (`Timeline.ts`, `TimelineGroup` in
                  `Api.ts`): the delivery context's, its verdicts' checks
@@ -334,7 +442,9 @@ bootstrap/     the bootstrap stack (`bootstrap.run.ts`, `bun run bootstrap`):
                prints the offline copy), CI's
                Cloudflare token and its permissions
                (`src/CiDeployToken.ts`), the GitHub environment CI
-               deploys from. Beside it, Acme's own
+               deploys from, and the Slack app's token on it
+               (`src/SlackInputs.ts`; the channels are chosen in the
+               control plane). Beside it, Acme's own
                (`acme.run.ts`, `bun run bootstrap:acme`, run with the
                profile of Acme's account): the token Acme's CI deploys
                with (`src/AcmeCiToken.ts`), the report token, the `acme`
@@ -350,7 +460,8 @@ acme/          Acme, the canary: a customer of the hosted service, as a
                event against what it expected and what the API says, a
                verified and a forged webhook among them
                (`scenarios/Verified.ts`, `Forged.ts`); the control plane
-               shows its report. Its own
+               shows its report, and it tells a Slack channel what
+               changes. Its own
                package, which nothing imports, and which imports nothing of
                ours but `@durablehooks/api/Canary` (`acme/README.md`)
 durablehooks.config.ts  the routing this checkout develops against
@@ -394,13 +505,18 @@ Build.ts   builds into two directories: the stylesheet, the dashboard's
            stylesheet into `dist-admin/`, for the admin Worker; and the
            docs' manifest into `generated/` (gitignored)
 DevTools.ts  the switch for Effect UI's devtools, in development only
+Analytics.ts the switch for the dashboard's product analytics and errors
+           (PostHog): the project's token and host, the path the web
+           Worker passes on, the Commands left out. Off unless
+           `DURABLEHOOKS_POSTHOG_KEY` is set
 ```
 
 Inside the dashboard (`src/app`): `pages/` has one component per screen, in
 folders that follow the address; `queries/` the reads, one `Query` each;
 `services/` the things it talks to (the API client, the sign-in
 system's endpoints, `Watcher`, the environment's socket that says what
-changed, and `WebAuthn`, the browser's passkey sheet); `domain/` pure helpers (`WatchRules.ts` is what the socket's
+changed, and `WebAuthn`, the browser's passkey sheet), and `Analytics`,
+product analytics (below); `domain/` pure helpers (`WatchRules.ts` is what the socket's
 frames and closes lead to, and every timing of how fresh the screens are
 kept; `Local.ts` is whose a local environment is, how its machine stands,
 and every command the Overview prints to connect one); `components/` what
@@ -408,6 +524,27 @@ screens share that knows about webhooks (a delivery's status, a list's
 filter, `ConnectMachine.ts`'s steps);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
+
+Product analytics and errors go to PostHog, from the dashboard only
+(never the site, the docs or the control plane). `App.ts` alone tells the
+`Analytics` service anything: each page shown (`RecordPage`, the route's
+name and pattern, never its search) and who is looking (`Identify`, the
+user id only; `Forget` on signing out; nothing with sign-in off). No
+page is told before who is looking is answered, since a browser keeps
+the last person identified: the first page goes with `Identify` or
+`Forget`, in the one Command, after it. Command
+runs and defects are not told by any screen: `PostHogLayer.ts` reads
+them from Effect UI's message log (`services/AnalyticsLog.ts`), beside
+the devtools, as a Command's name and the tag of the message it ended
+with, and a defect's type, scrubbed message and stack. What may be sent
+is in `domain/Analytics.ts`, and `sanitize` there is the SDK's
+`before_send`: no address keeps its query, an address of the
+dashboard's leaves as its route's pattern (`/app/env/:environmentId`),
+since a path holds identifiers and names a person chose (a source's, an
+invitation's), and the page's title, which the SDK adds and which may be
+either, is left out. `main.ts` loads `PostHogLayer.ts`, and with it
+`posthog-js/no-external`, only in a script built with a token; otherwise
+it provides `Analytics.none`, as the tests do.
 
 Of signatures (docs/signatures.md, "The dashboard"): a source has a screen
 of its own, `pages/sources/SourcePage.ts` (`/env/:id/sources/:source`,
@@ -642,9 +779,17 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    a fixed message and no reason. Under `report` it is delivered as any
    other. A secret or the key that cannot be read is no verdict: the call
    fails, and ingest answers 503.
+   If it is the environment's first webhook ever taken (a sender's, so
+   not a test event, and not held), it also puts `FirstRequest` on the
+   notices queue (`Milestones.ts`, docs/notices.md), once for good; a held
+   webhook a check again releases is taken then, and may be the first.
 3. The dispatcher Worker takes a message, asks the object for the job
    (`claimDelivery`), sends it with `HttpSender`, and reports the outcome
-   (`recordAttempt`). The job goes where the delivery's destination points
+   (`recordAttempt`). A job whose URL is not a public address
+   (`DestinationAddress.refusal`, on any deployed stage) is not sent: its
+   attempt is recorded `Unreachable` with the reason (`Delivery.notSent`,
+   which the meters count as no attempt, `sentNothing`), and retried on
+   its schedule like any other. The job goes where the delivery's destination points
    in routing at that moment (the `Destinations` port, which
    `EnvironmentLive.ts` fills from routing), and the attempt records the
    URL. The object settles the delivery if the attempt succeeded. A
@@ -660,6 +805,9 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    secret unreadable) is neither claimed nor sent: `claimDelivery` fails
    with `SigningUnavailable`, the dispatcher hands its message back, and
    the sweep offers it again.
+   The first delivery an environment ever delivers, by the dispatcher or
+   a machine, is told as `FirstDelivery` on the notices queue, once for
+   good.
 4. A failed attempt is retried: the delivery stays pending, with `readyAt`
    and `dueAt` at the end of a wait from `RetrySchedule`, and fails only
    when the waits are used up. Nobody may claim it before `readyAt`, so a
@@ -946,7 +1094,15 @@ tests set. The API, ingest and admin Workers all read that switch.
   watcher socket (`services/Watcher.ts`, docs/relay.md, section 1), on its
   own origin with the scheme made `ws`/`wss`: the browser sends the
   session cookie, the API Worker lets it in only from the dashboard's
-  `Origin`, and script holds no credential for it.
+  `Origin`, and script holds no credential for it. With a PostHog
+  project's token set, the web Worker also passes `POST /ember/e/` (and
+  `/ember/i/v0/e/`) on to PostHog's ingest host
+  (`apps/web/src/worker/AnalyticsProxy.ts`) with the body, its type and
+  nothing else: never the session cookie, `Authorization` or the caller's
+  address. A body is read no further than a megabyte, whatever length it
+  declared, and the answer is a status alone: PostHog's body and its type
+  are never served from the dashboard's origin. Without a token the path
+  is answered as any unknown path.
 - **The relay.** `dh listen` upgrades
   `/v1/environments/<id>/relay` on the API Worker, beside the `HttpApi`
   router, with the credential every command sends, as a bearer token. A
@@ -968,7 +1124,10 @@ tests set. The API, ingest and admin Workers all read that switch.
   the time on the environment's row in the directory
   (`Environments.recordMachine`) before passing the 101 on, bounded, and
   logs and passes over a control database that cannot answer: the upgrade
-  never fails for it. Every answer that carries an environment carries it
+  never fails for it. When the directory had no machine for the
+  environment, it is the first ever linked, and the API Worker puts
+  `MachineLinked` on the notices queue (which environment, never which
+  machine; docs/notices.md). Every answer that carries an environment carries it
   as `machine` ("linked from a machine"). It is never cleared; whether the
   machine is online is the object's `presence`. A watcher is told when
   that changes (`ListenerChanged`, from `fetch` and `webSocketClose` in
@@ -1029,7 +1188,12 @@ tests set. The API, ingest and admin Workers all read that switch.
   work there. A request that changes something must carry its own origin
   (`SameOrigin.ts`). Everything an operator does goes through
   `OperatorLog.record`, which writes the action before doing it; sign-ins
-  are recorded too. With sign-in off it refuses everything. Its use cases
+  are recorded too. Once one has ended, the log tells its listener
+  (`OperatorLogListener`), which the admin Worker fills with
+  `OperatorNotices.ts`: whoever runs the service is told in Slack what was
+  done, to what, why and how it ended (docs/notices.md, "The operator
+  audit"), and nothing it does can change the action's result. With
+  sign-in off it refuses everything. Its use cases
   are in `contexts/tenancy` (`SignUpAllowlist`, `People`,
   `TenantDirectory`, `Find`), each taking the `Operator`, so none can run without
   one; reads are not logged, changes are, with a dotted action name
@@ -1136,7 +1300,7 @@ tests set. The API, ingest and admin Workers all read that switch.
   of the service is never wrong about it.
   Its report
   (`CanaryApi`) is behind a bearer token of its own. The admin Worker
-  reads that report server-side (`apps/admin/src/Canary.ts`), with a
+  reads that report server-side (`packages/api/src/CanaryClient.ts`), with a
   client derived from `CanaryApi`, sending the token and nothing of the
   operator's request, each read bounded to 10 seconds, and serves it to
   operators as `CanaryGroup`; the browser never reaches the canary, so the
@@ -1159,7 +1323,41 @@ tests set. The API, ingest and admin Workers all read that switch.
   `{ report: null }`, and `CanaryNotConfigured` for its events and runs. A
   canary that cannot be read is `CanaryUnreadable` (502: `unreachable`,
   `refused`, `unreadable` or `unsupported`), which says nothing about the
-  service.
+  service. The notifier reads the same report with the same client and
+  settings every five minutes, and says in the alerts channel when the
+  canary has stopped checking (by `mayHaveStopped`, the Canary screen's
+  own rule: when it last checked, alone, since a canary nobody has run
+  has sent nothing and is not stopped) or cannot be read
+  (docs/notices.md, "The checks"). What the canary finds wrong with the
+  service it says in Slack itself, with code of its own and the
+  `ACME_SLACK_WEBHOOK_URL` its bootstrap gives its deploy: the service
+  out of reach and back (from the calls its runs and ticks made, never
+  from a tick that made none), events wrong, a scenario right again,
+  each on a change of state, kept in its ledger so it is told once
+  (`acme/src/application/Telling.ts`; docs/notices.md, "Acme's own"). It
+  is outside the service, so it can say the service is down when the
+  notifier cannot.
+- **Slack's channels.** Which Slack channels notices go to is chosen by an
+  operator in the control plane (`SettingsGroup` in
+  `packages/api/src/AdminApi.ts`, `GET` and `PUT /v1/settings/slack`),
+  never a setting of the stack: the bootstrap gives CI only the app's bot
+  token, `DURABLEHOOKS_SLACK_BOT_TOKEN`, which the stack binds to the
+  notifier (it posts) and the admin Worker (it lists, never posts). The
+  read asks Slack each time (`auth.test` for the workspace and bot,
+  `conversations.list` for the channels, through the `SlackWorkspace`
+  port, `adapters/slack/src/SlackWorkspaceApi.ts`) and is not logged. A
+  choice is checked against what Slack lists first, by the notices
+  context's rule (`check` in `contexts/notices/src/domain/SlackChannels.ts`:
+  a channel Slack does not list, or that the app is not in, is refused,
+  400, and nothing is recorded), then written to `notice_channels` inside
+  `OperatorLog.record`, as `slack.channels` with the reason the operator
+  gave and the target `slack`/`channels`, labelled with the names chosen
+  (`apps/admin/src/SlackSettingsView.ts`), so the operator audit posts it.
+  With no token, the read says `NotSet` and a choice is `SlackNotSet`
+  (409). The notifier reads the choice through a 30-second cache of
+  finished answers (`CachedChannelChoices.ts`), and reads it past the
+  cache for the notice of a choice, which therefore goes where it says.
+  Nothing is posted while nothing is chosen.
 - **Secrets.** An environment's secrets are a source's (the provider's,
   which its webhooks are checked with) and a destination's (ours, which
   every delivery to it is signed with). Whoever may reach the environment
@@ -1208,7 +1406,15 @@ tests set. The API, ingest and admin Workers all read that switch.
   an operator has not disabled (`disabled_accounts`). Disabling writes that
   row, then deletes the account's sessions; with no session cached in a
   cookie, nothing else is checked per request. A database or an operators'
-  list that cannot answer is a 503 from the hook, never a yes.
+  list that cannot answer is a 503 from the hook, never a yes. A new
+  account and a new workspace are announced (docs/notices.md): `Auth.ts`
+  sends `SignedUp`, with which of the four let the address in
+  (`SignInPolicy.admission`: `listed`, `added`, `invited` or `operator`),
+  from `user.create.after`, in the background (with mail, waited for, as
+  Better Auth's other background work is there),
+  and `WorkspaceCreated` from the organization plugin's
+  `afterCreateOrganization`, on the notices queue. Neither can fail or
+  hold up what it announces.
 - **The control database** is one D1 database. Better Auth owns its tables
   (users, sessions, organizations, members, device codes) and migrates them
   when the stack deploys, among them `verification` (codes, encrypted)
@@ -1628,6 +1834,15 @@ folder in `adapters/d1`: the control database from `src/schema.ts` with
 `src/usageSchema.ts` with `bun run generate:usage` (into
 `usage-migrations/`). The same rule holds for both.
 
+A migration's folder must sort after every migration a database may
+already have applied: Alchemy refuses one that sorts before
+(`NonLinearMigrationHistoryError`), and stops the deploy. Two branches
+that each add one can merge out of order, so after merging, rename the
+branch's own folders (never one already deployed) to sort after main's,
+and point the first one's snapshot at main's last. Each package's
+`MigrationOrder.test.ts` fails when the names stop following the
+snapshots' chain; Acme's ledger (`acme/migrations`) is held to it too.
+
 ### Add something to the config file
 
 The config file is deliberately small. Add to it only what a milestone
@@ -1711,6 +1926,8 @@ the type checker finds the rest).
 Declare it in its own package under `apps/`, with `main: import.meta.url`,
 then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
 `yield* Environment.from(EnvironmentHost)` and use `EnvironmentClient.make`.
+Spread `ErrorTail.props` (`adapters/notices-queue`) into its props and
+name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
 
 ## Things that will trip you up
 
@@ -1791,6 +2008,18 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   again could help (`apps/api/src/Unavailable.ts`): an object it could not
   reach, or a `PersistenceError` that `TransientFailure.isUnavailable`
   finds the control database behind. Any other store failure is a 500.
+- **The cloud sends only to public addresses, except on a local stack.**
+  `DURABLEHOOKS_DESTINATIONS` is `public` unless it says `any`, read in the
+  outer Effect of the API Worker (which refuses such routing at apply,
+  `InvalidDestination`) and the dispatcher (which refuses it again at
+  send, for routing stored before). `bun run dev`, `test/integration/Stack.ts`
+  and `e2e/support/LocalStack.ts` set `any`, since their receivers are on
+  `localhost`, and `alchemy.run.ts` refuses `any` on a deployed stage. A
+  new way to start a local stack must set it too, or its deliveries to
+  `localhost` are refused. A destination `via: "listen"` is never checked
+  by the cloud: `dh listen` decides for itself (`SendTo.ts`), and
+  `adapters/http`, which it shares, knows nothing of the rule. Never
+  follow a redirect in the sender: its target is not checked.
 - **A custom domain needs its zone in the account being deployed to.**
   `DURABLEHOOKS_DOMAIN` gives each Worker its hostname (the site at the
   domain, `api.`, `in.`). Leave it unset for local work and tests, and for
@@ -1824,7 +2053,52 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
 - **An integration file that wants a canary says so.** `Stack.make` takes
   `canary: { url, token }` and sets the two settings from it, or removes
   them: the files share one process, and one file's settings would
-  otherwise reach the next. Every other file's stack has no canary.
+  otherwise reach the next. Every other file's stack has no canary. Slack
+  is the same: `slack: { token, apiUrl }`, a stand-in for its Web API on
+  this machine (`notices.test.ts`, which chooses the channels as an
+  operator does, through the admin API), and every other file's notifier
+  posts nothing.
+- **A notice never fails, or holds up, what it announces.** A producer
+  sends through `Notices`, which logs and drops what it cannot queue
+  within a second. In a Better Auth hook, outside any fiber, hand the send
+  to Better Auth's `runInBackground` when the hook is given a context
+  (Alchemy keeps the request alive for it with `waitUntil`), as
+  `user.create.after` does; a hook given none, as the organization
+  plugin's are, waits for the bounded send. A notice carries no tenant's
+  data (docs/notices.md, "Privacy"): never a webhook's body or headers, a
+  key, a token, a destination's URL or name, or a query string.
+- **Only the notifier and the admin Worker hold the Slack app's token.**
+  The notifier posts with it; the admin Worker only asks Slack which
+  workspace the app is in and which channels it can see, for the
+  control plane's Settings, and never posts. CI does not hold it beyond
+  passing it to the deploy: a deploy's own line goes through the notices
+  queue. It is the app's
+  credential: it is read as `Redacted`, sent only in the `Authorization`
+  header, the HTTP client's own span (which would record the request) and
+  trace propagation are off for those requests (`SlackApi.makeCall`, which
+  both use), and no error, log or check's message repeats it. Its API
+  address can be changed only to this machine, for the tests' stand-in.
+  Acme keeps an incoming webhook of its own and never this token.
+- **The notifier's cron triggers run on their own under `alchemy dev`
+  and the tests.** The local runtime starts a timer for each expression,
+  so its five-minute job may run in the middle of any integration file. A
+  test of what a job says runs the job itself, through the runtime's
+  route for it (`/cdn-cgi/handler/scheduled?cron=...` on `notifierUrl`),
+  and waits for the post: it never counts on its run being the only one.
+  No job has an operator behind it: a check reads repositories and
+  `UsageReads`, never a control plane use case, and never makes up an
+  `Operator` to get past one.
+- **A Worker is never its own Tail Worker.** Every Worker but the
+  notifier spreads `ErrorTail.props` into its props, so Cloudflare hands
+  its traces to the notifier's `tail()`; the notifier must not, or it
+  would be invoked by its own invocations without end. A new Worker
+  spreads it too, and gets a name in `alchemy.run.ts`'s
+  `NotifierWorkerNames.bind`, so its errors are told. Every one of its
+  invocations then also invokes the notifier, so `Tail.ts` reads the
+  trace and returns, with no I/O, for any invocation that is not an
+  error. What our Workers log at error level is told to whoever runs the
+  service: log a destination's failure, a 4xx, or anything a tenant did
+  wrong at warning or below, never `logError`.
 - **`HttpApi.middleware` covers only groups added before it.** Add new
   groups above `.middleware(Authentication)` in `packages/api/src/Api.ts`,
   or they are served without it. The one group below it, `SignInGroup`,
@@ -1895,7 +2169,24 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   the dashboard's policy also allows inline stylesheets, for their panel's
   frame, and connections to their server on `127.0.0.1:4774`. Only
   `alchemy dev` serves that policy: `alchemy.run.ts` refuses
-  `DURABLEHOOKS_DEVTOOLS` anywhere else.
+  `DURABLEHOOKS_DEVTOOLS` anywhere else. Product analytics changes nothing
+  of it: the PostHog SDK is bundled into the dashboard's own script (the
+  `no-external` build, which loads no code from anywhere), and sends to
+  `/ember` on the dashboard's own origin, which the web Worker passes on.
+  Never add PostHog's hosts to the policy, never take a part of the SDK
+  that loads a script (session replay, surveys, its exception
+  autocapture, remote configuration, feature flags), and never set an
+  option that turns one on.
+- **What the dashboard may send to PostHog is decided in one place**
+  (`apps/web/src/app/domain/Analytics.ts`). It shows webhook bodies and
+  headers, destinations' addresses and newly issued keys, and none of that
+  may leave: so nothing a person typed or was shown is sent, only names
+  the code chose (a route, a Command, a message's tag), a user id, and an
+  error's type, scrubbed message and stack. Never pass a Model, props,
+  Command arguments, a message's fields or a query's result to analytics,
+  never `capture` from a screen with properties of its own, and never turn
+  on autocapture or session replay. A new kind of event goes through
+  `AnalyticsLog.ts` or `App.ts`, with a test of what it sends.
 - **The linter reads classes only inside `cn(...)`.** A class passed
   straight to `.class("...")`, or handed to a component as text
   (`Card(h, { class: "mt-2" })`), would escape the design rules, so both
@@ -2041,7 +2332,9 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   origin for operators' sign-in) and the ingest Worker's too
   (`apps/api/src/IngestOrigin.ts`:
   what `GET /v1/addresses` answers, the one source clients have for it),
-  as plain-text bindings of the `url` Alchemy reports: the custom domain,
+  and the admin Worker's into the notifier too
+  (`apps/notifier/src/ControlPlane.ts`: the control plane's Log, which a
+  notice of an operator's action links to), as plain-text bindings of the `url` Alchemy reports: the custom domain,
   else `workers.dev`, else the local server. Its own address a Worker gets
   from `Cloudflare.Worker.URL`, as Better Auth's base URL does in
   `apps/api/src/Auth.ts`.
@@ -2066,7 +2359,10 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
 - **An operator's action goes through `OperatorLog.record`,** never
   straight to a repository. It writes the action before running it, and a
   failure to write stops the action. D1 cannot make the two one write, so
-  a row that stays `started` means the end could not be recorded.
+  a row that stays `started` means the end could not be recorded. Going
+  through it is also what tells whoever runs the service (the log's
+  listener, docs/notices.md): an action written some other way is in
+  neither the Log nor Slack.
 - **A Better Auth hook runs outside any fiber.** `databaseHooks` are
   promises, called from inside Better Auth's handler, so an Effect asked
   there is run with `Effect.runPromise`. A statement on the control

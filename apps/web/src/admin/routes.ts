@@ -126,6 +126,8 @@ export const AdminRoute = Route.union({
   CanaryEvent: Route.make("/canary/events/:eventId", {
     params: { eventId: CanaryEventId },
   }),
+  /** The deployment's own settings: where notices go in Slack. */
+  Settings: Route.make("/settings"),
   NotFound: Route.make("/*"),
 });
 export type AdminRoute = typeof AdminRoute.Type;
@@ -144,6 +146,7 @@ export const ScreenRoute = AdminRoute.subset([
   "Log",
   "Canary",
   "CanaryEvent",
+  "Settings",
   "Find",
   "NotFound",
 ]);
@@ -168,6 +171,7 @@ export const tabOf = (
   | "SecretsKey"
   | "Log"
   | "Canary"
+  | "Settings"
   | null => {
   switch (route._tag) {
     case "Overview":
@@ -183,6 +187,7 @@ export const tabOf = (
     case "Operators":
     case "SecretsKey":
     case "Log":
+    case "Settings":
       return route._tag;
     case "Canary":
     case "CanaryEvent":
@@ -222,6 +227,9 @@ export const canaryHref = (scenario?: string): string =>
       search: scenario === undefined ? {} : { scenario },
     }),
   );
+
+/** A link to the Settings screen. */
+export const settingsHref = (): string => href(AdminRoute.Settings());
 
 /** A link to one of the canary's events. */
 export const canaryEventHref = (eventId: CanaryEventId): string =>

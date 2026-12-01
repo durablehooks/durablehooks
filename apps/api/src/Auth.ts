@@ -80,6 +80,25 @@
  * is counted: reading the session, which the API and admin Workers do on
  * every request, never writes to the database for it.
  *
+ * A new account and a new workspace are announced to whoever runs the
+ * service (docs/notices.md): `SignedUp` from `user.create.after`, with how
+ * the address was let in, which the `before` hook found out and left on
+ * the request's context for it, and `WorkspaceCreated` from the
+ * organization plugin's `afterCreateOrganization`. Each is put on the
+ * notices queue (the Worker's `Notices`, `QueuedNotices`), which never
+ * fails and gives up after a second, so neither can fail or hold up what
+ * it announces. A sign-up's
+ * notice is sent in the background: Better Auth hands it to
+ * `runInBackground`, which Alchemy keeps the request alive for with
+ * workerd's `waitUntil` once the answer has gone. The organization
+ * plugin's hook is given no context to do that with, so a new workspace's
+ * notice is waited for, a queue send of a few milliseconds. So is a
+ * sign-up's on a deployment with mail, which waits for its background
+ * work (below), so that nothing is left running once the answer has gone.
+ * Every account is made through `user.create.before`, whether its address
+ * was listed, added, invited or an operator's, so each is announced once;
+ * a code and a passkey never make one.
+ *
  * A workspace is a Better Auth organization. The bearer plugin lets a client
  * without cookies, such as the CLI, send its session token in the
  * `Authorization` header.
@@ -152,6 +171,13 @@ import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
 import * as RetryingD1 from "@durablehooks/d1/RetryingD1";
 import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
 import * as AccountMailer from "@durablehooks/email/AccountMailer";
+import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import { Notices } from "@durablehooks/notices/application/Notices";
+import {
+  type Notice,
+  SignedUp,
+  WorkspaceCreated,
+} from "@durablehooks/notices/domain/Notice";
 import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
 import { AccountMails } from "@durablehooks/tenancy/application/AccountMails";
 import { CodeTries } from "@durablehooks/tenancy/application/CodeTries";
@@ -173,6 +199,7 @@ import {
   SignupAllowlist,
   SignupPolicy,
 } from "@durablehooks/tenancy/domain/SignupPolicy";
+import type { SignUpAdmission } from "@durablehooks/tenancy/domain/SignUpAdmission";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { RuntimeContext } from "alchemy";
 import type { User } from "better-auth";
@@ -186,6 +213,7 @@ import {
 import {
   Config,
   Context,
+  DateTime,
   Duration,
   Effect,
   Exit,
@@ -291,15 +319,55 @@ const run = <A, E>(
     ),
   );
 
-/** Asks the policy from inside a hook: yes or no, or thrown as a 503. */
-const ask = async (
-  question: Effect.Effect<boolean, unknown>,
-): Promise<boolean> => {
+/** Asks the policy from inside a hook: its answer, or thrown as a 503. */
+const ask = async <A>(
+  question: Effect.Effect<A, PersistenceError>,
+): Promise<A> => {
   const exit = await run(question, "the sign-in policy could not be read");
   if (Exit.isFailure(exit)) {
     throw unavailable(exit.cause);
   }
   return exit.value;
+};
+
+/** A time Better Auth gave, or now if it gave none that reads as one. */
+const timeOf = (given: unknown) =>
+  Option.match(
+    DateTime.make(
+      given instanceof Date || typeof given === "string" ? given : NaN,
+    ),
+    {
+      onNone: () => DateTime.now,
+      onSome: (at) => Effect.succeed(DateTime.toUtc(at)),
+    },
+  );
+
+/**
+ * Sends a notice from inside a Better Auth hook, outside any fiber. Making
+ * it cannot fail the hook either: a notice that cannot be made is logged
+ * and dropped, as one that cannot be sent is. With `background`, Better
+ * Auth's `runInBackground`, the hook returns at once and the request is
+ * kept alive until the send ends; without, the send is waited for, and
+ * gives up after a second (`QueuedNotices.sendTimeout`).
+ */
+const notify = (
+  notices: Notices["Service"],
+  notice: Effect.Effect<Notice>,
+  background?: (sending: Promise<unknown>) => void,
+): Promise<void> => {
+  const sending = Effect.runPromise(
+    notice.pipe(
+      Effect.flatMap(notices.send),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("a notice could not be made; it is dropped", cause),
+      ),
+    ),
+  );
+  if (background === undefined) {
+    return sending;
+  }
+  background(sending);
+  return Promise.resolve();
 };
 
 /**
@@ -672,6 +740,13 @@ const withMail = (
 
 const make = Effect.gen(function* () {
   const db = yield* ControlDatabaseResource.bind;
+  // The notices queue, bound where the Worker is built (`ApiWorker.ts`).
+  const notices = yield* Notices;
+  // How each account being made was let in, from its `before` hook, which
+  // asks, to its `after` hook, which announces it. Keyed by the request's
+  // context, the one object Better Auth gives both, and held weakly, so it
+  // goes with the request.
+  const admissions = new WeakMap<object, SignUpAdmission>();
   const control = Layer.succeed(ControlDatabase, db);
   // Bound where the Worker is built, so the list read from the secret is
   // kept between requests.
@@ -816,6 +891,24 @@ const make = Effect.gen(function* () {
         // The link proves nothing; the code that confirmed the address
         // proves the mailbox.
         requireEmailVerificationOnInvitation: true,
+        organizationHooks: {
+          afterCreateOrganization: ({ organization, user }) =>
+            notify(
+              notices,
+              Effect.map(
+                timeOf(organization.createdAt),
+                (at) =>
+                  new WorkspaceCreated({
+                    workspaceId: organization.id,
+                    name: organization.name,
+                    slug: organization.slug,
+                    creatorId: user.id,
+                    creatorEmail: user.email,
+                    at,
+                  }),
+              ),
+            ),
+        },
       }),
       deviceAuthorization({
         validateClient: (clientId) => clientId === DeviceAuthorization.clientId,
@@ -833,12 +926,38 @@ const make = Effect.gen(function* () {
     databaseHooks: {
       user: {
         create: {
-          before: async (user) => {
-            if (!(await ask(policy.mayCreateAccount(user.email)))) {
+          before: async (user, context) => {
+            const admission = await ask(policy.admission(user.email));
+            if (Option.isNone(admission)) {
               throw signUpClosed();
+            }
+            if (context !== null) {
+              admissions.set(context, admission.value);
             }
             return { data: user };
           },
+          after: (user, context) =>
+            notify(
+              notices,
+              Effect.map(
+                timeOf(user.createdAt),
+                (at) =>
+                  new SignedUp({
+                    userId: user.id,
+                    email: user.email,
+                    name: user.name.trim() === "" ? null : user.name,
+                    admission:
+                      context === null
+                        ? null
+                        : (admissions.get(context) ?? null),
+                    at,
+                  }),
+              ),
+              // With mail, Better Auth has no handler for background work
+              // (`withMail`), and its `runInBackground` would leave the
+              // send running after the answer: wait for it instead.
+              mail === undefined ? context?.context.runInBackground : undefined,
+            ),
         },
       },
       // Every way of signing in makes its session through here: the

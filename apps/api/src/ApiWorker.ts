@@ -32,7 +32,10 @@
  * failed for good is a 500. An environment's secrets are the object's to
  * keep: this Worker passes a secret on as it arrived, `Redacted`, says who
  * set it (`SetBy.ts`), and sends every answer under a secret's path
- * `no-store` (`NoStore.ts`). This file is the wiring. Sign-in is on unless
+ * `no-store` (`NoStore.ts`). Routing whose destination the cloud would
+ * send to an address that is not public is refused when it is applied
+ * (`DestinationAddress.ts`), unless `DURABLEHOOKS_DESTINATIONS=any`, which
+ * only a local stack may say. This file is the wiring. Sign-in is on unless
  * `DURABLEHOOKS_AUTH=false`, which `bun run dev` sets: with it off, every
  * request is `Anyone` and may reach any environment, which is right for a
  * stack that only its developer can reach and wrong anywhere else.
@@ -71,6 +74,9 @@ import {
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
+import { Notices } from "@durablehooks/notices/application/Notices";
+import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
 import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import {
   Access,
@@ -84,6 +90,7 @@ import { Invitations } from "@durablehooks/tenancy/application/Invitations";
 import { Mailer } from "@durablehooks/tenancy/application/Mailer";
 import { MailOff } from "@durablehooks/tenancy/application/SignUpAllowlist";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
+import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import type { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
 import { RuntimeContext, Stage } from "alchemy";
 import {
@@ -178,8 +185,10 @@ export class ApiWorker extends Cloudflare.Worker<
 >()("Api") {}
 
 export default ApiWorker.make(
-  Effect.map(named, (named) => ({
+  Effect.map(Effect.all([named, ErrorTail.props]), ([named, tail]) => ({
     main: import.meta.url,
+    // Its traces go to the notifier, which tells of the errors in them.
+    ...tail,
     dev: { port: devPort },
     ...named,
     domain,
@@ -189,6 +198,9 @@ export default ApiWorker.make(
   Effect.gen(function* () {
     const objects = yield* Environment.from(EnvironmentHost);
     const signIn = yield* signInRequired;
+    // Which destination URLs routing may name: public addresses only,
+    // unless a local stack says `any` (`DestinationAddress.reach`).
+    const destinations = yield* DestinationAddress.reach;
     const web = yield* WebOrigin.webOrigin;
     const ingest = yield* IngestOrigin.ingestOrigin;
     // This Worker's own address, as `Auth.ts` reads it, for `dh --api-url`.
@@ -202,6 +214,9 @@ export default ApiWorker.make(
         : null;
     const auth = yield* Auth;
     const db = yield* ControlDatabaseResource.bind;
+    // The notices queue, bound once: Better Auth's hooks and the relay's
+    // upgrade both send on it.
+    const notices = yield* Notices;
 
     // Workspaces are the sign-in system's organizations: it creates them,
     // and membership is read from its tables.
@@ -688,12 +703,23 @@ export default ApiWorker.make(
         const onEnvironment = yield* reach;
         // A source's `verify` the registry refuses is refused once the
         // caller may reach the environment, naming the source, before the
-        // object is asked; the object checks too.
+        // object is asked; the object checks too. So is a destination's
+        // URL this deployment does not send to, naming the destination;
+        // that only here, since only this Worker applies routing and the
+        // object is not given the setting. The dispatcher refuses such a
+        // URL again at send, for routing stored before the rule.
         const checked = (definition: RoutingDefinition) =>
-          Option.match(refusedVerify(definition), {
-            onSome: Effect.fail,
-            onNone: () => Effect.void,
-          });
+          Option.match(
+            Option.orElse(refusedVerify(definition), () =>
+              destinations === "public"
+                ? DestinationAddress.refusedDestination(definition)
+                : Option.none(),
+            ),
+            {
+              onSome: Effect.fail,
+              onNone: () => Effect.void,
+            },
+          );
         return handlers
           .handle("get", ({ params }) =>
             onEnvironment(params, (object) => object.getRouting()),
@@ -862,14 +888,16 @@ export default ApiWorker.make(
         ]),
         Layer.provide(AuthenticationLive),
         Layer.provide(Tenancy),
+        Layer.provide(Layer.succeed(Notices, notices)),
         Layer.provide([HttpPlatform.layer, Etag.layer]),
         HttpRouter.toHttpEffect,
       ),
     };
   }).pipe(
-    Effect.provide(Auth.layer),
+    Effect.provide(Auth.layer.pipe(Layer.provideMerge(QueuedNotices.layer))),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
     Effect.provide(Cloudflare.SecretsStore.ReadSecretBinding),
+    Effect.provide(Cloudflare.Queues.WriteQueueBinding),
     Effect.provide(Cloudflare.Email.SendBinding),
   ),
 );

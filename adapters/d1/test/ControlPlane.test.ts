@@ -37,7 +37,7 @@ import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
 import { Reason } from "@durablehooks/tenancy/domain/OperatorAction";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
-import { DateTime, Effect, Layer, Option, Redacted, Ref } from "effect";
+import { Clock, DateTime, Effect, Layer, Option, Redacted, Ref } from "effect";
 import { TestClock } from "effect/testing";
 import {
   controlPlaneLayer,
@@ -211,6 +211,66 @@ describe("Who may sign up", () => {
         expect(yield* policy.mayCreateAccount("stranger@example.test")).toBe(
           false,
         );
+      }).pipe(Effect.provide(controlPlaneLayer)),
+  );
+
+  it.effect(
+    "says why an address may sign up, the deployment's list first, and nothing for one that may not",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* SignInPolicy;
+        const allowlist = yield* SignUpAllowlist;
+        yield* allowlist.allow(operator, { email: "new@example.test" });
+        // On the deployment's list and added too: the list is asked first.
+        yield* allowlist.allow(operator, { email: "listed@example.test" });
+        // Invited to a workspace by a member, while the invitation waits.
+        const now = yield* Clock.currentTimeMillis;
+        yield* signInSystem.user({
+          id: "usr_inviter",
+          email: "inviter@example.test",
+          at: now,
+        });
+        yield* signInSystem.organization({
+          id: "org_invites",
+          name: "Invites",
+          at: now,
+        });
+        for (const [id, email, status] of [
+          ["inv_1", "Teammate@example.test", "pending"],
+          ["inv_2", "declined@example.test", "rejected"],
+        ] as const) {
+          yield* signInSystem.invitation({
+            id,
+            organizationId: "org_invites",
+            email,
+            role: "member",
+            inviterId: "usr_inviter",
+            at: now,
+            expiresAt: now + 48 * hour,
+            status,
+          });
+        }
+
+        const answers = yield* Effect.forEach(
+          [
+            "Listed@example.test",
+            "new@example.test",
+            "teammate@example.test",
+            "founder@example.test",
+            "declined@example.test",
+            "stranger@example.test",
+          ],
+          policy.admission,
+        );
+
+        expect(answers).toEqual([
+          Option.some("listed"),
+          Option.some("added"),
+          Option.some("invited"),
+          Option.some("operator"),
+          Option.none(),
+          Option.none(),
+        ]);
       }).pipe(Effect.provide(controlPlaneLayer)),
   );
 

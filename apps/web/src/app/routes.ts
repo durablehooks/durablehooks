@@ -20,6 +20,9 @@ import { Route } from "@effect/ui";
 import { Effect, Schema } from "effect";
 import { Since } from "./domain/Since.ts";
 
+/** The path the web Worker serves the dashboard under. */
+export const base = "/app";
+
 const environment = { environmentId: EnvironmentId };
 
 /** How far back a list goes when its address does not say. */

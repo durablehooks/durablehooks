@@ -1,0 +1,23 @@
+{
+  "name": "@durablehooks/notices-queue",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The notices queue: the Cloudflare queue every producer puts a notice on, and the Notices port on it.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@durablehooks/notices": "workspace:*",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

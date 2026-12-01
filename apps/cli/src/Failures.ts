@@ -18,6 +18,7 @@ import type { RequestNotFound } from "@durablehooks/delivery/application/Request
 import type { Forbidden } from "@durablehooks/tenancy/application/Access";
 import type { ApiKeyNotFound } from "@durablehooks/tenancy/application/ApiKeys";
 import type { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
+import type { InvalidDestination } from "@durablehooks/routing/application/InvalidDestination";
 import type { SecretUnreadable } from "@durablehooks/signatures/application/Cipher";
 import type { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
 import type { TestEventRefused } from "@durablehooks/signatures/application/TestEventRefused";
@@ -46,6 +47,16 @@ import * as Target from "./Target.ts";
 export const heldNotReplayed = (id: string): string =>
   `${id} is held: it failed verification, and a replay never goes round the check. \`dh requests get ${id}\` shows why it failed. Once its source's secret is right, the webhooks that come after it are verified; this one stays held until it is checked again with \`dh requests verify ${id}\`.`;
 
+/**
+ * What a routing refused for a destination's URL is answered with: where,
+ * as the config file spells it, then why, which says how to reach an
+ * address the cloud does not send to.
+ */
+export const destinationRefused = (
+  error: Pick<InvalidDestination, "destination" | "field" | "message">,
+): string =>
+  `Routing was refused, and the routing in force is unchanged:\ndestinations.${error.destination}.${error.field}: ${error.message}`;
+
 /** Prints a message for a failure the user can act on, and exits 1. */
 export const exitWith = (message: string) =>
   Console.error(message).pipe(
@@ -63,6 +74,7 @@ export type Failure =
   | TooManySecrets
   | InvalidSecret
   | InvalidVerify
+  | InvalidDestination
   | SecretUnreadable
   | SecretsUsage
   | ConfigFileError
@@ -137,6 +149,7 @@ export const handled = <A, R>(
         exitWith(
           `Routing was refused, and the routing in force is unchanged: source ${error.source} says something Durablehooks cannot read.\n${error.message}`,
         ),
+      InvalidDestination: (error) => exitWith(destinationRefused(error)),
       SecretUnreadable: (error) =>
         exitWith(
           error.kind === "source"

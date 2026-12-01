@@ -55,6 +55,19 @@
  * found from its stored requests (`RecordedEnvironmentId`). One that knows
  * neither has stored nothing, so it has counted nothing to report.
  *
+ * **Milestones.** The environment's first webhook taken and its first
+ * delivery delivered are told to whoever runs the service, once each for
+ * good, as notices on the notices queue (docs/notices.md): `receive`, a
+ * check again that releases held webhooks, and every attempt recorded
+ * (the dispatcher's `recordAttempt` and a machine's `Outcome`, through the
+ * `Deliveries` the relay is given), are followed by `Milestones.ts`, which
+ * decides from the environment's own rows (`Firsts.ts`) and a key in
+ * storage, and never fails or holds up the call. A test event, and a
+ * webhook held by verification, is stored but is not the first webhook. A
+ * paused environment stores nothing, so it reaches no milestone; a replay
+ * stores no request, and a delivery it delivers is the first only if none
+ * was before.
+ *
  * **The alarm** has two askers, the sweep and usage, and `Alarm.ts` keeps
  * it for both: the only code that touches it. A purge takes it back,
  * hands the environment's last usage to the usage queue, and keeps it in
@@ -155,6 +168,7 @@ import * as RetrySchedule from "@durablehooks/delivery/domain/RetrySchedule";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
 import { Routing } from "@durablehooks/routing/application/Routing";
 import {
   DestinationName,
@@ -169,6 +183,7 @@ import * as ChangeLog from "@durablehooks/sqlite/ChangeLog";
 import { Database } from "@durablehooks/sqlite/Database";
 import * as DeliveryHistorySqlite from "@durablehooks/sqlite/DeliveryHistorySqlite";
 import * as DeliveryRepositorySqlite from "@durablehooks/sqlite/DeliveryRepositorySqlite";
+import * as Firsts from "@durablehooks/sqlite/Firsts";
 import { migrationsFromWorkspaceRoot } from "@durablehooks/sqlite/migrations";
 import * as PauseRepositorySqlite from "@durablehooks/sqlite/PauseRepositorySqlite";
 import * as RequestRepositorySqlite from "@durablehooks/sqlite/RequestRepositorySqlite";
@@ -221,6 +236,7 @@ import { Aead, Kdf, Mac, SecureRandom } from "effect/crypto";
 import { HttpServerResponse } from "effect/http";
 import * as Alarm from "./Alarm.ts";
 import { DeliveryDispatch } from "./DispatchQueueResource.ts";
+import * as Milestones from "./Milestones.ts";
 import * as RelaySockets from "./RelaySockets.ts";
 import {
   UsageReportMessage,
@@ -511,6 +527,8 @@ export default Environment.make(
     );
     const dispatch = yield* Cloudflare.Queues.WriteQueue(DeliveryDispatch);
     const usageQueue = yield* Cloudflare.Queues.WriteQueue(UsageReportQueue);
+    // Where the environment's milestones are told: never fails its caller.
+    const notices = yield* QueuedNotices.bind;
     // The secrets keys, a version each: bound to this Worker alone, each
     // read when first needed and kept for the instance's life.
     const secretsKeys = yield* SecretsKeySecret.bind;
@@ -1007,6 +1025,35 @@ export default Environment.make(
         ),
       );
 
+      // The first webhook and the first delivery delivered, each told once
+      // for good. What this instance did not store came before it.
+      const milestones = Milestones.make({
+        storage: {
+          get: (key) =>
+            state.storage
+              .get<unknown>(key)
+              .pipe(Effect.provideContext(runtime)),
+          put: (key, value) =>
+            state.storage.put(key, value).pipe(Effect.provideContext(runtime)),
+        },
+        startedAt: yield* DateTime.now,
+        ofRequest: (id) =>
+          Firsts.ofRequest(id).pipe(Effect.provideService(Database, db)),
+        ofDelivery: (id) =>
+          Firsts.ofDelivery(id).pipe(Effect.provideService(Database, db)),
+        notices,
+      });
+
+      // Every attempt recorded, by the dispatcher or a machine, may be the
+      // first delivery delivered.
+      const attempts = Deliveries.of({
+        ...deliveries,
+        recordAttempt: (input, by) =>
+          deliveries
+            .recordAttempt(input, by)
+            .pipe(Effect.tap(milestones.attempted)),
+      });
+
       /**
        * The environment a call that encrypts or decrypts says it is for,
        * kept as `receive`'s is. Its key is derived from the identifier, so
@@ -1204,6 +1251,8 @@ export default Environment.make(
             receivedAt: options.receivedAt,
           });
           yield* counted;
+          // A test event, or a webhook held, is not the first webhook.
+          yield* milestones.received(received);
           return received;
         });
 
@@ -1272,7 +1321,7 @@ export default Environment.make(
                         relay
                           .webSocketMessage(socket, message)
                           .pipe(
-                            Effect.provideService(Deliveries, deliveries),
+                            Effect.provideService(Deliveries, attempts),
                             Effect.ensuring(counted),
                           ),
                       ),
@@ -1375,6 +1424,8 @@ export default Environment.make(
                   yield* decodeBy(by),
                 );
                 yield* counted;
+                // Released, it is taken now, and may be the first webhook.
+                yield* milestones.released(own, [checked], yield* DateTime.now);
                 return yield* encodeCheckedAgain(checked);
               }),
             ),
@@ -1392,6 +1443,11 @@ export default Environment.make(
                   yield* decodeBy(by),
                 );
                 yield* counted;
+                yield* milestones.released(
+                  own,
+                  batch.checked,
+                  yield* DateTime.now,
+                );
                 return yield* encodeCheckedAgainBatch(batch);
               }),
             ),
@@ -1535,7 +1591,7 @@ export default Environment.make(
                 // Only the dispatcher calls this; a machine reports over the
                 // relay's socket.
                 Effect.flatMap((attempt) =>
-                  deliveries.recordAttempt(attempt, "dispatch"),
+                  attempts.recordAttempt(attempt, "dispatch"),
                 ),
                 Effect.tap(() => counted),
                 Effect.flatMap(encodeDelivery),

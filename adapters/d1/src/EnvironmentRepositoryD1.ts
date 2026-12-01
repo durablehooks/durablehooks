@@ -1,7 +1,9 @@
 /**
  * `EnvironmentRepository` on the control database. A row's machine is two
  * nullable columns, read back as one `LinkedMachine` or `null`, and written
- * together in one `UPDATE`.
+ * together in one `UPDATE`. The first machine is written by an `UPDATE`
+ * that touches only a row with none, and returns the row it wrote, so
+ * whether it was the first is the statement's own answer.
  *
  * A member's local environment is made with one `INSERT` that does nothing
  * when the member already has one in the workspace (the unique index on
@@ -22,7 +24,7 @@ import {
   WorkspaceId,
 } from "@durablehooks/tenancy/domain/Workspace";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
-import { and, asc, eq, gt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { ControlDatabase } from "./ControlDatabase.ts";
 import { environments } from "./schema.ts";
@@ -247,6 +249,21 @@ export const layer = Layer.effect(
         .where(eq(environments.id, id));
     }, failAs("EnvironmentRepository.setMachine"));
 
+    const setFirstMachine = Effect.fn("EnvironmentRepository.setFirstMachine")(
+      function* (id: EnvironmentId, machine: LinkedMachine) {
+        const written = yield* db
+          .update(environments)
+          .set({
+            machineName: machine.name,
+            machineConnectedAt: DateTime.toEpochMillis(machine.connectedAt),
+          })
+          .where(and(eq(environments.id, id), isNull(environments.machineName)))
+          .returning({ id: environments.id });
+        return written.length > 0;
+      },
+      failAs("EnvironmentRepository.setFirstMachine"),
+    );
+
     const remove = Effect.fn("EnvironmentRepository.remove")(function* (
       id: EnvironmentId,
     ) {
@@ -266,6 +283,7 @@ export const layer = Layer.effect(
       listIds,
       setSuspendedAt,
       setMachine,
+      setFirstMachine,
       remove,
     });
   }),

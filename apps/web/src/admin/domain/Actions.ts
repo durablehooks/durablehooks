@@ -23,6 +23,7 @@ import {
   canaryHref,
   environmentHref,
   personHref,
+  settingsHref,
   workspaceHref,
 } from "../routes.ts";
 
@@ -43,6 +44,7 @@ const actions: Readonly<Record<string, string>> = {
   "environment.delete": "Delete an environment",
   "secrets-key.reseal": "Re-encrypt secrets under the sealing key",
   "canary.run": "Run the canary",
+  "slack.channels": "Choose the Slack channels",
 };
 
 /** Every action this app knows, by name, in the order a list offers them. */
@@ -68,6 +70,7 @@ const kinds: Readonly<Record<string, string>> = {
   environment: "Environment",
   workspace: "Workspace",
   canary: "Canary",
+  slack: "Slack",
 };
 
 /** What kind of thing a target is, as a word: the kind itself if unknown. */
@@ -90,7 +93,8 @@ const isEnvironmentId = Schema.is(EnvironmentId);
 
 /**
  * Where a target's own screen is, for a person, a workspace, an
- * environment or the canary: `null` for anything else, or an identifier
+ * environment, the canary or Slack's channels (the Settings screen):
+ * `null` for anything else, or an identifier
  * that is not one. An environment's link leads to it even after it was
  * deleted, where its screen says it is gone. A run of the canary leads to
  * its screen, with the events of the one scenario it named if it named
@@ -108,6 +112,8 @@ export const targetHref = (target: Target): string | null => {
       return target.id === "*" || target.id.includes(",")
         ? canaryHref()
         : canaryHref(target.id);
+    case "slack":
+      return settingsHref();
     default:
       return null;
   }

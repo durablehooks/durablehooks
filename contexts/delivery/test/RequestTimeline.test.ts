@@ -22,6 +22,7 @@ import {
   type DeliveryTarget,
   machineDidNotTake,
   noMachineListening,
+  notSent,
 } from "../src/domain/Delivery.ts";
 import {
   AttemptRecorded,
@@ -458,6 +459,24 @@ describe("a delivery's lane", () => {
       { _tag: "Attempt", outcome: "TimedOut", status: null },
       { _tag: "Attempt", outcome: "Unreachable", status: null },
     ]);
+  });
+
+  test("an attempt the dispatcher refused to make says nothing was sent", () => {
+    const reason = notSent("http://10.0.0.5/hooks is not a public address.");
+    const timeline = timelineOf(requestWith(), [
+      history("a", { waits: [] }).attempt(40, 0, new Unreachable({ reason })),
+      history("b", { waits: [] }).attempt(
+        40,
+        3,
+        new Unreachable({ reason: "Connection refused" }),
+      ),
+    ]);
+    expect(timeline.lanes[0]?.steps[0]).toMatchObject({
+      _tag: "Attempt",
+      outcome: "Unreachable",
+      notSent: reason,
+    });
+    expect(timeline.lanes[1]?.steps[0]).not.toHaveProperty("notSent");
   });
 
   test("a failed attempt with a retry scheduled is followed by its wait", () => {

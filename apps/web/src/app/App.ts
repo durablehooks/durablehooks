@@ -3,10 +3,23 @@
  * looking, and from the three decides what to show: the way in for someone
  * signed out, wherever they were going, and otherwise the screen the
  * address names.
+ *
+ * It is also the one place the dashboard tells product analytics anything
+ * (`services/Analytics.ts`): each page shown, by its route, and who is
+ * looking, by their user id. No page is told before who is looking is
+ * known. Errors and the other Commands are read from
+ * the message log, not told (`services/AnalyticsLog.ts`).
  */
-import { Component, Head, Router, Subscription, UiSchema } from "@effect/ui";
+import {
+  Command,
+  Component,
+  Head,
+  Router,
+  Subscription,
+  UiSchema,
+} from "@effect/ui";
 import { Html, HtmlHead } from "@effect/ui/html";
-import { DateTime, Schema, Stream } from "effect";
+import { DateTime, Effect, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
@@ -16,6 +29,7 @@ import {
   CenteredText,
   CenteredTitle,
 } from "#ui/centered";
+import { isNewPage, Page, pageOf } from "./domain/Analytics.ts";
 import { GetViewer } from "./queries/GetViewer.ts";
 import { DevicePage } from "./pages/device/DevicePage.ts";
 import { EnvironmentPage } from "./pages/EnvironmentPage.ts";
@@ -23,11 +37,65 @@ import { HomePage } from "./pages/home/HomePage.ts";
 import { InvitationPage } from "./pages/invitations/InvitationPage.ts";
 import { SignInPage } from "./pages/signin/SignInPage.ts";
 import { AppRoute, href } from "./routes.ts";
+import { Analytics } from "./services/Analytics.ts";
 
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
   Ticked: { now: Schema.DateTimeUtc },
+  /** Who is looking was asked, again or for the first time. */
+  ChangedViewer: {},
 });
+
+/** Tells analytics a page was shown. */
+export class RecordPage extends Command.Service<RecordPage>()(
+  "analytics/RecordPage",
+  { args: { page: Page } },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const analytics = yield* Analytics;
+      return ({ page }) => analytics.page(page);
+    }),
+  );
+}
+
+/**
+ * Tells analytics who is looking: a person's user id, and nothing else.
+ * Then the page they are shown, when it has not been told yet: in one
+ * Command, so the page is never recorded before the person is known.
+ */
+export class Identify extends Command.Service<Identify>()(
+  "analytics/Identify",
+  { args: { personId: Schema.String, page: Schema.optional(Page) } },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const analytics = yield* Analytics;
+      return ({ personId, page }) =>
+        page === undefined
+          ? analytics.identify(personId)
+          : Effect.andThen(analytics.identify(personId), analytics.page(page));
+    }),
+  );
+}
+
+/**
+ * Tells analytics nobody is signed in: whoever was is forgotten. Then the
+ * page shown, when it has not been told yet, so it is nobody's.
+ */
+export class Forget extends Command.Service<Forget>()("analytics/Forget", {
+  args: { page: Schema.optional(Page) },
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const analytics = yield* Analytics;
+      return ({ page }) =>
+        page === undefined
+          ? analytics.forget
+          : Effect.andThen(analytics.forget, analytics.page(page));
+    }),
+  );
+}
 
 /** How often the screens' "5s ago" are brought up to date. */
 const tick = "5 seconds";
@@ -39,14 +107,59 @@ export const AppNoDeps = Html.component({
     /** The time when the page was opened. Later times arrive as ticks. */
     startedAt: Schema.DateTimeUtc,
   }),
-  model: Schema.Struct({ route: AppRoute, now: Schema.DateTimeUtc }),
+  model: Schema.Struct({
+    route: AppRoute,
+    now: Schema.DateTimeUtc,
+    /**
+     * Whether analytics has been told the page shown. Not until who is
+     * looking is known: a browser keeps the last person identified, and a
+     * page told before the answer would be recorded as theirs.
+     */
+    told: Schema.Boolean,
+  }),
   message: AppMessage,
-  queries: { viewer: { query: GetViewer, args: () => ({}) } },
+  queries: {
+    viewer: {
+      query: GetViewer,
+      args: () => ({}),
+      onChange: () => AppMessage.ChangedViewer(),
+    },
+  },
 }).make({
-  init: ($) => ({ route: $.props.route, now: $.props.startedAt }),
+  init: ($) => ({
+    route: $.props.route,
+    now: $.props.startedAt,
+    told: false,
+  }),
   update: {
-    ChangedRoute: ($, { route }) => $.evolve({ route }),
+    ChangedRoute: ($, { route }) =>
+      // Before who is looking is known, the page is told with the answer.
+      $.model.told && isNewPage($.model.route, route)
+        ? $.evolve({ route }).run(RecordPage.make({ page: pageOf(route) }))
+        : $.evolve({ route }),
     Ticked: ($, { now }) => $.evolve({ now }),
+    ChangedViewer: ($) => {
+      const { viewer } = $.queries;
+      if (!AsyncResult.isSuccess(viewer)) {
+        return $.model;
+      }
+      // The page shown, the first time who is looking is answered.
+      const page = $.model.told ? {} : { page: pageOf($.model.route) };
+      const next = $.evolve({ told: true });
+      switch (viewer.value._tag) {
+        case "SignedIn":
+          return next.run(
+            Identify.make({ personId: viewer.value.person.id, ...page }),
+          );
+        case "SignedOut":
+          return next.run(Forget.make(page));
+        case "Local":
+          // Sign-in is off: there is nobody to know.
+          return page.page === undefined
+            ? $.model
+            : next.run(RecordPage.make({ page: page.page }));
+      }
+    },
   },
   subscriptions: ({ model }) => [
     Router.subscription(AppRoute, model.route, (route) =>
@@ -159,4 +272,11 @@ export const AppNoDeps = Html.component({
   },
 });
 
-export const App = AppNoDeps.pipe(Component.provide(GetViewer.layer));
+export const App = AppNoDeps.pipe(
+  Component.provide([
+    GetViewer.layer,
+    RecordPage.layer,
+    Identify.layer,
+    Forget.layer,
+  ]),
+);

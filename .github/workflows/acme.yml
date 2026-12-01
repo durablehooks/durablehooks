@@ -6,7 +6,8 @@
 #   Deploy   `bun alchemy deploy acme/acme.run.ts --stage prod`, then one
 #            round (an event of every scenario: Acme sends nothing on its
 #            own, so this is what shows its key and routing still work),
-#            one tick, and the report read back with its token
+#            one tick, and the report read back with its token, then one
+#            line to Acme's Slack channel, whatever happened
 #
 # Acme is deployed into the owner's personal account, never the service's:
 # it must reach the service only over the public internet, as a customer
@@ -74,6 +75,12 @@ jobs:
       # and makes at most 40 fetches a tick or a run.
       ACME_RETRY_SECONDS: ${{ vars.ACME_RETRY_SECONDS }}
       ACME_FETCH_BUDGET: ${{ vars.ACME_FETCH_BUDGET }}
+      # Optional: the Slack channel Acme tells what it finds (the service
+      # out of reach, events wrong, a scenario right again), read when the
+      # stack is built and bound to the Worker as a secret. Unset (empty),
+      # Acme posts nothing. The bootstrap sets or removes it. The last step
+      # below posts this deploy's outcome there too.
+      ACME_SLACK_WEBHOOK_URL: ${{ secrets.ACME_SLACK_WEBHOOK_URL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,17 +101,21 @@ jobs:
           fi
       - name: Deploy
         id: deploy
+        # `shell: bash` runs with `pipefail`, so a failed deploy fails here
+        # through `tee`, not only when the address is missing after it.
+        shell: bash
         run: |
           # An empty variable is not an unset one: drop the optional
           # settings nobody set, so Acme's defaults apply.
-          for name in ACME_RETRY_SECONDS ACME_FETCH_BUDGET ACME_API_KEY; do
+          for name in ACME_RETRY_SECONDS ACME_FETCH_BUDGET ACME_API_KEY ACME_SLACK_WEBHOOK_URL; do
             if [ -z "${!name}" ]; then unset "$name"; fi
           done
           bun alchemy deploy acme/acme.run.ts --stage prod --yes | tee deploy.log
           url=$(grep -oE "https://[a-z0-9.-]+\.workers\.dev" deploy.log | tail -1)
           if [ -z "$url" ]; then echo "::error::The deploy did not say Acme's address"; exit 1; fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
-      - name: Run one round, tick once, and read the report
+      - name: Run one round
+        id: round
         env:
           ACME_URL: ${{ steps.deploy.outputs.url }}
         run: |
@@ -125,9 +136,62 @@ jobs:
             exit 1
           fi
           jq '{sentAt, events: [.events[].id], unsent}' run.json
+      - name: Tick once, and read the report
+        id: tick
+        env:
+          ACME_URL: ${{ steps.deploy.outputs.url }}
+        run: |
           curl --fail-with-body --silent --show-error --max-time 60 \
             -X POST -H "authorization: Bearer $ACME_REPORT_TOKEN" "$ACME_URL/tick"
           echo
           curl --fail-with-body --silent --show-error --max-time 30 \
             -H "authorization: Bearer $ACME_REPORT_TOKEN" "$ACME_URL/report" \
             | jq '{generatedAt, target, sent, right, open, wrong, lastSentAt, lastCheckedAt}'
+      # One line to Acme's Slack channel, whatever happened: deployed (and
+      # whether its round, and then its first tick and report, worked),
+      # failed, or never run, which commit, who pushed it, and the run.
+      # Every value reaches the script as a variable and the JSON is built
+      # by `jq`, never by putting `${{ }}` into the script, so a commit
+      # message cannot become a command. It never fails the job.
+      - name: Tell Slack
+        if: ${{ always() }}
+        continue-on-error: true
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.deploy.outcome }}
+          ROUND: ${{ steps.round.outcome }}
+          TICK: ${{ steps.tick.outcome }}
+          SHA: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$ACME_SLACK_WEBHOOK_URL" ]; then
+            echo "No Slack webhook is set; nothing to tell."
+            exit 0
+          fi
+          case "$OUTCOME" in
+            success)
+              if [ "$ROUND" != "success" ]; then
+                headline="Acme deployed, but its round was refused or did not answer: the run says why"
+              elif [ "$TICK" = "success" ]; then
+                headline="Acme deployed and ran a round"
+              else
+                headline="Acme deployed and ran a round, but its first tick or its report failed"
+              fi
+              ;;
+            failure) headline="Acme failed to deploy" ;;
+            *) headline="Acme was not deployed: an earlier step failed or the run was cancelled" ;;
+          esac
+          subject=$(git log -1 --format=%s "$SHA" 2>/dev/null || echo "(commit message unavailable)")
+          jq -n \
+            --arg headline "$headline" \
+            --arg sha "${SHA:0:7}" \
+            --arg subject "$subject" \
+            --arg actor "$ACTOR" \
+            --arg run "$RUN_URL" \
+            'def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+             { text: "\($headline): `\($sha)` \($subject | esc), pushed by \($actor | esc). <\($run)|The run>." }' |
+            curl --silent --show-error --fail --max-time 10 \
+              --header "content-type: application/json" \
+              --data @- "$ACME_SLACK_WEBHOOK_URL" ||
+            echo "Slack could not be told; the deploy's outcome stands."

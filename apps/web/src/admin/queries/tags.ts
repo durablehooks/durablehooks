@@ -30,3 +30,9 @@ export const UsageTag = Query.Tag("usage");
  * them, so nothing an operator does here invalidates it but asking again.
  */
 export const SecretsKeyTag = Query.Tag("secrets-key");
+/**
+ * The Slack app notices are posted as, the channels it can see, and the
+ * channels chosen. Choosing channels invalidates it; Slack itself changes
+ * (a channel made, the app invited) only when asked again.
+ */
+export const SlackSettingsTag = Query.Tag("slack-settings");
