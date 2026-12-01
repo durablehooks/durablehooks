@@ -13,9 +13,15 @@
  * plane are both drawn with it.
  */
 import type { View } from "@effect/ui";
-import type { Html } from "@effect/ui/html";
+import { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import * as Icons from "#ui/icons";
+
+/** A reference to the folded bar's button, to put focus back on it. */
+export type SidebarToggleRef = ReturnType<typeof sidebarToggleRef>;
+
+/** Makes a `SidebarToggleRef`, named for the app that holds it. */
+export const sidebarToggleRef = (name: string) => Html.ref(name, "button");
 
 interface ClassOption {
   readonly class?: string | undefined;
@@ -50,7 +56,8 @@ export const SidebarHeader = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
 /**
  * The button on the folded bar that opens the rest of the sidebar, and
  * closes it. Only shown below `md`. It says which element it opens
- * (`controls`, that element's `id`) and whether it is open.
+ * (`controls`, that element's `id`) and whether it is open. Give it a
+ * `ref` so focus can come back to it when Escape closes what it opened.
  */
 export const SidebarToggle = <Msg>(
   h: Html.H<Msg>,
@@ -59,9 +66,10 @@ export const SidebarToggle = <Msg>(
     readonly controls: string;
     readonly onPress: Msg;
     readonly label?: string | undefined;
+    readonly ref?: SidebarToggleRef | undefined;
   },
 ) =>
-  h.button
+  (options.ref === undefined ? h.button : h.button.ref(options.ref))
     .attrs({
       type: "button",
       "aria-expanded": options.open ? "true" : "false",

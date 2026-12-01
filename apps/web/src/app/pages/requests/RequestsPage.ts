@@ -191,15 +191,15 @@ const moveTo = (route: typeof RequestsRoute.Type, requestId: RequestId) => [
       ]),
 ];
 
-/** A term as a chip says it: what it asks, in the fewest words. */
+/** A term as a chip says it: what it asks, in a few plain words. */
 const termWords = (term: SearchQuery.SearchTerm): string => {
   switch (term._tag) {
     case "Text":
       return `"${term.text}"`;
     case "Field":
-      return `${term.path} = ${term.value}`;
+      return `${term.path} is ${term.value}`;
     case "Header":
-      return `header ${term.name} ∋ ${term.value}`;
+      return `header ${term.name} contains ${term.value}`;
   }
 };
 
@@ -747,20 +747,6 @@ export const RequestsPageNoDeps = Html.component({
                       ),
                       TableBody(h).children(page.items.map(row)),
                     ),
-                  stoppedShort(page) &&
-                    h.p
-                      .attr("data-slot", "searched")
-                      .class(
-                        cn(
-                          "border-t px-4 py-2.5 text-xs text-muted-foreground",
-                        ),
-                      )
-                      .children(
-                        `Searched ${searchedWords(page, search.before)}. `,
-                        TextLink(h, { href: older(page) ?? "" })
-                          .attr("data-slot", "search-older")
-                          .children("Search older"),
-                      ),
                   Pager(h, {
                     newest:
                       search.before === undefined
@@ -771,8 +757,15 @@ export const RequestsPageNoDeps = Html.component({
                               search: { ...search, before: undefined },
                             }),
                           ),
-                    // "Search older" says it where a search stopped short.
-                    older: stoppedShort(page) ? null : older(page),
+                    older: older(page),
+                    // A search that stopped short goes on by searching
+                    // older requests: the one step on, said once.
+                    ...(stoppedShort(page)
+                      ? {
+                          olderLabel: "Search older",
+                          note: `Searched ${searchedWords(page, search.before)}`,
+                        }
+                      : {}),
                   }),
                 ],
         }),

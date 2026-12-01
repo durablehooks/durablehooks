@@ -127,14 +127,17 @@ const screenOf = (
       : route._tag;
 
 /**
- * Whether the strip says how fresh the screen is kept: over the Overview,
- * and over the first page of a list, which is what a change reaches. An
- * older page of a list is not kept up to date, and a single thing's page
- * says nothing of it.
+ * Whether the strip says how fresh the screen is kept: over every screen
+ * whose reads a change reaches (the Overview, Connections and a source's
+ * page, whose health is pushed), and over the first page of a list. An
+ * older page of a list is not kept up to date; Settings reads nothing the
+ * change log carries; and a single request's page says nothing of it.
  */
 const saysFreshness = (route: EnvironmentRoute): boolean => {
   switch (route._tag) {
     case "Overview":
+    case "Connections":
+    case "Source":
       return true;
     case "Requests":
     case "Deliveries":

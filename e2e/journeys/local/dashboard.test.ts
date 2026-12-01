@@ -160,7 +160,7 @@ inChrome(
         { what: "the strip's search to open Requests", within: "5 seconds" },
       );
       expect(yield* page.shows("[data-slot=search-terms]")).toContain(
-        "amount = 4900",
+        "amount is 4900",
       );
       yield* page.says("/stripe/invoices");
       // The list's own search field is the same search; one that matches

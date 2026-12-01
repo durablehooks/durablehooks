@@ -364,7 +364,8 @@ export const TrackNext = <Msg>(h: Html.H<Msg>, options: ClassOption & At) =>
 /**
  * One line of a track read as a list, where there is no room for an axis:
  * the time since the line before in the margin, then what happened, which
- * the caller adds as children.
+ * the caller adds as children. The margin's text stays on one line, unless
+ * it says where to break (a newline).
  */
 export const TrackListItem = <Msg>(
   h: Html.H<Msg>,
@@ -373,13 +374,17 @@ export const TrackListItem = <Msg>(
   h.li
     .class(
       cn(
-        "grid grid-cols-[64px_minmax(0,1fr)] items-baseline gap-2 py-0.5",
+        "grid grid-cols-[84px_minmax(0,1fr)] items-baseline gap-2 py-0.5",
         options.class,
       ),
     )
     .children(
       h.span
-        .class(cn("text-right font-mono text-2xs text-faint-foreground"))
+        .class(
+          cn(
+            "text-right font-mono text-2xs whitespace-pre text-faint-foreground",
+          ),
+        )
         .children(options.gap),
     );
 

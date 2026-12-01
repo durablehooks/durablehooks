@@ -153,7 +153,7 @@ describe("EnvironmentPage", () => {
   );
 
   it.effect(
-    "says Live in the strip over the Overview and a list's newest page, and what is true otherwise",
+    "says Live in the strip over the screens a change reaches, and what is true otherwise",
     () =>
       Effect.gen(function* () {
         const at = (
@@ -196,15 +196,24 @@ describe("EnvironmentPage", () => {
         const newest = yield* at(AppRoute.Requests({ params }));
         newest.expect(Locator.text("Live")).toExist();
 
-        // An older page of a list is not kept up to date, and one thing's
-        // page says nothing of it.
+        // Connections and a source's page read health a change reaches.
+        for (const route of [
+          AppRoute.Connections({ params }),
+          AppRoute.Source({ params: { environmentId, source: "stripe" } }),
+        ]) {
+          const s = yield* at(route);
+          s.expect(Locator.text("Live")).toExist();
+        }
+
+        // An older page of a list is not kept up to date, one thing's page
+        // says nothing of it, and Settings reads nothing a change carries.
         for (const route of [
           AppRoute.Requests({ params, search: { before: requestId(1) } }),
           AppRoute.Deliveries({ params, search: { before: deliveryId(1) } }),
           AppRoute.Request({
             params: { environmentId, requestId: requestId(1) },
           }),
-          AppRoute.Connections({ params }),
+          AppRoute.Settings({ params }),
         ]) {
           const s = yield* at(route);
           s.expect(Locator.attr("data-live")).toBeAbsent();

@@ -849,7 +849,12 @@ export const OverviewPageNoDeps = Html.component({
                       .key(destination.destination)
                       .attr("data-destination", destination.destination)
                       .children(
-                        TableCell(h, { class: cn("py-2") }).children(
+                        // The name and address take what room the other
+                        // columns leave, and are cut there: a long URL
+                        // never pushes the table past its card.
+                        TableCell(h, {
+                          class: cn("w-full max-w-0 py-2 max-md:max-w-0"),
+                        }).children(
                           h.div.class(cn("min-w-0 leading-snug")).children(
                             RowLink(h, {
                               href: href(
@@ -875,7 +880,10 @@ export const OverviewPageNoDeps = Html.component({
                           hideBelow: "sm",
                           class: cn("max-w-48 py-2"),
                         }).children(LastAnswer(h, destination, now)),
-                        TableCell(h, { align: "end" }).children(
+                        TableCell(h, {
+                          align: "end",
+                          class: cn("whitespace-nowrap"),
+                        }).children(
                           share.of === 0
                             ? h.span
                                 .class(cn("text-faint-foreground"))

@@ -350,7 +350,7 @@ describe("RequestsPage", () => {
         s.loaded("routing", routing).loaded("page", { items: [], next: null });
 
         s.expect(Locator.attr("data-slot", "search-terms")).toHaveText(
-          'Every one of type = invoice.paid"card declined"header x-event ∋ push',
+          'Every one of type is invoice.paid"card declined"header x-event contains push',
         );
         s.expect(Locator.text("No requests match")).toExist();
       }),
@@ -404,15 +404,16 @@ describe("RequestsPage", () => {
           });
           some
             .expect(Locator.attr("data-slot", "searched"))
-            .toHaveText("Searched 2,000 more requests. Search older");
+            .toHaveText("Searched 2,000 more requests");
           some
             .expect(HtmlLocator.role("link", { name: "Search older" }))
             .toHaveAttribute(
               "href",
               `/env/${environmentId}/requests?before=${requestId(9)}&q=acme`,
             );
-          // Said once: the pager's Older is the same step.
+          // Said once: the pager's Older is the same step, renamed.
           some.expect(HtmlLocator.role("link", { name: "Older" })).toBeAbsent();
+          some.expect(Locator.text("Older")).toBeAbsent();
 
           // A full page of matches pages as any list does.
           const full = yield* open({ q: "acme" });
