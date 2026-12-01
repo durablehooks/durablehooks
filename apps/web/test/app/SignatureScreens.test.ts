@@ -9,11 +9,15 @@ import { SourcesOverview } from "@durablehooks/api/Sources";
 import { describe, expect } from "bun:test";
 import { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
-import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
+import {
+  PreviousSecret,
+  SecretSummary,
+} from "@durablehooks/signatures/domain/SecretSummary";
 import { Query, Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { DateTime, Effect, Redacted } from "effect";
+import * as Format from "#lib/format";
 import { Filter, FilterEvents } from "#ui/filter";
 import {
   DestinationSecretMessage,
@@ -43,6 +47,7 @@ import {
   CheckHeldSectionNoDeps,
 } from "../../src/app/pages/sources/CheckHeldSection.ts";
 import {
+  doneText,
   RemoveSourceSecret,
   SecretSectionMessage,
   SecretSectionNoDeps,
@@ -758,11 +763,35 @@ describe("a source's secret", () => {
         source: "stripe",
         keepPreviousSeconds: 86_400,
       });
+      const rolled = new SecretSummary({
+        ...summary,
+        previous: [
+          new PreviousSecret({
+            lastFour: "9f2c",
+            setAt: now,
+            setBy: "anyone",
+            acceptedUntil: DateTime.add(now, { days: 1 }),
+          }),
+        ],
+      });
       story.resolve(
         SetSourceSecret,
-        SecretSectionMessage.SucceededSetSecret({ summary }),
+        SecretSectionMessage.SucceededSetSecret({ summary: rolled }),
       );
       expect(story.model.secretsSet).toBe(1);
+      // The Model keeps what the answer said, and the view words it.
+      expect(story.model.done).toEqual({
+        _tag: "Set",
+        name: "stripe",
+        lastFour: "4e1a",
+        previous: [
+          { lastFour: "9f2c", acceptedUntil: DateTime.add(now, { days: 1 }) },
+        ],
+        verifies: true,
+      });
+      expect(story.model.done && doneText(story.model.done, "stripe")).toBe(
+        `Set. stripe now verifies with the secret ending 4e1a; the one ending 9f2c is accepted until ${Format.moment(DateTime.add(now, { days: 1 }))}.`,
+      );
     }),
   );
 

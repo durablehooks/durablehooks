@@ -142,15 +142,56 @@ export class RemoveSourceSecret extends Command.Service<RemoveSourceSecret>()(
   ).pipe(Layer.provide(DashboardApi.layer));
 }
 
-/** What a secret set or rolled now does, as `dh secrets set` says it. */
-export const setText = (summary: SecretSummary, verifies: boolean): string => {
-  const kept = summary.previous.map(
+/**
+ * What the last set or remove came to, as the Model keeps it until it is
+ * dismissed: of a set, only what the API's answer said that its sentence
+ * needs (the name, last fours and times, never a secret), and whether the
+ * source verified then. The view words it (`doneText`), so the Model holds
+ * what happened and not a sentence about it.
+ */
+export const Done = Schema.Union([
+  Schema.TaggedStruct("Set", {
+    name: Schema.String,
+    lastFour: Schema.String,
+    previous: Schema.Array(
+      Schema.Struct({
+        lastFour: Schema.String,
+        acceptedUntil: Schema.DateTimeUtc,
+      }),
+    ),
+    verifies: Schema.Boolean,
+  }),
+  Schema.TaggedStruct("Removed", {}),
+]);
+export type Done = typeof Done.Type;
+
+/** A set, as the Model keeps it, from the API's answer. */
+export const setOf = (summary: SecretSummary, verifies: boolean): Done => ({
+  _tag: "Set",
+  name: summary.name,
+  lastFour: summary.lastFour,
+  previous: summary.previous.map(({ lastFour, acceptedUntil }) => ({
+    lastFour,
+    acceptedUntil,
+  })),
+  verifies,
+});
+
+/**
+ * What a secret set or rolled now does, as `dh secrets set` says it, or
+ * that it was removed.
+ */
+export const doneText = (done: Done, source: string): string => {
+  if (done._tag === "Removed") {
+    return `Removed ${source}'s secret.`;
+  }
+  const kept = done.previous.map(
     (previous) =>
       `the one ending ${previous.lastFour} is accepted until ${Format.moment(previous.acceptedUntil)}`,
   );
-  const first = verifies
-    ? `Set. ${summary.name} now verifies with the secret ending ${summary.lastFour}`
-    : `${summary.name} now has the secret ending ${summary.lastFour}`;
+  const first = done.verifies
+    ? `Set. ${done.name} now verifies with the secret ending ${done.lastFour}`
+    : `${done.name} now has the secret ending ${done.lastFour}`;
   return `${[first, ...kept].join("; ")}.`;
 };
 
@@ -182,8 +223,8 @@ export const SecretSectionNoDeps = Html.component({
      * what was typed is gone once a secret is set.
      */
     secretsSet: Schema.Int,
-    /** What the last secret set does now, until it is dismissed. */
-    set: Schema.NullOr(Schema.String),
+    /** What the last set or remove came to, until it is dismissed. */
+    done: Schema.NullOr(Done),
     error: Schema.NullOr(Schema.String),
     /** The question before a remove is open. */
     removing: Schema.Boolean,
@@ -199,7 +240,7 @@ export const SecretSectionNoDeps = Html.component({
 }).make({
   init: () => ({
     secretsSet: 0,
-    set: null,
+    done: null,
     error: null,
     removing: false,
     busy: null,
@@ -211,8 +252,8 @@ export const SecretSectionNoDeps = Html.component({
       }
       const problem = typedProblem(Redacted.value(secret));
       return problem !== null
-        ? $.evolve({ error: problem, set: null })
-        : $.evolve({ error: null, set: null, busy: "setting" }).run(
+        ? $.evolve({ error: problem, done: null })
+        : $.evolve({ error: null, done: null, busy: "setting" }).run(
             SetSourceSecret.make({
               environmentId: $.props.environmentId,
               source: $.props.source,
@@ -225,7 +266,7 @@ export const SecretSectionNoDeps = Html.component({
     SucceededSetSecret: ($, { summary }) =>
       $.evolve({
         secretsSet: $.model.secretsSet + 1,
-        set: setText(summary, $.props.verify !== null),
+        done: setOf(summary, $.props.verify !== null),
         error: null,
         busy: null,
       }),
@@ -234,7 +275,7 @@ export const SecretSectionNoDeps = Html.component({
     ClickedRemoveSecret: ($) =>
       $.model.busy !== null
         ? $.evolve({})
-        : $.evolve({ removing: true, set: null }),
+        : $.evolve({ removing: true, done: null }),
     CancelledRemoveSecret: ($) => $.evolve({ removing: false }),
     // The question may have been opened before a set began.
     ClickedConfirmRemoveSecret: ($) =>
@@ -250,10 +291,10 @@ export const SecretSectionNoDeps = Html.component({
     CompletedRemoveSecret: ($, { message }) =>
       $.evolve({
         error: message,
-        set: message === null ? `Removed ${$.props.source}'s secret.` : null,
+        done: message === null ? { _tag: "Removed" as const } : null,
         busy: null,
       }),
-    ClickedDismissSet: ($) => $.evolve({ set: null }),
+    ClickedDismissSet: ($) => $.evolve({ done: null }),
   },
   view: (h, model) => {
     const { source, now, local, environmentId, verify, secret } = h.props;
@@ -379,14 +420,16 @@ export const SecretSectionNoDeps = Html.component({
         CardHeader(h).children(CardTitle(h).children(label)),
         CardContent(h).children(
           state,
-          model.set !== null &&
+          model.done !== null &&
             Banner(h, {
               variant: "success",
               class: cn("mt-3 mb-0 flex-nowrap items-start"),
             })
               .attr("role", "status")
               .children(
-                h.span.class(cn("min-w-0 flex-1")).children(model.set),
+                h.span
+                  .class(cn("min-w-0 flex-1"))
+                  .children(doneText(model.done, source)),
                 Button(h, {
                   variant: "ghost",
                   size: "sm",
