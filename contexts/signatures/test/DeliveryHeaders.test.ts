@@ -707,6 +707,31 @@ describe("what a delivery's headers say of themselves", () => {
   );
 
   it.effect(
+    "verified as Stripe in the second it was sent: still described, never its value",
+    () =>
+      Effect.gen(function* () {
+        // Made fresh in the same second with the same secret, Stripe's
+        // header is the sender's to the byte: it is a signature still.
+        const header = `t=${now},v1=${stripeV1(now)}`;
+        const made = yield* run(
+          make({
+            headers: { "stripe-signature": header },
+            verdict: verified("stripe"),
+            scheme: schemeOf("stripe"),
+            sourceSecrets: [stripeSecret],
+          }),
+        );
+        expect(made.headers["stripe-signature"]).toBe(header);
+        describedWhole(made);
+        expect(made.added[0]).toMatchObject({
+          _tag: "Signature",
+          name: "stripe-signature",
+        });
+        expect(JSON.stringify(made.added)).not.toContain(stripeV1(now));
+      }),
+  );
+
+  it.effect(
     "a source's secret rolled: only the secrets that signed are named",
     () =>
       Effect.gen(function* () {

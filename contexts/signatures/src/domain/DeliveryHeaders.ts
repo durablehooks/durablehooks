@@ -48,10 +48,12 @@
  * made it and with which secrets' last four (exactly those that signed:
  * `Scheme.signsWith`), and never carries its value. It is made here, beside the headers, so nothing reads a
  * signature back to leave it out. Of what a provider's `sign` made, only
- * what is plainly no signature is shown: a value the request carried as
- * it is (an id), or the hand-out's time in unix seconds. Anything else it
+ * what is plainly no signature is shown: a whole header its scheme reads
+ * and does not make (`Scheme.requires`, an id), carried as the request
+ * carried it, or the hand-out's time in unix seconds. Anything else it
  * made is described, so a scheme that writes something new is never
- * shown by mistake. The delivery context keeps this as data, in a shape
+ * shown by mistake, and nor is a signature made fresh in the second the
+ * sender signed, which is the sender's own to the byte. The delivery context keeps this as data, in a shape
  * of its own (`SentHeaders.ts`) that this one matches.
  */
 import { type Array as Arr, DateTime, Effect, Option, Result } from "effect";
@@ -287,6 +289,16 @@ export const make = Effect.fn("DeliveryHeaders.make")(function* (input: {
     }),
   });
   const seconds = String(Math.floor(DateTime.toEpochMillis(input.at) / 1000));
+  // The whole headers the scheme reads and does not make: its ids.
+  const ids = new Set(
+    Option.match(input.fresh, {
+      onNone: () => [],
+      onSome: ({ scheme }) =>
+        scheme.requires
+          .filter((read) => read.field === undefined)
+          .map((read) => read.header.toLowerCase()),
+    }),
+  );
   const describe = (name: string, value: string): Added => {
     if (oursAdded && name === OurSignature.signatureHeader) {
       const ourSigner: Signer = {
@@ -312,12 +324,9 @@ export const make = Effect.fn("DeliveryHeaders.make")(function* (input: {
       provider[name] !== undefined &&
       !(oursAdded && name === OurSignature.idHeader) &&
       !(oursAdded && name === OurSignature.timestampHeader);
-    if (
-      providers &&
-      fresh !== undefined &&
-      value !== input.request.headers[name] &&
-      value !== seconds
-    ) {
+    const anId =
+      ids.has(name.toLowerCase()) && value === input.request.headers[name];
+    if (providers && fresh !== undefined && !anId && value !== seconds) {
       return { _tag: "Signature", name, signers: [fresh] };
     }
     return { _tag: "Shown", name, value };
