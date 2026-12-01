@@ -190,11 +190,16 @@ export const layer = Layer.effect(
         .pipe(failing("Told.settled"));
     });
 
-    const done = Effect.fn("Told.done")(function* (seq: number) {
-      yield* db
-        .run(sql`delete from tellings where seq = ${seq}`)
-        .pipe(failing("Told.done"));
-    });
+    const forgetDone = db
+      .run(
+        sql`delete from tellings
+          where applied = 1 and settled >= json_array_length(posts)`,
+      )
+      .pipe(
+        failing("Told.forgetDone"),
+        Effect.asVoid,
+        Effect.withSpan("Told.forgetDone"),
+      );
 
     const untold = Effect.fn("Told.untold")(function* (limit: number) {
       const rows = yield* db
@@ -211,6 +216,20 @@ export const layer = Layer.effect(
         finding: row.finding,
         sentAt: DateTime.makeUnsafe(row.sentAt),
       }));
+    });
+
+    const hasUntold = Effect.fn("Told.hasUntold")(function* (scenario: string) {
+      // By `events_untold`: only the untold wrong events, to the first of
+      // this scenario's.
+      const rows = yield* db
+        .all(
+          sql`select 1 as found from events indexed by events_untold
+            where verdict = 'wrong' and wrong_told_at is null
+              and scenario = ${scenario}
+            limit 1`,
+        )
+        .pipe(failing("Told.hasUntold"));
+      return rows.length > 0;
     });
 
     const markTold = Effect.fn("Told.markTold")(function* (
@@ -328,8 +347,9 @@ export const layer = Layer.effect(
       record,
       applied,
       settled,
-      done,
+      forgetDone,
       untold,
+      hasUntold,
       markTold,
       reach: reachOf,
       writeReach,

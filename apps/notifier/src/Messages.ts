@@ -59,10 +59,11 @@ const firstDelaySeconds = 15;
 const longestDelaySeconds = 15 * 60;
 
 /**
- * The longest delay Cloudflare Queues takes for a retry: 12 hours. A
+ * The longest delay Cloudflare Queues takes for a retry: 24 hours
+ * (developers.cloudflare.com/queues/configuration/batching-retries). A
  * longer one is refused, so even Slack's `Retry-After` is held to it.
  */
-export const queueLongestDelaySeconds = 12 * 60 * 60;
+export const queueLongestDelaySeconds = 24 * 60 * 60;
 
 /**
  * How long to wait before the next try, after the `attempts`-th failed:

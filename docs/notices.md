@@ -652,9 +652,13 @@ its rules `acme/src/domain/Reach.ts` and `Troubles.ts`, its words
   posts, and the wrong events told and the states that go with them) in
   one row before it posts anything, then posts what is not yet posted,
   oldest first. A post Slack cannot take now waits for the next tick, and
-  nothing decided after it is posted before it; one it refuses for good is
-  logged and dropped. A post is repeated only if Slack took it and its
-  answer was lost, or the ledger could not record that it was posted.
+  nothing decided after it is posted before it: a part's Back waits
+  behind its Down while the Down is still waiting. One Slack refuses for
+  good is logged and settled, and what comes after it goes ahead (a Back
+  whose Down was refused is posted alone). A tick that could not decide
+  what changed still posts what earlier ticks decided. A post is repeated
+  only if Slack took it and its answer was lost, or the ledger could not
+  record that it was posted.
 - **Privacy.** Acme's data is all synthetic, and a post carries only
   scenario names, Acme's own findings and sentences, counts, statuses and
   times: never its API key, its report token, its signing secret or an

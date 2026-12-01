@@ -139,6 +139,9 @@ describe("Messages.retryDelaySeconds", () => {
     expect(Messages.retryDelaySeconds(5, 45)).toBe(240);
     expect(Messages.retryDelaySeconds(1, 7200)).toBe(7200);
     expect(Messages.retryDelaySeconds(9, 1200)).toBe(1200);
+    // Past 12 hours, as long as the queue takes.
+    expect(Messages.retryDelaySeconds(1, 64_800)).toBe(64_800);
+    expect(Messages.queueLongestDelaySeconds).toBe(86_400);
     expect(Messages.retryDelaySeconds(9, 100_000)).toBe(
       Messages.queueLongestDelaySeconds,
     );

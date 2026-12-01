@@ -123,9 +123,13 @@ posts in order, and the changes that go with them (the wrong events told,
 how each part of the service and each scenario now stands). Then it posts
 what is not yet posted, oldest first, and marks each one posted once Slack
 took it. A post Slack cannot take now (no answer within five seconds, a
-429, a 5xx) stays where it is, and the next tick posts it first, so a part
-is never said to be back before it was said to be down; one it refuses for
-good (a revoked webhook) is logged and not asked again. A post is made
+429, a 5xx) stays where it is, and the next tick posts it first: while a
+part's Down is still waiting for Slack, its Back waits behind it. One
+Slack refuses for good (a revoked webhook) is logged and settled as if
+posted, and not asked again, so what comes after it goes ahead: if Slack
+refused a Down and takes the Back, the channel hears the Back alone. A
+tick that could not decide what changed (its ledger failing a read) still
+posts what earlier ticks decided. A post is made
 once, unless Slack took it and its answer was lost (it did not answer
 within the five seconds), or the ledger failed to record that it was
 posted: then the next tick posts it again. Posts are not fetches to the

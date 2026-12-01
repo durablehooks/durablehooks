@@ -2,8 +2,9 @@
  * What Acme has told, in the ledger on SQLite in memory with the committed
  * migrations: a wrong event is untold until marked, and marking it again
  * changes nothing; a state is written whole; the lease is held by one at
- * a time; a telling is kept whole until it is done; and a scenario's right
- * events are found from a moment on.
+ * a time; a telling is kept whole until it is done, and what is all done
+ * is forgotten at once; a scenario's untold wrong events are found; and
+ * its right events are found from a moment on.
  */
 import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
@@ -133,14 +134,37 @@ it.effect(
         reach: [],
         troubles: [],
       });
+      // Neither is all done: one has a post to make, the other its
+      // changes.
+      yield* told.forgetDone;
       expect(yield* told.tellings).toEqual([
         { ...kept, applied: true, settled: 1 },
         later,
       ]);
-      yield* told.done(kept.seq);
+      yield* told.settled(kept.seq, 2);
+      yield* told.forgetDone;
       expect((yield* told.tellings).map((item) => item.seq)).toEqual([
         later.seq,
       ]);
+      yield* told.applied(later.seq);
+      yield* told.forgetDone;
+      expect(yield* told.tellings).toEqual([]);
+    }).pipe(Effect.provide(Store)),
+);
+
+it.effect(
+  "a scenario's untold wrong events are found, and only untold wrong ones",
+  () =>
+    Effect.gen(function* () {
+      const told = yield* Told;
+      yield* judged(eventAt(noon, 0, "retry"), "right", null);
+      yield* judged(eventAt(noon, 1, "retry"), "open", null);
+      const wrong = eventAt(noon, 0);
+      yield* judged(wrong, "wrong", "late");
+      expect(yield* told.hasUntold("steady")).toBe(true);
+      expect(yield* told.hasUntold("retry")).toBe(false);
+      yield* told.markTold([wrong.id], minutes(1));
+      expect(yield* told.hasUntold("steady")).toBe(false);
     }).pipe(Effect.provide(Store)),
 );
 

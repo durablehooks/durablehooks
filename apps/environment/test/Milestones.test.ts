@@ -31,16 +31,16 @@ const startedAt = DateTime.makeUnsafe("2026-11-30T12:00:00Z");
 const before = DateTime.makeUnsafe("2026-11-30T11:00:00Z");
 const later = DateTime.makeUnsafe("2026-11-30T12:00:05Z");
 
-const received = (n: number) =>
+const received = (n: number, source = "stripe") =>
   new Received({
     request: new ReceivedRequestSummary({
       id: RequestId.make(`req_01JDK3V8Q2Z5X7W9B4N6M0R1T${n}`),
       environmentId,
       receivedAt: later,
       method: "POST",
-      path: "/stripe",
+      path: `/${source}`,
       query: "",
-      source: "stripe",
+      source,
       contentType: "application/json",
       bodySize: 2,
     }),
@@ -234,6 +234,12 @@ describe("Milestones", () => {
         let putFails = true;
         const { milestones, storage, sent } = setUp({
           putFails: () => putFails,
+          // The first webhook is the first; the next, from another
+          // source, comes after it, in this instance.
+          standing: () =>
+            Effect.succeed<Standing>(
+              putFails ? { first: true } : { first: false, earlierAt: later },
+            ),
         });
 
         yield* milestones.received(received(1));
@@ -241,13 +247,14 @@ describe("Milestones", () => {
         expect(storage.has(Milestones.firstRequestKey)).toBe(false);
 
         putFails = false;
-        // The next webhook is not the first; the first's notice is owed.
-        yield* milestones.received(received(2));
+        // The next webhook is not the first; the first's notice is owed,
+        // and it is that one that is sent.
+        yield* milestones.received(received(2, "github"));
         expect(storage.get(Milestones.firstRequestKey)).toBe(true);
         expect(sent).toEqual([
           new FirstRequest({ environmentId, source: "stripe", at: later }),
         ]);
-        yield* milestones.received(received(3));
+        yield* milestones.received(received(3, "github"));
         expect(sent.length).toBe(1);
       }),
   );

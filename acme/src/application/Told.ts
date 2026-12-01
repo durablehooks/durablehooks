@@ -77,13 +77,25 @@ export class Told extends Context.Service<
       seq: number,
       count: number,
     ) => Effect.Effect<void, LedgerError>;
-    /** Forgets a telling that is all done. */
-    readonly done: (seq: number) => Effect.Effect<void, LedgerError>;
+    /**
+     * Forgets every telling that is all done (its changes made, each of
+     * its posts settled), however many, in one statement. One that is all
+     * done has nothing to post, so forgetting it, wherever it is in the
+     * order, moves no post ahead of another.
+     */
+    readonly forgetDone: Effect.Effect<void, LedgerError>;
 
     /** Up to `limit` events that came out wrong and are not told, oldest first. */
     readonly untold: (
       limit: number,
     ) => Effect.Effect<ReadonlyArray<WrongEvent>, LedgerError>;
+    /**
+     * Whether any event of `scenario` came out wrong and is not told,
+     * however many untold events of others come before it.
+     */
+    readonly hasUntold: (
+      scenario: string,
+    ) => Effect.Effect<boolean, LedgerError>;
     /** Marks these events told `at`, unless they already are. */
     readonly markTold: (
       ids: ReadonlyArray<string>,

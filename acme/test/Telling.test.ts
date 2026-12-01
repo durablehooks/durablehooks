@@ -7,10 +7,13 @@
  * told by the next tick; two ticks at once tell it once.
  *
  * And `Telling.tell` alone, over the ledger with what it needs put in it,
- * for each race: ticks that overlap; a write that fails after Slack took
- * a post, or before it; a Down Slack could not take, with a tick between,
- * and its part back before it was posted; a scenario wrong again the tick
- * it would have recovered; one no longer sent; a trouble past the
+ * for each race: ticks that overlap; a tick whose work took minutes
+ * before it told; a write that fails after Slack took a post, or before
+ * it; a Down Slack could not take, with a tick between, and its part back
+ * before it was posted; a Down posted by a tick that could not decide
+ * what changed; an hour of rows piled up behind a Down; a scenario wrong
+ * again the tick it would have recovered, or with a wrong event past the
+ * page of them a tick reads; one no longer sent; a trouble past the
  * findings it keeps; and a message too long for Slack.
  */
 import { expect } from "bun:test";
@@ -36,7 +39,7 @@ import { maxLength } from "../src/domain/Notice.ts";
 import * as Troubles from "../src/domain/Troubles.ts";
 import { Scenarios } from "../src/scenarios/Scenarios.ts";
 import { steady } from "../src/scenarios/Steady.ts";
-import { at, eventAt, judged, TestDatabase } from "./support.ts";
+import { at, eventAt, judged, TestDatabase, testDatabase } from "./support.ts";
 import { worldOf } from "./World.ts";
 
 const noon = at("2026-12-01T12:00:00Z");
@@ -284,17 +287,20 @@ it.effect(
   { timeout: 60_000 },
 );
 
-/** Writes of `Told` that fail, as many times as each is told to. */
+/** Calls of `Told` that fail, as many times as each is told to. */
 interface Breaks {
   settled: number;
   writeTrouble: number;
+  rightSince: number;
 }
+
+const unbroken = (): Breaks => ({ settled: 0, writeTrouble: 0, rightSince: 0 });
 
 const broken = (operation: string) =>
   Effect.fail(new LedgerError({ operation, message: "the ledger failed" }));
 
-/** The ledger and `Told` on it, with `breaks` failing its writes. */
-const storeOf = (breaks: Breaks = { settled: 0, writeTrouble: 0 }) =>
+/** The ledger and `Told` on it, with `breaks` failing its calls. */
+const storeOf = (breaks: Breaks = unbroken(), database = TestDatabase) =>
   Layer.mergeAll(
     LedgerD1.layer,
     Layer.effect(
@@ -316,10 +322,17 @@ const storeOf = (breaks: Breaks = { settled: 0, writeTrouble: 0 }) =>
                   return broken("Told.writeTrouble");
                 })
               : told.writeTrouble(scenario, trouble),
+          rightSince: (scenario, from) =>
+            breaks.rightSince > 0
+              ? Effect.suspend(() => {
+                  breaks.rightSince--;
+                  return broken("Told.rightSince");
+                })
+              : told.rightSince(scenario, from),
         }),
       ),
     ).pipe(Layer.provide(ToldD1.layer)),
-  ).pipe(Layer.provide(TestDatabase));
+  ).pipe(Layer.provide(database));
 
 /** Telling alone, with nothing heard of the service. */
 const tell = (now: DateTime.Utc) => Telling.tell(now, { ingest: [], api: [] });
@@ -376,10 +389,40 @@ it.effect(
 );
 
 it.effect(
+  "the lease runs from when it is taken: a tick whose work took minutes holds it through its telling, and past it",
+  () => {
+    const slack = standIn();
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(noon));
+      yield* judged(eventAt(noon, 0), "wrong", "the body changed");
+      // The tick's work took two and a half minutes before it told.
+      yield* TestClock.adjust("150 seconds");
+      const hold = yield* holdNext(slack);
+      const first = yield* Effect.forkChild(tell(noon));
+      yield* Deferred.await(hold.asked);
+
+      // Slack never answers, and the telling is given up at its bound,
+      // more than three minutes after the tick began.
+      yield* TestClock.adjust("61 seconds");
+      expect(yield* Fiber.join(first)).toBe(0);
+      // What it began may still be landing: no tick tells yet.
+      expect(yield* tell(yield* DateTime.now)).toBe(0);
+      expect(slack.state.asked).toBe(1);
+
+      // Once the lease has lapsed, the next tick posts what was decided.
+      yield* TestClock.adjust("120 seconds");
+      expect(yield* tell(yield* DateTime.now)).toBe(1);
+      expect(slack.posts).toHaveLength(1);
+      expect(slack.posts[0]).toContain("the body changed");
+    }).pipe(steadyIn(slack));
+  },
+);
+
+it.effect(
   "a write that fails after Slack took a post loses nothing: the post is made again, once, and nothing is counted twice",
   () => {
     const slack = standIn();
-    const breaks: Breaks = { settled: 1, writeTrouble: 0 };
+    const breaks: Breaks = { ...unbroken(), settled: 1 };
     return Effect.gen(function* () {
       const told = yield* Told;
       yield* judged(eventAt(noon, 0), "wrong", "the body changed");
@@ -408,7 +451,7 @@ it.effect(
   "a change that could not be made is made by the next tick, before anything is posted",
   () => {
     const slack = standIn();
-    const breaks: Breaks = { settled: 0, writeTrouble: 1 };
+    const breaks: Breaks = { ...unbroken(), writeTrouble: 1 };
     return Effect.gen(function* () {
       const told = yield* Told;
       yield* judged(eventAt(noon, 0), "wrong", "the body changed");
@@ -501,6 +544,129 @@ const quiet = (findings: ReadonlyArray<string>): Troubles.Trouble => ({
   wrongs: 3,
   findings,
 });
+
+/** The first line of each post. */
+const headings = (posts: ReadonlyArray<string>) =>
+  posts.map((post) => post.split("\n")[0]);
+
+it.effect(
+  "a Down Slack could not take is posted by the next tick, though that tick cannot decide what changed",
+  () => {
+    const slack = standIn();
+    const breaks = unbroken();
+    const down = { ingest: [0], api: [] };
+    return Effect.gen(function* () {
+      const told = yield* Told;
+      // A scenario quiet long enough that each tick asks if it is right.
+      yield* told.writeTrouble("steady", quiet(["x"]));
+      yield* Telling.tell(minutes(0), down);
+      yield* Telling.tell(minutes(1), down);
+      slack.state.failing = 1;
+      expect(yield* Telling.tell(minutes(2), down)).toBe(0);
+      expect(slack.posts).toEqual([]);
+
+      breaks.rightSince = 1;
+      const failed = yield* Effect.result(Telling.tell(minutes(3), down));
+      expect(Result.isFailure(failed)).toBe(true);
+      expect(headings(slack.posts)).toEqual([
+        "*Acme cannot reach the service*",
+      ]);
+      expect(yield* told.tellings).toEqual([]);
+
+      // The next tick decides again, and has nothing more to say.
+      expect(yield* Telling.tell(minutes(4), down)).toBe(0);
+      expect(slack.posts).toHaveLength(1);
+    }).pipe(steadyIn(slack, breaks));
+  },
+);
+
+it.effect(
+  "behind a Down Slack could not take, rows do not pile up, and a backlog of them is forgotten in one statement",
+  () => {
+    const slack = standIn();
+    const statements: Array<string> = [];
+    let counting = false;
+    const database = testDatabase((statement) => {
+      if (counting) {
+        statements.push(statement);
+      }
+    });
+    const down = { ingest: [0], api: [] };
+    const up = { ingest: [200], api: [] };
+    return Effect.gen(function* () {
+      const told = yield* Told;
+      yield* Telling.tell(minutes(0), down);
+      yield* Telling.tell(minutes(1), down);
+      // The Down, and an hour of the part still failing: each tick's
+      // changes are made and its row forgotten, behind the Down.
+      slack.state.failing = 1_000;
+      for (let minute = 2; minute < 62; minute++) {
+        expect(yield* Telling.tell(minutes(minute), down)).toBe(0);
+      }
+      expect(yield* told.tellings).toHaveLength(1);
+      // A backlog as a ledger that failed to forget them would hold.
+      for (let n = 0; n < 100; n++) {
+        const row = yield* told.record(minutes(61), [], {
+          told: [],
+          reach: [],
+          troubles: [],
+        });
+        yield* told.applied(row.seq);
+      }
+      expect(yield* told.tellings).toHaveLength(101);
+
+      slack.state.failing = 0;
+      counting = true;
+      expect(yield* Telling.tell(minutes(62), up)).toBe(2);
+      counting = false;
+      expect(headings(slack.posts)).toEqual([
+        "*Acme cannot reach the service*",
+        "*Acme reaches the service again*",
+      ]);
+      expect(yield* told.tellings).toEqual([]);
+      // Well within the 50 queries a Worker on the free plan may make.
+      expect(statements.length).toBeLessThan(20);
+      expect(
+        statements.filter((statement) => /^\s*delete\b/i.test(statement)),
+      ).toHaveLength(1);
+    }).pipe(
+      Effect.provideService(Scenarios, [steady]),
+      Effect.provide(Layer.merge(storeOf(unbroken(), database), slack.layer)),
+    );
+  },
+);
+
+it.effect(
+  "a scenario with a wrong event untold past the page of them a tick reads is not said to be right again",
+  () => {
+    const slack = standIn();
+    return Effect.gen(function* () {
+      const told = yield* Told;
+      yield* told.writeTrouble("steady", quiet(["x"]));
+      yield* judged(eventAt(minutes(-65), 0), "right", null);
+      // A page of another scenario's wrong events comes first.
+      for (let minute = 0; minute < Telling.wrongPerTick / 50; minute++) {
+        for (let n = 0; n < 50; n++) {
+          yield* judged(
+            eventAt(minutes(-60 + minute), n, "retired"),
+            "wrong",
+            "never arrived",
+          );
+        }
+      }
+      yield* judged(eventAt(minutes(-1), 0), "wrong", "late");
+
+      yield* tell(noon);
+      yield* tell(minutes(1));
+      expect(headings(slack.posts)).toEqual([
+        `*Acme: ${Telling.wrongPerTick} events came out wrong*, checked by 2026-12-01 12:00 UTC (sent 2026-12-01 11:00 UTC to 11:09 UTC)`,
+        "*Acme: 1 event came out wrong*, checked by 2026-12-01 12:01 UTC (sent 2026-12-01 11:59 UTC)",
+      ]);
+      expect((yield* told.troubles).get("steady")?.wrong).toBe(true);
+    }).pipe(steadyIn(slack));
+  },
+  { timeout: 30_000 },
+);
 
 it.effect(
   "a scenario with a wrong event found this tick is not said to be right again, whether or not Slack took the Wrong",

@@ -11,10 +11,12 @@
  *
  * One tick tells at a time: the cron and `POST /tick` can run at once, so
  * a tick first takes the ledger's lease (`Told.takeLease`), and one that
- * cannot tells nothing this time; the next tick does. The lease lasts
- * `leaseSeconds`, longer than a telling may take (`tellingBound`); a tick
- * gives it back when it is done, and one that ran out of time leaves it to
- * lapse, so nothing it began can still be landing when the next begins.
+ * cannot tells nothing this time; the next tick does. The lease runs from
+ * the clock's time when it is taken, not the tick's `now` (its work may
+ * have taken minutes), for `leaseSeconds`: the `tellingBound` a telling
+ * may take, and a margin. A tick gives it back
+ * when it is done, and one that ran out of time leaves it to lapse, so
+ * nothing it began can still be landing when the next begins.
  *
  * Holding it, a tick:
  *
@@ -32,14 +34,22 @@
  *    5xx) stops the posting, so the next tick posts it first: nothing is
  *    ever said before what was decided ahead of it. A part's Down not yet
  *    posted is posted before its Back; a part that came back before its
- *    Down was posted is said to have been down, then back, in order.
+ *    Down was posted is said to have been down, then back, in order. A
+ *    Down Slack refused for good is settled, so its Back goes ahead.
+ *    Then every telling all done is forgotten, wherever it is in the
+ *    order, in one statement.
+ *
+ * If the second step fails (a read of the ledger), the third still runs
+ * for what earlier tellings decided, whose changes the first step made,
+ * and then the telling fails with the second step's error.
  *
  * A post can be made twice only if Slack took it and its answer was lost
  * (no answer within the timeout), or the ledger failed to record that it
  * was posted; otherwise each is posted once.
  *
- * A scenario's recovery is not asked of one that had wrong events found
- * this tick, nor of one Acme no longer sends.
+ * A scenario's recovery is not asked of one with a wrong event not yet
+ * told, among the `wrongPerTick` read or past them, nor of one Acme no
+ * longer sends.
  *
  * Telling never fails or holds up a tick: the tick runs it last, and a
  * failure of the ledger here is logged; what it would have done, a later
@@ -63,8 +73,11 @@ export const postsPerTick = 4;
 /** How long a tick's telling may take before it is given up. */
 export const tellingBound = Duration.seconds(60);
 
-/** How long the lease to tell lasts: longer than a telling may take. */
-export const leaseSeconds = 180;
+/**
+ * How long the lease to tell lasts from when it is taken: the telling's
+ * bound, and two minutes more for what it began to land.
+ */
+export const leaseSeconds = Duration.toSeconds(tellingBound) + 120;
 
 /** What a scenario no longer sent is said to expect, as the report says it. */
 const noLongerSent = "No longer sent.";
@@ -173,9 +186,11 @@ const decide = Effect.fn("Telling.decide")(function* (
     troubles.set(name, state);
   }
 
-  // 3. Scenarios that have recovered: none with a wrong event found this
-  // tick, told now or not, and none no longer sent.
+  // 3. Scenarios that have recovered: none with a wrong event not yet
+  // told, told now or not, and none no longer sent. Past a full page of
+  // untold events, a scenario's may be beyond it: asked of the ledger.
   const wrongNow = new Set(untold.map((event) => event.scenario));
+  const pageFull = untold.length >= wrongPerTick;
   const sent = new Set(scenarios.map((scenario) => scenario.name));
   const recovered: Array<Troubles.Recovered> = [];
   for (const [name, state] of troubles) {
@@ -184,6 +199,9 @@ const decide = Effect.fn("Telling.decide")(function* (
     }
     const from = Troubles.quietSince(state, now);
     if (from === null || !(yield* told.rightSince(name, from))) {
+      continue;
+    }
+    if (pageFull && (yield* told.hasUntold(name))) {
       continue;
     }
     const over = Troubles.recovered(name, state);
@@ -218,37 +236,15 @@ const decide = Effect.fn("Telling.decide")(function* (
   };
 });
 
-/** The telling itself, holding the lease. Says how many posts Slack took. */
-const telling = Effect.fn("Telling.telling")(function* (
-  now: DateTime.Utc,
-  heard: Readonly<Record<Reach.Part, ReadonlyArray<number | null>>>,
+/**
+ * Posts what the queue has not yet posted, oldest first, at most
+ * `postsPerTick`, stopping at the first Slack could not take now. Says
+ * how many Slack took.
+ */
+const post = Effect.fn("Telling.post")(function* (
+  queue: ReadonlyArray<Telling>,
 ) {
   const told = yield* Told;
-
-  // 1. What earlier tellings decided and did not finish changing.
-  const queue: Array<Telling> = [];
-  for (const earlier of yield* told.tellings) {
-    if (!earlier.applied) {
-      yield* apply(earlier);
-    }
-    queue.push(earlier);
-  }
-
-  // 2. What changed now, kept whole before any of it is done.
-  const decided = yield* decide(now, heard);
-  const { changes } = decided;
-  if (
-    decided.posts.length > 0 ||
-    changes.told.length > 0 ||
-    changes.reach.length > 0 ||
-    changes.troubles.length > 0
-  ) {
-    const kept = yield* told.record(now, decided.posts, changes);
-    yield* apply(kept);
-    queue.push(kept);
-  }
-
-  // 3. What is not yet posted, oldest first.
   let posted = 0;
   let room = postsPerTick;
   for (const item of queue) {
@@ -269,7 +265,47 @@ const telling = Effect.fn("Telling.telling")(function* (
       settled++;
       yield* told.settled(item.seq, settled);
     }
-    yield* told.done(item.seq);
+  }
+  return posted;
+});
+
+/** The telling itself, holding the lease. Says how many posts Slack took. */
+const telling = Effect.fn("Telling.telling")(function* (
+  now: DateTime.Utc,
+  heard: Readonly<Record<Reach.Part, ReadonlyArray<number | null>>>,
+) {
+  const told = yield* Told;
+
+  // 1. What earlier tellings decided and did not finish changing.
+  const queue: Array<Telling> = [];
+  for (const earlier of yield* told.tellings) {
+    if (!earlier.applied) {
+      yield* apply(earlier);
+    }
+    queue.push(earlier);
+  }
+
+  // 2. What changed now, kept whole before any of it is done. If it
+  // cannot be, what earlier tellings decided is still posted.
+  const decided = yield* Effect.gen(function* () {
+    const { posts, changes } = yield* decide(now, heard);
+    if (
+      posts.length > 0 ||
+      changes.told.length > 0 ||
+      changes.reach.length > 0 ||
+      changes.troubles.length > 0
+    ) {
+      const kept = yield* told.record(now, posts, changes);
+      yield* apply(kept);
+      queue.push(kept);
+    }
+  }).pipe(Effect.result);
+
+  // 3. What is not yet posted, oldest first; then what is all done goes.
+  const posted = yield* post(queue);
+  yield* told.forgetDone;
+  if (decided._tag === "Failure") {
+    return yield* Effect.fail(decided.failure);
   }
   return posted;
 });
@@ -284,9 +320,12 @@ export const tell = Effect.fn("Telling.tell")(function* (
   heard: Readonly<Record<Reach.Part, ReadonlyArray<number | null>>>,
 ) {
   const told = yield* Told;
-  const holder = `${DateTime.toEpochMillis(now)}-${yield* Random.nextIntBetween(0, Number.MAX_SAFE_INTEGER)}`;
-  const until = DateTime.addDuration(now, Duration.seconds(leaseSeconds));
-  if (!(yield* told.takeLease(holder, now, until))) {
+  // The lease runs from now, when it is taken: the tick's work before it
+  // may have taken minutes since `now`.
+  const taken = yield* DateTime.now;
+  const holder = `${DateTime.toEpochMillis(taken)}-${yield* Random.nextIntBetween(0, Number.MAX_SAFE_INTEGER)}`;
+  const until = DateTime.addDuration(taken, Duration.seconds(leaseSeconds));
+  if (!(yield* told.takeLease(holder, taken, until))) {
     yield* Effect.logInfo("another tick is telling Slack; this one does not");
     return 0;
   }
