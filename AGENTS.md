@@ -1012,10 +1012,10 @@ figure's move, an arrow only when it moved), `#ui/gauge` (a share of a
 limit), and `Format.storage`.
 `pages/secrets-key/SecretsKeyPage.ts` is the secrets key's screen
 (**Secrets key** in the sidebar, `/secrets-key`): under **Keys in use**, each version the
-environment Worker binds, whether it seals or only reads, and its
+environment Worker binds, whether it seals or reads (`Seals`, `Reads`), and its
 fingerprint, read through one environment (`GetSecretsKeys`, tagged
-`SecretsKeyTag`), with a line saying to compare it with what `bun run
-bootstrap:key` prints; and **Re-encrypt every environment**, which asks
+`SecretsKeyTag`), with a tooltip on the Fingerprint column saying to
+compare it with what `bun run bootstrap:key` prints; and **Re-encrypt every environment**, which asks
 with `ReasonDialog` and then walks the directory a page at a time, each
 page the `ResealSecrets` Command whose answer starts the next. The pass
 (its reason, where the next page starts, the totals) is the Model
@@ -1510,8 +1510,8 @@ tests set. The API, ingest and admin Workers all read that switch.
   no deploy; a list that cannot be read lets nobody in, as a 503.
   Cloudflare never shows a secret back, so the control plane's Operators
   screen (`pages/operators/OperatorsPage.ts`, `GET /v1/operators`,
-  `People.operators`) shows the list as the Worker reads it, read-only,
-  each address beside its account; it is never changed from there. Operators sign in on the admin origin, so its cookie is
+  `People.operators`) shows the list as the Worker reads it, marked
+  `Read-only`, each address beside its account (`No account` until it has one); it is never changed from there. Operators sign in on the admin origin, so its cookie is
   its own: it passes exactly sign-in, sign-out, the session and the two
   calls of a passkey sign-in on to the API Worker (`apps/admin/src/SignIn.ts`),
   answers a sign-in for any other address as a wrong password without

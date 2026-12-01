@@ -509,8 +509,8 @@ export const OverviewPageNoDeps = Html.component({
             // however long ago they came.
             note:
               heldNow > 0
-                ? `${Format.count(heldNow)}${sourcesNow.some((source) => source.heldNow.more) ? "+" : ""} now`
-                : "None now",
+                ? `${Format.count(heldNow)}${sourcesNow.some((source) => source.heldNow.more) ? "+" : ""} still held`
+                : "None still held",
           }),
         Stat(h, {
           label: "Median response",

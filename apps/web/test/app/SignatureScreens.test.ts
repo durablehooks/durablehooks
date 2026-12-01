@@ -2186,7 +2186,7 @@ describe("the Overview, where sources verify", () => {
             Locator.text("Held"),
           ),
         ).toExist();
-        s.expect(Locator.text("3 now", { exact: true })).toExist();
+        s.expect(Locator.text("3 still held", { exact: true })).toExist();
         s.expect(Locator.attr("data-slot", "source-alert")).toHaveText(
           /github has no secretEvery webhook is held/,
         );
@@ -2219,7 +2219,7 @@ describe("the Overview, where sources verify", () => {
             }),
           ),
         ).loaded("activity", activity({ held: 0 }));
-        s.expect(Locator.text("1 now", { exact: true })).toExist();
+        s.expect(Locator.text("1 still held", { exact: true })).toExist();
         s.expect(Locator.text("Nothing failed verification")).toBeAbsent();
         // Verification since turned off: the backlog still shows.
         const off = yield* open();
@@ -2229,7 +2229,7 @@ describe("the Overview, where sources verify", () => {
             sources(source("stripe", { heldNow: { count: 2, more: false } })),
           )
           .loaded("activity", activity({ held: 0 }));
-        off.expect(Locator.text("2 now", { exact: true })).toExist();
+        off.expect(Locator.text("2 still held", { exact: true })).toExist();
         // None held, now or in the window: said as that, not as a pass.
         const none = yield* open();
         none
@@ -2240,7 +2240,7 @@ describe("the Overview, where sources verify", () => {
             ),
           )
           .loaded("activity", activity({ held: 0 }));
-        none.expect(Locator.text("None now", { exact: true })).toExist();
+        none.expect(Locator.text("None still held", { exact: true })).toExist();
       }),
   );
 
