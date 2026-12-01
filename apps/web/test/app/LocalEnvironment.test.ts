@@ -35,6 +35,7 @@ import {
   signedIn,
   workspace,
   sources,
+  noIssues,
 } from "./fixtures.ts";
 
 const production = environment();
@@ -675,7 +676,11 @@ describe("the Overview of a local environment", () => {
       freshness: "live",
       local,
     }).pipe(
-      Effect.tap((s) => Effect.sync(() => s.loaded("sources", sources()))),
+      Effect.tap((s) =>
+        Effect.sync(() =>
+          s.loaded("sources", sources()).loaded("issues", noIssues),
+        ),
+      ),
     );
   const hosted = {
     signIn: true,

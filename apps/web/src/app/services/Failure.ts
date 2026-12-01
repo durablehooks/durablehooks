@@ -92,6 +92,7 @@ const reasonOf = (error: unknown): FailureReason => {
   if (
     Predicate.isTagged(error, "RequestNotFound") ||
     Predicate.isTagged(error, "DeliveryNotFound") ||
+    Predicate.isTagged(error, "IssueNotFound") ||
     Predicate.isTagged(error, "ApiKeyNotFound") ||
     Predicate.isTagged(error, "InvitationNotFound") ||
     Predicate.isTagged(error, "SavedViewNotFound")

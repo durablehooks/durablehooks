@@ -17,6 +17,13 @@ import {
   RequestReceived,
 } from "@durablehooks/delivery/domain/DeliveryEvent";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import {
+  IssueAcknowledged,
+  IssueEvent,
+  IssueOpened,
+  IssueResolved,
+} from "@durablehooks/delivery/domain/IssueEvent";
+import { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Verification } from "@durablehooks/delivery/domain/Verification";
@@ -29,6 +36,7 @@ import {
 } from "@durablehooks/signatures/domain/SecretEvent";
 import { DateTime, Option, Schema } from "effect";
 import type * as RelayRules from "../src/RelayRules.ts";
+import * as IssueFormat from "../src/IssueFormat.ts";
 import * as RequestFormat from "../src/RequestFormat.ts";
 import * as TailRules from "../src/TailRules.ts";
 
@@ -132,6 +140,54 @@ const secretEvents: ReadonlyArray<SecretEvent> = [
     occurredAt: at,
   }),
 ];
+const encodeIssueEvent = Schema.encodeSync(Schema.toCodecJson(IssueEvent));
+
+/** Row `sequence`, carrying an issue's event. */
+const issueChange = (sequence: number, event: IssueEvent) =>
+  new Relay.Change({
+    sequence,
+    occurredAt: at,
+    kind: event._tag,
+    subjectId: event.issueId,
+    payload: encodeIssueEvent(event),
+  });
+
+const issueAbout = {
+  issueId: IssueId.make("iss_01JDK3V8Q2Z5X7W9B4N6M0R101"),
+  environmentId,
+  occurredAt: at,
+  destination: "billing",
+  kind: "503",
+  attemptsFailed: 1,
+  deliveriesAffected: 1,
+};
+const issueOpened = new IssueOpened({
+  ...issueAbout,
+  deliveryId,
+  requestId,
+  attemptId: AttemptId.make("att_01JDK3V8Q2Z5X7W9B4N6M0R101"),
+});
+const issueResolved = new IssueResolved({
+  ...issueAbout,
+  kind: "timeout",
+  attemptsFailed: 12,
+  deliveriesAffected: 4,
+  by: null,
+  deliveryId,
+  requestId,
+});
+const issueResolvedByHand = new IssueResolved({
+  ...issueAbout,
+  kind: "unreachable",
+  by: "usr_1",
+  deliveryId: null,
+  requestId: null,
+});
+const issueAcknowledged = new IssueAcknowledged({
+  ...issueAbout,
+  by: "usr_1",
+});
+
 const created = new DeliveryCreated({
   deliveryId,
   environmentId,
@@ -249,6 +305,27 @@ describe("TailRules.onFrame", () => {
           { _tag: "Skip" },
         ] as const,
     ),
+    [
+      "an issue opening is printed from the row",
+      cursorAt(41),
+      issueChange(42, issueOpened),
+      cursorAt(42),
+      { _tag: "Print", event: issueOpened },
+    ],
+    [
+      "an issue resolved is printed from the row",
+      cursorAt(41),
+      issueChange(42, issueResolved),
+      cursorAt(42),
+      { _tag: "Print", event: issueResolved },
+    ],
+    [
+      "an issue acknowledged prints nothing and moves the cursor on",
+      cursorAt(41),
+      issueChange(42, issueAcknowledged),
+      cursorAt(42),
+      { _tag: "Skip" },
+    ],
     [
       "a request received by an older server is read, then shown",
       cursorAt(41),
@@ -630,5 +707,27 @@ describe("TailRules.stopMessage", () => {
     expect(TailRules.stopMessage({ _tag: "Unreadable", code: 1007 })).toContain(
       "Update dh, then run `dh tail` again.",
     );
+  });
+});
+
+describe("an issue's lines in dh tail", () => {
+  test("opened, resolved by a delivery, and resolved by hand", () => {
+    expect(IssueFormat.openedLine(issueOpened)).toBe(
+      `2026-11-28T12:00:00.000Z  !!   iss_01JDK3V8Q2Z5X7W9B4N6M0R101  issue opened    billing  503  by ${deliveryId}`,
+    );
+    expect(IssueFormat.resolvedLine(issueResolved)).toBe(
+      `2026-11-28T12:00:00.000Z  ok   iss_01JDK3V8Q2Z5X7W9B4N6M0R101  issue resolved  billing  timed out  by ${deliveryId}, delivered  after 12 attempts, 4 deliveries`,
+    );
+    expect(IssueFormat.resolvedLine(issueResolvedByHand)).toBe(
+      "2026-11-28T12:00:00.000Z  ok   iss_01JDK3V8Q2Z5X7W9B4N6M0R101  issue resolved  billing  could not connect  by hand, by usr_1  after 1 attempt, 1 delivery",
+    );
+  });
+
+  test("a dh from before issues skips their rows: they are kinds it does not know", () => {
+    const unknown = new Relay.Change({
+      ...issueChange(42, issueOpened),
+      kind: "IssueReopened",
+    });
+    expect(TailRules.toStep(unknown)).toEqual({ _tag: "Skip" });
   });
 });

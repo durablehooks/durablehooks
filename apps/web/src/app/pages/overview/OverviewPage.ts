@@ -8,7 +8,8 @@
  * deliveries ran out of retries leads the page with a banner that says
  * what it last answered, how many deliveries wait and when the next
  * attempt is, and links to them (`domain/DestinationHealth.ts` holds the
- * rule). So does a source that verifies with no secret, or from which
+ * rule), and to its live issue when it has one ("Open issue", read from
+ * the entry the sidebar's count reads). So does a source that verifies with no secret, or from which
  * everything fails verification. Failing destinations come first, then
  * those sources, then lost deliveries; more than two destinations are one
  * banner. Held webhooks are a figure of their own (stored, failed
@@ -66,6 +67,8 @@ import {
   chartShare,
 } from "#ui/chart";
 import { AttentionBanner, AttentionList } from "#ui/attention";
+import * as Issues from "../../domain/Issues.ts";
+import { ListIssues, liveArgs } from "../../queries/ListIssues.ts";
 import { Code, CodeBlock } from "#ui/code";
 import { Page, PageHeader } from "#ui/page";
 import { Segmented, SegmentedLink } from "#ui/segmented";
@@ -188,6 +191,12 @@ export const OverviewPageNoDeps = Html.component({
         environmentId: props.route.params.environmentId,
       }),
     },
+    // The live issues, so a failing destination's banner can open its own:
+    // the entry the sidebar's count reads.
+    issues: {
+      query: ListIssues,
+      args: ({ props }) => liveArgs(props.route.params.environmentId),
+    },
     // How its sources verify: whether held webhooks are worth a figure, and
     // what needs a banner.
     sources: {
@@ -251,13 +260,49 @@ export const OverviewPageNoDeps = Html.component({
         )
         .children(action.label);
 
-    const destinationBanner = (alert: DestinationHealth.Alert, key: string) =>
+    const liveIssues = AsyncResult.isSuccess(h.queries.issues)
+      ? h.queries.issues.value.items
+      : [];
+
+    /** The link to a destination's live issue, when it has one. */
+    const issueLink = (destination: string) => {
+      const issue = Issues.issueFor(liveIssues, destination);
+      return (
+        issue !== undefined &&
+        h.a
+          .key("issue")
+          .class(buttonVariants({ variant: "outline", size: "sm" }))
+          .attrs({
+            href: href(
+              AppRoute.Issues({
+                params: { environmentId },
+                search: { issue: issue.id },
+              }),
+            ),
+            "data-slot": "open-issue",
+          })
+          .children("Open issue")
+      );
+    };
+
+    /**
+     * A banner for one destination (`destination`) or several (`null`):
+     * its links to the deliveries, and for one, its live issue.
+     */
+    const destinationBanner = (
+      alert: DestinationHealth.Alert,
+      key: string,
+      destination: string | null,
+    ) =>
       AttentionBanner(h, {
         title: alert.title,
         text: alert.text,
-        actions: alert.actions.map((action, index) =>
-          deliveriesLink(action, index === 0),
-        ),
+        actions: [
+          ...alert.actions.map((action, index) =>
+            deliveriesLink(action, index === 0),
+          ),
+          destination !== null && issueLink(destination),
+        ],
       })
         .key(`destination:${key}`)
         .attr("data-slot", "destination-alert");
@@ -291,7 +336,11 @@ export const OverviewPageNoDeps = Html.component({
           : [
               {
                 state: DestinationHealth.of(destination, retryingMore),
-                view: destinationBanner(alert, destination.destination),
+                view: destinationBanner(
+                  alert,
+                  destination.destination,
+                  destination.destination,
+                ),
               },
             ];
       });
@@ -332,6 +381,7 @@ export const OverviewPageNoDeps = Html.component({
               destinationBanner(
                 DestinationHealth.alertOfSeveral(needing),
                 "several",
+                null,
               ),
               ...sourceAlerts,
             ]
@@ -943,5 +993,6 @@ export const OverviewPage = OverviewPageNoDeps.pipe(
     GetPresence.layer,
     GetRouting.layer,
     GetSources.layer,
+    ListIssues.layer,
   ]),
 );

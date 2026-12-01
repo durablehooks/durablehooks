@@ -19,6 +19,7 @@
  * ```
  */
 import type { CountDeliveriesQuery } from "@durablehooks/delivery/application/DeliveryCount";
+import type { ListIssuesQuery } from "@durablehooks/delivery/application/IssuePage";
 import type { ListDeliveriesQuery } from "@durablehooks/delivery/application/DeliveryPage";
 import type { RecordAttemptInput } from "@durablehooks/delivery/application/RecordAttemptInput";
 import type { ReplayDeliveriesQuery } from "@durablehooks/delivery/application/ReplayedBatch";
@@ -26,6 +27,7 @@ import type { IncomingRequest } from "@durablehooks/delivery/application/Request
 import type { ListRequestsQuery } from "@durablehooks/delivery/application/RequestPage";
 import type { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import type { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -59,6 +61,9 @@ import {
   DeliveryWire,
   DispatchJobWire,
   type EnvironmentRpc,
+  IssuePageWire,
+  IssuesQueryWire,
+  IssueWire,
   PausedSinceWire,
   PresenceWire,
   ReceivedWire,
@@ -103,6 +108,9 @@ const decodeDeliveryCount = decode(DeliveryCountWire);
 const decodeDeliveryDetail = decode(DeliveryDetailWire);
 const decodeDeliveryDetails = decode(DeliveryDetailsWire);
 const decodeActivity = decode(ActivityWire);
+const decodeIssue = decode(IssueWire);
+const decodeIssuePage = decode(IssuePageWire);
+const encodeIssuesQuery = encode(IssuesQueryWire);
 const encodeRequestsQuery = encode(RequestsQueryWire);
 const encodeDeliveriesQuery = encode(DeliveriesQueryWire);
 const encodeCountQuery = encode(CountQueryWire);
@@ -290,6 +298,25 @@ export const make = <Stub extends EnvironmentStub>(
         Effect.flatMap((wire) => reachable(stub.recordAttempt(wire))),
         Effect.flatMap(decodeDelivery),
       ),
+
+    listIssues: (query: ListIssuesQuery) =>
+      encodeIssuesQuery(query).pipe(
+        Effect.flatMap((wire) => reachable(stub.listIssues(wire))),
+        Effect.flatMap(decodeIssuePage),
+      ),
+
+    getIssue: (id: IssueId) =>
+      reachable(stub.getIssue(id)).pipe(Effect.flatMap(decodeIssue)),
+
+    /** `by` is who asked, as `SetBy.ts` labels a caller. */
+    acknowledgeIssue: (id: IssueId, by: string) =>
+      reachable(stub.acknowledgeIssue(id, by)).pipe(
+        Effect.flatMap(decodeIssue),
+      ),
+
+    /** `by` is who asked, as `SetBy.ts` labels a caller. */
+    resolveIssue: (id: IssueId, by: string) =>
+      reachable(stub.resolveIssue(id, by)).pipe(Effect.flatMap(decodeIssue)),
 
     /** `by` is who asked, as `SetBy.ts` labels a caller. */
     replayDelivery: (id: DeliveryId, by?: string) =>

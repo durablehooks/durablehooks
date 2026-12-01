@@ -5,9 +5,9 @@
  * that most needs a person first; the screen decides the order.
  *
  * It knows nothing of what it is about: the dashboard says a failing
- * destination with it, the control plane a canary that stopped. An issue
- * (a failure grouped and kept, once there are issues) is one more action
- * beside the others.
+ * destination with it, the control plane a canary that stopped. A
+ * destination's issue (its failures grouped and kept) is one more action
+ * beside the others: "Open issue".
  */
 import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";

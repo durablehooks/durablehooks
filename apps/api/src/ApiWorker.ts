@@ -719,6 +719,41 @@ export default ApiWorker.make(
       }),
     );
 
+    // Issues: read, and acknowledged or resolved by hand by whoever may
+    // reach the environment, an API key included, as a replay is. Who
+    // acted is kept, labelled as a secret's setter is.
+    const issues = HttpApiBuilder.group(Api, "issues", (handlers) =>
+      Effect.gen(function* () {
+        const onEnvironment = yield* reach;
+        return handlers
+          .handle("list", ({ params, query }) =>
+            onEnvironment(params, (object) =>
+              object.listIssues({
+                ...query,
+                limit: query.limit ?? defaultPageSize,
+              }),
+            ),
+          )
+          .handle("get", ({ params }) =>
+            onEnvironment(params, (object) => object.getIssue(params.issueId)),
+          )
+          .handle("acknowledge", ({ params }) =>
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object.acknowledgeIssue(params.issueId, setBy(who)),
+              ),
+            ),
+          )
+          .handle("resolve", ({ params }) =>
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object.resolveIssue(params.issueId, setBy(who)),
+              ),
+            ),
+          );
+      }),
+    );
+
     // A request's timeline, its verdicts' checks typed (`Timeline.ts`),
     // and one attempt whole.
     const timeline = HttpApiBuilder.group(Api, "timeline", (handlers) =>
@@ -936,6 +971,7 @@ export default ApiWorker.make(
           savedViews,
           requests,
           deliveries,
+          issues,
           timeline,
           activity,
           routing,

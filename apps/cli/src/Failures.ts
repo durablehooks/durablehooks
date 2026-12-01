@@ -13,6 +13,7 @@
  */
 import type { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
 import type { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
+import type { IssueNotFound } from "@durablehooks/delivery/application/IssueNotFound";
 import type { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import type { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import type { Forbidden } from "@durablehooks/tenancy/application/Access";
@@ -70,6 +71,7 @@ export type Failure =
   | RequestNotFound
   | RequestHeld
   | DeliveryNotFound
+  | IssueNotFound
   | ApiKeyNotFound
   | SecretNotFound
   | DestinationNotFound
@@ -132,6 +134,8 @@ export const handled = <A, R>(
       RequestHeld: (error) => exitWith(heldNotReplayed(error.id)),
       DeliveryNotFound: (error) =>
         exitWith(`No delivery ${error.id} in this environment.`),
+      IssueNotFound: (error) =>
+        exitWith(`No issue ${error.id} in this environment.`),
       ApiKeyNotFound: (error) =>
         exitWith(`No API key ${error.id} in this environment.`),
       SecretNotFound: (error) => exitWith(`${error.name} has no secret set.`),

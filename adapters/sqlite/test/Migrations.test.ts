@@ -20,6 +20,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Database } from "../src/Database.ts";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
+import * as IssueRepositorySqlite from "../src/IssueRepositorySqlite.ts";
+import * as IssueRows from "../src/IssueRows.ts";
 import * as MeterRepositorySqlite from "../src/MeterRepositorySqlite.ts";
 import * as RequestRepositorySqlite from "../src/RequestRepositorySqlite.ts";
 import * as SecretRepositorySqlite from "../src/SecretRepositorySqlite.ts";
@@ -1251,5 +1253,80 @@ describe("Migrations", () => {
       expect(stats).toEqual([{ received: 3, verified: 0, failed: 0, held: 0 }]);
       expect(hours).toEqual([{ requests: 3, requests_rejected: 0 }]);
     }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+  it.effect(
+    "a destination's live issues, the lists of issues and their count are read off their indexes",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        // 3000 issues, all but one in a hundred resolved, over 30
+        // destinations, and 2000 deliveries counted in them.
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+          INSERT INTO issues
+            (id, environment_id, destination, kind, state, first_seen_at,
+             last_seen_at, attempts_failed, deliveries_affected, last)
+          SELECT printf('iss_%05d', i), 'env', printf('app%d', i % 30), '503',
+                 CASE WHEN i % 100 = 0 THEN 'open'
+                      WHEN i % 100 = 50 THEN 'acknowledged'
+                      ELSE 'resolved' END,
+                 i, i, 1, 1, '{}'
+          FROM n
+        `;
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+          INSERT INTO issue_deliveries (issue_id, delivery_id)
+          SELECT printf('iss_%05d', i), printf('dlv_%05d', i) FROM n
+        `;
+
+        const live = IssueRows.liveOfStatement("app10", deliveryId);
+        const lists = [
+          IssueRepositorySqlite.listQuery({
+            limit: 51,
+            before: undefined,
+            state: undefined,
+          }),
+          IssueRepositorySqlite.listQuery({
+            limit: 51,
+            before: undefined,
+            state: "live",
+          }),
+          IssueRepositorySqlite.listQuery({
+            limit: 51,
+            before: "iss_02000" as never,
+            state: "open",
+          }),
+          IssueRepositorySqlite.listQuery({
+            limit: 51,
+            before: undefined,
+            state: "resolved",
+          }),
+        ];
+        const counted = IssueRepositorySqlite.liveCountStatement(101);
+
+        const livePlan = (yield* planOf(db, live)).join("\n");
+        expect(livePlan).toMatch(
+          /SEARCH issues USING INDEX issues_live_destination \(destination=\?\)/,
+        );
+        expect(livePlan).toMatch(/SEARCH issue_deliveries USING/);
+        expect(livePlan).not.toMatch(/SCAN/);
+        for (const query of lists) {
+          const plan = (yield* planOf(db, query)).join("\n");
+          expect(plan).not.toMatch(/USE TEMP B-TREE/);
+          expect(plan).not.toMatch(/SCAN issues$/m);
+        }
+        const countPlan = (yield* planOf(db, counted)).join("\n");
+        expect(countPlan).toMatch(/issues_live_id/);
+
+        // And they read what they say.
+        const found = yield* db.all<{ id: string; state: string }>(lists[1]!);
+        expect(found).toHaveLength(51);
+        expect(found[0]?.id).toBe("iss_03000");
+        expect(found.every((row) => row.state !== "resolved")).toBe(true);
+        const [count] = yield* db.all<{ count: number }>(counted);
+        expect(count?.count).toBe(60);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 });

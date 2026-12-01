@@ -243,7 +243,10 @@ apps/          thin deployables: wiring only, no business rules
                  `dh requests verify` (`CheckAgain.ts`) are the API's;
                  how a verdict and a source are said is `VerdictFormat.ts`
                  and `SourcesFormat.ts`, and what `dh listen` says of
-                 signing `ListenSigning.ts`
+                 signing `ListenSigning.ts`. `dh issues` (list, get, ack,
+                 resolve) is the API's, said by `IssueFormat.ts`, which
+                 also words the lines `dh tail` prints as an issue opens
+                 and is resolved
   web/           everything a browser opens, on Effect UI: the public site
                  (`/`, `/pricing`), the docs (`/docs`, Markdown in
                  `content/docs/`), the dashboard (`/app`), the control
@@ -272,7 +275,14 @@ contexts/      bounded contexts: pure domain and use cases
                  the dashboard share, and the bounds a call keeps to: 2,000
                  rows, 256 KiB of each body, 32 MiB in all), run by
                  `Requests.list` a chunk at a time (`search`) through the
-                 port's `matching`.
+                 port's `matching`. Issues: a destination's failures of
+                 one kind, grouped (`domain/Issue.ts`, the kinds and the
+                 states; `domain/IssueStep.ts`, what an attempt does to
+                 its destination's live issues, which `settle` stores in
+                 the attempt's own transaction; `domain/IssueEvent.ts`),
+                 read, acknowledged and resolved by hand through `Issues`
+                 on the `IssueRepository` port, and told once stored to
+                 `IssueListener`, which alerts hang off.
                  A request's timeline (docs/timeline.md):
                  `domain/RequestTimeline.ts` folds the request, its
                  deliveries, their attempts and the change log's events
@@ -372,7 +382,10 @@ adapters/      implementations of the contexts' ports
                  (`Firsts.ts`). `DeliveryHistory` is the change log read
                  by subject (`DeliveryHistorySqlite.ts`, on
                  `ChangeLog.forSubjects`, a hundred identifiers a
-                 statement)
+                 statement). Issues are in `issues`, and the deliveries a
+                 live one counted in `issue_deliveries`
+                 (`IssueRepositorySqlite.ts`; `IssueRows.ts`, the writes
+                 an attempt's transaction and a person's change share)
   d1/            Drizzle on D1: the control database (directory, keys,
                  the operator log, sign-up and disabled accounts, when
                  each address was last sent a code or an invitation, the
@@ -706,6 +719,24 @@ either, is left out. `main.ts` loads `PostHogLayer.ts`, and with it
 `posthog-js/no-external`, only in a script built with a token; otherwise
 it provides `Analytics.none`, as the tests do.
 
+Issues (`pages/issues/IssuesPage.ts`, `/env/:id/issues`): "Issues" in the
+sidebar after Deliveries, with how many are open or acknowledged now as a
+destructive badge (`EnvironmentPage`'s `issues` query, held with the
+screens). The screen lists them newest first, narrowed by State in the
+address (`state`, `live` when it says nothing: open and acknowledged;
+`all` for none), and opens one in a panel beside the list (`?issue=`,
+`#ui/split`, J/K/Esc as on Requests), read with `GetIssue`: how it stands,
+Acknowledge and Resolve (`AcknowledgeIssue`, `ResolveIssue`, each with
+`pushed`/`unlessPushed`), the last response, and links to the
+destination's deliveries and the last failing request in Requests' panel.
+What an issue is said as is `domain/Issues.ts` (a kind in the timeline's
+and the Overview's words: "503 Service Unavailable", "Timed out", "Could
+not connect"). The list, the sidebar's count and the Overview's banners
+read `ListIssues` (`IssuesTag`); the sidebar and the Overview read one
+entry (`liveArgs`: every live issue, a hundred), and a failing
+destination's banner on the Overview offers "Open issue" for its live
+issue (`Issues.issueFor`, an open one before an acknowledged one).
+
 Of signatures (docs/signatures.md, "The dashboard"): a source has a screen
 of its own, `pages/sources/SourcePage.ts` (`/env/:id/sources/:source`,
 under Connections in the sidebar), with a section per thing a person does there,
@@ -1032,6 +1063,14 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    and `dueAt` at the end of a wait from `RetrySchedule`, and fails only
    when the waits are used up. Nobody may claim it before `readyAt`, so a
    stray message cannot send a retry early.
+   Every attempt, the dispatcher's, a machine's and the sweep giving up a
+   machine's delivery alike, also counts in its destination's issues, in
+   its own transaction (`settle`, `IssueStep.afterAttempt`): a failure
+   with no live issue of its kind (the status, `timeout`, `unreachable`)
+   opens one, unless the environment is paused; one with a live issue of
+   its kind counts in it; a success resolves every live issue of its
+   destination. A person acknowledges or resolves one by hand (`Issues`).
+   A resolved issue is never opened again (docs/definition.md, "Issues").
 5. A pending delivery that falls due is queued again, whether its message
    was lost or its retry's wait is over. Every pending delivery has a
    `dueAt`, and the object keeps its one alarm on the earliest of them
@@ -1115,7 +1154,12 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     dashboard read deliveries and what verification says again; a
     secret set, rolled or removed (`SecretSet`, `SecretRolled`,
     `SecretRemoved`, with the name and last four only) makes the
-    dashboard read verification again, and `dh tail` print nothing.
+    dashboard read verification again, and `dh tail` print nothing. An
+    issue opened, acknowledged or resolved (`IssueOpened`,
+    `IssueAcknowledged`, `IssueResolved`: identifiers, destination, kind,
+    counts and who), and every `AttemptRecorded`, make the dashboard read
+    its issues again (`IssuesTag`); `dh tail` prints an issue opening and
+    being resolved from the row.
     The change log is customer data: a request's timeline reads what only
     the log has (a check made again, a replay and who asked, a retarget, a
     pause ended) from its rows about the request and its deliveries, so

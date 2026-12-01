@@ -32,6 +32,7 @@ import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 import { activity } from "./commands/Activity.ts";
 import { deliveries } from "./commands/Deliveries.ts";
+import { issues } from "./commands/Issues.ts";
 import { environments } from "./commands/Environments.ts";
 import { keys } from "./commands/Keys.ts";
 import { listen } from "./commands/Listen.ts";
@@ -60,6 +61,7 @@ dh.pipe(
     tail,
     requests,
     deliveries,
+    issues,
     activity,
     apply,
     routing,

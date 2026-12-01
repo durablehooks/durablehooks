@@ -30,6 +30,9 @@ import {
   source,
   sourceSecret,
   sources,
+  noIssues,
+  issue,
+  issues,
 } from "./fixtures.ts";
 import { chip, chipLabels, choicesOf } from "../ui/chips.ts";
 import { retrying, unrouted } from "./timelines.ts";
@@ -49,7 +52,10 @@ describe("OverviewPage", () => {
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>
-          s.loaded("sources", sources()).loaded("routing", routing()),
+          s
+            .loaded("sources", sources())
+            .loaded("routing", routing())
+            .loaded("issues", noIssues),
         ),
       ),
     );
@@ -152,6 +158,36 @@ describe("OverviewPage", () => {
         s.expect(Locator.text("12 retrying")).toExist();
         s.expect(Locator.text("Nothing failed")).toBeAbsent();
         s.expect(Locator.text("Every delivery was accepted.")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "a failing destination's banner opens its live issue, and says nothing of one it has not",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("activity", billingDown);
+        const openIssue = Locator.attr("data-slot", "open-issue");
+        s.expect(openIssue).toBeAbsent();
+
+        // An acknowledged one and an open one: the open one is opened.
+        s.loaded(
+          "issues",
+          issues(
+            issue(2, { kind: "timeout", state: "acknowledged" }),
+            issue(1),
+            issue(3, { destination: "app" }),
+          ),
+        );
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "destination-alert"),
+            HtmlLocator.role("link", { name: "Open issue" }),
+          ),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/issues?issue=${issue(1).id}`,
+        );
       }),
   );
 
@@ -296,6 +332,7 @@ describe("OverviewPage", () => {
           freshness: "live",
           local: null,
         });
+        s.loaded("issues", noIssues);
         s.loaded("routing", routing())
           .loaded(
             "sources",
@@ -450,6 +487,7 @@ describe("OverviewPage", () => {
           freshness: "live",
           local: null,
         });
+        s.loaded("issues", noIssues);
         const quiet = activity({
           sources: [
             {

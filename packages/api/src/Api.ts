@@ -17,6 +17,11 @@ import {
   ReplayedBatch,
 } from "@durablehooks/delivery/application/ReplayedBatch";
 import { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
+import { IssueNotFound } from "@durablehooks/delivery/application/IssueNotFound";
+import {
+  IssueFilter,
+  IssuePage,
+} from "@durablehooks/delivery/application/IssuePage";
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
@@ -27,6 +32,8 @@ import {
   DeliveryStatus,
 } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { Issue } from "@durablehooks/delivery/domain/Issue";
+import { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
 import { Window } from "@durablehooks/delivery/domain/Stats";
@@ -671,6 +678,69 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
   ) {}
 
 /**
+ * Issues: each a destination's failures of one kind, grouped for as long
+ * as they last, opened and resolved on their own as attempts are recorded,
+ * and acknowledged or resolved by hand. An API key may act on them, as it
+ * may replay.
+ */
+export class IssuesGroup extends HttpApiGroup.make("issues")
+  .add(
+    HttpApiEndpoint.get("list", "/environments/:environmentId/issues", {
+      params: { environmentId: EnvironmentId },
+      query: {
+        limit: Schema.optional(PageSize),
+        before: Schema.optional(IssueId),
+        state: Schema.optional(IssueFilter),
+      },
+      success: IssuePage,
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "List an environment's issues, the newest opened first: `state` narrows to open, acknowledged, resolved or live (open and acknowledged); `live` counts every live one",
+      ),
+    ),
+    HttpApiEndpoint.get("get", "/environments/:environmentId/issues/:issueId", {
+      params: { environmentId: EnvironmentId, issueId: IssueId },
+      success: Issue,
+      error: [IssueNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+    }).annotateMerge(summary("Read one issue")),
+    HttpApiEndpoint.post(
+      "acknowledge",
+      "/environments/:environmentId/issues/:issueId/acknowledge",
+      {
+        params: { environmentId: EnvironmentId, issueId: IssueId },
+        success: Issue,
+        error: [IssueNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+      },
+    ).annotateMerge(
+      summary(
+        "Acknowledge an open issue: it stays grouped, and is still resolved by the next success; one past that is answered as it is",
+      ),
+    ),
+    HttpApiEndpoint.post(
+      "resolve",
+      "/environments/:environmentId/issues/:issueId/resolve",
+      {
+        params: { environmentId: EnvironmentId, issueId: IssueId },
+        success: Issue,
+        error: [IssueNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+      },
+    ).annotateMerge(
+      summary(
+        "Resolve an issue by hand, for good: the next failure of its kind opens a new one; one resolved already is answered as it is",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Issues",
+      description:
+        "A destination's failures of one kind, grouped for as long as they last.",
+    }),
+  ) {}
+
+/**
  * A request's timeline (docs/timeline.md): everything that happened to one
  * webhook, from its arrival to the last attempt of each delivery, and one
  * attempt read whole when it is chosen (`Timeline.ts`).
@@ -1099,6 +1169,7 @@ export class Api extends HttpApi.make("durablehooks")
   .add(KeysGroup)
   .add(RequestsGroup)
   .add(DeliveriesGroup)
+  .add(IssuesGroup)
   .add(TimelineGroup)
   .add(ActivityGroup)
   .add(RoutingGroup)

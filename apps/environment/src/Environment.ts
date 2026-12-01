@@ -39,6 +39,11 @@ import {
   ListDeliveriesQuery,
 } from "@durablehooks/delivery/application/DeliveryPage";
 import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
+import { IssueNotFound } from "@durablehooks/delivery/application/IssueNotFound";
+import {
+  IssuePage,
+  ListIssuesQuery,
+} from "@durablehooks/delivery/application/IssuePage";
 import { RecordAttemptInput } from "@durablehooks/delivery/application/RecordAttemptInput";
 import {
   ReplayDeliveriesQuery,
@@ -65,6 +70,8 @@ import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUn
 import type { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { Issue } from "@durablehooks/delivery/domain/Issue";
+import type { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import {
   Headers,
   ReceivedRequest,
@@ -118,6 +125,9 @@ export const PresenceWire = Schema.toCodecJson(Presence);
 export const ReplayQueryWire = Schema.toCodecJson(ReplayDeliveriesQuery);
 export const ReplayedBatchWire = Schema.toCodecJson(ReplayedBatch);
 export const DeliveriesWire = Schema.toCodecJson(Schema.Array(Delivery));
+export const IssuesQueryWire = Schema.toCodecJson(ListIssuesQuery);
+export const IssuePageWire = Schema.toCodecJson(IssuePage);
+export const IssueWire = Schema.toCodecJson(Issue);
 export const PausedSinceWire = Schema.toCodecJson(
   Schema.NullOr(Schema.DateTimeUtc),
 );
@@ -356,6 +366,33 @@ export interface EnvironmentRpc {
     by: string | null,
   ) => Call<typeof DeliveryWire, DeliveryNotFound>;
 
+  /** One page of issues, the newest opened first, and how many are live. */
+  readonly listIssues: (
+    query: (typeof IssuesQueryWire)["Encoded"],
+  ) => Call<typeof IssuePageWire>;
+
+  /** One issue. */
+  readonly getIssue: (id: IssueId) => Call<typeof IssueWire, IssueNotFound>;
+
+  /**
+   * Acknowledges an open issue: it stays grouped and counted, and is still
+   * resolved on its own. One acknowledged or resolved already is answered
+   * as it is. `by` is who asked, labelled as a secret's setter is.
+   */
+  readonly acknowledgeIssue: (
+    id: IssueId,
+    by: string,
+  ) => Call<typeof IssueWire, IssueNotFound>;
+
+  /**
+   * Resolves a live issue by hand, for good: the next failure of its kind
+   * opens a new one. One resolved already is answered as it is.
+   */
+  readonly resolveIssue: (
+    id: IssueId,
+    by: string,
+  ) => Call<typeof IssueWire, IssueNotFound>;
+
   /** Replays one batch of the failed deliveries a query names. */
   readonly replayDeliveries: (
     query: (typeof ReplayQueryWire)["Encoded"],
@@ -553,6 +590,7 @@ export class Environment extends Cloudflare.DurableObject<
     RequestNotFound,
     DeliveryNotFound,
     AttemptNotFound,
+    IssueNotFound,
     PersistenceError,
     SecretNotFound,
     TooManySecrets,

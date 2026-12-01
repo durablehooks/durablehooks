@@ -900,6 +900,63 @@ test(
 );
 
 test(
+  "a machine's failed attempt opens an issue for its destination, and its next success resolves it",
+  Effect.gen(function* () {
+    const { api, environmentId, post, listen } = yield* setUpRouted();
+    const socket = yield* listen;
+    const received = yield* post(new TextEncoder().encode("{}"));
+    const deliveryId = received.deliveries[0]!;
+    expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+    yield* takeJob(socket);
+    yield* socket.send(
+      encodeUp(
+        new Outcome({
+          deliveryId,
+          durationMillis: 7,
+          outcome: new Responded({
+            status: 502,
+            contentType: null,
+            bodyExcerpt: new Uint8Array(),
+          }),
+        }),
+      ),
+    );
+    expect(yield* socket.nextFrame).toMatchObject({
+      _tag: "Settled",
+      status: "failed",
+    });
+
+    const [issue] = (yield* api.issues.list({
+      params: { environmentId },
+      query: { state: "open" },
+    })).items;
+    expect(issue).toMatchObject({
+      destination: "app",
+      kind: "502",
+      attemptsFailed: 1,
+      deliveriesAffected: 1,
+      last: { deliveryId, failure: { _tag: "Responded", status: 502 } },
+    });
+
+    // Replayed and delivered by the machine: the issue is resolved.
+    yield* api.deliveries.replay({ params: { environmentId, deliveryId } });
+    expect((yield* socket.nextFrame)._tag).toBe("Waiting");
+    yield* takeJob(socket);
+    yield* socket.send(outcomeFor(deliveryId));
+    expect(yield* socket.nextFrame).toMatchObject({
+      _tag: "Settled",
+      status: "delivered",
+    });
+    const resolved = yield* api.issues.get({
+      params: { environmentId, issueId: issue!.id },
+    });
+    expect(resolved.state).toBe("resolved");
+    expect(resolved.resolved).toMatchObject({ _tag: "Delivered", deliveryId });
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
   "a delivery for the machine replayed through the API is offered to it again, as its second attempt",
   Effect.gen(function* () {
     const { api, environmentId, post, detail, listen } = yield* setUpRouted();

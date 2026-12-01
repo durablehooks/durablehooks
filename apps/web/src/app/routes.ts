@@ -13,6 +13,7 @@ import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
@@ -20,6 +21,7 @@ import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { InvitationId } from "@durablehooks/tenancy/domain/Invitation";
 import { Route } from "@effect/ui";
 import { Effect, Schema } from "effect";
+import { IssuesShown } from "./domain/Issues.ts";
 import { Since } from "./domain/Since.ts";
 
 /** The path the web Worker serves the dashboard under. */
@@ -145,6 +147,22 @@ export const AppRoute = Route.union({
       request: Schema.optional(RequestId),
     },
   }),
+  /**
+   * The environment's issues, narrowed to a state (`live`, open and
+   * acknowledged, when the address does not say), and the one open in the
+   * panel beside the list (`issue`).
+   */
+  Issues: Route.make("/env/:environmentId/issues", {
+    params: environment,
+    search: {
+      state: IssuesShown.pipe(
+        Schema.withDecodingDefaultKey(Effect.succeed("live" as const)),
+      ),
+      before: Schema.optional(IssueId),
+      /** The issue open in the panel beside the list. */
+      issue: Schema.optional(IssueId),
+    },
+  }),
   Connections: Route.make("/env/:environmentId/connections", {
     params: environment,
   }),
@@ -173,6 +191,7 @@ export const EnvironmentRoute = AppRoute.subset([
   "Requests",
   "Request",
   "Deliveries",
+  "Issues",
   "Connections",
   "Source",
   "Settings",

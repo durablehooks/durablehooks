@@ -68,6 +68,13 @@
  * stores no request, and a delivery it delivers is the first only if none
  * was before.
  *
+ * **Issues** are the delivery context's alone: every attempt recorded
+ * opens, counts in or resolves its destination's issues in its own
+ * transaction (`settle`), so `recordAttempt`, a machine's `Outcome` and
+ * the sweep need nothing here; `acknowledgeIssue` and `resolveIssue` are
+ * published, as every call that writes to the log is. Nobody is told of an
+ * issue but the log's watchers yet (`IssueListener.none`).
+ *
  * **The alarm** has two askers, the sweep and usage, and `Alarm.ts` keeps
  * it for both: the only code that touches it. A purge takes it back,
  * hands the environment's last usage to the usage queue, and keeps it in
@@ -148,6 +155,8 @@ import {
   DispatchQueue,
   DispatchQueueError,
 } from "@durablehooks/delivery/application/DispatchQueue";
+import { IssueListener } from "@durablehooks/delivery/application/IssueListener";
+import { Issues } from "@durablehooks/delivery/application/Issues";
 import { Listeners } from "@durablehooks/delivery/application/Listeners";
 import { Pauses } from "@durablehooks/delivery/application/Pauses";
 import { Rechecks } from "@durablehooks/delivery/application/Rechecks";
@@ -163,6 +172,7 @@ import { Sweep } from "@durablehooks/delivery/application/Sweep";
 import { RetryPolicy } from "@durablehooks/delivery/application/RetryPolicy";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import * as RetrySchedule from "@durablehooks/delivery/domain/RetrySchedule";
 import { Window } from "@durablehooks/delivery/domain/Stats";
@@ -184,6 +194,7 @@ import { Database } from "@durablehooks/sqlite/Database";
 import * as DeliveryHistorySqlite from "@durablehooks/sqlite/DeliveryHistorySqlite";
 import * as DeliveryRepositorySqlite from "@durablehooks/sqlite/DeliveryRepositorySqlite";
 import * as Firsts from "@durablehooks/sqlite/Firsts";
+import * as IssueRepositorySqlite from "@durablehooks/sqlite/IssueRepositorySqlite";
 import { migrationsFromWorkspaceRoot } from "@durablehooks/sqlite/migrations";
 import * as PauseRepositorySqlite from "@durablehooks/sqlite/PauseRepositorySqlite";
 import * as RequestRepositorySqlite from "@durablehooks/sqlite/RequestRepositorySqlite";
@@ -262,6 +273,9 @@ import {
   Environment,
   EnvironmentGone,
   type EnvironmentRpc,
+  IssuePageWire,
+  IssuesQueryWire,
+  IssueWire,
   PausedSinceWire,
   PresenceWire,
   ReceivedWire,
@@ -326,6 +340,8 @@ const decodeWindow = decode(Window);
 const decodeRequestId = decode(RequestId);
 const decodeDeliveryId = decode(DeliveryId);
 const decodeAttemptId = decode(AttemptId);
+const decodeIssueId = decode(IssueId);
+const decodeIssuesQuery = decode(IssuesQueryWire);
 /**
  * Who asked for a replay or a check made again, as the API labels its
  * caller (`SetBy.ts`): `null`, or absent from a caller from before it was
@@ -356,6 +372,8 @@ const encodeRequest = encode(RequestWire);
 const encodeRequestPage = encode(RequestPageWire);
 const encodeDelivery = encode(DeliveryWire);
 const encodeDeliveryPage = encode(DeliveryPageWire);
+const encodeIssue = encode(IssueWire);
+const encodeIssuePage = encode(IssuePageWire);
 const encodeDeliveryCount = encode(DeliveryCountWire);
 const encodeDeliveryDetail = encode(DeliveryDetailWire);
 const encodeDeliveryDetails = encode(DeliveryDetailsWire);
@@ -697,6 +715,10 @@ export default Environment.make(
         recordAttempt: (_input: unknown) => gone,
         replayDelivery: (_id: unknown, _by: unknown) => gone,
         replayDeliveries: (_query: unknown, _by: unknown) => gone,
+        listIssues: (_query: unknown) => gone,
+        getIssue: (_id: unknown) => gone,
+        acknowledgeIssue: (_id: unknown, _by: unknown) => gone,
+        resolveIssue: (_id: unknown, _by: unknown) => gone,
         replayRequest: (_id: unknown, _destination: unknown, _by: unknown) =>
           gone,
         applyRouting: (_environmentId: unknown, _definition: unknown) => gone,
@@ -951,6 +973,7 @@ export default Environment.make(
           ActivityOverview.layer,
           Metering.layer,
           Timelines.layer,
+          Issues.layer,
         ).pipe(
           // A delivery is signed as it is handed out, from routing and the
           // secrets: the third place routing and a context meet.
@@ -971,6 +994,7 @@ export default Environment.make(
             Layer.mergeAll(
               RequestRepositorySqlite.layer,
               DeliveryRepositorySqlite.layer,
+              IssueRepositorySqlite.layer,
               DeliveryHistorySqlite.layer,
               RoutingRepositorySqlite.layer,
               StatsRepositorySqlite.layer,
@@ -990,6 +1014,9 @@ export default Environment.make(
               UsageWakeupLive,
               StorageSizeLive,
               FlushPolicy.layerWith(flushSchedule),
+              // Nobody is told of an issue yet but the change log's
+              // watchers, who read it from the log.
+              IssueListener.none,
             ),
           ),
           Layer.provide(Layer.succeed(Database, db)),
@@ -1013,6 +1040,7 @@ export default Environment.make(
       const metering = Context.get(services, Metering);
       const secrets = Context.get(services, Secrets);
       const verification = Context.get(services, Verification);
+      const issues = Context.get(services, Issues);
 
       /**
        * Something may have been counted: asks for usage's wake-up. Never
@@ -1606,6 +1634,43 @@ export default Environment.make(
                   replays.replay(delivery, asked),
                 ),
                 Effect.flatMap(encodeDelivery),
+              ),
+            ),
+          ),
+        // Reading issues writes nothing, so it is not published.
+        listIssues: (query: unknown) =>
+          refuseIfPurged(
+            decodeIssuesQuery(query).pipe(
+              Effect.flatMap(issues.list),
+              Effect.flatMap(encodeIssuePage),
+            ),
+          ),
+        getIssue: (id: unknown) =>
+          refuseIfPurged(
+            decodeIssueId(id).pipe(
+              Effect.flatMap(issues.get),
+              Effect.flatMap(encodeIssue),
+            ),
+          ),
+        acknowledgeIssue: (id: unknown, by: unknown) =>
+          published(
+            refuseIfPurged(
+              Effect.all([decodeIssueId(id), decodeText(by)]).pipe(
+                Effect.flatMap(([issue, asked]) =>
+                  issues.acknowledge(issue, asked),
+                ),
+                Effect.flatMap(encodeIssue),
+              ),
+            ),
+          ),
+        resolveIssue: (id: unknown, by: unknown) =>
+          published(
+            refuseIfPurged(
+              Effect.all([decodeIssueId(id), decodeText(by)]).pipe(
+                Effect.flatMap(([issue, asked]) =>
+                  issues.resolve(issue, asked),
+                ),
+                Effect.flatMap(encodeIssue),
               ),
             ),
           ),

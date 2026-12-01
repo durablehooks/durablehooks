@@ -29,6 +29,12 @@ export const DeliveriesTag = Query.Tag("deliveries");
  * is for a change that cannot say which.
  */
 export const RequestTag = Query.Tag("request");
+/**
+ * An environment's issues: the list, one issue, and the count the sidebar
+ * shows. An attempt can open, count in or resolve one, and a person
+ * acknowledges and resolves them.
+ */
+export const IssuesTag = Query.Tag("issues");
 /** The routing an environment has applied. */
 export const RoutingTag = Query.Tag("routing");
 /**

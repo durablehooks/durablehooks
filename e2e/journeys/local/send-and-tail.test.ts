@@ -12,10 +12,11 @@
  *   own answer, and where it was sent goes to stderr.
  * - `dh tail` says on stderr what it is watching, then prints each request
  *   as it arrives (`-->`), each attempt that failed and will be retried and
- *   each delivery as it settles (`<--`), until Ctrl-C. With `--json`, one
- *   event per line: `Received`, `Retrying` or `Settled`. It follows the
- *   environment live, so a delivery `dh listen` sends shows as it settles
- *   too.
+ *   each delivery as it settles (`<--`), and each issue as it opens (`!!`)
+ *   and is resolved (`ok`), until Ctrl-C. With `--json`, one event per
+ *   line: `Received`, `Retrying`, `Settled`, `IssueOpened` or
+ *   `IssueResolved`. It follows the environment live, so a delivery
+ *   `dh listen` sends shows as it settles too.
  *
  * The stacks these journeys run on retry twice, a second apart
  * (`DURABLEHOOKS_RETRY_SECONDS`), so an app that answers 500 is tried
@@ -37,6 +38,12 @@ const TailLine = Schema.fromJsonString(
     Schema.Struct({
       _tag: Schema.Literal("Received"),
       request: Schema.Struct({ id: Schema.String, path: Schema.String }),
+    }),
+    Schema.Struct({
+      _tag: Schema.Literal("IssueOpened"),
+      destination: Schema.String,
+      kind: Schema.String,
+      deliveryId: Schema.String,
     }),
     Schema.Struct({
       _tag: Schema.Literals(["Retrying", "Settled"]),
@@ -190,10 +197,11 @@ journey(
     );
 
     // One line for each attempt but the last, with when the next is, and
-    // all of them before the delivery's last line.
+    // all of them before the delivery's last line. (The issue its first
+    // failure opened names it too, on a line of its own.)
     const lines = (yield* tail.outputOf("stdout"))
       .split("\n")
-      .filter((line) => line.includes(deliveryId));
+      .filter((line) => line.includes(`<--  ${deliveryId}`));
     const retried = Array.from(
       { length: attemptsUntilFailed - 1 },
       (_, index) =>
@@ -228,10 +236,11 @@ journey(
       Schema.decodeUnknownEffect(TailLine)(line),
     );
     // Decoding keeps only the fields named above, so they compare whole:
-    // the request, each attempt that was retried, then the outcome.
-    expect(events).toEqual([
-      { _tag: "Received", request: { id: answer.id, path: "/stripe" } },
-      ...Array.from({ length: attemptsUntilFailed - 1 }, (_, index) => ({
+    // the request, each attempt that was retried, the issue the first
+    // failure opened after it, then the outcome.
+    const retrying = Array.from(
+      { length: attemptsUntilFailed - 1 },
+      (_, index) => ({
         _tag: "Retrying" as const,
         delivery: {
           id: deliveryId,
@@ -240,7 +249,13 @@ journey(
           responseStatus: 500,
           attemptCount: index + 1,
         },
-      })),
+      }),
+    );
+    expect(events).toEqual([
+      { _tag: "Received", request: { id: answer.id, path: "/stripe" } },
+      ...retrying.slice(0, 1),
+      { _tag: "IssueOpened", destination: "app", kind: "500", deliveryId },
+      ...retrying.slice(1),
       {
         _tag: "Settled",
         delivery: {
@@ -320,4 +335,33 @@ journey(
     );
   }),
   { timeout: 90_000 },
+);
+
+journey(
+  "dh tail prints an issue opening when the app starts failing, and resolved when it answers again",
+  Effect.gen(function* () {
+    const { acme, receiver, dh } = yield* routed;
+    yield* acme.script(receiver, { status: 503 });
+    const tail = yield* tailing(dh);
+
+    const failing = yield* dh.json(Accepted.Accepted, "send", "stripe");
+    const [failed = ""] = failing.deliveries;
+    yield* tail.line(
+      new RegExp(`!! +iss_\\w+  issue opened +app  503  by ${failed}$`),
+      "30 seconds",
+    );
+    // Its retries used up: nothing left that could resolve it.
+    yield* tail.line(new RegExp(`<--  ${failed}  failed `), "45 seconds");
+
+    yield* acme.script(receiver, { status: 200 });
+    const answered = yield* dh.json(Accepted.Accepted, "send", "stripe");
+    const [delivered = ""] = answered.deliveries;
+    yield* tail.line(
+      new RegExp(
+        `ok +iss_\\w+  issue resolved  app  503  by ${delivered}, delivered  after ${attemptsUntilFailed} attempts, 1 delivery$`,
+      ),
+      "30 seconds",
+    );
+  }),
+  { timeout: 120_000 },
 );

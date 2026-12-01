@@ -18,6 +18,11 @@
  * 30, and 30 when it does not say (README, "Against a deployed stack"). The timeout
  * journey gives its app one second, so it waits one second.
  *
+ * Its failures are grouped as an issue (docs: "Issues"): the first failed
+ * attempt to a destination opens one of its kind (`500`, `timeout`,
+ * `unreachable`), the sidebar's Issues counts it, and the next delivery to
+ * it that succeeds resolves it.
+ *
  * While one delivery waits on a destination that does not answer, the
  * dispatcher takes no other batch, so deliveries to other destinations are
  * late (e2e/README.md, "What this suite found"). That is an expected
@@ -28,8 +33,10 @@ import { type Duration, Effect, Schema } from "effect";
 import type { Behavior } from "../../acme/Wire.ts";
 import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
+import * as Chrome from "../../support/Chrome.ts";
 import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
+import { inChrome } from "../../support/InChrome.ts";
 import { gap, journey } from "../../support/Journey.ts";
 import { attemptsUntilFailed, OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
@@ -56,6 +63,27 @@ const DeliveryDetail = Schema.Struct({
   ),
 });
 type DeliveryDetail = typeof DeliveryDetail.Type;
+
+/** `dh issues list --json`: only what these journeys look at. */
+const IssuePage = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      destination: Schema.String,
+      kind: Schema.String,
+      state: Schema.String,
+      attemptsFailed: Schema.Number,
+      deliveriesAffected: Schema.Number,
+      resolved: Schema.NullOr(
+        Schema.Struct({
+          _tag: Schema.String,
+          deliveryId: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    }),
+  ),
+  live: Schema.Struct({ count: Schema.Number, more: Schema.Boolean }),
+});
 
 /** `dh routing --json`: only what these journeys look at. */
 const Routing = Schema.Struct({
@@ -119,7 +147,7 @@ const deliverTo = (
     );
     const shown = yield* dh.run("deliveries", "get", id);
     expect(shown.code).toBe(0);
-    return { detail, shown: shown.stdout, dh };
+    return { detail, shown: shown.stdout, dh, environment };
   });
 
 /** A fresh receiver of Acme's, scripted. */
@@ -364,4 +392,77 @@ journey(
     ).toBe(1);
   }),
   { concurrent: true },
+);
+
+inChrome(
+  "an app that answers 500 opens an issue, the sidebar counts it, and the app answering again resolves it",
+  (chromePath) =>
+    Effect.gen(function* () {
+      const open = yield* OpenStack;
+      const acme = yield* Acme;
+      const { receiver, url } = yield* scripted("issue", {
+        status: 500,
+        body: "database is down",
+      });
+      const { detail, dh, environment } = yield* deliverTo(url);
+      expect(detail.delivery.status).toBe("failed");
+
+      // Every attempt of it is one issue, of the kind it failed with.
+      const opened = yield* dh.json(IssuePage, "issues", "list");
+      expect(opened.items).toHaveLength(1);
+      expect(opened.items[0]).toMatchObject({
+        destination: "app",
+        kind: "500",
+        state: "open",
+        attemptsFailed: attemptsUntilFailed,
+        deliveriesAffected: 1,
+      });
+      expect(opened.live).toEqual({ count: 1, more: false });
+      const [issue] = opened.items;
+      const listed = yield* dh.run("issues", "list");
+      expect(listed.stdout).toContain(`${issue?.id}  open`);
+
+      // The dashboard counts it beside Issues, and lists it in words.
+      const page = yield* Chrome.launch(chromePath);
+      yield* page.navigate(`${open.webUrl}/app/env/${environment}/issues`);
+      yield* page.says("Live");
+      expect(yield* page.shows("[data-slot=issues-badge]")).toBe("1 open");
+      yield* page.says("500 Internal Server Error");
+
+      // The app answers again: the next delivery to it resolves the issue,
+      // and the count goes.
+      yield* acme.script(receiver, { status: 200 });
+      const emitted = yield* acme.emit({
+        to: `${open.ingestUrl}/in/${environment}/orders`,
+        json: { order: 1002 },
+      });
+      const { deliveries } = yield* Accepted.of(emitted);
+      const resolved = yield* eventually(
+        Effect.flatMap(
+          dh.json(IssuePage, "issues", "list", "--state", "resolved"),
+          (found) =>
+            holds(
+              "the issue to be resolved",
+              found,
+              (page) => page.items.length === 1,
+            ),
+        ),
+        { what: "the issue to be resolved", within: "30 seconds" },
+      );
+      expect(resolved.items[0]).toMatchObject({
+        id: issue?.id,
+        state: "resolved",
+        resolved: { _tag: "Delivered", deliveryId: deliveries[0] },
+      });
+      expect(resolved.live).toEqual({ count: 0, more: false });
+      yield* eventually(
+        Effect.flatMap(
+          page.evaluate(
+            "document.querySelectorAll('[data-slot=issues-badge]').length",
+          ),
+          (count) => holds("the count to go", count, (n) => n === 0),
+        ),
+        { what: "the sidebar's count to go", within: "20 seconds" },
+      );
+    }),
 );

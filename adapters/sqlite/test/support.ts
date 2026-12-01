@@ -18,6 +18,9 @@
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
+import { IssueListener } from "@durablehooks/delivery/application/IssueListener";
+import { Issues } from "@durablehooks/delivery/application/Issues";
+import type { IssueEvent } from "@durablehooks/delivery/domain/IssueEvent";
 import { Pauses } from "@durablehooks/delivery/application/Pauses";
 import { Rechecks } from "@durablehooks/delivery/application/Rechecks";
 import { Replays } from "@durablehooks/delivery/application/Replays";
@@ -84,6 +87,7 @@ import * as BunDatabase from "../src/BunDatabase.ts";
 import * as SecretRepositorySqlite from "../src/SecretRepositorySqlite.ts";
 import * as DeliveryHistorySqlite from "../src/DeliveryHistorySqlite.ts";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
+import * as IssueRepositorySqlite from "../src/IssueRepositorySqlite.ts";
 import * as MeterRepositorySqlite from "../src/MeterRepositorySqlite.ts";
 import * as PauseRepositorySqlite from "../src/PauseRepositorySqlite.ts";
 import * as RequestRepositorySqlite from "../src/RequestRepositorySqlite.ts";
@@ -349,6 +353,30 @@ const UsageWakeupTest = Layer.effect(
   }),
 );
 
+/** What the issues' listener of a test was told, in order. */
+export class TestIssueListener extends Context.Service<
+  TestIssueListener,
+  { readonly heard: Ref.Ref<ReadonlyArray<IssueEvent>> }
+>()("@durablehooks/sqlite/test/TestIssueListener") {
+  static readonly layer = Layer.effect(
+    TestIssueListener,
+    Effect.map(Ref.make<ReadonlyArray<IssueEvent>>([]), (heard) => ({
+      heard,
+    })),
+  );
+}
+
+const IssueListenerTest = Layer.effect(
+  IssueListener,
+  Effect.gen(function* () {
+    const listener = yield* TestIssueListener;
+    return IssueListener.of({
+      heard: (events) =>
+        Ref.update(listener.heard, (all) => [...all, ...events]),
+    });
+  }),
+);
+
 /** The database's size in a test: set by the test, `null` if unreadable. */
 export class TestStorageSize extends Context.Service<
   TestStorageSize,
@@ -372,6 +400,7 @@ const Repositories = Layer.mergeAll(
   DeliveryHistorySqlite.layer,
   RequestRepositorySqlite.layer,
   DeliveryRepositorySqlite.layer,
+  IssueRepositorySqlite.layer,
   RoutingRepositorySqlite.layer,
   StatsRepositorySqlite.layer,
   PauseRepositorySqlite.layer,
@@ -398,6 +427,7 @@ export const testLayerWith = (
     Routing.layer,
     ActivityOverview.layer,
     Metering.layer,
+    Issues.layer,
   ).pipe(
     // Resuming asks the sweep for its wake-up, so it is one sweep for both.
     Layer.provideMerge(Sweep.layer),
@@ -414,6 +444,7 @@ export const testLayerWith = (
         UsageReportsTest,
         UsageWakeupTest,
         StorageSizeTest,
+        IssueListenerTest,
         FlushPolicy.layerWith(flush),
       ),
     ),
@@ -427,6 +458,7 @@ export const testLayerWith = (
         TestUsageReports.layer,
         TestUsageWakeup.layer,
         TestStorageSize.layer,
+        TestIssueListener.layer,
       ),
     ),
     Layer.provideMerge(BunDatabase.layer({ filename: ":memory:" })),
@@ -612,6 +644,7 @@ export const SignedTestLayer = Layer.mergeAll(
       UsageReportsTest,
       UsageWakeupTest,
       StorageSizeTest,
+      IssueListener.none,
       FlushPolicy.layerWith({}),
       CipherTest,
     ),

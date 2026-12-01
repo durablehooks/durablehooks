@@ -9,6 +9,7 @@ import * as WatchRules from "../../src/app/domain/WatchRules.ts";
 import {
   attempted,
   checkedAgain,
+  issueChanged,
   listenerChanged,
   received,
   receivedHeld,
@@ -33,8 +34,13 @@ const aboutRequest = (n: number): WatchRules.Reads => ({
 const routing = { ...WatchRules.nothing, routing: true };
 const presence = { ...WatchRules.nothing, presence: true };
 const verification = { ...WatchRules.nothing, verification: true };
-/** What polling reads: the lists, and every request's page. */
-const polledDeliveries = { ...deliveries, requests: "all" as const };
+const issues = { ...WatchRules.nothing, issues: true };
+/** What polling reads: the lists, the issues, and every request's page. */
+const polledDeliveries = {
+  ...deliveries,
+  issues: true,
+  requests: "all" as const,
+};
 /** What polling reads on every third tick: routing and verification too. */
 const deliveriesAndRouting = {
   ...polledDeliveries,
@@ -127,18 +133,32 @@ describe("what a frame leads to", () => {
       { _tag: "Read", reads: verification },
     ],
     [
-      "an attempt reads the deliveries, and the page of its request alone",
+      "an attempt reads the deliveries, the issues it counts in, and the page of its request alone",
       at(7),
       attempted(8, 3),
       at(8),
-      { _tag: "Read", reads: aboutRequest(3) },
+      { _tag: "Read", reads: { ...aboutRequest(3), issues: true } },
+    ],
+    [
+      "an issue opened reads the issues alone",
+      at(7),
+      issueChanged(8),
+      at(8),
+      { _tag: "Read", reads: issues },
+    ],
+    [
+      "an issue resolved reads the issues alone",
+      at(7),
+      issueChanged(8, true),
+      at(8),
+      { _tag: "Read", reads: issues },
     ],
     [
       "an attempt from before rows named their request reads every request's page",
       at(7),
       attempted(8, 3, null),
       at(8),
-      { _tag: "Read", reads: { ...deliveries, requests: "all" } },
+      { _tag: "Read", reads: { ...deliveries, issues: true, requests: "all" } },
     ],
     [
       "routing applied reads the routing",

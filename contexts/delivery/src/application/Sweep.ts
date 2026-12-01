@@ -29,6 +29,8 @@ import {
 import { DeliveryId } from "../domain/DeliveryId.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { DispatchQueue } from "./DispatchQueue.ts";
+import { IssueListener } from "./IssueListener.ts";
+import { IssueRepository } from "./IssueRepository.ts";
 import { Listeners } from "./Listeners.ts";
 import { PauseRepository } from "./PauseRepository.ts";
 import { queueDeliveries } from "./queueDeliveries.ts";
@@ -101,6 +103,8 @@ export class Sweep extends Context.Service<
       const wakeup = yield* Wakeup;
       const pauses = yield* PauseRepository;
       const policy = yield* RetryPolicy;
+      const issues = yield* IssueRepository;
+      const listener = yield* IssueListener;
       const random = yield* SecureRandom.SecureRandom;
 
       /** Whether the environment is paused: then nothing is swept. */
@@ -156,8 +160,17 @@ export class Sweep extends Context.Service<
         if (action._tag !== "GiveUp") {
           return false;
         }
+        // Read again: the nudge was waited on, and a pause may have landed.
+        const isPaused = yield* paused;
         yield* settle(
-          { repository: deliveries, wakeup, waits: policy.waits },
+          {
+            repository: deliveries,
+            wakeup,
+            waits: policy.waits,
+            issues,
+            listener,
+            paused: isPaused,
+          },
           found.value,
           {
             startedAt: now,

@@ -314,6 +314,65 @@ export const destinationAttempts = sqliteTable("destination_attempts", {
 });
 
 /**
+ * Issues: each a destination's failures of one kind, grouped for as long as
+ * they last (`Issue` in the delivery context). Written in the same
+ * transaction as the attempt that opens, counts in or resolves one, and
+ * by a person who acknowledges or resolves one.
+ */
+export const issues = sqliteTable(
+  "issues",
+  {
+    /** `iss_<ULID>`: sorts by when it opened, so it is also the list order. */
+    id: text("id").primaryKey(),
+    environmentId: text("environment_id").notNull(),
+    /** The destination's name. */
+    destination: text("destination").notNull(),
+    /** A status (`503`), `timeout` or `unreachable`. */
+    kind: text("kind").notNull(),
+    /** `open`, `acknowledged` or `resolved`. */
+    state: text("state").notNull(),
+    /** Milliseconds since the Unix epoch. */
+    firstSeenAt: integer("first_seen_at").notNull(),
+    lastSeenAt: integer("last_seen_at").notNull(),
+    attemptsFailed: integer("attempts_failed").notNull(),
+    deliveriesAffected: integer("deliveries_affected").notNull(),
+    /** Its last failed attempt (`LastFailure`), JSON-encoded. */
+    last: text("last", { mode: "json" }).$type<unknown>().notNull(),
+    /** Who acknowledged it (`Acknowledgement`), JSON; `NULL` until then. */
+    acknowledged: text("acknowledged", { mode: "json" }).$type<unknown>(),
+    /** How it was resolved (`Resolution`), JSON; `NULL` until then. */
+    resolved: text("resolved", { mode: "json" }).$type<unknown>(),
+  },
+  (table) => [
+    // A destination's live issues, read with every attempt to it. Only
+    // live ones are in it, so it stays as small as they are.
+    index("issues_live_destination")
+      .on(table.destination)
+      .where(sql`state <> 'resolved'`),
+    // The live issues, newest first: a list of them, and their count.
+    index("issues_live_id")
+      .on(table.id)
+      .where(sql`state <> 'resolved'`),
+    // A list narrowed to one state, newest first.
+    index("issues_state_id").on(table.state, table.id),
+  ],
+);
+
+/**
+ * Which deliveries a live issue has counted, so each is counted once
+ * however many of its attempts fail the issue's way. An issue's rows go
+ * when it is resolved: it counts nothing more.
+ */
+export const issueDeliveries = sqliteTable(
+  "issue_deliveries",
+  {
+    issueId: text("issue_id").notNull(),
+    deliveryId: text("delivery_id").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.issueId, table.deliveryId] })],
+);
+
+/**
  * How many requests each source sent in each five-minute slot, and their
  * verdicts. A row is added to in the same transaction as the request it
  * counts.
@@ -502,6 +561,8 @@ export const relations = defineRelations({
   pause,
   deliveries,
   attempts,
+  issues,
+  issueDeliveries,
   requestStats,
   deliveryStats,
   usageHours,

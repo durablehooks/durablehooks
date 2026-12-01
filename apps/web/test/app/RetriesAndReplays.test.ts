@@ -40,6 +40,7 @@ import {
   retrying,
   routing,
   sources,
+  noIssues,
 } from "./fixtures.ts";
 import { chip, choicesOf } from "../ui/chips.ts";
 import {
@@ -651,7 +652,10 @@ describe("OverviewPage", () => {
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>
-          s.loaded("sources", sources()).loaded("routing", routing()),
+          s
+            .loaded("sources", sources())
+            .loaded("routing", routing())
+            .loaded("issues", noIssues),
         ),
       ),
     );

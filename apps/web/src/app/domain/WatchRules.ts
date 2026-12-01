@@ -15,7 +15,9 @@
  *   the lists and counts under `DeliveriesTag` read again, and the page of
  *   the one request it is about (`requests`); routing's makes routing read
  *   again, a secret's or a check's makes what is under `VerificationTag`
- *   read again, and a kind this build does not know makes nothing read.
+ *   read again, an issue's (and an attempt's, which counts in one) the
+ *   issues under `IssuesTag`, and a kind this build does not know makes
+ *   nothing read.
  *   A delivery's row written before it named its request reads every
  *   request's page, as a burst about more than `requestsNamedAtMost` does.
  * - `ListenerChanged` (a machine connected, was replaced, or left) makes
@@ -149,14 +151,15 @@ export type Requests = typeof Requests.Type;
 /**
  * What the screens must read again: the deliveries' lists and counts,
  * their routing, who is listening to the environment, what verification
- * says (a request's verdict, the sources' secrets and state), and the
- * pages of the requests the changes were about.
+ * says (a request's verdict, the sources' secrets and state), the issues,
+ * and the pages of the requests the changes were about.
  */
 export const Reads = Schema.Struct({
   deliveries: Schema.Boolean,
   routing: Schema.Boolean,
   presence: Schema.Boolean,
   verification: Schema.Boolean,
+  issues: Schema.Boolean,
   requests: Requests,
 });
 export type Reads = typeof Reads.Type;
@@ -166,6 +169,7 @@ export const nothing: Reads = {
   routing: false,
   presence: false,
   verification: false,
+  issues: false,
   requests: [],
 };
 export const everything: Reads = {
@@ -173,6 +177,7 @@ export const everything: Reads = {
   routing: true,
   presence: true,
   verification: true,
+  issues: true,
   requests: "all",
 };
 
@@ -188,6 +193,7 @@ export const merge = (one: Reads, other: Reads): Reads => ({
   routing: one.routing || other.routing,
   presence: one.presence || other.presence,
   verification: one.verification || other.verification,
+  issues: one.issues || other.issues,
   requests: mergeRequests(one.requests, other.requests),
 });
 
@@ -196,6 +202,7 @@ export const isNothing = (reads: Reads): boolean =>
   !reads.routing &&
   !reads.presence &&
   !reads.verification &&
+  !reads.issues &&
   reads.requests !== "all" &&
   reads.requests.length === 0;
 
@@ -207,11 +214,13 @@ const about = (requestId: RequestId | undefined): Requests =>
  * What a row makes the screens read again. A secret set, rolled or
  * removed changes a source's state and its secret's: verification. A held
  * request checked again changes its verdict and may give it deliveries:
- * verification, and the requests and deliveries both. Every delivery's
- * row changes the lists and counts, and the page of the request it is
- * about. A row written before a delivery's rows named their request (it
- * is optional on them, for the rows already in the log) cannot say which
- * page it touched, so it reads every request's.
+ * verification, and the requests and deliveries both. An issue opened,
+ * acknowledged or resolved changes the issues; and so does every attempt,
+ * which counts in an issue whether or not it opens or resolves one. Every
+ * delivery's row changes the lists and counts, and the page of the
+ * request it is about. A row written before a delivery's rows named their
+ * request (it is optional on them, for the rows already in the log)
+ * cannot say which page it touched, so it reads every request's.
  */
 export const readsOf = (change: Change): Reads =>
   Option.match(eventOf(change), {
@@ -230,6 +239,17 @@ export const readsOf = (change: Change): Reads =>
             ...nothing,
             deliveries: true,
             verification: true,
+            requests: about(event.requestId),
+          };
+        case "IssueOpened":
+        case "IssueAcknowledged":
+        case "IssueResolved":
+          return { ...nothing, issues: true };
+        case "AttemptRecorded":
+          return {
+            ...nothing,
+            deliveries: true,
+            issues: true,
             requests: about(event.requestId),
           };
         default:
@@ -288,14 +308,17 @@ export const landed = (state: Reading): Turn =>
 /**
  * What tick `n` (from 1) of polling reads. Never presence: its query reads
  * itself every half minute, pushed or not. Verification changes as rarely
- * as routing, and is read as often. Nothing says which request changed,
- * so a request's own page is read on every tick, as the lists are.
+ * as routing, and is read as often. Issues change with attempts, so they
+ * are read on every tick, as the deliveries are. Nothing says which
+ * request changed, so a request's own page is read on every tick, as the
+ * lists are.
  */
 export const pollReads = (tick: number): Reads => ({
   deliveries: true,
   routing: tick % routingEveryPolls === 0,
   presence: false,
   verification: tick % routingEveryPolls === 0,
+  issues: true,
   requests: "all",
 });
 

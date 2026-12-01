@@ -89,6 +89,7 @@ import {
   source,
   sourceSecret,
   sources,
+  noIssues,
 } from "./fixtures.ts";
 import {
   checkedAgain,
@@ -2117,7 +2118,11 @@ describe("the Overview, where sources verify", () => {
       freshness: "live",
       local: null,
     }).pipe(
-      Effect.tap((s) => Effect.sync(() => s.loaded("routing", routing()))),
+      Effect.tap((s) =>
+        Effect.sync(() =>
+          s.loaded("routing", routing()).loaded("issues", noIssues),
+        ),
+      ),
     );
 
   it.effect(

@@ -38,8 +38,9 @@
  * A `Change` carries its event as the JSON the log stored, not as a member
  * of a closed union: the log holds rows written by older code, and a
  * watcher built today must be able to skip a kind added tomorrow. `eventOf`
- * reads one as an event of the delivery or routing context, or says it is
- * not one this build knows.
+ * reads one as an event of the delivery, routing or signatures context (an
+ * issue's among the delivery context's), or says it is not one this build
+ * knows: so a client from before issues skips `IssueOpened`.
  */
 import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import {
@@ -48,6 +49,7 @@ import {
 } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryEvent } from "@durablehooks/delivery/domain/DeliveryEvent";
+import { IssueEvent } from "@durablehooks/delivery/domain/IssueEvent";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
 import { MachineName } from "@durablehooks/delivery/domain/MachineName";
@@ -333,14 +335,17 @@ export const WatchFrame = Schema.fromJsonString(Schema.toCodecJson(WatchDown));
 
 /**
  * An event a change can carry that this build knows. A secret's events
- * name it by its last four, never the secret (`SecretEvent`).
+ * name it by its last four, never the secret (`SecretEvent`); an issue's
+ * carry its identifiers, destination, kind and counts (`IssueEvent`).
  */
-export type KnownEvent = DeliveryEvent | RoutingEvent | SecretEvent;
+export type KnownEvent =
+  DeliveryEvent | IssueEvent | RoutingEvent | SecretEvent;
 
 const decodeKnown = Schema.decodeUnknownOption(
   Schema.toCodecJson(
     Schema.Union([
       ...DeliveryEvent.members,
+      ...IssueEvent.members,
       ...RoutingEvent.members,
       ...SecretEvent.members,
     ]),
