@@ -4,16 +4,17 @@
  * word a command needs):
  *
  * - `SetupPanel`: no machine has ever connected. The steps, in order, each
- *   with its exact command and a button that copies it; the ones the
- *   dashboard can see are done say so. With sign-in off it first says
- *   that `dh listen` is needed only for destinations `via: "listen"`,
- *   since the local dispatcher already reaches localhost.
- * - `ReconnectPanel`: a machine was connected before and is not now. When
- *   it last was, and the one command that brings it back.
+ *   a short title with its exact command and a button that copies it; the
+ *   ones the dashboard can see are done are a title and a check. With
+ *   sign-in off a tooltip on its title says that `dh listen` is needed
+ *   only for destinations `via: "listen"`, since the local dispatcher
+ *   already reaches localhost.
+ * - `ReconnectPanel`: a machine was connected before and is not now. Which
+ *   one, when it last was, and the one command that brings it back.
  *
- * Both end with a line a screen reader is told about when it changes,
- * which says the page is waiting for a machine: the panel itself goes
- * away when one connects, and the bar says it is online.
+ * Both end with a status line a screen reader is told about when it
+ * changes, "Waiting for your machine": the panel itself goes away when one
+ * connects, and the bar says it is online.
  *
  * They are view functions: what they show is the Overview's to read, and
  * the copy buttons keep their own state.
@@ -21,9 +22,9 @@
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import { Card, CardContent, CardHeader, CardTitle } from "#ui/card";
-import { Code } from "#ui/code";
 import { Dot, Status } from "#ui/status";
 import { Step, StepBody, Steps, StepTitle } from "#ui/steps";
+import { InfoTip } from "#ui/tooltip";
 import type * as Local from "../domain/Local.ts";
 import { Copyable } from "./Copyable.ts";
 
@@ -52,24 +53,20 @@ export const SetupPanel = <M>(
     .attr("data-slot", "connect-machine")
     .children(
       CardHeader(h).children(
-        CardTitle(h).children(
-          options.signIn ? "Connect your machine" : "Send through dh listen",
-        ),
+        options.signIn
+          ? CardTitle(h).children("Connect your machine")
+          : h.div.class(cn("flex items-center gap-1.5")).children(
+              CardTitle(h).children("Send through dh listen"),
+              InfoTip(h, {
+                key: "listen-only",
+                props: {
+                  text: 'Only for destinations marked via: "listen": this stack already reaches localhost',
+                  label: "About dh listen",
+                },
+              }),
+            ),
       ),
       CardContent(h).children(
-        h.p
-          .class(cn("mb-5 max-w-2xl text-muted-foreground"))
-          .children(
-            options.signIn
-              ? "This environment is yours, for developing on your own computer. Providers send to it here, and dh listen passes each webhook on to your app, wherever it runs. No machine has connected yet."
-              : [
-                  "This stack's dispatcher runs on your computer, so a destination on localhost needs nothing more. ",
-                  Code(h).children("dh listen"),
-                  " is only for destinations marked ",
-                  Code(h).children('via: "listen"'),
-                  ", which it then sends from your machine itself.",
-                ],
-          ),
         Steps(h, { label: "Connect your machine" }).children(
           options.steps.map((step, index) =>
             Step(h, { number: index + 1, done: step.done })
@@ -80,6 +77,7 @@ export const SetupPanel = <M>(
                   StepTitle(h, { title: step.title, done: step.done }),
                   // A done step is its title and its check.
                   !step.done &&
+                    step.text !== null &&
                     h.p
                       .class(cn("mt-0.5 text-muted-foreground"))
                       .children(step.text),
@@ -102,7 +100,7 @@ export const SetupPanel = <M>(
           ),
         ),
       ),
-      Waiting(h, "Waiting for a machine. This page updates when one connects."),
+      Waiting(h, "Waiting for your machine"),
     );
 
 /** A machine that was connected before, and the command that brings it back. */
@@ -128,5 +126,5 @@ export const ReconnectPanel = <M>(
           label: `Copy the command: ${options.command}`,
         }),
       ),
-      Waiting(h, "Waiting for it to connect. This page updates when it does."),
+      Waiting(h, "Waiting for your machine"),
     );

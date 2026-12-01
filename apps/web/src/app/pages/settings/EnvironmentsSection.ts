@@ -115,7 +115,7 @@ export const EnvironmentsSectionNoDeps = Html.component({
         )
         .children(
           NameFields(h, {
-            placeholder: "Name, such as staging",
+            placeholder: "Environment name",
             label: "Name of the new environment",
             busy: h.isRunning(CreateEnvironment),
             submit: "Create environment",

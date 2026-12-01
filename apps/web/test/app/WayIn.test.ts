@@ -93,13 +93,13 @@ describe("the way in's words", () => {
 
   test("says what each refusal of a code means", () => {
     expect(codeRefusal(refused(400, "INVALID_OTP"))).toMatch(
-      /^That code is not the one we sent/,
+      /^Incorrect code\. Use the one in your newest mail/,
     );
     expect(codeRefusal(refused(400, "OTP_EXPIRED"))).toMatch(
-      /expired: a code works for 10 minutes. Send a new one/,
+      /^Code expired\. Send a new one/,
     );
     expect(codeRefusal(refused(403, "TOO_MANY_ATTEMPTS"))).toMatch(
-      /entered wrong three times, so it no longer works. Send a new one/,
+      /^Too many wrong tries for this code\. Send a new one/,
     );
     expect(codeRefusal(refused(403, "ACCOUNT_DISABLED"))).toMatch(
       /this account is disabled/,
@@ -112,10 +112,10 @@ describe("the way in's words", () => {
     );
     // The address had its fifteen tries for the hour, whoever made them.
     expect(codeRefusal(refused(429, "TOO_MANY_CODE_TRIES", 2400))).toBe(
-      "Too many codes have been tried for this address in the last hour, so none can be checked for now. Try again in 40 minutes, with the code in your newest mail, or send a new one if it has expired.",
+      "Too many codes tried for this address. Try again in 40 minutes with the newest code.",
     );
     expect(codeRefusal(refused(429, "TOO_MANY_CODE_TRIES"))).toMatch(
-      /^Too many codes have been tried for this address in the last hour, so none can be checked for now. Try again later,/,
+      /^Too many codes tried for this address\. Try again later /,
     );
     expect(codeRefusal(refused(0))).toMatch(/could not be reached/);
     expect(codeRefusal(refused(400, "PASSWORD_TOO_SHORT"))).toMatch(
@@ -130,7 +130,7 @@ describe("the way in's words", () => {
 
   test("asking again never promises a mail", () => {
     expect(sentAgain(email)).toBe(
-      `If a code can be sent, it is on its way to ${email}. Mail can take a minute, so wait that long before asking again.`,
+      `If a code can be sent, it is on its way to ${email}. Allow a minute before asking again.`,
     );
   });
 });
@@ -524,11 +524,7 @@ describe("ConfirmEmailPage", () => {
           "type",
           "password",
         );
-        s.expect(
-          Locator.text(
-            "Whoever confirms the address chooses its password. If you already chose one, enter it again.",
-          ),
-        ).toExist();
+        s.expect(Locator.text("Already chose one? Enter it again.")).toExist();
 
         const story = yield* Story.make(ConfirmEmailPageNoDeps, {
           email,
@@ -558,11 +554,8 @@ describe("ConfirmEmailPage", () => {
         password: typed,
       });
       s.expect(HtmlLocator.label("Your account's password")).toBeAbsent();
-      s.expect(
-        Locator.text(
-          ". Enter it to confirm your address and sign in with the password you just entered.",
-        ),
-      ).toExist();
+      s.expect(Locator.text("Code sent to")).toExist();
+      s.expect(Locator.text("Already chose one? Enter it again.")).toBeAbsent();
     }),
   );
 
@@ -649,7 +642,7 @@ describe("ConfirmEmailPage", () => {
           }),
         );
         s.expect(HtmlLocator.role("alert")).toHaveText(
-          "That code was entered wrong three times, so it no longer works. Send a new one below.",
+          "Too many wrong tries for this code. Send a new one.",
         );
         s.expect(
           HtmlLocator.role("button", { name: "Send the code again" }),
@@ -663,7 +656,7 @@ describe("ConfirmEmailPage", () => {
         email,
         password: typed,
       });
-      s.click(HtmlLocator.role("button", { name: "Use a different one" }));
+      s.click(HtmlLocator.role("button", { name: "Use a different address" }));
       s.emitted(
         ConfirmEmailPageEvents.RequestedStep({
           step: Step.Form({ passwordChanged: false }),
@@ -725,9 +718,7 @@ describe("ResetPasswordPage", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ResetPasswordPageNoDeps, { email });
       s.expect(
-        Locator.text(
-          `If there is an account for ${email}, a code is on its way to it. Enter the code and a new password.`,
-        ),
+        Locator.text(`If ${email} has an account, a code is on its way.`),
       ).toExist();
       s.expect(HtmlLocator.label("Code")).toHaveAttribute(
         "autocomplete",
@@ -789,9 +780,9 @@ describe("ResetPasswordPage", () => {
         }),
       );
       s.expect(HtmlLocator.role("alert")).toHaveText(
-        "That code has expired: a code works for 10 minutes. Send a new one below.",
+        "Code expired. Send a new one.",
       );
-      s.click(HtmlLocator.role("button", { name: "Use a different one" }));
+      s.click(HtmlLocator.role("button", { name: "Use a different address" }));
       s.emitted(
         ResetPasswordPageEvents.RequestedStep({ step: Step.ForgotPassword() }),
       );
@@ -881,7 +872,7 @@ describe("the way in's Commands", () => {
       expect(yield* refusedWith(refused(503, "MAIL_NOT_SENT", 1))).toEqual(
         SignInFormMessage.FailedSignIn({
           message:
-            "Your address is not confirmed yet, and the mail with a code to confirm it could not be sent. Try again in a moment.",
+            "Address not confirmed, and the code could not be mailed. Try again in a moment.",
         }),
       );
       expect(

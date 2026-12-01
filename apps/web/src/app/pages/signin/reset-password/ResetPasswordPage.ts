@@ -161,11 +161,11 @@ export const ResetPasswordPageNoDeps = Html.component({
       CenteredMark(h),
       CenteredTitle(h).children("Set a new password"),
       CenteredText(h).children(
-        "If there is an account for ",
+        "If ",
         h.strong
           .class(cn("font-medium break-all text-foreground"))
           .children(email),
-        ", a code is on its way to it. Enter the code and a new password.",
+        " has an account, a code is on its way.",
       ),
       h.form
         .class(cn("flex flex-col gap-3 text-left"))
@@ -201,13 +201,12 @@ export const ResetPasswordPageNoDeps = Html.component({
           }).children(sending ? "Asking…" : "Send the code again"),
         ),
       CenteredNote(h).children(
-        "The code works for 10 minutes. Setting a new password signs you out everywhere. Wrong address? ",
+        "Signs you out everywhere · Expires in 10 minutes · ",
         TextButton(
           h,
-          "Use a different one",
+          "Use a different address",
           ResetPasswordPageMessage.ClickedOtherAddress(),
         ),
-        ".",
       ),
     );
   },

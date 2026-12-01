@@ -287,7 +287,7 @@ inChrome(
       yield* submit(page, { email });
 
       // The page says the same whether or not there is an account.
-      yield* page.says(`If there is an account for ${email}`);
+      yield* page.says(`If ${email} has an account`);
       // Within a minute of the mail that confirmed the address none is
       // sent, and nothing says so: the person asks again, as the page says
       // to, until the mail comes.

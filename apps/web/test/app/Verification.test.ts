@@ -646,11 +646,11 @@ describe("the API's refusals, said plainly", () => {
         max: 3,
         freeAt: "2026-11-28T12:00:00.000Z",
       },
-      "At most 3 secrets are accepted at once, the current one included, and keeping this one would make one more. Roll without keeping the current one, or wait until 2026-11-28 12:00:00 UTC, when the oldest ends.",
+      "Too many secrets: 3 at most, the current one included. Roll without keeping the current one, or wait until 2026-11-28 12:00:00 UTC.",
     ],
     [
       { _tag: "EnvironmentPaused" },
-      "This environment is suspended: it receives nothing, a test event included, until it is resumed.",
+      "This environment is suspended. It receives nothing until it is resumed.",
     ],
     [
       { _tag: "SecretNotFound", kind: "source", name: "stripe" },

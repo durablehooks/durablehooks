@@ -191,7 +191,7 @@ describe("EnvironmentPage", () => {
         const outdated = yield* at(AppRoute.Overview({ params }), "reload");
         outdated
           .expect(Locator.attr("data-live", "false"))
-          .toHaveText("Refreshing every 5s. Reload for live updates");
+          .toHaveText("Refreshing every 5s · Reload for live");
 
         const newest = yield* at(AppRoute.Requests({ params }));
         newest.expect(Locator.text("Live")).toExist();
@@ -352,7 +352,7 @@ describe("EnvironmentPage", () => {
           .loaded("issues", noIssues);
 
         s.expect(Locator.attr("data-slot", "suspended-banner")).toHaveText(
-          /This environment is suspended.*not receiving webhooks or sending deliveries.*can still be read.*Contact support/,
+          /This environment is suspended.*Not receiving webhooks or sending deliveries.*Contact support/,
         );
         s.expect(HtmlLocator.role("status")).toHaveText(
           /This environment is suspended/,

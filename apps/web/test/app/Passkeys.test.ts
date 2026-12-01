@@ -92,7 +92,7 @@ const key = new Passkey({
 describe("passkeys' words", () => {
   test("a sheet closed, timed out or with nothing here says nothing alarming", () => {
     expect(passkeySheetEnded("cancelled")).toBe(
-      "No passkey was used. If this device has none for Durablehooks, sign in with your password.",
+      "No passkey was used. Sign in with your password instead.",
     );
     expect(passkeySheetEnded("failed")).toMatch(/could not be used/);
     // Adding one the person closed says nothing at all.
@@ -104,16 +104,16 @@ describe("passkeys' words", () => {
 
   test("says what each refusal of a passkey sign-in means", () => {
     expect(passkeyRefusal(refused(400, "CHALLENGE_NOT_FOUND"))).toMatch(
-      /expired\. Try again/,
+      /^The request expired\. Try again/,
     );
     expect(passkeyRefusal(refused(401, "PASSKEY_NOT_FOUND"))).toMatch(
-      /removed from its account/,
+      /^That passkey was removed/,
     );
     expect(passkeyRefusal(refused(403, "ACCOUNT_DISABLED"))).toMatch(
       /disabled/,
     );
     expect(passkeyRefusal(refused(403, "EMAIL_NOT_VERIFIED"))).toBe(
-      "Your address is not confirmed yet. Sign in with your password: a code will be sent to confirm it.",
+      "Address not confirmed. Sign in with your password to get a code.",
     );
     expect(passkeyRefusal(refused(429, null, 40))).toBe(
       "Too many tries. Try again in 40 seconds.",

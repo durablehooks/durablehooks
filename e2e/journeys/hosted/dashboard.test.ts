@@ -112,7 +112,7 @@ inChrome(
       );
       yield* page.says("No API keys");
       yield* submit(page, { name: "ci" }, "[data-slot=new-key-form]");
-      yield* page.says('"ci" was created');
+      yield* page.says('Key "ci" created');
       const secret = yield* page.shows("[data-slot=secret]");
       expect(secret).toStartWith("dh_");
       const holder = yield* Http.send("GET", `${hosted.apiUrl}/v1/whoami`, {

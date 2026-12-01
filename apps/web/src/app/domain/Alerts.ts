@@ -1,7 +1,7 @@
 /**
  * Alerts in words, as Settings' Alerts section, the Issues screen and the
  * Overview say them: who is told, in one line (`summaryOf`), why mail is
- * not offered, how a test left, and what an alert is. Pure, so each is a
+ * not offered, how a test left, and when an alert is sent. Pure, so each is a
  * row in a table.
  *
  * Mail counts as telling someone only where it is offered: a choice kept
@@ -10,9 +10,9 @@
 import type { AlertsView, MailOffered } from "@durablehooks/api/Alerts";
 import type { Channel } from "@durablehooks/alerts/domain/AlertSettings";
 
-/** What is sent, and when, in one line. */
-export const whatIsSent =
-  "Sent when a destination starts failing and when it is resolved: at most one opening alert per destination every 15 minutes.";
+/** When an alert is sent, and the rate rule, for a tooltip. */
+export const whenSent =
+  "Sent when a destination starts failing and when it recovers, at most one opening alert per destination every 15 minutes";
 
 /** Whether the members are mailed now: chosen, and offered here. */
 export const mailsMembers = (view: AlertsView): boolean =>
@@ -37,9 +37,9 @@ export const mailNotOffered = (offered: MailOffered): string | null => {
     case "yes":
       return null;
     case "mail-off":
-      return "This deployment sends no mail, so alerts cannot be mailed.";
+      return "Not available: this deployment sends no mail";
     case "sign-in-off":
-      return "With sign-in off there are no members to mail.";
+      return "Not available with sign-in off";
   }
 };
 

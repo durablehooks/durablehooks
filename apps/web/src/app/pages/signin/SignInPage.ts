@@ -142,7 +142,7 @@ export const SignInPageMessage = UiSchema.TaggedEnum({
 
 /** What an invitation's way in says, and nothing more. */
 export const invitedReason =
-  "You were invited to join a workspace on Durablehooks. Create an account with the address it was sent to, or sign in if you have one.";
+  "You were invited to join a workspace. Sign up or sign in with this address.";
 
 /**
  * The address a link names for the form, on a deployment that sends mail:

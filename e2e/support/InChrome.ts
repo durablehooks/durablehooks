@@ -138,5 +138,5 @@ export const addPasskey = (
     );
     yield* page.shows("[data-slot=new-passkey-form]");
     yield* submit(page, { name }, "[data-slot=new-passkey-form]");
-    yield* page.says(`"${name}" was added.`, "30 seconds");
+    yield* page.says(`Passkey "${name}" added`, "30 seconds");
   });

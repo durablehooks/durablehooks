@@ -38,7 +38,7 @@ export class Failure extends Schema.TaggedError<Failure>()("Failure", {
 const refusals: Readonly<Record<string, (error: unknown) => string>> = {
   RequestHeld: (error) =>
     messageOf(error) ??
-    "This request failed verification and is held: it is not replayed round the check. Check it again once its source's secret is right.",
+    "Held requests can't be replayed. Fix the source's secret, then check it again.",
   InvalidSecret: (error) =>
     `That secret cannot be used: ${messageOf(error) ?? "the source's scheme cannot make a key of it"}.`,
   TooManySecrets: (error) => {
@@ -46,17 +46,16 @@ const refusals: Readonly<Record<string, (error: unknown) => string>> = {
       ? String(error.freeAt)
       : undefined;
     const max = Predicate.hasProperty(error, "max") ? String(error.max) : "3";
-    return `At most ${max} secrets are accepted at once, the current one included, and keeping this one would make one more. Roll without keeping the current one${freeAt === undefined ? "" : `, or wait until ${freeAt.replace("T", " ").replace(/\.\d+Z$|Z$/, " UTC")}, when the oldest ends`}.`;
+    return `Too many secrets: ${max} at most, the current one included. Roll without keeping the current one${freeAt === undefined ? "" : `, or wait until ${freeAt.replace("T", " ").replace(/\.\d+Z$|Z$/, " UTC")}`}.`;
   },
   TestEventRefused: (error) =>
     messageOf(error) ?? "That test event cannot be sent as it was asked for.",
   EnvironmentPaused: () =>
-    "This environment is suspended: it receives nothing, a test event included, until it is resumed.",
+    "This environment is suspended. It receives nothing until it is resumed.",
   SecretNotFound: () => "There is no secret to remove: none is set.",
-  SecretUnreadable: () =>
-    "A secret could not be read: set it again. Nothing else was changed.",
+  SecretUnreadable: () => "A secret could not be read. Set it again.",
   DestinationNotFound: (error) =>
-    `Routing has no destination${Predicate.hasProperty(error, "name") ? ` called ${String(error.name)}` : ""}. It may have been taken out since this page was read.`,
+    `No destination${Predicate.hasProperty(error, "name") ? ` called ${String(error.name)}` : ""} in routing. Reload the page.`,
   PayloadTooLarge: () => "The body is larger than a webhook may be.",
   InvalidSearch: (error) => messageOf(error) ?? "That search cannot be read.",
   InvalidField: (error) =>
@@ -66,14 +65,14 @@ const refusals: Readonly<Record<string, (error: unknown) => string>> = {
       ? error.reason
       : "That address cannot be posted to.",
   MailNotOffered: (error) =>
-    messageOf(error) ?? "Alerts by mail are not offered here.",
+    messageOf(error) ?? "Email alerts aren't available here.",
   NothingToAlert: () =>
-    "Nobody is told yet: turn on mail or set a webhook first.",
+    "No one is alerted yet. Turn on email or set a webhook first.",
   InvalidSavedView: (error) =>
     messageOf(error) ?? "A view cannot be saved with that name.",
   TooManySavedViews: (error) =>
     messageOf(error) ??
-    "You have as many saved views here as you may. Remove one to save another.",
+    "Saved views limit reached. Remove one to save another.",
 };
 
 const messageOf = (error: unknown): string | undefined =>

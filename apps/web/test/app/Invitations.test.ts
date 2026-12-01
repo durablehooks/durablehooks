@@ -133,14 +133,14 @@ describe("invitations in words", () => {
   test("a mail that could not be sent is said as that, with what to do", () => {
     expect(sent(invited, "sent", false)).toEqual({
       tone: "success",
-      text: `An invitation was sent to ${invited}. It works for 7 days.`,
+      text: `Invited ${invited}`,
     });
-    expect(sent(invited, "sent", true).text).toMatch(
-      /again\. It works for 7 days from now/,
+    expect(sent(invited, "sent", true).text).toBe(
+      `Invitation sent to ${invited} again`,
     );
     expect(sent(invited, "failed", false)).toEqual({
       tone: "warning",
-      text: `The invitation to ${invited} stands, but its mail could not be sent. Send it again in a moment.`,
+      text: `Invited ${invited}, but the mail was not sent. Send it again.`,
     });
   });
 
@@ -150,7 +150,7 @@ describe("invitations in words", () => {
     expect(inviterOf({ name: " ", email: person.email })).toBe(person.email);
     expect(ended("expired", "Acme", inviter)).toEqual({
       title: "This invitation has expired",
-      text: "An invitation works for 7 days. Ask Mara Lind (mara@acme.test) to send it again.",
+      text: "Ask Mara Lind (mara@acme.test) to send it again.",
     });
     expect(ended("canceled", "Acme", inviter).title).toBe(
       "This invitation was revoked",
@@ -159,7 +159,7 @@ describe("invitations in words", () => {
       "You have joined Acme",
     );
     expect(ended("rejected", "Acme", inviter).text).toMatch(
-      /ask Mara Lind \(mara@acme\.test\) to invite you again/,
+      /Ask Mara Lind \(mara@acme\.test\) to invite you again/,
     );
   });
 
@@ -369,7 +369,7 @@ describe("InvitationsSection", () => {
           }),
         );
         s.expect(Locator.attr("data-slot", "invitation-notice")).toHaveText(
-          /An invitation was sent to nia@acme\.test\. It works for 7 days\./,
+          /Invited nia@acme\.test/,
         );
       }),
   );
@@ -397,7 +397,7 @@ describe("InvitationsSection", () => {
         );
         expect(story.model.notice?.tone).toBe("warning");
         expect(story.model.notice?.text).toMatch(
-          /stands, but its mail could not be sent\. Send it again/,
+          /but the mail was not sent\. Send it again/,
         );
         expect(story.model.invited).toBe(1);
 
@@ -421,7 +421,7 @@ describe("InvitationsSection", () => {
         );
         expect(story.model.notice).toEqual({
           tone: "success",
-          text: `The invitation was sent to ${invited} again. It works for 7 days from now.`,
+          text: `Invitation sent to ${invited} again`,
         });
 
         story
@@ -529,8 +529,10 @@ describe("InvitationsSection", () => {
           name: `Revoke the invitation to ${invited}`,
         }),
       ).expectNone();
-      s.expect(Locator.text(`Revoke the invitation to ${invited}?`)).toExist();
-      s.expect(Locator.text("they will not join as an admin")).toExist();
+      s.expect(Locator.text("Revoke invitation?")).toExist();
+      s.expect(
+        Locator.text(`The link sent to ${invited} stops working immediately.`),
+      ).toExist();
 
       s.click(
         HtmlLocator.role("button", { name: "Revoke invitation" }),
@@ -545,7 +547,7 @@ describe("InvitationsSection", () => {
         InvitationsSectionMessage.SucceededRevoke({ email: invited }),
       );
       s.expect(Locator.attr("data-slot", "invitation-notice")).toHaveText(
-        /The invitation to nia@acme\.test was revoked/,
+        /Invitation to nia@acme\.test revoked/,
       );
 
       const story = yield* Story.make(InvitationsSectionNoDeps, props);
@@ -595,12 +597,10 @@ describe("InvitationPage", () => {
 
         s.expect(HtmlLocator.role("heading", { name: "Join Acme?" })).toExist();
         s.expect(
-          Locator.text(
-            "invited you to join the workspace Acme on Durablehooks, as an admin.",
-          ),
+          Locator.text("invited you to join Acme as an admin."),
         ).toExist();
         s.expect(Locator.text("Mara Lind (mara@acme.test)")).toExist();
-        s.expect(Locator.text("It works until 4 Dec 2026")).toExist();
+        s.expect(Locator.text("Expires 4 Dec 2026")).toExist();
 
         s.click(HtmlLocator.role("button", { name: "Accept" })).expectExact(
           AcceptInvitation,

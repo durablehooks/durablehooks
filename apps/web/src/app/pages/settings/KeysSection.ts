@@ -38,6 +38,7 @@ import {
   TableHeader,
   TableRow,
 } from "#ui/table";
+import { InfoTip } from "#ui/tooltip";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
 import { field } from "../../domain/Form.ts";
@@ -228,7 +229,16 @@ export const KeysSectionNoDeps = Html.component({
         : undefined;
 
     return Section(h).children(
-      SectionHeader(h, { title: "API keys" }),
+      SectionHeader(h, {
+        title: "API keys",
+        beside: InfoTip(h, {
+          key: "scope",
+          props: {
+            text: "Each key works in this environment only",
+            label: "About API keys",
+          },
+        }),
+      }),
       model.issued !== null &&
         Banner(h, {
           variant: "success",
@@ -239,12 +249,10 @@ export const KeysSectionNoDeps = Html.component({
             h.div.class(cn("min-w-0 flex-1")).children(
               h.strong
                 .class(cn("font-medium"))
-                .children(`"${model.issued.name}" was created`),
+                .children(`Key "${model.issued.name}" created`),
               h.p
                 .class(cn("mt-0.5 text-muted-foreground"))
-                .children(
-                  "Copy the key now. It is shown this once and cannot be read again.",
-                ),
+                .children("Copy it now. It won't be shown again."),
               Secret(h, { class: cn("mt-2.5") }).children(
                 SecretValue(h).children(Redacted.value(model.issued.secret)),
                 CopyButton(h, {
@@ -274,7 +282,7 @@ export const KeysSectionNoDeps = Html.component({
         )
         .children(
           NameFields(h, {
-            placeholder: "Name, such as deploy pipeline",
+            placeholder: "Key name",
             label: "Name of the new key",
             busy: h.isRunning(IssueKey),
             submit: "Create key",
@@ -287,10 +295,7 @@ export const KeysSectionNoDeps = Html.component({
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value }) =>
             value.length === 0
-              ? State(h, {
-                  title: "No API keys",
-                  text: "A key lets a program use this environment without a person signing in.",
-                })
+              ? State(h, { title: "No API keys" })
               : Table(h).children(
                   TableHeader(h).children(
                     h.tr.children(
@@ -329,11 +334,9 @@ export const KeysSectionNoDeps = Html.component({
                   class: cn("data-[ending-style]:transition-none"),
                 }).children(
                   AlertDialogHeader(h).children(
-                    AlertDialogTitle(h, alertDialog).children(
-                      `Revoke "${revoking?.name ?? "this key"}"?`,
-                    ),
+                    AlertDialogTitle(h, alertDialog).children("Revoke key?"),
                     AlertDialogDescription(h, alertDialog).children(
-                      "Anything using it stops working at once. A revoked key cannot be brought back.",
+                      `Apps using ${revoking === undefined ? "it" : `"${revoking.name}"`} stop working immediately. This can't be undone.`,
                     ),
                   ),
                   AlertDialogFooter(h).children(

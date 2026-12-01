@@ -73,7 +73,7 @@ Durablehooks can tell you when an issue opens and when it is resolved, so
 you hear of a failing destination without watching the dashboard. Set it
 up in the environment's **Settings**, under **Alerts**:
 
-- **By mail**: every member of the workspace is mailed (only at an address
+- **Email members**: every member of the workspace is mailed (only at an address
   they have confirmed). Offered where your service sends mail.
 - **Webhook**: an address alerts are posted to as JSON, in the shape a
   Slack incoming webhook takes

@@ -47,6 +47,7 @@ import { Hint, Label } from "#ui/label";
 import { Section, SectionHeader } from "#ui/page";
 import { Loading } from "#ui/state";
 import { Dot, Status } from "#ui/status";
+import { InfoTip } from "#ui/tooltip";
 import { failureOf, Problem } from "../../components/Parts.ts";
 import * as Alerts from "../../domain/Alerts.ts";
 import { field } from "../../domain/Form.ts";
@@ -142,13 +143,13 @@ export class SendTestAlert extends Command.Service<SendTestAlert>()(
 export const doneText = (done: Done, view: AlertsView | undefined): string => {
   switch (done._tag) {
     case "Saved":
-      return "Saved. Alerts are posted to the webhook from now on.";
+      return "Webhook saved";
     case "Removed":
-      return "Removed. Nothing is posted to a webhook now.";
+      return "Webhook removed";
     case "MailOn":
-      return "The members are mailed alerts from now on.";
+      return "Email alerts on";
     case "MailOff":
-      return "The members are no longer mailed alerts.";
+      return "Email alerts off";
     case "Tested":
       return Alerts.testedText(done.channels, view?.webhook?.host ?? null);
   }
@@ -200,7 +201,7 @@ export const AlertsSectionNoDeps = Html.component({
         return $.evolve({});
       }
       return Redacted.value(url).trim() === ""
-        ? $.evolve({ error: "Give the address to post alerts to.", done: null })
+        ? $.evolve({ error: "Enter a webhook URL.", done: null })
         : $.evolve({ error: null, done: null, busy: true }).run(
             SetAlerts.make({
               environmentId: $.props.environmentId,
@@ -263,7 +264,7 @@ export const AlertsSectionNoDeps = Html.component({
       return Card(h)
         .attr("data-slot", "alerts-mail")
         .children(
-          CardHeader(h).children(CardTitle(h).children("By mail")),
+          CardHeader(h).children(CardTitle(h).children("Email members")),
           CardContent(h).children(
             notOffered !== null
               ? Hint(h).children(notOffered)
@@ -274,9 +275,7 @@ export const AlertsSectionNoDeps = Html.component({
                   .children(
                     Status(h).children(
                       Dot(h, { tone: alerts.mail ? "success" : "none" }),
-                      alerts.mail
-                        ? "The workspace's members are mailed"
-                        : "Off: no one is mailed",
+                      alerts.mail ? "On" : "Off",
                     ),
                     Button(h, {
                       variant: "outline",
@@ -317,11 +316,6 @@ export const AlertsSectionNoDeps = Html.component({
               "data-1p-ignore": "",
               required: "",
             }),
-            h.span
-              .class(cn("text-xs font-normal text-muted-foreground"))
-              .children(
-                "A Slack incoming webhook works as it is; so does any endpoint that takes a JSON POST. It is kept encrypted and shown only by its host and last four.",
-              ),
           ),
           h.div.class(cn("flex flex-wrap items-center gap-2")).children(
             Button(h, {
@@ -340,7 +334,18 @@ export const AlertsSectionNoDeps = Html.component({
       Card(h)
         .attr("data-slot", "alerts-webhook")
         .children(
-          CardHeader(h).children(CardTitle(h).children("Webhook")),
+          CardHeader(h).children(
+            h.div.class(cn("flex items-center gap-1.5")).children(
+              CardTitle(h).children("Webhook"),
+              InfoTip(h, {
+                key: "webhook",
+                props: {
+                  text: "A Slack incoming webhook or any endpoint that takes a JSON POST, kept encrypted",
+                  label: "About the webhook",
+                },
+              }),
+            ),
+          ),
           CardContent(h).children(
             alerts.webhook === null
               ? form(false)
@@ -408,18 +413,19 @@ export const AlertsSectionNoDeps = Html.component({
             props: { disabled: model.busy },
             onPress: AlertsSectionMessage.ClickedTest(),
           }).children("Send a test alert"),
-          h.span
-            .class(cn("text-xs text-muted-foreground"))
-            .children(
-              "Sent the way every alert is, to everyone who is told, marked as a test.",
-            ),
         ),
       );
 
     return Section(h)
       .attr("data-slot", "alerts-section")
       .children(
-        SectionHeader(h, { title: "Alerts" }),
+        SectionHeader(h, {
+          title: "Alerts",
+          beside: InfoTip(h, {
+            key: "when",
+            props: { text: Alerts.whenSent, label: "When alerts are sent" },
+          }),
+        }),
         model.done !== null &&
           Banner(h, {
             variant: "success",
@@ -466,10 +472,10 @@ export const AlertsSectionNoDeps = Html.component({
                   }).children(
                     AlertDialogHeader(h).children(
                       AlertDialogTitle(h, alertDialog).children(
-                        "Remove the webhook?",
+                        "Remove webhook?",
                       ),
                       AlertDialogDescription(h, alertDialog).children(
-                        "Nothing is posted to it from now on. It cannot be read back, so to use it again it must be given again.",
+                        "Alerts stop posting to it. To use it again, enter it again.",
                       ),
                     ),
                     AlertDialogFooter(h).children(

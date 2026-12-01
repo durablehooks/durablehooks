@@ -109,7 +109,7 @@ inChrome(
       yield* page.says("Sign in with a passkey");
       yield* press(page, "Sign in with a passkey");
       yield* page.says(
-        "That passkey was removed from its account, so it no longer signs in.",
+        "That passkey was removed. Sign in with your password.",
         "30 seconds",
       );
       yield* page.says("Sign in to Durablehooks");

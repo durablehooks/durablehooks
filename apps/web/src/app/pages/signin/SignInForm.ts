@@ -86,7 +86,7 @@ export const SignInFormMessage = UiSchema.TaggedEnum({
 
 const refusal = (mode: Mode, error: SignInRefused): string =>
   (error.code === "MAIL_NOT_SENT" && mode === "sign-in"
-    ? "Your address is not confirmed yet, and the mail with a code to confirm it could not be sent. Try again in a moment."
+    ? "Address not confirmed, and the code could not be mailed. Try again in a moment."
     : common(error)) ??
   error.message ??
   (mode === "sign-in"
@@ -267,10 +267,11 @@ export const SignInFormNoDeps = Html.component({
 
     return Centered(h).children(
       CenteredMark(h),
-      CenteredTitle(h).children(
+      // With nothing under it, the title keeps the line's space.
+      CenteredTitle(h, { class: cn(reason === undefined && "mb-6") }).children(
         signingUp ? "Create your account" : "Sign in to Durablehooks",
       ),
-      CenteredText(h).children(reason ?? "Webhooks on Durable Objects."),
+      reason !== undefined && CenteredText(h).children(reason),
       passwordChanged &&
         !signingUp &&
         Hint(h, { class: cn("-mt-3 mb-4 text-sm text-foreground") })

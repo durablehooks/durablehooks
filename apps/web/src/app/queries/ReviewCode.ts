@@ -29,17 +29,14 @@ export const troubleWith = (error: SignInRefused): Trouble => {
     return { title: "Too many tries for this code", text: again };
   }
   if (error.code === "expired_token") {
-    return {
-      title: "This code has expired",
-      text: `A code lasts 10 minutes. ${again}`,
-    };
+    return { title: "This code has expired", text: again };
   }
   if (/already processed/i.test(error.message ?? "")) {
     return { title: "This code has already been used", text: again };
   }
   return {
     title: "This code is not valid",
-    text: `Check it against the code in your terminal. ${again}`,
+    text: again,
   };
 };
 
