@@ -20,7 +20,10 @@ import type { DeliveryDetail } from "@durablehooks/delivery/application/Delivery
 import type { Attempt } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestCheck } from "@durablehooks/api/CheckAgain";
-import type { RequestDetail } from "@durablehooks/api/Verdicts";
+import {
+  type RequestDetail,
+  RequestVerification,
+} from "@durablehooks/api/Verdicts";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Command, Component, Head, UiSchema } from "@effect/ui";
@@ -261,6 +264,15 @@ export const RequestPageNoDeps = Html.component({
   model: Schema.Struct({
     /** What the last check again did, until the page is left. */
     checked: Schema.NullOr(RequestCheck),
+    /**
+     * The verdict the page showed when Check again was pressed, which is
+     * what the check is said against: a request held again is stored with
+     * its new verdict, and read again with it at once (pushed while Live,
+     * invalidated otherwise), so the verdict shown by the time the answer
+     * is drawn is already the new one, and every check would read as
+     * having failed the same way.
+     */
+    checkedFrom: Schema.NullOr(RequestVerification),
     /** Why the last check again could not be made. */
     checkError: Schema.NullOr(Schema.String),
     pane: Pane,
@@ -284,6 +296,7 @@ export const RequestPageNoDeps = Html.component({
 }).make({
   init: () => ({
     checked: null,
+    checkedFrom: null,
     checkError: null,
     pane: "body" as const,
     replayError: null,
@@ -306,9 +319,13 @@ export const RequestPageNoDeps = Html.component({
     FailedReplayDelivery: ($, { deliveryId, message }) =>
       $.evolve({ deliveryError: { deliveryId, message } }),
     ClickedCheckAgain: ($) =>
-      $.evolve({ checked: null, checkError: null }).run(
-        CheckRequest.make(onThis($.props)),
-      ),
+      $.evolve({
+        checked: null,
+        checkedFrom: AsyncResult.isSuccess($.queries.request)
+          ? $.queries.request.value.verification
+          : null,
+        checkError: null,
+      }).run(CheckRequest.make(onThis($.props))),
     SucceededCheckRequest: ($, { check }) => $.evolve({ checked: check }),
     FailedCheckRequest: ($, { message }) => $.evolve({ checkError: message }),
   },
@@ -581,11 +598,11 @@ export const RequestPageNoDeps = Html.component({
 
     /**
      * What the last check again did, in the endpoint's own outcome, beside
-     * the verdict the page shows now, so a reason it already gives is not
-     * said twice. It comes and goes, so it is keyed: what follows it (the
+     * the verdict the page showed when it was asked (`checkedFrom`), so a
+     * reason it already gave is not said twice. It comes and goes, so it is keyed: what follows it (the
      * commands, each with its copy button) is then never drawn anew.
      */
-    const checkedAgain = (shown: RequestDetail["verification"]) => {
+    const checkedAgain = () => {
       if (model.checkError !== null) {
         return Hint(h, { tone: "destructive", class: cn("mt-3") })
           .key("check-error")
@@ -595,7 +612,7 @@ export const RequestPageNoDeps = Html.component({
       if (model.checked === null) {
         return null;
       }
-      const said = CheckAgain.one(model.checked, shown);
+      const said = CheckAgain.one(model.checked, model.checkedFrom);
       return Banner(h, {
         variant: said.tone === "default" ? "default" : said.tone,
         class: cn("mt-3 mb-0 items-start"),
@@ -687,7 +704,7 @@ export const RequestPageNoDeps = Html.component({
                     class: cn("mt-3"),
                     held,
                   }).key("reason"),
-                checkedAgain(verification),
+                checkedAgain(),
                 held &&
                   h.div
                     .key("from-the-terminal")
@@ -850,9 +867,7 @@ export const RequestPageNoDeps = Html.component({
             // released because its source no longer verifies has no verdict.
             request.verification !== null
               ? verificationCard(request, request.verification)
-              : h.div
-                  .class(cn("mb-4 empty:hidden"))
-                  .children(checkedAgain(null)),
+              : h.div.class(cn("mb-4 empty:hidden")).children(checkedAgain()),
             h.div
               .class(
                 cn("grid grid-cols-11 items-start gap-4 max-md:grid-cols-1"),

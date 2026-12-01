@@ -489,6 +489,39 @@ describe("a request's Verification card", () => {
       }),
   );
 
+  it.effect(
+    "held again for another reason says the new one, though the new verdict is read before the check's answer",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "request",
+          checkedRequest(verdict(failures.MissingHeader)),
+        ).loaded("deliveries", []);
+        s.click(
+          Locator.inside(
+            card,
+            HtmlLocator.role("button", { name: "Check this request again" }),
+          ),
+        ).expectExact(CheckRequest);
+        // Live, the check's row is pushed and the request read again with
+        // its new verdict before the check itself answers.
+        s.loaded("request", checkedRequest(verdict(failures.NoMatch)));
+        s.resolve(
+          CheckRequest,
+          RequestPageMessage.SucceededCheckRequest({
+            check: checkedAgain("held", verdict(failures.NoMatch)),
+          }),
+        );
+        const banner = Locator.attr("data-slot", "checked-again");
+        // Said against what was shown when it was asked: a reason given
+        // anew, never "the same way again".
+        s.expect(banner).toHaveText(
+          /^(?![\s\S]*the same way again)[\s\S]*Still held/,
+        );
+      }),
+  );
+
   it.effect("says plainly why it could not be checked again", () =>
     Effect.gen(function* () {
       const story = yield* Story.make(RequestPageNoDeps, props);
