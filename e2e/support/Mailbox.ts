@@ -1,6 +1,7 @@
 /**
  * The mail a hosted stack sent, read as a person reads their inbox: the
- * newest message to an address, and the six-digit code in it.
+ * newest message to an address, the six-digit code in it, or the link in
+ * an invitation.
  *
  * A stack started with a sender (`DURABLEHOOKS_MAIL_FROM`) sends account
  * mail through the local `send_email` simulator, which writes each message
@@ -10,8 +11,9 @@
  * wrote it, or even who it went to, except the words of the mail: every
  * account mail names its address in its first line ("Your code to confirm
  * <address> for Durablehooks is:"), and its code is a line of six digits on
- * its own. That is all this reads, as the documentation describes a mail;
- * it imports nothing of Durablehooks.
+ * its own; a mail with a link (an invitation to a workspace, or to sign up)
+ * has it on a line of its own too. That is all this reads, as the
+ * documentation describes a mail; it imports nothing of Durablehooks.
  *
  * Every address a hosted stage lets sign up carries the stage's name
  * (`LocalStack.addressFor`), so the mail to it is the stage's alone: a
@@ -42,9 +44,25 @@ export interface Mail {
   readonly at: number;
   /** The six digits on a line of their own, or the empty string. */
   readonly code: string;
-  /** What the code is for, by the mail's own words. */
-  readonly kind: "confirm" | "reset";
+  /** The link on a line of its own, or the empty string. */
+  readonly link: string;
+  /**
+   * What the mail is for, by its own words: a code that confirms an
+   * address or resets a password, an invitation to join a workspace, or
+   * word that the address may now sign up.
+   */
+  readonly kind: "confirm" | "reset" | "invitation" | "sign-up";
 }
+
+/** What a mail is for, by its own words. */
+const kindOf = (text: string): Mail["kind"] =>
+  text.includes("set a new password")
+    ? "reset"
+    : text.includes("to join the workspace")
+      ? "invitation"
+      : text.includes("may now create an account")
+        ? "sign-up"
+        : "confirm";
 
 const files = (kind: "text" | "html"): ReadonlyArray<string> => {
   const directory = join(folder, kind);
@@ -76,9 +94,8 @@ export const to = (address: string): ReadonlyArray<Mail> =>
       text,
       at: existsSync(path) ? statSync(path).mtimeMs : 0,
       code: /^(\d{6})$/m.exec(text)?.[1] ?? "",
-      kind: text.includes("set a new password")
-        ? ("reset" as const)
-        : ("confirm" as const),
+      link: /^(https?:\/\/\S+)$/m.exec(text)?.[1] ?? "",
+      kind: kindOf(text),
     }))
     .sort((a, b) => a.at - b.at || a.path.localeCompare(b.path));
 
@@ -90,7 +107,7 @@ export const to = (address: string): ReadonlyArray<Mail> =>
  */
 export const code = (
   address: string,
-  kind: Mail["kind"],
+  kind: "confirm" | "reset",
   options: { readonly after?: number } = {},
 ) =>
   eventually(
@@ -107,6 +124,32 @@ export const code = (
       );
     }),
     { what: `a ${kind} code mailed to ${address}`, within: "10 seconds" },
+  );
+
+/**
+ * The link in the newest mail of `kind` to `address` (an invitation, or
+ * word that it may sign up), waiting a little for it as `code` does.
+ * `after` leaves out mail written before it, in milliseconds.
+ */
+export const link = (
+  address: string,
+  kind: "invitation" | "sign-up",
+  options: { readonly after?: number } = {},
+) =>
+  eventually(
+    Effect.suspend(() => {
+      const mails = to(address).filter(
+        (mail) =>
+          mail.kind === kind &&
+          mail.link !== "" &&
+          mail.at >= (options.after ?? 0),
+      );
+      return Effect.map(
+        holds(`a ${kind} mail to ${address}`, mails, (all) => all.length > 0),
+        (all) => all[all.length - 1]?.link ?? "",
+      );
+    }),
+    { what: `a ${kind} link mailed to ${address}`, within: "10 seconds" },
   );
 
 /**

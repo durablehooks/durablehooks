@@ -19,6 +19,16 @@
  * an address, so a reload keeps it: the address a code went to may be in
  * it, a code or a password never. Switching between signing in and making
  * an account does not change the address either way.
+ *
+ * With mail, two links name an address: an invitation's
+ * (`/invitations/<id>?email=`), whose screen is shown once the person is
+ * in, and the sign-up an operator mailed (`/sign-up?email=`). The form
+ * then has that address filled in and fixed, and an invitation's says
+ * only that they were invited to a workspace (the server tells a
+ * signed-out person nothing more, and nor does this). Using a different
+ * address goes to the way in's own form, leaving the link behind. An
+ * invitation is most often for someone with no account yet, so its form
+ * starts on making one.
  */
 import { Command, Component, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
@@ -96,7 +106,7 @@ export const addressOf = (step: Step, mode: Mode): AppRoute => {
         return AppRoute.SignIn({ search: { password: "changed" } });
       }
       return mode === "sign-up"
-        ? AppRoute.SignUp()
+        ? AppRoute.SignUp({ search: {} })
         : AppRoute.SignIn({ search: {} });
   }
 };
@@ -106,7 +116,25 @@ export const SignInPageMessage = UiSchema.TaggedEnum({
   RequestedMode: { mode: Mode },
   /** A step asked for the next one. */
   RequestedStep: { step: Step },
+  /** The form asked to use another address than the link's. */
+  RequestedOtherAddress: {},
 });
+
+/** What an invitation's way in says, and nothing more. */
+export const invitedReason =
+  "You were invited to join a workspace on Durablehooks. Create an account with the address it was sent to, or sign in if you have one.";
+
+/**
+ * The address a link names for the form, on a deployment that sends mail:
+ * an invitation's, or the sign-up an operator mailed.
+ */
+export const fixedEmailOf = (route: AppRoute): string | undefined => {
+  const email =
+    route._tag === "Invitation" || route._tag === "SignUp"
+      ? route.search.email?.trim()
+      : undefined;
+  return email === undefined || email === "" ? undefined : email;
+};
 
 export const SignInPageNoDeps = Html.component({
   name: "SignInPage",
@@ -129,7 +157,10 @@ export const SignInPageNoDeps = Html.component({
   restore: false,
 }).make({
   init: ($) => ({
-    mode: $.props.route._tag === "SignUp" ? "sign-up" : "sign-in",
+    mode:
+      $.props.route._tag === "SignUp" || $.props.route._tag === "Invitation"
+        ? "sign-up"
+        : "sign-in",
     step: start,
   }),
   update: {
@@ -151,6 +182,14 @@ export const SignInPageNoDeps = Html.component({
         ).pipe(Command.asNoop),
       );
     },
+    // To the way in's own form, in the same mode: the link's address, and
+    // the invitation with it, are left behind.
+    RequestedOtherAddress: ($) =>
+      $.evolve({ step: start }).run(
+        Router.push(AppRoute, addressOf(start, $.model.mode)).pipe(
+          Command.asNoop,
+        ),
+      ),
   },
   view: (h, model) => {
     const { route, reason } = h.props;
@@ -160,6 +199,9 @@ export const SignInPageNoDeps = Html.component({
     const asked = stepAt(route) ?? model.step;
     // A step only mail can carry is not offered where none is sent.
     const step = mail === false && needsMail(asked) ? start : asked;
+    const fixedEmail = mail === true ? fixedEmailOf(route) : undefined;
+    const invited = mail === true && route._tag === "Invitation";
+    const shownReason = invited ? invitedReason : reason;
     const onEmit = {
       RequestedStep: ({ step }: { readonly step: Step }) =>
         SignInPageMessage.RequestedStep({ step }),
@@ -170,14 +212,17 @@ export const SignInPageNoDeps = Html.component({
         return SignInForm(h, {
           props: {
             mode: model.mode,
-            ...(reason === undefined ? {} : { reason }),
+            ...(shownReason === undefined ? {} : { reason: shownReason }),
             mail: mail === true,
             passwordChanged: step.passwordChanged,
+            ...(fixedEmail === undefined ? {} : { fixedEmail }),
           },
           onEmit: {
             ...onEmit,
             RequestedMode: ({ mode }) =>
               SignInPageMessage.RequestedMode({ mode }),
+            RequestedOtherAddress: () =>
+              SignInPageMessage.RequestedOtherAddress(),
           },
         });
       case "Confirm":

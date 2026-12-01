@@ -691,8 +691,26 @@ export class LogGroup extends HttpApiGroup.make("log")
     }),
   ) {}
 
+/**
+ * Whether this deployment mails the addresses an operator lets sign up:
+ * it sends mail, and knows where the dashboard is. Off, letting an
+ * address sign up sends nothing, and there is no mail to send again.
+ */
+export class SignUpMailing extends Schema.Class<SignUpMailing>(
+  "@durablehooks/api/SignUpMailing",
+)({
+  mail: Schema.Boolean,
+}) {}
+
 export class SignUpGroup extends HttpApiGroup.make("signUp")
   .add(
+    HttpApiEndpoint.get("mailing", "/sign-up/mail", {
+      success: SignUpMailing,
+    }).annotateMerge(
+      summary(
+        "Say whether letting an address sign up mails it, and so whether its mail can be sent again",
+      ),
+    ),
     HttpApiEndpoint.get("list", "/sign-up/addresses", {
       success: Schema.Array(AllowedAddress),
       error: unavailable,

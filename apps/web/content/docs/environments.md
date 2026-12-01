@@ -1,6 +1,6 @@
 ---
 title: Environments and workspaces
-description: Keeping production and staging apart, switching between environments, and who is in a workspace.
+description: Keeping production and staging apart, switching between environments, who is in a workspace, and inviting a teammate.
 ---
 
 A workspace holds environments and has members. An environment has its own
@@ -38,11 +38,40 @@ routing.
 ## Members
 
 **Settings**, **Members**, lists the people in the workspace, with each one's
-**Role** and when they **Joined**.
+**Role** and when they **Joined**. A workspace's creator is its **Owner**.
+An **Admin** may invite people as an owner may; a **Member** may not.
+
+### Inviting a teammate
+
+As an owner or an admin, open **Settings**, **Members**. Type the person's
+email address, choose a role, and choose **Invite**. You can give any role
+up to your own: an admin cannot invite an owner. They are mailed a link to
+join, which works for 7 days.
+
+The invitation is listed under **Pending invitations** until it is
+answered. **Send again** mails it once more, and it works for 7 days from
+then; an address is mailed at most three invitations an hour. **Revoke**
+asks first, then stops the link working.
+
+If the screen says the invitation stands but its mail could not be sent,
+choose **Send again** in a moment.
+
+### Accepting an invitation
+
+Open the link in the mail. Sign in, or create an account, with the address
+the mail was sent to: the form fills it in for you, and an invited address
+may create an account even where sign-up is otherwise closed. The page then
+says who invited you, to which workspace and with what role. **Accept**
+takes you into the workspace; **Decline** turns it down.
+
+Signed in with another address, the link says **There is no invitation
+here for this account**: choose **Sign out**, and sign in with the invited
+one. An invitation that has expired, been revoked, or been answered says
+so; ask whoever invited you to send it again.
 
 :::Callout{tone="note"}
-Inviting someone to a workspace is not available yet, and creating a
-workspace is done from the CLI.
+Invitations are sent from the dashboard only. Creating a workspace is done
+from the CLI.
 :::
 
 ## From the terminal

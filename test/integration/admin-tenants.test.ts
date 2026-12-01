@@ -219,6 +219,7 @@ test(
       reason: "invited by sales",
     });
     // No mail on this stack: nothing is sent, and sending again is not there.
+    const mailing = yield* admin(cookie, "/v1/sign-up/mail");
     const again = yield* admin(cookie, "/v1/sign-up/addresses/invite", {
       email: added,
     });
@@ -233,6 +234,7 @@ test(
     });
 
     expect(before.status).toBe(403);
+    expect(json(mailing)).toEqual({ mail: false });
     expect(json(allowed)).toMatchObject({ email: added, mail: null });
     expect(again.status).toBe(404);
     expect(json(again)).toMatchObject({ _tag: "MailOff" });

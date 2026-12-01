@@ -25,11 +25,17 @@ export class Failure extends Schema.TaggedError<Failure>()("Failure", {
 
 const reasonOf = (error: unknown): FailureReason => {
   if (Predicate.isTagged(error, "Unauthorized")) return "signed-out";
-  if (Predicate.isTagged(error, "Forbidden")) return "forbidden";
+  if (
+    Predicate.isTagged(error, "Forbidden") ||
+    Predicate.isTagged(error, "AddressNotConfirmed")
+  ) {
+    return "forbidden";
+  }
   if (
     Predicate.isTagged(error, "RequestNotFound") ||
     Predicate.isTagged(error, "DeliveryNotFound") ||
-    Predicate.isTagged(error, "ApiKeyNotFound")
+    Predicate.isTagged(error, "ApiKeyNotFound") ||
+    Predicate.isTagged(error, "InvitationNotFound")
   ) {
     return "not-found";
   }

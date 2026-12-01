@@ -18,3 +18,9 @@ export const KeysTag = Query.Tag("keys");
 export const DeliveriesTag = Query.Tag("deliveries");
 /** The routing an environment has applied. */
 export const RoutingTag = Query.Tag("routing");
+/**
+ * Invitations to a workspace: those it has pending, and the one a person
+ * was sent. Inviting, sending again, revoking, accepting and declining
+ * change them.
+ */
+export const InvitationsTag = Query.Tag("invitations");

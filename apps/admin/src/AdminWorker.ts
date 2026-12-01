@@ -90,6 +90,7 @@ import {
   overviewDeadLetters,
   overviewStorage,
   overviewWorkspaces,
+  SignUpMailing,
   WorkspaceUsageNotFound,
 } from "@durablehooks/api/AdminApi";
 import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
@@ -674,6 +675,15 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
 
     const signUp = HttpApiBuilder.group(AdminApi, "signUp", (handlers) =>
       handlers
+        .handle("mailing", () =>
+          asOperator(() =>
+            Effect.succeed(
+              new SignUpMailing({
+                mail: Option.isSome(mailer) && Option.isSome(dashboard),
+              }),
+            ),
+          ),
+        )
         .handle("list", () =>
           asOperator((operator) => signUpAllowlist.list(operator)),
         )

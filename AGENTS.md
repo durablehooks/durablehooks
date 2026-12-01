@@ -298,8 +298,27 @@ else (`/device?user_code=...`, an environment's page) the address is left
 alone and the step is the way in's Model, so once signed in the person is
 where they were going. `Fields.ts` is what the steps draw alike (the code's
 field, the alert and status lines). With mail off it is the form alone,
-as it was before mail. A new way in (an invitation, a passkey) is a step,
-or a part of the form, added the same way.
+as it was before mail. A new way in (a passkey) is a step, or a part of
+the form, added the same way. Two links name an address, and with mail
+the form shows it filled in and read-only (`fixedEmail`, from
+`fixedEmailOf`), with "Use a different address", which goes to the way
+in's own form and leaves the link behind: an invitation's
+(`/invitations/<id>?email=`, where the form starts on making an account
+and says only that they were invited) and the sign-up an operator mailed
+(`/sign-up?email=`).
+
+Invitations (only with mail): Settings' Members (`SettingsPage.ts`) reads
+the viewer's role off `ListMembers` (`domain/Invitations.ts`, `roleOf`)
+and, for an owner or an admin, draws `InvitationsSection.ts` around the
+members' table (its `members` slot): the form that invites with a role
+they may give (a native `select`, read on submit), what each answer
+means, and the pending list with Send again and Revoke (asked first).
+`App.ts` shows anyone signed in at `/invitations/<id>`
+`pages/invitations/InvitationPage.ts`: Accept (to the workspace's first
+environment) and Decline, each ended state in words, and for any other
+account "There is no invitation here for this account" with Sign out,
+which leaves the address as it is so the way in shows at the same link.
+With mail off it is the page that is not there.
 
 Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
@@ -529,7 +548,8 @@ tests set. The API, ingest and admin Workers all read that switch.
   sending again and a reset only where `GET /v1/sign-in` says `mail`
   (`pages/signin/`); a code and a password are `Schema.Redacted` from the
   moment the form is read, and the address may be in the address bar.
-- **Invitations.** Only with mail. A member whose role lets them
+- **Invitations.** Only with mail; the dashboard's screens are in
+  "Inside the dashboard". A member whose role lets them
   (`WorkspaceRole`: an owner or an admin; this deployment has the
   organization plugin's three default roles and no others) invites an
   address with a role no higher than their own, at
@@ -749,7 +769,10 @@ tests set. The API, ingest and admin Workers all read that switch.
   `sign-up.allow`; a mail that did not go leaves the address added, says
   so in the answer (`mail`) and fails that row of the log. The operator
   can send it again (`POST /v1/sign-up/addresses/invite`,
-  `sign-up.invite-again`), within the same three an hour. With mail, a sign-up is
+  `sign-up.invite-again`), within the same three an hour. The control
+  plane's Sign-up asks `GET /v1/sign-up/mail` (`SignUpMailing`) whether
+  mail is sent, says whether an address's mail went, and offers "Send the
+  mail again" only then. With mail, a sign-up is
   also asked in a `before` hook, so one that may not is a 403 rather than
   Better Auth's answer for an address that has an account (the next note
   of the traps). A new session: any account

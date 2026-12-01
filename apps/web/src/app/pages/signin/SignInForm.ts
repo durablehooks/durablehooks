@@ -11,6 +11,11 @@
  * confirmed yet, sends a code, and the form asks the way in for the step
  * that takes it. It also offers a reset of a forgotten password, which
  * only mail can carry.
+ *
+ * A link can name the address the form is for: an invitation's, or the
+ * sign-up an operator mailed. The way in then gives it as `fixedEmail`,
+ * and the form shows it, filled in and not to be changed there, with a
+ * way to use a different one, which the way in decides where leads.
  */
 import { Command, Component, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
@@ -38,6 +43,8 @@ export const SignInFormEvents = UiSchema.TaggedEnum({
   RequestedMode: { mode: Mode },
   /** The way in should move on: to a code, or to a forgotten password. */
   RequestedStep: { step: Step },
+  /** The person wants another address than the one the link named. */
+  RequestedOtherAddress: {},
 });
 
 export const SignInFormMessage = UiSchema.TaggedEnum({
@@ -51,6 +58,7 @@ export const SignInFormMessage = UiSchema.TaggedEnum({
   SucceededSendCode: { email: Schema.String },
   ClickedSwitchMode: { mode: Mode },
   ClickedForgotPassword: {},
+  ClickedOtherAddress: {},
   // Signing in sends nothing: the session's query is read again, and the
   // dashboard shows what the person came for.
 });
@@ -123,6 +131,11 @@ export const SignInFormNoDeps = Html.component({
     mail: Schema.Boolean,
     /** Set after a reset: the new password is in place. */
     passwordChanged: Schema.Boolean,
+    /**
+     * The address a link named, shown filled in and not to be changed
+     * here. Absent, the person types one.
+     */
+    fixedEmail: Schema.optional(Schema.String),
   }),
   // The fields are read when the form is submitted and never kept: a
   // password does not belong in the Model, the log or the history.
@@ -144,12 +157,14 @@ export const SignInFormNoDeps = Html.component({
       $.evolve({ error: null }).emit(SignInFormEvents.RequestedMode({ mode })),
     ClickedForgotPassword: ($) =>
       $.emit(SignInFormEvents.RequestedStep({ step: Step.ForgotPassword() })),
+    ClickedOtherAddress: ($) =>
+      $.evolve({ error: null }).emit(SignInFormEvents.RequestedOtherAddress()),
   },
   head: ({ props }) => [
     Head.title(props.mode === "sign-in" ? "Sign in" : "Create an account"),
   ],
   view: (h, model) => {
-    const { reason, mode, mail, passwordChanged } = h.props;
+    const { reason, mode, mail, passwordChanged, fixedEmail } = h.props;
     const signingUp = mode === "sign-up";
     const busy = h.isRunning(SubmitCredentials);
 
@@ -173,8 +188,9 @@ export const SignInFormNoDeps = Html.component({
           .children("Your password was changed. Sign in with the new one."),
       h.form
         // A new form for each mode, so nothing typed in one is sent by
-        // the other.
-        .key(mode)
+        // the other; and for a fixed address, which arrives once the way in
+        // knows whether mail is sent.
+        .key(`${mode}:${fixedEmail ?? ""}`)
         .class(cn("flex flex-col gap-3 text-left"))
         .on("submit", ({ entries }) =>
           SignInFormMessage.SubmittedForm({
@@ -188,27 +204,43 @@ export const SignInFormNoDeps = Html.component({
         .children(
           signingUp &&
             Field(h, "name", "Name", { type: "text", autocomplete: "name" }),
-          Field(h, "email", "Email", {
-            type: "email",
-            autocomplete: "email",
-            placeholder: "you@company.com",
-          }),
+          fixedEmail === undefined
+            ? Field(h, "email", "Email", {
+                type: "email",
+                autocomplete: "email",
+                placeholder: "you@company.com",
+              })
+            : // Read-only, so it is sent with the form and never typed over.
+              Field(h, "email", "Email", {
+                type: "email",
+                autocomplete: "email",
+                readonly: "",
+                value: fixedEmail,
+              }),
           Field(h, "password", "Password", {
             type: "password",
             autocomplete: signingUp ? "new-password" : "current-password",
             minlength: "8",
           }),
-          mail &&
-            !signingUp &&
+          ((mail && !signingUp) || fixedEmail !== undefined) &&
             h.div
-              .key("forgot")
-              .class(cn("-mt-1 flex justify-end text-xs"))
+              .key("below-email")
+              .class(cn("-mt-1 flex gap-3 text-xs"))
               .children(
-                TextButton(
-                  h,
-                  "Forgot your password?",
-                  SignInFormMessage.ClickedForgotPassword(),
-                ),
+                fixedEmail !== undefined &&
+                  TextButton(
+                    h,
+                    "Use a different address",
+                    SignInFormMessage.ClickedOtherAddress(),
+                  ),
+                h.span.class(cn("flex-1")),
+                mail &&
+                  !signingUp &&
+                  TextButton(
+                    h,
+                    "Forgot your password?",
+                    SignInFormMessage.ClickedForgotPassword(),
+                  ),
               ),
           model.error !== null && Problem(h, model.error),
           Button(h, {

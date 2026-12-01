@@ -45,10 +45,10 @@ describe("App", () => {
       expect(signIn?.props).toEqual({ route: overview });
       expect(Scene.children(s.view, EnvironmentPage)).toEqual([]);
 
-      const signUp = yield* open(AppRoute.SignUp());
+      const signUp = yield* open(AppRoute.SignUp({ search: {} }));
       signUp.loaded("viewer", Viewer.SignedOut());
       expect(Scene.children(signUp.view, SignInPage)[0]?.props).toEqual({
-        route: AppRoute.SignUp(),
+        route: AppRoute.SignUp({ search: {} }),
       });
 
       // Sent to approve a code, they are told why they are asked to sign in.

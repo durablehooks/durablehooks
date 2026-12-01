@@ -541,6 +541,7 @@ test(
       });
     const su = address("su");
 
+    const mailing = yield* admin("/v1/sign-up/mail");
     const allowed = yield* admin("/v1/sign-up/addresses", { email: su });
     const mail = Mailbox.newest(su, "sign-up");
     const again = yield* admin("/v1/sign-up/addresses/invite", { email: su });
@@ -552,6 +553,7 @@ test(
     ).items.filter((entry) => entry.target?.id === su);
 
     expect(signedIn.status).toBe(200);
+    expect(mailing.body).toEqual({ mail: true });
     expect(allowed.status).toBe(200);
     expect(allowed.body).toMatchObject({ email: su, mail: "sent" });
     expect(mail.link).toBe(

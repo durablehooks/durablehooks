@@ -3,7 +3,9 @@
  * ordinary account cannot sign in there, and is told exactly what a wrong
  * password is told, so the door does not say who is an operator. The
  * operator signs in, is shown the control plane, which opens on the
- * Overview of every tenant, finds their own sign-in in the operator log, lets a new address sign up, which can then make an
+ * Overview of every tenant, finds their own sign-in in the operator log,
+ * lets a new address sign up, which is mailed a link that opens the
+ * dashboard's sign-up with the address filled in and can then make an
  * account on the public site, and signs out.
  *
  * The documented promises: the control plane is its own Worker on its own
@@ -251,7 +253,27 @@ inChrome(
         "[data-slot=allow-form]",
       );
       yield* page.says(`${invited} can now create an account.`);
+      // This stack sends mail, so the address is mailed a link to sign up,
+      // and the screen says it went.
+      yield* page.says("A mail with a link to sign up was sent to it.");
       yield* page.says(`Added by ${operatorOf(hosted.name)}`);
+      yield* page.says("Send the mail again");
+
+      // The mail's link opens the dashboard's sign-up with the address
+      // filled in, in a browser of its own: locally a cookie reaches every
+      // port, and the operator's would sign this one in.
+      const link = yield* Mailbox.link(invited, "sign-up");
+      expect(link).toBe(
+        `${hosted.webUrl}/app/sign-up?email=${encodeURIComponent(invited)}`,
+      );
+      const signUpPage = yield* Chrome.launch(chromePath);
+      yield* signUpPage.navigate(link);
+      yield* signUpPage.says("Create your account");
+      expect(
+        yield* signUpPage.evaluate(
+          `(() => { const input = document.querySelector("form input[name=email]"); return input.readOnly && input.value; })()`,
+        ),
+      ).toBe(invited);
       expect((yield* site.signUp(account)).status).toBe(200);
 
       // Which the log records, with the reason given; beside it, the mail

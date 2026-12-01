@@ -137,7 +137,9 @@ describe("the way in's addresses", () => {
     ]) {
       expect(stepAt(addressOf(step, "sign-in"))).toEqual(step);
     }
-    expect(addressOf(start, "sign-up")).toEqual(AppRoute.SignUp());
+    expect(addressOf(start, "sign-up")).toEqual(
+      AppRoute.SignUp({ search: {} }),
+    );
     expect(AppRoute.print(addressOf(Step.Confirm({ email }), "sign-in"))).toBe(
       "/sign-in/confirm?email=mara%40acme.test",
     );
@@ -197,7 +199,7 @@ describe("SignInPage", () => {
     "with mail on, offers a reset, and shows the step its address names",
     () =>
       Effect.gen(function* () {
-        const s = yield* open(AppRoute.SignUp());
+        const s = yield* open(AppRoute.SignUp({ search: {} }));
         s.loaded("methods", mailOn);
         expect(Scene.children(s.view, SignInForm)[0]?.props).toEqual({
           mode: "sign-up",
@@ -235,7 +237,7 @@ describe("SignInPage", () => {
 
   it.effect("on its own addresses, moves the address with each step", () =>
     Effect.gen(function* () {
-      const s = yield* open(AppRoute.SignUp());
+      const s = yield* open(AppRoute.SignUp({ search: {} }));
       s.loaded("methods", mailOn);
 
       s.childEmit(

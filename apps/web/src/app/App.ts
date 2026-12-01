@@ -20,6 +20,7 @@ import { GetViewer } from "./queries/GetViewer.ts";
 import { DevicePage } from "./pages/device/DevicePage.ts";
 import { EnvironmentPage } from "./pages/EnvironmentPage.ts";
 import { HomePage } from "./pages/home/HomePage.ts";
+import { InvitationPage } from "./pages/invitations/InvitationPage.ts";
 import { SignInPage } from "./pages/signin/SignInPage.ts";
 import { AppRoute, href } from "./routes.ts";
 
@@ -115,6 +116,19 @@ export const AppNoDeps = Html.component({
           case "ForgotPassword":
           case "ResetPassword":
             return HomePage(h, { key: "home", props: { viewer } });
+          // The link in an invitation's mail. With sign-in off there are no
+          // accounts to invite, so no invitations: the address is not there.
+          case "Invitation":
+            return viewer._tag === "SignedIn"
+              ? InvitationPage(h, {
+                  key: `invitation:${route.params.invitationId}`,
+                  props: { route, email: viewer.person.email },
+                })
+              : message(
+                  "Page not found",
+                  "There is nothing at this address.",
+                  "Open the dashboard",
+                );
           case "Device":
             return viewer._tag === "SignedIn"
               ? DevicePage(h, {

@@ -5,6 +5,7 @@
  * and what it asks for.
  */
 import { describe, expect } from "bun:test";
+import { SignInMethods } from "@durablehooks/api/Api";
 import { it } from "@durablehooks/testing/it";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { Member } from "@durablehooks/tenancy/domain/Member";
@@ -47,11 +48,13 @@ describe("SettingsPage", () => {
         environment: production,
         environments: [production, staging],
       },
+      viewerId: "user_1",
     });
 
   it.effect("lists the workspace's members with their roles", () =>
     Effect.gen(function* () {
       const s = yield* open("members");
+      s.loaded("methods", new SignInMethods({ mail: false, passkeys: false }));
       s.loaded("members", [
         new Member({
           userId: Schema.decodeUnknownSync(Member.fields.userId)("user_1"),
@@ -91,6 +94,7 @@ describe("SettingsPage", () => {
         now,
         ingest,
         place: null,
+        viewerId: null,
       });
 
       s.expect(Locator.text("Local environment")).toExist();

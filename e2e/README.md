@@ -100,9 +100,11 @@ six-digit code and gives no session until it is entered, and a forgotten
 password is reset with a code. The local simulator writes each mail to
 `.alchemy/local/email/` (its text under `text/`, its HTML under `html/`),
 before the request that sent it is answered. `support/Mailbox.ts` reads
-them as a person reads an inbox: the newest mail to an address, and the
-six digits on a line of their own. It knows a mail only by its words: its
-first line names the address it went to.
+them as a person reads an inbox: the newest mail to an address, the six
+digits on a line of their own, and in an invitation to a workspace or word
+that an address may sign up, the link on a line of its own
+(`Mailbox.link`). It knows a mail only by its words: its first line names
+the address it went to, and what it says tells its kind.
 
 The folder is every stage's, and nothing in a file names the stage that
 wrote it. So every address a hosted stage lets sign up, its operator's and
@@ -327,6 +329,7 @@ be seen from outside are written this way too.
 | `local/docs`                | a reader searches the docs from the keyboard, lands on a page and heading, and copies a command, in Chrome                                                                          |
 | `hosted/first-login`        | an owner's first `dh login`, confirming their address with the mailed code                                                                                                          |
 | `hosted/sign-in-page`       | approving `dh login` in the dashboard, in Chrome: sign-up and the mailed code, a stranger, Deny, a bad code, signing out, its headers; a forgotten password reset by a code         |
+| `hosted/invitations`        | an owner invites from Members; the person follows the mailed link, signs up with the address fixed, enters the code, accepts; a revoked one, and another account at its link        |
 | `hosted/dashboard`          | a new person signs up in the dashboard, in Chrome: the workspace and environment made for them, a first webhook, a key, members, signing out                                        |
 | `hosted/login-edge-cases`   | deny, a code approved twice, another client id, signed in already, sign-in off                                                                                                      |
 | `hosted/closed-door`        | no credentials and made-up ones on every route `dh` uses; ingest's own door                                                                                                         |
