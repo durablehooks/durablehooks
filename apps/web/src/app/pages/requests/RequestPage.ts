@@ -731,7 +731,7 @@ export const RequestPageNoDeps = Html.component({
     const everyCheck = (
       verification: NonNullable<RequestDetail["verification"]>,
     ) => {
-      const shown = Verdict.checkedAs(verification.scheme);
+      const shown = Verdict.checkedAs(verification.scheme, verification.check);
       return [
         h.h3
           .class(cn("mb-1.5 text-xs font-medium text-muted-foreground"))
@@ -1108,13 +1108,19 @@ export const RequestPageNoDeps = Html.component({
         model.deliveryError?.deliveryId === lane.deliveryId
           ? model.deliveryError.message
           : null;
-      const run = layout(shown)
-        .lanes.find((each) => each.lane.deliveryId === lane.deliveryId)
-        ?.drawn.find(
-          (step) =>
-            step._tag === "Run" &&
-            step.attempts.some((one) => one.attemptId === attempt.attemptId),
-        );
+      // Only the axis draws a run as one bar: the panel, which has no
+      // axis, lists each attempt, so it says nothing of a run.
+      const run = inPanel
+        ? undefined
+        : layout(shown)
+            .lanes.find((each) => each.lane.deliveryId === lane.deliveryId)
+            ?.drawn.find(
+              (step) =>
+                step._tag === "Run" &&
+                step.attempts.some(
+                  (one) => one.attemptId === attempt.attemptId,
+                ),
+            );
       return [
         AttemptCard(h, {
           found,

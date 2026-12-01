@@ -365,7 +365,7 @@ describe("Migrations", () => {
   );
 
   it.effect(
-    "the overview counts retrying deliveries off the index of pending ones, and reads each destination's last attempt by its own indexes, with no statistics gathered",
+    "the overview counts pending and retrying deliveries off the index of pending ones, and reads each destination's last attempt by primary keys, or by its own indexes, with no statistics gathered",
     () =>
       Effect.gen(function* () {
         const db = yield* BunDrizzle.makeWithDefaults({ relations });
@@ -397,9 +397,9 @@ describe("Migrations", () => {
           FROM deliveries WHERE attempt_count > 0
         `;
 
-        const retryingPlan = yield* planOf(
+        const pendingPlan = yield* planOf(
           db,
-          DeliveryRepositorySqlite.retryingStatement(1000),
+          DeliveryRepositorySqlite.pendingStatement(1000),
         );
         const beyondPlan = yield* planOf(
           db,
@@ -407,8 +407,13 @@ describe("Migrations", () => {
         );
         const lastQuery = DeliveryRepositorySqlite.lastAttemptQuery(db, "app");
         const lastPlan = yield* planOf(db, lastQuery.getSQL());
+        const latestQuery = DeliveryRepositorySqlite.latestAttemptQuery(
+          db,
+          "app",
+        );
+        const latestPlan = yield* planOf(db, latestQuery.getSQL());
 
-        for (const plan of [retryingPlan, beyondPlan]) {
+        for (const plan of [pendingPlan, beyondPlan]) {
           expect(plan.join("\n")).toContain("deliveries_pending_due_at");
           expect(plan.join("\n")).not.toContain("deliveries_status_");
           expect(plan.join("\n")).not.toMatch(/SCAN deliveries$/m);
@@ -416,6 +421,13 @@ describe("Migrations", () => {
         expect(lastPlan.join("\n")).toContain("deliveries_destination_id");
         expect(lastPlan.join("\n")).toContain("attempts_delivery_id");
         expect(lastPlan.join("\n")).not.toMatch(/SCAN (deliveries|attempts)$/m);
+        expect(latestPlan.join("\n")).toMatch(
+          /SEARCH destination_attempts USING INDEX sqlite_autoindex_destination_attempts_1/,
+        );
+        expect(latestPlan.join("\n")).toMatch(
+          /SEARCH attempts USING INDEX sqlite_autoindex_attempts_1/,
+        );
+        expect(latestPlan.join("\n")).not.toMatch(/SCAN /);
 
         const repository = yield* Effect.provide(
           Effect.gen(function* () {
@@ -425,27 +437,46 @@ describe("Migrations", () => {
             Layer.provide(Layer.succeed(Database, db)),
           ),
         );
-        const all = yield* repository.retryingByDestination(2000);
+        const all = yield* repository.pendingByDestination(2000);
         expect(all.more).toBe(false);
-        // Pending and tried: i % 3 != 0 and i % 4 in {0, 1}.
-        const expected = (even: boolean) =>
+        // Pending: i % 3 != 0; and tried: i % 4 in {0, 1}.
+        const pending = (even: boolean) =>
           Array.from({ length: 2000 }, (_, at) => at + 1).filter(
-            (i) => i % 3 !== 0 && i % 4 < 2 && (i % 2 === 0) === even,
+            (i) => i % 3 !== 0 && (i % 2 === 0) === even,
           );
+        const retrying = (even: boolean) =>
+          pending(even).filter((i) => i % 4 < 2);
         expect(
-          all.destinations.map((row) => [
+          all.rows.map((row) => [
             row.destination,
+            row.source,
+            row.pending,
             row.retrying,
-            DateTime.toEpochMillis(row.nextAttemptAt),
+            row.nextAttemptAt === null
+              ? null
+              : DateTime.toEpochMillis(row.nextAttemptAt),
           ]),
         ).toEqual([
-          ["app", expected(true).length, 5000 - Math.max(...expected(true))],
-          ["crm", expected(false).length, 5000 - Math.max(...expected(false))],
+          [
+            "app",
+            null,
+            pending(true).length,
+            retrying(true).length,
+            5000 - Math.max(...retrying(true)),
+          ],
+          [
+            "crm",
+            null,
+            pending(false).length,
+            retrying(false).length,
+            5000 - Math.max(...retrying(false)),
+          ],
         ]);
-        const capped = yield* repository.retryingByDestination(10);
+        const capped = yield* repository.pendingByDestination(10);
         expect(capped.more).toBe(true);
-        // The newest delivery to app that was tried: 2000 is pending and
-        // tried (2000 % 4 = 0).
+        // None of these attempts was recorded through the repository, so
+        // none is in destination_attempts: the newest delivery to app that
+        // was tried stands in, 2000, pending and tried (2000 % 4 = 0).
         const last = yield* repository.lastAttemptTo("app");
         expect(last.pipe(Option.map((attempt) => attempt.deliveryId))).toEqual(
           Option.some(DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N0002000")),

@@ -273,6 +273,22 @@ describe("the timeline's states", () => {
   );
 
   it.effect(
+    "beside a list, which has no axis, a run's attempt says nothing of a bar",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(RequestPageNoDeps, {
+          ...props({ attempt: attemptId(5, 3) }),
+          layout: "panel" as const,
+        });
+        s.loaded("request", checkedRequest(verdict(passed())))
+          .loaded("timeline", failedThenReplayed())
+          .loaded("attempt", timedOut(3));
+        s.expect(attemptCard).toExist();
+        s.expect(Locator.attr("data-slot", "run")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
     "a machine's delivery: the wait for it, and one still waiting",
     () =>
       Effect.gen(function* () {

@@ -282,9 +282,11 @@ signatures until the old one ends.
   arrival, under the scheme routing gives the source now (else the one it
   was checked as, if a preset), and is sent nowhere; it says "This secret
   verifies this request." or the reason, with the steps. One that passes,
-  on a held request, is offered **Set as <source>'s secret and check
-  again**, which tries it again, sets it as the only secret and checks
-  the request again (`pages/requests/TrySecret.ts`). Under it, folded as
+  on a held request, once routing is read, is offered **Set as <source>'s
+  secret and check again**, which tries it again, sets it with the one it
+  replaces still accepted for a day (as a roll keeps one: one request
+  passing says nothing of other senders) and checks the request again
+  (`pages/requests/TrySecret.ts`). Under it, folded as
   "Use the terminal instead", the commands: `dh requests verify <id>`,
   and `dh verify --as <preset> --secret-env <SOURCE>_SECRET --at
 <arrival> -H ... -d @body.json`, and a link to the CLI's docs.

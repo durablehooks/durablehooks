@@ -89,18 +89,21 @@ export class DeliveryRepository extends Context.Service<
     readonly pendingCount: Effect.Effect<number, PersistenceError>;
 
     /**
-     * Of the `limit` pending deliveries soonest due, those with attempts
-     * behind them (retrying), by destination: how many, and the earliest
-     * `readyAt` among them. `more` when there were more pending than
-     * `limit`, so a count may be short. Reads no more than `limit` rows
-     * however many are pending.
+     * Of the `limit` pending deliveries soonest due, how many there are by
+     * destination and source, and of them those with attempts behind them
+     * (retrying), with the earliest `readyAt` among those (`null` when
+     * none is). `more` when there were more pending than `limit`, so a
+     * count may be short. Reads no more than `limit` rows however many are
+     * pending.
      */
-    readonly retryingByDestination: (limit: number) => Effect.Effect<
+    readonly pendingByDestination: (limit: number) => Effect.Effect<
       {
-        readonly destinations: ReadonlyArray<{
+        readonly rows: ReadonlyArray<{
           readonly destination: string;
+          readonly source: string | null;
+          readonly pending: number;
           readonly retrying: number;
-          readonly nextAttemptAt: DateTime.Utc;
+          readonly nextAttemptAt: DateTime.Utc | null;
         }>;
         readonly more: boolean;
       },
@@ -108,10 +111,11 @@ export class DeliveryRepository extends Context.Service<
     >;
 
     /**
-     * The last attempt of the newest delivery to `destination` that has
-     * had one, whenever it was. `None` if none of its deliveries has been
-     * tried. Reads its deliveries newest first, past only those not yet
-     * tried, and then that one delivery's attempts.
+     * The latest attempt at `destination`, whichever of its deliveries it
+     * was of: the one that started last. `None` if none of its deliveries
+     * has been tried. One lookup, kept as attempts are recorded; for a
+     * destination tried only before that was kept, the last attempt of
+     * its newest delivery that has had one.
      */
     readonly lastAttemptTo: (
       destination: string,

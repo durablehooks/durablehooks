@@ -27,6 +27,7 @@ export const HealthStatus = <M>(
     ),
   })
     .attr("data-health", state)
+    .attr("title", DestinationHealth.explain(state))
     .children(
       Dot(h, { tone: DestinationHealth.tone(state) }),
       DestinationHealth.label(state),

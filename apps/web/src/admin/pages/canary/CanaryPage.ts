@@ -116,6 +116,12 @@ const isListVerdict = Schema.is(CanaryListVerdict);
 /** Each event's link, by the event, for J and K to move focus to. */
 const RowRef = Html.ref("CanaryEventRow", "a");
 
+/**
+ * The list itself, where focus goes back to when the panel closes and the
+ * event's row is not on the page shown (paging keeps an event open).
+ */
+const ListRef = Html.ref("CanaryEventsList", "table");
+
 /** The events of the page read, as `#lib/selection` moves through them. */
 const rowsOf = (
   page: AsyncResult.AsyncResult<
@@ -241,14 +247,17 @@ export const CanaryPageNoDeps = Html.component({
   }),
   update: {
     // Opening an event, and closing it, is a step of history; moving the
-    // panel to another is not, so Back closes it.
+    // panel to another is not, by a key or a click, so Back closes it.
     ClickedEvent: ($, { eventId }) =>
       $.evolve({ cursor: eventId }).run(
         Router.patchSearch(
           AdminRoute,
           $.props.route,
           { event: eventId },
-          { history: "push" },
+          {
+            history:
+              $.props.route.search.event === undefined ? "push" : "replace",
+          },
         ).pipe(Command.asNoop),
       ),
     ClosedEvent: ($) => {
@@ -262,10 +271,13 @@ export const CanaryPageNoDeps = Html.component({
               { event: undefined },
               { history: "push" },
             ).pipe(Command.asNoop),
-            // Back on its row, so Enter opens it again.
-            HtmlCommand.Focus.make({ ref: RowRef.at(open) }).pipe(
-              Command.asNoop,
-            ),
+            // Back on its row, so Enter opens it again; or, paged away
+            // from it, on the list, never on nothing.
+            HtmlCommand.Focus.make({
+              ref: rowsOf($.queries.events).some((row) => row.key === open)
+                ? RowRef.at(open)
+                : ListRef,
+            }).pipe(Command.asNoop),
           );
     },
     PressedNext: ($) => {
@@ -816,19 +828,22 @@ export const CanaryPageNoDeps = Html.component({
                       Pager(h, { newest: listHref(search, {}), older: null }),
                   ]
                 : [
-                    Table(h).children(
-                      TableHeader(h).children(
-                        h.tr.children(
-                          TableHead(h).children("Sent"),
-                          TableHead(h, { hideBelow: "sm" }).children(
-                            "Scenario",
+                    Table(h)
+                      .ref(ListRef)
+                      .attr("tabindex", "-1")
+                      .children(
+                        TableHeader(h).children(
+                          h.tr.children(
+                            TableHead(h).children("Sent"),
+                            TableHead(h, { hideBelow: "sm" }).children(
+                              "Scenario",
+                            ),
+                            TableHead(h).children("Verdict"),
+                            TableHead(h).children("Finding"),
                           ),
-                          TableHead(h).children("Verdict"),
-                          TableHead(h).children("Finding"),
                         ),
+                        TableBody(h).children(page.events.map(eventRow)),
                       ),
-                      TableBody(h).children(page.events.map(eventRow)),
-                    ),
                     SplitKeys(h, { class: cn("mx-4 mb-2.5") }),
                     Pager(h, {
                       newest:

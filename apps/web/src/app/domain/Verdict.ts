@@ -135,7 +135,14 @@ export const verifyOf = (written: unknown): Presets.Verify | undefined =>
  * pattern's case: "Preset · HMAC signature in stripe-signature · within 5
  * minutes".
  */
-export const shownOf = (verify: Presets.Verify): SchemeShown => {
+export const shownOf = (verify: Presets.Verify): SchemeShown =>
+  shownWith(verify, Presets.resolve(verify).toleranceSeconds);
+
+/** As `shownOf`, with the time allowed said as given, or not at all. */
+const shownWith = (
+  verify: Presets.Verify,
+  toleranceSeconds: number | undefined,
+): SchemeShown => {
   const scheme = Presets.resolve(verify);
   const preset = Option.getOrUndefined(scheme.preset);
   const what = patternWords(scheme.pattern) ?? scheme.pattern;
@@ -147,9 +154,9 @@ export const shownOf = (verify: Presets.Verify): SchemeShown => {
     caption: [
       preset === undefined ? "Configured in routing" : "Preset",
       `${what}${reads}`,
-      scheme.toleranceSeconds === undefined
+      toleranceSeconds === undefined
         ? undefined
-        : `within ${duration(scheme.toleranceSeconds)}`,
+        : `within ${duration(toleranceSeconds)}`,
     ]
       .filter((part) => part !== undefined)
       .join(" · "),
@@ -159,16 +166,27 @@ export const shownOf = (verify: Presets.Verify): SchemeShown => {
 /**
  * How a request's card shows the scheme it was checked as: a preset as
  * the registry has it, and a pattern written out, which the request names
- * only by its pattern, by that.
+ * only by its pattern, by that. The request names a preset only by its
+ * name, though routing may have changed the time it allows, so the time
+ * is the one its check read the timestamp with (`check`), and is not said
+ * when the check has no such step.
  */
-export const checkedAs = (scheme: string): SchemeShown =>
+export const checkedAs = (scheme: string, check?: Check): SchemeShown =>
   isPresetName(scheme)
-    ? shownOf(scheme)
+    ? shownWith(scheme, toleranceOf(check))
     : {
         name: scheme,
         title: patternWords(scheme) ?? scheme,
         caption: "Configured in routing",
       };
+
+/** The time a check allowed a timestamp, if it read one. */
+const toleranceOf = (check: Check | undefined): number | undefined => {
+  for (const step of check?.steps ?? []) {
+    if (step._tag === "TimestampWithin") return step.toleranceSeconds;
+  }
+  return undefined;
+};
 
 const keyWords = (label: KeyLabel): string =>
   label.lastFour === "" ? "the secret" : `the secret ending ${label.lastFour}`;

@@ -6,9 +6,10 @@
  *
  * It reads a bounded number of small rows whatever the environment's
  * traffic, so it is safe to ask for often. Beside the counts, how each
- * destination stands now: its deliveries retrying, read among the
- * `retryingReadCap` pending soonest due, and its last attempt, two small
- * reads per destination (`DeliveryRepository.lastAttemptTo`).
+ * destination and source stands now: its deliveries pending and retrying,
+ * read among the `retryingReadCap` pending soonest due, and each
+ * destination's latest attempt, one lookup each
+ * (`DeliveryRepository.lastAttemptTo`).
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Duration, Effect, Layer, Option } from "effect";
@@ -89,8 +90,7 @@ export class ActivityOverview extends Context.Service<
         const byDestination = yield* stats.settledByDestination(range);
         const durations = yield* stats.durations(range);
         const pending = yield* deliveries.pendingCount;
-        const retrying =
-          yield* deliveries.retryingByDestination(retryingReadCap);
+        const waiting = yield* deliveries.pendingByDestination(retryingReadCap);
 
         const settledAt = new Map(
           settled.map((row) => [DateTime.toEpochMillis(row.at), row]),
@@ -123,6 +123,8 @@ export class ActivityOverview extends Context.Service<
             delivered: 0,
             failed: 0,
             retried: 0,
+            pending: 0,
+            retrying: 0,
           };
         for (const row of received) {
           sources.set(row.source, {
@@ -139,6 +141,18 @@ export class ActivityOverview extends Context.Service<
             retried: row.retried,
           });
         }
+        // What waits now, on a source with something in the window, or
+        // with deliveries retrying, whatever the window.
+        for (const row of waiting.rows) {
+          const known = sources.get(row.source);
+          if (known === undefined && row.retrying === 0) continue;
+          const source = known ?? sourceNamed(row.source);
+          sources.set(row.source, {
+            ...source,
+            pending: source.pending + row.pending,
+            retrying: source.retrying + row.retrying,
+          });
+        }
 
         // Every destination with something in the window, and every one
         // with deliveries retrying now: a destination that is down shows
@@ -150,6 +164,7 @@ export class ActivityOverview extends Context.Service<
             delivered: 0,
             failed: 0,
             retried: 0,
+            pending: 0,
             retrying: 0,
             nextAttemptAt: null,
             lastAttempt: null,
@@ -162,12 +177,29 @@ export class ActivityOverview extends Context.Service<
             retried: row.retried,
           });
         }
-        for (const row of retrying.destinations) {
-          byName.set(row.destination, {
-            ...destinationNamed(row.destination),
-            retrying: row.retrying,
-            nextAttemptAt: row.nextAttemptAt,
+        // The rows are by destination and source: a destination's are
+        // added up, and it is listed if anything of it is retrying.
+        const waitingOn = new Map<string, DestinationActivity>();
+        for (const row of waiting.rows) {
+          const destination =
+            waitingOn.get(row.destination) ?? destinationNamed(row.destination);
+          const next = destination.nextAttemptAt;
+          waitingOn.set(row.destination, {
+            ...destination,
+            pending: destination.pending + row.pending,
+            retrying: destination.retrying + row.retrying,
+            nextAttemptAt:
+              next === null ||
+              (row.nextAttemptAt !== null &&
+                DateTime.isLessThan(row.nextAttemptAt, next))
+                ? (row.nextAttemptAt ?? next)
+                : next,
           });
+        }
+        for (const [name, destination] of waitingOn) {
+          if (byName.has(name) || destination.retrying > 0) {
+            byName.set(name, destination);
+          }
         }
         const destinations = yield* Effect.forEach(
           [...byName.values()],
@@ -221,7 +253,7 @@ export class ActivityOverview extends Context.Service<
               b.retrying - a.retrying ||
               b.retried - a.retried,
           ),
-          retryingMore: retrying.more,
+          retryingMore: waiting.more,
         });
       });
 

@@ -147,7 +147,7 @@ export const VerifyInCode = Html.component({
               h.li
                 .class(cn("list-disc"))
                 .children(
-                  "A verified source's own signature (Stripe's, say) is made fresh too, so the provider's own check keeps working with the secret you already have.",
+                  "A verified source's own signature that carries a time (Stripe's, say) is made fresh at each attempt, so the provider's own check keeps working with the secret you already have; one that carries none goes as it arrived, and passes as it is.",
                 ),
               h.li
                 .class(cn("list-disc"))

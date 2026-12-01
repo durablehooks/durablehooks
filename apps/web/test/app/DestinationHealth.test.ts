@@ -27,6 +27,7 @@ const destination = (
   delivered: 0,
   failed: 0,
   retried: 0,
+  pending: 0,
   retrying: 0,
   nextAttemptAt: null,
   lastAttempt: null,
@@ -88,11 +89,39 @@ describe("DestinationHealth.of", () => {
     expect(DestinationHealth.of(destination(overrides))).toBe(state);
   });
 
+  // Not every pending delivery was read: nothing retrying counted is not
+  // nothing retrying.
+  test.each<[string, Partial<DestinationActivity>, DestinationHealth.State]>([
+    [
+      "none counted retrying, its last attempt a 503",
+      { delivered: 18, lastAttempt: answered(503) },
+      "Unknown",
+    ],
+    ["none counted retrying, no attempt known", {}, "Unknown"],
+    [
+      "none counted retrying, its last attempt a 200",
+      { delivered: 18, lastAttempt: answered(200) },
+      "Healthy",
+    ],
+    [
+      "retrying counted, its last attempt a 503",
+      { retrying: 3, lastAttempt: answered(503) },
+      "Failing",
+    ],
+    [
+      "failed in the window",
+      { failed: 2, lastAttempt: answered(503) },
+      "Failed",
+    ],
+  ])("with more pending than read: %s", (_, overrides, state) => {
+    expect(DestinationHealth.of(destination(overrides), true)).toBe(state);
+  });
+
   test("only Failing and Failed need a person", () => {
     expect(
-      (["Failing", "Failed", "Retrying", "Healthy", "Idle"] as const).filter(
-        DestinationHealth.needsPerson,
-      ),
+      (
+        ["Failing", "Failed", "Retrying", "Unknown", "Healthy", "Idle"] as const
+      ).filter(DestinationHealth.needsPerson),
     ).toEqual(["Failing", "Failed"]);
   });
 
@@ -147,21 +176,38 @@ describe("DestinationHealth's words", () => {
     );
   });
 
-  test("a destination the activity says nothing of stands as Idle", () => {
+  test("a destination the activity says nothing of stands as Idle, unless not every pending delivery was read", () => {
     const quiet = DestinationHealth.quiet("audit");
     expect(quiet.destination).toBe("audit");
     expect(DestinationHealth.of(quiet)).toBe("Idle");
     expect(DestinationHealth.label(DestinationHealth.of(quiet))).toBe(
       "No deliveries",
     );
+    expect(DestinationHealth.of(quiet, true)).toBe("Unknown");
+    expect(DestinationHealth.explain("Unknown")).toMatch(
+      /whether this destination's are being retried is not known/,
+    );
   });
 
   test("delivered of everything counted and waiting", () => {
     expect(
       DestinationHealth.deliveredOf(
-        destination({ delivered: 18, failed: 2, retrying: 10 }),
+        destination({ delivered: 18, failed: 2, pending: 10, retrying: 10 }),
       ),
     ).toEqual({ delivered: 18, of: 30 });
+    // One queued and not yet tried is owed too.
+    expect(
+      DestinationHealth.deliveredOf(destination({ delivered: 18, pending: 1 })),
+    ).toEqual({ delivered: 18, of: 19 });
+    expect(
+      DestinationHealth.mapLine(
+        destination({ delivered: 18, pending: 1, lastAttempt: answered(200) }),
+      ),
+    ).toBe("18 of 19 delivered · last answer 200");
+    // An answer from before pending was counted: the retrying alone.
+    expect(
+      DestinationHealth.deliveredOf(destination({ delivered: 1, retrying: 2 })),
+    ).toEqual({ delivered: 1, of: 3 });
   });
 
   test("the next attempt, ahead or due", () => {
@@ -177,6 +223,7 @@ describe("DestinationHealth's words", () => {
     expect(
       DestinationHealth.alertOf(
         destination({
+          pending: 1,
           retrying: 1,
           failed: 2,
           nextAttemptAt: at("2026-11-27T12:02:00Z"),
@@ -192,6 +239,28 @@ describe("DestinationHealth's words", () => {
         { label: "View 1 delivery", status: "pending", destination: "billing" },
         { label: "View 2 failed", status: "failed", destination: "billing" },
       ],
+    });
+  });
+
+  test("a failing destination's link counts every pending delivery it opens, unless not all were read", () => {
+    const failing = destination({
+      pending: 5,
+      retrying: 2,
+      lastAttempt: answered(503),
+    });
+    expect(
+      DestinationHealth.alertOf(failing, now, "the last day")?.actions[0],
+    ).toEqual({
+      label: "View 5 deliveries",
+      status: "pending",
+      destination: "billing",
+    });
+    expect(
+      DestinationHealth.alertOf(failing, now, "the last day", true)?.actions[0],
+    ).toEqual({
+      label: "View pending deliveries",
+      status: "pending",
+      destination: "billing",
     });
   });
 
@@ -238,9 +307,15 @@ describe("DestinationHealth's words", () => {
     expect(alert.text).toBe(
       "billing, crm and 2 more are failing, or have deliveries that ran out of retries.",
     );
+    // The links open every destination's pending and failed deliveries,
+    // so they count nothing.
     expect(alert.actions).toEqual([
-      { label: "View 6 deliveries", status: "pending", destination: null },
-      { label: "View 4 failed", status: "failed", destination: null },
+      {
+        label: "View pending deliveries",
+        status: "pending",
+        destination: null,
+      },
+      { label: "View failed deliveries", status: "failed", destination: null },
     ]);
   });
 });
