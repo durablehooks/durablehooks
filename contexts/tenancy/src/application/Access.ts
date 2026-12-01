@@ -13,11 +13,18 @@
  * invitation itself is answered only to the account it was sent to, which
  * `Invitations` decides, since that is a matter of the address and not of
  * membership.
+ *
+ * A saved view is its owner's alone (`toOwnViews`): a person manages
+ * their own in an environment they may reach, never another member's;
+ * with sign-in off the stack's one developer has views as `local`; a key
+ * has none.
  */
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import type { Principal, SignedInUser } from "../domain/Principal.ts";
+import * as SavedView from "../domain/SavedView.ts";
+import type { SavedViewOwner } from "../domain/SavedView.ts";
 import type { WorkspaceId } from "../domain/Workspace.ts";
 import {
   highest,
@@ -59,6 +66,10 @@ const replacesRoleAboveYours = new Forbidden({
 });
 const peopleOnly = new Forbidden({
   message: "An API key cannot do this. Sign in instead.",
+});
+const viewsArePeoples = new Forbidden({
+  message:
+    "Saved views belong to people, and an API key has none. Sign in instead.",
 });
 
 export class Access extends Context.Service<
@@ -116,6 +127,17 @@ export class Access extends Context.Service<
       role: WorkspaceRole,
       replacing: ReadonlyArray<WorkspaceRole>,
     ) => Effect.Effect<SignedInUser, Forbidden | PersistenceError>;
+
+    /**
+     * Succeeds with whose saved views in this environment the caller
+     * manages: their own, and nobody else's. A person's are theirs, once
+     * they may reach the environment; with sign-in off the stack's one
+     * developer's (`local`). A key has none: views belong to people.
+     */
+    readonly toOwnViews: (
+      principal: Principal,
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<SavedViewOwner, Forbidden | PersistenceError>;
 
     /** Succeeds with the person if the caller is one. */
     readonly asPerson: (
@@ -221,7 +243,24 @@ export class Access extends Context.Service<
         }
       });
 
+      const toOwnViews = Effect.fn("Access.toOwnViews")(function* (
+        principal: Principal,
+        environmentId: EnvironmentId,
+      ) {
+        switch (principal._tag) {
+          case "Anyone":
+            return SavedView.localOwner;
+          case "KeyHolder":
+            return yield* viewsArePeoples;
+          case "SignedInUser": {
+            const person = yield* toManageEnvironment(principal, environmentId);
+            return SavedView.ownerOf(person.userId);
+          }
+        }
+      });
+
       return Access.of({
+        toOwnViews,
         toEnvironment,
         toWorkspace,
         toManageEnvironment,

@@ -38,7 +38,8 @@ are quicker still.
   `destinations.test.ts` is where the cloud may send (a destination that is
   not a public address refused at apply, and again at send, on a stack
   deployed again with `DURABLEHOOKS_DESTINATIONS=public`); `hosted.test.ts` is
-  sign-in, workspaces, keys, slugs, local environments and `dh login`;
+  sign-in, workspaces, keys, slugs, local environments, saved views and
+  `dh login`;
   `accounts-mail.test.ts` is account mail on a stack that sends it (codes
   that confirm an address, resets, one code a minute) and the limits on
   signing in; `invitations.test.ts` is invitations on such a stack (a
@@ -315,7 +316,11 @@ contexts/      bounded contexts: pure domain and use cases
                  across tenants (rotating the secrets key among them,
                  `SecretsKeyRotation.ts`) and their log, which tells its
                  listener each action once it has ended
-                 (`OperatorLogListener.ts`)
+                 (`OperatorLogListener.ts`); and each person's saved
+                 views of an environment's lists (`SavedViews`, the value
+                 in `domain/SavedView.ts`: a name and a list's search, at
+                 most 50 a person in an environment), whose owner
+                 `Access.toOwnViews` says
   usage/         what an environment counts by the hour (its meters) and
                  how it reports them to the ledger (`Metering`: report,
                  settle, when to wake); the ledger's side: `Ledger`
@@ -372,7 +377,9 @@ adapters/      implementations of the contexts' ports
                  the operator log, sign-up and disabled accounts, when
                  each address was last sent a code or an invitation, the
                  tries at each address's codes, the counts per client
-                 address, and the notifier's `notice_cooldowns`: the
+                 address, each person's saved views (`saved_views`,
+                 `SavedViewRepositoryD1.ts`), and the notifier's
+                 `notice_cooldowns`: the
                  checks' rows, `CooldownRepositoryD1.ts`, and the errors'
                  rows, `ErrorCooldownsD1.ts`; its `notice_threads`, the
                  threads it keeps in Slack, `ThreadsD1.ts`; and
@@ -559,6 +566,20 @@ screens share that knows about webhooks (a delivery's status,
 frame around an environment's screens);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
+
+Saved views: "Save view", last in the filter bar of Requests and
+Deliveries (`components/SaveView.ts`, the `SaveView` Command), saves the
+list as narrowed, what `domain/SavedViews.ts` (`searchOf`) keeps of its
+address, and is disabled at the list's defaults. The sidebar's "Saved
+views" section (`components/SavedViewsNav.ts`, drawn by `EnvironmentPage`
+under the screens) lists the person's own (`ListSavedViews`, tagged
+`SavedViewsTag`, which `SaveView`, `RenameSavedView`, `UpdateSavedView`
+and `RemoveSavedView` invalidate) as links to `routeOf` their view, marked
+current by `isCurrent` at any page; each has a menu: Rename, "Update to
+the current filters" (on its own list narrowed otherwise, `canUpdate`)
+and Remove, asked first. They are not in the change log: nothing pushes
+them. Only a Command's name and its ending message's tag reach analytics,
+never a view's name.
 
 An environment's screens are drawn in one frame (`EnvironmentPage.ts`, on
 `#ui/sidebar`): a sidebar down the left, with the mark and the workspace
@@ -1316,6 +1337,16 @@ tests set. The API, ingest and admin Workers all read that switch.
   machine is online is the object's `presence`. A watcher is told when
   that changes (`ListenerChanged`, from `fetch` and `webSocketClose` in
   `RelaySockets.ts`), never told what it changed to.
+- **Saved views.** `SavedViewsGroup` (`GET` and `POST
+/v1/environments/<id>/views`, `PATCH` and `DELETE` on
+  `/views/<viewId>`), behind `Authentication`, served from the control
+  database by the API Worker, never the admin API. `Access.toOwnViews`
+  says whose views a caller manages: a person's own, once they may reach
+  the environment, and never another member's (a view of anyone else's is
+  `SavedViewNotFound`, as one that never was); with sign-in off the
+  stack's developer's, as `local`; a key is `Forbidden`. A name and a
+  search are checked after access (`InvalidSavedView`, 400); the 51st is
+  `TooManySavedViews` (409), refused by the insert itself.
 - **A local environment.** `POST /v1/workspaces/<id>/environments/local`
   answers the caller's own local environment in that workspace, making it
   the first time (`Environments.local`, behind `Access.toWorkspace`): only
@@ -1434,7 +1465,8 @@ tests set. The API, ingest and admin Workers all read that switch.
   `EnvironmentClient`). Suspending and resuming write the object first and
   the directory's copy (`environments.suspended_at`) after; the object is
   the truth, and the operator's view reads it. Deleting goes the other way:
-  the keys and the directory row, then `purge` on the object. Every step of
+  the keys, every person's saved views of it and the directory row, then
+  `purge` on the object. Every step of
   each is harmless to repeat, so a failed action is put right by running it
   again; a delete for a row already gone purges again and succeeds.
   The control plane's app (`apps/web/src/admin`) is served by the admin
@@ -1604,7 +1636,8 @@ tests set. The API, ingest and admin Workers all read that switch.
   when the stack deploys, among them `verification` (codes, encrypted)
   and `rateLimit` (the limits' counts). Ours (`environments`, `api_keys`,
   `operator_log`, `sign_up_allowlist`, `disabled_accounts`, `code_mails`,
-  `code_tries`, `invitation_mails`, `client_counts`) are in `adapters/d1`;
+  `code_tries`, `invitation_mails`, `client_counts`, `saved_views`) are in
+  `adapters/d1`;
   `environments` also keeps the machine each was last listened to from
   (`machine_name`, `machine_connected_at`) and the member it is local to
   (`local_to`). A

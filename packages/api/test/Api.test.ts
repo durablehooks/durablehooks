@@ -31,6 +31,7 @@ describe("Api", () => {
     const names = endpoints().map((endpoint) => endpoint.name);
     expect(names).toContain("session.whoami");
     expect(names).toContain("relay.presence");
+    expect(names).toContain("savedViews.remove");
   });
 
   test("puts every endpoint behind Authentication but how to sign in", () => {

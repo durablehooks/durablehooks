@@ -118,6 +118,33 @@ inChrome(
       );
       yield* page.says("4900");
 
+      // Save view, at the end of the filter bar, keeps the list as it is
+      // narrowed under a name in the sidebar (docs/inspecting, "Saved
+      // views"); from another list, its link opens it again, marked. The
+      // window is wide enough for the sidebar to be open beside the list.
+      yield* page.resize(1280, 900);
+      yield* page.click("[data-slot=save-view] button");
+      yield* page.fill("input[name=name]", "Invoice amounts");
+      yield* page.press("Enter");
+      expect(
+        yield* page.shows("[data-slot=saved-views] a[aria-current=page]"),
+      ).toContain("Invoice amounts");
+      yield* page.navigate(`${dashboard}/deliveries`);
+      yield* page.says("Invoice amounts");
+      yield* page.click("[data-slot=saved-views] a");
+      yield* eventually(
+        Effect.flatMap(page.address, (address) =>
+          holds("the view's list", address, (at) =>
+            at.includes("/requests?columns=amount"),
+          ),
+        ),
+        { what: "the saved view to open its list", within: "5 seconds" },
+      );
+      yield* page.says("4900");
+      expect(
+        yield* page.shows("[data-slot=saved-views] a[aria-current=page]"),
+      ).toContain("Invoice amounts");
+
       // The strip's search, from anywhere with Ctrl+K, opens Requests
       // searching bodies and headers: a field of the body finds the row,
       // and the list says the term back (docs/inspecting, "Searching").

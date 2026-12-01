@@ -32,7 +32,9 @@
  * list may show up to three paths into each JSON body as columns of their
  * own (`data.object.amount`), chosen with Columns at the end of the filter
  * bar and kept in the address (`columns`, `domain/Columns.ts`), so a link
- * shows them too; the object reads them for the page's rows only.
+ * shows them too; the object reads them for the page's rows only. "Save
+ * view", last in the bar, keeps the list as it is narrowed as one of the
+ * person's saved views (`components/SaveView.ts`).
  */
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import type { RequestListEntry } from "@durablehooks/api/Verdicts";
@@ -67,11 +69,13 @@ import { Pager } from "#ui/listing";
 import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
 import * as Selection from "#lib/selection";
 import { ColumnsControl } from "../../components/Columns.ts";
+import { SaveViewControl } from "../../components/SaveView.ts";
 import { DeliverySummary, failureOf, Problem } from "../../components/Parts.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Format from "#lib/format";
 import * as Columns from "../../domain/Columns.ts";
+import * as SavedViews from "../../domain/SavedViews.ts";
 import * as Since from "../../domain/Since.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
@@ -634,6 +638,14 @@ export const RequestsPageNoDeps = Html.component({
             onEmit: {
               Chose: ({ columns: chosen }) =>
                 RequestsPageMessage.ChoseColumns({ columns: chosen }),
+            },
+          }),
+          SaveViewControl(h, {
+            key: "save-view",
+            props: {
+              environmentId,
+              screen: "requests",
+              search: SavedViews.searchOf(route),
             },
           }),
         ),

@@ -26,6 +26,7 @@ import { Operators } from "@durablehooks/tenancy/application/Operators";
 import { People } from "@durablehooks/tenancy/application/People";
 import { SignInPolicy } from "@durablehooks/tenancy/application/SignInPolicy";
 import { SignUpAllowlist } from "@durablehooks/tenancy/application/SignUpAllowlist";
+import { SavedViews } from "@durablehooks/tenancy/application/SavedViews";
 import { SecretsKeyRotation } from "@durablehooks/tenancy/application/SecretsKeyRotation";
 import { TenantDirectory } from "@durablehooks/tenancy/application/TenantDirectory";
 import { WorkspaceRepository } from "@durablehooks/tenancy/application/WorkspaceRepository";
@@ -56,6 +57,7 @@ import * as InvitationMailRepositoryD1 from "../src/InvitationMailRepositoryD1.t
 import * as InvitedAddressesD1 from "../src/InvitedAddressesD1.ts";
 import * as OperatorLogRepositoryD1 from "../src/OperatorLogRepositoryD1.ts";
 import * as PeopleRepositoryD1 from "../src/PeopleRepositoryD1.ts";
+import * as SavedViewRepositoryD1 from "../src/SavedViewRepositoryD1.ts";
 import * as SignUpAllowlistRepositoryD1 from "../src/SignUpAllowlistRepositoryD1.ts";
 import * as WorkspaceDirectoryRepositoryD1 from "../src/WorkspaceDirectoryRepositoryD1.ts";
 import { relations } from "../src/schema.ts";
@@ -226,6 +228,7 @@ export const TestLayer = Layer.mergeAll(
   Workspaces.layer,
   Environments.layer,
   ApiKeys.layer,
+  SavedViews.layer,
 ).pipe(
   Layer.provideMerge(Access.layer),
   Layer.provide(
@@ -235,6 +238,8 @@ export const TestLayer = Layer.mergeAll(
       WorkspacesInMemory,
     ),
   ),
+  // Saved views' own store, which their tests also write to directly.
+  Layer.provideMerge(SavedViewRepositoryD1.layer),
   Layer.provideMerge(TestDatabase),
   Layer.provide([SecureRandom.layerWebCrypto, Digest.layerWebCrypto]),
 );
@@ -443,6 +448,7 @@ export const controlPlaneLayerWith = <R = never>(
         OperatorLogRepositoryD1.layer,
         EnvironmentRepositoryD1.layer,
         ApiKeyRepositoryD1.layer,
+        SavedViewRepositoryD1.layer,
         InvitedAddressesD1.layer,
         EnvironmentStoreTest,
         mail,

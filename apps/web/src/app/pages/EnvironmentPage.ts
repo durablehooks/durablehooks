@@ -6,7 +6,8 @@
  * person's workspaces, and says so when it is not there. One an operator
  * suspended says so above every screen. The links and their counts, and
  * the screen's "Live" in the strip, are drawn here and passed to the frame,
- * since this is what knows the route and reads the counts.
+ * since this is what knows the route and reads the counts; and under
+ * them the person's saved views (`SavedViewsNav`).
  *
  * It holds the environment's watcher (`services/Watcher.ts`) for as long
  * as the environment is shown, whichever screen is open: one socket per
@@ -67,6 +68,7 @@ import { SidebarItem, SidebarSection } from "#ui/sidebar";
 import { Loading, State } from "#ui/state";
 import { Dot } from "#ui/status";
 import { EnvironmentShell } from "../components/EnvironmentShell.ts";
+import { SavedViewsNav } from "../components/SavedViewsNav.ts";
 import { failureOf, Freshness, Problem } from "../components/Parts.ts";
 import * as Format from "#lib/format";
 import * as Local from "../domain/Local.ts";
@@ -95,9 +97,9 @@ import { type Signal, Watcher } from "../services/Watcher.ts";
 
 /**
  * The screens in the sidebar, in its order, each with its icon. Settings
- * is at its foot, apart. Slice 11 adds Issues here, after Deliveries, and
- * slice 10 the saved views, as a section of their own after this one
- * (`nav` below): neither is drawn until it lands.
+ * is at its foot, apart, and the person's saved views a section of their
+ * own after these (`components/SavedViewsNav.ts`). Slice 11 adds Issues
+ * here, after Deliveries: it is not drawn until it lands.
  */
 const screens = [
   { tag: "Overview", icon: Icons.LayoutDashboard },
@@ -482,6 +484,11 @@ export const EnvironmentPageNoDeps = Html.component({
         }).key(tag),
       ),
     );
+    // The person's own saved views of this environment's lists, once the
+    // environment is known to be theirs to reach.
+    const views =
+      (local || here !== undefined) &&
+      SavedViewsNav(h, { key: environmentId, props: { route } });
     const settings = SidebarItem(h, {
       href: href(AppRoute.Settings({ params: { environmentId } })),
       label: "Settings",
@@ -602,7 +609,7 @@ export const EnvironmentPageNoDeps = Html.component({
         requests: route._tag === "Requests" ? route : undefined,
       },
       slots: {
-        nav,
+        nav: [nav, views],
         settings,
         status: saysFreshness(route) && Freshness(h, freshness),
         // Every screen shows an address to post to: it waits for the API

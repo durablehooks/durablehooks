@@ -437,7 +437,7 @@ test(
 );
 
 test(
-  "a deleted environment is gone everywhere, and deleting it again succeeds",
+  "a deleted environment is gone everywhere, its saved views too, and deleting it again succeeds",
   Effect.gen(function* () {
     const { apiUrl } = yield* stack;
     const { cookie, token, api, environment } =
@@ -448,6 +448,16 @@ test(
       params,
       payload: { name: "ci" },
     });
+    // The owner's saved view of it, which the delete removes with it.
+    yield* api.savedViews.create({
+      params,
+      payload: {
+        name: "Failed",
+        screen: "deliveries",
+        search: { status: "failed" },
+      },
+    });
+    const viewsBefore = savedViewsOf(environment.id);
     const warm = yield* post(environment.slug);
     const socket = yield* listen(environment.id, token);
     const asOwner = () =>
@@ -488,6 +498,8 @@ test(
     });
     const stillGone = yield* post(environment.slug);
 
+    expect(viewsBefore).toBe(1);
+    expect(savedViewsOf(environment.id)).toBe(0);
     expect(warm.status).toBe(200);
     expect(withoutSlug.status).toBe(409);
     expect(json(withoutSlug)).toMatchObject({
@@ -528,6 +540,42 @@ test(
   }),
   timeout,
 );
+
+/**
+ * How many saved views name an environment, read from outside, in the
+ * stage's local control database: what the delete left, whoever's they
+ * were. The stage's other database, the ledger, has no such table.
+ */
+const savedViewsOf = (environmentId: string): number => {
+  const { databases } = StageFiles.remember(
+    Test.defaultStage(),
+    StageFiles.noNames(),
+  );
+  for (const id of databases) {
+    const file = join(
+      StageFiles.alchemy,
+      "local",
+      "d1",
+      "cloudflare-runtime-D1DatabaseObject",
+      `${StageFiles.durableObjectFile("cloudflare-runtime-D1DatabaseObject", id)}.sqlite`,
+    );
+    if (!existsSync(file)) continue;
+    const db = new Database(file, { readonly: true });
+    try {
+      const row = db
+        .query<{ count: number }, [string]>(
+          `select count(*) as count from saved_views where environment_id = ?`,
+        )
+        .get(environmentId);
+      return row?.count ?? 0;
+    } catch {
+      // The ledger, which has no saved views.
+    } finally {
+      db.close();
+    }
+  }
+  throw new Error("the control database was not found");
+};
 
 /**
  * The tables in an environment object's own SQLite file, as the local

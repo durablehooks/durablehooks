@@ -13,6 +13,9 @@
  * panel (`keys`). A row is a delivery, so two rows may open
  * the same request; the row last moved to or opened (`cursor`, a
  * delivery) tells them apart.
+ *
+ * "Save view", at the end of the filter bar, keeps the list as it is
+ * narrowed as one of the person's saved views (`components/SaveView.ts`).
  */
 import {
   countCap,
@@ -62,10 +65,11 @@ import {
   TableRow,
 } from "#ui/table";
 import { Filter } from "#ui/filter";
-import { FilterBar } from "#ui/filter-bar";
+import { FilterActions, FilterBar } from "#ui/filter-bar";
 import { Pager } from "#ui/listing";
 import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
 import * as Selection from "#lib/selection";
+import { SaveViewControl } from "../../components/SaveView.ts";
 import {
   DeliveryStatus,
   failureOf,
@@ -75,6 +79,7 @@ import {
 import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Format from "#lib/format";
 import * as DeliveryState from "../../domain/DeliveryState.ts";
+import * as SavedViews from "../../domain/SavedViews.ts";
 import * as Since from "../../domain/Since.ts";
 import { CountDeliveries } from "../../queries/CountDeliveries.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
@@ -707,6 +712,16 @@ export const DeliveriesPageNoDeps = Html.component({
               DeliveriesPageMessage.SelectedSince({ since: value }),
           },
         }),
+        FilterActions(h).children(
+          SaveViewControl(h, {
+            key: "save-view",
+            props: {
+              environmentId: route.params.environmentId,
+              screen: "deliveries",
+              search: SavedViews.searchOf(route),
+            },
+          }),
+        ),
       ),
       TableFrame(h).children(
         AsyncResult.match(h.queries.page, {

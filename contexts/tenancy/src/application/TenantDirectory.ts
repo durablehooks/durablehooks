@@ -8,8 +8,8 @@
  * directory's copy after (`EnvironmentStore`). Both writes are harmless to
  * repeat, so if the second fails the action fails, the operator runs it
  * again, and the two agree. Deleting goes the other way, so that nothing
- * can address the environment before its data is destroyed: the keys and
- * the record first, then the store, each step again harmless to repeat. A
+ * can address the environment before its data is destroyed: the keys, the
+ * saved views and the record first, then the store, each step again harmless to repeat. A
  * delete that stopped after the record went is finished by deleting again,
  * which is why a delete for a record that is not there purges the store
  * and succeeds.
@@ -47,6 +47,7 @@ import { ApiKeyRepository } from "./ApiKeyRepository.ts";
 import { EnvironmentRepository } from "./EnvironmentRepository.ts";
 import { EnvironmentStore } from "./EnvironmentStore.ts";
 import { maxPageSize, OperatorLog } from "./OperatorLog.ts";
+import { SavedViewRepository } from "./SavedViewRepository.ts";
 import { WorkspaceDirectoryRepository } from "./WorkspaceDirectoryRepository.ts";
 
 export const WorkspacePage = Schema.Struct({
@@ -232,6 +233,7 @@ export class TenantDirectory extends Context.Service<
       const workspaces = yield* WorkspaceDirectoryRepository;
       const environments = yield* EnvironmentRepository;
       const keys = yield* ApiKeyRepository;
+      const views = yield* SavedViewRepository;
       const store = yield* EnvironmentStore;
       const log = yield* OperatorLog;
 
@@ -460,6 +462,8 @@ export class TenantDirectory extends Context.Service<
             // it, its keys stop working, and ingest cannot find its slug.
             // The record goes last, since a retry checks the slug on it.
             yield* keys.removeByEnvironment(input.environmentId);
+            // Its people's saved views, which name it and nothing else.
+            yield* views.removeByEnvironment(input.environmentId);
             yield* environments.remove(input.environmentId);
             // Then its data. An isolate of ingest may still remember the
             // slug and call the object, which from now on refuses.

@@ -9,7 +9,9 @@
  * "Personal", with an environment, "production" (docs/definition.md,
  * "First login"); an API key works in one environment, and its secret is
  * shown once (docs/definition.md, "API keys"); the dashboard runs on the
- * API contract the CLI uses (docs/definition.md, "Dashboard").
+ * API contract the CLI uses (docs/definition.md, "Dashboard"); a list
+ * narrowed is saved as a view of the person's own, in their sidebar
+ * (docs/definition.md, "Saved views").
  *
  * An environment a machine has run `dh listen` against is listed in the
  * environment menu under "Linked from a machine", with the machine's name,
@@ -80,6 +82,28 @@ inChrome(
       expect(sent.status).toBe(200);
       yield* page.says("Deliveries per hour", "10 seconds");
       expect(yield* page.shows("[data-slot=stat-value]")).toBe("1");
+
+      // They save the list of what they sent, narrowed to its source, as a
+      // view of their own; it is in their sidebar, and opens the list again
+      // (docs/inspecting, "Saved views").
+      yield* page.resize(1280, 900);
+      yield* page.navigate(
+        `${hosted.webUrl}/app/env/${environment}/requests?source=hello`,
+      );
+      yield* page.says("/hello");
+      yield* page.click("[data-slot=save-view] button");
+      yield* page.fill("input[name=name]", "Hellos");
+      yield* page.press("Enter");
+      expect(
+        yield* page.shows("[data-slot=saved-views] a[aria-current=page]"),
+      ).toContain("Hellos");
+      yield* page.navigate(`${hosted.webUrl}/app/env/${environment}`);
+      yield* page.says("Hellos");
+      yield* page.click("[data-slot=saved-views] a");
+      yield* page.says("/hello");
+      expect(yield* page.address).toBe(
+        `/app/env/${environment}/requests?source=hello`,
+      );
 
       // They make a key for the environment. Its secret is shown, and it
       // works, in that environment.

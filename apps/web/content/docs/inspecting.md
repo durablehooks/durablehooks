@@ -1,6 +1,6 @@
 ---
 title: Inspecting requests
-description: The Requests list, its filters and columns, searching bodies and headers, a request beside the list and on its own page, its timeline, finding a request by id, and the Overview's numbers.
+description: The Requests list, its filters and columns, searching bodies and headers, saved views, a request beside the list and on its own page, its timeline, finding a request by id, and the Overview's numbers.
 ---
 
 Every webhook an environment receives is kept as a request, exactly as it
@@ -104,6 +104,19 @@ A webhook whose source [verifies](/docs/verifying-signatures) is marked
 **Verified**, **Held** (it failed, and was not delivered: its deliveries
 say **Not delivered**), or **Failed, delivered** (it failed under report
 mode). A test event sent from Durablehooks is marked **Test**.
+
+### Saved views
+
+Narrowed a list the way you look at it often? **Save view**, at the end
+of the filter bar on **Requests** and **Deliveries**, keeps it under a
+name: its filters, its search and its columns, not the page you were on.
+It is listed under **Saved views** in the sidebar, and opens the list
+narrowed that way again, marked while it is the list shown.
+
+Each view's **⋯** menu renames it, removes it (after asking), or, on its
+own list narrowed differently, **Update to the current filters**. Views
+are yours alone: nobody else in the workspace sees them, and each
+environment has its own, up to 50. There is no `dh` command for them.
 
 ## A request
 

@@ -76,6 +76,15 @@ import {
 import { Member } from "@durablehooks/tenancy/domain/Member";
 import { Principal } from "@durablehooks/tenancy/domain/Principal";
 import {
+  InvalidSavedView,
+  SavedView,
+  SavedViewId,
+  SavedViewNotFound,
+  SavedViewScreen,
+  SavedViewSearch,
+  TooManySavedViews,
+} from "@durablehooks/tenancy/domain/SavedView";
+import {
   DisplayName,
   Workspace,
   WorkspaceId,
@@ -963,6 +972,83 @@ export class SourcesGroup extends HttpApiGroup.make("sources")
   ) {}
 
 /**
+ * A person's saved views of an environment's lists: a name and what the
+ * list's address said. Each person has their own, which nobody else in
+ * the workspace sees; with sign-in off the stack's developer has theirs.
+ * An API key has none, and is refused.
+ */
+export class SavedViewsGroup extends HttpApiGroup.make("savedViews")
+  .add(
+    HttpApiEndpoint.get("list", "/environments/:environmentId/views", {
+      params: { environmentId: EnvironmentId },
+      success: Schema.Array(SavedView),
+      error: refused,
+    }).annotateMerge(
+      summary("List your own saved views of an environment, oldest first"),
+    ),
+    HttpApiEndpoint.post("create", "/environments/:environmentId/views", {
+      params: { environmentId: EnvironmentId },
+      // Read as text: the name and the search are checked after access,
+      // with a message that says why (`InvalidSavedView`).
+      payload: Schema.Struct({
+        name: Schema.String,
+        screen: SavedViewScreen,
+        search: SavedViewSearch,
+      }),
+      success: SavedView,
+      error: [
+        InvalidSavedView.pipe(HttpApiSchema.status(400)),
+        TooManySavedViews.pipe(HttpApiSchema.status(409)),
+        ...refused,
+      ],
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary: "Save a view of a list",
+        description:
+          "`screen` is `requests` or `deliveries`; `search` is what its address said, each of its own keys (never a page or an open request). A name has 1 to 60 characters once trimmed. At most 50 a person in an environment.",
+      }),
+    ),
+    HttpApiEndpoint.patch(
+      "update",
+      "/environments/:environmentId/views/:viewId",
+      {
+        params: { environmentId: EnvironmentId, viewId: SavedViewId },
+        payload: Schema.Struct({
+          name: Schema.optional(Schema.String),
+          search: Schema.optional(SavedViewSearch),
+        }),
+        success: SavedView,
+        error: [
+          InvalidSavedView.pipe(HttpApiSchema.status(400)),
+          SavedViewNotFound.pipe(HttpApiSchema.status(404)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary(
+        "Rename a saved view, save it again with another search, or both",
+      ),
+    ),
+    HttpApiEndpoint.delete(
+      "remove",
+      "/environments/:environmentId/views/:viewId",
+      {
+        params: { environmentId: EnvironmentId, viewId: SavedViewId },
+        success: HttpApiSchema.NoContent,
+        error: [SavedViewNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+      },
+    ).annotateMerge(summary("Remove a saved view")),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Saved views",
+      description:
+        "A person's own names for an environment's lists as they narrowed them.",
+    }),
+  ) {}
+
+/**
  * How this deployment signs people in, for a screen to read before anyone
  * is signed in: whether to offer a reset by mail, and passkeys.
  */
@@ -1019,6 +1105,7 @@ export class Api extends HttpApi.make("durablehooks")
   .add(RelayGroup)
   .add(SecretsGroup)
   .add(SourcesGroup)
+  .add(SavedViewsGroup)
   .middleware(Authentication)
   .add(SignInGroup)
   .annotateMerge(OpenApi.annotations({ title: "Durablehooks API" })) {}

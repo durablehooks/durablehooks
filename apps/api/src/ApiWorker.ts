@@ -1,7 +1,8 @@
 /**
  * The API Worker: serves the management API. Webhook data it gets by asking
  * each environment's object; accounts, workspaces, the directory of
- * environments and API keys it keeps in the control database.
+ * environments, API keys and each person's saved views it keeps in the
+ * control database.
  *
  * It also says where the stack's ingest is served (`/v1/addresses`), from
  * what the stack bound into it (`IngestOrigin.ts`), so clients address
@@ -68,6 +69,7 @@ import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResour
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
 import * as InvitationMailRepositoryD1 from "@durablehooks/d1/InvitationMailRepositoryD1";
 import * as InvitationRepositoryD1 from "@durablehooks/d1/InvitationRepositoryD1";
+import * as SavedViewRepositoryD1 from "@durablehooks/d1/SavedViewRepositoryD1";
 import * as WorkspaceRepositoryD1 from "@durablehooks/d1/WorkspaceRepositoryD1";
 import {
   Environment,
@@ -90,6 +92,7 @@ import { Environments } from "@durablehooks/tenancy/application/Environments";
 import { InvitationMails } from "@durablehooks/tenancy/application/InvitationMails";
 import { Invitations } from "@durablehooks/tenancy/application/Invitations";
 import { Mailer } from "@durablehooks/tenancy/application/Mailer";
+import { SavedViews } from "@durablehooks/tenancy/application/SavedViews";
 import { MailOff } from "@durablehooks/tenancy/application/SignUpAllowlist";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
@@ -312,6 +315,7 @@ export default ApiWorker.make(
       Workspaces.layer,
       Environments.layer,
       ApiKeys.layer,
+      SavedViews.layer,
       InvitationsLive,
       ClientLimitsD1.layer,
     ).pipe(
@@ -320,6 +324,7 @@ export default ApiWorker.make(
         Layer.mergeAll(
           EnvironmentRepositoryD1.layer,
           ApiKeyRepositoryD1.layer,
+          SavedViewRepositoryD1.layer,
           WorkspaceRepositoryLive,
         ),
       ),
@@ -561,6 +566,40 @@ export default ApiWorker.make(
           .handle("revoke", ({ params }) =>
             Effect.flatMap(caller, (principal) =>
               use.revoke(principal, params),
+            ).pipe(unavailable),
+          );
+      }),
+    );
+
+    // A person's own saved views, in the control database: `Access` says
+    // whose (`toOwnViews`), so a key is refused and sign-in off is `local`.
+    const savedViews = HttpApiBuilder.group(Api, "savedViews", (handlers) =>
+      Effect.gen(function* () {
+        const use = yield* SavedViews;
+        return handlers
+          .handle("list", ({ params }) =>
+            Effect.flatMap(caller, (principal) =>
+              use.list(principal, params.environmentId),
+            ).pipe(unavailable),
+          )
+          .handle("create", ({ params, payload }) =>
+            Effect.flatMap(caller, (principal) =>
+              use.create(principal, params.environmentId, payload),
+            ).pipe(unavailable),
+          )
+          .handle("update", ({ params, payload }) =>
+            Effect.flatMap(caller, (principal) =>
+              use.update(
+                principal,
+                params.environmentId,
+                params.viewId,
+                payload,
+              ),
+            ).pipe(unavailable),
+          )
+          .handle("remove", ({ params }) =>
+            Effect.flatMap(caller, (principal) =>
+              use.remove(principal, params.environmentId, params.viewId),
             ).pipe(unavailable),
           );
       }),
@@ -894,6 +933,7 @@ export default ApiWorker.make(
           invitations,
           environments,
           keys,
+          savedViews,
           requests,
           deliveries,
           timeline,

@@ -43,6 +43,12 @@ export const VerificationTag = Query.Tag("verification");
  * change them.
  */
 export const InvitationsTag = Query.Tag("invitations");
+/**
+ * The person's own saved views of an environment's lists. Saving,
+ * renaming, saving again and removing one change them. Not in the
+ * environment's change log: they are the control database's.
+ */
+export const SavedViewsTag = Query.Tag("saved-views");
 /** The signed-in person's own passkeys. */
 export const PasskeysTag = Query.Tag("passkeys");
 /**

@@ -150,6 +150,7 @@ import { UsageDatabase } from "@durablehooks/d1/UsageDatabase";
 import * as UsageDatabaseResource from "@durablehooks/d1/UsageDatabaseResource";
 import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepositoryD1";
 import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
+import * as SavedViewRepositoryD1 from "@durablehooks/d1/SavedViewRepositoryD1";
 import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
 import * as WorkspaceDirectoryRepositoryD1 from "@durablehooks/d1/WorkspaceDirectoryRepositoryD1";
 import * as AccountMailer from "@durablehooks/email/AccountMailer";
@@ -678,6 +679,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
                 WorkspaceDirectoryRepositoryD1.layer,
                 EnvironmentRepositoryD1.layer,
                 ApiKeyRepositoryD1.layer,
+                SavedViewRepositoryD1.layer,
               ),
             ),
             Layer.provide(Layer.succeed(ControlDatabase, db)),

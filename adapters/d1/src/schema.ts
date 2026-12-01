@@ -3,7 +3,8 @@
  * of environments (with the machine each was last listened to from, and
  * the member each is local to, if any), their
  * API keys, the operator log, the addresses operators
- * allowed to sign up, and the accounts they disabled.
+ * allowed to sign up, and the accounts they disabled; and each person's
+ * saved views.
  *
  * The same database holds the sign-in system's tables (users, sessions,
  * organizations, members). Those are created and changed by that system and
@@ -294,6 +295,34 @@ export const noticeChannels = sqliteTable("notice_channels", {
   chosenBy: text("chosen_by").notNull(),
 });
 
+/**
+ * Saved views (`SavedViewRepositoryD1.ts`): a person's name for one of an
+ * environment's lists as they narrowed it. Each is its owner's, in one
+ * environment, and read only by both; listed oldest first by its primary
+ * key, whose ULID sorts by time. Removed with their environment.
+ */
+export const savedViews = sqliteTable(
+  "saved_views",
+  {
+    /** `view_<ULID>`. */
+    id: text("id").primaryKey(),
+    environmentId: text("environment_id").notNull(),
+    /** The sign-in system's user, or `local` on a stack with sign-in off. */
+    owner: text("owner").notNull(),
+    name: text("name").notNull(),
+    /** `requests` or `deliveries`. */
+    screen: text("screen").notNull(),
+    /** What the list's address said, as a JSON object of strings. */
+    search: text("search").notNull(),
+    /** Milliseconds since the Unix epoch. */
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [
+    index("saved_views_owner").on(table.environmentId, table.owner, table.id),
+  ],
+);
+
 export const relations = defineRelations({
   environments,
   apiKeys,
@@ -307,4 +336,5 @@ export const relations = defineRelations({
   noticeCooldowns,
   noticeThreads,
   noticeChannels,
+  savedViews,
 });
