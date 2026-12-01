@@ -579,10 +579,15 @@ export const RequestPageNoDeps = Html.component({
         .attr("aria-label", "Check this request again")
         .children(Icons.Refresh(h, 13), checking ? "Checking…" : "Check again");
 
-    /** What the last check again did, in the endpoint's own outcome. */
+    /**
+     * What the last check again did, in the endpoint's own outcome. It
+     * comes and goes, so it is keyed: what follows it (the commands, each
+     * with its copy button) is then never drawn anew.
+     */
     const checkedAgain = () => {
       if (model.checkError !== null) {
         return Hint(h, { tone: "destructive", class: cn("mt-3") })
+          .key("check-error")
           .attr("role", "alert")
           .children(model.checkError);
       }
@@ -594,6 +599,7 @@ export const RequestPageNoDeps = Html.component({
         variant: said.tone === "default" ? "default" : said.tone,
         class: cn("mt-3 mb-0 items-start"),
       })
+        .key("checked-again")
         .attrs({ role: "status", "data-slot": "checked-again" })
         .children(
           h.div
@@ -661,9 +667,12 @@ export const RequestPageNoDeps = Html.component({
                   .attr("data-slot", "verdict")
                   .class(cn("text-md font-medium text-foreground"))
                   .children(Verdict.headline(verification)),
-                // The headline already says what a failure came to.
+                // The headline already says what a failure came to. What
+                // comes and goes in this column is keyed, so the rest keep
+                // their place (and the copy buttons what they were doing).
                 (request.test || reason === undefined) &&
                   h.p
+                    .key("about")
                     .class(cn("mt-1 text-muted-foreground"))
                     .children(
                       request.test
@@ -676,41 +685,47 @@ export const RequestPageNoDeps = Html.component({
                   Reason(h, reason, verification.scheme, {
                     class: cn("mt-3"),
                     held,
-                  }),
+                  }).key("reason"),
                 checkedAgain(),
                 held &&
-                  h.div.class(cn("mt-4")).children(
-                    h.p
-                      .class(cn("text-xs text-muted-foreground"))
-                      .children(
-                        "A webhook that passes is delivered now, as a new one would be. Its provider was answered 401, so it may also send the same webhook again by itself, and then both arrive.",
-                      ),
-                    h.p
-                      .class(cn("mt-3 text-xs font-medium"))
-                      .children("From the terminal"),
-                    Copyable(h, {
-                      key: "verify-request",
-                      text: SignatureCommands.verifyRequest(target, requestId),
-                      label: "Copy the command that checks it again",
-                    }),
-                    locally !== undefined && [
+                  h.div
+                    .key("from-the-terminal")
+                    .class(cn("mt-4"))
+                    .children(
                       h.p
-                        .class(cn("mt-3 text-xs text-muted-foreground"))
+                        .class(cn("text-xs text-muted-foreground"))
                         .children(
-                          "Try a secret on your machine before you set it: save the body as body.json, put the secret in ",
-                          Code(h).children(
-                            SignatureCommands.secretVariable(source ?? ""),
-                          ),
-                          ", and run the service's own check:",
+                          "A webhook that passes is delivered now, as a new one would be. Its provider was answered 401, so it may also send the same webhook again by itself, and then both arrive.",
                         ),
+                      h.p
+                        .class(cn("mt-3 text-xs font-medium"))
+                        .children("From the terminal"),
                       Copyable(h, {
-                        key: "verify-locally",
-                        text: locally,
-                        label:
-                          "Copy the command that checks it on your machine",
+                        key: "verify-request",
+                        text: SignatureCommands.verifyRequest(
+                          target,
+                          requestId,
+                        ),
+                        label: "Copy the command that checks it again",
                       }),
-                    ],
-                  ),
+                      locally !== undefined && [
+                        h.p
+                          .class(cn("mt-3 text-xs text-muted-foreground"))
+                          .children(
+                            "Try a secret on your machine before you set it: save the body as body.json, put the secret in ",
+                            Code(h).children(
+                              SignatureCommands.secretVariable(source ?? ""),
+                            ),
+                            ", and run the service's own check:",
+                          ),
+                        Copyable(h, {
+                          key: "verify-locally",
+                          text: locally,
+                          label:
+                            "Copy the command that checks it on your machine",
+                        }),
+                      ],
+                    ),
               ),
               h.div
                 .class(cn("min-w-0"))
@@ -787,12 +802,16 @@ export const RequestPageNoDeps = Html.component({
                     ),
               ],
             }),
+            // Keyed, as they come and go: what follows them is then never
+            // drawn anew.
             model.replayError !== null &&
               Hint(h, { tone: "destructive", class: cn("-mt-2 mb-3") })
+                .key("replay-error")
                 .attr("role", "alert")
                 .children(model.replayError),
             model.replayedNowhere &&
               Banner(h)
+                .key("replayed-nowhere")
                 .attr("role", "status")
                 .children(
                   request.source === null

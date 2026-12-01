@@ -13,9 +13,9 @@ import {
   PreviousSecret,
   SecretSummary,
 } from "@durablehooks/signatures/domain/SecretSummary";
-import { Query, Router } from "@effect/ui";
+import { Component, Query, Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Locator, Story } from "@effect/ui/testing";
+import { Locator, Story, TestHost } from "@effect/ui/testing";
 import { DateTime, Effect, Redacted } from "effect";
 import * as Format from "#lib/format";
 import { Filter, FilterEvents } from "#ui/filter";
@@ -35,6 +35,7 @@ import {
   CheckRequest,
   RequestPageMessage,
   RequestPageNoDeps,
+  ReplayDelivery,
   ReplayRequest,
 } from "../../src/app/pages/requests/RequestPage.ts";
 import {
@@ -384,6 +385,61 @@ describe("a request's Verification card", () => {
         );
       }
     }),
+  );
+
+  it.effect(
+    "what checking again says comes in without drawing the commands below it anew",
+    () =>
+      // A scene draws the view, never patches it, so this mounts the page
+      // on the runtime's test host and reads its log: a copy button drawn
+      // anew is unmounted and mounted again, and loses what it was saying.
+      Effect.gen(function* () {
+        const held = checkedRequest(verdict(failures.MissingHeader));
+        const root = yield* TestHost.mount(
+          RequestPageNoDeps.pipe(
+            Component.provide([
+              GetRequest.toLayer(() => Effect.succeed(held)),
+              GetRequestDeliveries.toLayer(() => Effect.succeed([])),
+              CheckRequest.toLayer(() =>
+                Effect.succeed(
+                  RequestPageMessage.SucceededCheckRequest({
+                    check: checkedAgain(
+                      "held",
+                      verdict(failures.MissingHeader),
+                    ),
+                  }),
+                ),
+              ),
+              ReplayRequest.toLayer(() => Effect.never),
+              ReplayDelivery.toLayer(() => Effect.never),
+            ]),
+          ),
+          props,
+        );
+        yield* TestHost.settle;
+        expect(root.text()).toContain("From the terminal");
+        const copyButtons = () =>
+          root
+            .log()
+            .flatMap((entry) =>
+              "path" in entry &&
+              /CopyButton\[verify-(request|locally)\]$/.test(entry.path) &&
+              (entry._tag === "Mounted" || entry._tag === "Unmounted")
+                ? [`${entry._tag} ${entry.path.replace(/.*\//, "")}`]
+                : [],
+            );
+        expect(copyButtons()).toEqual([
+          "Mounted CopyButton[verify-request]",
+          "Mounted CopyButton[verify-locally]",
+        ]);
+        root.send(RequestPageMessage.ClickedCheckAgain());
+        yield* TestHost.settle;
+        expect(root.text()).toContain("Still held");
+        expect(copyButtons()).toEqual([
+          "Mounted CopyButton[verify-request]",
+          "Mounted CopyButton[verify-locally]",
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer())),
   );
 
   it.effect(
