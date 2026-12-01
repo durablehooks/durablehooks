@@ -807,9 +807,12 @@ const make = Effect.gen(function* () {
       bearer(),
       organization({
         invitationExpiresIn: Duration.toSeconds(invitationLifetime),
-        // One pending invitation per address and workspace: inviting it
-        // again revokes the one it had.
-        cancelPendingInvitationsOnReInvite: true,
+        // One pending invitation per address and workspace, and the plugin
+        // replaces none itself: it refuses to make one while another is
+        // pending. `Invitations` revokes, by identifier, exactly the ones it
+        // checked the caller may replace, then asks for the new one, so an
+        // invitation made in between stands (`InvitedMeanwhile`).
+        cancelPendingInvitationsOnReInvite: false,
         // The link proves nothing; the code that confirmed the address
         // proves the mailbox.
         requireEmailVerificationOnInvitation: true,

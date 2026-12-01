@@ -667,7 +667,15 @@ tests set. The API, ingest and admin Workers all read that switch.
   inviting its address is `Forbidden` before anything is written
   (`Access.toInvite`, given the roles of what it would replace, from
   `InvitationRepository.pendingFor`), and the dashboard draws no Send
-  again or Revoke on such a row. Only
+  again or Revoke on such a row. Replacing revokes exactly the invitations
+  it checked, by identifier, through the plugin as the caller, and then
+  asks for the new one; the plugin replaces nothing itself
+  (`cancelPendingInvitationsOnReInvite: false`) and refuses while another
+  is pending, so one made between the read and the write stands and the
+  invite is `InvitedMeanwhile` (409). An invitation's role never changes
+  once made, which is what makes revoking by identifier sound. Sending
+  again asks the plugin by address, so an answer naming another invitation
+  than the one checked mails nothing and is `InvitationNotFound`. Only
   the account with the invited address, confirmed, may read or answer
   one: anyone else is answered `InvitationNotFound` exactly as for an
   identifier that never was, and an unconfirmed account

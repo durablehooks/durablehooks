@@ -181,6 +181,13 @@ describe("invitations in words", () => {
     );
     expect(
       refusal({
+        _tag: "InvitedMeanwhile",
+        message:
+          "This address was invited to the workspace while you were inviting it, so yours was not made. Look at the pending invitations, then try again.",
+      }),
+    ).toMatch(/^This address was invited to the workspace while you were/);
+    expect(
+      refusal({
         _tag: "TooManyRequests",
         message: "Too many invitations from here. Try again in a minute.",
       }),

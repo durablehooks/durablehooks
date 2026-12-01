@@ -232,6 +232,15 @@ export default ApiWorker.make(
                       headers,
                       body: { organizationId, email, role, resend },
                     }),
+                  ).pipe(
+                    // One pending for the address already: made by
+                    // someone else since the use case read what it replaces.
+                    Effect.mapError((error) =>
+                      error.body?.code ===
+                      "USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION"
+                        ? new InvitationRepositoryD1.AlreadyInvited()
+                        : error,
+                    ),
                   ),
                 cancel: (invitationId) =>
                   asCaller((headers) =>

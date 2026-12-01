@@ -70,6 +70,7 @@ const isRole = Schema.is(WorkspaceRole);
 /** The refusals the API words itself, which a person can act on as they are. */
 const worded = new Set([
   "AlreadyMember",
+  "InvitedMeanwhile",
   "InvitedRecently",
   "TooManyRequests",
   "InvitationNotFound",

@@ -11,11 +11,20 @@
  * the library's own rules (one pending invitation per address, the member
  * made with the invitation's role in the same step).
  *
+ * Replacing an invitation revokes, by identifier, exactly those the use
+ * case checked, then asks for a new one. The sign-in system is configured
+ * not to replace anything itself, and refuses to make an invitation while
+ * one is pending for the address (`AlreadyInvited`), so one made since the
+ * check stands, and this answers `InvitedMeanwhile`.
+ *
  * Dates are ISO 8601 text, as Better Auth writes them on SQLite, so "not
  * past its time" is compared as text with the time now in the same form.
  * A stored role that names none of ours is read as `member`, the least.
  */
-import { failAs } from "@durablehooks/kernel/PersistenceError";
+import {
+  failAs,
+  PersistenceError,
+} from "@durablehooks/kernel/PersistenceError";
 import { InvitationRepository } from "@durablehooks/tenancy/application/InvitationRepository";
 import {
   InvitationId,
@@ -29,7 +38,8 @@ import {
   type WorkspaceRole,
 } from "@durablehooks/tenancy/domain/WorkspaceRole";
 import { and, desc, eq, gt, sql } from "drizzle-orm";
-import { DateTime, Effect, Layer, Option, Schema } from "effect";
+import { Data, DateTime, Effect, Layer, Option, Schema } from "effect";
+import { InvitedMeanwhile } from "@durablehooks/tenancy/application/InvitationRepository";
 import {
   invitation,
   member,
@@ -40,6 +50,17 @@ import {
 import { ControlDatabase } from "./ControlDatabase.ts";
 
 /**
+ * The sign-in system refused to make an invitation because one is already
+ * pending for the address in the workspace.
+ */
+export class AlreadyInvited extends Data.TaggedError("AlreadyInvited") {}
+
+const invitedMeanwhile = new InvitedMeanwhile({
+  message:
+    "This address was invited to the workspace while you were inviting it, so yours was not made. Look at the pending invitations, then try again.",
+});
+
+/**
  * What the sign-in system does with invitations, as the person whose
  * request is being answered. Each fails with whatever the sign-in system
  * threw, which is a store failure here: the use case has already decided
@@ -47,9 +68,10 @@ import { ControlDatabase } from "./ControlDatabase.ts";
  */
 export interface SignInInvitations {
   /**
-   * Invites `email` to the organization with `role`, replacing a pending
-   * invitation (`resend` false), or gives the pending one a new lifetime
-   * (`resend` true). Answers the invitation's identifier.
+   * Invites `email` to the organization with `role`, failing with
+   * `AlreadyInvited` while one is pending for it (`resend` false), or gives
+   * the pending one a new lifetime (`resend` true). Answers the
+   * invitation's identifier.
    */
   readonly invite: (input: {
     readonly organizationId: string;
@@ -221,17 +243,56 @@ export const layer = (signIn: SignInInvitations) =>
           readonly workspaceId: WorkspaceId;
           readonly email: string;
           readonly role: WorkspaceRole;
-          readonly again: boolean;
+          readonly replacing: ReadonlyArray<InvitationId>;
+        }) {
+          for (const id of input.replacing) {
+            yield* signIn
+              .cancel(id)
+              .pipe(failAs("InvitationRepository.invite"));
+          }
+          const made = yield* signIn
+            .invite({
+              organizationId: input.workspaceId,
+              email: input.email,
+              role: input.role,
+              resend: false,
+            })
+            .pipe(
+              Effect.catchIf(
+                (error): error is AlreadyInvited =>
+                  error instanceof AlreadyInvited,
+                () => Effect.fail(invitedMeanwhile),
+              ),
+              Effect.mapError((error) =>
+                error instanceof InvitedMeanwhile
+                  ? error
+                  : new PersistenceError({
+                      operation: "InvitationRepository.invite",
+                      cause: error,
+                    }),
+              ),
+            );
+          return yield* decodeId(made.id).pipe(
+            failAs("InvitationRepository.invite"),
+          );
+        },
+      );
+
+      const sendAgain = Effect.fn("InvitationRepository.sendAgain")(
+        function* (input: {
+          readonly workspaceId: WorkspaceId;
+          readonly email: string;
+          readonly role: WorkspaceRole;
         }) {
           const made = yield* signIn.invite({
             organizationId: input.workspaceId,
             email: input.email,
             role: input.role,
-            resend: input.again,
+            resend: true,
           });
           return yield* decodeId(made.id);
         },
-        failAs("InvitationRepository.invite"),
+        failAs("InvitationRepository.sendAgain"),
       );
 
       const revoke = Effect.fn("InvitationRepository.revoke")(function* (
@@ -259,6 +320,7 @@ export const layer = (signIn: SignInInvitations) =>
         isMemberAddress,
         recipient,
         invite,
+        sendAgain,
         revoke,
         accept,
         decline,

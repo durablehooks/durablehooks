@@ -32,7 +32,13 @@
  * invitation that gives more (to them it is not there), and inviting its
  * address is refused (`Forbidden`) before anything is written, so an
  * admin cannot cancel an owner's invitation by inviting the address as a
- * member.
+ * member. The replacing revokes exactly the invitations that were read and
+ * checked, by identifier, and the sign-in system makes no invitation while
+ * another is pending for the address, so one made between the read and
+ * the write stands, and the invite is `InvitedMeanwhile`. Sending again is
+ * checked the same way: the sign-in system finds the pending invitation by
+ * address, and if that is not the one checked nothing is mailed and it is
+ * `InvitationNotFound`.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -56,6 +62,7 @@ import { mayGive, type WorkspaceRole } from "../domain/WorkspaceRole.ts";
 import { Access, type Forbidden } from "./Access.ts";
 import {
   InvitationRepository,
+  type InvitedMeanwhile,
   type StoredInvitation,
 } from "./InvitationRepository.ts";
 import { InvitationMails, type InvitedRecently } from "./InvitationMails.ts";
@@ -145,7 +152,11 @@ export class Invitations extends Context.Service<
       input: { readonly email: EmailAddress; readonly role: WorkspaceRole },
     ) => Effect.Effect<
       SentInvitation,
-      Forbidden | AlreadyMember | InvitedRecently | PersistenceError
+      | Forbidden
+      | AlreadyMember
+      | InvitedRecently
+      | InvitedMeanwhile
+      | PersistenceError
     >;
 
     /** A workspace's pending invitations, newest first. */
@@ -231,9 +242,9 @@ export class Invitations extends Context.Service<
        * Writes an invitation with `write` under a reserved mail, then
        * mails it. The reservation is given back if the write fails.
        */
-      const mailed = (
+      const mailed = <E>(
         email: string,
-        write: Effect.Effect<InvitationId, PersistenceError>,
+        write: Effect.Effect<InvitationId, E>,
       ) =>
         Effect.gen(function* () {
           const reservation = yield* mails.reserve(email);
@@ -354,7 +365,8 @@ export class Invitations extends Context.Service<
             workspaceId,
             email,
             role: input.role,
-            again: false,
+            // Exactly what was checked: one made since is left standing.
+            replacing: replacing.map((invitation) => invitation.id),
           }),
         );
       });
@@ -387,12 +399,15 @@ export class Invitations extends Context.Service<
         const stored = yield* pendingInWorkspace(workspaceId, role, id);
         return yield* mailed(
           stored.email,
-          repository.invite({
-            workspaceId,
-            email: stored.email,
-            role: stored.role,
-            again: true,
-          }),
+          repository
+            .sendAgain({ workspaceId, email: stored.email, role: stored.role })
+            .pipe(
+              // The sign-in system finds the pending invitation by address:
+              // one that is not the invitation checked is not mailed.
+              Effect.flatMap((id) =>
+                id === stored.id ? Effect.succeed(id) : notInWorkspace,
+              ),
+            ),
         );
       });
 

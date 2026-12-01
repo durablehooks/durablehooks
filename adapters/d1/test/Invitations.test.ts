@@ -88,6 +88,21 @@ class Acting extends Context.Service<Acting, Ref.Ref<string>>()("test/Acting") {
   static readonly layer = Layer.effect(Acting, Ref.make("nobody"));
 }
 
+/**
+ * Something another request does while a use case is between its read and
+ * its first write: run once, as the stand-in sign-in system is first asked
+ * to write.
+ */
+class Meanwhile extends Context.Service<
+  Meanwhile,
+  Ref.Ref<Effect.Effect<void, unknown, ControlDatabase> | null>
+>()("test/Meanwhile") {
+  static readonly layer = Layer.effect(
+    Meanwhile,
+    Ref.make<Effect.Effect<void, unknown, ControlDatabase> | null>(null),
+  );
+}
+
 /** A date as Better Auth writes one on SQLite. */
 const iso = (at: DateTime.Utc) => DateTime.formatIso(at);
 
@@ -99,12 +114,23 @@ const SignInStandIn = Layer.unwrap(
   Effect.gen(function* () {
     const db = yield* ControlDatabase;
     const acting = yield* Acting;
+    const meanwhile = yield* Meanwhile;
     const made = yield* Ref.make(0);
+    const first = Effect.gen(function* () {
+      const happen = yield* Ref.getAndSet(meanwhile, null);
+      if (happen !== null) {
+        yield* happen.pipe(Effect.provideService(ControlDatabase, db));
+      }
+    });
     const rows = (statement: ReturnType<typeof sql>) =>
       db.all<{ id: string; role: string; organizationId: string }>(statement);
     const signIn: InvitationRepositoryD1.SignInInvitations = {
+      // As the organization plugin does with nothing replaced for it
+      // (`cancelPendingInvitationsOnReInvite` off): no invitation is made
+      // while one is pending for the address.
       invite: ({ organizationId, email, role, resend }) =>
         Effect.gen(function* () {
+          yield* first;
           const now = yield* DateTime.now;
           const expiresAt = iso(DateTime.addDuration(now, Duration.days(7)));
           const pending = yield* rows(
@@ -117,10 +143,8 @@ const SignInStandIn = Layer.unwrap(
             );
             return { id: existing.id };
           }
-          for (const row of pending) {
-            yield* db.run(
-              sql`update "invitation" set "status" = 'canceled' where "id" = ${row.id}`,
-            );
+          if (!resend && existing !== undefined) {
+            return yield* new InvitationRepositoryD1.AlreadyInvited();
           }
           const id = `inv${yield* Ref.updateAndGet(made, (n) => n + 1)}`;
           yield* db.run(
@@ -129,9 +153,12 @@ const SignInStandIn = Layer.unwrap(
           return { id };
         }),
       cancel: (id) =>
-        db.run(
-          sql`update "invitation" set "status" = 'canceled' where "id" = ${id}`,
-        ),
+        Effect.gen(function* () {
+          yield* first;
+          yield* db.run(
+            sql`update "invitation" set "status" = 'canceled' where "id" = ${id}`,
+          );
+        }),
       accept: (id) =>
         Effect.gen(function* () {
           const [row] = yield* rows(
@@ -179,6 +206,7 @@ const TestLayer = Layer.mergeAll(
   ),
   Layer.provideMerge(SignInStandIn),
   Layer.provideMerge(Acting.layer),
+  Layer.provideMerge(Meanwhile.layer),
   Layer.provideMerge(Outbox.layer),
   Layer.provideMerge(TestDatabaseWithSignIn),
   Layer.provide(SecureRandom.layerWebCrypto),
@@ -353,6 +381,84 @@ describe("Invitations", () => {
         // The owner, who may give it, may still invite over it.
         const replaced = yield* invite("mara", "nia@example.com", "member");
         expect(replaced.invitation.role).toBe("member");
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "an invitation made between the read and the write is neither revoked nor replaced",
+    () =>
+      Effect.gen(function* () {
+        yield* acmeWithPeople;
+        const member = yield* invite("mara", "nia@example.com", "member");
+        // While Tomas invites the address as an admin, which would replace
+        // the member's invitation he read, Mara replaces it with an owner's.
+        yield* Ref.set(
+          yield* Meanwhile,
+          Effect.gen(function* () {
+            const db = yield* ControlDatabase;
+            const now = iso(yield* DateTime.now);
+            const later = iso(
+              DateTime.addDuration(yield* DateTime.now, Duration.days(7)),
+            );
+            yield* db.run(
+              sql`update "invitation" set "status" = 'canceled' where "id" = ${member.invitation.id}`,
+            );
+            yield* db.run(
+              sql`insert into "invitation" ("id", "organizationId", "email", "role", "status", "expiresAt", "createdAt", "inviterId") values ('inv_owner', ${acme}, 'nia@example.com', 'owner', 'pending', ${later}, ${now}, ${people.mara.id})`,
+            );
+          }),
+        );
+        const mailedBefore = (yield* mailed).length;
+        const raced = yield* Effect.flip(
+          invite("tomas", "nia@example.com", "admin"),
+        );
+        const standing = yield* as("mara", (caller) =>
+          Effect.flatMap(Invitations, (use) => use.pending(caller, acme)),
+        );
+
+        expect(raced._tag).toBe("InvitedMeanwhile");
+        // Nothing said of the invitation that stood in the way.
+        expect(raced.message).not.toContain("owner");
+        expect(
+          standing.map(({ id, role }) => ({ id: String(id), role })),
+        ).toEqual([{ id: "inv_owner", role: "owner" }]);
+        expect((yield* mailed).length).toBe(mailedBefore);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "sending again mails nothing when the pending invitation is not the one checked",
+    () =>
+      Effect.gen(function* () {
+        yield* acmeWithPeople;
+        const first = yield* invite("mara", "nia@example.com", "member");
+        yield* Ref.set(
+          yield* Meanwhile,
+          Effect.gen(function* () {
+            const db = yield* ControlDatabase;
+            const now = iso(yield* DateTime.now);
+            const later = iso(
+              DateTime.addDuration(yield* DateTime.now, Duration.days(7)),
+            );
+            yield* db.run(
+              sql`update "invitation" set "status" = 'canceled' where "id" = ${first.invitation.id}`,
+            );
+            yield* db.run(
+              sql`insert into "invitation" ("id", "organizationId", "email", "role", "status", "expiresAt", "createdAt", "inviterId") values ('inv_other', ${acme}, 'nia@example.com', 'member', 'pending', ${later}, ${now}, ${people.mara.id})`,
+            );
+          }),
+        );
+        const mailedBefore = (yield* mailed).length;
+        const again = yield* Effect.flip(
+          as("tomas", (caller) =>
+            Effect.flatMap(Invitations, (use) =>
+              use.sendAgain(caller, acme, first.invitation.id),
+            ),
+          ),
+        );
+
+        expect(again._tag).toBe("InvitationNotFound");
+        expect((yield* mailed).length).toBe(mailedBefore);
       }).pipe(Effect.provide(TestLayer)),
   );
 

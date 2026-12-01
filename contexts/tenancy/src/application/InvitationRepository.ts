@@ -8,12 +8,23 @@
  * said they may.
  *
  * Inviting an address that has a pending invitation to the workspace
- * replaces it: the old one is revoked and a new one made, with its own
- * identifier and 7 days. Sending one again keeps the invitation and gives
- * it 7 days from then.
+ * replaces exactly the invitations the use case read and checked: each is
+ * revoked by its identifier, and then a new one is made, with its own
+ * identifier and 7 days. The sign-in system makes none while any other is
+ * pending for the address, so one that appeared after the read is neither
+ * revoked nor replaced (`InvitedMeanwhile`). An invitation's role never
+ * changes once it is made, which is what makes revoking by identifier
+ * sound. Sending one again keeps the invitation and gives it 7 days from
+ * then.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { Context, type DateTime, type Effect, type Option } from "effect";
+import {
+  Context,
+  type DateTime,
+  type Effect,
+  type Option,
+  Schema,
+} from "effect";
 import type {
   InvitationId,
   Inviter,
@@ -23,6 +34,16 @@ import type {
 import type { UserId } from "../domain/UserId.ts";
 import type { WorkspaceId } from "../domain/Workspace.ts";
 import type { WorkspaceRole } from "../domain/WorkspaceRole.ts";
+
+/**
+ * The address was invited to the workspace while this invitation was
+ * being made, so it was not made: the other invitation stands, whoever
+ * made it and whatever it gives, which this does not say.
+ */
+export class InvitedMeanwhile extends Schema.TaggedError<InvitedMeanwhile>()(
+  "InvitedMeanwhile",
+  { message: Schema.String },
+) {}
 
 /** An invitation as it is stored, with the names its readers are shown. */
 export interface StoredInvitation {
@@ -85,15 +106,27 @@ export class InvitationRepository extends Context.Service<
     ) => Effect.Effect<Option.Option<Recipient>, PersistenceError>;
 
     /**
-     * Invites `email` to the workspace with `role`, replacing a pending
-     * invitation it had there; or, `again`, gives the pending one 7 days
-     * from now. Says which invitation it is.
+     * Revokes the invitations `replacing` names, by identifier, then
+     * invites `email` to the workspace with `role`. Fails with
+     * `InvitedMeanwhile`, making nothing, if any other invitation is
+     * pending for the address by then. Says which invitation it made.
      */
     readonly invite: (input: {
       readonly workspaceId: WorkspaceId;
       readonly email: string;
       readonly role: WorkspaceRole;
-      readonly again: boolean;
+      readonly replacing: ReadonlyArray<InvitationId>;
+    }) => Effect.Effect<InvitationId, InvitedMeanwhile | PersistenceError>;
+
+    /**
+     * Gives the address's pending invitation to the workspace 7 days from
+     * now, and says which invitation that was: the caller checks it is the
+     * one it meant.
+     */
+    readonly sendAgain: (input: {
+      readonly workspaceId: WorkspaceId;
+      readonly email: string;
+      readonly role: WorkspaceRole;
     }) => Effect.Effect<InvitationId, PersistenceError>;
 
     readonly revoke: (

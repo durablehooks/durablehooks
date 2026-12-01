@@ -40,6 +40,7 @@ import {
   InvitationNotPending,
 } from "@durablehooks/tenancy/application/Invitations";
 import { InvitedRecently } from "@durablehooks/tenancy/application/InvitationMails";
+import { InvitedMeanwhile } from "@durablehooks/tenancy/application/InvitationRepository";
 import { MailOff } from "@durablehooks/tenancy/application/SignUpAllowlist";
 import { EmailAddress } from "@durablehooks/tenancy/domain/AllowedAddress";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
@@ -247,6 +248,7 @@ export class InvitationsGroup extends HttpApiGroup.make("invitations")
       success: SentInvitation,
       error: [
         AlreadyMember.pipe(HttpApiSchema.status(409)),
+        InvitedMeanwhile.pipe(HttpApiSchema.status(409)),
         InvitedRecently.pipe(HttpApiSchema.status(429)),
         TooManyRequests,
         noMail,
@@ -256,7 +258,7 @@ export class InvitationsGroup extends HttpApiGroup.make("invitations")
       OpenApi.annotations({
         summary: "Invite someone to a workspace, by mail",
         description:
-          "Replaces a pending invitation the address had to this workspace. Nobody may give a role above their own; a member may not invite. `mail` says whether the mail went; the invitation stands either way.",
+          "Replaces a pending invitation the address had to this workspace, if the caller may give its role; one made while this was asked is left standing (`InvitedMeanwhile`). Nobody may give a role above their own; a member may not invite. `mail` says whether the mail went; the invitation stands either way.",
       }),
     ),
     HttpApiEndpoint.get("pending", "/workspaces/:workspaceId/invitations", {
