@@ -4,6 +4,10 @@
  * (`domain/VerifySnippets.ts`). Each snippet reads the destination's
  * signing secret from a variable it names, and never holds the secret.
  *
+ * Folded under the destinations until it is opened: it is the next step
+ * after revealing a secret, and the code would otherwise be most of the
+ * screen. The browser keeps whether it is open.
+ *
  * Which language is shown is what the person chose, so it is the Model;
  * it is worth keeping on Back, and holds nothing secret.
  */
@@ -11,8 +15,10 @@ import { UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Schema } from "effect";
 import { cn } from "#lib/cn";
-import { Card, CardContent, CardHeader, CardTitle } from "#ui/card";
+import { glyphSize, MarkTile } from "#ui/brand";
 import { Code, CodeBlock } from "#ui/code";
+import { Disclosure, DisclosureSummary } from "#ui/disclosure";
+import * as Icons from "#ui/icons";
 import { Segmented, SegmentedButton } from "#ui/segmented";
 import { Copyable } from "../../components/Copyable.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
@@ -40,12 +46,36 @@ export const VerifyInCode = Html.component({
     const snippet =
       VerifySnippets.snippets.find((each) => each.id === model.language) ??
       VerifySnippets.snippets[0];
-    return Card(h, { class: cn("overflow-hidden") })
+    return Disclosure(h, { variant: "card", class: cn("mt-4") })
       .attr("data-slot", "verify-in-code")
       .children(
-        CardHeader(h, { class: cn("flex-wrap") }).children(
-          CardTitle(h).children("Verify in your code"),
-          h.span.class(cn("flex-1")),
+        // Folded: it is the step after revealing a secret, not the screen.
+        DisclosureSummary(h, { variant: "card" }).children(
+          MarkTile(h, { class: cn("text-muted-foreground") }).children(
+            Icons.Braces(h, glyphSize()),
+          ),
+          h.span
+            .class(cn("min-w-0 flex-1"))
+            .children(
+              h.h3
+                .class(cn("text-sm font-semibold"))
+                .children("Verify in your code"),
+              h.span
+                .class(cn("block text-xs text-muted-foreground"))
+                .children(
+                  "Check that a delivery came from Durablehooks, with its destination's signing secret.",
+                ),
+            ),
+          h.span
+            .class(cn("text-xs text-muted-foreground max-sm:hidden"))
+            .children(
+              h.span.class(cn("group-open:hidden")).children("Show code"),
+              h.span
+                .class(cn("hidden group-open:inline"))
+                .children("Hide code"),
+            ),
+        ),
+        h.div.class(cn("p-4")).children(
           Segmented(h, { label: "Language" }).children(
             VerifySnippets.snippets.map((each) =>
               SegmentedButton(h, { current: each.id === model.language })
@@ -56,10 +86,8 @@ export const VerifyInCode = Html.component({
                 .children(each.label),
             ),
           ),
-        ),
-        CardContent(h).children(
           h.p
-            .class(cn("max-w-2xl text-muted-foreground"))
+            .class(cn("mt-3 max-w-2xl text-muted-foreground"))
             .children(
               "Every delivery carries a signature in the Standard Webhooks format (",
               Code(h).children("webhook-id"),
@@ -67,9 +95,7 @@ export const VerifyInCode = Html.component({
               Code(h).children("webhook-timestamp"),
               ", ",
               Code(h).children("webhook-signature"),
-              "), made with its destination's own signing secret, unless its sender sent ",
-              Code(h).children("webhook-*"),
-              " headers of its own that are not a whole Standard Webhooks set: those go as sent, with none of ours. Reveal the secret above, keep it in ",
+              "), made with its destination's own signing secret. Reveal the secret above, keep it in ",
               Code(h).children(VerifySnippets.variable),
               ", and check each delivery before trusting it, refusing any that does not verify:",
             ),
@@ -97,10 +123,31 @@ export const VerifyInCode = Html.component({
                 CodeBlock(h, { class: cn("pr-10") }).children(snippet.code),
               ),
           ],
-          h.p
-            .class(cn("mt-3 text-xs text-muted-foreground"))
+          h.ul
+            .class(
+              cn("mt-3 flex flex-col gap-1 pl-4 text-xs text-muted-foreground"),
+            )
             .children(
-              "Check the raw body, exactly as it arrived. While a secret is rolled, a signed delivery carries a signature for each secret in force, and any one passes. A verified source's own signature (Stripe's, say) is made fresh too, so the provider's own check keeps working with the secret you already have.",
+              h.li
+                .class(cn("list-disc"))
+                .children("Check the raw body, exactly as it arrived."),
+              h.li
+                .class(cn("list-disc"))
+                .children(
+                  "While a secret is rolled, a delivery carries a signature for each secret in force, and any one passes.",
+                ),
+              h.li
+                .class(cn("list-disc"))
+                .children(
+                  "A verified source's own signature (Stripe's, say) is made fresh too, so the provider's own check keeps working with the secret you already have.",
+                ),
+              h.li
+                .class(cn("list-disc"))
+                .children(
+                  "A sender's own ",
+                  Code(h).children("webhook-*"),
+                  " headers that are not a whole Standard Webhooks set go as sent, and that delivery carries no signature of ours.",
+                ),
             ),
         ),
       );

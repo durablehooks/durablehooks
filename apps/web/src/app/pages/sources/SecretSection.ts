@@ -46,6 +46,7 @@ import { field } from "../../domain/Form.ts";
 import { defaultKeep, keepChoices, keepOf } from "../../domain/Rolling.ts";
 import * as SignatureCommands from "../../domain/SignatureCommands.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
+import { typedProblem } from "../../domain/TrySecret.ts";
 import { unlessPushed, VerificationTag } from "../../queries/tags.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
@@ -194,14 +195,6 @@ export const doneText = (done: Done, source: string): string => {
     : `${done.name} now has the secret ending ${done.lastFour}`;
   return `${[first, ...kept].join("; ")}.`;
 };
-
-/** What a typed secret is refused for before the API is asked, if anything. */
-export const typedProblem = (secret: string): string | null =>
-  secret === ""
-    ? "Paste the secret first."
-    : secret.trim() !== secret
-      ? "The secret starts or ends with a space. Paste it without, exactly as the provider shows it."
-      : null;
 
 export const SecretSectionNoDeps = Html.component({
   name: "SecretSection",

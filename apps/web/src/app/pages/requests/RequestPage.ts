@@ -45,6 +45,7 @@ import { Card, CardHeader, CardRow, CardTitle } from "#ui/card";
 import { Code, CodeBlock, Method, syntax } from "#ui/code";
 import * as Icons from "#ui/icons";
 import { Hint } from "#ui/label";
+import { TextLink } from "#ui/link";
 import { Fact, Facts, Key, KeyValues, Value } from "#ui/list";
 import { Page, PageHeader } from "#ui/page";
 import { Loading, Note, State } from "#ui/state";
@@ -79,6 +80,7 @@ import * as CheckAgain from "../../domain/CheckAgain.ts";
 import * as SignatureCommands from "../../domain/SignatureCommands.ts";
 import * as Verdict from "../../domain/Verdict.ts";
 import { Copyable } from "../../components/Copyable.ts";
+import { ProviderName } from "../../components/Provider.ts";
 import {
   CheckSteps,
   Reason,
@@ -87,6 +89,7 @@ import {
 } from "../../components/Verification.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
+import { TrySecret } from "./TrySecret.ts";
 
 const RequestRoute = AppRoute.subset(["Request"]);
 
@@ -101,6 +104,8 @@ export const RequestPageMessage = UiSchema.TaggedEnum({
   ClickedReplayDelivery: { deliveryId: DeliveryId },
   FailedReplayDelivery: { deliveryId: DeliveryId, message: Schema.String },
   ClickedCheckAgain: {},
+  /** The secret tried on the card passed, and is now the source's: check again. */
+  SavedTrySecret: {},
   SucceededCheckRequest: { check: RequestCheck },
   FailedCheckRequest: { message: Schema.String },
 });
@@ -249,6 +254,24 @@ const onThis = (props: {
   pushed: WatchRules.pushes(props.freshness),
 });
 
+/**
+ * Whether a secret could be tried on the request: it failed for a reason
+ * a secret puts right, and has a source to set one for. A test event is
+ * signed by Durablehooks with the source's own secret, so is not.
+ */
+const mayTry = (request: RequestDetail): boolean => {
+  const reason =
+    request.verification === null
+      ? undefined
+      : Verdict.reasonOf(request.verification.check);
+  return (
+    reason !== undefined &&
+    Verdict.secretCouldFix(reason) &&
+    request.source !== null &&
+    !request.test
+  );
+};
+
 export const RequestPageNoDeps = Html.component({
   name: "RequestPage",
   props: Schema.Struct({
@@ -319,6 +342,15 @@ export const RequestPageNoDeps = Html.component({
     FailedReplayDelivery: ($, { deliveryId, message }) =>
       $.evolve({ deliveryError: { deliveryId, message } }),
     ClickedCheckAgain: ($) =>
+      $.evolve({
+        checked: null,
+        checkedFrom: AsyncResult.isSuccess($.queries.request)
+          ? $.queries.request.value.verification
+          : null,
+        checkError: null,
+      }).run(CheckRequest.make(onThis($.props))),
+    // As Check again does, once the secret that passed is set.
+    SavedTrySecret: ($) =>
       $.evolve({
         checked: null,
         checkedFrom: AsyncResult.isSuccess($.queries.request)
@@ -632,9 +664,59 @@ export const RequestPageNoDeps = Html.component({
         );
     };
 
+    /** The commands that do from a terminal what the card does. */
+    const terminal = (source: string | null, locally: string | undefined) =>
+      h.details
+        .key("terminal")
+        .attr("data-slot", "terminal")
+        .class(cn("group mt-4 text-xs"))
+        .children(
+          h.summary
+            .class(
+              cn(
+                "w-fit cursor-pointer text-muted-foreground select-none hover:text-foreground",
+              ),
+            )
+            .children("Use the terminal instead"),
+          h.p
+            .class(cn("mt-2 text-muted-foreground"))
+            .children("Check it again:"),
+          Copyable(h, {
+            key: "verify-request",
+            text: SignatureCommands.verifyRequest(target, requestId),
+            label: "Copy the command that checks it again",
+          }),
+          locally !== undefined && [
+            h.p
+              .class(cn("mt-3 text-muted-foreground"))
+              .children(
+                "Try a secret on your machine: save the body as body.json, put the secret in ",
+                Code(h).children(
+                  SignatureCommands.secretVariable(source ?? ""),
+                ),
+                ", and run the service's own check:",
+              ),
+            Copyable(h, {
+              key: "verify-locally",
+              text: locally,
+              label: "Copy the command that checks it on your machine",
+            }),
+          ],
+          h.p
+            .class(cn("mt-3 text-muted-foreground"))
+            .children(
+              "Every command and flag: ",
+              TextLink(h, { href: SignatureCommands.cliDocs }).children(
+                "dh, Verifying signatures",
+              ),
+              ".",
+            ),
+        );
+
     /**
      * The Verification card: the verdict as a sentence, why it failed and
-     * what to do, and the check step by step beside it.
+     * what to do, a secret to test in the page, and the check step by step
+     * beside it, under the provider it was checked as.
      */
     const verificationCard = (
       request: RequestDetail,
@@ -648,6 +730,7 @@ export const RequestPageNoDeps = Html.component({
           ? null
           : href(AppRoute.Source({ params: { environmentId, source } }));
       const fixable = reason !== undefined && Verdict.secretCouldFix(reason);
+      const shown = Verdict.checkedAs(verification.scheme);
       const locally =
         reason === undefined || source === null
           ? undefined
@@ -704,59 +787,48 @@ export const RequestPageNoDeps = Html.component({
                     class: cn("mt-3"),
                     held,
                   }).key("reason"),
+                // Only where a secret is what puts it right: a missing
+                // header or a stale time fails whatever the secret.
+                mayTry(request) &&
+                  source !== null &&
+                  h.div
+                    .key("try-secret")
+                    .attr("data-slot", "trial")
+                    .children(
+                      TrySecret(h, {
+                        props: {
+                          environmentId,
+                          source,
+                          scheme: verification.scheme,
+                          request,
+                          offerSet: held,
+                          pushed: WatchRules.pushes(h.props.freshness),
+                        },
+                        onEmit: {
+                          Saved: () => RequestPageMessage.SavedTrySecret(),
+                        },
+                      }),
+                    ),
                 checkedAgain(),
                 held &&
-                  h.div
-                    .key("from-the-terminal")
-                    .class(cn("mt-4"))
+                  h.p
+                    .key("passes")
+                    .class(cn("mt-4 text-xs text-muted-foreground"))
                     .children(
-                      h.p
-                        .class(cn("text-xs text-muted-foreground"))
-                        .children(
-                          "A webhook that passes is delivered now, as a new one would be. Its provider was answered 401, so it may also send the same webhook again by itself, and then both arrive.",
-                        ),
-                      h.p
-                        .class(cn("mt-3 text-xs font-medium"))
-                        .children("From the terminal"),
-                      Copyable(h, {
-                        key: "verify-request",
-                        text: SignatureCommands.verifyRequest(
-                          target,
-                          requestId,
-                        ),
-                        label: "Copy the command that checks it again",
-                      }),
-                      locally !== undefined && [
-                        h.p
-                          .class(cn("mt-3 text-xs text-muted-foreground"))
-                          .children(
-                            "Try a secret on your machine before you set it: save the body as body.json, put the secret in ",
-                            Code(h).children(
-                              SignatureCommands.secretVariable(source ?? ""),
-                            ),
-                            ", and run the service's own check:",
-                          ),
-                        Copyable(h, {
-                          key: "verify-locally",
-                          text: locally,
-                          label:
-                            "Copy the command that checks it on your machine",
-                        }),
-                      ],
+                      "One that passes is delivered now. Its provider was answered 401, so it may also send it again by itself, and then both arrive.",
                     ),
+                held && terminal(source, locally),
               ),
-              h.div
-                .class(cn("min-w-0"))
-                .children(
-                  h.h3
-                    .class(
-                      cn("mb-2.5 text-xs font-medium text-muted-foreground"),
-                    )
-                    .children(
-                      `Checked as ${Verdict.schemeTitle(verification.scheme)}`,
-                    ),
-                  CheckSteps(h, verification.check),
-                ),
+              h.div.class(cn("min-w-0")).children(
+                h.h3
+                  .class(cn("mb-1.5 text-xs font-medium text-muted-foreground"))
+                  .children("Checked as"),
+                ProviderName(h, shown, {
+                  caption: shown.caption,
+                  class: cn("mb-3 flex"),
+                }),
+                CheckSteps(h, verification.check),
+              ),
             ),
         );
     };

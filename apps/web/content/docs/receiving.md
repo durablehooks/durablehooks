@@ -24,8 +24,8 @@ The first part of the path after the address names the source; anything
 after it is kept as the request's path.
 
 A source needs no setting up. A source name is lower-case letters, digits,
-`-` and `_`, up to 63 characters. **Connections** lists each source, with
-the address it is sent to; open one for its own screen.
+`-` and `_`, up to 63 characters. **Connections** lists each source under
+**Sources**, with the address it is sent to; open one for its own screen.
 
 A source can also check that each of its webhooks was signed by its
 provider, and hold back any that was not: see
