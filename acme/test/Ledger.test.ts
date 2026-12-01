@@ -23,7 +23,6 @@ import * as EventIds from "../src/domain/EventIds.ts";
 import { deadlineOf } from "../src/domain/Plan.ts";
 import { Said } from "../src/domain/Said.ts";
 import { planOf, type Scenario } from "../src/domain/Scenario.ts";
-import * as Schedule from "../src/domain/Schedule.ts";
 import { replay } from "../src/scenarios/Replay.ts";
 import { retry } from "../src/scenarios/Retry.ts";
 import { steady } from "../src/scenarios/Steady.ts";
@@ -41,13 +40,26 @@ const eventAt = (scenario: Scenario, sentAt: DateTime.Utc, n = 0): NewEvent => {
     readApi: true,
   });
   return {
-    id: EventIds.make(Schedule.minuteOf(sentAt), scenario.name, n),
+    id: EventIds.make(EventIds.minuteOf(sentAt), scenario.name, `e${n}`),
     scenario: scenario.name,
     sentAt,
     deadline: deadlineOf(plan, sentAt),
     plan,
   };
 };
+
+/** Which of these events the ledger keeps. */
+const keptOf = (ids: ReadonlyArray<CanaryEventId>) =>
+  Effect.gen(function* () {
+    const ledger = yield* Ledger;
+    const found: Array<CanaryEventId> = [];
+    for (const id of ids) {
+      if (Option.isSome(yield* ledger.find(id))) {
+        found.push(id);
+      }
+    }
+    return found;
+  });
 
 const arrival = (attempt: number, arrivedAt: DateTime.Utc) =>
   new Arrival({
@@ -71,12 +83,12 @@ it.effect(
     Effect.gen(function* () {
       const ledger = yield* Ledger;
       const event = eventAt(retry, noon);
-      yield* ledger.insert([event]);
-      // A second tick in the same minute keeps nothing twice.
-      yield* ledger.insert([event]);
-      expect([
-        ...(yield* ledger.existing([event.id, CanaryEventId.make("x")])),
-      ]).toEqual([event.id]);
+      expect([...(yield* ledger.insert([event]))]).toEqual([event.id]);
+      // Kept again under the same name: nothing is kept twice.
+      expect([...(yield* ledger.insert([event]))]).toEqual([]);
+      expect(yield* keptOf([event.id, CanaryEventId.make("x")])).toEqual([
+        event.id,
+      ]);
       const kept = Option.getOrThrow(yield* ledger.find(event.id));
       expect(kept.verdict).toBe("open");
       expect(kept.ingestStatus).toBeNull();
@@ -344,14 +356,14 @@ it.effect(
         close(1, "wrong"),
         close(3, "right"),
       ]);
-      const minute = Schedule.minuteOf(noon);
+      const minute = EventIds.minuteOf(noon);
       const pruned = yield* ledger.prune({
         rightBefore: EventIds.before(minute - 7 * 24 * 60),
         wrongBefore: EventIds.before(minute - 90 * 24 * 60),
         limit: 50,
       });
       expect(pruned).toBe(1);
-      const left = yield* ledger.existing(events.map((event) => event.id));
+      const left = yield* keptOf(events.map((event) => event.id));
       expect([...left].sort()).toEqual(
         [nth(events, 1).id, nth(events, 2).id, nth(events, 3).id].sort(),
       );
@@ -404,7 +416,7 @@ it.effect("an event is kept by one call only, and says so", () =>
     const event = eventAt(retry, noon);
     const other = eventAt(steady, noon);
     expect([...(yield* ledger.insert([event]))]).toEqual([event.id]);
-    // A second tick in the same minute keeps, and so sends, only the new one.
+    // Kept again with a new one: only the new one is this call's to send.
     expect([...(yield* ledger.insert([event, other]))]).toEqual([other.id]);
   }).pipe(Effect.provide(TestLedger)),
 );
@@ -528,9 +540,7 @@ it.effect(
         { id: answered.id, sentAt: noon },
       ]);
       expect(
-        [
-          ...(yield* ledger.existing([event.id, arrived.id, answered.id])),
-        ].sort(),
+        [...(yield* keptOf([event.id, arrived.id, answered.id]))].sort(),
       ).toEqual([event.id, arrived.id, answered.id].sort());
       yield* ledger.forget([{ id: event.id, sentAt: noon }]);
       expect(Option.isNone(yield* ledger.find(event.id))).toBe(true);
@@ -544,7 +554,7 @@ it.effect(
       const ledger = yield* Ledger;
       const first = eventAt(steady, noon);
       yield* ledger.insert([first]);
-      // Forgotten unsent, and kept again by a later tick.
+      // Forgotten unsent, and kept again under the same name.
       yield* ledger.forget([{ id: first.id, sentAt: noon }]);
       const later = plus(noon, 60);
       yield* ledger.insert([
@@ -618,7 +628,7 @@ it.effect(
       yield* ledger.insert([first]);
       const [read] = yield* ledger.due(plus(noon, 10), 10);
       expect(read?.sentAt).toEqual(noon);
-      // Forgotten, and kept again by a later tick, under the same id.
+      // Forgotten, and kept again under the same name.
       yield* ledger.forget([{ id: first.id, sentAt: noon }]);
       const again = {
         ...first,
@@ -735,8 +745,8 @@ it.effect(
       yield* ledger.arrive(reopened.id, arrival(2, plus(old, 60)));
       counting = true;
       const count = yield* ledger.prune({
-        rightBefore: EventIds.before(Schedule.minuteOf(noon) - 7 * 24 * 60),
-        wrongBefore: EventIds.before(Schedule.minuteOf(noon) - 90 * 24 * 60),
+        rightBefore: EventIds.before(EventIds.minuteOf(noon) - 7 * 24 * 60),
+        wrongBefore: EventIds.before(EventIds.minuteOf(noon) - 90 * 24 * 60),
         limit: 50,
       });
       counting = false;
@@ -789,7 +799,7 @@ const unsampled = (scenario: Scenario, n = 0) => {
     readApi: false,
   });
   const event: NewEvent = {
-    id: EventIds.make(Schedule.minuteOf(noon), scenario.name, n),
+    id: EventIds.make(EventIds.minuteOf(noon), scenario.name, `e${n}`),
     scenario: scenario.name,
     sentAt: noon,
     deadline: deadlineOf(plan, noon),

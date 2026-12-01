@@ -7,30 +7,49 @@ account** from the service's, so it reaches the service only over the public
 internet, as any customer does. Of this repository it imports only the
 canary's contract (`packages/api/src/Canary.ts`).
 
-Every minute a cron tick:
+Acme sends nothing on its own. It sends when it is asked to, by a **run**
+(`POST /runs`, from the control plane or by hand): one event of each
+scenario named, or of every scenario (a round). The control plane's Canary
+screen fires them ("Run every scenario", and "Send one" on a scenario's
+row), through the admin Worker, which records each in the operator log
+before it asks; a run needs no reason, since it sends only into Acme's own
+environment. A run:
 
 1. makes sure its environment's routing is what its scenarios need, through
-   the public API, and replaces it if not;
-2. **sends** the events due that minute to the environment's ingest
-   address, signed as Stripe and GitHub sign;
-3. **checks** every open event that is due: what was expected (stored with
+   the public API, and replaces it if not (an answer kept ten minutes);
+2. learns where ingest is and the environment's address, from the API;
+3. **sends** one event of each scenario asked for to the environment's
+   ingest address, signed as Stripe and GitHub sign, each named by the
+   minute, its scenario and a random suffix, and kept in the ledger before
+   it is sent;
+4. says what it sent, by name, and what it could not send and why. If it
+   could send nothing (the routing could not be confirmed, ingest's
+   address could not be learnt, there is no signing secret), it is a 503
+   with Acme's own sentence for why, and nothing is kept.
+
+Every minute a cron tick, which sends nothing:
+
+1. **checks** every open event that is due: what was expected (stored with
    the event when it was sent), what arrived at its receivers
    (`POST /hooks/<receiver>`, which answer as the event's scenario says),
    and what the service's API says. An event is `open` until all of it has
    been seen or its deadline passes, then `right` or `wrong`. `wrong` is for
    good; an attempt that arrives for a `right` event opens it again, so an
-   attempt the service should not have made is judged too. A tick that
-   could not send still checks;
-4. prunes: events that came out right after 7 days, wrong ones after 90.
+   attempt the service should not have made is judged too;
+2. prunes: events that came out right after 7 days, wrong ones after 90.
+
+A tick with nothing open makes no fetch to the service at all; it only
+writes, in its own ledger, that it checked.
 
 It serves the report the control plane shows, behind a bearer token:
-`GET /report`, `GET /events`, `GET /events/:eventId`, and `POST /tick`, which
-runs a tick now and says what it did (a 503, with what it did, if it could
-not send).
+`GET /report`, `GET /events`, `GET /events/:eventId`, `POST /runs`, and
+`POST /tick`, which runs a tick now and says what it did (a 503 if its
+ledger could not answer).
 
-Two ticks may run at once (the cron and `POST /tick`): an event is sent
-only by the tick whose write to the ledger kept it, and replayed only by
-the check whose write claimed the replay. A replay that may have reached
+Runs and ticks may be at work at once (the cron and `POST /tick`, or two
+runs): an event's name is never drawn twice, it is sent only by the run
+whose write to the ledger kept it, and it is replayed only by the check
+whose write claimed the replay. A replay that may have reached
 the service and whose outcome Acme does not know (no answer, a status that
 is neither a 2xx nor a 4xx, or the tick stopped) is never asked for again: judged on its attempt if one
 arrives, not judged if none does. Ingest does not deduplicate, so Acme
@@ -39,12 +58,15 @@ Acme did not record is judged on its attempts if any arrived, and otherwise
 kept open to its deadline and then deleted, never blamed on the service.
 One ingest gave no answer to at all is judged on its attempts too, but is
 wrong if none arrived by the time the first must have: that is an outage.
-Only an event a tick kept and certainly never began to submit is deleted at
-once, for a later tick to send as new.
+Only an event a run kept and certainly never began to submit is deleted at
+once, and the run says it was not sent.
 
 The scenarios are in `src/scenarios/`, one file each; adding coverage is
-adding a file and listing it in `Scenarios.ts`. At volume 1 Acme sends about
-12,000 events a day, and a tick makes at most 40 fetches to the service.
+adding a file and listing it in `Scenarios.ts`. A round is one event of
+each of the eight; the service's API is read back for every event. A run or
+a tick makes at most 40 fetches to the service: a round makes about a
+dozen, and each event's checks a few more, spread over the ticks while it
+is open.
 
 ## Settings
 
@@ -53,11 +75,9 @@ adding a file and listing it in `Scenarios.ts`. At volume 1 Acme sends about
 | `ACME_API_URL`        | The service's API, such as `https://api.durablehooks.workers.dev`. `https` with a key, but to `localhost`. |
 | `ACME_ENVIRONMENT_ID` | The environment Acme sends to, `env_...`.                                                                  |
 | `ACME_API_KEY`        | A key of that environment (a secret). Leave it unset for a local stack with sign-in off.                   |
-| `ACME_REPORT_TOKEN`   | The token the report and `POST /tick` are read with (a secret).                                            |
+| `ACME_REPORT_TOKEN`   | The token the report, `POST /runs` and `POST /tick` are called with (a secret).                            |
 | `ACME_RETRY_SECONDS`  | The service's retry waits, `30,120,...`. Unset: the documented schedule.                                   |
-| `ACME_VOLUME`         | How many times the scenarios' rates to send. Unset: 1.                                                     |
-| `ACME_STEADY_SAMPLE`  | One `steady` event in this many is read back from the API. Unset: 10.                                      |
-| `ACME_FETCH_BUDGET`   | The most fetches to the service one tick makes, at least 8. Unset: 40, under the free plan's 50.           |
+| `ACME_FETCH_BUDGET`   | The most fetches to the service one tick or run makes, at least 8. Unset: 40, under the free plan's 50.    |
 
 The secret Acme signs its webhooks with is not a setting: the stack makes a
 random one and keeps it in its state.
@@ -84,8 +104,18 @@ ACME_REPORT_TOKEN=local-token ACME_RETRY_SECONDS=1,1 \
   bun run acme:dev
 ```
 
+Ask for a round, or for one scenario, and see what was sent:
+
+```bash
+curl -X POST -H 'authorization: Bearer local-token' \
+  -H 'content-type: application/json' -d '{}' http://localhost:4710/runs
+curl -X POST -H 'authorization: Bearer local-token' \
+  -H 'content-type: application/json' -d '{"scenarios":["retry"]}' \
+  http://localhost:4710/runs
+```
+
 A local `alchemy dev` may not fire the cron, so tick by hand, once a minute
-or so, and read what came of it:
+or so, to check what was sent, and read what came of it:
 
 ```bash
 curl -X POST -H 'authorization: Bearer local-token' http://localhost:4710/tick
@@ -190,17 +220,19 @@ given is checked before anything is planned. It makes:
 
 A key is shown once, and Alchemy compares what it is given with what it
 last wrote, so a later run needs the same four again; give a new key to
-replace the old one. `ACME_RETRY_SECONDS`, `ACME_VOLUME`,
-`ACME_STEADY_SAMPLE` and `ACME_FETCH_BUDGET` are not the bootstrap's: set
-them as variables of the `acme` environment if the defaults will not do
-(`gh variable set ACME_VOLUME --env acme --body 2`).
+replace the old one. `ACME_RETRY_SECONDS` and `ACME_FETCH_BUDGET` are not
+the bootstrap's: set them as variables of the `acme` environment if the
+defaults will not do (`gh variable set ACME_FETCH_BUDGET --env acme --body 30`).
 
 ### 5. Deploy
 
 Run the workflow once by hand (`gh workflow run acme.yml`), or push a change
-to `acme/`. It deploys, ticks once, and fails if the report cannot be read.
+to `acme/`. It deploys, runs one round, ticks once, and fails if the round
+cannot be sent or the report cannot be read.
 The service's next deploy binds the two settings, and the control plane's
-Canary tab shows the report.
+Canary tab shows the report, with the deploy's round in it. Beyond that
+round, nothing is sent until a run is asked for: press "Run every scenario"
+there.
 
 ## By hand
 

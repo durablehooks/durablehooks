@@ -95,9 +95,10 @@ const ingestWithin = Duration.minutes(1);
 const replayClaimSeconds = 30;
 
 /**
- * Whether the API must be read for the event: it is sampled, or ingest's
- * answer never arrived whole, so which deliveries it made is known only
- * from the API.
+ * Whether the API must be read for the event: its plan says so (every
+ * event a run sends; once, only a sample of the `steady` ones), or
+ * ingest's answer never arrived whole, so which deliveries it made is
+ * known only from the API.
  */
 const readsApi = (event: Sent): boolean =>
   event.plan.readApi ||

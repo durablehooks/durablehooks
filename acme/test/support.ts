@@ -2,7 +2,8 @@
  * What Acme's tests run on: the real ledger (`LedgerD1.ts`) on SQLite in
  * memory with the committed migrations applied, settings of a test's own,
  * and the crypto Workers have, from WebCrypto (or, where a test moves the
- * clock, the same answers computed at once).
+ * clock, the same answers computed at once, and random bytes drawn in
+ * order, so the names of events are the same on every run).
  */
 import { createHash, createHmac } from "node:crypto";
 import { SqliteClient } from "@effect/sql-sqlite-bun";
@@ -85,6 +86,24 @@ export const CryptoAtOnce = Layer.mergeAll(
   }).pipe(Layer.provide(SecureRandom.layerWebCrypto)),
 );
 
+/**
+ * Random bytes that are not random: each draw is the next number, so the
+ * suffixes of events' names (`EventIds.suffix`) are different every time
+ * and the same on every run of a test.
+ */
+export const RandomInOrder = Layer.sync(SecureRandom.SecureRandom, () => {
+  let drawn = 0;
+  return SecureRandom.make((size) => {
+    drawn++;
+    const bytes = new Uint8Array(size);
+    for (let index = 0, left = drawn; index < size; index++) {
+      bytes[size - 1 - index] = left % 256;
+      left = Math.floor(left / 256);
+    }
+    return bytes;
+  });
+});
+
 export const signingSecret = "acme-test-signing-secret";
 export const reportToken = "acme-test-report-token";
 
@@ -97,8 +116,6 @@ export const testSettings = (
   reportToken: Redacted.make(reportToken),
   signingSecret: Redacted.make(signingSecret),
   retryWaits: [1, 2],
-  volume: 1,
-  steadySample: 10,
   fetchBudget: 40,
   origin: "https://acme.example.test",
   ...overrides,

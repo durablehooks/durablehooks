@@ -22,7 +22,7 @@ import { TestClock } from "effect/testing";
 import * as Budget from "../src/application/Budget.ts";
 import * as Checker from "../src/application/Checker.ts";
 import { Ledger, LedgerError } from "../src/application/Ledger.ts";
-import * as Tick from "../src/application/Tick.ts";
+import * as Run from "../src/application/Run.ts";
 import type { Faults } from "./FakeService.ts";
 import { replay } from "../src/scenarios/Replay.ts";
 import { Scenarios } from "../src/scenarios/Scenarios.ts";
@@ -57,13 +57,15 @@ const all = Effect.gen(function* () {
   })).events;
 });
 
-/** The `replay` scenario's events of this minute and the two before, sent at noon and delivered. */
+/** Three events of the `replay` scenario, from three runs at noon, delivered. */
 const sentAndDelivered = Effect.gen(function* () {
   yield* TestClock.setTime(DateTime.toEpochMillis(noon));
-  const tick = yield* Tick.run(yield* DateTime.now);
-  expect(tick.sent).toBeGreaterThan(0);
+  const now = yield* DateTime.now;
+  for (let index = 0; index < 3; index++) {
+    yield* Run.fire(undefined, now);
+  }
   yield* pass(10);
-  return tick.sent;
+  return 3;
 });
 
 const world = (options: {
@@ -74,7 +76,6 @@ const world = (options: {
 }) =>
   worldOf({
     waits: [1, 1],
-    volume: 60,
     onReplay: options.onReplay,
     ...(options.faults === undefined ? {} : { faults: options.faults }),
     ...(options.ledger === undefined ? {} : { ledger: options.ledger }),

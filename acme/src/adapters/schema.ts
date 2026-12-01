@@ -25,7 +25,7 @@ import {
 export const events = sqliteTable(
   "events",
   {
-    /** The minute it was due, its scenario and place: `EventIds.ts`. */
+    /** The minute it was sent in, its scenario and a suffix: `EventIds.ts`. */
     id: text("id").primaryKey(),
     scenario: text("scenario").notNull(),
     sentAt: integer("sent_at").notNull(),
