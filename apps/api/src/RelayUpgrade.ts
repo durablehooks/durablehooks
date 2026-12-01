@@ -124,7 +124,7 @@ export const layer = <Stub extends EnvironmentClient.EnvironmentStub>(
           const environmentId = decodeEnvironmentId(param);
           if (Option.isNone(environmentId)) {
             return yield* new BadRequest({
-              message: "Not an environment's identifier.",
+              message: "Invalid environment ID.",
             });
           }
           const who = yield* principal;
@@ -135,7 +135,7 @@ export const layer = <Stub extends EnvironmentClient.EnvironmentStub>(
           ) {
             return yield* new Forbidden({
               message:
-                "A session cookie opens the relay only from the dashboard.",
+                "Session cookies open the relay only from the dashboard. Send a bearer token.",
             });
           }
           yield* access
@@ -143,7 +143,7 @@ export const layer = <Stub extends EnvironmentClient.EnvironmentStub>(
             .pipe(unavailable);
           if (request.headers["upgrade"]?.toLowerCase() !== "websocket") {
             return yield* new UpgradeRequired({
-              message: "The relay is a WebSocket: connect with `dh listen`.",
+              message: "WebSocket required. Connect with `dh listen`.",
             });
           }
           const forwarded = request.modify({

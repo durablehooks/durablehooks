@@ -108,13 +108,13 @@ const notFound = new InvitationNotFound({
   message: "There is no invitation here for this account.",
 });
 const notInWorkspace = new InvitationNotFound({
-  message: "This workspace has no pending invitation by that identifier.",
+  message: "No pending invitation with that ID.",
 });
 const notConfirmed = new AddressNotConfirmed({
   message: "Confirm your email address before answering an invitation.",
 });
 const alreadyMember = new AlreadyMember({
-  message: "Someone with this address is already a member of the workspace.",
+  message: "This address is already a member of the workspace.",
 });
 
 const noLonger = (state: InvitationState): InvitationNotPending =>

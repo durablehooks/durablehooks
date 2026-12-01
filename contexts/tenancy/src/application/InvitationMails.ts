@@ -40,8 +40,7 @@ export class InvitedRecently extends Schema.TaggedError<InvitedRecently>()(
 ) {}
 
 const invitedRecently = new InvitedRecently({
-  message:
-    "This address was already invited a moment ago. Try again in an hour.",
+  message: "This address was invited recently. Try again in an hour.",
 });
 
 /** A mail reserved for an address, to send or give back. */

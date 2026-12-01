@@ -74,13 +74,13 @@ export const limits = <Rule>(perMinute: (max: number) => Rule) => ({
 const notConfirmed = () =>
   new APIError("FORBIDDEN", {
     code: "EMAIL_NOT_VERIFIED",
-    message: "Confirm your address before using a passkey.",
+    message: "Email not confirmed. Confirm it to use a passkey.",
   });
 
 const needsBrowser = () =>
   new APIError("FORBIDDEN", {
     code: "PASSKEY_NEEDS_BROWSER_SESSION",
-    message: "A passkey is added from a browser signed in to the dashboard.",
+    message: "Add passkeys from the dashboard, in a browser.",
   });
 
 /** The plugin for a relying party: none where it offers no passkeys. */

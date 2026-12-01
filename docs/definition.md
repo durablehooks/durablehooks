@@ -590,8 +590,8 @@ Each ends in something that runs.
   Inviting is not undone, since the inviter may tell the person
   themselves.
 - **A held invitation says the address was invited lately.** A fourth
-  invitation mail to one address within the hour is refused as "already
-  invited a moment ago", whoever sends it. So an inviter can learn that
+  invitation mail to one address within the hour is refused as "invited
+  recently", whoever sends it. So an inviter can learn that
   someone else invited the same address in the last hour; never who, nor
   to what.
 - **An invitation outlives its inviter's role.** Once sent, an invitation

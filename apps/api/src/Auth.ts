@@ -253,7 +253,7 @@ const unavailable = (cause: unknown) =>
     "SERVICE_UNAVAILABLE",
     {
       code: "SERVICE_UNAVAILABLE",
-      message: "Sign-in could not be reached. Try again.",
+      message: "Sign-in unavailable. Try again.",
       cause,
     },
     { "retry-after": "1" },
@@ -265,7 +265,7 @@ const mailNotSent = () =>
     "SERVICE_UNAVAILABLE",
     {
       code: "MAIL_NOT_SENT",
-      message: "The mail with your code could not be sent. Try again.",
+      message: "Code not sent. Try again.",
     },
     { "retry-after": "1" },
   );
@@ -280,8 +280,7 @@ const codeTriesUsed = (retryAfter: number) =>
     "TOO_MANY_REQUESTS",
     {
       code: "TOO_MANY_CODE_TRIES",
-      message:
-        "This address has had too many codes tried in the last hour. Try again later.",
+      message: "Too many code attempts for this address. Try again in an hour.",
     },
     { "retry-after": String(retryAfter) },
   );
@@ -1007,7 +1006,7 @@ const controlDatabase = Layer.effect(
               "SERVICE_UNAVAILABLE",
               {
                 code: "SERVICE_UNAVAILABLE",
-                message: "Sign-in could not be reached. Try again.",
+                message: "Sign-in unavailable. Try again.",
                 cause: error,
               },
               { "retry-after": "1" },

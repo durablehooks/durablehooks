@@ -179,7 +179,7 @@ describe("IngestHandler", () => {
           expect(answer).toEqual({
             status: 503,
             retryAfter: IngestHandler.retryAfterSeconds,
-            body: { error: "Could not store the request" },
+            body: { error: "Request not stored. Send it again." },
           });
         }
       }),
@@ -215,7 +215,7 @@ describe("IngestHandler", () => {
         expect(answer).toEqual({
           status: 503,
           retryAfter: IngestHandler.retryAfterSeconds,
-          body: { error: "Could not store the request" },
+          body: { error: "Request not stored. Send it again." },
         });
       }
     }),

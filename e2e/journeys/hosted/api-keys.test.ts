@@ -250,7 +250,9 @@ journey(
 
     const refused = yield* program.run("requests", "list");
     expect(refused.code).toBe(1);
-    expect(refused.stderr).toContain("This API key is not valid.");
+    expect(refused.stderr).toContain(
+      "Invalid API key. Use another, or sign in.",
+    );
     const answer = yield* Http.send(
       "GET",
       `${hosted.apiUrl}/v1/environments/${place.id}/requests`,

@@ -180,7 +180,7 @@ export class Environments extends Context.Service<
         const found = yield* environments.findById(environmentId);
         if (Option.isNone(found)) {
           return yield* new Forbidden({
-            message: "This environment is not in the directory.",
+            message: "Environment not found.",
           });
         }
         return found.value;

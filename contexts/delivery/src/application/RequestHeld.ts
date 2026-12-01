@@ -21,5 +21,5 @@ export const refuseReplay = (id: RequestId): RequestHeld =>
   new RequestHeld({
     id,
     message:
-      "This request failed verification and is held: it is not replayed round the check. Check it again once its source's secret is right.",
+      "Held requests are not replayed. Fix the source's secret, then check it again.",
   });

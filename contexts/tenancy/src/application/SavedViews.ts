@@ -126,7 +126,7 @@ export class SavedViews extends Context.Service<
         if (!stored) {
           return yield* new SavedView.TooManySavedViews({
             max: SavedView.maxPerEnvironment,
-            message: `You have ${SavedView.maxPerEnvironment} saved views in this environment, which is as many as you may. Remove one to save another.`,
+            message: `${SavedView.maxPerEnvironment} saved views is the limit. Remove one to save another.`,
           });
         }
         return view;

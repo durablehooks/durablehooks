@@ -57,7 +57,7 @@ export const mayAskAgain = (error: StoreFailure): boolean =>
 /** What a caller told to try again is told. */
 export const serviceUnavailable = () =>
   new ServiceUnavailable({
-    message: "The service could not be reached. Try again.",
+    message: "Service unavailable. Try again.",
   });
 
 /**

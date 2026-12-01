@@ -1007,7 +1007,10 @@ test(
       });
     expect(yield* plain({})).toEqual({
       status: 401,
-      body: { _tag: "Unauthorized", message: "Sign in, or send an API key." },
+      body: {
+        _tag: "Unauthorized",
+        message: "Not signed in. Sign in or send an API key.",
+      },
     });
     expect(yield* plain(bearer(otherKey.secret))).toEqual({
       status: 403,
@@ -1213,7 +1216,8 @@ test(
       status: 403,
       body: {
         _tag: "Forbidden",
-        message: "A session cookie opens the relay only from the dashboard.",
+        message:
+          "Session cookies open the relay only from the dashboard. Send a bearer token.",
       },
     };
     const plain = (base: string, headers: Record<string, string>) =>
