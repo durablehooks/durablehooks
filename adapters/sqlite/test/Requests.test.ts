@@ -105,9 +105,10 @@ describe("Requests on SQLite", () => {
         const { request: wanted } = yield* requests.receive(
           input({ targets: [billing] }),
         );
-        // Two received before noon, stored after it: their identifiers are
-        // newer than the one wanted, and would fill a page of two.
-        for (const stored of [at + 10, at + 11]) {
+        // Three received before noon, stored after it: their identifiers
+        // are newer than the one wanted, and would fill a page of two with
+        // the one more a list reads to know whether another page follows.
+        for (const stored of [at + 10, at + 11, at + 12]) {
           yield* TestClock.setTime(stored);
           yield* requests.receive(
             input({
