@@ -270,7 +270,8 @@ acme/          Acme, the canary: a customer of the hosted service, as a
                account by `.github/workflows/acme.yml`. Each minute it
                sends webhooks to its environment, receives the deliveries,
                and checks each event against what it expected and what the
-               API says; the control plane shows its report. Its own
+               API says; the control plane shows its report, and it
+               tells a Slack channel what changes. Its own
                package, which nothing imports, and which imports nothing of
                ours but `@durablehooks/api/Canary` (`acme/README.md`)
 durablehooks.config.ts  the routing this checkout develops against
@@ -718,7 +719,14 @@ tests set. The API, ingest and admin Workers all read that switch.
   notifier reads the same report with the same client and settings every
   five minutes, and says in the alerts channel when the canary has
   stopped (by `mayHaveStopped`, the Canary screen's own rule) or cannot
-  be read (docs/notices.md, "The checks").
+  be read (docs/notices.md, "The checks"). What the canary finds wrong
+  with the service it says in Slack itself, with code of its own and the
+  `ACME_SLACK_WEBHOOK_URL` its bootstrap gives its deploy: the service
+  out of reach and back, events wrong, a scenario right again, each on a
+  change of state, kept in its ledger so it is told once
+  (`acme/src/application/Telling.ts`; docs/notices.md, "Acme's own"). It
+  is outside the service, so it can say the service is down when the
+  notifier cannot.
 - **Who may sign up, and who may sign in.** Better Auth asks
   `SignInPolicy` (`contexts/tenancy`) from two hooks in
   `apps/api/src/Auth.ts`. Sign-up: an address on

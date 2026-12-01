@@ -57,3 +57,35 @@ export const refusal = (apiUrl: string, hasKey: boolean): string | null => {
   }
   return null;
 };
+
+/** Slack's host for incoming webhooks. */
+export const slackHost = "hooks.slack.com";
+
+/**
+ * Why Acme must not post to this Slack webhook, or `null` if it may. It
+ * must be Slack's own, over `https`, so a mistyped value cannot send what
+ * Acme says anywhere else; plain `http` only to this machine, where a test
+ * or a local run stands in for Slack. The reason never repeats the
+ * address: it is the channel's credential.
+ */
+export const slackRefusal = (webhook: string): string | null => {
+  let url: URL;
+  try {
+    url = new URL(webhook);
+  } catch {
+    return `ACME_SLACK_WEBHOOK_URL is not an address. Give the channel's incoming webhook, which starts https://${slackHost}/services/.`;
+  }
+  if (url.username !== "" || url.password !== "") {
+    return "ACME_SLACK_WEBHOOK_URL must not carry a user name or password.";
+  }
+  if (
+    (url.protocol === "http:" || url.protocol === "https:") &&
+    (url.hostname === "localhost" || url.hostname === "127.0.0.1")
+  ) {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.hostname !== slackHost) {
+    return `ACME_SLACK_WEBHOOK_URL must be a Slack incoming webhook, https://${slackHost}/services/... (plain http is allowed only to localhost).`;
+  }
+  return null;
+};

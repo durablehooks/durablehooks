@@ -1,9 +1,11 @@
 /**
  * What Acme's bootstrap is told: checked before anything is planned, so a
  * mistyped setting stops the run and never becomes what CI deploys with.
+ * The Slack webhook is optional, Slack's own or refused, and never
+ * repeated in the refusal.
  */
 import { describe, expect, test } from "bun:test";
-import { Redacted, Result } from "effect";
+import { Option, Redacted, Result } from "effect";
 import * as AcmeSettings from "../src/AcmeSettings.ts";
 
 const good = {
@@ -73,5 +75,43 @@ describe("Acme's bootstrap settings", () => {
       apiKey: "ACME_API_KEY",
       acmeUrl: "ACME_URL",
     });
+  });
+});
+
+describe("Acme's Slack webhook", () => {
+  const hook = "https://hooks.slack.com/services/T000/B000/abcdef";
+
+  test("none, or empty, is no Slack", () => {
+    for (const given of [undefined, "", "  "]) {
+      expect(AcmeSettings.decodeSlack(given)).toEqual(
+        Result.succeed(Option.none()),
+      );
+    }
+  });
+
+  test("takes Slack's own, kept redacted", () => {
+    const decoded = AcmeSettings.decodeSlack(` ${hook} `);
+    if (Result.isFailure(decoded)) {
+      throw new Error(decoded.failure);
+    }
+    expect(Option.map(decoded.success, Redacted.value)).toEqual(
+      Option.some(hook),
+    );
+    expect(JSON.stringify(decoded.success)).not.toContain("abcdef");
+  });
+
+  test("refuses anything else, a local stand-in included, without repeating it", () => {
+    for (const given of [
+      "http://127.0.0.1:4567/services/T000/B000/abcdef",
+      "http://hooks.slack.com/services/T000/B000/abcdef",
+      "https://example.com/services/T000/B000/abcdef",
+      "not an address abcdef",
+    ]) {
+      const decoded = AcmeSettings.decodeSlack(given);
+      expect(Result.isFailure(decoded)).toBe(true);
+      const reason = Result.isFailure(decoded) ? decoded.failure : "";
+      expect(reason).toContain("ACME_SLACK_WEBHOOK_URL");
+      expect(reason).not.toContain("abcdef");
+    }
   });
 });

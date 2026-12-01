@@ -314,7 +314,12 @@ Neither is set by hand. Acme has a bootstrap of its own,
 of Acme's account, never the `durablehooks` one. It makes the token Acme's
 CI deploys with, the report token, the `acme` environment and everything in
 it, and these two settings, together (`acme/README.md`, "Setting up
-production, once").
+production, once"). It is told `ACME_API_URL`, `ACME_ENVIRONMENT_ID`,
+`ACME_API_KEY` and `ACME_URL`, and, optionally, `ACME_SLACK_WEBHOOK_URL`:
+the Slack channel Acme tells what it finds wrong with the service, and
+each of its deploys' outcomes (docs/notices.md, "Acme's own"). Given, it
+is set on `acme`; left out, it is removed, so give it on every run that
+should keep Acme's Slack on.
 
 Both or neither: one alone stops the deploy, and with neither the tab says
 the deployment has no canary. Changing either needs a deploy of `prod`,

@@ -15,7 +15,8 @@ Slice 2: an environment's milestones, `FirstRequest`, `FirstDelivery` and
 `Digest` and the checks' `Finding`s and `Recovered`, with their
 cool-downs in `notice_cooldowns`. Slice 5: errors, the notifier as the
 Tail Worker of every other Worker (`ErrorsSeen`, `NewErrors`,
-`ErrorsRolledUp`). Checked by the unit tests beside each
+`ErrorsRolledUp`). Slice 6: what Acme, the canary, says itself ("Acme's
+own", below). Checked by the unit tests beside each
 package and by `test/integration/notices.test.ts`, against a stand-in for
 Slack (and one for the canary).
 
@@ -611,6 +612,54 @@ token, a genuine failure of the canary screen), sees one `NewErrors` at
 the stand-in for Slack, and the hourly roll-up count the two after it.
 Locally a trace names no script, so the Worker is "a Worker" there; its
 name is unproven until `prod`.
+
+## Acme's own
+
+Acme, the canary (`acme/`), says what it finds wrong with the service in
+Slack itself, with code of its own, not through the notifier. Two reasons.
+It is the one part of the system outside the service, so when the service
+is down, Acme can still say so, where the notifier may be down with it.
+And it imports nothing of the service (AGENTS.md, "Dependency rules"), so
+it cannot use `contexts/notices` or `adapters/slack`: its port is
+`acme/src/application/Slack.ts`, its adapter `acme/src/adapters/SlackHttp.ts`,
+its rules `acme/src/domain/Reach.ts` and `Troubles.ts`, its words
+`acme/src/domain/Notice.ts`.
+
+| What                     | When                                                                                                                         | Said again                      |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| The service out of reach | Ingest or the API answered none of Acme's calls below 500 for 3 ticks in a row (a tick that made no call to it says nothing) | Once, until it is back          |
+| Reachable again          | The first tick after that one of its calls is answered                                                                       | Once                            |
+| Events wrong             | A tick found events wrong, and a scenario is newly in trouble or has a finding new to its trouble                            | Never for the same event        |
+| A scenario right again   | None of its events wrong for an hour, and one sent since come out right                                                      | Once, until it goes wrong again |
+
+- **Not noisy.** At most one post of each a tick. A scenario in trouble
+  has its later wrong events counted, not said, unless their finding is
+  new (numbers aside); an outage that makes every minute's events wrong is
+  one post, and the recovery says how many there were.
+- **Acme's own failings are not the service's.** A part is down only on
+  calls that went unanswered or were answered 5xx. A tick that made none
+  (its routing confirmed already, nothing due to read, its ledger failing,
+  its budget spent) says nothing of it.
+- **Not said twice.** What was told is kept in Acme's own ledger, in D1:
+  a wrong event is marked told by the tick whose write claimed it, and each
+  part's and scenario's state is written only over the revision it was
+  read at. A post Slack cannot take now gives its claim back, and the next
+  tick tells it; one it refuses for good is logged and dropped.
+- **Privacy.** Acme's data is all synthetic, and a post carries only
+  scenario names, Acme's own findings and sentences, counts, statuses and
+  times: never its API key, its report token, its signing secret or an
+  address.
+- **Settings.** `ACME_SLACK_WEBHOOK_URL`, a secret of the GitHub
+  environment `acme`, which Acme's bootstrap (`bootstrap/acme.run.ts`)
+  sets when it is given it and removes when not, and
+  `.github/workflows/acme.yml` passes to Acme's deploy. Unset, Acme posts
+  nothing. It may be the same channel as the notifier's alerts, or one of
+  its own. Each deploy of Acme posts its outcome there too, as the
+  service's deploy does.
+
+`acme/README.md`, "Slack", has each message as Slack is sent it, and
+`acme/test/Telling.test.ts` runs them through the whole loop against a
+model of the service and a stand-in for Slack.
 
 ## The deploy's own line
 

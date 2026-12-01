@@ -21,7 +21,9 @@ Every minute a cron tick:
    good; an attempt that arrives for a `right` event opens it again, so an
    attempt the service should not have made is judged too. A tick that
    could not send still checks;
-4. prunes: events that came out right after 7 days, wrong ones after 90.
+4. prunes: events that came out right after 7 days, wrong ones after 90;
+5. **tells Slack** what changed, when `ACME_SLACK_WEBHOOK_URL` is set
+   ("Slack", below).
 
 It serves the report the control plane shows, behind a bearer token:
 `GET /report`, `GET /events`, `GET /events/:eventId`, and `POST /tick`, which
@@ -48,19 +50,84 @@ adding a file and listing it in `Scenarios.ts`. At volume 1 Acme sends about
 
 ## Settings
 
-| Setting               | What it is                                                                                                 |
-| --------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `ACME_API_URL`        | The service's API, such as `https://api.durablehooks.workers.dev`. `https` with a key, but to `localhost`. |
-| `ACME_ENVIRONMENT_ID` | The environment Acme sends to, `env_...`.                                                                  |
-| `ACME_API_KEY`        | A key of that environment (a secret). Leave it unset for a local stack with sign-in off.                   |
-| `ACME_REPORT_TOKEN`   | The token the report and `POST /tick` are read with (a secret).                                            |
-| `ACME_RETRY_SECONDS`  | The service's retry waits, `30,120,...`. Unset: the documented schedule.                                   |
-| `ACME_VOLUME`         | How many times the scenarios' rates to send. Unset: 1.                                                     |
-| `ACME_STEADY_SAMPLE`  | One `steady` event in this many is read back from the API. Unset: 10.                                      |
-| `ACME_FETCH_BUDGET`   | The most fetches to the service one tick makes, at least 8. Unset: 40, under the free plan's 50.           |
+| Setting                  | What it is                                                                                                                         |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `ACME_API_URL`           | The service's API, such as `https://api.durablehooks.workers.dev`. `https` with a key, but to `localhost`.                         |
+| `ACME_ENVIRONMENT_ID`    | The environment Acme sends to, `env_...`.                                                                                          |
+| `ACME_API_KEY`           | A key of that environment (a secret). Leave it unset for a local stack with sign-in off.                                           |
+| `ACME_REPORT_TOKEN`      | The token the report and `POST /tick` are read with (a secret).                                                                    |
+| `ACME_RETRY_SECONDS`     | The service's retry waits, `30,120,...`. Unset: the documented schedule.                                                           |
+| `ACME_VOLUME`            | How many times the scenarios' rates to send. Unset: 1.                                                                             |
+| `ACME_STEADY_SAMPLE`     | One `steady` event in this many is read back from the API. Unset: 10.                                                              |
+| `ACME_FETCH_BUDGET`      | The most fetches to the service one tick makes, at least 8. Unset: 40, under the free plan's 50.                                   |
+| `ACME_SLACK_WEBHOOK_URL` | A Slack channel's incoming webhook (a secret), `https://hooks.slack.com/...`, or `http` to `localhost`. Unset: Acme posts nothing. |
 
 The secret Acme signs its webhooks with is not a setting: the stack makes a
 random one and keeps it in its state.
+
+## Slack
+
+Acme tells a Slack channel when what it finds changes. It, and not the
+service's own notifier (docs/notices.md), says the service is doing wrong:
+it is outside the service, so if the service is down, Acme still can say
+so, where the notifier may be down with it. It posts with code of its own
+(`src/application/Slack.ts`, `src/adapters/SlackHttp.ts`): it imports
+nothing of the service.
+
+What it says, each on a change of state only, at the end of a tick, at
+most one post of each a tick:
+
+- **The service out of reach.** A part of the service (ingest, or the API)
+  is down for a tick when every call Acme made to it went unanswered or
+  was answered 5xx; a refusal (a 4xx) is an answer. After three such ticks
+  in a row Acme says so, once, and says it is reachable again, once, at
+  the first tick one of its calls is answered. A tick that made no call to
+  a part (its routing confirmed already, nothing due to read, its own
+  ledger failing) says nothing of it: what Acme failed to do is never the
+  service's doing. Only statuses are said, never an error's text.
+- **Events wrong.** The events a tick finds wrong, by scenario, with the
+  scenario's own sentence (`expects`) and the findings, as the report says
+  them, and when. A scenario is in trouble from its first wrong event until
+  it recovers, and in that time a wrong event is said only if its finding
+  is new to the trouble (numbers aside); the rest are counted, so an
+  outage that makes every minute's events wrong is one post, not one a
+  minute.
+- **A scenario right again.** Once none of its events has come out wrong
+  for an hour, and an event of it sent since has come out right: with when
+  it went wrong and how many events did.
+
+As Slack is sent them (`*...*` is bold there):
+
+```text
+*Acme cannot reach the service*
+• ingest: every call failed, 3 ticks in a row since 2026-12-01 12:02 UTC (last: no answer ×6)
+
+*Acme: 18 events came out wrong*, checked by 2026-12-01 12:01 UTC (sent 2026-12-01 12:00 UTC)
+• *steady*, 18 events. It expects: Delivered on its first attempt, within seconds of being sent.
+    – Intact (steady): attempt 1: the body changed. (18)
+Each is on the control plane's Canary tab.
+
+*Acme: steady is right again*, at 2026-12-01 13:02 UTC
+• steady: none of its events has come out wrong since 2026-12-01 12:02 UTC, and those sent since have come out right; 24 events came out wrong from 2026-12-01 12:01 UTC
+
+*Acme reaches the service again*
+• ingest: at 2026-12-01 12:10 UTC, after 8 minutes (from 2026-12-01 12:02 UTC)
+```
+
+What has been told is kept in the ledger (`src/application/Told.ts`,
+`src/adapters/ToldD1.ts`): each wrong event marked told by the tick that
+claimed it, and how each part of the service and each scenario stands, so
+a restart, a new isolate or two ticks at once never tell it twice. A post
+Slack cannot take now (no answer within five seconds, a 429, a 5xx) gives
+its claim back, and the next tick tells it; one it refuses for good (a
+revoked webhook) is logged and not asked again. Posts are not fetches to
+the service, so they spend nothing of `ACME_FETCH_BUDGET`, but they are
+subrequests: at most four a tick, one at a time, so the default budget
+leaves room under the free plan's 50. Nothing Acme posts carries its key,
+its report token, its signing secret or an address.
+
+Each deploy by `.github/workflows/acme.yml` also posts one line there:
+deployed, failed or not run, with the commit, who pushed it and the run.
 
 ## Running it against a local stack
 
@@ -186,11 +253,21 @@ given is checked before anything is planned. It makes:
   `ACME_REPORT_TOKEN` and `ACME_API_KEY` and the variables `ACME_API_URL`
   and `ACME_ENVIRONMENT_ID`;
 - on the `production` environment, the variable `DURABLEHOOKS_CANARY_URL`
-  and the secret `DURABLEHOOKS_CANARY_TOKEN`, the same report token.
+  and the secret `DURABLEHOOKS_CANARY_TOKEN`, the same report token;
+- the secret `ACME_SLACK_WEBHOOK_URL` on `acme`, when it is given one
+  (below).
 
 A key is shown once, and Alchemy compares what it is given with what it
 last wrote, so a later run needs the same four again; give a new key to
-replace the old one. `ACME_RETRY_SECONDS`, `ACME_VOLUME`,
+replace the old one.
+
+Slack is optional: give `ACME_SLACK_WEBHOOK_URL` too, a channel's incoming
+webhook (`https://hooks.slack.com/services/...`; CONTRIBUTING.md,
+"Slack", says how to make one), and it is set on `acme`; leave it out and
+it is removed, so give it on every run that should keep Slack on. Anything
+but Slack's own address stops the run.
+
+`ACME_RETRY_SECONDS`, `ACME_VOLUME`,
 `ACME_STEADY_SAMPLE` and `ACME_FETCH_BUDGET` are not the bootstrap's: set
 them as variables of the `acme` environment if the defaults will not do
 (`gh variable set ACME_VOLUME --env acme --body 2`).

@@ -191,7 +191,11 @@ edge).
   public path. The control plane shows its report (the Canary tab); the
   admin Worker reads it server-side. A repeat is counted, not wrong:
   delivery is at least once. It does not cover `dh listen` (a Worker
-  cannot be the listening machine) or what only an operator does.
+  cannot be the listening machine) or what only an operator does. It
+  tells a Slack channel itself, on a change of state, when the service is
+  out of reach and back, when events come out wrong, and when a scenario
+  is right again: it is outside the service, so it can say so when the
+  service's own notifier is down with it (docs/notices.md, "Acme's own").
 
 - Notices tell whoever runs the service what matters, in Slack
   (docs/notices.md). A notice is data, from a context of its own

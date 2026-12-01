@@ -2,7 +2,8 @@
  * One tick: what Acme does each minute, from the cron or `POST /tick`.
  *
  * In order: make sure the routing the scenarios need is in force; send
- * what is due; check what is due; prune a batch of old events. Sending
+ * what is due; check what is due; prune a batch of old events; tell Slack
+ * what changed (`Telling.ts`). Sending
  * comes before checking in the budget of fetches, but leaves the checker
  * a share, so a tick that has much to send still reads the API.
  *
@@ -11,6 +12,11 @@
  * could not send in `sendFailed`: the cron logs it as an error, and
  * `POST /tick` answers 503 with the whole result. Sending that keeps
  * failing never stops the checking.
+ *
+ * Every call the tick makes to the service is heard (`Heard.ts`), so the
+ * telling can say whether each part of it could be reached. Telling comes
+ * last and never fails the tick: a ledger that cannot answer it is
+ * logged, and what it would have told is told by a later tick.
  */
 import { Effect, Option } from "effect";
 import type { DateTime } from "effect";
@@ -18,10 +24,12 @@ import * as Schedule from "../domain/Schedule.ts";
 import * as EventIds from "../domain/EventIds.ts";
 import * as Budget from "./Budget.ts";
 import * as Checker from "./Checker.ts";
+import * as Heard from "./Heard.ts";
 import { Ledger } from "./Ledger.ts";
 import * as Sender from "./Sender.ts";
 import { Settings } from "./Settings.ts";
 import { type RoutingState, Target } from "./Target.ts";
+import * as Telling from "./Telling.ts";
 
 /** Events that came out right are kept this long; wrong ones longer. */
 export const keepRightMinutes = 7 * 24 * 60;
@@ -42,9 +50,12 @@ export interface TickResult {
   readonly pruned: number;
   /** Fetches to the service the tick made. */
   readonly fetches: number;
+  /** Posts Slack took. */
+  readonly told: number;
 }
 
-export const run = Effect.fn("Tick.run")(function* (now: DateTime.Utc) {
+/** The tick's work for the service: everything but the telling. */
+const work = Effect.fn("Tick.work")(function* (now: DateTime.Utc) {
   const settings = yield* Settings;
   const target = yield* Target;
   const ledger = yield* Ledger;
@@ -86,7 +97,7 @@ export const run = Effect.fn("Tick.run")(function* (now: DateTime.Utc) {
     limit: prunePerTick,
   });
 
-  const result: TickResult = {
+  return {
     routing,
     sent,
     sendFailed,
@@ -94,5 +105,20 @@ export const run = Effect.fn("Tick.run")(function* (now: DateTime.Utc) {
     pruned,
     fetches: yield* budget.spent,
   };
+});
+
+export const run = Effect.fn("Tick.run")(function* (now: DateTime.Utc) {
+  const heard = yield* Heard.make;
+  const done = yield* work(now).pipe(
+    Effect.provideService(Heard.Hearing, heard),
+  );
+  const told = yield* Telling.tell(now, yield* heard.statuses).pipe(
+    Effect.catch((error) =>
+      Effect.logError("could not tell Slack what changed", error).pipe(
+        Effect.as(0),
+      ),
+    ),
+  );
+  const result: TickResult = { ...done, told };
   return result;
 });

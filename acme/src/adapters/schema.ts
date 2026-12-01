@@ -8,12 +8,16 @@
  * not model them: they are a migration of hand-written SQL
  * (`drizzle-kit generate --custom`), `migrations/*_ledger_triggers`.
  *
+ * What Acme has told Slack is kept here too (`application/Told.ts`): when
+ * a wrong event was told, and how each part of the service and each
+ * scenario stands.
+ *
  * Times are milliseconds since the epoch. What the check needs whole (the
  * plan, the API's last answer, the steps) is JSON text in one column each:
  * it is only ever read with its event. Every query the ledger makes is by
  * an index below; the comment on each says which.
  */
-import { defineRelations } from "drizzle-orm";
+import { defineRelations, sql } from "drizzle-orm";
 import {
   index,
   integer,
@@ -70,6 +74,13 @@ export const events = sqliteTable(
     revision: integer("revision").notNull().default(0),
     firstAttemptMillis: integer("first_attempt_millis"),
     repeats: integer("repeats").notNull().default(0),
+    /**
+     * When a wrong verdict was told to Slack, by the tick whose write
+     * claimed it (`Told.claimWrong`). Not a change a check reads, so it
+     * counts no revision. Events wrong before it was added were marked
+     * told by its migration, so they are never told.
+     */
+    wrongToldAt: integer("wrong_told_at"),
   },
   (table) => [
     // The checker: open events due a check.
@@ -86,6 +97,10 @@ export const events = sqliteTable(
     index("events_scenario").on(table.scenario, table.id),
     // The list narrowed by verdict, and pruning.
     index("events_verdict").on(table.verdict, table.id),
+    // Telling: the wrong events not yet told, and only those.
+    index("events_untold")
+      .on(table.id)
+      .where(sql`verdict = 'wrong' and wrong_told_at is null`),
   ],
 );
 
@@ -124,4 +139,37 @@ export const heartbeat = sqliteTable("heartbeat", {
   at: integer("at").notNull(),
 });
 
-export const relations = defineRelations({ events, arrivals, heartbeat });
+/**
+ * How each part of the service stands as Acme reaches it
+ * (`domain/Reach.ts`): `ingest` and `api`.
+ */
+export const reach = sqliteTable("reach", {
+  part: text("part").primaryKey(),
+  down: integer("down", { mode: "boolean" }).notNull(),
+  failing: integer("failing").notNull(),
+  since: integer("since"),
+  detail: text("detail"),
+  /** Counted up by every write; a write is made only over the one it read. */
+  revision: integer("revision").notNull(),
+});
+
+/** How each scenario stands, as told (`domain/Troubles.ts`). */
+export const troubles = sqliteTable("troubles", {
+  scenario: text("scenario").primaryKey(),
+  wrong: integer("wrong", { mode: "boolean" }).notNull(),
+  since: integer("since"),
+  lastWrongAt: integer("last_wrong_at"),
+  wrongs: integer("wrongs").notNull(),
+  /** The findings said in this trouble, as a JSON array. */
+  findings: text("findings").notNull(),
+  /** Counted up by every write; a write is made only over the one it read. */
+  revision: integer("revision").notNull(),
+});
+
+export const relations = defineRelations({
+  events,
+  arrivals,
+  heartbeat,
+  reach,
+  troubles,
+});

@@ -7,6 +7,9 @@
  * (`GET /report`, `/events`, `/events/:eventId`), all but the receivers
  * behind the report token.
  *
+ * At the end of each tick it tells a Slack channel what changed
+ * (`application/Telling.ts`), when `ACME_SLACK_WEBHOOK_URL` is set.
+ *
  * Its settings are read here, in the outer Effect, where Alchemy binds what
  * is read to the deployed Worker; every `Config` read here is bound as a
  * secret. The signing secret is not a setting: the stack makes a random one
@@ -34,8 +37,11 @@ import { Etag, FetchHttpClient, HttpPlatform, HttpRouter } from "effect/http";
 import * as LedgerD1 from "./adapters/LedgerD1.ts";
 import { LedgerDatabase } from "./adapters/LedgerDatabase.ts";
 import * as ServiceHttp from "./adapters/ServiceHttp.ts";
+import * as SlackHttp from "./adapters/SlackHttp.ts";
+import * as ToldD1 from "./adapters/ToldD1.ts";
 import { FetchBudgetFromString } from "./application/Budget.ts";
-import { refusal, Settings } from "./application/Settings.ts";
+import * as Heard from "./application/Heard.ts";
+import { refusal, Settings, slackRefusal } from "./application/Settings.ts";
 import { Target } from "./application/Target.ts";
 import * as Tick from "./application/Tick.ts";
 import { documentedSeconds, WaitsFromString } from "./domain/RetryWaits.ts";
@@ -72,14 +78,27 @@ const read = Config.all({
   fetchBudget: Config.schema(FetchBudgetFromString, "ACME_FETCH_BUDGET").pipe(
     Config.withDefault(40),
   ),
+  slackWebhookUrl: Config.option(Config.Redacted("ACME_SLACK_WEBHOOK_URL")),
 });
 
-/** The settings, refused whole if the key would be sent in the clear. */
+/**
+ * The settings, refused whole if the key would be sent in the clear, or if
+ * the Slack webhook is not Slack's. An empty webhook is none, as GitHub
+ * passes a secret that is not set.
+ */
 const settings = read.pipe(
   Config.flatMap((given) => {
-    const problem = refusal(given.apiUrl, Option.isSome(given.apiKey));
+    const webhook = Option.getOrNull(
+      Option.filter(
+        given.slackWebhookUrl,
+        (url) => Redacted.value(url).trim() !== "",
+      ),
+    );
+    const problem =
+      refusal(given.apiUrl, Option.isSome(given.apiKey)) ??
+      (webhook === null ? null : slackRefusal(Redacted.value(webhook).trim()));
     return problem === null
-      ? Config.succeed(given)
+      ? Config.succeed({ ...given, slackWebhookUrl: webhook })
       : Config.fail(new ConfigProvider.SourceError({ message: problem }));
   }),
 );
@@ -100,9 +119,10 @@ export default class AcmeWorker extends Cloudflare.Worker<AcmeWorker>()(
       Effect.provide(RuntimeContext.phantom),
     );
 
+    const { slackWebhookUrl, ...rest } = given;
     const Base = Layer.mergeAll(
       Layer.succeed(Settings, {
-        ...given,
+        ...rest,
         apiKey: Option.getOrNull(given.apiKey),
         signingSecret: Redacted.make(typeof secret === "string" ? secret : ""),
         origin: typeof ownUrl === "string" ? ownUrl.replace(/\/+$/, "") : "",
@@ -113,7 +133,19 @@ export default class AcmeWorker extends Cloudflare.Worker<AcmeWorker>()(
       Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
     );
     const Live = Target.layer.pipe(
-      Layer.provideMerge(Layer.mergeAll(LedgerD1.layer, ServiceHttp.layer)),
+      Layer.provideMerge(
+        Layer.mergeAll(
+          LedgerD1.layer,
+          ToldD1.layer,
+          // Every call to the service heard, for the telling.
+          Heard.listening.pipe(Layer.provide(ServiceHttp.layer)),
+          SlackHttp.layer(
+            slackWebhookUrl === null
+              ? null
+              : Redacted.make(Redacted.value(slackWebhookUrl).trim()),
+          ),
+        ),
+      ),
       Layer.provideMerge(Base),
     );
     const services = yield* Layer.buildWithScope(Live, yield* Scope.make());
