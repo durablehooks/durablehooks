@@ -8,7 +8,7 @@ import { Member } from "@durablehooks/tenancy/domain/Member";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { Workspace, WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { and, asc, eq } from "drizzle-orm";
-import { Effect, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import { member, organization, StoredDate, user } from "./authTables.ts";
 import { ControlDatabase } from "./ControlDatabase.ts";
 
@@ -58,6 +58,20 @@ export const make = Effect.gen(function* () {
     return rows.length > 0;
   }, failAs("WorkspaceRepository.isMember"));
 
+  const roleOf = Effect.fn("WorkspaceRepository.roleOf")(function* (
+    userId: UserId,
+    workspaceId: WorkspaceId,
+  ) {
+    const rows = yield* db
+      .select({ role: member.role })
+      .from(member)
+      .where(
+        and(eq(member.userId, userId), eq(member.organizationId, workspaceId)),
+      )
+      .limit(1);
+    return Option.map(Option.fromUndefinedOr(rows[0]), (row) => row.role);
+  }, failAs("WorkspaceRepository.roleOf"));
+
   const membersOf = Effect.fn("WorkspaceRepository.membersOf")(function* (
     workspaceId: WorkspaceId,
     limit: number,
@@ -79,5 +93,5 @@ export const make = Effect.gen(function* () {
     return decoded.map((row) => new Member(row));
   }, failAs("WorkspaceRepository.membersOf"));
 
-  return { listFor, isMember, membersOf };
+  return { listFor, isMember, roleOf, membersOf };
 });

@@ -5,6 +5,7 @@
  * before the send that wrote it returns. A file does not say who it was
  * sent to, but every account mail names its address in its first line
  * (`RenderedMail`), so the mail to an address is the files that name it.
+ * A code is a line of six digits; an invitation's link a line of its own.
  *
  * Files are ordered by when they were written, newest last. A test gives
  * each account an address no earlier run used, so mail left from another
@@ -18,11 +19,23 @@ import * as StageFiles from "../support/StageFiles.ts";
 /** One message as the simulator stored its text. */
 export interface Mail {
   readonly text: string;
-  /** The six digits on a line of their own. */
+  /** The six digits on a line of their own, in a mail with a code. */
   readonly code: string;
-  /** What the code is for, by the words of the mail. */
-  readonly kind: "verification" | "reset";
+  /** The link on a line of its own, in a mail with one. */
+  readonly link: string;
+  /** What the mail is for, by its own words. */
+  readonly kind: "verification" | "reset" | "invitation" | "sign-up";
 }
+
+/** What a mail is for, by its own words. */
+const kindOf = (text: string): Mail["kind"] =>
+  text.includes("set a new password")
+    ? "reset"
+    : text.includes("to join the workspace")
+      ? "invitation"
+      : text.includes("may now create an account")
+        ? "sign-up"
+        : "verification";
 
 const textFolder = () => join(StageFiles.mailFolder(), "text");
 
@@ -47,12 +60,18 @@ export const to = (address: string): ReadonlyArray<Mail> =>
     .map(({ text }) => ({
       text,
       code: /^(\d{6})$/m.exec(text)?.[1] ?? "",
-      kind: text.includes("set a new password") ? "reset" : "verification",
+      link: /^(https?:\/\/\S+)$/m.exec(text)?.[1] ?? "",
+      kind: kindOf(text),
     }));
 
-/** The newest mail to `address`; a test that finds none fails here. */
-export const newest = (address: string): Mail => {
-  const all = to(address);
+/**
+ * The newest mail to `address`, of `kind` if given; a test that finds none
+ * fails here.
+ */
+export const newest = (address: string, kind?: Mail["kind"]): Mail => {
+  const all = to(address).filter(
+    (mail) => kind === undefined || mail.kind === kind,
+  );
   const last = all[all.length - 1];
   if (last === undefined) {
     throw new Error(`No mail was sent to ${address}.`);

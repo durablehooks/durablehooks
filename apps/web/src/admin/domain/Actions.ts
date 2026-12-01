@@ -26,6 +26,8 @@ const actions: Readonly<Record<string, string>> = {
   "operator.sign-in": "Sign in",
   "sign-up.allow": "Allow an address to sign up",
   "sign-up.disallow": "Stop an address signing up",
+  "sign-up.invite": "Mail an address that it may sign up",
+  "sign-up.invite-again": "Mail an address again that it may sign up",
   "person.end-sessions": "End a person's sessions",
   "person.disable": "Disable an account",
   "person.enable": "Enable an account",

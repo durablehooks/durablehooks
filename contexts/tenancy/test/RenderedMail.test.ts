@@ -1,7 +1,8 @@
 /**
  * Every account mail in words: what the code is for, the code, that it
  * works for 10 minutes, that it can be ignored, in plain text and in HTML
- * that fetches nothing.
+ * that fetches nothing. An invitation says who sent it, to what, and its
+ * one link, in both forms, and nothing someone typed is read as markup.
  */
 import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
@@ -9,7 +10,9 @@ import { Effect, Redacted } from "effect";
 import {
   type AccountMail,
   PasswordResetCode,
+  SignUpInvitation,
   VerificationCode,
+  WorkspaceInvitation,
 } from "../src/domain/AccountMail.ts";
 import { render } from "../src/domain/RenderedMail.ts";
 
@@ -85,6 +88,52 @@ describe("RenderedMail", () => {
 
       expect(html).not.toContain("<b>");
       expect(html).toContain("&lt;b&gt;mara&lt;/b&gt;@example.com");
+    }),
+  );
+
+  it.effect(
+    "an invitation to a workspace says who sent it, to what, as what, and its one link",
+    () =>
+      Effect.sync(() => {
+        const link =
+          "https://www.example.test/app/invitations/abc123?email=ines%40example.com";
+        const mail = render(
+          new WorkspaceInvitation({
+            to: "ines@example.com",
+            workspace: "Acme\nPayments",
+            inviter: { name: "Mara <b>", email: "mara@example.com" },
+            role: "admin",
+            link,
+          }),
+        );
+
+        expect(mail.subject).toBe(
+          "Mara <b> invited you to Acme Payments on Durablehooks",
+        );
+        expect(mail.text.split("\n")[0]).toBe(
+          "Mara <b> (mara@example.com) invited ines@example.com to join the workspace Acme Payments on Durablehooks, as an admin. To accept, open:",
+        );
+        expect(mail.text).toContain(`\n${link}\n`);
+        expect(mail.text).toContain("works for 7 days");
+        expect(mail.html).toContain(`<a href="${link}">${link}</a>`);
+        expect(mail.html).not.toContain("<b>");
+        expect(mail.html.match(/href=/g)).toHaveLength(1);
+        expect(mail.html).not.toContain("src=");
+      }),
+  );
+
+  it.effect("word that an address may sign up carries the sign-up link", () =>
+    Effect.sync(() => {
+      const link =
+        "https://www.example.test/app/sign-up?email=ines%40example.com";
+      const mail = render(
+        new SignUpInvitation({ to: "ines@example.com", link }),
+      );
+
+      expect(mail.subject).toBe("You can now create a Durablehooks account");
+      expect(mail.text.split("\n")[0]).toContain(" ines@example.com ");
+      expect(mail.text).toContain(`\n${link}\n`);
+      expect(mail.html).toContain(`<a href="${link}">${link}</a>`);
     }),
   );
 });

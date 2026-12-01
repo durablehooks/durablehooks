@@ -50,6 +50,13 @@
  *   and never passed on. Each operator's sign-in is in the operator log.
  * - **Other sites.** A request that can change something must carry this
  *   Worker's own origin (`SameOrigin.ts`).
+ * - **Mail.** On a deployment that sends mail (`DURABLEHOOKS_MAIL_FROM`),
+ *   this Worker binds the sender as the API Worker does
+ *   (`AccountMailer`), and is given the dashboard's origin by the stack
+ *   (`DashboardOrigin.ts`): letting an address sign up mails it a link to
+ *   the dashboard's sign-up, and an operator can have that mail sent again
+ *   (`SignUpAllowlist`, `InvitationMails`). With no mail neither is bound
+ *   and nothing is sent.
  * - **Sign-in off.** With `DURABLEHOOKS_AUTH=false` there are no accounts,
  *   so there are no operators, and every request is refused.
  * - **The canary.** If the deployment has one (`DURABLEHOOKS_CANARY_URL`
@@ -92,6 +99,7 @@ import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as TransientFailure from "@durablehooks/d1/TransientFailure";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
+import * as InvitationMailRepositoryD1 from "@durablehooks/d1/InvitationMailRepositoryD1";
 import * as LedgerRepositoryD1 from "@durablehooks/d1/LedgerRepositoryD1";
 import * as OwnersD1 from "@durablehooks/d1/OwnersD1";
 import { UsageDatabase } from "@durablehooks/d1/UsageDatabase";
@@ -100,6 +108,7 @@ import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepository
 import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
 import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
 import * as WorkspaceDirectoryRepositoryD1 from "@durablehooks/d1/WorkspaceDirectoryRepositoryD1";
+import * as AccountMailer from "@durablehooks/email/AccountMailer";
 import * as CachedOperatorList from "@durablehooks/secrets-store/CachedOperatorList";
 import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
 import {
@@ -112,6 +121,8 @@ import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
 import { Find } from "@durablehooks/tenancy/application/Find";
+import { InvitationMails } from "@durablehooks/tenancy/application/InvitationMails";
+import { Mailer } from "@durablehooks/tenancy/application/Mailer";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
 import { EnvironmentStore } from "@durablehooks/tenancy/application/EnvironmentStore";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
@@ -161,6 +172,7 @@ import {
 import { HttpApiBuilder } from "effect/http-api";
 import * as AdminShell from "./AdminShell.ts";
 import * as Canary from "./Canary.ts";
+import * as DashboardOrigin from "./DashboardOrigin.ts";
 import * as OperatorView from "./OperatorView.ts";
 import * as SameOrigin from "./SameOrigin.ts";
 import * as SignIn from "./SignIn.ts";
@@ -461,6 +473,21 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       }),
     );
 
+    // Mail to an address an operator lets sign up, if the deployment sends
+    // mail and the stack said where the dashboard is: bound here, where
+    // Alchemy binds what a Worker's outer Effect reads.
+    const mailer = yield* AccountMailer.bind;
+    const dashboard = yield* DashboardOrigin.dashboardOrigin;
+    const InvitationMailsLive: Layer.Layer<never, never, ControlDatabase> =
+      Option.isSome(mailer) && Option.isSome(dashboard)
+        ? InvitationMails.layer(dashboard.value).pipe(
+            Layer.provide([
+              InvitationMailRepositoryD1.layer,
+              Layer.succeed(Mailer, mailer.value),
+            ]),
+          )
+        : Layer.empty;
+
     // The control plane's use cases, all writing to the one operator log.
     const { operatorLog, signUpAllowlist, people, directory, find } =
       yield* Effect.gen(function* () {
@@ -483,6 +510,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
             Layer.provide(Layer.succeed(Operators, operators)),
             Layer.provide(
               Layer.mergeAll(
+                InvitationMailsLive,
                 EnvironmentStoreLive,
                 OperatorLogRepositoryD1.layer,
                 SignUpAllowlistRepositoryD1.layer,
@@ -654,6 +682,11 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         )
         .handle("disallow", ({ payload }) =>
           asOperator((operator) => signUpAllowlist.disallow(operator, payload)),
+        )
+        .handle("inviteAgain", ({ payload }) =>
+          asOperator((operator) =>
+            signUpAllowlist.inviteAgain(operator, payload),
+          ),
         ),
     );
 
@@ -1195,5 +1228,6 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
     Effect.provide(Cloudflare.Workers.FetchBinding),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
     Effect.provide(Cloudflare.SecretsStore.ReadSecretBinding),
+    Effect.provide(Cloudflare.Email.SendBinding),
   ),
 ) {}

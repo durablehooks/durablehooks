@@ -254,9 +254,15 @@ inChrome(
       yield* page.says(`Added by ${operatorOf(hosted.name)}`);
       expect((yield* site.signUp(account)).status).toBe(200);
 
-      // Which the log records, with the reason given.
+      // Which the log records, with the reason given; beside it, the mail
+      // this stack sent the address.
       yield* page.click('a[href="/log"]');
-      const allowed = yield* logRow(page, invited);
+      yield* logRow(page, invited, "Mail an address that it may sign up");
+      const allowed = yield* logRow(
+        page,
+        invited,
+        "Allow an address to sign up",
+      );
       expect(allowed).toContain("Allow an address to sign up");
       expect(allowed).toContain("Starting on Monday");
 

@@ -33,8 +33,24 @@ import {
   ApiKeyNotFound,
   IssuedApiKey,
 } from "@durablehooks/tenancy/application/ApiKeys";
+import {
+  AddressNotConfirmed,
+  AlreadyMember,
+  InvitationNotFound,
+  InvitationNotPending,
+} from "@durablehooks/tenancy/application/Invitations";
+import { InvitedRecently } from "@durablehooks/tenancy/application/InvitationMails";
+import { MailOff } from "@durablehooks/tenancy/application/SignUpAllowlist";
+import { EmailAddress } from "@durablehooks/tenancy/domain/AllowedAddress";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
+import {
+  AcceptedInvitation,
+  InvitationId,
+  PendingInvitation,
+  ReceivedInvitation,
+  SentInvitation,
+} from "@durablehooks/tenancy/domain/Invitation";
 import { Member } from "@durablehooks/tenancy/domain/Member";
 import { Principal } from "@durablehooks/tenancy/domain/Principal";
 import {
@@ -42,6 +58,7 @@ import {
   Workspace,
   WorkspaceId,
 } from "@durablehooks/tenancy/domain/Workspace";
+import { WorkspaceRole } from "@durablehooks/tenancy/domain/WorkspaceRole";
 import { Context, Effect, Schema } from "effect";
 import {
   HttpApi,
@@ -86,6 +103,17 @@ export class Unauthorized extends Schema.TaggedError<Unauthorized>()(
   "Unauthorized",
   { message: Schema.String },
   { httpApiStatus: 401 },
+) {}
+
+/**
+ * One client, by its address, asked for this more often than it may: at
+ * most so many a minute. Not the sign-in system's own limit, which answers
+ * 429 in its own words, but the same idea for an endpoint of ours.
+ */
+export class TooManyRequests extends Schema.TaggedError<TooManyRequests>()(
+  "TooManyRequests",
+  { message: Schema.String },
+  { httpApiStatus: 429 },
 ) {}
 
 /** Who the request being handled comes from. */
@@ -191,6 +219,126 @@ export class WorkspacesGroup extends HttpApiGroup.make("workspaces")
     OpenApi.annotations({
       title: "Workspaces",
       description: "The unit of membership. A workspace owns environments.",
+    }),
+  ) {}
+
+/**
+ * What every invitation endpoint can also answer: 404 `MailOff` on a
+ * deployment that sends no mail, where invitations are not there.
+ */
+const noMail = MailOff.pipe(HttpApiSchema.status(404));
+
+/** A member's own invitation's identifier, as the link in its mail carries it. */
+const invitationParams = { invitationId: InvitationId };
+
+/**
+ * Inviting people into a workspace, on a deployment that sends mail. For a
+ * member whose role lets them invite (an owner or an admin): invite, list
+ * what is pending, send one again, revoke one. For the person invited,
+ * signed in with the invited address and that address confirmed: read the
+ * invitation, accept it, decline it. To anyone else an invitation is
+ * `InvitationNotFound`, whether or not it exists.
+ */
+export class InvitationsGroup extends HttpApiGroup.make("invitations")
+  .add(
+    HttpApiEndpoint.post("invite", "/workspaces/:workspaceId/invitations", {
+      params: { workspaceId: WorkspaceId },
+      payload: Schema.Struct({ email: EmailAddress, role: WorkspaceRole }),
+      success: SentInvitation,
+      error: [
+        AlreadyMember.pipe(HttpApiSchema.status(409)),
+        InvitedRecently.pipe(HttpApiSchema.status(429)),
+        TooManyRequests,
+        noMail,
+        ...refused,
+      ],
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary: "Invite someone to a workspace, by mail",
+        description:
+          "Replaces a pending invitation the address had to this workspace. Nobody may give a role above their own; a member may not invite. `mail` says whether the mail went; the invitation stands either way.",
+      }),
+    ),
+    HttpApiEndpoint.get("pending", "/workspaces/:workspaceId/invitations", {
+      params: { workspaceId: WorkspaceId },
+      success: Schema.Array(PendingInvitation),
+      error: [noMail, ...refused],
+    }).annotateMerge(
+      summary("List a workspace's pending invitations, newest first"),
+    ),
+    HttpApiEndpoint.post(
+      "sendAgain",
+      "/workspaces/:workspaceId/invitations/:invitationId/send",
+      {
+        params: { workspaceId: WorkspaceId, ...invitationParams },
+        success: SentInvitation,
+        error: [
+          InvitationNotFound.pipe(HttpApiSchema.status(404)),
+          InvitedRecently.pipe(HttpApiSchema.status(429)),
+          TooManyRequests,
+          noMail,
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary("Mail a pending invitation again: it works for 7 days from now"),
+    ),
+    HttpApiEndpoint.delete(
+      "revoke",
+      "/workspaces/:workspaceId/invitations/:invitationId",
+      {
+        params: { workspaceId: WorkspaceId, ...invitationParams },
+        success: HttpApiSchema.NoContent,
+        error: [
+          InvitationNotFound.pipe(HttpApiSchema.status(404)),
+          noMail,
+          ...refused,
+        ],
+      },
+    ).annotateMerge(summary("Revoke a pending invitation")),
+    HttpApiEndpoint.get("read", "/invitations/:invitationId", {
+      params: invitationParams,
+      success: ReceivedInvitation,
+      error: [
+        InvitationNotFound.pipe(HttpApiSchema.status(404)),
+        AddressNotConfirmed.pipe(HttpApiSchema.status(403)),
+        noMail,
+        ...refused,
+      ],
+    }).annotateMerge(
+      summary("Read an invitation sent to your address, and where it stands"),
+    ),
+    HttpApiEndpoint.post("accept", "/invitations/:invitationId/accept", {
+      params: invitationParams,
+      success: AcceptedInvitation,
+      error: [
+        InvitationNotFound.pipe(HttpApiSchema.status(404)),
+        InvitationNotPending.pipe(HttpApiSchema.status(409)),
+        AddressNotConfirmed.pipe(HttpApiSchema.status(403)),
+        noMail,
+        ...refused,
+      ],
+    }).annotateMerge(
+      summary("Accept an invitation: join the workspace with its role"),
+    ),
+    HttpApiEndpoint.post("decline", "/invitations/:invitationId/decline", {
+      params: invitationParams,
+      success: HttpApiSchema.NoContent,
+      error: [
+        InvitationNotFound.pipe(HttpApiSchema.status(404)),
+        InvitationNotPending.pipe(HttpApiSchema.status(409)),
+        AddressNotConfirmed.pipe(HttpApiSchema.status(403)),
+        noMail,
+        ...refused,
+      ],
+    }).annotateMerge(summary("Decline an invitation")),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Invitations",
+      description:
+        "Bringing people into a workspace by mail. Only on a deployment that sends mail.",
     }),
   ) {}
 
@@ -528,6 +676,7 @@ export class Api extends HttpApi.make("durablehooks")
   .add(SessionGroup)
   .add(AddressesGroup)
   .add(WorkspacesGroup)
+  .add(InvitationsGroup)
   .add(EnvironmentsGroup)
   .add(KeysGroup)
   .add(RequestsGroup)

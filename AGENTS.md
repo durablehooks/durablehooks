@@ -37,7 +37,10 @@ are quicker still.
   sign-in, workspaces, keys, slugs, local environments and `dh login`;
   `accounts-mail.test.ts` is account mail on a stack that sends it (codes
   that confirm an address, resets, one code a minute) and the limits on
-  signing in; `admin.test.ts` is the
+  signing in; `invitations.test.ts` is invitations on such a stack (a
+  teammate invited, signing up, accepting; who learns nothing from an
+  invitation's identifier; the limits; an operator's mail to an address
+  let in); `admin.test.ts` is the
   control plane's door (operators, their sign-in, the log), and
   `admin-tenants.test.ts` its work across tenants (sign-up, people, the
   directory, and what an operator is never shown). `admin.test.ts` also
@@ -155,7 +158,10 @@ contexts/      bounded contexts: pure domain and use cases
                  who may sign up and sign in, the mail an account is sent
                  (`AccountMail`, worded by `RenderedMail`, sent through the
                  `Mailer` port, one code a minute and five an hour to
-                 an address by `AccountMails`), and the operators, their use cases
+                 an address by `AccountMails`), invitations into a
+                 workspace (`Invitations`, the roles in `WorkspaceRole`,
+                 three invitation mails an hour to an address by
+                 `InvitationMails`), and the operators, their use cases
                  across tenants and their log
   usage/         what an environment counts by the hour (its meters) and
                  how it reports them to the ledger (`Metering`: report,
@@ -171,7 +177,10 @@ adapters/      implementations of the contexts' ports
                  transactions (`MeterRows.ts`, beside `StatsRows.ts`)
   d1/            Drizzle on D1: the control database (directory, keys,
                  the operator log, sign-up and disabled accounts, when
-                 each address was last sent a code), and
+                 each address was last sent a code or an invitation, the
+                 counts per client address), invitations read from Better
+                 Auth's table and written through its server API
+                 (`InvitationRepositoryD1.ts`, `InvitedAddressesD1.ts`), and
                  the Usage database, the ledger (`usageSchema.ts`,
                  `usage-migrations/`, `UsageDatabaseResource.ts`,
                  `LedgerRepositoryD1.ts`); usage's `Owners` port on the
@@ -184,7 +193,8 @@ adapters/      implementations of the contexts' ports
                  cache (`CachedOperatorList.ts`)
   email/         account mail: tenancy's `Mailer` on a Cloudflare Email
                  Sending binding (`AccountMailer.ts`), made only when
-                 `DURABLEHOOKS_MAIL_FROM` names a sender (`MailFrom.ts`)
+                 `DURABLEHOOKS_MAIL_FROM` names a sender (`MailFrom.ts`),
+                 on the API Worker and the admin Worker
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
   api/           the HttpApi contract (and `SignInGroup`, the one group
@@ -519,6 +529,36 @@ tests set. The API, ingest and admin Workers all read that switch.
   sending again and a reset only where `GET /v1/sign-in` says `mail`
   (`pages/signin/`); a code and a password are `Schema.Redacted` from the
   moment the form is read, and the address may be in the address bar.
+- **Invitations.** Only with mail. A member whose role lets them
+  (`WorkspaceRole`: an owner or an admin; this deployment has the
+  organization plugin's three default roles and no others) invites an
+  address with a role no higher than their own, at
+  `POST /v1/workspaces/<id>/invitations`; lists, sends again and revokes
+  beside it. The person invited reads, accepts and declines at
+  `/v1/invitations/<id>`. These are the API's own endpoints
+  (`InvitationsGroup`, `Invitations`), which decide with `Access`
+  (`toInvite`, `toManageInvitations`) and then call the organization
+  plugin's server API as the person asking: `ApiWorker.ts` passes it the
+  request's own headers (`asCaller`), so the plugin's checks run a second
+  time, as that person. The plugin's own invitation endpoints are served
+  on no deployment (`invitationPaths` in `Auth.ts`). An invitation lasts 7
+  days; inviting an address again revokes its pending one and makes
+  another; sending again keeps the identifier and gives it 7 days. Only
+  the account with the invited address, confirmed, may read or answer
+  one: anyone else is answered `InvitationNotFound` exactly as for an
+  identifier that never was, and an unconfirmed account
+  `AddressNotConfirmed` whatever it asks, so an identifier is safe to
+  guess at. The mail (`WorkspaceInvitation`) has one link,
+  `<web origin>/app/invitations/<id>?email=<address>`, from the web origin
+  the stack bound (`WebOrigin.ts`). An address is mailed at most three
+  invitations an hour, from anyone (`InvitationMails`, the
+  `invitation_mails` table, counted apart from codes so an invitation
+  never holds back the code that follows); a held one is `InvitedRecently`
+  before anything changes. One client address sends at most ten a minute
+  (`ClientLimits`, the `client_counts` table), since the sign-in system's
+  limits cover only its own paths. With mail off every invitation
+  endpoint answers 404 `MailOff`. An address with a pending invitation
+  may sign up (`InvitedAddresses`).
 - **The dashboard.** A browser never calls the API Worker's address. It
   calls the web Worker's, which passes `/v1` and `/api/auth` on over a
   service binding (`apps/web/src/worker/Forwarded.ts`), so the session cookie
@@ -699,8 +739,17 @@ tests set. The API, ingest and admin Workers all read that switch.
   `SignInPolicy` (`contexts/tenancy`) from two hooks in
   `apps/api/src/Auth.ts`. Sign-up: an address on
   `DURABLEHOOKS_SIGNUP_ALLOWLIST` (optional; the hosted service does not
-  set it), one an operator added (`sign_up_allowlist`), or an operator's
-  own, which is how the first operator gets in. With mail, a sign-up is
+  set it), one an operator added (`sign_up_allowlist`), one with a pending
+  invitation to a workspace (only with mail), or an operator's
+  own, which is how the first operator gets in. With mail, an operator
+  adding an address also mails it a link to the dashboard's sign-up
+  (`SignUpInvitation`, `<web origin>/app/sign-up?email=<address>`; the
+  admin Worker is bound the sender and, by the stack, the web origin,
+  `DashboardOrigin.ts`), logged as `sign-up.invite` inside the
+  `sign-up.allow`; a mail that did not go leaves the address added, says
+  so in the answer (`mail`) and fails that row of the log. The operator
+  can send it again (`POST /v1/sign-up/addresses/invite`,
+  `sign-up.invite-again`), within the same three an hour. With mail, a sign-up is
   also asked in a `before` hook, so one that may not is a 403 rather than
   Better Auth's answer for an address that has an account (the next note
   of the traps). A new session: any account
@@ -712,16 +761,16 @@ tests set. The API, ingest and admin Workers all read that switch.
   (users, sessions, organizations, members, device codes) and migrates them
   when the stack deploys, among them `verification` (codes, encrypted)
   and `rateLimit` (the limits' counts). Ours (`environments`, `api_keys`,
-  `operator_log`, `sign_up_allowlist`, `disabled_accounts`, `code_mails`)
-  are in `adapters/d1`;
+  `operator_log`, `sign_up_allowlist`, `disabled_accounts`, `code_mails`,
+  `invitation_mails`, `client_counts`) are in `adapters/d1`;
   `environments` also keeps the machine each was last listened to from
   (`machine_name`, `machine_connected_at`) and the member it is local to
   (`local_to`). A
   workspace is a Better Auth organization: it is created through Better
   Auth, and membership is read from its `member` table. The admin Worker
   binds it too, for the operator log and its use cases, and reads Better
-  Auth's `user`, `session`, `organization` and `member` tables through
-  `authTables.ts`; it deletes `session` rows to sign a person out, and
+  Auth's `user`, `session`, `organization`, `member` and `invitation`
+  tables through `authTables.ts`; it deletes `session` rows to sign a person out, and
   never reads a session's token.
 
 ### Dependency rules
@@ -1266,7 +1315,23 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   `preload.ts` removes what a run wrote). The stack runs on the real
   clock, so `accounts-mail.test.ts` expires a code, or ages an address's
   last code mail, by writing to the stage's control database file with
-  `bun:sqlite`.
+  `bun:sqlite` (`invitations.test.ts` expires an invitation the same way).
+  Every mail names its address in its first line, with a space on either
+  side: that is how a test finds a stage's mail, so a new kind must too.
+- **Better Auth's `disabledPaths` closes its router, not its server API.**
+  The organization plugin's invitation paths are disabled on every
+  deployment, and the API Worker still calls `auth.api.createInvitation`
+  and the rest. Its rate limits count only requests through the router,
+  so an endpoint of ours that calls the server API is limited by us
+  (`ClientLimits`). Its other organization paths (a member's role,
+  removing a member, leaving, deleting a workspace) are still served by
+  its own rules: see `docs/definition.md`, Known gaps.
+- **An invitation is written as the person whose request it is.** The
+  sign-in system's invitation calls need a session, so `ApiWorker.ts`
+  gives `InvitationRepositoryD1` functions that read the request being
+  answered from the fiber (`asCaller`) and pass its headers on. Called
+  anywhere but in a handler they die: never call `Invitations`' writes
+  from a queue, an alarm or a test of the Worker without a request.
 - **Better Auth's tables are never in our migrations.** Its migrate step
   creates them when the stack deploys, from the options in
   `apps/api/src/Auth.ts`, and runs again whenever a plugin or field changes

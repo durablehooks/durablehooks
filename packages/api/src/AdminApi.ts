@@ -57,7 +57,13 @@ import {
   PersonPage,
   SessionsEnded,
 } from "@durablehooks/tenancy/application/People";
-import { AllowedAddressNotFound } from "@durablehooks/tenancy/application/SignUpAllowlist";
+import { InvitedRecently } from "@durablehooks/tenancy/application/InvitationMails";
+import { MailNotSent } from "@durablehooks/tenancy/application/Mailer";
+import {
+  AddressAllowed,
+  AllowedAddressNotFound,
+  MailOff,
+} from "@durablehooks/tenancy/application/SignUpAllowlist";
 import {
   EnvironmentNotFound,
   EnvironmentRecord,
@@ -700,9 +706,35 @@ export class SignUpGroup extends HttpApiGroup.make("signUp")
         email: EmailAddress,
         reason: Schema.optional(Reason),
       }),
-      success: AllowedAddress,
+      success: AddressAllowed,
       error: unavailable,
-    }).annotateMerge(summary("Let an address sign up")),
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary: "Let an address sign up",
+        description:
+          "On a deployment that sends mail, an address no operator had added yet is also mailed a link to sign up: `mail` says whether it was `sent`, `held` (the address had its invitation mails for the hour) or `failed`. The address is allowed either way. `null` when no mail was due.",
+      }),
+    ),
+    HttpApiEndpoint.post("inviteAgain", "/sign-up/addresses/invite", {
+      payload: Schema.Struct({
+        email: EmailAddress,
+        reason: Schema.optional(Reason),
+      }),
+      success: HttpApiSchema.NoContent,
+      error: [
+        AllowedAddressNotFound.pipe(HttpApiSchema.status(404)),
+        MailOff.pipe(HttpApiSchema.status(404)),
+        InvitedRecently.pipe(HttpApiSchema.status(429)),
+        MailNotSent.pipe(HttpApiSchema.status(503)),
+        ...unavailable,
+      ],
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary: "Mail an allowed address again that it may sign up",
+        description:
+          "In the operator log as `sign-up.invite-again`. At most three invitation mails go to one address an hour, however they are sent: past that it is `InvitedRecently`. Only on a deployment that sends mail.",
+      }),
+    ),
     HttpApiEndpoint.post("disallow", "/sign-up/addresses/remove", {
       payload: Schema.Struct({
         email: EmailAddress,

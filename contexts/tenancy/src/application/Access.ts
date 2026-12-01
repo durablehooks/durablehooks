@@ -5,12 +5,25 @@
  * A refusal never says whether the thing exists. To someone without access,
  * an environment that is not theirs and one that was never created look the
  * same.
+ *
+ * Inviting people to a workspace, and seeing or revoking its pending
+ * invitations, is for a member whose role allows it (`WorkspaceRole`:
+ * an owner or an admin), and nobody may give a role above their own. An
+ * invitation itself is answered only to the account it was sent to, which
+ * `Invitations` decides, since that is a matter of the address and not of
+ * membership.
  */
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import type { Principal, SignedInUser } from "../domain/Principal.ts";
 import type { WorkspaceId } from "../domain/Workspace.ts";
+import {
+  highest,
+  mayGive,
+  mayInvite,
+  type WorkspaceRole,
+} from "../domain/WorkspaceRole.ts";
 import { EnvironmentRepository } from "./EnvironmentRepository.ts";
 import { WorkspaceRepository } from "./WorkspaceRepository.ts";
 
@@ -32,6 +45,12 @@ const noWorkspace = new Forbidden({
 const signInOff = new Forbidden({
   message:
     "This stack runs with sign-in off, so it has no accounts, workspaces or keys.",
+});
+const mayNotInvite = new Forbidden({
+  message: "Your role in this workspace does not let you invite people.",
+});
+const roleAboveYours = new Forbidden({
+  message: "You cannot give a role above your own.",
 });
 const peopleOnly = new Forbidden({
   message: "An API key cannot do this. Sign in instead.",
@@ -68,6 +87,29 @@ export class Access extends Context.Service<
       environmentId: EnvironmentId,
     ) => Effect.Effect<SignedInUser, Forbidden | PersistenceError>;
 
+    /**
+     * Succeeds with the person and their role if the caller is one,
+     * belongs to this workspace, and their role lets them invite people
+     * and see and revoke its invitations.
+     */
+    readonly toManageInvitations: (
+      principal: Principal,
+      workspaceId: WorkspaceId,
+    ) => Effect.Effect<
+      { readonly person: SignedInUser; readonly role: WorkspaceRole },
+      Forbidden | PersistenceError
+    >;
+
+    /**
+     * As `toManageInvitations`, and the role an invitation would give is
+     * not above the caller's own.
+     */
+    readonly toInvite: (
+      principal: Principal,
+      workspaceId: WorkspaceId,
+      role: WorkspaceRole,
+    ) => Effect.Effect<SignedInUser, Forbidden | PersistenceError>;
+
     /** Succeeds with the person if the caller is one. */
     readonly asPerson: (
       principal: Principal,
@@ -100,6 +142,36 @@ export class Access extends Context.Service<
         const person = yield* asPerson(principal);
         if (!(yield* workspaces.isMember(person.userId, workspaceId))) {
           return yield* noWorkspace;
+        }
+        return person;
+      });
+
+      const toManageInvitations = Effect.fn("Access.toManageInvitations")(
+        function* (principal: Principal, workspaceId: WorkspaceId) {
+          const person = yield* asPerson(principal);
+          const stored = yield* workspaces.roleOf(person.userId, workspaceId);
+          if (Option.isNone(stored)) {
+            return yield* noWorkspace;
+          }
+          const role = highest(stored.value);
+          if (Option.isNone(role) || !mayInvite(role.value)) {
+            return yield* mayNotInvite;
+          }
+          return { person, role: role.value };
+        },
+      );
+
+      const toInvite = Effect.fn("Access.toInvite")(function* (
+        principal: Principal,
+        workspaceId: WorkspaceId,
+        given: WorkspaceRole,
+      ) {
+        const { person, role } = yield* toManageInvitations(
+          principal,
+          workspaceId,
+        );
+        if (!mayGive(role, given)) {
+          return yield* roleAboveYours;
         }
         return person;
       });
@@ -142,6 +214,8 @@ export class Access extends Context.Service<
         toEnvironment,
         toWorkspace,
         toManageEnvironment,
+        toManageInvitations,
+        toInvite,
         asPerson,
       });
     }),

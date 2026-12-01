@@ -67,6 +67,19 @@
  * without cookies, such as the CLI, send its session token in the
  * `Authorization` header.
  *
+ * **Invitations.** With mail, a member may invite someone into a workspace:
+ * the organization plugin's own invitations, which last 7 days, of which an
+ * address has one pending per workspace (inviting it again replaces it),
+ * and which only an account whose address is confirmed may accept or
+ * decline. They are served as the API's own endpoints (`Invitations`,
+ * under `/v1`), which decide who may with `Access` and then call the
+ * plugin's server API as the person asking. The plugin's own invitation
+ * endpoints are not served on any deployment (`invitationPaths`), so they
+ * are no way around those rules, and the plugin mails nothing itself: the
+ * mail is ours (`InvitationMails`). An address with a pending invitation
+ * may sign up (`SignInPolicy`, `InvitedAddresses`); with no mail there are
+ * no invitations, and one stored before lets nobody in.
+ *
  * The CLI signs in through the browser, with OAuth device authorization
  * (RFC 8628): `dh login` asks for a code, the person approves it in the
  * dashboard while signed in there, and the CLI is given a session of its
@@ -103,6 +116,7 @@ import {
 import type * as runtime from "@cloudflare/workers-types";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
 import * as CodeMailRepositoryD1 from "@durablehooks/d1/CodeMailRepositoryD1";
+import * as InvitedAddressesD1 from "@durablehooks/d1/InvitedAddressesD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
@@ -111,6 +125,7 @@ import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRe
 import * as AccountMailer from "@durablehooks/email/AccountMailer";
 import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
 import { AccountMails } from "@durablehooks/tenancy/application/AccountMails";
+import { InvitedAddresses } from "@durablehooks/tenancy/application/InvitedAddresses";
 import { Mailer } from "@durablehooks/tenancy/application/Mailer";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
 import { Operators } from "@durablehooks/tenancy/application/Operators";
@@ -123,6 +138,7 @@ import {
   PasswordResetCode,
   VerificationCode,
 } from "@durablehooks/tenancy/domain/AccountMail";
+import { invitationLifetime } from "@durablehooks/tenancy/domain/Invitation";
 import {
   SignupAllowlist,
   SignupPolicy,
@@ -148,6 +164,7 @@ import {
   Redacted,
   Schema,
 } from "effect";
+import { clientAddress } from "./ClientAddress.ts";
 import { trustedOrigins } from "./TrustedOrigins.ts";
 
 /** Where Better Auth's own endpoints are served. */
@@ -226,15 +243,8 @@ const ask = async (
  * the client address of, and not a loopback address, which no client on
  * the internet has and the local simulator gives every request.
  */
-const counted = (request: Request): boolean => {
-  const address = request.headers.get("cf-connecting-ip")?.trim() ?? "";
-  return (
-    address !== "" &&
-    address !== "::1" &&
-    !address.startsWith("127.") &&
-    !address.startsWith("::ffff:127.")
-  );
-};
+const counted = (request: Request): boolean =>
+  Option.isSome(clientAddress(request.headers.get("cf-connecting-ip")));
 
 /** At most `max` requests a minute from one client address. */
 const perMinute = (max: number) => (request: Request) =>
@@ -266,6 +276,23 @@ const notServed = [
   "/verify-email",
   "/request-password-reset",
   "/reset-password",
+];
+
+/**
+ * The organization plugin's invitation endpoints, which no deployment
+ * serves: invitations are the API's own endpoints (`ApiWorker.ts`), which
+ * call the plugin's server API, which this does not stop. Served, these
+ * would let a member invite, list and answer by the plugin's rules
+ * instead of ours, and with mail off would make invitations at all.
+ */
+const invitationPaths = [
+  "/organization/invite-member",
+  "/organization/accept-invitation",
+  "/organization/reject-invitation",
+  "/organization/cancel-invitation",
+  "/organization/get-invitation",
+  "/organization/list-invitations",
+  "/organization/list-user-invitations",
 ];
 
 /**
@@ -413,6 +440,8 @@ const make = Effect.gen(function* () {
   // Bound where the Worker is built, so the list read from the secret is
   // kept between requests.
   const operatorList = yield* OperatorListSecret.bind;
+  // The sender, bound only if the deployment names one.
+  const mailer = yield* AccountMailer.bind;
   const policy = yield* Effect.provide(
     Effect.gen(function* () {
       return yield* SignInPolicy;
@@ -421,6 +450,10 @@ const make = Effect.gen(function* () {
       Layer.provide([
         SignUpAllowlistRepositoryD1.layer,
         PeopleRepositoryD1.layer,
+        // Invitations are sent only with mail.
+        Option.isSome(mailer)
+          ? InvitedAddressesD1.layer
+          : InvitedAddresses.none,
         Operators.layer.pipe(
           Layer.provide(Layer.succeed(OperatorList, operatorList)),
         ),
@@ -428,8 +461,6 @@ const make = Effect.gen(function* () {
       Layer.provide(control),
     ),
   );
-  // The sender, bound only if the deployment names one.
-  const mailer = yield* AccountMailer.bind;
   const mail = Option.isSome(mailer)
     ? withMail(
         yield* Effect.provide(
@@ -469,11 +500,11 @@ const make = Effect.gen(function* () {
     // upgrade trusts the same ones (`TrustedOrigins.ts`).
     trustedOrigins: [...(yield* trustedOrigins)],
     emailAndPassword: mail?.emailAndPassword ?? { enabled: true },
+    disabledPaths: [...invitationPaths, ...(mail?.disabledPaths ?? [])],
     ...(mail === undefined
       ? {}
       : {
           emailVerification: mail.emailVerification,
-          disabledPaths: mail.disabledPaths,
           hooks: mail.hooks,
         }),
     advanced: {
@@ -518,7 +549,15 @@ const make = Effect.gen(function* () {
     },
     plugins: [
       bearer(),
-      organization(),
+      organization({
+        invitationExpiresIn: Duration.toSeconds(invitationLifetime),
+        // One pending invitation per address and workspace: inviting it
+        // again revokes the one it had.
+        cancelPendingInvitationsOnReInvite: true,
+        // The link proves nothing; the code that confirmed the address
+        // proves the mailbox.
+        requireEmailVerificationOnInvitation: true,
+      }),
       deviceAuthorization({
         validateClient: (clientId) => clientId === DeviceAuthorization.clientId,
         expiresIn: "10m",
@@ -563,6 +602,8 @@ const make = Effect.gen(function* () {
     ...auth,
     /** Whether this deployment sends account mail. */
     mail: mail !== undefined,
+    /** The sender, if the deployment has one, for invitations. */
+    mailer,
   };
 });
 

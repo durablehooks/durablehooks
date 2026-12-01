@@ -2,18 +2,23 @@
  * The mail an account is sent: what it says, as data, before anything has
  * worded it (`RenderedMail`) or sent it (the `Mailer` port).
  *
- * For now there are two kinds, and both carry a code: one that proves an
- * address belongs to the person signing up or in, and one that lets them
- * set a new password. Each is a tagged class in the `AccountMail` union, so
- * adding a kind (an invitation, later) is a class here and a case in
+ * There are four kinds. Two carry a code: one that proves an address
+ * belongs to the person signing up or in, and one that lets them set a new
+ * password. Two carry a link, to the dashboard: an invitation to join a
+ * workspace, from a member of it, and word from an operator that an address
+ * may now create an account. Each is a tagged class in the `AccountMail`
+ * union, so adding a kind is a class here and a case in
  * `RenderedMail.render`, which fails to compile until it has one.
  *
  * A code is a secret: whoever has it can take the account. It is kept as
  * `Redacted`, so a mail that is logged, put in a span or printed shows
  * `<redacted>` where the code is, and only the words of the mail itself
- * read it out.
+ * read it out. A link is not: it names an invitation, which only the
+ * account with the invited address can see or answer, and the address the
+ * mail went to.
  */
 import { Duration, Schema } from "effect";
+import { WorkspaceRole } from "./WorkspaceRole.ts";
 
 /** How long a code is good for, from when it was last sent. */
 export const codeLifetime = Duration.minutes(10);
@@ -54,6 +59,37 @@ export class PasswordResetCode extends Schema.TaggedClass<PasswordResetCode>()(
   },
 ) {}
 
+/** An address to the dashboard, which is all a link in a mail may be. */
+const Link = Schema.String.check(
+  Schema.isPattern(/^https?:\/\/\S+$/, { message: "Expected a link" }),
+);
+
+/** A member's invitation to join their workspace, with its one link. */
+export class WorkspaceInvitation extends Schema.TaggedClass<WorkspaceInvitation>()(
+  "WorkspaceInvitation",
+  {
+    to: To,
+    workspace: Schema.String,
+    inviter: Schema.Struct({ name: Schema.String, email: Schema.String }),
+    role: WorkspaceRole,
+    link: Link,
+  },
+) {}
+
+/** Word that an operator let this address create an account, and where. */
+export class SignUpInvitation extends Schema.TaggedClass<SignUpInvitation>()(
+  "SignUpInvitation",
+  {
+    to: To,
+    link: Link,
+  },
+) {}
+
 /** Any mail an account is sent. */
-export const AccountMail = Schema.Union([VerificationCode, PasswordResetCode]);
+export const AccountMail = Schema.Union([
+  VerificationCode,
+  PasswordResetCode,
+  WorkspaceInvitation,
+  SignUpInvitation,
+]);
 export type AccountMail = typeof AccountMail.Type;
