@@ -597,7 +597,9 @@ tests set. The API, ingest and admin Workers all read that switch.
 - **Mail, and the limits on signing in.** A deployment that sets
   `DURABLEHOOKS_MAIL_FROM` sends account mail through Cloudflare Email
   Sending (`adapters/email`); unset, the API Worker has no `send_email`
-  binding and accounts work as they did before there was mail. With mail,
+  binding and accounts work as they did before there was mail (so turning
+  mail off lets an account that never confirmed sign in with its password:
+  `docs/definition.md`, Known gaps). With mail,
   `apps/api/src/Auth.ts` turns on Better Auth's `emailOTP` plugin and
   `requireEmailVerification`: sign-up sends a six-digit code and gives no
   session; entering it (`/api/auth/email-otp/verify-email`) confirms the

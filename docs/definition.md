@@ -309,6 +309,13 @@ Each ends in something that runs.
   does not confirm addresses and cannot reset a password, which is
   acceptable only while sign-up is an allowlist. Set, the address must be
   on a domain set up for Cloudflare Email Sending.
+- **Turning mail off is no way back to confirmed addresses.** Without a
+  sender nothing is confirmed, so the sign-in system does not ask for it:
+  an account made while mail was on, whose address was never confirmed,
+  signs in with its password once mail is off, as every account did
+  before there was mail. Mail is meant to be turned on once and left on;
+  a deployment that must turn it off should first disable or remove the
+  accounts that never confirmed.
 - **Sign-up and asking for a reset answer the same, but not in the same
   time.** With mail on, a sign-up for an address that has an account, and
   a reset for one that has none, answer exactly as the other case does;
