@@ -1,8 +1,14 @@
 /**
  * What the Canary screens say about the canary's report, as pure
  * functions of it, so each sentence is tested apart from the screens: the
- * verdict line, whether the canary itself has gone quiet, how an hour of a
- * scenario is marked and read out, and what an empty list means.
+ * verdict line, whether the canary itself has gone quiet, when it was last
+ * run, how an hour of a scenario is marked and read out, what an empty list
+ * means, and what a run sent.
+ *
+ * The canary sends only when someone runs it, and checks what it sent
+ * every minute on its own. So an old `lastSentAt` is a canary nobody has
+ * run, which is nothing wrong; an old `lastCheckedAt` is one that may have
+ * stopped.
  *
  * The canary writes what was expected and what went wrong in its own
  * sentences; these only count, date and name what it reports.
@@ -19,9 +25,9 @@ import * as Format from "#lib/format";
 import type { CanaryListVerdict } from "../routes.ts";
 
 /**
- * How long the canary may go without sending or checking before its
- * report is doubted. It sends every minute or so, so five is several
- * missed in a row.
+ * How long the canary may go without checking before its report is
+ * doubted. It checks every minute, whether or not anything is open, so
+ * five is several missed in a row.
  */
 export const quietLimit = Duration.minutes(5);
 
@@ -34,12 +40,19 @@ export const isQuiet = (now: DateTime.Utc, at: DateTime.Utc | null): boolean =>
   DateTime.toEpochMillis(now) - DateTime.toEpochMillis(at) >
     Duration.toMillis(quietLimit);
 
-/** Whether the canary may have stopped: it has not sent, or not checked, lately. */
+/**
+ * Whether the canary may have stopped: it has not checked lately. When it
+ * last sent says nothing of this: it sends only when it is run, so a long
+ * while without sending is a canary nobody has run.
+ */
 export const mayHaveStopped = (
   now: DateTime.Utc,
-  report: Pick<CanaryReport, "lastSentAt" | "lastCheckedAt">,
-): boolean =>
-  isQuiet(now, report.lastSentAt) || isQuiet(now, report.lastCheckedAt);
+  report: Pick<CanaryReport, "lastCheckedAt">,
+): boolean => isQuiet(now, report.lastCheckedAt);
+
+/** When the canary was last run, from when it last sent: "Last run 40s ago". */
+export const lastRun = (now: DateTime.Utc, at: DateTime.Utc | null): string =>
+  at === null ? "Nobody has run it yet" : `Last run ${Format.ago(now, at)}`;
 
 /** How many scenarios have any event wrong, of how many. */
 export const scenariosWrong = (
@@ -51,12 +64,14 @@ export const scenariosWrong = (
 
 /**
  * "All 8 scenarios right", "1 of 8 scenarios wrong", "6 of 8 scenarios
- * right, 2 not yet checked".
+ * right, 1 not yet checked, 1 not run".
  *
  * A scenario is called right only when an event of it has come out right
- * in the window. One that sent nothing, or whose events are all still
- * open, has shown nothing yet, and "no wrong" is not "right": it is counted
- * apart, so the line never claims more than was checked.
+ * in the window. One whose events are all still open has shown nothing
+ * yet, and "no wrong" is not "right"; one nobody ran in the window sent
+ * nothing at all, which is not wrong either, since the canary sends only
+ * when it is run. Each is counted apart, so the line never claims more
+ * than was checked.
  */
 export const verdictLine = (
   report: Pick<CanaryReport, "scenarios">,
@@ -65,12 +80,21 @@ export const verdictLine = (
   const scenarios = of === 1 ? "scenario" : "scenarios";
   if (of === 0) return "No scenarios yet";
   if (wrong > 0) return `${wrong} of ${of} ${scenarios} wrong`;
-  const unchecked = report.scenarios.filter(
-    (scenario) => scenario.right === 0,
+  const notRun = report.scenarios.filter(
+    (scenario) => scenario.sent === 0,
   ).length;
-  if (unchecked === of) return "Nothing checked yet";
-  if (unchecked > 0)
-    return `${of - unchecked} of ${of} ${scenarios} right, ${unchecked} not yet checked`;
+  const unchecked = report.scenarios.filter(
+    (scenario) => scenario.sent > 0 && scenario.right === 0,
+  ).length;
+  if (notRun === of) return "Nothing run in the last 24 hours";
+  if (notRun + unchecked === of) return "Nothing checked yet";
+  if (notRun + unchecked > 0) {
+    const apart = [
+      unchecked > 0 && `${unchecked} not yet checked`,
+      notRun > 0 && `${notRun} not run`,
+    ].filter((part) => part !== false);
+    return `${of - notRun - unchecked} of ${of} ${scenarios} right, ${apart.join(", ")}`;
+  }
   return of === 1 ? "The one scenario is right" : `All ${of} scenarios right`;
 };
 
@@ -80,8 +104,8 @@ export const when = (now: DateTime.Utc, at: DateTime.Utc | null): string =>
 
 /**
  * How an hour of a scenario is marked: `wrong` if any event in it is,
- * `empty` if nothing was sent in it, and otherwise `quiet`, however many
- * are still open.
+ * `empty` if nothing was sent in it (nobody ran it then, which is not
+ * wrong), and otherwise `quiet`, however many are still open.
  */
 export const hourTone = (hour: CanaryHour): "quiet" | "marked" | "empty" =>
   hour.wrong > 0 ? "marked" : hour.sent === 0 ? "empty" : "quiet";
@@ -156,8 +180,8 @@ export const emptyEvents = (search: {
         title: "No events.",
         text:
           search.scenario === undefined
-            ? "The canary has not sent any event it still keeps."
-            : `The canary keeps no event of the scenario ${search.scenario}.`,
+            ? "The canary keeps no event. It sends only when it is run: run it above."
+            : `The canary keeps no event of the scenario ${search.scenario}. It sends only when it is run: send one above.`,
       };
   }
 };
@@ -178,3 +202,7 @@ export const stepWindow = (step: {
   if (from !== null) return `from ${Format.clock(from)} UTC`;
   return null;
 };
+
+/** What a run sent, in a few words: "Sent 1 event", "Sent 8 events". */
+export const sentLine = (events: number): string =>
+  `Sent ${Format.count(events)} ${events === 1 ? "event" : "events"}`;

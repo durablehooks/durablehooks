@@ -56,7 +56,8 @@
  *   and `DURABLEHOOKS_CANARY_TOKEN`), operators are shown its report:
  *   this Worker asks the canary each time, with its token and nothing of
  *   the operator's request, and passes on what it says (`Canary.ts`). The
- *   browser never reaches the canary. Reads, so nothing is logged.
+ *   browser never reaches the canary. Reads are not logged; a run, which
+ *   asks the canary to send, is.
  * - **Its app.** The control plane's single-page app, built from
  *   `apps/web/src/admin` into `apps/web/dist-admin`, is this Worker's static
  *   assets, served before it runs: `/assets/admin.js` and
@@ -851,12 +852,28 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           ),
     );
 
-    // Reads of the canary: never in the operator log, as no read is.
+    // Reads of the canary are never in the operator log, as no read is. A
+    // run is, written before the canary is asked, with what was asked for;
+    // with no reason, as nothing is asked before one (`Canary.ts`).
     const canaryGroup = HttpApiBuilder.group(AdminApi, "canary", (handlers) =>
       handlers
         .handle("report", () => canary.report)
         .handle("events", ({ query }) => canary.events(query))
-        .handle("event", ({ params }) => canary.event(params.eventId)),
+        .handle("event", ({ params }) => canary.event(params.eventId))
+        .handle("run", ({ payload }) =>
+          asOperator((operator) =>
+            canary.run(payload.scenarios, (run) =>
+              operatorLog.record(
+                {
+                  operator,
+                  action: Canary.runAction,
+                  target: Canary.runTarget(payload.scenarios),
+                },
+                run,
+              ),
+            ),
+          ),
+        ),
     );
 
     /** The window a usage read covers, and its range now. */

@@ -5,29 +5,40 @@
  * events, and how fast; which scenarios, hour by hour; and then the events
  * themselves, by default the wrong ones, each opening its steps.
  *
- * A canary that has stopped sends nothing, and so finds nothing wrong: the
- * screen says so above everything when it has not sent or checked for
- * five minutes, since until it does the counts say nothing about the
- * service.
+ * The canary sends only when it is run, from here: "Run every scenario"
+ * sends one event of each, and "Send one" on a scenario's row one of that
+ * scenario. What was sent is said under the title, each event linked to its
+ * own screen. A run is in the operator log, as everything an operator does
+ * is, and is the one action of the control plane asked for with no
+ * question first (no `ReasonDialog`, no reason): it only sends webhooks
+ * into the canary's own environment, and changes nothing of a tenant's.
+ *
+ * A canary that has stopped checks nothing, and so finds nothing wrong:
+ * the screen says so above everything when it has not checked for five
+ * minutes, since until it does what it says is not current. When it last
+ * sent says nothing of that: a canary nobody has run sends nothing.
  *
  * A deployment without a canary is told what one is and how to give it
- * one; the list is then not asked for. Which events are listed is in the
- * address, so the scenario links, the verdict and the pager are all links.
- * Nothing here changes anything, so the Model is empty.
+ * one; the list is then not asked for, and there is nothing to run. Which
+ * events are listed is in the address, so the scenario links, the verdict
+ * and the pager are all links. The Model holds only the run in flight and
+ * what the last one came to.
  */
-import type {
-  CanaryEventSummary,
-  CanaryReport,
-  CanaryScenario,
+import {
+  type CanaryEventSummary,
+  type CanaryReport,
+  CanaryRun,
+  type CanaryScenario,
 } from "@durablehooks/api/Canary";
 import { Command, Component, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { DateTime, Effect, Schema } from "effect";
+import { DateTime, Effect, Layer, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
 import { Badge } from "#ui/badge";
 import { Banner } from "#ui/banner";
+import { Button } from "#ui/button";
 import { Card, CardContent } from "#ui/card";
 import { Code } from "#ui/code";
 import { TextLink } from "#ui/link";
@@ -53,13 +64,15 @@ import { VerdictMark } from "../../components/Verdict.ts";
 import * as Canary from "../../domain/Canary.ts";
 import { GetCanary } from "../../queries/GetCanary.ts";
 import { ListCanaryEvents } from "../../queries/ListCanaryEvents.ts";
-import { CanaryTag } from "../../queries/tags.ts";
+import { CanaryTag, LogTag } from "../../queries/tags.ts";
 import {
   AdminRoute,
   canaryEventHref,
   environmentHref,
   href,
 } from "../../routes.ts";
+import { AdminClient } from "../../services/AdminClient.ts";
+import * as Failure from "../../services/Failure.ts";
 
 const CanaryRoute = AdminRoute.subset(["Canary"]);
 type CanarySearch = (typeof CanaryRoute.Type)["search"];
@@ -70,7 +83,48 @@ export const canaryTokenSetting = "DURABLEHOOKS_CANARY_TOKEN";
 
 export const CanaryPageMessage = UiSchema.TaggedEnum({
   ClickedRetry: {},
+  ClickedRunEvery: {},
+  ClickedSendOne: { scenario: Schema.String },
+  SucceededRun: { run: CanaryRun },
+  FailedRun: { message: Schema.String },
 });
+
+/**
+ * Asks the canary to send one event of each scenario named, or of every
+ * scenario when none is. No reason is asked for and no question comes
+ * before it: a run only sends webhooks into the canary's own environment.
+ * It is in the operator log all the same, so the log is read again, and
+ * so is the canary, whose report and events now count what was sent.
+ */
+export class RunCanary extends Command.Service<RunCanary>()(
+  "canary/RunCanary",
+  {
+    args: { scenarios: Schema.optional(Schema.Array(Schema.String)) },
+    success: CanaryPageMessage,
+    invalidates: () => [CanaryTag, LogTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* AdminClient;
+      return ({ scenarios }) =>
+        api.canary
+          .run({ payload: scenarios === undefined ? {} : { scenarios } })
+          .pipe(
+            Effect.match({
+              onSuccess: (run) => CanaryPageMessage.SucceededRun({ run }),
+              onFailure: (error) =>
+                CanaryPageMessage.FailedRun({
+                  message: Failure.fromRun(error).message,
+                }),
+            }),
+          );
+    }),
+  ).pipe(Layer.provide(AdminClient.layer));
+}
+
+/** Which run was asked for: one scenario's, or (`null`) every scenario's. */
+const Asked = Schema.Struct({ scenario: Schema.NullOr(Schema.String) });
 
 /** Reads the canary again, after it did not answer. */
 export class ReadCanaryAgain extends Command.Service<ReadCanaryAgain>()(
@@ -79,6 +133,14 @@ export class ReadCanaryAgain extends Command.Service<ReadCanaryAgain>()(
 ) {
   static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
 }
+
+/** Whether the report has been read and names a canary to run. */
+const hasCanary = (
+  report: AsyncResult.AsyncResult<
+    { readonly report: CanaryReport | null },
+    unknown
+  >,
+): boolean => AsyncResult.isSuccess(report) && report.value.report !== null;
 
 /** The list's address with `patch` applied, from its first page. */
 const listHref = (search: CanarySearch, patch: Partial<CanarySearch>) =>
@@ -104,7 +166,7 @@ export const NoCanary = <M>(h: Html.H<M>) => {
       h.p
         .class(cn("mt-1"))
         .children(
-          "A canary is a customer of the service that knows what it sent. It keeps sending events in named scenarios, each with what must happen to it, and checks every one, so it can say whether the service did the right thing.",
+          "A canary is a customer of the service that knows what it sent. Run from here, it sends events in named scenarios, each with what must happen to it, and checks every one, so it can say whether the service did the right thing.",
         ),
       h.p
         .class(cn("mt-1"))
@@ -121,7 +183,19 @@ export const NoCanary = <M>(h: Html.H<M>) => {
 export const CanaryPageNoDeps = Html.component({
   name: "CanaryPage",
   props: Schema.Struct({ route: CanaryRoute, now: Schema.DateTimeUtc }),
-  model: Schema.Struct({}),
+  model: Schema.Struct({
+    /**
+     * The last run asked for. Its outcome is said where it was asked: a
+     * round's under the title, one scenario's above the scenarios.
+     */
+    asked: Schema.NullOr(Asked),
+    /** Whether it is not yet answered: one run at a time. */
+    running: Schema.Boolean,
+    /** What the last run sent, until another is asked for. */
+    sent: Schema.NullOr(CanaryRun),
+    /** Why the last run did not answer with what it sent. */
+    runError: Schema.NullOr(Schema.String),
+  }),
   message: CanaryPageMessage,
   queries: {
     report: { query: GetCanary, args: () => ({}) },
@@ -140,15 +214,106 @@ export const CanaryPageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({}),
+  init: () => ({ asked: null, running: false, sent: null, runError: null }),
   update: {
     ClickedRetry: ($) => $.run(ReadCanaryAgain.make()),
+    // Only with a canary to run, and one run at a time.
+    ClickedRunEvery: ($) =>
+      $.model.running || !hasCanary($.queries.report)
+        ? $.model
+        : $.evolve({
+            asked: { scenario: null },
+            running: true,
+            sent: null,
+            runError: null,
+          }).run(RunCanary.make({})),
+    ClickedSendOne: ($, { scenario }) =>
+      $.model.running || !hasCanary($.queries.report)
+        ? $.model
+        : $.evolve({
+            asked: { scenario },
+            running: true,
+            sent: null,
+            runError: null,
+          }).run(RunCanary.make({ scenarios: [scenario] })),
+    SucceededRun: ($, { run }) =>
+      $.evolve({ running: false, sent: run, runError: null }),
+    FailedRun: ($, { message }) =>
+      $.evolve({ running: false, sent: null, runError: message }),
   },
   head: () => [Head.title("Canary")],
-  view: (h) => {
+  view: (h, model) => {
     const { route, now } = h.props;
     const { search } = route;
     const verdict = search.verdict ?? "wrong";
+    const canRun = hasCanary(h.queries.report) && !model.running;
+    const roundRunning = model.running && model.asked?.scenario === null;
+
+    const runEvery = Button(h, {
+      loading: roundRunning,
+      props: canRun ? undefined : { disabled: true },
+      onPress: CanaryPageMessage.ClickedRunEvery(),
+    })
+      .attr(
+        "title",
+        "Send one event of every scenario now, each checked as it arrives",
+      )
+      .children(roundRunning ? "Running…" : "Run every scenario");
+
+    /**
+     * What the last run came to, where it was asked for: what it sent, or
+     * why it did not say.
+     */
+    const runOutcome = (where: "round" | "scenario") => {
+      if (
+        model.asked === null ||
+        (model.asked.scenario === null) !== (where === "round")
+      ) {
+        return null;
+      }
+      if (model.sent !== null) {
+        const { events, unsent } = model.sent;
+        return Banner(h, { variant: "success", class: cn("items-start") })
+          .attr("role", "status")
+          .attr("data-slot", "canary-run")
+          .children(
+            Dot(h, { tone: "success", class: cn("mt-1.5") }),
+            h.div.class(cn("min-w-0 flex-1")).children(
+              h.p.children(
+                h.strong
+                  .class(cn("font-semibold"))
+                  .children(Canary.sentLine(events.length)),
+                events.length === 1
+                  ? ", checked as it arrives: "
+                  : ", each checked as it arrives: ",
+                events.flatMap((event, index) => [
+                  index > 0 && ", ",
+                  TextLink(h, { href: canaryEventHref(event.id) })
+                    .key(event.id)
+                    .attr("title", `The event of ${event.scenario} just sent`)
+                    .children(event.scenario),
+                ]),
+                ".",
+              ),
+              unsent !== null &&
+                h.p
+                  .class(cn("mt-0.5 text-muted-foreground"))
+                  .attr("data-slot", "canary-unsent")
+                  .children(unsent),
+            ),
+          );
+      }
+      if (model.runError !== null) {
+        return Banner(h, { variant: "destructive", class: cn("items-start") })
+          .attr("role", "alert")
+          .attr("data-slot", "canary-run")
+          .children(
+            Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
+            h.p.class(cn("min-w-0 flex-1")).children(model.runError),
+          );
+      }
+      return null;
+    };
 
     const quietWarning = (report: CanaryReport) =>
       Banner(h, { variant: "warning", class: cn("items-start") })
@@ -165,13 +330,10 @@ export const CanaryPageNoDeps = Html.component({
               h.p
                 .class(cn("mt-0.5 text-muted-foreground"))
                 .children(
-                  report.lastSentAt === null
-                    ? "It has never sent an event"
-                    : `It last sent an event ${Format.ago(now, report.lastSentAt)}`,
                   report.lastCheckedAt === null
-                    ? ", and has never checked one. "
-                    : ` and last checked ${Format.ago(now, report.lastCheckedAt)}. `,
-                  "Until it sends again, these counts say nothing about the service.",
+                    ? "It has never checked the events it sent. "
+                    : `It last checked the events it sent ${Format.ago(now, report.lastCheckedAt)}, and checks every minute. `,
+                  "Until it checks again, nothing it sent is judged, and what it says here is not current.",
                 ),
             ),
         );
@@ -233,7 +395,7 @@ export const CanaryPageNoDeps = Html.component({
                     ? undefined
                     : Format.moment(report.lastSentAt),
                 )
-                .children(`Last sent ${Canary.when(now, report.lastSentAt)}`),
+                .children(Canary.lastRun(now, report.lastSentAt)),
               " · ",
               h.span
                 .attr(
@@ -299,6 +461,19 @@ export const CanaryPageNoDeps = Html.component({
         }),
       );
 
+    const sendOne = (name: string) => {
+      const sending = model.running && model.asked?.scenario === name;
+      return Button(h, {
+        variant: "outline",
+        size: "sm",
+        loading: sending,
+        props: canRun ? undefined : { disabled: true },
+        onPress: CanaryPageMessage.ClickedSendOne({ scenario: name }),
+      })
+        .attr("aria-label", `Send one event of ${name}`)
+        .children(sending ? "Sending…" : "Send one");
+    };
+
     const scenarioRow = (scenario: CanaryScenario) => {
       const narrowed = search.scenario === scenario.name;
       return TableRow(h, { marked: scenario.wrong > 0 })
@@ -348,8 +523,11 @@ export const CanaryPageNoDeps = Html.component({
             align: "end",
             class: cn("text-muted-foreground"),
           }).children(Format.count(scenario.sent)),
+          // A phone keeps room for the button to send one: open is in
+          // the totals above.
           TableCell(h, {
             align: "end",
+            hideBelow: "sm",
             class: cn("text-muted-foreground"),
           }).children(Format.count(scenario.open)),
           TableCell(h, {
@@ -360,6 +538,9 @@ export const CanaryPageNoDeps = Html.component({
                 : "text-muted-foreground",
             ),
           }).children(Format.count(scenario.wrong)),
+          TableCell(h, { align: "end", class: cn("w-0 py-1.5") }).children(
+            sendOne(scenario.name),
+          ),
         );
     };
 
@@ -368,8 +549,9 @@ export const CanaryPageNoDeps = Html.component({
         SectionHeader(h, {
           title: "Scenarios",
           description:
-            "What the canary keeps sending, and what must happen to each. A scenario's name lists its events below.",
+            "What the canary sends when it is run, and what must happen to each. A scenario's name lists its events below; Send one sends one of its events now.",
         }),
+        runOutcome("scenario"),
         TableFrame(h).children(
           report.scenarios.length === 0
             ? State(h, {
@@ -385,8 +567,13 @@ export const CanaryPageNoDeps = Html.component({
                     ),
                     TableHead(h, { hideBelow: "sm" }).children("24 h"),
                     TableHead(h, { align: "end" }).children("Sent"),
-                    TableHead(h, { align: "end" }).children("Open"),
+                    TableHead(h, { align: "end", hideBelow: "sm" }).children(
+                      "Open",
+                    ),
                     TableHead(h, { align: "end" }).children("Wrong"),
+                    TableHead(h, { align: "end" }).children(
+                      h.span.class(cn("sr-only")).children("Send"),
+                    ),
                   ),
                 ),
                 TableBody(h).children(report.scenarios.map(scenarioRow)),
@@ -531,7 +718,9 @@ export const CanaryPageNoDeps = Html.component({
         title: "Canary",
         description:
           "A customer of this deployment that knows what it sent, and says whether the service did right by each event.",
+        actions: runEvery,
       }),
+      runOutcome("round"),
       AsyncResult.match(h.queries.report, {
         onInitial: () => TableFrame(h).children(Loading(h)),
         onFailure: (failed) =>
@@ -558,5 +747,6 @@ export const CanaryPage = CanaryPageNoDeps.pipe(
     GetCanary.layer,
     ListCanaryEvents.layer,
     ReadCanaryAgain.layer,
+    RunCanary.layer,
   ]),
 );
