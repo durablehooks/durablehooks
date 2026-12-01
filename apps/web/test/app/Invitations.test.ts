@@ -695,6 +695,30 @@ describe("the way in, from a link that names an address", () => {
   );
 
   it.effect(
+    "on a link that names an address, draws no form until it knows whether the address is fixed",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(SignInPageNoDeps, {
+          route: AppRoute.SignUp({ search: { email: invited } }),
+        });
+        // Drawn now, the form would be replaced under the person's hands.
+        expect(Scene.children(s.view, SignInForm)).toEqual([]);
+        s.expect(Locator.text("Loading…")).toExist();
+        s.loaded("methods", mailOn);
+        expect(Scene.children(s.view, SignInForm)[0]?.props).toMatchObject({
+          fixedEmail: invited,
+        });
+
+        // A link that names nobody waits for nothing.
+        const plain = yield* HtmlScene.make(SignInPageNoDeps, {
+          route: AppRoute.SignUp({ search: {} }),
+        });
+        expect(Scene.children(plain.view, SignInForm)).toHaveLength(1);
+        plain.keepPending("methods");
+      }),
+  );
+
+  it.effect(
     "with mail off, fixes nothing and says nothing of invitations",
     () =>
       Effect.gen(function* () {

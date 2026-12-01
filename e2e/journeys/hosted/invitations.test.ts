@@ -83,6 +83,21 @@ const pendingList = (page: Chrome.Page) =>
     )
     .pipe(Effect.map(String));
 
+/**
+ * Waits for an invitation's row in the pending list. The list is read
+ * again once an invitation is made: until it has been, the row and its
+ * buttons are not there to read or press.
+ */
+const listed = (page: Chrome.Page, email: string) =>
+  eventually(
+    Effect.flatMap(pendingList(page), (text) =>
+      holds("the list of pending invitations", text, (list) =>
+        list.includes(email),
+      ),
+    ),
+    { what: "the invitation to be listed as pending", within: "30 seconds" },
+  );
+
 /** The fixed address on the form the way in shows: its value, and whether it can be typed over. */
 const fixedAddress = (page: Chrome.Page) =>
   page
@@ -128,7 +143,7 @@ inChrome(
       // The owner invites it, as an admin, from Members.
       const { page: owners, members } = yield* ownersMembers(chromePath);
       yield* invite(owners, invited, "admin");
-      expect(yield* pendingList(owners)).toContain(invited);
+      yield* listed(owners, invited);
 
       // The mail's link is the dashboard's screen for the invitation.
       const link = yield* Mailbox.link(invited, "invitation");
@@ -170,7 +185,17 @@ inChrome(
       yield* owners.navigate(members);
       yield* owners.says(invited, "30 seconds");
       yield* owners.says("Pending invitations");
-      expect(yield* pendingList(owners)).not.toContain(invited);
+      // Read once the list has loaded: while it loads it names nobody.
+      yield* eventually(
+        Effect.flatMap(pendingList(owners), (text) =>
+          holds(
+            "the list of pending invitations, loaded and without them",
+            text,
+            (list) => !list.includes("Loading") && !list.includes(invited),
+          ),
+        ),
+        { what: "the invitation gone from pending", within: "30 seconds" },
+      );
     }),
   { timeout: 120_000 },
 );
@@ -192,6 +217,7 @@ inChrome(
 
       const { page: owners } = yield* ownersMembers(chromePath);
       yield* invite(owners, invited, "member");
+      yield* listed(owners, invited);
       const link = yield* Mailbox.link(invited, "invitation");
 
       // Revoking asks first.

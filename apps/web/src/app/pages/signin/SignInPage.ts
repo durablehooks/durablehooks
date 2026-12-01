@@ -28,7 +28,11 @@
  * signed-out person nothing more, and nor does this). Using a different
  * address goes to the way in's own form, leaving the link behind. An
  * invitation is most often for someone with no account yet, so its form
- * starts on making one.
+ * starts on making one. Whether the address is fixed depends on whether
+ * the deployment sends mail, so on such a link the form is not drawn until
+ * that is known: drawn sooner, it would be replaced under the person's
+ * hands, with whatever they had typed. An answer that cannot be read is
+ * taken as no mail, and the form is the plain one.
  */
 import { Command, Component, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
@@ -38,6 +42,7 @@ import { Mode, needsMail, Step, start } from "../../domain/WayIn.ts";
 import { GetPasskeySupport } from "../../queries/GetPasskeySupport.ts";
 import { GetSignInMethods } from "../../queries/GetSignInMethods.ts";
 import { AppRoute } from "../../routes.ts";
+import { Loading } from "#ui/state";
 import { ConfirmEmailPage } from "./confirm/ConfirmEmailPage.ts";
 import { ForgotPasswordPage } from "./forgot-password/ForgotPasswordPage.ts";
 import { ResetPasswordPage } from "./reset-password/ResetPasswordPage.ts";
@@ -225,6 +230,13 @@ export const SignInPageNoDeps = Html.component({
 
     switch (step._tag) {
       case "Form":
+        if (
+          fixedEmailOf(route) !== undefined &&
+          !AsyncResult.isSuccess(h.queries.methods) &&
+          !AsyncResult.isFailure(h.queries.methods)
+        ) {
+          return Loading(h);
+        }
         return SignInForm(h, {
           props: {
             mode: model.mode,
