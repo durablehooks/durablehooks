@@ -297,6 +297,32 @@ describe("InvitationsSection", () => {
   );
 
   it.effect(
+    "offers Send again and Revoke only on an invitation whose role its viewer may give",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open("admin");
+        s.loaded("pending", [
+          pending("inv_1", "ken@acme.test", "member"),
+          pending("inv_2", "boss@acme.test", "owner"),
+        ]);
+
+        s.expect(Locator.text("boss@acme.test")).toExist();
+        for (const name of [
+          "Send the invitation to boss@acme.test again",
+          "Revoke the invitation to boss@acme.test",
+        ]) {
+          s.expect(HtmlLocator.role("button", { name })).toBeAbsent();
+        }
+        for (const name of [
+          "Send the invitation to ken@acme.test again",
+          "Revoke the invitation to ken@acme.test",
+        ]) {
+          s.expect(HtmlLocator.role("button", { name })).toExist();
+        }
+      }),
+  );
+
+  it.effect(
     "invites with the address and role submitted, and says the mail went",
     () =>
       Effect.gen(function* () {

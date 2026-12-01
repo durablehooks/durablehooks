@@ -11,7 +11,8 @@
  * it was given; once its invitation is revoked or past its time, the same
  * address cannot sign up. Nobody but the invited account learns anything
  * from an invitation's identifier. A member may not invite; an admin may
- * not make an owner; inviting again replaces. No address is mailed more
+ * not make an owner, nor replace, send again or revoke an owner's pending
+ * invitation; inviting again replaces. No address is mailed more
  * than three invitations an hour, and that never holds back its code. One
  * client is limited in how many it sends a minute.
  *
@@ -392,6 +393,32 @@ test(
     expect(member).toBe("AlreadyMember");
     expect(links).toHaveLength(2);
     expect(links[1]).toContain(second.invitation.id);
+
+    // A pending owner's invitation is the owner's to replace, send again
+    // or revoke: the admin is refused each, and it stands as it was.
+    const boss = address("boss");
+    const owner = yield* invite(api, workspaceId, boss, "owner");
+    const id = owner.invitation.id;
+    const over = yield* outcome(invite(asAd, workspaceId, boss, "member"));
+    const again = yield* outcome(
+      asAd.invitations.sendAgain({
+        params: { workspaceId, invitationId: id },
+      }),
+    );
+    const revoked = yield* outcome(
+      asAd.invitations.revoke({ params: { workspaceId, invitationId: id } }),
+    );
+    const standing = (yield* api.invitations.pending({
+      params: { workspaceId },
+    })).filter((invitation) => invitation.email === boss);
+
+    expect([over, again, revoked]).toEqual([
+      "Forbidden",
+      "InvitationNotFound",
+      "InvitationNotFound",
+    ]);
+    expect(standing).toEqual([owner.invitation]);
+    expect(Mailbox.to(boss)).toHaveLength(1);
   }),
   timeout,
 );

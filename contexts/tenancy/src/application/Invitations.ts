@@ -25,9 +25,14 @@
  * invitation standing, says so (`mail: "failed"`) and can be sent again.
  *
  * Inviting an address that has a pending invitation replaces it (a new
- * identifier, a new role, 7 days). Inviting a member is refused. A member
- * who may invite only as high as their own role does not see, send again
- * or revoke an invitation that gives more: to them it is not there.
+ * identifier, a new role, 7 days). Inviting a member is refused. One rule
+ * holds for replacing, sending again and revoking: only someone who may
+ * give a pending invitation's role may act on it. A member who may invite
+ * only as high as their own role does not see, send again or revoke an
+ * invitation that gives more (to them it is not there), and inviting its
+ * address is refused (`Forbidden`) before anything is written, so an
+ * admin cannot cancel an owner's invitation by inviting the address as a
+ * member.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -326,8 +331,20 @@ export class Invitations extends Context.Service<
         workspaceId: WorkspaceId,
         input: { readonly email: EmailAddress; readonly role: WorkspaceRole },
       ) {
-        yield* access.toInvite(principal, workspaceId, input.role);
         const email = normalizeAddress(input.email);
+        // What this would replace, so that one with a role above the
+        // caller's is refused before anything is reserved or written.
+        const replacing = yield* repository.pendingFor(
+          workspaceId,
+          email,
+          yield* DateTime.now,
+        );
+        yield* access.toInvite(
+          principal,
+          workspaceId,
+          input.role,
+          replacing.map((invitation) => invitation.role),
+        );
         if (yield* repository.isMemberAddress(workspaceId, email)) {
           return yield* alreadyMember;
         }

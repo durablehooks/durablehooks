@@ -308,11 +308,17 @@ describe("Invitations", () => {
   );
 
   it.effect(
-    "an admin does not see, send again or revoke an invitation that makes an owner",
+    "an admin does not see, invite over, send again or revoke an invitation that makes an owner",
     () =>
       Effect.gen(function* () {
         yield* acmeWithPeople;
         const owner = yield* invite("mara", "nia@example.com", "owner");
+        const mailedBefore = (yield* mailed).length;
+        // Inviting the address as a member would cancel the owner's
+        // invitation: refused before anything is written or mailed.
+        const over = yield* Effect.flip(
+          invite("tomas", "Nia@Example.com", "member"),
+        );
 
         const seen = yield* as("tomas", (caller) =>
           Effect.flatMap(Invitations, (use) => use.pending(caller, acme)),
@@ -332,9 +338,21 @@ describe("Invitations", () => {
           ),
         );
 
+        const standing = yield* as("mara", (caller) =>
+          Effect.flatMap(Invitations, (use) => use.pending(caller, acme)),
+        );
+
+        expect(over._tag).toBe("Forbidden");
+        expect(over.message).toContain("pending invitation with a role above");
         expect(seen).toEqual([]);
         expect(again._tag).toBe("InvitationNotFound");
         expect(revoked._tag).toBe("InvitationNotFound");
+        // The owner's invitation is as it was, and nothing more was mailed.
+        expect(standing).toEqual([owner.invitation]);
+        expect((yield* mailed).length).toBe(mailedBefore);
+        // The owner, who may give it, may still invite over it.
+        const replaced = yield* invite("mara", "nia@example.com", "member");
+        expect(replaced.invitation.role).toBe("member");
       }).pipe(Effect.provide(TestLayer)),
   );
 

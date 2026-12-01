@@ -644,7 +644,14 @@ tests set. The API, ingest and admin Workers all read that switch.
   time, as that person. The plugin's own invitation endpoints are served
   on no deployment (`invitationPaths` in `Auth.ts`). An invitation lasts 7
   days; inviting an address again revokes its pending one and makes
-  another; sending again keeps the identifier and gives it 7 days. Only
+  another; sending again keeps the identifier and gives it 7 days. One rule
+  holds for all three: only someone who may give a pending invitation's
+  role may replace, send again or revoke it. To anyone else it is not
+  listed, and sending it again or revoking it is `InvitationNotFound`;
+  inviting its address is `Forbidden` before anything is written
+  (`Access.toInvite`, given the roles of what it would replace, from
+  `InvitationRepository.pendingFor`), and the dashboard draws no Send
+  again or Revoke on such a row. Only
   the account with the invited address, confirmed, may read or answer
   one: anyone else is answered `InvitationNotFound` exactly as for an
   identifier that never was, and an unconfirmed account

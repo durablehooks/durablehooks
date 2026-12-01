@@ -63,6 +63,16 @@ export class InvitationRepository extends Context.Service<
       limit: number,
     ) => Effect.Effect<ReadonlyArray<PendingInvitation>, PersistenceError>;
 
+    /**
+     * The workspace's invitations to `email` that are pending and not past
+     * their time at `now`: what inviting it again would replace.
+     */
+    readonly pendingFor: (
+      workspaceId: WorkspaceId,
+      email: string,
+      now: DateTime.Utc,
+    ) => Effect.Effect<ReadonlyArray<PendingInvitation>, PersistenceError>;
+
     /** Whether an account with this address is a member of the workspace. */
     readonly isMemberAddress: (
       workspaceId: WorkspaceId,

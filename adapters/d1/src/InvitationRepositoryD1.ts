@@ -165,6 +165,23 @@ export const layer = (signIn: SignInInvitations) =>
         return rows.map((row) => new PendingInvitation(stored(row)));
       }, failAs("InvitationRepository.pendingIn"));
 
+      const pendingFor = Effect.fn("InvitationRepository.pendingFor")(
+        function* (workspaceId: WorkspaceId, email: string, now: DateTime.Utc) {
+          const rows = yield* decodeRows(
+            yield* withNames().where(
+              and(
+                eq(invitation.organizationId, workspaceId),
+                eq(sql`lower(${invitation.email})`, email.toLowerCase()),
+                eq(invitation.status, "pending"),
+                gt(invitation.expiresAt, asStored(now)),
+              ),
+            ),
+          );
+          return rows.map((row) => new PendingInvitation(stored(row)));
+        },
+        failAs("InvitationRepository.pendingFor"),
+      );
+
       const isMemberAddress = Effect.fn("InvitationRepository.isMemberAddress")(
         function* (workspaceId: WorkspaceId, email: string) {
           const rows = yield* db
@@ -238,6 +255,7 @@ export const layer = (signIn: SignInInvitations) =>
       return InvitationRepository.of({
         find,
         pendingIn,
+        pendingFor,
         isMemberAddress,
         recipient,
         invite,

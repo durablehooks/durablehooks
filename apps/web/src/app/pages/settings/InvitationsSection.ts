@@ -2,7 +2,8 @@
  * Inviting people into a workspace, in Settings' Members section: the form
  * that invites an address with a role, and under the members (which the
  * section is given to place, in its `members` slot) the invitations still
- * pending, each of which can be sent again or revoked, after a question.
+ * pending, each of which can be sent again or revoked, after a question,
+ * by someone who may give its role.
  *
  * Only someone whose role may invite is shown this, and only on a
  * deployment that sends mail: Settings decides (`SettingsPage.ts`). The
@@ -340,38 +341,43 @@ export const InvitationsSectionNoDeps = Html.component({
             .attr("title", Format.moment(invitation.expiresAt))
             .children(`in ${Format.between(now, invitation.expiresAt)}`),
           TableCell(h, { align: "end", class: cn("w-0 py-1.5") }).children(
-            h.div
-              .class(
-                cn("flex justify-end gap-1.5 max-sm:flex-col max-sm:items-end"),
-              )
-              .children(
-                Button(h, {
-                  variant: "outline",
-                  size: "sm",
-                  props: { disabled: sendingAgain },
-                  onPress: InvitationsSectionMessage.ClickedSendAgain({
-                    invitationId: invitation.id,
-                  }),
-                })
-                  .attr(
-                    "aria-label",
-                    `Send the invitation to ${invitation.email} again`,
-                  )
-                  .children("Send again"),
-                Button(h, {
-                  variant: "outline",
-                  size: "sm",
-                  props: { disabled: revokingNow },
-                  onPress: InvitationsSectionMessage.ClickedRevoke({
-                    invitationId: invitation.id,
-                  }),
-                })
-                  .attr(
-                    "aria-label",
-                    `Revoke the invitation to ${invitation.email}`,
-                  )
-                  .children("Revoke"),
-              ),
+            // Only someone who may give its role may act on an invitation.
+            // The server lists no other, and refuses one asked about.
+            mayGive(role, invitation.role) &&
+              h.div
+                .class(
+                  cn(
+                    "flex justify-end gap-1.5 max-sm:flex-col max-sm:items-end",
+                  ),
+                )
+                .children(
+                  Button(h, {
+                    variant: "outline",
+                    size: "sm",
+                    props: { disabled: sendingAgain },
+                    onPress: InvitationsSectionMessage.ClickedSendAgain({
+                      invitationId: invitation.id,
+                    }),
+                  })
+                    .attr(
+                      "aria-label",
+                      `Send the invitation to ${invitation.email} again`,
+                    )
+                    .children("Send again"),
+                  Button(h, {
+                    variant: "outline",
+                    size: "sm",
+                    props: { disabled: revokingNow },
+                    onPress: InvitationsSectionMessage.ClickedRevoke({
+                      invitationId: invitation.id,
+                    }),
+                  })
+                    .attr(
+                      "aria-label",
+                      `Revoke the invitation to ${invitation.email}`,
+                    )
+                    .children("Revoke"),
+                ),
           ),
         );
 

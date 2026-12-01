@@ -8,7 +8,8 @@
  *
  * Inviting people to a workspace, and seeing or revoking its pending
  * invitations, is for a member whose role allows it (`WorkspaceRole`:
- * an owner or an admin), and nobody may give a role above their own. An
+ * an owner or an admin), and nobody may give a role above their own, nor
+ * replace, send again or revoke an invitation that gives one. An
  * invitation itself is answered only to the account it was sent to, which
  * `Invitations` decides, since that is a matter of the address and not of
  * membership.
@@ -51,6 +52,10 @@ const mayNotInvite = new Forbidden({
 });
 const roleAboveYours = new Forbidden({
   message: "You cannot give a role above your own.",
+});
+const replacesRoleAboveYours = new Forbidden({
+  message:
+    "This address has a pending invitation with a role above your own, which only someone who may give that role can replace.",
 });
 const peopleOnly = new Forbidden({
   message: "An API key cannot do this. Sign in instead.",
@@ -102,12 +107,14 @@ export class Access extends Context.Service<
 
     /**
      * As `toManageInvitations`, and the role an invitation would give is
-     * not above the caller's own.
+     * not above the caller's own, nor is the role of any pending
+     * invitation it would replace (`replacing`).
      */
     readonly toInvite: (
       principal: Principal,
       workspaceId: WorkspaceId,
       role: WorkspaceRole,
+      replacing: ReadonlyArray<WorkspaceRole>,
     ) => Effect.Effect<SignedInUser, Forbidden | PersistenceError>;
 
     /** Succeeds with the person if the caller is one. */
@@ -165,6 +172,7 @@ export class Access extends Context.Service<
         principal: Principal,
         workspaceId: WorkspaceId,
         given: WorkspaceRole,
+        replacing: ReadonlyArray<WorkspaceRole>,
       ) {
         const { person, role } = yield* toManageInvitations(
           principal,
@@ -172,6 +180,9 @@ export class Access extends Context.Service<
         );
         if (!mayGive(role, given)) {
           return yield* roleAboveYours;
+        }
+        if (replacing.some((replaced) => !mayGive(role, replaced))) {
+          return yield* replacesRoleAboveYours;
         }
         return person;
       });
