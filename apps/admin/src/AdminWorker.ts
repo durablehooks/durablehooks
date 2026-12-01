@@ -48,6 +48,11 @@
  *   own address, as the web Worker passes requests on (`SignIn.ts`); a
  *   sign-in for an address not on the list is answered as a wrong password
  *   and never passed on. Each operator's sign-in is in the operator log.
+ * - **The operator audit.** Each action in the operator log, and each
+ *   sign-in, is told to whoever runs the service once it has ended
+ *   (docs/notices.md): the log's listener (`OperatorNotices.ts`) puts a
+ *   notice on the notices queue, which this Worker binds. A notice never
+ *   fails or holds up the action.
  * - **Other sites.** A request that can change something must carry this
  *   Worker's own origin (`SameOrigin.ts`).
  * - **Sign-in off.** With `DURABLEHOOKS_AUTH=false` there are no accounts,
@@ -100,6 +105,7 @@ import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepository
 import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
 import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
 import * as WorkspaceDirectoryRepositoryD1 from "@durablehooks/d1/WorkspaceDirectoryRepositoryD1";
+import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
 import * as CachedOperatorList from "@durablehooks/secrets-store/CachedOperatorList";
 import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
 import {
@@ -161,6 +167,7 @@ import {
 import { HttpApiBuilder } from "effect/http-api";
 import * as AdminShell from "./AdminShell.ts";
 import * as Canary from "./Canary.ts";
+import * as OperatorNotices from "./OperatorNotices.ts";
 import * as OperatorView from "./OperatorView.ts";
 import * as SameOrigin from "./SameOrigin.ts";
 import * as SignIn from "./SignIn.ts";
@@ -461,7 +468,8 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       }),
     );
 
-    // The control plane's use cases, all writing to the one operator log.
+    // The control plane's use cases, all writing to the one operator log,
+    // which tells the notices queue what each action came to.
     const { operatorLog, signUpAllowlist, people, directory, find } =
       yield* Effect.gen(function* () {
         return {
@@ -480,6 +488,8 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
             Find.layer,
           ).pipe(
             Layer.provideMerge(OperatorLog.layer),
+            Layer.provide(OperatorNotices.layer),
+            Layer.provide(QueuedNotices.layer),
             Layer.provide(Layer.succeed(Operators, operators)),
             Layer.provide(
               Layer.mergeAll(
@@ -1195,5 +1205,6 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
     Effect.provide(Cloudflare.Workers.FetchBinding),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
     Effect.provide(Cloudflare.SecretsStore.ReadSecretBinding),
+    Effect.provide(Cloudflare.Queues.WriteQueueBinding),
   ),
 ) {}

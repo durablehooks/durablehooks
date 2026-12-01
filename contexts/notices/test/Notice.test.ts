@@ -12,6 +12,8 @@ import {
   FirstRequest,
   MachineLinked,
   Notice,
+  OperatorActed,
+  OperatorSignedIn,
   SignedUp,
   WorkspaceCreated,
 } from "../src/domain/Notice.ts";
@@ -42,6 +44,34 @@ const notices: ReadonlyArray<Notice> = [
   new FirstRequest({ environmentId: EnvironmentId.local, source: null, at }),
   new FirstDelivery({ environmentId: EnvironmentId.local, via: "listen", at }),
   new MachineLinked({ environmentId: EnvironmentId.local, at }),
+  new OperatorActed({
+    entryId: "opa_1",
+    operatorEmail: "operator@example.com",
+    action: "environment.delete",
+    target: { kind: "environment", id: "env_1", label: "acme-prod" },
+    reason: "asked by its owner",
+    outcome: "succeeded",
+    recorded: true,
+    at,
+  }),
+  new OperatorActed({
+    entryId: "opa_2",
+    operatorEmail: "operator@example.com",
+    action: "person.disable",
+    target: { kind: "user", id: "usr_1" },
+    reason: null,
+    outcome: "failed",
+    recorded: false,
+    at,
+  }),
+  new OperatorSignedIn({
+    entryId: "opa_3",
+    email: "operator@example.com",
+    operatorId: null,
+    outcome: "failed",
+    recorded: true,
+    at,
+  }),
 ];
 
 const Json = Schema.toCodecJson(Notice);
@@ -63,11 +93,23 @@ test("a body that is not a notice does not decode", () => {
     { _tag: "SignedUp" },
     { _tag: "FirstRequest", environmentId: "not-an-id", source: null, at },
     { _tag: "FirstDelivery", environmentId: EnvironmentId.local, via: "email" },
+    {
+      _tag: "OperatorActed",
+      entryId: "opa_1",
+      operatorEmail: "operator@example.com",
+      action: "environment.suspend",
+      target: null,
+      reason: null,
+      // Never `started`: a notice is sent once the action has ended.
+      outcome: "started",
+      recorded: true,
+      at: "2026-11-30T12:04:31.250Z",
+    },
   ]) {
     expect(Result.isFailure(Schema.decodeUnknownResult(Json)(body))).toBe(true);
   }
 });
 
-test("sign-ups, new workspaces and milestones go to the growth channel", () => {
+test("sign-ups, new workspaces, milestones and what operators did go to the growth channel", () => {
   expect(new Set(notices.map(channelOf))).toEqual(new Set(["growth"]));
 });

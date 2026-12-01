@@ -14,14 +14,20 @@ import {
   FirstDelivery,
   FirstRequest,
   MachineLinked,
+  OperatorActed,
+  OperatorSignedIn,
   SignedUp,
   WorkspaceCreated,
 } from "@durablehooks/notices/domain/Notice";
+import { ApiKeyRepository } from "@durablehooks/tenancy/application/ApiKeyRepository";
 import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
+import { PeopleRepository } from "@durablehooks/tenancy/application/PeopleRepository";
 import { WorkspaceDirectoryRepository } from "@durablehooks/tenancy/application/WorkspaceDirectoryRepository";
 import { WorkspaceRepository } from "@durablehooks/tenancy/application/WorkspaceRepository";
+import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { EnvironmentSlug } from "@durablehooks/tenancy/domain/EnvironmentSlug";
+import { Person } from "@durablehooks/tenancy/domain/Person";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import {
   DisplayName,
@@ -67,9 +73,72 @@ const local = new Environment({
 
 const gone = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TE");
 
-/** The directory's environments, and its workspace, which may not answer. */
-const directory = (workspace: "there" | "gone" | "broken" = "there") =>
+const key = new ApiKey({
+  id: ApiKeyId.make("key_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+  environmentId: production.id,
+  name: DisplayName.make("deploys"),
+  hint: "dh_abcdef",
+  createdAt: made,
+  lastUsedAt: null,
+  revokedAt: made,
+});
+
+const grace = new Person({
+  id: UserId.make("usr_2"),
+  name: "Grace Hopper",
+  email: "grace@example.com",
+  createdAt: made,
+  workspaceCount: 1,
+  disabledAt: made,
+  lastActiveAt: null,
+});
+
+const down = (operation: string) =>
+  Effect.fail(new PersistenceError({ operation, cause: "down" }));
+
+/**
+ * The directory's environments, people and keys, and its workspace, which
+ * may not answer; people may not either.
+ */
+const directory = (
+  workspace: "there" | "gone" | "broken" = "there",
+  peopleAnswer = true,
+) =>
   Layer.mergeAll(
+    Layer.succeed(
+      PeopleRepository,
+      PeopleRepository.of({
+        find: (id) =>
+          peopleAnswer
+            ? Effect.succeed(
+                Option.fromNullishOr(id === grace.id ? grace : undefined),
+              )
+            : down("PeopleRepository.find"),
+        list: () => Effect.die("not asked"),
+        count: () => Effect.die("not asked"),
+        findByEmails: () => Effect.die("not asked"),
+        workspacesOf: () => Effect.die("not asked"),
+        sessionsOf: () => Effect.die("not asked"),
+        endSessions: () => Effect.die("not asked"),
+        disable: () => Effect.die("not asked"),
+        enable: () => Effect.die("not asked"),
+        isDisabled: () => Effect.die("not asked"),
+      }),
+    ),
+    Layer.succeed(
+      ApiKeyRepository,
+      ApiKeyRepository.of({
+        findById: (id) =>
+          Effect.succeed(Option.fromNullishOr(id === key.id ? key : undefined)),
+        add: () => Effect.die("not asked"),
+        findBySecretHash: () => Effect.die("not asked"),
+        findByHint: () => Effect.die("not asked"),
+        listByEnvironment: () => Effect.die("not asked"),
+        recordUse: () => Effect.die("not asked"),
+        revoke: () => Effect.die("not asked"),
+        removeByEnvironment: () => Effect.die("not asked"),
+      }),
+    ),
     Layer.succeed(
       EnvironmentRepository,
       EnvironmentRepository.of({
@@ -98,12 +167,7 @@ const directory = (workspace: "there" | "gone" | "broken" = "there") =>
       WorkspaceDirectoryRepository.of({
         find: (id) =>
           workspace === "broken"
-            ? Effect.fail(
-                new PersistenceError({
-                  operation: "WorkspaceDirectoryRepository.find",
-                  cause: "down",
-                }),
-              )
+            ? down("WorkspaceDirectoryRepository.find")
             : Effect.succeed(
                 workspace === "gone"
                   ? Option.none()
@@ -125,17 +189,24 @@ const directory = (workspace: "there" | "gone" | "broken" = "there") =>
     ),
   );
 
-/** The lookups over a directory where `usr_1` belongs to these, oldest first. */
+/**
+ * The lookups over a directory where `usr_1` belongs to these, oldest
+ * first, in a notifier that knows where the control plane is if told.
+ */
 const factsFor = (
   theirs: ReadonlyArray<string>,
   notice: Parameters<NoticeFacts["Service"]["factsFor"]>[0],
   workspace: "there" | "gone" | "broken" = "there",
+  options: {
+    readonly controlPlane?: string;
+    readonly peopleAnswer?: boolean;
+  } = {},
 ) =>
   Effect.gen(function* () {
     return yield* (yield* NoticeFacts).factsFor(notice);
   }).pipe(
     Effect.provide(
-      DirectoryFacts.layer.pipe(
+      DirectoryFacts.layer(Option.fromNullishOr(options.controlPlane)).pipe(
         Layer.provide(
           Layer.succeed(
             WorkspaceRepository,
@@ -153,7 +224,7 @@ const factsFor = (
             }),
           ),
         ),
-        Layer.provide(directory(workspace)),
+        Layer.provide(directory(workspace, options.peopleAnswer)),
       ),
     ),
   );
@@ -241,4 +312,123 @@ describe("DirectoryFacts", () => {
         }
       }),
   );
+
+  describe("what an operator did", () => {
+    const controlPlane = "https://admin.example.com";
+    const acted = (target: OperatorActed["target"]) =>
+      new OperatorActed({
+        entryId: "opa_1",
+        operatorEmail: "operator@example.com",
+        action: "environment.suspend",
+        target,
+        reason: null,
+        outcome: "succeeded",
+        recorded: true,
+        at,
+      });
+    const productionFacts = new EnvironmentFacts({
+      name: "production",
+      slug: "k3v8q2p4m7x9",
+      workspaceId: "org_1",
+      workspaceName: "Analytical Engines",
+      local: false,
+      createdAt: made,
+    });
+
+    it.effect(
+      "is given the environment it was done to, and a link to its history",
+      () =>
+        Effect.gen(function* () {
+          expect(
+            yield* factsFor(
+              [],
+              acted({ kind: "environment", id: production.id }),
+              "there",
+              { controlPlane },
+            ),
+          ).toEqual(
+            new Facts({
+              environment: productionFacts,
+              logUrl: `${controlPlane}/log?targetKind=environment&targetId=${production.id}`,
+            }),
+          );
+        }),
+    );
+
+    it.effect(
+      "is given a person's address, an API key's environment, a workspace's name",
+      () =>
+        Effect.gen(function* () {
+          expect(
+            yield* factsFor([], acted({ kind: "user", id: grace.id })),
+          ).toEqual(new Facts({ personEmail: "grace@example.com" }));
+          expect(
+            yield* factsFor([], acted({ kind: "api-key", id: key.id })),
+          ).toEqual(new Facts({ environment: productionFacts }));
+          expect(
+            yield* factsFor([], acted({ kind: "workspace", id: "org_1" })),
+          ).toEqual(new Facts({ workspaceName: "Analytical Engines" }));
+          // An address is its own name; an unknown kind is looked up as
+          // nothing; and a thing the directory no longer has, as nothing.
+          for (const target of [
+            { kind: "sign-up-address", id: "new@example.com" },
+            { kind: "thing", id: "t_1" },
+            { kind: "environment", id: gone, label: "old-slug" },
+            { kind: "environment", id: "not-an-id" },
+          ]) {
+            expect(yield* factsFor([], acted(target))).toEqual(Facts.none);
+          }
+        }),
+    );
+
+    it.effect("keeps its link when what it was done to cannot be read", () =>
+      Effect.gen(function* () {
+        expect(
+          yield* factsFor([], acted({ kind: "user", id: grace.id }), "there", {
+            controlPlane,
+            peopleAnswer: false,
+          }),
+        ).toEqual(
+          new Facts({
+            logUrl: `${controlPlane}/log?targetKind=user&targetId=usr_2`,
+          }),
+        );
+      }),
+    );
+
+    it.effect(
+      "done to nothing in particular, links to the operator's actions of its kind",
+      () =>
+        Effect.gen(function* () {
+          expect(
+            yield* factsFor([], acted(null), "there", { controlPlane }),
+          ).toEqual(
+            new Facts({
+              logUrl: `${controlPlane}/log?operator=operator%40example.com&action=environment.suspend`,
+            }),
+          );
+        }),
+    );
+
+    it.effect("a sign-in links to that address's sign-ins", () =>
+      Effect.gen(function* () {
+        const signedIn = new OperatorSignedIn({
+          entryId: "opa_2",
+          email: "operator@example.com",
+          operatorId: null,
+          outcome: "failed",
+          recorded: true,
+          at,
+        });
+        expect(
+          yield* factsFor([], signedIn, "there", { controlPlane }),
+        ).toEqual(
+          new Facts({
+            logUrl: `${controlPlane}/log?operator=operator%40example.com&action=operator.sign-in`,
+          }),
+        );
+        expect(yield* factsFor([], signedIn)).toEqual(Facts.none);
+      }),
+    );
+  });
 });

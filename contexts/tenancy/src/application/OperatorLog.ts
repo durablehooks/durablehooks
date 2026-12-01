@@ -10,6 +10,11 @@
  * unrecorded. A use case of the control plane is written as
  * `log.record({ operator, action, target, reason }, effect)`, and there is
  * no other way to run one.
+ *
+ * Once an action has ended, and its end was written (or writing it failed),
+ * the log's listener is told (`OperatorLogListener`): the admin Worker
+ * tells whoever runs the service. Nothing the listener does changes the
+ * action's result.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import {
@@ -26,6 +31,7 @@ import { SecureRandom } from "effect/crypto";
 import { normalizeAddress, type Operator } from "../domain/Operator.ts";
 import * as OperatorAction from "../domain/OperatorAction.ts";
 import type { UserId } from "../domain/UserId.ts";
+import { OperatorLogListener } from "./OperatorLogListener.ts";
 import {
   type LogFilter,
   OperatorLogRepository,
@@ -102,6 +108,7 @@ export class OperatorLog extends Context.Service<
     Effect.gen(function* () {
       const repository = yield* OperatorLogRepository;
       const random = yield* SecureRandom.SecureRandom;
+      const listener = yield* OperatorLogListener;
 
       /** Writes the action as started. */
       const begin = (input: {
@@ -124,24 +131,53 @@ export class OperatorLog extends Context.Service<
         });
 
       /**
-       * Writes how an action ended. A failure here is logged and goes no
-       * further: the action has already happened, and its row says so.
+       * Writes how an action ended, then tells the listener. A failure to
+       * write is logged and goes no further: the action has already
+       * happened, and its row says so. The listener is told either way,
+       * and whatever becomes of it is logged and dropped.
        */
       const finish = (
-        id: OperatorAction.OperatorActionId,
+        action: OperatorAction.OperatorAction,
         outcome: Exclude<OperatorAction.Outcome, "started">,
         operatorUserId: UserId | null,
       ) =>
-        Effect.flatMap(DateTime.now, (endedAt) =>
-          repository.end({ id, outcome, endedAt, operatorUserId }),
-        ).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning(
-              "could not record how an operator's action ended",
-              error,
+        Effect.gen(function* () {
+          const endedAt = yield* DateTime.now;
+          const recorded = yield* repository
+            .end({ id: action.id, outcome, endedAt, operatorUserId })
+            .pipe(
+              Effect.as(true),
+              Effect.catch((error) =>
+                Effect.logWarning(
+                  "could not record how an operator's action ended",
+                  error,
+                ).pipe(Effect.as(false)),
+              ),
+            );
+          yield* Effect.suspend(() =>
+            listener.ended({
+              action: new OperatorAction.OperatorAction({
+                id: action.id,
+                at: action.at,
+                operatorUserId: action.operatorUserId ?? operatorUserId,
+                operatorEmail: action.operatorEmail,
+                action: action.action,
+                target: action.target,
+                reason: action.reason,
+                outcome,
+                endedAt,
+              }),
+              recorded,
+            }),
+          ).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning(
+                "the operator log's listener failed; the action stands",
+                cause,
+              ),
             ),
-          ),
-        );
+          );
+        });
 
       const record = <A, E, R>(
         entry: Entry,
@@ -157,7 +193,7 @@ export class OperatorLog extends Context.Service<
           });
           return yield* act.pipe(
             Effect.onExit((exit) =>
-              finish(action.id, outcomeOf(exit), entry.operator.userId),
+              finish(action, outcomeOf(exit), entry.operator.userId),
             ),
           );
         }).pipe(
@@ -180,11 +216,11 @@ export class OperatorLog extends Context.Service<
           return yield* attempt.pipe(
             Effect.onExit((exit) => {
               if (Exit.isFailure(exit)) {
-                return finish(action.id, outcomeOf(exit), null);
+                return finish(action, outcomeOf(exit), null);
               }
               const account = accountOf(exit.value);
               return finish(
-                action.id,
+                action,
                 Option.isSome(account) ? "succeeded" : "failed",
                 Option.getOrNull(account),
               );

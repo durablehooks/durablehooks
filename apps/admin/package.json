@@ -18,6 +18,8 @@
     "@durablehooks/delivery": "workspace:*",
     "@durablehooks/environment": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/notices": "workspace:*",
+    "@durablehooks/notices-queue": "workspace:*",
     "@durablehooks/secrets-store": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
     "@durablehooks/usage": "workspace:*",

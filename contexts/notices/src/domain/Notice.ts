@@ -116,12 +116,88 @@ export class MachineLinked extends Schema.TaggedClass<MachineLinked>()(
   },
 ) {}
 
+/**
+ * How an operator's action ended, as the operator log has it: done
+ * (`succeeded`), refused or gone wrong and not done (`failed`), or stopped
+ * part-way, so whether it took effect is not known (`interrupted`).
+ */
+export const ActionOutcome = Schema.Literals([
+  "succeeded",
+  "failed",
+  "interrupted",
+]);
+export type ActionOutcome = typeof ActionOutcome.Type;
+
+/**
+ * What an operator's action was done to, as the operator log names it: a
+ * kind (`environment`, `user`, `sign-up-address`...), that thing's
+ * identifier, and what it was called then, where the log kept that (a
+ * deleted environment's slug). Tenancy's `Target`, which this context may
+ * not import.
+ */
+export const ActionTarget = Schema.Struct({
+  kind: Schema.String,
+  id: Schema.String,
+  label: Schema.optionalKey(Schema.String),
+});
+export type ActionTarget = typeof ActionTarget.Type;
+
+/**
+ * An operator did something in the control plane, and it has ended: a row
+ * of the operator log, sent by the admin Worker once its end was written.
+ * Every action the log records but a sign-in (which is `OperatorSignedIn`),
+ * including one named after this was written: the action is the log's
+ * dotted name, worded where it is known and shown as it is where not.
+ *
+ * Only what the log's row holds: who, what, to what, the reason the
+ * operator typed for the log, and how it ended. `recorded` is false when
+ * the log's row could not be ended, so it still says `started`.
+ */
+export class OperatorActed extends Schema.TaggedClass<OperatorActed>()(
+  "OperatorActed",
+  {
+    /** The operator log's row. */
+    entryId: Schema.NonEmptyString,
+    operatorEmail: Schema.String,
+    /** The action's dotted name, such as `environment.suspend`. */
+    action: Schema.NonEmptyString,
+    target: Schema.NullOr(ActionTarget),
+    /** Why, in the operator's words, or null if they gave none. */
+    reason: Schema.NullOr(Schema.String),
+    outcome: ActionOutcome,
+    recorded: Schema.Boolean,
+    /** When it started, as the log has it. */
+    at: Schema.DateTimeUtc,
+  },
+) {}
+
+/**
+ * Someone signed in to the control plane with an operator's address, or
+ * tried to: the log records only operators' addresses, so a refusal is a
+ * wrong password for one (`failed`). Sent by the admin Worker once the
+ * log's row was ended.
+ */
+export class OperatorSignedIn extends Schema.TaggedClass<OperatorSignedIn>()(
+  "OperatorSignedIn",
+  {
+    entryId: Schema.NonEmptyString,
+    email: Schema.String,
+    /** The account signed in to, or null when it was refused. */
+    operatorId: Schema.NullOr(AccountRef),
+    outcome: ActionOutcome,
+    recorded: Schema.Boolean,
+    at: Schema.DateTimeUtc,
+  },
+) {}
+
 export const Notice = Schema.Union([
   SignedUp,
   WorkspaceCreated,
   FirstRequest,
   FirstDelivery,
   MachineLinked,
+  OperatorActed,
+  OperatorSignedIn,
 ]);
 export type Notice = typeof Notice.Type;
 
@@ -133,6 +209,8 @@ export const channelOf = (notice: Notice): Channel => {
     case "FirstRequest":
     case "FirstDelivery":
     case "MachineLinked":
+    case "OperatorActed":
+    case "OperatorSignedIn":
       return "growth";
   }
 };

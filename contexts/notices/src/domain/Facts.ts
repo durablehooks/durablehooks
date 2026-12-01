@@ -36,9 +36,20 @@ export class Facts extends Schema.Class<Facts>("@durablehooks/notices/Facts")({
   /**
    * For a notice about an environment: the directory's record of it.
    * Missing when the directory does not have it (deleted, or sign-in off,
-   * where there is no directory) or could not be read.
+   * where there is no directory) or could not be read. For an operator's
+   * action, the environment it was done to, or whose API key it was.
    */
   environment: Schema.optionalKey(EnvironmentFacts),
+  /** For an operator's action on a person: their address. */
+  personEmail: Schema.optionalKey(Schema.String),
+  /** For an operator's action on a workspace: its name. */
+  workspaceName: Schema.optionalKey(Schema.String),
+  /**
+   * For an operator's action or sign-in: the control plane's Log, narrowed
+   * to the thing's history (or the operator's sign-ins). Missing when the
+   * notifier was not told where the control plane is.
+   */
+  logUrl: Schema.optionalKey(Schema.String),
 }) {
   /** Nothing looked up. */
   static readonly none = new Facts({});

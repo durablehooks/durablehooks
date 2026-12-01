@@ -48,8 +48,9 @@ are quicker still.
   its own with a probe Worker in the meter's place.
   `notices.test.ts` is notices through the stack (a sign-up and a new
   workspace; an environment's first webhook, first delivery and first
-  machine; the queue, the notifier, what reaches a stand-in for Slack,
-  and that nothing private does).
+  machine; an operator's sign-ins and actions in the control plane; the
+  queue, the notifier, what reaches a stand-in for Slack, and that
+  nothing private does).
 - `acme/`: `bun test acme`, which runs the whole loop against a model of
   the service. To see it against the real thing, run it beside a local
   stack (`acme/README.md`); never deploy it to check it.
@@ -134,7 +135,8 @@ apps/          thin deployables: wiring only, no business rules
                  each needs (`DirectoryFacts.ts`), words it and posts it
                  to Slack; the only Worker that reads the Slack settings
                  (`Messages.ts` decides ack or retry, `NotifierWorker.ts`
-                 wires), docs/notices.md
+                 wires); where the control plane is, for its links, as
+                 the stack binds it (`ControlPlane.ts`), docs/notices.md
   admin/         Worker: the control plane, for whoever runs the hosted
                  service, on its own origin: the admin API, operators'
                  sign-in, the operator log, the narrowing of an
@@ -142,7 +144,9 @@ apps/          thin deployables: wiring only, no business rules
                  (`OperatorView.ts`) and of the usage ledger
                  (`UsageView.ts`), a deleted environment's last usage
                  recorded in the ledger, the canary's report, read from
-                 where it is deployed (`Canary.ts`), and the control
+                 where it is deployed (`Canary.ts`), the operator log's
+                 listener, which tells each ended action and sign-in as a
+                 notice (`OperatorNotices.ts`), and the control
                  plane's app: its built files and its one document
                  (`AdminShell.ts`)
   cli/           dh, a client of the API contract, and the config file's
@@ -161,7 +165,9 @@ contexts/      bounded contexts: pure domain and use cases
   routing/       which destinations a source's webhooks go to
   tenancy/       workspaces, environments, API keys, who may reach what,
                  who may sign up and sign in, and the operators, their
-                 use cases across tenants and their log
+                 use cases across tenants and their log, which tells its
+                 listener each action once it has ended
+                 (`OperatorLogListener.ts`)
   usage/         what an environment counts by the hour (its meters) and
                  how it reports them to the ledger (`Metering`: report,
                  settle, when to wake); the ledger's side: `Ledger`
@@ -171,7 +177,8 @@ contexts/      bounded contexts: pure domain and use cases
                  `UsageScope`), docs/usage.md
   notices/       what the service tells whoever runs it, as data: the
                  `Notice` union (`SignedUp`, `WorkspaceCreated`,
-                 `FirstRequest`, `FirstDelivery`, `MachineLinked`), each
+                 `FirstRequest`, `FirstDelivery`, `MachineLinked`,
+                 `OperatorActed`, `OperatorSignedIn`), each
                  kind's channel (`growth` or `alerts`) and its wording
                  (`Wording.ts`); the ports `Notices` (producers send,
                  never failing) and `Slack` (the notifier posts), and the
@@ -583,7 +590,12 @@ tests set. The API, ingest and admin Workers all read that switch.
   work there. A request that changes something must carry its own origin
   (`SameOrigin.ts`). Everything an operator does goes through
   `OperatorLog.record`, which writes the action before doing it; sign-ins
-  are recorded too. With sign-in off it refuses everything. Its use cases
+  are recorded too. Once one has ended, the log tells its listener
+  (`OperatorLogListener`), which the admin Worker fills with
+  `OperatorNotices.ts`: whoever runs the service is told in Slack what was
+  done, to what, why and how it ended (docs/notices.md, "The operator
+  audit"), and nothing it does can change the action's result. With
+  sign-in off it refuses everything. Its use cases
   are in `contexts/tenancy` (`SignUpAllowlist`, `People`,
   `TenantDirectory`, `Find`), each taking the `Operator`, so none can run without
   one; reads are not logged, changes are, with a dotted action name
@@ -1368,7 +1380,9 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   origin for operators' sign-in) and the ingest Worker's too
   (`apps/api/src/IngestOrigin.ts`:
   what `GET /v1/addresses` answers, the one source clients have for it),
-  as plain-text bindings of the `url` Alchemy reports: the custom domain,
+  and the admin Worker's into the notifier too
+  (`apps/notifier/src/ControlPlane.ts`: the control plane's Log, which a
+  notice of an operator's action links to), as plain-text bindings of the `url` Alchemy reports: the custom domain,
   else `workers.dev`, else the local server. Its own address a Worker gets
   from `Cloudflare.Worker.URL`, as Better Auth's base URL does in
   `apps/api/src/Auth.ts`.
@@ -1393,7 +1407,10 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
 - **An operator's action goes through `OperatorLog.record`,** never
   straight to a repository. It writes the action before running it, and a
   failure to write stops the action. D1 cannot make the two one write, so
-  a row that stays `started` means the end could not be recorded.
+  a row that stays `started` means the end could not be recorded. Going
+  through it is also what tells whoever runs the service (the log's
+  listener, docs/notices.md): an action written some other way is in
+  neither the Log nor Slack.
 - **A Better Auth hook runs outside any fiber.** `databaseHooks` are
   promises, called from inside Better Auth's handler, so an Effect asked
   there is run with `Effect.runPromise`. A statement on the control

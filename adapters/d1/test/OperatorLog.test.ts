@@ -1,18 +1,24 @@
 /**
  * The operator log, run for real against SQLite in memory: an action is
  * written before it is done, its end after, and the log pages newest first.
+ * Its listener is told each action as it ended, and nothing it does
+ * changes the action's result.
  */
 import { describe, expect } from "bun:test";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { it } from "@durablehooks/testing/it";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
+import {
+  type EndedAction,
+  OperatorLogListener,
+} from "@durablehooks/tenancy/application/OperatorLogListener";
 import { Operator } from "@durablehooks/tenancy/domain/Operator";
 import {
   ActionName,
   signIn,
 } from "@durablehooks/tenancy/domain/OperatorAction";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
-import { DateTime, Effect, Option, Ref, Schema } from "effect";
+import { DateTime, Effect, Layer, Option, Ref, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { operatorLogLayer } from "./support.ts";
 
@@ -345,4 +351,206 @@ describe("The operator log", () => {
       }).pipe(Effect.provide(operatorLogLayer())),
     );
   });
+});
+
+describe("The operator log's listener", () => {
+  /**
+   * The log, with a listener that keeps what it is told. `order` says
+   * when the log's end was written and when the listener was told.
+   */
+  const listened = (
+    options: {
+      readonly repository?: Parameters<typeof operatorLogLayer>[0];
+      readonly listener?: (ended: EndedAction) => Effect.Effect<void>;
+    } = {},
+  ) => {
+    const told: Array<EndedAction> = [];
+    const order: Array<string> = [];
+    const repository = options.repository ?? ((real) => real);
+    const layer = operatorLogLayer((real) => {
+      const wrapped = repository(real);
+      return {
+        ...wrapped,
+        end: (input) =>
+          wrapped
+            .end(input)
+            .pipe(Effect.tap(() => Effect.sync(() => order.push("ended")))),
+      };
+    }).pipe(
+      Layer.provide(
+        Layer.succeed(OperatorLogListener, {
+          ended: (ended) =>
+            Effect.suspend(() => {
+              told.push(ended);
+              order.push("told");
+              return options.listener?.(ended) ?? Effect.void;
+            }),
+        }),
+      ),
+    );
+    return { told, order, layer };
+  };
+
+  it.effect(
+    "is told an action once its end is written, with its outcome, target and reason",
+    () => {
+      const { told, order, layer } = listened();
+      return Effect.gen(function* () {
+        const log = yield* OperatorLog;
+        yield* TestClock.setTime(start);
+
+        yield* log.record(
+          { operator, action: suspend, target, reason: "abuse report 12" },
+          TestClock.adjust("2 seconds"),
+        );
+        const [row] = yield* everything;
+
+        expect(order).toEqual(["ended", "told"]);
+        const [ended] = told;
+        expect(ended?.recorded).toBe(true);
+        expect(ended?.action).toMatchObject({
+          id: row?.id,
+          operatorUserId: operator.userId,
+          operatorEmail: operator.email,
+          action: "environment.suspend",
+          target,
+          reason: "abuse report 12",
+          outcome: "succeeded",
+        });
+        expect(
+          ended?.action.endedAt && DateTime.toEpochMillis(ended.action.endedAt),
+        ).toBe(start + 2000);
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("is told a failure as failed, and the action still fails", () => {
+    const { told, layer } = listened();
+    return Effect.gen(function* () {
+      const log = yield* OperatorLog;
+
+      const error = yield* log
+        .record({ operator, action: suspend }, Effect.fail(new Refused()))
+        .pipe(Effect.flip);
+
+      expect(error).toBeInstanceOf(Refused);
+      expect(told.map((ended) => ended.action.outcome)).toEqual(["failed"]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("is told an action whose end could not be written, as such", () => {
+    const { told, layer } = listened({
+      repository: (real) => ({
+        ...real,
+        end: () =>
+          Effect.fail(
+            new PersistenceError({
+              operation: "OperatorLogRepository.end",
+              cause: "the database is unavailable",
+            }),
+          ),
+      }),
+    });
+    return Effect.gen(function* () {
+      const log = yield* OperatorLog;
+
+      const result = yield* log.record(
+        { operator, action: suspend },
+        Effect.succeed("done"),
+      );
+      const [row] = yield* everything;
+
+      expect(result).toBe("done");
+      expect(row?.outcome).toBe("started");
+      expect(
+        told.map((ended) => [ended.action.outcome, ended.recorded]),
+      ).toEqual([["succeeded", false]]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("is not told an action that could not be recorded", () => {
+    const { told, layer } = listened({
+      repository: (real) => ({
+        ...real,
+        add: () =>
+          Effect.fail(
+            new PersistenceError({
+              operation: "OperatorLogRepository.add",
+              cause: "the database is unavailable",
+            }),
+          ),
+      }),
+    });
+    return Effect.gen(function* () {
+      const log = yield* OperatorLog;
+
+      yield* log
+        .record({ operator, action: suspend }, Effect.void)
+        .pipe(Effect.flip);
+
+      expect(told).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("changes nothing of the action's result when it breaks", () => {
+    const { told, layer } = listened({
+      listener: () => Effect.die("the queue binding broke"),
+    });
+    return Effect.gen(function* () {
+      const log = yield* OperatorLog;
+
+      const result = yield* log.record(
+        { operator, action: suspend },
+        Effect.succeed("done"),
+      );
+      const error = yield* log
+        .record({ operator, action: suspend }, Effect.fail(new Refused()))
+        .pipe(Effect.flip);
+      const rows = yield* everything;
+
+      expect(result).toBe("done");
+      expect(error).toBeInstanceOf(Refused);
+      expect(rows.map((row) => row.outcome)).toEqual(["failed", "succeeded"]);
+      expect(told).toHaveLength(2);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect(
+    "is told a sign-in with the account it signed in to, or none when it was refused",
+    () => {
+      const { told, layer } = listened();
+      return Effect.gen(function* () {
+        const log = yield* OperatorLog;
+
+        yield* log.signIn(operator.email, Effect.succeed(401), () =>
+          Option.none(),
+        );
+        yield* log.signIn(operator.email, Effect.succeed(200), () =>
+          Option.some(operator.userId),
+        );
+
+        expect(
+          told.map((ended) => ({
+            action: ended.action.action,
+            email: ended.action.operatorEmail,
+            account: ended.action.operatorUserId,
+            outcome: ended.action.outcome,
+          })),
+        ).toEqual([
+          {
+            action: signIn,
+            email: operator.email,
+            account: null,
+            outcome: "failed",
+          },
+          {
+            action: signIn,
+            email: operator.email,
+            account: operator.userId,
+            outcome: "succeeded",
+          },
+        ]);
+      }).pipe(Effect.provide(layer));
+    },
+  );
 });

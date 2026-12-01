@@ -15,15 +15,18 @@
  * given the web Worker's address, the admin Worker's and the ingest
  * Worker's, from the `url` Alchemy reports for each (`WebOrigin.ts`,
  * `AdminOrigin.ts`, `IngestOrigin.ts`). Clients ask the API where ingest
- * is; nobody else is told.
+ * is; nobody else is told. The notifier is given the admin Worker's, so a
+ * notice of what an operator did links to the control plane
+ * (`apps/notifier/src/ControlPlane.ts`).
  *
  * Usage leaves each environment's object on a queue, as reports; the meter
  * Worker writes them to the ledger and tells each object what it holds
  * (docs/usage.md). It and the dispatcher consume queues and serve nothing.
  *
  * Notices for whoever runs the service (a sign-up, a new workspace, an
- * environment's first webhook) go on the notices queue, which the API
- * Worker and the environment object send to; the notifier Worker
+ * environment's first webhook, what an operator did) go on the notices
+ * queue, which the API Worker, the admin Worker and the environment object
+ * send to; the notifier Worker
  * takes them off and posts them to Slack (docs/notices.md). It is the one
  * Worker given the Slack settings, `DURABLEHOOKS_SLACK_WEBHOOK_URL` and
  * `DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL`, read from the environment the
@@ -67,6 +70,7 @@ import * as Web from "@durablehooks/web/Build";
 import * as DevTools from "@durablehooks/web/DevTools";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import MeterWorker from "@durablehooks/meter/MeterWorker";
+import * as NotifierControlPlane from "@durablehooks/notifier/ControlPlane";
 import NotifierWorker from "@durablehooks/notifier/NotifierWorker";
 import EnvironmentHostLive, {
   EnvironmentHost,
@@ -107,7 +111,7 @@ export default Alchemy.Stack(
     const api = yield* ApiWorker;
     yield* DispatcherWorker;
     yield* MeterWorker;
-    yield* NotifierWorker;
+    const notifier = yield* NotifierWorker;
     // A web module that does not build stops the stack from starting.
     yield* Effect.promise(() => Web.build({ devtools }));
     const web = yield* WebWorker;
@@ -120,6 +124,7 @@ export default Alchemy.Stack(
     yield* WebOrigin.bind(api, web.url.as<string>());
     yield* AdminOrigin.bind(api, admin.url.as<string>());
     yield* IngestOrigin.bind(api, ingest.url.as<string>());
+    yield* NotifierControlPlane.bind(notifier, admin.url.as<string>());
 
     return {
       ingestUrl: ingest.url.as<string>(),

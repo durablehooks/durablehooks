@@ -10,7 +10,8 @@ under Observability.
 notifier Worker, the Slack adapter, and the first two kinds, `SignedUp`
 and `WorkspaceCreated`. And each deploy of `prod` posts its outcome.
 Slice 2: an environment's milestones, `FirstRequest`, `FirstDelivery` and
-`MachineLinked`. Checked by the unit tests beside each package and by
+`MachineLinked`. Slice 3: the operator audit, `OperatorActed` and
+`OperatorSignedIn`. Checked by the unit tests beside each package and by
 `test/integration/notices.test.ts`, against a stand-in for Slack.
 
 ## Shape
@@ -63,8 +64,8 @@ JSON form (`Schema.toCodecJson(Notice)`).
 
 Two channels:
 
-- `growth`: sign-ups, new workspaces, an environment's milestones, and
-  later what operators did and a daily digest. Read when convenient.
+- `growth`: sign-ups, new workspaces, an environment's milestones, what
+  operators did, and later a daily digest. Read when convenient.
 - `alerts`: later, checks that found something wrong and errors. Read
   now.
 
@@ -104,13 +105,15 @@ channel or make a link.
 
 ## Every kind
 
-| Kind               | Sent by                                                                          | When                                                         | Channel | Repeats  |
-| ------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------ | ------- | -------- |
-| `SignedUp`         | The API Worker, from Better Auth's `user.create.after` (`apps/api/src/Auth.ts`)  | An account is made                                           | growth  | Each one |
-| `WorkspaceCreated` | The API Worker, from the organization plugin's `afterCreateOrganization`         | A workspace is made, from the dashboard, `dh` or the API     | growth  | Each one |
-| `FirstRequest`     | The environment's object, after `receive` (`apps/environment/src/Milestones.ts`) | An environment stores its first webhook ever                 | growth  | Never    |
-| `FirstDelivery`    | The environment's object, after an attempt is recorded                           | An environment's first delivery is delivered                 | growth  | Never    |
-| `MachineLinked`    | The API Worker, from the relay's upgrade (`apps/api/src/RelayUpgrade.ts`)        | An environment is listened to from a machine, the first time | growth  | Never    |
+| Kind               | Sent by                                                                                | When                                                                | Channel | Repeats  |
+| ------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------- | -------- |
+| `SignedUp`         | The API Worker, from Better Auth's `user.create.after` (`apps/api/src/Auth.ts`)        | An account is made                                                  | growth  | Each one |
+| `WorkspaceCreated` | The API Worker, from the organization plugin's `afterCreateOrganization`               | A workspace is made, from the dashboard, `dh` or the API            | growth  | Each one |
+| `FirstRequest`     | The environment's object, after `receive` (`apps/environment/src/Milestones.ts`)       | An environment stores its first webhook ever                        | growth  | Never    |
+| `FirstDelivery`    | The environment's object, after an attempt is recorded                                 | An environment's first delivery is delivered                        | growth  | Never    |
+| `MachineLinked`    | The API Worker, from the relay's upgrade (`apps/api/src/RelayUpgrade.ts`)              | An environment is listened to from a machine, the first time        | growth  | Never    |
+| `OperatorActed`    | The admin Worker, as the operator log's listener (`apps/admin/src/OperatorNotices.ts`) | An operator's action in the log has ended                           | growth  | Each one |
+| `OperatorSignedIn` | The admin Worker, as the operator log's listener                                       | A sign-in to the control plane with an operator's address has ended | growth  | Each one |
 
 ### `SignedUp`
 
@@ -212,6 +215,79 @@ first. A first machine written by a statement whose answer was lost, and
 sent again by the control database's retries, is not told. None of this
 costs the call it follows anything: the decision never fails it, and the
 send is the queue's, bounded to a second.
+
+### The operator audit
+
+Every action an operator takes in the control plane, and every sign-in
+to it, told once it has ended. Rare, and worth seeing: whoever runs the
+service reads what was done to whom, and why, without opening the Log.
+
+**Where it is hooked.** Every operator action goes through
+`OperatorLog.record` (`contexts/tenancy`), which writes the action as
+`started`, runs it, then writes how it ended; a sign-in goes through
+`OperatorLog.signIn` the same way. Once that end is written, or writing
+it failed, the log tells its listener (`OperatorLogListener`, tenancy's
+own port: a `Context.Reference` whose default tells nobody) the row as it
+ended, and whether the end was written. The admin Worker's listener
+(`apps/admin/src/OperatorNotices.ts`) copies the row into a notice and
+sends it on the notices queue. So tenancy knows nothing of notices, every
+action the log records is told, one added later included, and an action
+whose `started` row could not be written, which was never run, is told to
+nobody. The listener cannot fail its caller: its type has no error, the
+log logs and drops any defect of it, and the send is the queue's, bounded
+to a second. It runs before the operator is answered, which costs the
+queue's send, a few milliseconds.
+
+**What it carries.** Only what the log's row holds: the row's identifier,
+the operator's address, the action's dotted name, its target (kind,
+identifier, and the label the log kept, such as a deleted environment's
+slug), the reason the operator typed for the log, how it ended
+(`succeeded`, `failed` or `interrupted`), whether that end was written,
+and when it started. A sign-in carries the address, the account it
+signed in to (none when refused), how it ended and when.
+
+**What the notifier adds** (`DirectoryFacts.ts`): what the target is now,
+as the directory has it: an environment's name and its workspace's (as
+for a milestone), a person's address (`PeopleRepository.find`), an API
+key's environment (`ApiKeyRepository.findById`), a workspace's name. A
+thing the directory no longer has (an environment just deleted) is named
+by the log's label or identifier. A sign-up address is its own name. And
+a link to the control plane's Log narrowed to the target's history
+(`/log?targetKind=...&targetId=...`), or, for a sign-in, to that
+address's sign-ins (`/log?operator=...&action=operator.sign-in`). The
+notifier knows the control plane's address because the stack binds the
+admin Worker's `url` into it (`apps/notifier/src/ControlPlane.ts`, as the
+API Worker is given it); a notifier given none, as while the stack is
+planned, posts without the link. Each lookup that fails is left out, and
+the link stays.
+
+**What it says.** The first line starts with how the action ended, then
+names the action as the Log does, as something to do ("Suspend an
+environment"), never as done: a failed or interrupted action never reads
+as one that happened. The words are `Wording.ts`'s `actionWords`, a copy
+of the control plane's (`apps/web/src/admin/domain/Actions.ts`); an
+action not in it is shown by its dotted name. The reason follows as a
+quote, cut to 300 characters and escaped, so an operator's `<!channel>`
+mentions nobody. A row whose end could not be written says so.
+
+> Operator action succeeded: Suspend an environment (production in Analytical Engines), by operator@example.com
+> \>runaway destination
+> environment `env_…` · slug `k3v8…` · workspace `org_…` · log entry `opa_…` · 2026-11-30 12:04 UTC · Its history in the control plane
+
+> Operator action failed: Disable an account (operator@example.com), by operator@example.com
+
+> Operator action interrupted (it may or may not have taken effect): Delete an environment (environment `acme-prod`), by operator@example.com
+
+> Operator signed in to the control plane: operator@example.com
+> account `usr_…` · log entry `opa_…` · 2026-11-30 12:04 UTC · Their sign-ins in the control plane
+
+> Failed sign-in to the control plane: operator@example.com
+
+A sign-in is recorded, and so told, only for an address on the
+operators' list: any other is turned away as a wrong password before it
+reaches the log (`apps/admin/src/SignIn.ts`), so a tenant cannot fill
+the channel. A failed one is a wrong password for an operator's address,
+or a sign-in system that could not be reached.
 
 ## The deploy's own line
 

@@ -12,11 +12,20 @@ import {
   FirstDelivery,
   FirstRequest,
   MachineLinked,
+  OperatorActed,
+  OperatorSignedIn,
   SignedUp,
   WorkspaceCreated,
 } from "../src/domain/Notice.ts";
 import { Context, Section } from "../src/domain/SlackMessage.ts";
-import { escape, messageOf, sinceMade, when } from "../src/domain/Wording.ts";
+import {
+  actionWords,
+  escape,
+  messageOf,
+  quoteReason,
+  sinceMade,
+  when,
+} from "../src/domain/Wording.ts";
 
 const at = DateTime.makeUnsafe("2026-11-30T12:04:31.250Z");
 
@@ -277,6 +286,253 @@ describe("an environment's milestones", () => {
       "47 hours after it was made",
       "2 days after it was made",
       "30 days after it was made",
+    ]);
+  });
+});
+
+describe("an operator's action", () => {
+  const acted = (overrides: Partial<OperatorActed> = {}) =>
+    new OperatorActed({
+      entryId: "opa_1",
+      operatorEmail: "operator@example.com",
+      action: "environment.suspend",
+      target: { kind: "environment", id: "env_1", label: "acme-prod" },
+      reason: "runaway destination",
+      outcome: "succeeded",
+      recorded: true,
+      at,
+      ...overrides,
+    });
+  const production = new EnvironmentFacts({
+    name: "production",
+    slug: "acme-prod",
+    workspaceId: "org_1",
+    workspaceName: "Acme",
+    local: false,
+    createdAt: at,
+  });
+  const logUrl =
+    "https://admin.example.com/log?targetKind=environment&targetId=env_1";
+
+  test("says how it ended, what, to what and by whom, then the reason quoted, the details and a link to its history", () => {
+    const message = messageOf(
+      acted(),
+      new Facts({ environment: production, logUrl }),
+    );
+
+    expect(message.text).toBe(
+      "Operator action succeeded: Suspend an environment (production in Acme), by operator@example.com",
+    );
+    expect(message.blocks).toEqual([
+      new Section({ text: message.text }),
+      new Section({ text: ">runaway destination" }),
+      new Context({
+        elements: [
+          [
+            "environment `env_1`",
+            "slug `acme-prod`",
+            "workspace `org_1`",
+            "log entry `opa_1`",
+            "2026-11-30 12:04 UTC",
+            "<https://admin.example.com/log?targetKind=environment&amp;targetId=env_1|Its history in the control plane>",
+          ].join(" · "),
+        ],
+      }),
+    ]);
+  });
+
+  test("never reads as done when it failed or was interrupted", () => {
+    expect(
+      (["failed", "interrupted"] as const).map(
+        (outcome) => messageOf(acted({ outcome }), Facts.none).text,
+      ),
+    ).toEqual([
+      "Operator action failed: Suspend an environment (environment `acme-prod`), by operator@example.com",
+      "Operator action interrupted (it may or may not have taken effect): Suspend an environment (environment `acme-prod`), by operator@example.com",
+    ]);
+  });
+
+  test("says when its end could not be written to the Log", () => {
+    const message = messageOf(acted({ recorded: false }), Facts.none);
+
+    expect(message.blocks.at(-1)).toEqual(
+      new Context({
+        elements: [
+          [
+            "environment `env_1`",
+            "slug `acme-prod`",
+            "log entry `opa_1`",
+            "its end could not be written to the Log, which still says it started",
+            "2026-11-30 12:04 UTC",
+          ].join(" · "),
+        ],
+      }),
+    );
+  });
+
+  test("names each kind of target as the directory has it, or as the log named it", () => {
+    const cases: ReadonlyArray<
+      readonly [OperatorActed["action"], OperatorActed["target"], Facts]
+    > = [
+      [
+        "person.disable",
+        { kind: "user", id: "usr_2" },
+        new Facts({ personEmail: "grace@example.com" }),
+      ],
+      ["person.enable", { kind: "user", id: "usr_2" }, Facts.none],
+      [
+        "sign-up.allow",
+        { kind: "sign-up-address", id: "new@example.com" },
+        Facts.none,
+      ],
+      [
+        "api-key.revoke",
+        { kind: "api-key", id: "key_1" },
+        new Facts({ environment: production }),
+      ],
+      ["api-key.revoke", { kind: "api-key", id: "key_1" }, Facts.none],
+      [
+        "environment.delete",
+        { kind: "environment", id: "env_1", label: "acme-prod" },
+        Facts.none,
+      ],
+      [
+        "workspace.rename",
+        { kind: "workspace", id: "org_1" },
+        new Facts({ workspaceName: "Acme" }),
+      ],
+      ["thing.poke", { kind: "thing", id: "t_1" }, Facts.none],
+      ["sign-up.disallow", null, Facts.none],
+    ];
+
+    expect(
+      cases.map(
+        ([action, target, facts]) =>
+          messageOf(acted({ action, target, reason: null }), facts).text,
+      ),
+    ).toEqual([
+      "Operator action succeeded: Disable an account (grace@example.com), by operator@example.com",
+      "Operator action succeeded: Enable an account (account `usr_2`), by operator@example.com",
+      "Operator action succeeded: Allow an address to sign up (new@example.com), by operator@example.com",
+      "Operator action succeeded: Revoke an API key (an API key of production in Acme), by operator@example.com",
+      "Operator action succeeded: Revoke an API key (API key `key_1`), by operator@example.com",
+      "Operator action succeeded: Delete an environment (environment `acme-prod`), by operator@example.com",
+      "Operator action succeeded: `workspace.rename` (Acme), by operator@example.com",
+      "Operator action succeeded: `thing.poke` (thing `t_1`), by operator@example.com",
+      "Operator action succeeded: Stop an address signing up, by operator@example.com",
+    ]);
+  });
+
+  test("words every action the control plane's Log knows, a sign-in among them", () => {
+    expect(Object.keys(actionWords).sort()).toEqual(
+      [
+        "api-key.revoke",
+        "environment.delete",
+        "environment.resume",
+        "environment.suspend",
+        "operator.sign-in",
+        "person.disable",
+        "person.enable",
+        "person.end-sessions",
+        "sign-up.allow",
+        "sign-up.disallow",
+      ].sort(),
+    );
+  });
+
+  test("escapes what an operator typed or a tenant chose, so it cannot mention anyone", () => {
+    const message = messageOf(
+      acted({ reason: "<!channel> look & see" }),
+      new Facts({
+        environment: new EnvironmentFacts({
+          name: "<!here>",
+          slug: "s",
+          workspaceId: "org_1",
+          workspaceName: "<@U123>",
+          local: false,
+          createdAt: at,
+        }),
+      }),
+    );
+
+    expect(message.text).toBe(
+      "Operator action succeeded: Suspend an environment (&lt;!here&gt; in &lt;@U123&gt;), by operator@example.com",
+    );
+    expect(message.blocks[1]).toEqual(
+      new Section({ text: ">&lt;!channel&gt; look &amp; see" }),
+    );
+  });
+
+  test("leaves out a reason that is blank", () => {
+    expect(
+      messageOf(acted({ reason: "  " }), Facts.none).blocks.map(
+        (block) => block._tag,
+      ),
+    ).toEqual(["Section", "Context"]);
+  });
+});
+
+describe("a reason", () => {
+  test("is quoted line by line, without blank lines", () => {
+    expect(quoteReason(" first line\n\n  second line \r\nthird")).toBe(
+      ">first line\n>second line\n>third",
+    );
+  });
+
+  test("is cut short, with an ellipsis", () => {
+    const quoted = quoteReason("a".repeat(500));
+
+    expect(quoted).toBe(`>${"a".repeat(299)}…`);
+  });
+});
+
+describe("a sign-in to the control plane", () => {
+  const signIn = (overrides: Partial<OperatorSignedIn> = {}) =>
+    new OperatorSignedIn({
+      entryId: "opa_2",
+      email: "operator@example.com",
+      operatorId: "usr_9",
+      outcome: "succeeded",
+      recorded: true,
+      at,
+      ...overrides,
+    });
+
+  test("says who, the account, when, and links to their sign-ins", () => {
+    const message = messageOf(
+      signIn(),
+      new Facts({
+        logUrl:
+          "https://admin.example.com/log?operator=operator%40example.com&action=operator.sign-in",
+      }),
+    );
+
+    expect(message.text).toBe(
+      "Operator signed in to the control plane: operator@example.com",
+    );
+    expect(message.blocks.at(-1)).toEqual(
+      new Context({
+        elements: [
+          [
+            "account `usr_9`",
+            "log entry `opa_2`",
+            "2026-11-30 12:04 UTC",
+            "<https://admin.example.com/log?operator=operator%40example.com&amp;action=operator.sign-in|Their sign-ins in the control plane>",
+          ].join(" · "),
+        ],
+      }),
+    );
+  });
+
+  test("never reads as signed in when it was refused or interrupted", () => {
+    expect(
+      (["failed", "interrupted"] as const).map(
+        (outcome) =>
+          messageOf(signIn({ outcome, operatorId: null }), Facts.none).text,
+      ),
+    ).toEqual([
+      "Failed sign-in to the control plane: operator@example.com",
+      "Sign-in to the control plane interrupted (it may or may not have signed in): operator@example.com",
     ]);
   });
 });

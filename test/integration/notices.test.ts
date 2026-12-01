@@ -16,6 +16,12 @@
  * from the API Worker, each posted once, named as the directory has the
  * environment, and with nothing of the webhook, the destination or the
  * machine in them.
+ *
+ * And the operator audit: from the admin Worker, each sign-in to the
+ * control plane (a refused one too) and each action in the operator log,
+ * once it has ended, with how it ended (a refused action never reads as
+ * done), the reason the operator gave, escaped, and a link to the thing's
+ * history in the control plane's Log.
  */
 import { afterAll, expect } from "bun:test";
 import * as Test from "@alchemy.run/test/Bun";
@@ -300,6 +306,158 @@ test(
       expect(post.body).not.toContain("billing");
       expect(post.body).not.toContain("graces-laptop");
       expect(post.body).not.toContain(session);
+    }
+  }),
+  timeout,
+);
+
+/** A request to the admin origin, as a browser sends it from that origin. */
+const toAdmin = (
+  path: string,
+  init: { readonly cookie?: string; readonly json?: object } = {},
+) =>
+  Effect.gen(function* () {
+    const { adminUrl } = yield* stack;
+    return yield* Effect.promise(async () => {
+      const headers = new Headers({ origin: adminUrl });
+      if (init.cookie !== undefined) {
+        headers.set("cookie", init.cookie);
+      }
+      if (init.json !== undefined) {
+        headers.set("content-type", "application/json");
+      }
+      const response = await fetch(`${adminUrl}${path}`, {
+        method: init.json === undefined ? "GET" : "POST",
+        headers,
+        ...(init.json === undefined ? {} : { body: JSON.stringify(init.json) }),
+      });
+      return {
+        status: response.status,
+        text: await response.text(),
+        cookie: response.headers
+          .getSetCookie()
+          .map((cookie) => cookie.split(";")[0])
+          .join("; "),
+      };
+    });
+  });
+
+/** A post's blocks, as Slack was sent them. */
+const blocksOf = (body: string) =>
+  (
+    JSON.parse(body) as {
+      blocks: ReadonlyArray<{
+        type: string;
+        text?: { text: string };
+        elements?: ReadonlyArray<{ text: string }>;
+      }>;
+    }
+  ).blocks;
+
+test(
+  "an operator's sign-ins and actions are posted once they have ended, with how each ended, the reason, and a link to its history",
+  Effect.gen(function* () {
+    const { apiUrl, adminUrl } = yield* stack;
+    yield* Test.getWhenReady(`${apiUrl}/api/auth/ok`);
+    // The operator may have signed up already, in an earlier test.
+    yield* auth(apiUrl, "/sign-up/email", {
+      name: "Operator",
+      email: "operator@example.test",
+      password,
+    });
+    yield* Test.getWhenReady(`${adminUrl}/v1/operator`);
+
+    const wrong = yield* toAdmin("/api/auth/sign-in/email", {
+      json: { email: "operator@example.test", password: "not the password" },
+    });
+    expect(wrong.status).toBe(401);
+    yield* postedWith("Failed sign-in to the control plane");
+    const signedIn = yield* toAdmin("/api/auth/sign-in/email", {
+      json: { email: "operator@example.test", password },
+    });
+    expect(signedIn.status).toBe(200);
+    const cookie = signedIn.cookie;
+    yield* postedWith("Operator signed in to the control plane");
+
+    // A tenant the operator lets in, with an environment.
+    const allowed = yield* toAdmin("/v1/sign-up/addresses", {
+      cookie,
+      json: { email: "turing@example.test", reason: "invited by sales" },
+    });
+    expect(allowed.status).toBe(200);
+    const session = yield* signUp("turing@example.test", "Alan Turing");
+    const turing = yield* HttpApiClient.make(Api, {
+      baseUrl: apiUrl,
+      transformClient: HttpClient.mapRequest(
+        HttpClientRequest.bearerToken(session),
+      ),
+    });
+    const workspace = yield* turing.workspaces.create({
+      payload: { name: "Machines" },
+    });
+    const environment = yield* turing.environments.create({
+      params: { workspaceId: workspace.id },
+      payload: { name: "production" },
+    });
+    const me = yield* turing.session.whoami();
+    if (me._tag !== "SignedInUser") {
+      return yield* Effect.die(new Error(`signed in as ${me._tag}`));
+    }
+
+    const suspended = yield* toAdmin(
+      `/v1/directory/environments/${environment.id}/suspend`,
+      { cookie, json: { reason: "runaway destination" } },
+    );
+    expect(suspended.status).toBe(200);
+    const disabled = yield* toAdmin(`/v1/people/${me.userId}/disable`, {
+      cookie,
+      json: { reason: "<!channel> abuse report 12" },
+    });
+    expect(disabled.status).toBe(200);
+    const operator = (yield* Schema.decodeUnknownEffect(
+      Schema.Struct({ userId: Schema.String }),
+    )(JSON.parse((yield* toAdmin("/v1/operator", { cookie })).text))).userId;
+    const refused = yield* toAdmin(`/v1/people/${operator}/disable`, {
+      cookie,
+      json: { reason: "a slip of the hand" },
+    });
+    expect(refused.status).toBe(409);
+    const texts = yield* postedWith("Operator action failed");
+
+    expect(texts).toEqual(
+      expect.arrayContaining([
+        "Failed sign-in to the control plane: operator@example.test",
+        "Operator signed in to the control plane: operator@example.test",
+        "Operator action succeeded: Allow an address to sign up (turing@example.test), by operator@example.test",
+        "Operator action succeeded: Suspend an environment (production in Machines), by operator@example.test",
+        "Operator action succeeded: Disable an account (turing@example.test), by operator@example.test",
+        "Operator action failed: Disable an account (operator@example.test), by operator@example.test",
+      ]),
+    );
+
+    const [suspendPost] = postsAbout("Suspend an environment");
+    expect(suspendPost?.path).toBe(growthPath);
+    const suspendBlocks = blocksOf(suspendPost?.body ?? "{}");
+    expect(suspendBlocks[1]?.text?.text).toBe(">runaway destination");
+    const details = suspendBlocks.at(-1)?.elements?.[0]?.text ?? "";
+    expect(details).toContain(`environment \`${environment.id}\``);
+    expect(details).toContain(
+      `<${adminUrl}/log?targetKind=environment&amp;targetId=${environment.id}|Its history in the control plane>`,
+    );
+
+    const [disablePost] = postsAbout("Disable an account (turing");
+    expect(blocksOf(disablePost?.body ?? "{}")[1]?.text?.text).toBe(
+      ">&lt;!channel&gt; abuse report 12",
+    );
+
+    for (const post of postsAbout("control plane")) {
+      expect(post.path).toBe(growthPath);
+      expect(post.body).not.toContain(password);
+      expect(post.body).not.toContain("not the password");
+      expect(post.body).not.toContain(session);
+      for (const part of cookie.split("; ")) {
+        expect(post.body).not.toContain(part.split("=")[1] ?? part);
+      }
     }
   }),
   timeout,

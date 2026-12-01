@@ -3,7 +3,7 @@
  * "The queue").
  *
  * Every Worker that sees something worth telling whoever runs the service
- * (the API Worker, and later the admin Worker and the environment object)
+ * (the API Worker, the admin Worker and the environment object)
  * puts a notice on it; the notifier Worker takes them off and posts them to
  * Slack. A queue, and not a call to Slack, because a request must never
  * wait on Slack, an object never makes outgoing calls (docs/definition.md,
