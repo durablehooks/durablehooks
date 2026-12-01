@@ -7,12 +7,16 @@
  * every secret of the name, previous ones included; adds the new one and writes its events to the
  * change log. A write that finds a newer version does none of it. Every read
  * is of one kind and name, by the table's key (`readQuery`), except the
- * list, which reads the whole table: an environment has a secret per source
- * and destination, a few at most per name.
+ * list and the read of rows to re-encrypt, which read the whole table: an
+ * environment has a secret per source and destination, a few at most per
+ * name. Re-encrypting a row writes it only over the bytes it read, by its
+ * key and its nonce, ciphertext and key version, a statement of nine
+ * values.
  */
 import {
   type SecretChange,
   SecretRepository,
+  type SecretResealing,
 } from "@durablehooks/signatures/application/SecretRepository";
 import { SecretEvent } from "@durablehooks/signatures/domain/SecretEvent";
 import {
@@ -28,6 +32,7 @@ import {
   isNull,
   lte,
   max,
+  ne,
   or,
 } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -235,6 +240,57 @@ export const layer = Layer.effect(
       return yield* Effect.forEach(rows, toRecord);
     }, failAs("SecretRepository.list"));
 
-    return SecretRepository.of({ read, write, remove, list });
+    const sealedOtherwise = Effect.fn("SecretRepository.sealedOtherwise")(
+      function* (keyVersion: number) {
+        const rows = yield* db
+          .select()
+          .from(secrets)
+          .where(ne(secrets.keyVersion, keyVersion));
+        return yield* Effect.forEach(rows, (row) =>
+          Effect.map(toRecord(row), (record) => ({
+            record,
+            sealed: {
+              ciphertext: row.ciphertext,
+              nonce: row.nonce,
+              keyVersion: row.keyVersion,
+            },
+          })),
+        );
+      },
+      failAs("SecretRepository.sealedOtherwise"),
+    );
+
+    const reseal = Effect.fn("SecretRepository.reseal")(function* (
+      resealing: SecretResealing,
+    ) {
+      const { kind, name, version, from, to } = resealing;
+      const changed = yield* db
+        .update(secrets)
+        .set({
+          ciphertext: to.ciphertext,
+          nonce: to.nonce,
+          keyVersion: to.keyVersion,
+        })
+        .where(
+          and(
+            ofName(kind, name),
+            eq(secrets.version, version),
+            eq(secrets.keyVersion, from.keyVersion),
+            eq(secrets.nonce, from.nonce),
+            eq(secrets.ciphertext, from.ciphertext),
+          ),
+        )
+        .returning({ version: secrets.version });
+      return changed.length > 0;
+    }, failAs("SecretRepository.reseal"));
+
+    return SecretRepository.of({
+      read,
+      write,
+      remove,
+      list,
+      sealedOtherwise,
+      reseal,
+    });
   }),
 );

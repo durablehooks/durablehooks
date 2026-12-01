@@ -271,10 +271,14 @@ Each ends in something that runs.
    check on a machine. The dashboard has a screen per source and a
    Verification card per request; operators see each source's state; the
    canary checks both directions. The design is `docs/signatures.md`. Left
-   for later: rotating the secrets key, a switch to turn our signature off,
+   for later: a switch to turn our signature off,
    patterns for a key pair and for a signed address, retention for held
-   webhooks, and editing a source's verification in the dashboard. Before
-   it is deployed the bootstrap must be run, to make the key.
+   webhooks, and editing a source's verification in the dashboard. The
+   secrets key has versions in a keyring, so it can be rotated (each
+   environment's secrets re-encrypted by its object), copied offline,
+   checked by fingerprint and restored; the control plane's side of that
+   is the next step. Before it is deployed the bootstrap must be run, to
+   make the key, and its offline copy taken.
 8. Trace views, then outbound.
 
 ## Known gaps
@@ -442,15 +446,18 @@ Each ends in something that runs.
   refuses its deliveries, and nothing but the sender changing its headers'
   names gives them ours; a header of our own beside the standard three
   (`x-durablehooks-signature`) is the way out, if a sender ever needs it.
-- **The secrets key is never rotated, and losing it loses every secret.**
-  Every environment's secrets are encrypted under one key in the
-  account's Secrets Store, whose only other copy is the bootstrap's state.
-  Rotating it is not built (each row records its key's version, for
-  when it is), and a lost or replaced key leaves every provider's secret to
-  be set again and every destination with a new signing secret. While it
-  cannot be read, nothing can be signed, so no delivery goes out from any
-  environment (each waits, and is never sent unsigned), not only
-  verification that stops.
+- **Losing the secrets key and its offline copy loses every secret.**
+  Every environment's secrets are encrypted under a key in the account's
+  Secrets Store, a version per line of the keyring, whose other copies are
+  the bootstrap's state and the offline copy `bun run bootstrap:key`
+  prints. Any one copy restores the others (docs/signatures.md,
+  "Restoring"), and the key can be rotated, but a key lost with its copy
+  leaves every provider's secret to be set again and every destination
+  with a new signing secret. While it cannot be read, nothing can be
+  signed, so no delivery goes out from any environment (each waits, and is
+  never sent unsigned), not only verification that stops. Re-encrypting
+  is one object's call at a time; walking every environment is the
+  control plane's, still to come.
 - **A revealed signing secret outlives the key that read it.** An
   environment's API key may reveal and roll its destinations' signing
   secrets and set its sources' (`dh secrets` belongs in CI, and the canary
@@ -459,10 +466,12 @@ Each ends in something that runs.
   each destination's signing secret, keeping nothing, and set each
   source's secret again.
 - **The secrets key's path on a real account is unproven.** The bootstrap
-  generating it with `Alchemy.Random`, the Secrets Store secret it makes,
-  and the environment Worker's binding of it ran only in the local
-  simulator and against Alchemy's source; the bootstrap has not been run
-  with it on an account, and must be before this is deployed.
+  keeping it (`KeptKey`, applied on Alchemy's engine with state in
+  memory), the Secrets Store secrets it makes, a restore, the offline
+  copy's read of the state, and the environment Worker's bindings ran only
+  in tests, the local simulator and against Alchemy's source; the
+  bootstrap has not been run with them on an account, and must be before
+  this is deployed.
 - **Held webhooks are kept like any other.** A held request is stored
   whole, body and headers, with no retention, so a sender with the wrong
   secret, or a forger, fills the environment's storage as accepted

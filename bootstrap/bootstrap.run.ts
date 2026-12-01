@@ -19,12 +19,16 @@
  *   Alchemy compares the list with the one it last wrote, not with what
  *   the store holds, so a change made in the Cloudflare dashboard stays
  *   until the bootstrap is run with a different list. Change it only here.
- * - The key every environment's secrets are encrypted with: the
- *   `DURABLEHOOKS_SECRETS_KEY` secret in the same store, which the
- *   environment Worker looks up and reads (`SecretsKeySecret`). It is 32
- *   random bytes the first run generates and this stack's state keeps
- *   (`SecretsKey`): no one gives it, no later run changes it, and a run
- *   that would replace it stops.
+ * - The keys every environment's secrets are encrypted with, one per line
+ *   of the keyring (`SecretsKeyring`): each a secret in the same store
+ *   (`DURABLEHOOKS_SECRETS_KEY`, `DURABLEHOOKS_SECRETS_KEY_2`, ...), which
+ *   the environment Worker looks up and reads (`SecretsKeySecret`). Each
+ *   is 32 random bytes the run that first sees its line generates and this
+ *   stack's state keeps (`SecretsKey`, `KeptKey`): no later run changes
+ *   it, and a run that would replace it stops. A key can be given back
+ *   from its offline copy, checked by its fingerprint first (`Restore`):
+ *   the only way a key is ever given to this stack. `bun run
+ *   bootstrap:key` prints the offline copy (`key.ts`).
  * - CI's Cloudflare token, an account token with exactly what a deploy of
  *   `prod` needs (`CiDeployToken`). Cloudflare shows its value once, when
  *   it is made; Alchemy keeps it in this stack's state and gives it to
@@ -50,7 +54,8 @@
  * GitHub's API creates or replaces them alike. The token cannot be
  * adopted, as Cloudflare never shows an existing token's value again, so
  * the first run makes a new one and the token made by hand is revoked by
- * hand after it.
+ * hand after it. A key of a `retiring` line of the keyring is the one
+ * resource not protected, so that a later run may delete it.
  *
  * It is a package of its own, which nothing imports, so the GitHub
  * provider is installed only here: installed at the root, it would be one
@@ -63,9 +68,8 @@ import {
   secretName,
   storeName,
 } from "@durablehooks/secrets-store/OperatorListSecretName";
+import { keyring } from "@durablehooks/secrets-store/SecretsKeyring";
 import { OperatorListValue } from "@durablehooks/tenancy/domain/OperatorListValue";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as Alchemy from "alchemy";
 import {
@@ -78,7 +82,10 @@ import {
   Schema,
 } from "effect";
 import { ciDeployPolicies } from "./src/CiDeployToken.ts";
-import { secretsKey } from "./src/SecretsKey.ts";
+import { filesSetting } from "./src/EnvFiles.ts";
+import { KeptKeyProvider } from "./src/KeptKey.ts";
+import { anyRestoreVariable, restoresFrom } from "./src/Restore.ts";
+import { secretsKeys } from "./src/SecretsKey.ts";
 
 /** The one stage, as `bun run bootstrap` names it. */
 const stage = "prod";
@@ -93,26 +100,13 @@ const usage = `${secretName}=you@example.com,them@example.com bun run bootstrap`
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 /**
- * The `.env` files at the root that set the list. Bun loads them into the
- * environment before any code runs, `bun run` included, so the variable
- * alone cannot say it was typed in the shell: a local file left with a
- * development list would otherwise be written over the real one.
- */
-const filesSettingTheList = (): ReadonlyArray<string> => {
-  const sets = new RegExp(`^\\s*(export\\s+)?${secretName}\\s*=`, "m");
-  return readdirSync(root)
-    .filter((name) => name === ".env" || name.startsWith(".env."))
-    .filter((name) => sets.test(readFileSync(join(root, name), "utf8")));
-};
-
-/**
  * The operators' list, from the environment of the process running the
  * bootstrap, never from a file: a `.env` that sets it stops the run, and
  * it is read past Alchemy's own configuration, which would also read one.
  * Checked, and written in the form the Workers compare it in.
  */
 const operators = Effect.gen(function* () {
-  const files = filesSettingTheList();
+  const files = filesSetting(root, new RegExp(`^${secretName}$`));
   if (files.length > 0) {
     return yield* Effect.die(
       new Error(
@@ -156,10 +150,35 @@ const operators = Effect.gen(function* () {
   return Redacted.make(Schema.encodeSync(OperatorListValue)(decoded.success));
 });
 
+/**
+ * The secrets keys to restore, from the environment of the process running
+ * the bootstrap, never from a file: a `.env` that sets any variable of a
+ * restore stops the run, as one that sets the list does. Each is checked
+ * against its fingerprint before anything is planned (`Restore`).
+ */
+const restores = Effect.gen(function* () {
+  const files = filesSetting(root, anyRestoreVariable);
+  if (files.length > 0) {
+    return yield* Effect.die(
+      new Error(
+        [
+          `${files.join(", ")} at the workspace root sets a key to restore, and Bun loads it into every command: a key belongs in a password manager, never in a file.`,
+          "Remove it, and give the key in the shell the bootstrap runs in. Nothing was changed.",
+        ].join("\n"),
+      ),
+    );
+  }
+  return yield* restoresFrom(process.env, keyring);
+});
+
 export default Alchemy.Stack(
   "DurablehooksBootstrap",
   {
-    providers: Layer.mergeAll(Cloudflare.providers(), GitHub.providers()),
+    providers: Layer.mergeAll(
+      Cloudflare.providers(),
+      GitHub.providers(),
+      KeptKeyProvider(),
+    ),
     state: Cloudflare.state(),
   },
   Effect.gen(function* () {
@@ -174,6 +193,7 @@ export default Alchemy.Stack(
       );
     }
     const list = yield* operators;
+    const restoring = yield* restores;
     const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
 
     yield* Cloudflare.SecretsStore.Secret("OperatorList", {
@@ -185,7 +205,7 @@ export default Alchemy.Stack(
         "Who may use the control plane. Set by the bootstrap stack (bun run bootstrap): change it there, not here.",
     }).pipe(Alchemy.AdoptPolicy.adopt(true));
 
-    yield* secretsKey;
+    yield* secretsKeys(keyring, restoring);
 
     const token = yield* Cloudflare.ApiToken.AccountApiToken("CiDeployToken", {
       name: "durablehooks-ci-deploy",

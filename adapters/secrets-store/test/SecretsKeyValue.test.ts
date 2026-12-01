@@ -1,6 +1,7 @@
 /**
- * How the secrets key is written as text: 64 hexadecimal characters, as
- * Alchemy's `Random` writes 32 random bytes. The development key is one.
+ * How a secrets key is written as text: 64 hexadecimal characters, as the
+ * bootstrap writes 32 random bytes. Each version's development key is one,
+ * and no two versions' are the same.
  */
 import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
@@ -26,9 +27,16 @@ describe("SecretsKeyValue", () => {
     }
   });
 
-  test("the development key is a key", () => {
-    expect(
-      Option.isSome(SecretsKeyValue.decode(SecretsKeyValue.developmentKey)),
-    ).toBe(true);
+  test("each version's development key is a key, and its own", () => {
+    const keys = [1, 2, 3, 12, 9999].map(SecretsKeyValue.developmentKey);
+    for (const key of keys) {
+      expect(Option.isSome(SecretsKeyValue.decode(key))).toBe(true);
+    }
+    expect(new Set(keys).size).toBe(keys.length);
+    // Version 1's is the one local stacks had before the key had versions,
+    // so a local stack's stored secrets still decrypt.
+    expect(SecretsKeyValue.developmentKey(1)).toBe(
+      "6c6f63616c2d6f6e6c792d6e6f742d612d7365637265742d64757261626c6521",
+    );
   });
 });

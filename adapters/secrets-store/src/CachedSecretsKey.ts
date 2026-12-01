@@ -1,5 +1,6 @@
 /**
- * The secrets key as a running Worker reads it: once, from its binding,
+ * One version of the secrets key as a running Worker reads it: once, from
+ * its binding,
  * the first time it is needed, and then kept for as long as what made the
  * cache lives: for the environment object, the instance. It changes only
  * if someone replaces it in the Secrets Store, which nothing does
@@ -15,11 +16,14 @@
  */
 import { SecretsKeyUnavailable } from "@durablehooks/signatures/application/Cipher";
 import { Effect, Option, Redacted, Ref } from "effect";
-import { secretName } from "./SecretsKeySecretName.ts";
 import * as SecretsKeyValue from "./SecretsKeyValue.ts";
 
-/** The key's bytes, from `read`, kept once one read gives a key. */
+/**
+ * The key's bytes, from `read`, kept once one read gives a key. `secretName`
+ * is the name its failures say: a version's secret name, never its text.
+ */
 export const make = <E>(
+  secretName: string,
   read: Effect.Effect<string, E>,
 ): Effect.Effect<
   Effect.Effect<Redacted.Redacted<Uint8Array>, SecretsKeyUnavailable>

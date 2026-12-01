@@ -35,11 +35,14 @@
  * tests, the stack makes it in the simulator from `DURABLEHOOKS_OPERATORS`
  * in its environment.
  *
- * The key environments' secrets are encrypted with,
- * `DURABLEHOOKS_SECRETS_KEY`, is kept the same way: made once by the
+ * The keys environments' secrets are encrypted with are kept the same
+ * way, a secret per version the keyring binds
+ * (`adapters/secrets-store`'s `SecretsKeyring`): each made once by the
  * bootstrap stack, looked up when deployed, made in the simulator locally
- * (from the variable if set, else a development key), and bound to the
- * environment Worker alone (`adapters/secrets-store`'s `SecretsKeySecret`).
+ * (from its variable if set, else a development key of its own), and bound
+ * to the environment Worker alone (`SecretsKeySecret`). A local stack may
+ * be given another keyring (`DURABLEHOOKS_SECRETS_KEYRING`), for tests
+ * that rotate the key; a deployed one may not.
  *
  * The `prod` stage keeps its state in Cloudflare's state store, because it
  * is deployed from CI, whose runners start with an empty `.alchemy/`. That
@@ -62,6 +65,8 @@ import * as IngestOrigin from "@durablehooks/api-worker/IngestOrigin";
 import * as WebOrigin from "@durablehooks/api-worker/WebOrigin";
 import * as Web from "@durablehooks/web/Build";
 import * as DevTools from "@durablehooks/web/DevTools";
+import * as SecretsKeySecret from "@durablehooks/secrets-store/SecretsKeySecret";
+import * as SecretsKeyring from "@durablehooks/secrets-store/SecretsKeyring";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import MeterWorker from "@durablehooks/meter/MeterWorker";
 import EnvironmentHostLive, {
@@ -70,7 +75,7 @@ import EnvironmentHostLive, {
 import IngestWorker from "@durablehooks/ingest/IngestWorker";
 import WebWorker from "@durablehooks/web/worker/WebWorker";
 import * as Alchemy from "alchemy";
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Option } from "effect";
 
 /** The stage `.github/workflows/deploy.yml` deploys on a merge to `main`. */
 const productionStage = "prod";
@@ -93,9 +98,19 @@ export default Alchemy.Stack(
     // would serve a dashboard that reaches for a server on the visitor's
     // own machine, under a looser content security policy.
     const devtools = yield* DevTools.enabled;
-    if (devtools && !(yield* Alchemy.AlchemyContext).dev) {
+    const local = (yield* Alchemy.AlchemyContext).dev;
+    if (devtools && !local) {
       return yield* Effect.die(
         "DURABLEHOOKS_DEVTOOLS is for `alchemy dev` only. Unset it to deploy.",
+      );
+    }
+    // A deployed Worker binds the keyring in code, the one the bootstrap
+    // made keys for: another, given here, would bind keys the account may
+    // not have, or seal with a version nothing else knows of.
+    const keyring = yield* SecretsKeySecret.keyringOverride.pipe(Effect.orDie);
+    if (Option.isSome(keyring) && !local) {
+      return yield* Effect.die(
+        `${SecretsKeyring.setting} is for a local stack only: a deployed stage binds the keyring in adapters/secrets-store/src/SecretsKeyring.ts. Unset it to deploy.`,
       );
     }
     yield* EnvironmentHost;

@@ -303,17 +303,21 @@ bootstrap runs with a different list: change the list only this way.
 
 An environment's secrets (a provider's secret set for a source, and the
 signing secret of each destination) are kept in its own database,
-encrypted with a key derived from one key in the same Secrets Store,
-`DURABLEHOOKS_SECRETS_KEY`. The bootstrap stack makes it, once: 32 random
-bytes it generates on its first run and keeps in its state. Nobody gives
-it, nobody sees it, and no later run changes it. Only the environment
-Worker binds it. A deploy to an account without it stops and says to run
-the bootstrap. Losing it, or replacing it, makes every stored secret
-unreadable: providers' secrets would have to be set again, and every
-destination would get a new signing secret. Locally the stack makes it in
-the simulator, as it makes the operators' list, with a development key
-unless `DURABLEHOOKS_SECRETS_KEY` is set (64 hexadecimal characters, such
-as `openssl rand -hex 32` prints).
+encrypted with a key derived from the secrets key in the same Secrets
+Store, which has versions, one secret each (`DURABLEHOOKS_SECRETS_KEY` for
+version 1, `DURABLEHOOKS_SECRETS_KEY_<n>` after), listed in the keyring
+(`adapters/secrets-store/src/SecretsKeyring.ts`). The bootstrap stack
+makes each, once: 32 random bytes it generates the first time it sees the
+version and keeps in its state. No later run changes it, and its only
+other copy is the offline one `bun run bootstrap:key` prints. Only the
+environment Worker binds them. A deploy to an account without one stops
+and says to run the bootstrap. Losing a key, or replacing it, makes every
+secret stored under it unreadable, unless it is restored from the offline
+copy; it is rotated, and restored, as docs/signatures.md says ("The
+secrets key's life"). Locally the stack makes each in the simulator, as it
+makes the operators' list, with a development key per version unless the
+variable of its name is set (64 hexadecimal characters, such as
+`openssl rand -hex 32` prints).
 
 The deploy needs no Worker's address: the stack gives each Worker the
 addresses of the others that Alchemy reports, `workers.dev` ones without a
@@ -423,8 +427,19 @@ back, so that state is not to be deleted.
    ```
 
    Then sign up on the site with an operator's address: it needs no
-   allowlist. The first run also makes the secrets key, which needs
-   nothing given: a later run keeps it.
+   allowlist. The first run also makes the secrets key, a key for each
+   line of the keyring, which needs nothing given: a later run keeps it.
+   Then take its offline copy, and keep each version's key and
+   fingerprint in a password manager, away from the account: with them a
+   lost state or a lost secret can be given its key back
+   (docs/signatures.md, "The secrets key's life"):
+
+   ```bash
+   bun run bootstrap:key
+   ```
+
+   Take it again whenever a run of the bootstrap adds a line to the
+   keyring.
 
    An account bootstrapped before the secrets key existed needs only the
    same command, run again with the list as it is, before the change

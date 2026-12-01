@@ -9,11 +9,13 @@
     "@alchemy.run/cloudflare": "catalog:",
     "@alchemy.run/github": "catalog:",
     "@durablehooks/secrets-store": "workspace:*",
+    "@durablehooks/signatures": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
     "alchemy": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@alchemy.run/test": "catalog:",
     "@types/bun": "catalog:"
   }
 }

@@ -25,7 +25,7 @@ import type { DeliveryDetail } from "@durablehooks/delivery/application/Delivery
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
-import { Effect, Schedule, Schema } from "effect";
+import { ConfigProvider, Effect, Schedule, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
@@ -38,7 +38,9 @@ const objectHost = "EnvironmentHost";
 /**
  * The file's test API, and the stack: its addresses (ingest, the API, the
  * web Worker and the admin Worker) and what the environment object has
- * logged so far.
+ * logged so far. `redeploy` deploys the stack again, in place, for a file
+ * that changes a setting the stack reads when it is planned (the keyring,
+ * in `secrets-key.test.ts`) and sees the stack take it.
  */
 export const make = (
   options: {
@@ -68,7 +70,19 @@ export const make = (
     }),
   );
   afterAll(destroy(Durablehooks));
-  return { test, stack };
+  // The environment as it is now: a test's configuration is read from the
+  // environment once, the first time it is asked, and kept for the test,
+  // so a setting changed between two deploys in one test would not reach
+  // the second.
+  const redeploy = Effect.suspend(() =>
+    deploy(Durablehooks).pipe(
+      Effect.provideService(
+        ConfigProvider.ConfigProvider,
+        ConfigProvider.fromEnv(),
+      ),
+    ),
+  );
+  return { test, stack, redeploy };
 };
 
 /**

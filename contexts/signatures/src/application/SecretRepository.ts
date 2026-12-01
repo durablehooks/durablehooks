@@ -7,12 +7,14 @@
  * only if nothing was added under that name meanwhile: encrypting is waited
  * on, and other calls to the environment run while it is. A write that
  * finds a newer version writes nothing and says so, and the use case reads
- * again.
+ * again. Re-encrypting a row under another key (`reseal`) is conditional
+ * the same way, on the row's sealed bytes as they were read.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, type DateTime, type Effect, type Option } from "effect";
 import type { SecretEvent } from "../domain/SecretEvent.ts";
 import type {
+  SealedSecret,
   SecretKind,
   SecretRecord,
   StoredSecret,
@@ -27,6 +29,16 @@ export interface SecretsOfName {
   readonly inForce: ReadonlyArray<StoredSecret>;
   /** The newest version ever stored under the name that is still kept; 0 for none. */
   readonly latestVersion: number;
+}
+
+/** One row's sealed bytes replaced: the same secret, sealed again. */
+export interface SecretResealing {
+  readonly kind: SecretKind;
+  readonly name: string;
+  readonly version: number;
+  /** The sealed bytes as read; the write is refused if they have changed. */
+  readonly from: SealedSecret;
+  readonly to: SealedSecret;
 }
 
 /** One change to a name's secrets: a new current secret. */
@@ -76,6 +88,23 @@ export class SecretRepository extends Context.Service<
       name: string,
       events: ReadonlyArray<SecretEvent>,
     ) => Effect.Effect<number, PersistenceError>;
+
+    /**
+     * Every secret stored, accepted now or not, whose sealed bytes are not
+     * under `keyVersion`, with those bytes.
+     */
+    readonly sealedOtherwise: (
+      keyVersion: number,
+    ) => Effect.Effect<ReadonlyArray<StoredSecret>, PersistenceError>;
+
+    /**
+     * Replaces one row's sealed bytes, only if the row is still there and
+     * still holds `from`. Writes nothing to the change log. Answers whether
+     * it was applied.
+     */
+    readonly reseal: (
+      resealing: SecretResealing,
+    ) => Effect.Effect<boolean, PersistenceError>;
 
     /** Every secret accepted at `at`, of every name: never the sealed bytes. */
     readonly list: (

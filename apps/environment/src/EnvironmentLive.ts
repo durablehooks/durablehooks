@@ -100,10 +100,13 @@
  * them.
  *
  * **Secrets** (`@durablehooks/signatures`, docs/signatures.md) are kept
- * encrypted in the environment's database, under a key derived from the
- * one secrets key the host Worker binds (`SecretsKeySecret`), which is
- * read the first time a secret is encrypted or decrypted and then kept for
- * the instance's life. The key derived is the environment's own, so the
+ * encrypted in the environment's database, under a key derived from a
+ * secrets key the host Worker binds: every version the keyring binds
+ * (`SecretsKeySecret`), each read the first time a secret under it is
+ * encrypted or decrypted and then kept for the instance's life. New ones
+ * are sealed with the keyring's sealing version; `resealSecrets` moves the
+ * rest to it, and `secretsKeys` says, by fingerprint, which keys this
+ * instance read. The key derived is the environment's own, so the
  * calls that encrypt or decrypt carry the environment's identifier, and
  * one this object was not told before is kept as `receive`'s is
  * (`ownId`). A destination's secret is revealed or rolled only for a
@@ -174,6 +177,7 @@ import * as StatsRepositorySqlite from "@durablehooks/sqlite/StatsRepositorySqli
 import { relations } from "@durablehooks/sqlite/schema";
 import * as AeadCipher from "@durablehooks/secrets-store/AeadCipher";
 import * as SecretsKeySecret from "@durablehooks/secrets-store/SecretsKeySecret";
+import * as SecretsKeys from "@durablehooks/secrets-store/SecretsKeys";
 import { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
 import { Cipher } from "@durablehooks/signatures/application/Cipher";
 import type { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
@@ -253,6 +257,8 @@ import {
   RollDestinationSecretWire,
   RoutingDefinitionWire,
   SecretSummariesWire,
+  ResealedWire,
+  SecretsKeysWire,
   SecretSummaryWire,
   SetSourceSecretWire,
   SettledHoursWire,
@@ -336,6 +342,8 @@ const encodeUsageReports = encode(UsageReportsWire);
 const encodeUsageReportMessage = encode(UsageReportMessage);
 const encodeSecretSummary = encode(SecretSummaryWire);
 const encodeSecretSummaries = encode(SecretSummariesWire);
+const encodeResealed = encode(ResealedWire);
+const encodeSecretsKeys = encode(SecretsKeysWire);
 const encodeRevealed = encode(RevealedSecretWire);
 const encodeSources = encode(SourcesWire);
 const encodeCheck = encode(Schema.toCodecJson(Check));
@@ -487,9 +495,9 @@ export default Environment.make(
     );
     const dispatch = yield* Cloudflare.Queues.WriteQueue(DeliveryDispatch);
     const usageQueue = yield* Cloudflare.Queues.WriteQueue(UsageReportQueue);
-    // The secrets key: bound to this Worker alone, read when first needed
-    // and kept for the instance's life.
-    const secretsKey = yield* SecretsKeySecret.bind;
+    // The secrets keys, a version each: bound to this Worker alone, each
+    // read when first needed and kept for the instance's life.
+    const secretsKeys = yield* SecretsKeySecret.bind;
     const state = yield* Cloudflare.DurableObjectState;
     // A setting that is not a list of whole seconds is a broken deployment.
     const RetryPolicyLive = Option.match(yield* Effect.orDie(retrySeconds), {
@@ -635,6 +643,8 @@ export default Environment.make(
         rollDestinationSecret: (_environmentId: unknown, _input: unknown) =>
           gone,
         listSecrets: () => gone,
+        resealSecrets: (_environmentId: unknown) => gone,
+        secretsKeys: () => gone,
         sources: () => gone,
         getRequest: (_id: unknown) => gone,
         requestDeliveries: (_id: unknown) => gone,
@@ -883,8 +893,8 @@ export default Environment.make(
         }),
       );
 
-      // This instance's cipher, on the instance's key.
-      const cipher = yield* AeadCipher.make(secretsKey).pipe(
+      // This instance's cipher, on the instance's keys.
+      const cipher = yield* AeadCipher.make(secretsKeys).pipe(
         Effect.provide(SecretsCrypto),
       );
 
@@ -1623,6 +1633,24 @@ export default Environment.make(
         listSecrets: () =>
           refuseIfPurged(
             secrets.list.pipe(Effect.flatMap(encodeSecretSummaries)),
+          ),
+        // Not published: it changes no secret and writes nothing to the
+        // change log. A paused environment is resealed as any other.
+        resealSecrets: (environmentId: unknown) =>
+          refuseIfPurged(
+            Effect.gen(function* () {
+              const id = yield* ownId(
+                yield* decodeEnvironmentId(environmentId),
+              );
+              return yield* encodeResealed(yield* secrets.reseal(id));
+            }),
+          ),
+        secretsKeys: () =>
+          refuseIfPurged(
+            SecretsKeys.describe(secretsKeys).pipe(
+              Effect.provide(SecretsCrypto),
+              Effect.flatMap(encodeSecretsKeys),
+            ),
           ),
         // Routing, the secrets and the verdicts, read in one call so they
         // agree: three contexts, joined here and described by the API.

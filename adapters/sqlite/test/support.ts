@@ -446,6 +446,13 @@ export const receiveInput = (
 /** The secrets key of a test: 32 bytes, all sevens. */
 export const testSecretsKey = new Uint8Array(32).fill(7);
 
+/**
+ * A version of the test's secrets key: version 1 is `testSecretsKey`, and
+ * each other is 32 bytes of its own, so no two versions are one key.
+ */
+export const testKeyOf = (version: number) =>
+  version === 1 ? testSecretsKey : new Uint8Array(32).fill(100 + version);
+
 /** Whether the test's secrets key can be read: it can, at first. */
 export class TestSecretsKey extends Context.Service<
   TestSecretsKey,
@@ -458,30 +465,46 @@ export class TestSecretsKey extends Context.Service<
 }
 
 /**
- * The real cipher on the test's key. Encrypting yields first, as WebCrypto
- * would make a real one wait, so two calls at once both read before either
- * writes, as they can in an object.
+ * The real cipher on the test's keys: `versions` bound, sealing with
+ * `sealing`, each read only while `TestSecretsKey` says the key can be.
+ * Encrypting yields first, as WebCrypto would make a real one wait, so two
+ * calls at once both read before either writes, as they can in an object.
  */
-const CipherTest = Layer.effect(
-  Cipher,
-  Effect.gen(function* () {
-    const key = yield* TestSecretsKey;
-    const cipher = yield* AeadCipher.make(
-      Effect.flatMap(Ref.get(key.readable), (readable) =>
-        readable
-          ? Effect.succeed(Redacted.make(testSecretsKey))
-          : Effect.fail(
-              new SecretsKeyUnavailable({ message: "The key is unreadable." }),
-            ),
-      ),
-    );
-    return Cipher.of({
-      encrypt: (address, secret) =>
-        Effect.andThen(Effect.yieldNow, cipher.encrypt(address, secret)),
-      decrypt: cipher.decrypt,
-    });
-  }),
-);
+export const cipherOn = (options: {
+  readonly versions: ReadonlyArray<number>;
+  readonly sealing: number;
+}) =>
+  Layer.effect(
+    Cipher,
+    Effect.gen(function* () {
+      const key = yield* TestSecretsKey;
+      const read = (version: number) =>
+        Effect.flatMap(Ref.get(key.readable), (readable) =>
+          readable
+            ? Effect.succeed(Redacted.make(testKeyOf(version)))
+            : Effect.fail(
+                new SecretsKeyUnavailable({
+                  message: "The key is unreadable.",
+                }),
+              ),
+        );
+      const cipher = yield* AeadCipher.make({
+        sealing: options.sealing,
+        reads: new Map(
+          options.versions.map((version) => [version, read(version)]),
+        ),
+      });
+      return Cipher.of({
+        encrypt: (address, secret) =>
+          Effect.andThen(Effect.yieldNow, cipher.encrypt(address, secret)),
+        decrypt: cipher.decrypt,
+        sealingVersion: cipher.sealingVersion,
+      });
+    }),
+  );
+
+/** The cipher of most tests: version 1 alone. */
+const CipherTest = cipherOn({ versions: [1], sealing: 1 });
 
 /** `Secrets` on a fresh, migrated, in-memory database, and the repository. */
 export const SecretsTestLayer = Secrets.layer.pipe(

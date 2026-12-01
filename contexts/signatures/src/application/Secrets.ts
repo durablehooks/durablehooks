@@ -26,6 +26,11 @@
  * meanwhile, so each change is written only over what it read
  * (`SecretRepository.write`) and is read and made again when something
  * else wrote first. Two reveals of a destination at once make one secret.
+ *
+ * `reseal` re-encrypts every stored secret that is not under the key the
+ * cipher now seals with, for rotating that key (docs/signatures.md, "The
+ * secrets key's life"). It changes no secret, so it writes nothing to the
+ * change log, and is harmless to repeat: a second run finds nothing to do.
  */
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
@@ -75,6 +80,17 @@ export interface SecretInForce {
 export interface RevealedSecret {
   readonly secret: SigningSecret.SigningSecret;
   readonly record: SecretRecord;
+}
+
+/** What re-encrypting an environment's secrets did: counts, and nothing else. */
+export interface Resealed {
+  /** Rows now sealed under the key the cipher seals with. */
+  readonly resealed: number;
+  /**
+   * Rows that did not decrypt (their key is not bound, or they are
+   * damaged), left as they are.
+   */
+  readonly unreadable: number;
 }
 
 /** Who set a secret, and in which environment: every change carries both. */
@@ -176,6 +192,18 @@ export class Secrets extends Context.Service<
       Arr.NonEmptyReadonlyArray<SecretInForce>,
       SecretsKeyUnavailable | SecretUnreadable | PersistenceError
     >;
+
+    /**
+     * Re-encrypts, under the key the cipher seals with now, every secret
+     * stored under another, in force or not. Each is written back only
+     * over the row as it was read: one deleted or replaced meanwhile is
+     * left to what replaced it, which is sealed under the key now. One that
+     * does not decrypt is left as it is, and counted. A key that cannot be
+     * read fails the call, which may be run again.
+     */
+    readonly reseal: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<Resealed, SecretsKeyUnavailable | PersistenceError>;
   }
 >()("@durablehooks/signatures/application/Secrets") {
   static readonly layer = Layer.effect(
@@ -400,7 +428,45 @@ export class Secrets extends Context.Service<
           return summary;
         });
 
+      const reseal = Effect.fn("Secrets.reseal")(function* (
+        environmentId: EnvironmentId,
+      ) {
+        const stored = yield* repository.sealedOtherwise(cipher.sealingVersion);
+        let resealed = 0;
+        let unreadable = 0;
+        for (const { record, sealed } of stored) {
+          const address = {
+            environmentId,
+            kind: record.kind,
+            name: record.name,
+            version: record.version,
+          };
+          const secret = yield* cipher.decrypt(address, sealed).pipe(
+            Effect.map(Option.some),
+            Effect.catchTag("SecretUnreadable", () =>
+              Effect.succeed(Option.none<SigningSecret.SigningSecret>()),
+            ),
+          );
+          if (Option.isNone(secret)) {
+            unreadable++;
+            continue;
+          }
+          const written = yield* repository.reseal({
+            kind: record.kind,
+            name: record.name,
+            version: record.version,
+            from: sealed,
+            to: yield* cipher.encrypt(address, secret.value),
+          });
+          if (written) {
+            resealed++;
+          }
+        }
+        return { resealed, unreadable } satisfies Resealed;
+      });
+
       return Secrets.of({
+        reseal,
         setSource: Effect.fn("Secrets.setSource")(function* (input) {
           yield* annotate("source", input.name);
           yield* put(

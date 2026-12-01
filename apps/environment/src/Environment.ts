@@ -19,6 +19,8 @@
  * (`SetSourceSecretWire`, `RevealedSecretWire`): the boundary is between
  * two of our own Workers, and nothing on it logs or traces a call's
  * arguments or result. The API Worker wraps each in `Redacted` on its side.
+ * The secrets keys never cross at all: `secretsKeys` answers their
+ * fingerprints, and `resealSecrets` counts.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Presence } from "@durablehooks/api/Presence";
@@ -156,6 +158,25 @@ export const TestEventWire = Schema.toCodecJson(
     fault: Schema.NullOr(Fault),
   }),
 );
+/** What re-encrypting an environment's secrets did (`Secrets.reseal`). */
+export const ResealedWire = Schema.Struct({
+  resealed: Schema.Int,
+  unreadable: Schema.Int,
+});
+/**
+ * The secrets keys an object runs with: the version it seals with, and
+ * each version it binds with the fingerprint of the key as it read it
+ * (`SecretsKeyFingerprint`), `null` for one it could not read. Never a key.
+ */
+export const SecretsKeysWire = Schema.Struct({
+  sealing: Schema.Int,
+  keys: Schema.Array(
+    Schema.Struct({
+      version: Schema.Int,
+      fingerprint: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
 /** How many hours `usageHours` answers at most. */
 export const UsageHoursLimit = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(1),
@@ -383,6 +404,27 @@ export interface EnvironmentRpc {
 
   /** What secrets are set, of sources and destinations: never a secret. */
   readonly listSecrets: () => Call<typeof SecretSummariesWire>;
+
+  /**
+   * Re-encrypts every secret the environment stores under a version of the
+   * secrets key other than the one this Worker seals with
+   * (docs/signatures.md, "The secrets key's life"), each written only over
+   * the row as it was read. Answers how many were, and how many did not
+   * decrypt and were left as they are. Harmless to repeat: a second run
+   * answers none resealed. Works on a paused environment, and writes
+   * nothing to the change log. Not on the public API: for whoever runs the
+   * service, through the control plane.
+   */
+  readonly resealSecrets: (
+    environmentId: EnvironmentId,
+  ) => Call<typeof ResealedWire, SecretsKeyUnavailable>;
+
+  /**
+   * The secrets keys this object's instance runs with: the sealing version
+   * and each bound version's fingerprint. Never a key. Reads nothing of the
+   * environment.
+   */
+  readonly secretsKeys: () => Call<typeof SecretsKeysWire>;
 
   /**
    * Each source routing names or a webhook came from in the last day:

@@ -62,6 +62,8 @@ import {
   ReceivedWire,
   RecordAttemptWire,
   MeterHoursWire,
+  ResealedWire,
+  SecretsKeysWire,
   ReplayedBatchWire,
   ReplayQueryWire,
   RequestPageWire,
@@ -118,6 +120,8 @@ const decodeSecretSummary = decode(SecretSummaryWire);
 const decodeSecretSummaries = decode(SecretSummariesWire);
 const decodeRevealedWire = decode(RevealedSecretWire);
 const decodeSources = decode(SourcesWire);
+const decodeResealed = decode(ResealedWire);
+const decodeSecretsKeys = decode(SecretsKeysWire);
 const decodeCheckedAgain = decode(CheckedAgainWire);
 const decodeCheckedAgainBatch = decode(CheckedAgainBatchWire);
 const encodeCheckAgainQuery = encode(CheckAgainQueryWire);
@@ -337,6 +341,23 @@ export const make = <Stub extends EnvironmentStub>(
     /** What secrets are set: never a secret. */
     listSecrets: () =>
       reachable(stub.listSecrets()).pipe(Effect.flatMap(decodeSecretSummaries)),
+
+    /**
+     * Re-encrypts the environment's secrets under the key the object now
+     * seals with; answers how many were, and how many did not decrypt.
+     * Harmless to repeat.
+     */
+    resealSecrets: () =>
+      reachable(stub.resealSecrets(environmentId)).pipe(
+        Effect.flatMap(decodeResealed),
+      ),
+
+    /**
+     * The secrets keys the object runs with: the sealing version and each
+     * bound version's fingerprint, never a key.
+     */
+    secretsKeys: () =>
+      reachable(stub.secretsKeys()).pipe(Effect.flatMap(decodeSecretsKeys)),
 
     /** Each source, how it verifies, its secret's state and its verdicts. */
     sources: () =>

@@ -30,7 +30,10 @@ describe("CachedSecretsKey", () => {
   it.effect("reads the key once, as bytes, and keeps it", () =>
     Effect.gen(function* () {
       const { text, reads, read } = yield* secret;
-      const readKey = yield* CachedSecretsKey.make(read);
+      const readKey = yield* CachedSecretsKey.make(
+        "DURABLEHOOKS_SECRETS_KEY_2",
+        read,
+      );
 
       const first = yield* readKey;
       yield* Ref.set(text, "cd".repeat(32));
@@ -48,7 +51,10 @@ describe("CachedSecretsKey", () => {
     () =>
       Effect.gen(function* () {
         const { readable, reads, read } = yield* secret;
-        const readKey = yield* CachedSecretsKey.make(read);
+        const readKey = yield* CachedSecretsKey.make(
+          "DURABLEHOOKS_SECRETS_KEY_2",
+          read,
+        );
         yield* Ref.set(readable, false);
 
         const failed = yield* readKey.pipe(Effect.flip);
@@ -66,7 +72,10 @@ describe("CachedSecretsKey", () => {
     () =>
       Effect.gen(function* () {
         const { text, reads, read } = yield* secret;
-        const readKey = yield* CachedSecretsKey.make(read);
+        const readKey = yield* CachedSecretsKey.make(
+          "DURABLEHOOKS_SECRETS_KEY_2",
+          read,
+        );
 
         for (const wrong of [
           "",
@@ -78,6 +87,8 @@ describe("CachedSecretsKey", () => {
           const failed = yield* readKey.pipe(Effect.flip);
           expect(failed._tag).toBe("SecretsKeyUnavailable");
           expect(failed.message).not.toContain("abab");
+          // Named by the version's secret, never by what it holds.
+          expect(failed.message).toContain("DURABLEHOOKS_SECRETS_KEY_2");
         }
         const logs = (yield* TestConsole.errorLines).join("\n");
         expect(logs).not.toContain("abab");

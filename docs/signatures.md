@@ -71,11 +71,12 @@ been run carries **[untested]**.
 
 **Before this is deployed,** run the bootstrap (`bun run bootstrap`, with
 the operators as they are): it makes the secrets key, and a deploy of
-`prod` to an account without the key stops and says so. The key's path on
-a real account has never been run **[untested]**: the bootstrap's
-`Alchemy.Random` and the Secrets Store secret were checked against
-Alchemy's source and by running `Random`'s provider in a unit test, and
-everything else ran in the local simulator.
+`prod` to an account without the key stops and says so. Then take the
+key's offline copy (`bun run bootstrap:key`; "The secrets key's life",
+below). The key's path on a real account has never been run
+**[untested]**: the bootstrap's kept key was applied on Alchemy's engine
+with state in memory, its Secrets Store secret was checked against
+Alchemy's source, and everything else ran in the local simulator.
 
 ## What was decided
 
@@ -85,7 +86,7 @@ everything else ran in the local simulator.
 | A webhook that fails       | Under `enforce`: stored, marked failed, given no delivery, and the sender is answered 401. It can be checked again once the secret is right, and then it is delivered. Nothing is lost to a wrong secret.                                                                                                                                                                                                                                                                                    |
 | Presets                    | Six, each a file of data: Stripe, GitHub, Shopify, Standard Webhooks and Svix (we implement the format for signing anyway; they cover Clerk and Resend) and GitLab (the first on `token`), and any HMAC, token or basic authentication written out in the config file. The first three were the first decided; the other three were built with them.                                                                                                                                         |
 | How a destination verifies | Both ways. Every delivery carries a Durablehooks signature in the Standard Webhooks format, with a secret per destination (but for a sender's own `webhook-*` that are not a whole set: "Our signature", below). For a webhook that was verified, a provider signature that carries a timestamp is also made again, fresh, with the source's own secret, at every attempt, so the app's existing check keeps working; one that failed under `report` goes with its signature as it was sent. |
-| How secrets are kept       | In the environment's own database, each encrypted (AES-256-GCM) under a key derived from one key in Cloudflare's Secrets Store that the bootstrap stack makes. The data stays with its environment, and no database holds a readable secret.                                                                                                                                                                                                                                                 |
+| How secrets are kept       | In the environment's own database, each encrypted (AES-256-GCM) under a key derived from the secrets key in Cloudflare's Secrets Store that the bootstrap stack makes, in versions, so it can be rotated. The data stays with its environment, and no database holds a readable secret.                                                                                                                                                                                                      |
 | Switching a live source    | A source verifies in `enforce` (hold back what fails) or `report` (record the verdict, deliver anyway), so verification can be turned on without holding back live traffic by mistake.                                                                                                                                                                                                                                                                                                       |
 | Who may manage secrets     | Mine, open to change: whoever may change the environment's routing (`Access.toEnvironment`), a key included, since `dh secrets set` belongs in CI and the canary needs a destination's secret. A key can already read every payload and reroute it.                                                                                                                                                                                                                                          |
 | Can a secret be read back  | Mine: a provider's secret never through the API (only its last four characters, as Cloudflare does); a destination's signing secret always (as Stripe does), since `dh listen` prints it. One exception is in the nature of two patterns: a `token` or `basic` source's secret is the header its sender sends, so it is in every stored request from that source, and goes on to the destination with it.                                                                                    |
@@ -805,32 +806,40 @@ included, so a secret found leaked stops being accepted at once rather
 than at the end it was kept until. A secret past its end is not read, and
 is deleted by the next change to its name.
 
-- **The key.** One 32-byte key, `DURABLEHOOKS_SECRETS_KEY`, in the
-  account's Secrets Store, made by the bootstrap stack and protected there
-  as the operators' list is. The environment Worker binds it, read-only,
-  and no other Worker does. Locally the stack makes it in the simulator,
-  as it does the operators' list, with a fixed development key
-  (`SecretsKeyValue.developmentKey`, which protects nothing) unless
-  `DURABLEHOOKS_SECRETS_KEY` is set. Each local secret is put in a store of
-  its own: the simulator seeds its secrets at once, and two written into
-  one store fail on its file's lock (`SQLITE_BUSY`).
-- **Made once.** `Alchemy.Random` generates the key the first time the
-  bootstrap is applied and keeps it in that stack's state, written as 64
-  hexadecimal characters, so the bootstrap needs no new input. Every
-  resource of the bootstrap is protected, and the key's secret is never
-  adopted, `--adopt` included, so a run that has lost its state stops
-  (`OwnedBySomeoneElse`) rather than write a new key over the old one. The
-  state is the only other copy: Cloudflare never shows a secret back.
-  Checked against Alchemy's source and by running `Random`'s provider in a
-  unit test (`bootstrap/test/SecretsKey.test.ts`); never applied to an
-  account **[untested]**.
+- **The key.** A 32-byte key per version of the keyring
+  (`adapters/secrets-store/src/SecretsKeyring.ts`), each a secret in the
+  account's Secrets Store (`DURABLEHOOKS_SECRETS_KEY` for version 1,
+  `DURABLEHOOKS_SECRETS_KEY_<n>` after), made by the bootstrap stack and
+  protected there as the operators' list is. The environment Worker binds
+  every version that is `sealing` or `reading`, read-only, and no other
+  Worker does. Locally the stack makes each in the simulator, as it does
+  the operators' list, with a fixed development key per version
+  (`SecretsKeyValue.developmentKey`, which protects nothing) unless the
+  variable of the version's name is set. Each local secret is put in a
+  store of its own: the simulator seeds its secrets at once, and two
+  written into one store fail on its file's lock (`SQLITE_BUSY`).
+- **Made once.** The bootstrap keeps each key itself (`KeptKey`, a small
+  resource of its own in `bootstrap/src/`): 32 random bytes generated the
+  first time its line is applied, kept in that stack's state from then on,
+  written as 64 hexadecimal characters. Unlike Alchemy's `Random`, which it
+  replaces, it can be given its key back from the offline copy after a
+  lost state. A sealing or reading key is protected, and its secret is
+  never adopted, `--adopt` included, except in a restore, so a run that has
+  lost its state stops (`OwnedBySomeoneElse`) rather than write a new key
+  over the old one. Applied on Alchemy's engine, state in memory, in
+  `bootstrap/test/SecretsKey.test.ts`; never applied to an account
+  **[untested]**.
 - **Per environment.** The key a row is encrypted with is derived from
   that key and the environment's identifier (HKDF-SHA256), and the row's
   environment, kind, name and version are bound into the ciphertext as
   GCM's additional data, so a row copied to another environment, or
   another name, does not decrypt. A fresh 12-byte nonce each time.
-- **In memory.** An instance reads the key once and keeps it, never a read
-  that failed (`CachedSecretsKey.ts`); a secret is decrypted when it is
+- **By version.** A secret is sealed with the keyring's sealing version,
+  which its row records (`key_version`), and opened with the version its
+  row names; a version the Worker does not bind is `SecretUnreadable`.
+  The key derived for an environment is kept per version.
+- **In memory.** An instance reads each key once and keeps it, never a
+  read that failed (`CachedSecretsKey.ts`); a secret is decrypted when it is
   needed and kept nowhere. Nothing of a secret is in a span, a log line,
   an error, or the change log, whose events (`SecretSet`, `SecretRolled`,
   `SecretRemoved`) carry the name and last four. A secret is `Redacted`
@@ -838,9 +847,10 @@ is deleted by the next change to its name.
   answer onward; it crosses between the two Workers as text, on a call
   nothing logs or traces (`Environment.ts`). Every answer under a secret's
   path is `no-store` (`NoStore.ts`).
-- **Losing the key** makes every secret unreadable: provider secrets must
-  be set again and destinations get new ones. The key version on each row
-  is there so the key can be rotated later; rotating it is not built.
+- **Losing a key** makes every secret under it unreadable: provider
+  secrets must be set again and destinations get new ones. So a key is
+  copied offline, checked by its fingerprint, and can be restored and
+  rotated: "The secrets key's life", below.
 - **The CI token** already has `Secrets Store Write`, which a binding
   needs, so it needs nothing new: a Worker's Secrets Store binding is one
   more `secrets_store_secret` binding in its script upload, and the
@@ -849,6 +859,91 @@ is deleted by the next change to its name.
   not run on a deploy **[untested]**. The bootstrap must be run before this
   is deployed, or the deploy stops, as it does for a missing operators'
   list.
+
+### The secrets key's life
+
+**The keyring** (`SecretsKeyring.ts`) is the one list of key versions, as
+data, each `sealing` (exactly one: new rows are encrypted with it),
+`reading` (bound, so rows under it decrypt, and nothing new is sealed
+with it) or `retiring` (no longer bound; still declared by the bootstrap,
+but as one it may delete). A version's number is never used again. The
+environment Worker binds from it, the cipher seals and opens by it, and
+the bootstrap keeps a key and a secret for each line. A local stack may be
+given another keyring in `DURABLEHOOKS_SECRETS_KEYRING`
+(`1:reading,2:sealing`), for tests; `alchemy.run.ts` refuses it on a stage
+that is not local.
+
+**A fingerprint** (`SecretsKeyFingerprint.ts`) names a key without showing
+it: 8 bytes of HKDF-SHA256 over the key, with a salt and `info` of its own,
+so it is no part of any key used to encrypt, in 16 hexadecimal characters.
+A Worker and a Bun script compute the same one.
+
+**The offline copy.** `bun run bootstrap:key` prints each line's version,
+key and fingerprint, read from the bootstrap's state with Alchemy's own
+`alchemy state read`, whose output it parses and does not show
+(`bootstrap/src/KeyRecord.ts`). Keep both in a password manager, away
+from the account. It writes no file and logs nothing. Run on a real state
+store **[untested]**; its parsing is tested against a record written with
+Alchemy's own encoding.
+
+**Checking the copy.** The environment object's `secretsKeys` answers the
+sealing version and each bound version's fingerprint, from the key as the
+Worker read it (`null` for one it could not read). The same fingerprint as
+the copy's is the same key. The control plane shows it (the next slice);
+until then nothing public reaches it.
+
+**Rotating**, step by step:
+
+1. Add version 2 to the keyring as `reading`.
+2. Run the bootstrap from the branch before it merges
+   (`bun run bootstrap`): it makes key 2 and its secret. Take the offline
+   copy again.
+3. Merge and deploy: every Worker binds key 2 and still seals with 1.
+4. Make 2 `sealing` and 1 `reading`; deploy. (Adding 2 straight as
+   `sealing` saves a deploy, but a Worker of the old deploy still running
+   then cannot read what a new one sealed, for as long as both run.)
+5. Re-encrypt every environment: the object's `resealSecrets` moves each
+   row not under the sealing version to it, written only over the row as
+   read, and answers `{ resealed, unreadable }`. Repeat until every
+   environment answers `0` resealed and `0` unreadable. It writes nothing
+   to the change log, and works on a paused environment.
+6. Mark 1 `retiring`; run the bootstrap, then deploy. The Worker no longer
+   binds it, and its key and secret are now deletable.
+7. Delete its line and run the bootstrap: it deletes the secret and forgets
+   the key. (Deleting a `reading` or `sealing` line straight away stops the
+   run, as the key is protected.) Keep its offline copy until you are sure
+   nothing is left under it.
+
+Retired without re-encrypting, a source with a secret still under the old
+key cannot be checked (ingest answers 503) until it is set again:
+`test/integration/secrets-key.test.ts` shows it.
+
+**Restoring.** Give the bootstrap each key to restore in the shell, never
+a file: `DURABLEHOOKS_RESTORE_SECRETS_KEY_<n>` and
+`DURABLEHOOKS_RESTORE_SECRETS_KEY_<n>_FINGERPRINT`, as the copy has them
+(`bootstrap/src/Restore.ts`). A key that is not one, a fingerprint that is
+not its own, either without the other, or a version the keyring lacks
+stops the run before anything is planned. Then, with
+`bun run bootstrap` as ever:
+
+- **The store's secret lost (deleted or overwritten), state intact.** The
+  kept key is unchanged (the copy must match it, or the run stops with
+  `KeyMismatch`). The secret's comment says when it was restored, a change
+  Alchemy applies, and applying it writes the value again: the provider
+  patches the secret, or makes it when it is gone. Read from Alchemy's
+  `SecretsStore/Secret.ts`, not run **[untested]**. (`alchemy deploy
+--force` would do the same for every resource, the CI token included,
+  so it is not the way.)
+- **State lost, store intact.** The kept key is seeded with the copy, and
+  the store's secret, which is now someone else's to the stack, is adopted
+  (only in a restore) and written with the same value. **[untested]** on
+  an account; the seeding is applied on Alchemy's engine in the tests.
+- **Both lost.** The kept key is seeded and the secret made again.
+  **[untested]** on an account.
+
+The next run without the variables keeps the key, and puts the comment
+back. A kept key that holds a key never takes another: a copy that does
+not match stops the run with nothing changed.
 
 ### The API
 
@@ -1038,6 +1133,13 @@ contexts/signatures apps/cli`. An HMAC is made once per key and
   hundred requests' deliveries: `BoundParameters.insertAll`.
 - **An error crossing from the object is plain data.** A failed verdict is
   a result, not an error, and carries strings and numbers only.
+- **A key version's number is never used again,** and a line is deleted
+  only after it was `retiring` for a run of the bootstrap: a reused
+  number reads rows with the wrong key, and a protected line deleted stops
+  the run.
+- **A test's configuration is read once.** A file that changes the keyring
+  between two deploys in one test deploys with a fresh `ConfigProvider`
+  (`Stack.ts`'s `redeploy`).
 - **`HttpApi` answers a payload its Schema refuses with an empty 400.** So
   a check whose message matters, a source's `verify`, is made in the
   handler, and again in the object.
@@ -1051,8 +1153,9 @@ contexts/signatures apps/cli`. An HMAC is made once per key and
   written.
 - A switch to turn our signature off.
 - A source that answers a failed check with anything but 401.
-- Rotating the key in the Secrets Store. The key version on each row
-  leaves room for it.
+- Re-encrypting every environment in one go, and showing the keys'
+  fingerprints: the control plane's, in the next slice. The object's calls
+  are here (`resealSecrets`, `secretsKeys`).
 - Retention for held requests, which are stored whole like any other.
 - Removing repeats: a provider answered 401 may send again what is later
   released, and both arrive.

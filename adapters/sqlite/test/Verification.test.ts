@@ -234,6 +234,7 @@ describe("Verification", () => {
                         Effect.fail(
                           new SecretsKeyUnavailable({ message: "unreadable" }),
                         ),
+                      sealingVersion: 1,
                     }),
                   ),
                 ),

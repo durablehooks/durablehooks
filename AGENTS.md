@@ -57,7 +57,8 @@ are quicker still.
   fault. `deliver.test.ts` also holds a retry's signatures made fresh,
   `relay.test.ts` a machine's `Take` signed, `hosted.test.ts` who may
   manage secrets, and `admin-tenants.test.ts` what an operator sees of a
-  source.
+  source. `secrets-key.test.ts` is the secrets key's keyring moved
+  through the stack, deployed three times with another keyring.
 - `acme/`: `bun test acme`, which runs the whole loop against a model of
   the service, its `verified` and `forged` scenarios included, and a
   service that is behind (no `sources`, no secret endpoints). To see it against the real thing, run it beside a local
@@ -147,7 +148,9 @@ apps/          thin deployables: wiring only, no business rules
                  routing, delivery and signatures: verifying at receive,
                  signing at hand-out, checking a held webhook again, a
                  test event, the sources' overview. Its Worker alone binds
-                 the secrets key
+                 the secrets keys; the object re-encrypts its secrets
+                 (`resealSecrets`) and says, by fingerprint, which keys it
+                 read (`secretsKeys`), neither on the public API
   dispatcher/    Worker: takes deliveries off the queue and sends them
   meter/         Worker: takes usage reports off their queue and its dead
                  letters, writes them to the ledger and settles each
@@ -230,15 +233,19 @@ adapters/      implementations of the contexts' ports
                  directory (`OwnersD1.ts`)
   http/          sends a delivery over HTTP and reports the outcome, for the
                  dispatcher and `dh listen` alike
-  secrets-store/ the account's two Secrets Store secrets, each made in the
+  secrets-store/ the account's Secrets Store secrets, each made in the
                  simulator locally and looked up when deployed
                  (`AccountSecret.ts`): the operators' list
                  (`OperatorListSecret.ts`), read through a 30-second cache
-                 (`CachedOperatorList.ts`); and the secrets key
-                 (`SecretsKeySecret.ts`, `SecretsKeyValue.ts`), read once
-                 per instance (`CachedSecretsKey.ts`), and the signatures
-                 context's `Cipher` on it (`AeadCipher.ts`: AES-256-GCM, a
-                 key per environment)
+                 (`CachedOperatorList.ts`); and the secrets key, a secret
+                 per version of the keyring (`SecretsKeyring.ts`, the one
+                 list of versions: sealing, reading, retiring; named by
+                 `SecretsKeySecretName.ts`), bound by `SecretsKeySecret.ts`,
+                 each read once per instance (`CachedSecretsKey.ts`) into
+                 `SecretsKeys.ts`, a key's fingerprint
+                 (`SecretsKeyFingerprint.ts`), and the signatures context's
+                 `Cipher` on them (`AeadCipher.ts`: AES-256-GCM, a key per
+                 environment and version)
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
   api/           the HttpApi contract, the control plane's own contract
@@ -261,8 +268,12 @@ packages/      shared primitives and contracts
 alchemy.run.ts the one stack that wires every Worker
 bootstrap/     the bootstrap stack (`bootstrap.run.ts`, `bun run bootstrap`):
                what `prod` is deployed into and cannot make for itself, run
-               by hand: the operators' list, the secrets key
-               (`src/SecretsKey.ts`: generated once, never adopted), CI's
+               by hand: the operators' list, the secrets keys
+               (`src/SecretsKey.ts`, one per keyring line, each kept by
+               `src/KeptKey.ts`: generated once, or restored from its
+               offline copy after `src/Restore.ts` checks it; never
+               adopted but in a restore; `bun run bootstrap:key`, `key.ts`,
+               prints the offline copy), CI's
                Cloudflare token and its permissions
                (`src/CiDeployToken.ts`), the GitHub environment CI
                deploys from. Beside it, Acme's own
@@ -816,13 +827,18 @@ tests set. The API, ingest and admin Workers all read that switch.
   always be revealed, and is made the first time it is needed. Every
   answer under a secret's path is `no-store` (`apps/api/src/NoStore.ts`).
   Each is kept in the environment's own database, encrypted with
-  AES-256-GCM under a key derived (HKDF) from one secrets key and the
-  environment's identifier, bound to where it is stored
-  (`adapters/secrets-store/src/AeadCipher.ts`). The secrets key,
-  `DURABLEHOOKS_SECRETS_KEY`, is a Secrets Store secret the bootstrap
-  makes; only the environment Worker binds it, read-only, and secrets are
-  encrypted and decrypted only inside the object. The config file never
-  holds one.
+  AES-256-GCM under a key derived (HKDF) from the secrets key's sealing
+  version and the environment's identifier, bound to where it is stored
+  (`adapters/secrets-store/src/AeadCipher.ts`), and opened with the version
+  its row names. The secrets key has versions, listed in the keyring
+  (`adapters/secrets-store/src/SecretsKeyring.ts`), each a Secrets Store
+  secret the bootstrap makes (`DURABLEHOOKS_SECRETS_KEY`,
+  `DURABLEHOOKS_SECRETS_KEY_<n>`); only the environment Worker binds them,
+  read-only, and secrets are encrypted and decrypted only inside the
+  object, which re-encrypts its own under the sealing version
+  (`resealSecrets`) for a rotation. No key ever leaves the object: what it
+  says of one is a fingerprint (`secretsKeys`). The config file never
+  holds a secret.
 - **Who may sign up, and who may sign in.** Better Auth asks
   `SignInPolicy` (`contexts/tenancy`) from two hooks in
   `apps/api/src/Auth.ts`. Sign-up: an address on
@@ -1795,15 +1811,24 @@ bun alchemy dev --stage dev_<name>`.
   other secret of its name, previous ones an earlier roll kept included,
   is deleted in the same transaction (`SecretRepositorySqlite.ts`), so a
   leaked one stops at once.
-- **The secrets key is a Secrets Store secret the bootstrap makes, once.**
-  `Alchemy.Random` generates it and the bootstrap's state keeps it; it is
-  never adopted, `--adopt` included, and every resource of the bootstrap
-  is protected, since a new key loses every stored secret. Only the
-  environment Worker binds it. `DURABLEHOOKS_SECRETS_KEY` is a variable
-  only locally, read past the Worker's own configuration as the
-  operators' list is (`SecretsKeySecret.ts`); unset, a local stack uses a
-  development key everyone can read. A deploy to an account without the
-  key stops and says to run the bootstrap.
+- **The secrets key is a Secrets Store secret per keyring line, which
+  the bootstrap makes, once.** Its kept key (`bootstrap/src/KeptKey.ts`)
+  generates it and the bootstrap's state keeps it; a sealing or reading
+  one is protected and never adopted, `--adopt` included, except in a
+  restore, since a new key loses every secret stored under it. Only the
+  environment Worker binds them. `DURABLEHOOKS_SECRETS_KEY` (and `_<n>`)
+  is a variable only locally, read past the Worker's own configuration
+  as the operators' list is (`SecretsKeySecret.ts`); unset, a local stack
+  uses a development key per version everyone can read. A deploy to an
+  account without a key stops and says to run the bootstrap.
+- **The keyring changes only as its comment says.** A version's number is
+  never used again; a new one is added `reading` and the bootstrap run
+  before the deploy that binds it; a line is deleted only after a run of
+  the bootstrap saw it `retiring`, and only once every environment was
+  resealed (`resealSecrets`). `DURABLEHOOKS_SECRETS_KEYRING` overrides it
+  on a local stack only, for tests; `alchemy.run.ts` refuses it anywhere
+  else. A key is printed only by `bun run bootstrap:key`, never logged,
+  spanned or put in an error: say a version and its fingerprint.
 - **Locally each Secrets Store secret is in a store of its own.** The
   simulator seeds its secrets at once, and two written into one store
   fail on its file's lock (`SQLITE_BUSY`). A new account secret declared

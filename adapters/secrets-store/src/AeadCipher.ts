@@ -2,29 +2,32 @@
  * The signatures context's `Cipher`: AES-256-GCM, with `effect/crypto`.
  *
  * - **A key per environment.** A row is encrypted with a key derived
- *   (HKDF-SHA256) from the one secrets key and the environment's
- *   identifier, so one environment's rows, copied into another's database,
- *   do not decrypt there.
+ *   (HKDF-SHA256) from a secrets key and the environment's identifier, so
+ *   one environment's rows, copied into another's database, do not decrypt
+ *   there.
  * - **Bound to where it is stored.** The row's environment, kind, name and
  *   version are the additional data GCM authenticates, so sealed bytes
  *   moved to another name or another version do not decrypt either.
  * - **A fresh nonce each time,** 12 random bytes. A name is set a handful
  *   of times in its life, far from the 2^32 messages a random GCM nonce is
  *   safe for under one key.
- * - **The key's version** is stored with each row (`keyVersion`), so the
- *   secrets key can be rotated later: a row sealed under a version this
- *   build does not know is unreadable, not a defect. There is one, `1`.
+ * - **By the keyring** (`SecretsKeyring`). Every secret is encrypted with
+ *   the sealing version, which is stored with the row (`keyVersion`), and
+ *   decrypted with the version its row names. A row sealed under a version
+ *   this Worker does not bind is unreadable, not a defect: retired, or from
+ *   a keyring newer than this deploy. Re-encrypting moves rows to the
+ *   sealing version (`Secrets.reseal`), which asks `sealingVersion`.
  *
  * Whatever fails to decrypt (a wrong key, a wrong place, a changed byte) is
  * `SecretUnreadable`, which names the kind and name and carries nothing of
  * the bytes. A secrets key that cannot be read is `SecretsKeyUnavailable`.
  *
- * Derived keys are kept, finished, by environment, for the life of the
- * cipher; the object makes one per instance, which is one environment.
+ * Derived keys are kept, finished, by version and environment, for the
+ * life of the cipher; the object makes one per instance, which is one
+ * environment.
  */
 import {
   Cipher,
-  type SecretsKeyUnavailable,
   SecretUnreadable,
 } from "@durablehooks/signatures/application/Cipher";
 import type {
@@ -35,9 +38,7 @@ import * as SigningSecret from "@durablehooks/signatures/domain/SigningSecret";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Effect, Redacted } from "effect";
 import { Aead, Kdf, SecureRandom } from "effect/crypto";
-
-/** The version of the secrets key this build encrypts with. */
-export const keyVersion = 1;
+import type { KeyRead, SecretsKeys } from "./SecretsKeys.ts";
 
 const utf8 = new TextEncoder();
 
@@ -63,32 +64,33 @@ const additionalData = (address: SecretAddress) =>
     ]),
   );
 
-/** A cipher on the secrets key `masterKey` reads (`SecretsKeySecret`). */
-export const make = (
-  masterKey: Effect.Effect<
-    Redacted.Redacted<Uint8Array>,
-    SecretsKeyUnavailable
-  >,
-) =>
+/** A cipher on the secrets keys a Worker binds (`SecretsKeySecret`). */
+export const make = (keys: SecretsKeys) =>
   Effect.gen(function* () {
     const aead = yield* Aead.Aead;
     const kdf = yield* Kdf.Kdf;
     const random = yield* SecureRandom.SecureRandom;
 
-    const derived = new Map<EnvironmentId, Aead.Key>();
+    const derived = new Map<string, Aead.Key>();
 
     /**
-     * The environment's key. Deriving with a 32-byte input and fixed
-     * lengths cannot be refused, so a refusal is a defect.
+     * The environment's key under one version of the secrets key. Deriving
+     * with a 32-byte input and fixed lengths cannot be refused, so a
+     * refusal is a defect.
      */
-    const keyFor = (environmentId: EnvironmentId) =>
+    const keyFor = (
+      version: number,
+      read: KeyRead,
+      environmentId: EnvironmentId,
+    ) =>
       Effect.suspend(() => {
-        const kept = derived.get(environmentId);
+        const at = `${version}/${environmentId}`;
+        const kept = derived.get(at);
         if (kept !== undefined) {
           return Effect.succeed(kept);
         }
         return Effect.gen(function* () {
-          const master = yield* masterKey;
+          const master = yield* read;
           const bytes = yield* kdf
             .derive(Kdf.hkdfSha256, Redacted.value(master), {
               salt,
@@ -97,16 +99,27 @@ export const make = (
             })
             .pipe(Effect.orDie);
           const key = yield* Aead.key(Aead.aes256Gcm, bytes).pipe(Effect.orDie);
-          derived.set(environmentId, key);
+          derived.set(at, key);
           return key;
         });
       });
+
+    const sealingRead = keys.reads.get(keys.sealing);
+    if (sealingRead === undefined) {
+      return yield* Effect.die(
+        new Error(`The sealing version ${keys.sealing} is not bound.`),
+      );
+    }
 
     const encrypt = Effect.fn("Cipher.encrypt")(function* (
       address: SecretAddress,
       secret: SigningSecret.SigningSecret,
     ) {
-      const key = yield* keyFor(address.environmentId);
+      const key = yield* keyFor(
+        keys.sealing,
+        sealingRead,
+        address.environmentId,
+      );
       const nonce = yield* random.randomBytes(Aead.aes256Gcm.nonceLength);
       const ciphertext = yield* aead
         .encrypt(key, utf8.encode(Redacted.value(secret)), {
@@ -116,7 +129,7 @@ export const make = (
         // Only a nonce or a text of a size GCM refuses, neither of which
         // this makes.
         .pipe(Effect.orDie);
-      return { ciphertext, nonce, keyVersion };
+      return { ciphertext, nonce, keyVersion: keys.sealing };
     });
 
     const decrypt = Effect.fn("Cipher.decrypt")(function* (
@@ -127,10 +140,11 @@ export const make = (
         kind: address.kind,
         name: address.name,
       });
-      if (sealed.keyVersion !== keyVersion) {
+      const read = keys.reads.get(sealed.keyVersion);
+      if (read === undefined) {
         return yield* unreadable;
       }
-      const key = yield* keyFor(address.environmentId);
+      const key = yield* keyFor(sealed.keyVersion, read, address.environmentId);
       const plaintext = yield* aead
         .decrypt(key, sealed.ciphertext, {
           nonce: sealed.nonce,
@@ -147,5 +161,5 @@ export const make = (
       return SigningSecret.make(text);
     });
 
-    return Cipher.of({ encrypt, decrypt });
+    return Cipher.of({ encrypt, decrypt, sealingVersion: keys.sealing });
   });
