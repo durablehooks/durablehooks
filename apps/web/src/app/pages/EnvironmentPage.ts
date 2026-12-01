@@ -123,6 +123,11 @@ export const EnvironmentPageMessage = UiSchema.TaggedEnum({
   ClearedToRead: {},
   /** What the cache held of this environment is stale: show the screens. */
   OpenedScreens: {},
+  /**
+   * The screens are drawn, which waits for the API to say where ingest
+   * is, and their first reads have begun.
+   */
+  DrewScreens: {},
   /** Something happened in the environment: read what it touched. */
   HeardChanges: reads,
   /**
@@ -200,9 +205,11 @@ export class OpenScreens extends Command.Service<OpenScreens>()(
 }
 
 /**
- * The screens' first reads, just shown, as a read under way: answered with
+ * The screens' first reads, just drawn, as a read under way: answered with
  * `FinishedReading` once they are taken to have landed
- * (`WatchRules.firstReadsMillis`), so a change pushed meanwhile waits in
+ * (`WatchRules.firstReadsMillis`, counted from `DrewScreens`, when the
+ * screens are drawn and their reads begin, not from when they were
+ * opened), so a change pushed meanwhile waits in
  * `owed`, and is read after them rather than restarting them. It reads
  * nothing itself, and invalidates nothing.
  */
@@ -318,10 +325,13 @@ export const EnvironmentPageNoDeps = Html.component({
             readAgain($.props.route.params.environmentId, read),
           );
     },
-    // The screens are shown, and their first reads begin: under way, as
-    // `ReadAgain`'s are, so a change pushed meanwhile waits for them.
+    // The screens are shown, and their first reads are under way, as
+    // `ReadAgain`'s are, so a change pushed meanwhile waits for them. The
+    // window of those reads starts when they do (`DrewScreens`).
     OpenedScreens: ($) =>
-      $.evolve({ open: true, reading: true, owed: WatchRules.nothing }).run(
+      $.evolve({ open: true, reading: true, owed: WatchRules.nothing }),
+    DrewScreens: ($) =>
+      $.run(
         AwaitFirstReads.make({
           environmentId: $.props.route.params.environmentId,
         }),
@@ -354,8 +364,13 @@ export const EnvironmentPageNoDeps = Html.component({
   // The watcher runs while an environment is shown: with sign-in off,
   // always, and otherwise once it is found to be the person's. A socket to
   // someone else's would only be refused.
-  subscriptions: ({ props, queries }) => {
+  subscriptions: ({ model, props, queries }) => {
     const { environmentId } = props.route.params;
+    // The screens are drawn once they are open and the API has said where
+    // ingest is, which every screen shows: their first reads begin then,
+    // and the window `AwaitFirstReads` gives them with it, however long
+    // the addresses took. Said once per opening.
+    const drawn = model.open && !AsyncResult.isInitial(queries.addresses);
     const shown =
       props.viewer._tag !== "SignedIn" ||
       (AsyncResult.isSuccess(queries.places) &&
@@ -369,6 +384,10 @@ export const EnvironmentPageNoDeps = Html.component({
               return watcher.watch(id);
             }),
           ).pipe(Stream.map(toMessage)),
+        ),
+      drawn &&
+        Subscription.make("drawn", environmentId, () =>
+          Stream.make(EnvironmentPageMessage.DrewScreens()),
         ),
     ];
   },

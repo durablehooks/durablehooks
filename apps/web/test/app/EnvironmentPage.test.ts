@@ -373,6 +373,7 @@ describe("EnvironmentBar", () => {
 
 describe("EnvironmentPage, watching the environment", () => {
   const watch = Subscription.keyOf("watch", environmentId);
+  const drawn = Subscription.keyOf("drawn", environmentId);
   const none = { count: 0, more: false };
 
   /** Mounted, its screens held for the watcher. */
@@ -428,9 +429,46 @@ describe("EnvironmentPage, watching the environment", () => {
         // The screens and the count read now, as they are shown, and those
         // first reads are a read under way; nothing asks to read them a
         // second time.
-        story.expectExact(AwaitFirstReads);
+        // Drawn once the addresses have answered, as they have here: the
+        // first reads' window starts with them.
+        story.keepPending("failed");
+        story
+          .subscription(drawn, EnvironmentPageMessage.DrewScreens())
+          .expectExact(AwaitFirstReads);
         expect(story.model.reading).toBe(true);
         story.keepPending(AwaitFirstReads);
+        story.loaded("failed", none);
+        story.resolve(
+          AwaitFirstReads,
+          EnvironmentPageMessage.FinishedReading(),
+        );
+        story.expectNone();
+        expect(story.model.reading).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "the first reads' window starts when the screens are drawn, which waits for the addresses, not when they open",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* mounted(Viewer.Local());
+        story.keepPending("addresses");
+        story
+          .subscription(watch, EnvironmentPageMessage.ClearedToRead())
+          .expectExact(OpenScreens);
+        story.resolve(OpenScreens, EnvironmentPageMessage.OpenedScreens());
+        // Open, and under way, but nothing is drawn while the API has not
+        // said where ingest is: no window yet, however long that takes.
+        expect(story.model).toMatchObject({ open: true, reading: true });
+        expect(story.subscriptions).not.toContain(drawn);
+        story.expectNone();
+
+        story.loaded("addresses", addresses);
+        expect(story.subscriptions).toContain(drawn);
+        story.keepPending("failed");
+        story
+          .subscription(drawn, EnvironmentPageMessage.DrewScreens())
+          .expectExact(AwaitFirstReads);
         story.loaded("failed", none);
         story.resolve(
           AwaitFirstReads,
@@ -451,11 +489,16 @@ describe("EnvironmentPage, watching the environment", () => {
           .subscription(watch, EnvironmentPageMessage.ClearedToRead())
           .expectExact(OpenScreens);
         story.resolve(OpenScreens, EnvironmentPageMessage.OpenedScreens());
-        story.expectExact(AwaitFirstReads);
+        // Drawn once the addresses have answered, as they have here: the
+        // first reads' window starts with them.
+        story.keepPending("failed");
+        story
+          .subscription(drawn, EnvironmentPageMessage.DrewScreens())
+          .expectExact(AwaitFirstReads);
 
         // Asking now would restart the first reads in flight: it waits.
         const asked = { ...WatchRules.nothing, deliveries: true };
-        story.keepPending(AwaitFirstReads).keepPending("failed");
+        story.keepPending(AwaitFirstReads);
         story.subscription(watch, EnvironmentPageMessage.HeardChanges(asked));
         expect(story.pending).toHaveLength(1);
         expect(story.model.owed).toEqual(asked);
