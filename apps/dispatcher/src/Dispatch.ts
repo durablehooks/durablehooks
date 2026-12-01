@@ -20,7 +20,8 @@
  * - Sent and recorded: acked.
  * - Its URL is one this deployment does not send to (`refuse`, on the
  *   hosted service an address that is not public): not sent, and recorded
- *   as an `Unreachable` attempt that says why, then acked. Routing is
+ *   as an `Unreachable` attempt that says why (`notSent`, which the
+ *   meters count as nothing sent), then acked. Routing is
  *   checked when it is applied, but routing stored before that, or under
  *   another setting, can still name such a URL. The delivery is retried on
  *   its schedule like any failed attempt, and since its URL follows
@@ -37,6 +38,7 @@ import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob
 import { DispatchMessage } from "@durablehooks/delivery/application/DispatchQueue";
 import type { RecordAttemptInput } from "@durablehooks/delivery/application/RecordAttemptInput";
 import { Unreachable } from "@durablehooks/delivery/domain/Attempt";
+import { notSent } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { EnvironmentGone } from "@durablehooks/environment/Environment";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -65,14 +67,6 @@ export interface Environment<E, R, EA = E> {
 
 const decodeMessage = Schema.decodeUnknownOption(DispatchMessage);
 const isGone = Schema.is(EnvironmentGone);
-
-/**
- * The attempt's reason when a URL is refused: that nothing was sent, why,
- * and that putting routing right is enough, since the next retry goes
- * where routing points then.
- */
-export const notSent = (why: string): string =>
-  `Not sent: ${why} Change the destination's url and apply routing; the next retry goes where routing points then.`;
 
 export const make = <E, R, ES, RS, EA = E>(options: {
   readonly environment: (id: EnvironmentId) => Environment<E, R, EA>;

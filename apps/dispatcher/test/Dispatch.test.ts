@@ -10,6 +10,7 @@ import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import type { RecordAttemptInput } from "@durablehooks/delivery/application/RecordAttemptInput";
 import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import { Responded, Unreachable } from "@durablehooks/delivery/domain/Attempt";
+import { notSent } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentGone } from "@durablehooks/environment/Environment";
@@ -166,15 +167,10 @@ describe("Dispatch", () => {
           startedAt: DateTime.makeUnsafe("2026-11-28T12:00:00Z"),
           durationMillis: 0,
           outcome: new Unreachable({
-            reason: Dispatch.notSent(
-              "It is somewhere the cloud does not send.",
-            ),
+            reason: notSent("It is somewhere the cloud does not send."),
           }),
         },
       ]);
-      expect(Dispatch.notSent("Why.")).toBe(
-        "Not sent: Why. Change the destination's url and apply routing; the next retry goes where routing points then.",
-      );
       expect(settled).toEqual(["ack"]);
     }),
   );

@@ -60,7 +60,9 @@ yours to choose, and redirects are never followed.
 
 A destination applied before this was checked is not sent to either: each
 attempt is recorded as not sent, with the reason, and retried as any
-failed attempt is, so once the URL is put right the next retry goes there.
+failed attempt is. Once the URL is put right the next retry goes there; a
+delivery whose retries ran out goes there when you
+[replay it](/docs/deliveries#replay).
 
 ## Setting routing
 

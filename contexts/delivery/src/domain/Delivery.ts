@@ -120,20 +120,37 @@ export const noMachineListening = "No machine was listening.";
 export const machineDidNotTake =
   "A machine was listening, and did not take it in time.";
 
+/** How the reason of an attempt the dispatcher refused to make begins. */
+export const notSentPrefix = "Not sent: ";
+
 /**
- * Whether an attempt is the sweep giving up a delivery no machine took
- * (`whenDue`'s `GiveUp`), rather than one a sender made: nothing was sent.
- * It is recorded as an attempt, so the delivery reads as every failed one
- * does, but whatever counts what was sent must not count it. Told apart by
- * what only the sweep records: a machine's delivery, unreachable for one of
- * the sweep's own reasons, in no time at all.
+ * The reason recorded on an attempt the dispatcher refused to make, its
+ * destination's URL being one the deployment does not send to (`why`):
+ * nothing was sent. It says how to put it right, which differs by where
+ * the delivery stands: a delivery's URL follows routing at each hand-out,
+ * so a pending one's next retry goes where routing points then, and one
+ * whose retries are used up goes there only when it is replayed.
+ */
+export const notSent = (why: string): string =>
+  `${notSentPrefix}${why} Change the destination's url and apply routing: the next retry goes where routing points then, and a delivery that has failed goes there when it is replayed.`;
+
+/**
+ * Whether an attempt was recorded without anything being sent, rather
+ * than made by a sender: the sweep giving up a delivery no machine took
+ * (`whenDue`'s `GiveUp`), or the dispatcher refusing a destination's URL
+ * (`notSent`). It is recorded as an attempt, so the delivery reads as
+ * every failed one does, but whatever counts what was sent must not count
+ * it. Told apart by what only those record: unreachable in no time at
+ * all, for the sweep's own reasons on a machine's delivery, or with the
+ * dispatcher's refusal on one it sends.
  */
 export const sentNothing = (delivery: Delivery, attempt: Attempt): boolean =>
-  !delivery.isDispatched &&
   attempt.durationMillis === 0 &&
   attempt.outcome._tag === "Unreachable" &&
-  (attempt.outcome.reason === noMachineListening ||
-    attempt.outcome.reason === machineDidNotTake);
+  (delivery.isDispatched
+    ? attempt.outcome.reason.startsWith(notSentPrefix)
+    : attempt.outcome.reason === noMachineListening ||
+      attempt.outcome.reason === machineDidNotTake);
 
 /**
  * What the sweep is to do with a pending delivery that has fallen due.

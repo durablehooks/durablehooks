@@ -18,6 +18,7 @@ import {
   type DeliveryTarget,
   type DeliveryVia,
   maxWaitForMachine,
+  notSent,
   requeueAfter,
 } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
@@ -78,6 +79,7 @@ const attempt = (
   deliveryId: DeliveryId | undefined,
   outcome: AttemptOutcome,
   by: DeliveryVia = "dispatch",
+  durationMillis = 42,
 ) =>
   Effect.gen(function* () {
     if (deliveryId === undefined) {
@@ -93,7 +95,7 @@ const attempt = (
       {
         deliveryId,
         startedAt: yield* DateTime.now,
-        durationMillis: 42,
+        durationMillis,
         outcome,
       },
       by,
@@ -290,6 +292,29 @@ describe("The usage meter", () => {
           hourOf("2026-11-30T13:00:00.000Z", { failed: 1 }, 1),
         ]);
       }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "counts a destination the dispatcher refused to send to as failed and as no attempt",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(noon);
+        const [deliveryId] = yield* receive(billing);
+        yield* attempt(
+          deliveryId,
+          new Unreachable({ reason: notSent("It is not public.") }),
+          "dispatch",
+          0,
+        );
+
+        expect(yield* meter).toEqual([
+          hourOf(
+            "2026-11-30T12:00:00.000Z",
+            { requests: 1, requestBytes: body.byteLength, failed: 1 },
+            2,
+          ),
+        ]);
+      }).pipe(Effect.provide(NoRetries)),
   );
 
   it.effect("counts the attempt a replay leads to as one more", () =>

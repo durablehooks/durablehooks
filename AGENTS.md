@@ -616,8 +616,9 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    (`claimDelivery`), sends it with `HttpSender`, and reports the outcome
    (`recordAttempt`). A job whose URL is not a public address
    (`DestinationAddress.refusal`, on any deployed stage) is not sent: its
-   attempt is recorded `Unreachable` with the reason, and retried on its
-   schedule like any other. The job goes where the delivery's destination points
+   attempt is recorded `Unreachable` with the reason (`Delivery.notSent`,
+   which the meters count as no attempt, `sentNothing`), and retried on
+   its schedule like any other. The job goes where the delivery's destination points
    in routing at that moment (the `Destinations` port, which
    `EnvironmentLive.ts` fills from routing), and the attempt records the
    URL. The object settles the delivery if the attempt succeeded. A
