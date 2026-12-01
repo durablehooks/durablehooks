@@ -8,7 +8,10 @@ import {
   OperatorDelivery,
   OperatorDeliveryPage,
   OperatorPresence,
+  OperatorSource,
+  OperatorSources,
 } from "@durablehooks/api/AdminApi";
+import { SourceOverview, SourcesOverview } from "@durablehooks/api/Sources";
 import { Listening, Presence } from "@durablehooks/api/Presence";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
@@ -97,7 +100,7 @@ describe("OperatorView", () => {
   test("activity is shown by host, without the destinations' names", () => {
     const activity = activityWith(
       [{ destination: `chat-${marker}`, delivered: 2, failed: 1, retried: 2 }],
-      [{ at, delivered: 2, failed: 1, retried: 2 }],
+      [{ at, delivered: 2, failed: 1, retried: 2, held: 0 }],
     );
 
     const shown = OperatorView.activity(activity, {
@@ -216,5 +219,156 @@ describe("OperatorView", () => {
       online: false,
       connectedAt: null,
     });
+  });
+
+  /** A source as the object answers it, with the marker wherever it can be. */
+  const overview = (
+    fields: Partial<ConstructorParameters<typeof SourceOverview>[0]> = {},
+  ) =>
+    new SourceOverview({
+      name: "stripe",
+      inRouting: true,
+      destinations: [`app-${marker}`],
+      verify: {
+        scheme: "stripe",
+        pattern: "hmac",
+        preset: {
+          name: "stripe",
+          title: "Stripe",
+          secret: {
+            label: "Signing secret",
+            looksLike: "whsec_...",
+            foundAt: "Developers, Webhooks",
+          },
+        },
+        mode: "enforce",
+        toleranceSeconds: 300,
+        goesStale: true,
+      },
+      secret: {
+        lastFour: "9f2c",
+        setAt: at,
+        setBy: `user_${marker}`,
+        previous: [
+          {
+            lastFour: "a1b2",
+            setAt: at,
+            setBy: `user_${marker}`,
+            acceptedUntil: at,
+          },
+        ],
+      },
+      counts: { received: 7, verified: 4, failed: 3, held: 2, unchecked: 0 },
+      lastFailure: {
+        requestId: RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+        at,
+        reason: "NoMatch",
+        held: true,
+      },
+      heldNow: { count: 2, more: false },
+      ...fields,
+    });
+
+  test("a source says how it verifies, in which mode, whether it has a secret, and its verdicts", () => {
+    const shown = OperatorView.sources(
+      new SourcesOverview({ from: at, until: at, sources: [overview()] }),
+    );
+
+    expect(shown.sources).toEqual([
+      new OperatorSource({
+        name: "stripe",
+        inRouting: true,
+        verify: {
+          scheme: "stripe",
+          title: "Stripe",
+          pattern: "hmac",
+          mode: "enforce",
+        },
+        secretSet: true,
+        counts: { received: 7, verified: 4, failed: 3, held: 2 },
+        heldNow: { count: 2, more: false },
+      }),
+    ]);
+  });
+
+  test("a source with no secret, or that does not verify, says so", () => {
+    expect(OperatorView.source(overview({ secret: null }))).toMatchObject({
+      secretSet: false,
+      verify: { scheme: "stripe", mode: "enforce" },
+    });
+    expect(
+      OperatorView.source(overview({ verify: null, secret: null })),
+    ).toMatchObject({ verify: null, secretSet: false });
+  });
+
+  test("a source verified by a pattern written out is named by the pattern alone", () => {
+    const shown = OperatorView.source(
+      overview({
+        verify: {
+          // What the object names a custom scheme: its pattern. Even if it
+          // ever named it otherwise, only the pattern would cross.
+          scheme: `hmac-${marker}`,
+          pattern: "hmac",
+          preset: null,
+          mode: "report",
+          toleranceSeconds: null,
+          goesStale: false,
+        },
+      }),
+    );
+
+    expect(shown.verify).toEqual({
+      scheme: "hmac",
+      title: null,
+      pattern: "hmac",
+      mode: "report",
+    });
+  });
+
+  test("nothing of a secret, a check, or a destination reaches an operator", () => {
+    const shown = OperatorView.sources(
+      new SourcesOverview({ from: at, until: at, sources: [overview()] }),
+    );
+    const sent = encoded(OperatorSources, shown);
+
+    // Not a secret's last four (the current one or a previous one), who set
+    // it, a destination's name, nor the request that last failed.
+    for (const kept of [
+      marker,
+      "9f2c",
+      "a1b2",
+      "lastFour",
+      "setBy",
+      "previous",
+      "destinations",
+      "lastFailure",
+      "req_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+      "NoMatch",
+      "toleranceSeconds",
+    ]) {
+      expect(sent).not.toContain(kept);
+    }
+    // And no field beyond these: a field added to the admin contract's
+    // source (a check's steps, a destination's signing secret) fails here
+    // until it is decided that an operator may see it.
+    expect(Object.keys(OperatorSource.fields).sort()).toEqual([
+      "counts",
+      "heldNow",
+      "inRouting",
+      "name",
+      "secretSet",
+      "verify",
+    ]);
+    const parsed = JSON.parse(sent) as {
+      readonly sources: ReadonlyArray<Record<string, unknown>>;
+    };
+    expect(Object.keys(parsed.sources[0] ?? {}).sort()).toEqual([
+      "counts",
+      "heldNow",
+      "inRouting",
+      "name",
+      "secretSet",
+      "verify",
+    ]);
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { DateTime, Result } from "effect";
 import * as Send from "../src/Send.ts";
 
@@ -109,6 +110,49 @@ describe("Send.accepted", () => {
       [
         `Received as ${requestId}.`,
         "No connection sends github anywhere: it is stored and sent nowhere. `dh routing` shows the routing.",
+      ].join("\n"),
+    );
+  });
+
+  test("says a webhook was verified, as which scheme, in the line it prints", () => {
+    const verified = new Verification({
+      status: "verified",
+      mode: "enforce",
+      reason: null,
+      scheme: "stripe",
+      check: {},
+    });
+    expect(
+      Send.accepted({ id: requestId, deliveries: [first] }, "stripe", verified),
+    ).toContain(
+      `Received as ${requestId}, verified (stripe), with 1 delivery:`,
+    );
+    expect(
+      Send.accepted({ id: requestId, deliveries: [] }, "stripe", verified),
+    ).toContain(`Received as ${requestId}, verified (stripe).`);
+  });
+
+  test("says one that failed under report was delivered anyway, and why", () => {
+    const failed = new Verification({
+      status: "failed",
+      mode: "report",
+      reason: "NoSecret",
+      scheme: "github",
+      check: {
+        steps: [],
+        verdict: { _tag: "Failed", reason: { _tag: "NoSecret" } },
+      },
+    });
+    expect(
+      Send.accepted({ id: requestId, deliveries: [first] }, "github", failed),
+    ).toBe(
+      [
+        `Received as ${requestId}, with 1 delivery:`,
+        `  ${first}`,
+        "It failed verification as github, and was delivered anyway: the source reports, and does not enforce.",
+        "  x  The source verifies and has no secret.",
+        "",
+        "`dh tail` shows each outcome as it happens; `dh deliveries get <id>` shows one in full.",
       ].join("\n"),
     );
   });

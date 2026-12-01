@@ -41,6 +41,7 @@ import type { DispatchJob } from "@durablehooks/delivery/application/DispatchJob
 import type { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { Option } from "effect";
+import type { Verified } from "./ListenSigning.ts";
 import { printable } from "./Printable.ts";
 import * as RelayRules from "./RelayRules.ts";
 
@@ -137,10 +138,14 @@ export const stopMessage = (stop: Stop): string => {
 /** The most deliveries in hand at once, as the dispatcher's limit. */
 export const maxInHand = 6;
 
-/** An outcome reported, or to be, with where its request went. */
+/**
+ * An outcome reported, or to be, with where its request went and what the
+ * job said of its webhook's verdict.
+ */
 export interface Report {
   readonly outcome: Outcome;
   readonly url: string;
+  readonly verified: Verified;
 }
 
 /** What `dh listen` holds of deliveries, across its connections. */

@@ -14,9 +14,17 @@
  * An environment that was deleted keeps an object that holds nothing but a
  * marker saying so (`EnvironmentLive.ts`), and every call to it fails with
  * `EnvironmentGone`, forever.
+ *
+ * Secrets cross as text in the clear, in the calls that set or answer one
+ * (`SetSourceSecretWire`, `RevealedSecretWire`): the boundary is between
+ * two of our own Workers, and nothing on it logs or traces a call's
+ * arguments or result. The API Worker wraps each in `Redacted` on its side.
+ * The secrets keys never cross at all: `secretsKeys` answers their
+ * fingerprints, and `resealSecrets` counts.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Presence } from "@durablehooks/api/Presence";
+import { SourcesOverview } from "@durablehooks/api/Sources";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
@@ -36,6 +44,11 @@ import {
 } from "@durablehooks/delivery/application/ReplayedBatch";
 import { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
 import {
+  CheckAgainQuery,
+  CheckedAgain,
+  CheckedAgainBatch,
+} from "@durablehooks/delivery/application/CheckedAgain";
+import {
   type IncomingRequest,
   PayloadTooLarge,
   Received,
@@ -44,16 +57,35 @@ import {
   ListRequestsQuery,
   RequestPage,
 } from "@durablehooks/delivery/application/RequestPage";
+import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
+import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
+import {
+  Headers,
+  ReceivedRequest,
+} from "@durablehooks/delivery/domain/ReceivedRequest";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
+import {
+  SecretsKeyUnavailable,
+  SecretUnreadable,
+} from "@durablehooks/signatures/application/Cipher";
+import { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
+import { TestEventRefused } from "@durablehooks/signatures/application/TestEventRefused";
+import { Fault } from "@durablehooks/signatures/domain/Fault";
+import { SecretNotFound } from "@durablehooks/signatures/application/SecretNotFound";
+import { TooManySecrets } from "@durablehooks/signatures/application/TooManySecrets";
+import { InvalidSecret } from "@durablehooks/signatures/domain/Pattern";
+import { KeepPreviousSeconds } from "@durablehooks/signatures/domain/Rolling";
+import { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
+import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
 import { MeterHour } from "@durablehooks/usage/domain/MeterHour";
 import { SettledHour } from "@durablehooks/usage/domain/SettledHour";
 import { UsageReport } from "@durablehooks/usage/domain/UsageReport";
@@ -89,6 +121,62 @@ export const SinceWire = Schema.toCodecJson(Schema.DateTimeUtc);
 export const SettledHoursWire = Schema.toCodecJson(Schema.Array(SettledHour));
 export const MeterHoursWire = Schema.toCodecJson(Schema.Array(MeterHour));
 export const UsageReportsWire = Schema.toCodecJson(Schema.Array(UsageReport));
+export const SourcesWire = Schema.toCodecJson(SourcesOverview);
+export const SecretSummaryWire = Schema.toCodecJson(SecretSummary);
+export const SecretSummariesWire = Schema.toCodecJson(
+  Schema.Array(SecretSummary),
+);
+/** A source's secret to set: its text, in the clear (see above). */
+export const SetSourceSecretWire = Schema.Struct({
+  source: Schema.String,
+  secret: Schema.NonEmptyString,
+  keepPreviousSeconds: KeepPreviousSeconds,
+  setBy: Schema.String,
+});
+/** A destination's secret to roll, and who asked. */
+export const RollDestinationSecretWire = Schema.Struct({
+  destination: Schema.String,
+  keepPreviousSeconds: KeepPreviousSeconds,
+  setBy: Schema.String,
+});
+/** A destination's current secret: its text, in the clear (see above). */
+export const RevealedSecretWire = Schema.toCodecJson(
+  Schema.Struct({ secret: Schema.NonEmptyString, record: SecretRecord }),
+);
+export const CheckedAgainWire = Schema.toCodecJson(CheckedAgain);
+export const CheckAgainQueryWire = Schema.toCodecJson(CheckAgainQuery);
+export const CheckedAgainBatchWire = Schema.toCodecJson(CheckedAgainBatch);
+/**
+ * A test event to sign and receive: what the client sent, from the source
+ * it names, and the fault to make it with, if any.
+ */
+export const TestEventWire = Schema.toCodecJson(
+  Schema.Struct({
+    source: Schema.String,
+    headers: Headers,
+    body: Schema.Uint8Array,
+    fault: Schema.NullOr(Fault),
+  }),
+);
+/** What re-encrypting an environment's secrets did (`Secrets.reseal`). */
+export const ResealedWire = Schema.Struct({
+  resealed: Schema.Int,
+  unreadable: Schema.Int,
+});
+/**
+ * The secrets keys an object runs with: the version it seals with, and
+ * each version it binds with the fingerprint of the key as it read it
+ * (`SecretsKeyFingerprint`), `null` for one it could not read. Never a key.
+ */
+export const SecretsKeysWire = Schema.Struct({
+  sealing: Schema.Int,
+  keys: Schema.Array(
+    Schema.Struct({
+      version: Schema.Int,
+      fingerprint: Schema.NullOr(Schema.String),
+    }),
+  ),
+});
 /** How many hours `usageHours` answers at most. */
 export const UsageHoursLimit = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(1),
@@ -114,11 +202,65 @@ type Call<Wire extends Schema.Top, E = never> = Effect.Effect<
 export interface EnvironmentRpc {
   /**
    * Stores one incoming webhook, with a delivery for every destination the
-   * environment's routing connects its source to.
+   * environment's routing connects its source to. If routing says how the
+   * source is verified, it is checked first and stored with its verdict,
+   * and one that failed under `enforce` is held: given no delivery. A
+   * secret that cannot be read fails the call, and stores nothing.
    */
   readonly receive: (
     input: IncomingRequest,
-  ) => Call<typeof ReceivedWire, PayloadTooLarge | EnvironmentPaused>;
+  ) => Call<
+    typeof ReceivedWire,
+    | PayloadTooLarge
+    | EnvironmentPaused
+    | SecretsKeyUnavailable
+    | SecretUnreadable
+  >;
+
+  /**
+   * Checks a held request again (docs/signatures.md, "Checking again"),
+   * with what its source says now and its timestamp read against when it
+   * arrived: delivered if it passes or nothing holds it any more, still
+   * held if it fails. One not held is answered as it is, with nothing
+   * done. A secret that cannot be read fails the call, changing nothing.
+   */
+  readonly verifyRequest: (
+    environmentId: EnvironmentId,
+    id: RequestId,
+  ) => Call<
+    typeof CheckedAgainWire,
+    RequestNotFound | SecretsKeyUnavailable | SecretUnreadable
+  >;
+
+  /**
+   * Checks again, as `verifyRequest` does, the held requests the query
+   * names, a hundred a call, newest first; `next` says where to go on.
+   */
+  readonly verifyRequests: (
+    environmentId: EnvironmentId,
+    query: (typeof CheckAgainQueryWire)["Encoded"],
+  ) => Call<
+    typeof CheckedAgainBatchWire,
+    SecretsKeyUnavailable | SecretUnreadable
+  >;
+
+  /**
+   * Signs a test event as its source's scheme does, with the source's own
+   * secret, made to fail as `fault` says, and receives it as `receive`
+   * receives a webhook from ingest, marked as a test. Answers what was
+   * received, never the headers it signed with.
+   */
+  readonly testEvent: (
+    environmentId: EnvironmentId,
+    input: (typeof TestEventWire)["Encoded"],
+  ) => Call<
+    typeof ReceivedWire,
+    | PayloadTooLarge
+    | EnvironmentPaused
+    | SecretsKeyUnavailable
+    | SecretUnreadable
+    | TestEventRefused
+  >;
 
   /** One page of requests, newest first. */
   readonly listRequests: (
@@ -157,14 +299,15 @@ export interface EnvironmentRpc {
   ) => Call<typeof DeliveryDetailWire, DeliveryNotFound>;
 
   /**
-   * The request to send for a delivery that is still pending, or `null`
-   * when there is nothing to send.
+   * The request to send for a delivery that is still pending, signed, or
+   * `null` when there is nothing to send. `SigningUnavailable` when it
+   * could not be signed: it was not claimed, and stays pending.
    */
   readonly claimDelivery: (
     id: DeliveryId,
   ) => Effect.Effect<
     (typeof DispatchJobWire)["Encoded"] | null,
-    EnvironmentGone | PersistenceError,
+    EnvironmentGone | SigningUnavailable | PersistenceError,
     RuntimeContext
   >;
 
@@ -196,16 +339,100 @@ export interface EnvironmentRpc {
   readonly replayRequest: (
     id: RequestId,
     destination: string | null,
-  ) => Call<typeof DeliveriesWire, RequestNotFound>;
+  ) => Call<typeof DeliveriesWire, RequestNotFound | RequestHeld>;
 
-  /** Replaces the environment's routing. */
+  /**
+   * Replaces the environment's routing. Refused whole, naming the source,
+   * if a source's `verify` is not one the registry accepts.
+   */
   readonly applyRouting: (
     environmentId: EnvironmentId,
     definition: (typeof RoutingDefinitionWire)["Encoded"],
-  ) => Call<typeof AppliedRoutingWire>;
+  ) => Call<typeof AppliedRoutingWire, InvalidVerify>;
 
   /** The routing in force. */
   readonly getRouting: () => Call<typeof AppliedRoutingWire>;
+
+  /**
+   * Sets a source's secret, for any well-formed source name: a source
+   * needs no declaring. With `keepPreviousSeconds` above 0 it is a roll.
+   * A source routing verifies takes only a secret its scheme can make a
+   * key of (`InvalidSecret`). Answers what the source now has, never the
+   * secret.
+   */
+  readonly setSourceSecret: (
+    environmentId: EnvironmentId,
+    input: (typeof SetSourceSecretWire)["Encoded"],
+  ) => Call<
+    typeof SecretSummaryWire,
+    TooManySecrets | SecretsKeyUnavailable | InvalidSecret
+  >;
+
+  /** Removes a source's secret, and the previous ones beside it. */
+  readonly removeSourceSecret: (
+    source: string,
+  ) => Effect.Effect<
+    void,
+    SecretNotFound | EnvironmentGone | PersistenceError,
+    RuntimeContext
+  >;
+
+  /**
+   * A destination's signing secret, made the first time it is asked for.
+   * Only for a destination the routing in force has.
+   */
+  readonly revealDestinationSecret: (
+    environmentId: EnvironmentId,
+    destination: string,
+    setBy: string,
+  ) => Call<
+    typeof RevealedSecretWire,
+    DestinationNotFound | SecretsKeyUnavailable | SecretUnreadable
+  >;
+
+  /**
+   * Gives a destination routing has a new signing secret, the current one
+   * kept for `keepPreviousSeconds`. Answers the new one.
+   */
+  readonly rollDestinationSecret: (
+    environmentId: EnvironmentId,
+    input: (typeof RollDestinationSecretWire)["Encoded"],
+  ) => Call<
+    typeof RevealedSecretWire,
+    DestinationNotFound | TooManySecrets | SecretsKeyUnavailable
+  >;
+
+  /** What secrets are set, of sources and destinations: never a secret. */
+  readonly listSecrets: () => Call<typeof SecretSummariesWire>;
+
+  /**
+   * Re-encrypts every secret the environment stores under a version of the
+   * secrets key other than the one this Worker seals with
+   * (docs/signatures.md, "The secrets key's life"), each written only over
+   * the row as it was read. Answers how many were, and how many did not
+   * decrypt and were left as they are. Harmless to repeat: a second run
+   * answers none resealed. Works on a paused environment, and writes
+   * nothing to the change log. Not on the public API: for whoever runs the
+   * service, through the control plane.
+   */
+  readonly resealSecrets: (
+    environmentId: EnvironmentId,
+  ) => Call<typeof ResealedWire, SecretsKeyUnavailable>;
+
+  /**
+   * The secrets keys this object's instance runs with: the sealing version
+   * and each bound version's fingerprint. Never a key. Reads nothing of the
+   * environment.
+   */
+  readonly secretsKeys: () => Call<typeof SecretsKeysWire>;
+
+  /**
+   * Each source routing names or a webhook came from in the last day:
+   * where routing sends it, how it verifies, its secret's state and the
+   * day's verdicts, read at one moment (`@durablehooks/api/Sources`).
+   * Changes nothing, and decrypts nothing.
+   */
+  readonly sources: () => Call<typeof SourcesWire>;
 
   /**
    * Who is listening through the relay, from the runtime alone: nothing is
@@ -292,5 +519,15 @@ export class Environment extends Cloudflare.DurableObject<
     RequestNotFound,
     DeliveryNotFound,
     PersistenceError,
+    SecretNotFound,
+    TooManySecrets,
+    SecretsKeyUnavailable,
+    SecretUnreadable,
+    DestinationNotFound,
+    InvalidVerify,
+    InvalidSecret,
+    RequestHeld,
+    SigningUnavailable,
+    TestEventRefused,
   ],
 }) {}

@@ -60,6 +60,36 @@ export const Check = <M>(h: Html.H<M>, size = 14) =>
     .attrs({ ...frame(size), "stroke-width": "1.6" })
     .children(h.path.attr("d", "m3.5 8.5 3 3 6-6.5"));
 
+/** A cross: this did not pass. */
+export const Cross = <M>(h: Html.H<M>, size = 14) =>
+  h.svg
+    .attrs({ ...frame(size), "stroke-width": "1.6" })
+    .children(h.path.attr("d", "m4.5 4.5 7 7m0-7-7 7"));
+
+/** An eye: this shows what is hidden. */
+export const Eye = <M>(h: Html.H<M>, size = 14) =>
+  h.svg
+    .attrs({ ...frame(size), "stroke-width": "1.4" })
+    .children(
+      h.path.attr(
+        "d",
+        "M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8Z",
+      ),
+      h.circle.attrs({ cx: "8", cy: "8", r: "2" }),
+    );
+
+/** A flask: a test, sent to try something, not the real thing. */
+export const Flask = <M>(h: Html.H<M>, size = 14) =>
+  h.svg
+    .attrs({ ...frame(size), "stroke-width": "1.4" })
+    .children(
+      h.path.attr(
+        "d",
+        "M6 2.5h4M6.5 2.5v4L3 12.6a.9.9 0 0 0 .8 1.4h8.4a.9.9 0 0 0 .8-1.4L9.5 6.5v-4",
+      ),
+      h.path.attr("d", "M4.6 10h6.8"),
+    );
+
 /** A long arrow: a source is sent on to a destination. */
 export const Arrow = <M>(h: Html.H<M>) =>
   h.svg

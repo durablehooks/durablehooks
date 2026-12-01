@@ -17,7 +17,7 @@ import {
   type NewEvent,
   type StoredEvent,
 } from "../src/application/Ledger.ts";
-import { Arrival } from "../src/domain/Arrival.ts";
+import { Arrival, ArrivedSignatures } from "../src/domain/Arrival.ts";
 import { check } from "../src/domain/Check.ts";
 import * as EventIds from "../src/domain/EventIds.ts";
 import { deadlineOf } from "../src/domain/Plan.ts";
@@ -26,6 +26,7 @@ import { planOf, type Scenario } from "../src/domain/Scenario.ts";
 import { replay } from "../src/scenarios/Replay.ts";
 import { retry } from "../src/scenarios/Retry.ts";
 import { steady } from "../src/scenarios/Steady.ts";
+import { verified } from "../src/scenarios/Verified.ts";
 import { at, nth, TestLedger, testDatabase } from "./support.ts";
 
 const noon = at("2026-11-30T12:00:00Z");
@@ -377,6 +378,7 @@ it.effect("remembers when it last sent and checked", () =>
     expect(yield* ledger.heartbeat).toEqual({
       lastSentAt: null,
       lastCheckedAt: null,
+      notes: new Map(),
     });
     yield* ledger.beat("sent", noon);
     yield* ledger.beat("sent", plus(noon, 60));
@@ -384,8 +386,51 @@ it.effect("remembers when it last sent and checked", () =>
     expect(yield* ledger.heartbeat).toEqual({
       lastSentAt: plus(noon, 60),
       lastCheckedAt: plus(noon, 61),
+      notes: new Map(),
     });
   }).pipe(Effect.provide(TestLedger)),
+);
+
+it.effect("keeps why a scenario is not sent, and forgets it once it is", () =>
+  Effect.gen(function* () {
+    const ledger = yield* Ledger;
+    yield* ledger.note(["verified", "forged"], "Not sent: why.", noon);
+    expect((yield* ledger.heartbeat).notes).toEqual(
+      new Map([
+        ["verified", "Not sent: why."],
+        ["forged", "Not sent: why."],
+      ]),
+    );
+    yield* ledger.note(["verified", "forged"], null, plus(noon, 60));
+    expect((yield* ledger.heartbeat).notes).toEqual(new Map());
+  }).pipe(Effect.provide(TestLedger)),
+);
+
+it.effect(
+  "keeps what an attempt's signatures came to, and an arrival without them as it was",
+  () =>
+    Effect.gen(function* () {
+      const ledger = yield* Ledger;
+      const event = eventAt(verified, noon);
+      yield* ledger.insert([event]);
+      const signatures = new ArrivedSignatures({
+        providerTimestamp: 1_700_000_000,
+        providerMatches: true,
+        webhookId: "dlv_1",
+        webhookTimestamp: 1_700_000_001,
+        ours: "verifies",
+        verified: "true",
+      });
+      yield* ledger.arrive(
+        event.id,
+        new Arrival({ ...arrival(1, plus(noon, 2)), signatures }),
+      );
+      yield* ledger.arrive(event.id, arrival(2, plus(noon, 40)));
+      const kept = nth([...(yield* ledger.arrivals([event.id])).values()], 0);
+      const byAttempt = new Map(kept.map((one) => [one.attempt, one]));
+      expect(byAttempt.get(1)?.signatures).toEqual(signatures);
+      expect(byAttempt.get(2)?.signatures).toBeUndefined();
+    }).pipe(Effect.provide(TestLedger)),
 );
 
 /** A check of an event, saved with the revision it read. */

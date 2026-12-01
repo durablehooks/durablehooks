@@ -81,6 +81,29 @@ describe("OverviewPage", () => {
     }),
   );
 
+  it.effect(
+    "says how many webhooks were held by verification, apart from those received",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        const overview = usageOverview();
+        s.loaded(
+          "overview",
+          usageOverview({
+            totals: { ...overview.totals, requests_rejected: 340 },
+          }),
+        );
+
+        // Held webhooks are not among those received: they are said apart.
+        s.expect(figure("Received")).toHaveText(/1,551.*340 more held/);
+        s.expect(Locator.attr("data-slot", "usage-held")).toExist();
+
+        const none = yield* open();
+        none.loaded("overview", usageOverview());
+        none.expect(Locator.attr("data-slot", "usage-held")).toBeAbsent();
+      }),
+  );
+
   it.effect("says how large the service is, from the directory", () =>
     Effect.gen(function* () {
       const s = yield* open();

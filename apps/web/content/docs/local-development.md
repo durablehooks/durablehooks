@@ -51,6 +51,14 @@ Run `dh listen` and leave it running.
 
 :::
 
+When it starts, `dh listen` prints the signing secret of each destination
+it sends to: put it in your app as `DURABLEHOOKS_SIGNING_SECRET` to
+[check each delivery](/docs/signed-deliveries#checking-it-in-your-app).
+For a source that [verifies](/docs/verifying-signatures) as Stripe, it
+also says that deliveries carry a fresh `Stripe-Signature` for your Stripe
+secret, so your app's own Stripe check passes too. Each delivery's line
+ends with `verified` when its webhook was.
+
 The page says **Waiting for a machine** until one connects. When `dh listen`
 connects, the bar says the machine's name and **online** at once, and the
 Overview shows the environment as usual.
@@ -86,7 +94,11 @@ elsewhere takes over, and the first stops.
 dh listen                    # send this environment's via: "listen" deliveries here
 dh listen --name desk        # call this machine something else
 dh listener                  # which machine is listening, and whether it is online
+dh trigger stripe payment_intent.succeeded   # a Stripe test event, signed with your source's secret
 ```
 
-`dh listen` sends only to this machine unless told `--allow-host`. See
+`dh listen` sends only to this machine unless told `--allow-host`. With a
+source that verifies, `dh trigger` sends one of its provider's events,
+signed with the source's own secret, so you can try your app's handler
+with nothing set up at the provider. See
 [the CLI reference](/docs/cli#listening-on-your-machine).

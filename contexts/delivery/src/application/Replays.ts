@@ -41,6 +41,7 @@ import {
 } from "./ReplayedBatch.ts";
 import type { ReplayRequestInput } from "./ReplayRequestInput.ts";
 import { RequestNotFound } from "./RequestNotFound.ts";
+import { type RequestHeld, refuseReplay } from "./RequestHeld.ts";
 import { RequestRepository } from "./RequestRepository.ts";
 
 export class Replays extends Context.Service<
@@ -73,12 +74,14 @@ export class Replays extends Context.Service<
      * for is created, now, and counted on the request. Its deliveries to
      * destinations not among the targets are left alone. Returns the
      * deliveries for the targets, as they now are, in the targets' order.
+     * A held request is refused (`RequestHeld`): a replay never goes round
+     * verification.
      */
     readonly replayRequest: (
       input: ReplayRequestInput,
     ) => Effect.Effect<
       ReadonlyArray<Delivery>,
-      RequestNotFound | PersistenceError
+      RequestNotFound | RequestHeld | PersistenceError
     >;
   }
 >()("@durablehooks/delivery/application/Replays") {
@@ -200,6 +203,10 @@ export class Replays extends Context.Service<
         const request = yield* requests.findById(input.id);
         if (Option.isNone(request)) {
           return yield* new RequestNotFound({ id: input.id });
+        }
+        // Nothing is delivered round a failed check.
+        if (request.value.held) {
+          return yield* refuseReplay(input.id);
         }
         const now = yield* DateTime.now;
         const owned = yield* deliveries.ofRequest(input.id);

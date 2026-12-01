@@ -1,0 +1,2 @@
+CREATE INDEX `requests_held` ON `requests` (`id`) WHERE verification = 'failed' AND verification_mode = 'enforce';--> statement-breakpoint
+CREATE INDEX `requests_held_source` ON `requests` (`source`,`id`) WHERE verification = 'failed' AND verification_mode = 'enforce';

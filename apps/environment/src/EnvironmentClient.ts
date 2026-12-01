@@ -5,6 +5,10 @@
  * It is the one way to reach an environment's object, because it is the one
  * place that looks the object up in the EU jurisdiction (`Jurisdiction.ts`).
  *
+ * A secret goes to the object as text and comes back as text (see
+ * `Environment.ts`); here it is `Redacted` on both sides of that, so a
+ * caller never holds one that prints.
+ *
  * **Example** (Calling an environment from a Worker)
  *
  * ```ts
@@ -26,15 +30,23 @@ import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import type { SettledHour } from "@durablehooks/usage/domain/SettledHour";
-import { Effect, Option, Predicate, Schema } from "effect";
+import type { SigningSecret } from "@durablehooks/signatures/domain/SigningSecret";
+import { Effect, Option, Predicate, Redacted, Schema } from "effect";
 import type {
   HttpServerError,
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
+import type { CheckAgainQuery } from "@durablehooks/delivery/application/CheckedAgain";
+import type { Fault } from "@durablehooks/signatures/domain/Fault";
+import type { Headers } from "@durablehooks/delivery/domain/ReceivedRequest";
 import {
   ActivityWire,
   AppliedRoutingWire,
+  CheckAgainQueryWire,
+  CheckedAgainBatchWire,
+  CheckedAgainWire,
+  TestEventWire,
   CountQueryWire,
   DeliveriesQueryWire,
   DeliveriesWire,
@@ -50,14 +62,20 @@ import {
   ReceivedWire,
   RecordAttemptWire,
   MeterHoursWire,
+  ResealedWire,
+  SecretsKeysWire,
   ReplayedBatchWire,
   ReplayQueryWire,
   RequestPageWire,
   RequestsQueryWire,
   RequestWire,
+  RevealedSecretWire,
   RoutingDefinitionWire,
+  SecretSummariesWire,
+  SecretSummaryWire,
   SettledHoursWire,
   SinceWire,
+  SourcesWire,
   UsageReportsWire,
 } from "./Environment.ts";
 import * as Jurisdiction from "./Jurisdiction.ts";
@@ -98,6 +116,23 @@ const decodeDeliveries = decode(DeliveriesWire);
 const encodeSettledHours = encode(SettledHoursWire);
 const decodeMeterHours = decode(MeterHoursWire);
 const decodeUsageReports = decode(UsageReportsWire);
+const decodeSecretSummary = decode(SecretSummaryWire);
+const decodeSecretSummaries = decode(SecretSummariesWire);
+const decodeRevealedWire = decode(RevealedSecretWire);
+const decodeSources = decode(SourcesWire);
+const decodeResealed = decode(ResealedWire);
+const decodeSecretsKeys = decode(SecretsKeysWire);
+const decodeCheckedAgain = decode(CheckedAgainWire);
+const decodeCheckedAgainBatch = decode(CheckedAgainBatchWire);
+const encodeCheckAgainQuery = encode(CheckAgainQueryWire);
+const encodeTestEvent = encode(TestEventWire);
+
+/** A destination's secret as the object answered it, made `Redacted`. */
+const decodeRevealed = (wire: unknown) =>
+  Effect.map(decodeRevealedWire(wire), ({ secret, record }) => ({
+    secret: Redacted.make(secret),
+    record,
+  }));
 
 /**
  * The call never got an answer from the environment object: the object could
@@ -163,6 +198,32 @@ export const make = <Stub extends EnvironmentStub>(
   return {
     receive: (input: IncomingRequest) =>
       reachable(stub.receive(input)).pipe(Effect.flatMap(decodeReceived)),
+
+    verifyRequest: (id: RequestId) =>
+      reachable(stub.verifyRequest(environmentId, id)).pipe(
+        Effect.flatMap(decodeCheckedAgain),
+      ),
+
+    verifyRequests: (query: CheckAgainQuery) =>
+      encodeCheckAgainQuery(query).pipe(
+        Effect.flatMap((wire) =>
+          reachable(stub.verifyRequests(environmentId, wire)),
+        ),
+        Effect.flatMap(decodeCheckedAgainBatch),
+      ),
+
+    testEvent: (input: {
+      readonly source: string;
+      readonly headers: Headers;
+      readonly body: Uint8Array;
+      readonly fault: Fault | null;
+    }) =>
+      encodeTestEvent(input).pipe(
+        Effect.flatMap((wire) =>
+          reachable(stub.testEvent(environmentId, wire)),
+        ),
+        Effect.flatMap(decodeReceived),
+      ),
 
     listRequests: (query: ListRequestsQuery) =>
       encodeRequestsQuery(query).pipe(
@@ -240,6 +301,68 @@ export const make = <Stub extends EnvironmentStub>(
     getRouting: () =>
       reachable(stub.getRouting()).pipe(Effect.flatMap(decodeRouting)),
 
+    /**
+     * Sets a source's secret; with `keepPreviousSeconds` above 0, rolls
+     * it. `setBy` is a short label of who asked.
+     */
+    setSourceSecret: (input: {
+      readonly source: string;
+      readonly secret: SigningSecret;
+      readonly keepPreviousSeconds: number;
+      readonly setBy: string;
+    }) =>
+      reachable(
+        stub.setSourceSecret(environmentId, {
+          ...input,
+          secret: Redacted.value(input.secret),
+        }),
+      ).pipe(Effect.flatMap(decodeSecretSummary)),
+
+    /** Removes a source's secret, and the previous ones beside it. */
+    removeSourceSecret: (source: string) =>
+      reachable(stub.removeSourceSecret(source)),
+
+    /** A destination's signing secret, made the first time. */
+    revealDestinationSecret: (destination: string, setBy: string) =>
+      reachable(
+        stub.revealDestinationSecret(environmentId, destination, setBy),
+      ).pipe(Effect.flatMap(decodeRevealed)),
+
+    /** A new signing secret for a destination; answers it. */
+    rollDestinationSecret: (input: {
+      readonly destination: string;
+      readonly keepPreviousSeconds: number;
+      readonly setBy: string;
+    }) =>
+      reachable(stub.rollDestinationSecret(environmentId, input)).pipe(
+        Effect.flatMap(decodeRevealed),
+      ),
+
+    /** What secrets are set: never a secret. */
+    listSecrets: () =>
+      reachable(stub.listSecrets()).pipe(Effect.flatMap(decodeSecretSummaries)),
+
+    /**
+     * Re-encrypts the environment's secrets under the key the object now
+     * seals with; answers how many were, and how many did not decrypt.
+     * Harmless to repeat.
+     */
+    resealSecrets: () =>
+      reachable(stub.resealSecrets(environmentId)).pipe(
+        Effect.flatMap(decodeResealed),
+      ),
+
+    /**
+     * The secrets keys the object runs with: the sealing version and each
+     * bound version's fingerprint, never a key.
+     */
+    secretsKeys: () =>
+      reachable(stub.secretsKeys()).pipe(Effect.flatMap(decodeSecretsKeys)),
+
+    /** Each source, how it verifies, its secret's state and its verdicts. */
+    sources: () =>
+      reachable(stub.sources()).pipe(Effect.flatMap(decodeSources)),
+
     /** Who is listening through the relay, or nobody. */
     presence: () =>
       reachable(stub.presence()).pipe(Effect.flatMap(decodePresence)),
@@ -297,3 +420,10 @@ export const make = <Stub extends EnvironmentStub>(
 
 /** One environment, as `make` gives it. */
 export type Client = ReturnType<typeof make>;
+
+/**
+ * What storing a webhook can fail with, as the contract declares it: for a
+ * Worker that answers a sender by it (ingest), which so need not know
+ * which context each error comes from.
+ */
+export type ReceiveError = Effect.Error<ReturnType<Client["receive"]>>;

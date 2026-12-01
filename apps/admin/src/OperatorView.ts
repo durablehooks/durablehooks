@@ -14,14 +14,28 @@
  * name, which is the tenant's: an operator is shown the same counts by the
  * host of each destination's URL instead, read from the environment's
  * routing, with destinations that share a host added together.
+ *
+ * Of a source, an operator is shown how it verifies (the preset's name, or
+ * only the pattern's for one written out in the config file) and in which
+ * mode, whether a secret is set, and its verdicts: never the secret's last
+ * four, who set it, the destinations it is connected to, or its last
+ * failure's request (docs/signatures.md, "Operators, usage, the canary").
  */
 import {
   OperatorActivity,
   OperatorDelivery,
   type OperatorDeliveryPage,
   OperatorPresence,
+  OperatorSource,
+  OperatorSources,
+  type OperatorSourceVerify,
 } from "@durablehooks/api/AdminApi";
 import type { Presence } from "@durablehooks/api/Presence";
+import type {
+  SourceOverview,
+  SourcesOverview,
+  SourceVerify,
+} from "@durablehooks/api/Sources";
 import type {
   Activity,
   DestinationActivity,
@@ -161,4 +175,41 @@ export const presence = (from: Presence): OperatorPresence =>
     online: from.listening?.online ?? false,
     connectedAt: from.listening?.connectedAt ?? null,
     heardAt: from.listening?.heardAt ?? null,
+  });
+
+/**
+ * How a source verifies: a preset by its name and title, anything else by
+ * its pattern alone, so nothing the tenant wrote (a custom HMAC's header)
+ * is named.
+ */
+const verifyOf = (from: SourceVerify): OperatorSourceVerify => ({
+  scheme: from.preset?.name ?? from.pattern,
+  title: from.preset?.title ?? null,
+  pattern: from.pattern,
+  mode: from.mode,
+});
+
+/** One source: how it verifies, whether it has a secret, its verdicts. */
+export const source = (from: SourceOverview): OperatorSource =>
+  new OperatorSource({
+    name: from.name,
+    inRouting: from.inRouting,
+    verify: from.verify === null ? null : verifyOf(from.verify),
+    secretSet: from.secret !== null,
+    counts: {
+      received: from.counts.received,
+      verified: from.counts.verified,
+      failed: from.counts.failed,
+      held: from.counts.held,
+    },
+    heldNow: { count: from.heldNow.count, more: from.heldNow.more },
+  });
+
+/** An environment's sources, each as an operator may see it. */
+export const sources = (from: SourcesOverview): OperatorSources =>
+  new OperatorSources({
+    from: from.from,
+    until: from.until,
+    sources: from.sources.map(source),
+    unlisted: from.unlisted,
   });

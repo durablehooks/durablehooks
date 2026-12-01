@@ -2,7 +2,7 @@
   "name": "@durablehooks/secrets-store",
   "version": "0.0.0",
   "private": true,
-  "description": "The operators' list in Cloudflare's Secrets Store, read while the Workers run.",
+  "description": "The account's Secrets Store, read while the Workers run: the operators' list, and the key environments' secrets are encrypted with, with the cipher that uses it.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
@@ -13,6 +13,7 @@
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
     "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/signatures": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
     "alchemy": "catalog:",
     "effect": "catalog:"

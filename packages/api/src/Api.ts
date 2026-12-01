@@ -14,20 +14,34 @@ import {
   ReplayDeliveriesQuery,
   ReplayedBatch,
 } from "@durablehooks/delivery/application/ReplayedBatch";
+import { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
+import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
+import { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
-import { RequestPage } from "@durablehooks/delivery/application/RequestPage";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import {
   Delivery,
   DeliveryStatus,
 } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
+import { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
+import {
+  DestinationName,
+  SourceName,
+} from "@durablehooks/routing/domain/Names";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { SecretUnreadable } from "@durablehooks/signatures/application/Cipher";
+import { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
+import { TestEventRefused } from "@durablehooks/signatures/application/TestEventRefused";
+import { SecretNotFound } from "@durablehooks/signatures/application/SecretNotFound";
+import { TooManySecrets } from "@durablehooks/signatures/application/TooManySecrets";
+import { InvalidSecret } from "@durablehooks/signatures/domain/Pattern";
+import { KeepPreviousSeconds } from "@durablehooks/signatures/domain/Rolling";
+import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import {
   ApiKeyNotFound,
@@ -72,7 +86,16 @@ import {
   HttpApiSchema,
   OpenApi,
 } from "effect/http-api";
+import {
+  CheckAgainPayload,
+  RequestCheck,
+  RequestChecks,
+} from "./CheckAgain.ts";
 import { Presence } from "./Presence.ts";
+import { SourcesOverview } from "./Sources.ts";
+import { CheckedAppliedRouting } from "./SourcesVerify.ts";
+import { TestEventPayload, TestEventReceived } from "./TestEvents.ts";
+import { RequestDetail, RequestListPage } from "./Verdicts.ts";
 
 /** The page size when a client does not ask for one. */
 export const defaultPageSize = 50;
@@ -434,12 +457,30 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
         source: Schema.optional(Schema.String),
         deliveries: Schema.optional(DeliveriesFilter),
         since: Schema.optional(Since),
+        /** `verified`, `failed` (held or reported), or `none`: not checked. */
+        verification: Schema.optional(VerificationFilter),
       },
-      success: RequestPage,
+      success: RequestListPage,
       error: refused,
     }).annotateMerge(
       summary(
-        "List an environment's requests, newest first, each with where its deliveries stand",
+        "List an environment's requests, newest first, each with its verdict and where its deliveries stand",
+      ),
+    ),
+    // Before `get`, and a static segment: the router takes `verify` as
+    // this endpoint's, never as a request's identifier.
+    HttpApiEndpoint.post(
+      "verifyHeld",
+      "/environments/:environmentId/requests/verify",
+      {
+        params: { environmentId: EnvironmentId },
+        payload: CheckAgainPayload,
+        success: RequestChecks,
+        error: [SecretUnreadable.pipe(HttpApiSchema.status(500)), ...refused],
+      },
+    ).annotateMerge(
+      summary(
+        "Check held requests again, newest first, up to 100 a call, with what each one's source says now: each passed is delivered. Call again with `before` set to `next` until it is null",
       ),
     ),
     HttpApiEndpoint.get(
@@ -447,10 +488,14 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
       "/environments/:environmentId/requests/:requestId",
       {
         params: { environmentId: EnvironmentId, requestId: RequestId },
-        success: ReceivedRequest,
+        success: RequestDetail,
         error: [RequestNotFound.pipe(HttpApiSchema.status(404)), ...refused],
       },
-    ).annotateMerge(summary("Read one request with its headers and body")),
+    ).annotateMerge(
+      summary(
+        "Read one request with its headers, body, and verdict: each step of its check",
+      ),
+    ),
     HttpApiEndpoint.get(
       "deliveries",
       "/environments/:environmentId/requests/:requestId/deliveries",
@@ -463,6 +508,23 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
       summary("Read every delivery a request was given, with their attempts"),
     ),
     HttpApiEndpoint.post(
+      "verify",
+      "/environments/:environmentId/requests/:requestId/verify",
+      {
+        params: { environmentId: EnvironmentId, requestId: RequestId },
+        success: RequestCheck,
+        error: [
+          RequestNotFound.pipe(HttpApiSchema.status(404)),
+          SecretUnreadable.pipe(HttpApiSchema.status(500)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary(
+        "Check a held request again with what its source says now, its timestamp read against when it arrived: delivered if it passes, or if its source no longer holds what fails. A request not held is left as it is",
+      ),
+    ),
+    HttpApiEndpoint.post(
       "replay",
       "/environments/:environmentId/requests/:requestId/replay",
       {
@@ -472,11 +534,15 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
           destination: Schema.optional(Schema.String),
         }),
         success: Schema.Array(Delivery),
-        error: [RequestNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+        error: [
+          RequestNotFound.pipe(HttpApiSchema.status(404)),
+          RequestHeld.pipe(HttpApiSchema.status(409)),
+          ...refused,
+        ],
       },
     ).annotateMerge(
       summary(
-        "Replay a request to where routing sends its source now: its delivery to each destination is attempted again, and one it has none for is created",
+        "Replay a request to where routing sends its source now: its delivery to each destination is attempted again, and one it has none for is created. A request held by verification is refused",
       ),
     ),
   )
@@ -594,16 +660,21 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
   .add(
     HttpApiEndpoint.get("get", "/environments/:environmentId/routing", {
       params: { environmentId: EnvironmentId },
-      success: AppliedRouting,
+      success: CheckedAppliedRouting,
       error: refused,
     }).annotateMerge(summary("Read the routing in force")),
     HttpApiEndpoint.put("apply", "/environments/:environmentId/routing", {
       params: { environmentId: EnvironmentId },
+      // Plain, so a `verify` the registry refuses is answered as
+      // `InvalidVerify`, naming the source, not as an empty 400
+      // (`SourcesVerify.ts`).
       payload: RoutingDefinition,
-      success: AppliedRouting,
-      error: refused,
+      success: CheckedAppliedRouting,
+      error: [InvalidVerify.pipe(HttpApiSchema.status(400)), ...refused],
     }).annotateMerge(
-      summary("Replace the environment's routing with this definition"),
+      summary(
+        "Replace the environment's routing with this definition, and how its sources are verified",
+      ),
     ),
   )
   .prefix("/v1")
@@ -637,6 +708,177 @@ export class RelayGroup extends HttpApiGroup.make("relay")
       title: "Relay",
       description:
         "A machine running `dh listen`, connected to its environment by a WebSocket.",
+    }),
+  ) {}
+
+/**
+ * A secret as a request carries it or an answer gives it: `Redacted`, so it
+ * prints as a placeholder wherever it is shown, and only its JSON is the
+ * text. Some text with nothing around it (a pasted secret's trailing
+ * newline is refused rather than kept), and no longer than any provider's.
+ */
+const SecretText = Schema.Redacted(
+  Schema.String.check(
+    Schema.isMinLength(1),
+    Schema.isMaxLength(1024),
+    Schema.isTrimmed(),
+  ),
+);
+
+/**
+ * A destination's signing secret: what every delivery to it is signed
+ * with, in the form Standard Webhooks libraries take (`whsec_...`). An
+ * answer that carries one is sent `no-store`.
+ */
+export class DestinationSecret extends Schema.Class<DestinationSecret>(
+  "@durablehooks/api/DestinationSecret",
+)({
+  destination: Schema.String,
+  secret: SecretText,
+  lastFour: Schema.String,
+  setAt: Schema.DateTimeUtc,
+  setBy: Schema.String,
+}) {}
+
+/** How long to keep the previous secret, in seconds: none to seven days. */
+const KeepPrevious = Schema.Struct({
+  keepPreviousSeconds: Schema.optional(KeepPreviousSeconds),
+});
+
+/**
+ * An environment's secrets (docs/signatures.md): a source's, a provider's
+ * secret its webhooks are checked with, which is set and never shown
+ * again; and a destination's, ours, which every delivery to it is signed
+ * with and which can always be read back.
+ */
+export class SecretsGroup extends HttpApiGroup.make("secrets")
+  .add(
+    HttpApiEndpoint.get("list", "/environments/:environmentId/secrets", {
+      params: { environmentId: EnvironmentId },
+      success: Schema.Array(SecretSummary),
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "List the secrets an environment has, by their last four characters, never the secrets",
+      ),
+    ),
+    HttpApiEndpoint.put(
+      "setSource",
+      "/environments/:environmentId/sources/:source/secret",
+      {
+        params: { environmentId: EnvironmentId, source: SourceName },
+        payload: Schema.Struct({
+          secret: SecretText,
+          ...KeepPrevious.fields,
+        }),
+        success: SecretSummary,
+        error: [
+          TooManySecrets.pipe(HttpApiSchema.status(409)),
+          InvalidSecret.pipe(HttpApiSchema.status(400)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary(
+        "Set a source's secret. With keepPreviousSeconds, roll it: the old one is accepted that long beside it. A secret the source's scheme cannot use is refused",
+      ),
+    ),
+    HttpApiEndpoint.delete(
+      "removeSource",
+      "/environments/:environmentId/sources/:source/secret",
+      {
+        params: { environmentId: EnvironmentId, source: SourceName },
+        error: [SecretNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+      },
+    ).annotateMerge(summary("Remove a source's secret, and any previous one")),
+    HttpApiEndpoint.get(
+      "revealDestination",
+      "/environments/:environmentId/destinations/:destination/secret",
+      {
+        params: { environmentId: EnvironmentId, destination: DestinationName },
+        success: DestinationSecret,
+        error: [
+          DestinationNotFound.pipe(HttpApiSchema.status(404)),
+          SecretUnreadable.pipe(HttpApiSchema.status(500)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary(
+        "Read a destination's signing secret, made the first time it is asked for",
+      ),
+    ),
+    HttpApiEndpoint.post(
+      "rollDestination",
+      "/environments/:environmentId/destinations/:destination/secret/roll",
+      {
+        params: { environmentId: EnvironmentId, destination: DestinationName },
+        payload: KeepPrevious,
+        success: DestinationSecret,
+        error: [
+          DestinationNotFound.pipe(HttpApiSchema.status(404)),
+          TooManySecrets.pipe(HttpApiSchema.status(409)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary(
+        "Give a destination a new signing secret, keeping the old one for keepPreviousSeconds",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Secrets",
+      description:
+        "What a source's webhooks are verified with, and what deliveries to a destination are signed with.",
+    }),
+  ) {}
+
+/**
+ * An environment's sources (docs/signatures.md): each one routing names or
+ * a webhook has come from, how it verifies, its secret's state, and the
+ * verdicts on its webhooks over the last day (`Sources.ts`).
+ */
+export class SourcesGroup extends HttpApiGroup.make("sources")
+  .add(
+    HttpApiEndpoint.get("list", "/environments/:environmentId/sources", {
+      params: { environmentId: EnvironmentId },
+      success: SourcesOverview,
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "List an environment's sources: where routing sends each, how it verifies, its secret by its last four characters, its verdicts over the last day, and how many of its requests are held now",
+      ),
+    ),
+    HttpApiEndpoint.post(
+      "test",
+      "/environments/:environmentId/sources/:source/test",
+      {
+        params: { environmentId: EnvironmentId, source: SourceName },
+        payload: TestEventPayload,
+        success: TestEventReceived,
+        error: [
+          TestEventRefused.pipe(HttpApiSchema.status(409)),
+          EnvironmentPaused.pipe(HttpApiSchema.status(409)),
+          PayloadTooLarge.pipe(HttpApiSchema.status(413)),
+          SecretUnreadable.pipe(HttpApiSchema.status(500)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary(
+        "Send a test event from a source: the body is signed as the source's scheme signs, with its own secret, and received as any webhook, marked as a test. A fault makes it fail its check on purpose. The answer never carries the signature",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Sources",
+      description:
+        "Where webhooks come from, and how each source's are verified.",
     }),
   ) {}
 
@@ -694,6 +936,8 @@ export class Api extends HttpApi.make("durablehooks")
   .add(ActivityGroup)
   .add(RoutingGroup)
   .add(RelayGroup)
+  .add(SecretsGroup)
+  .add(SourcesGroup)
   .middleware(Authentication)
   .add(SignInGroup)
   .annotateMerge(OpenApi.annotations({ title: "Durablehooks API" })) {}

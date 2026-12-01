@@ -106,9 +106,30 @@ describe("Activity on SQLite", () => {
       expect(day.retried).toBe(0);
       expect(day.pending).toBe(1);
       expect(day.sources).toEqual([
-        { source: "stripe", received: 2, delivered: 2, failed: 1, retried: 0 },
-        { source: "clerk", received: 1, delivered: 0, failed: 0, retried: 0 },
-        { source: "linear", received: 1, delivered: 0, failed: 0, retried: 0 },
+        {
+          source: "stripe",
+          received: 2,
+          held: 0,
+          delivered: 2,
+          failed: 1,
+          retried: 0,
+        },
+        {
+          source: "clerk",
+          received: 1,
+          held: 0,
+          delivered: 0,
+          failed: 0,
+          retried: 0,
+        },
+        {
+          source: "linear",
+          received: 1,
+          held: 0,
+          delivered: 0,
+          failed: 0,
+          retried: 0,
+        },
       ]);
       expect(day.destinations).toEqual([
         { destination: "billing", delivered: 1, failed: 1, retried: 0 },
@@ -145,6 +166,7 @@ describe("Activity on SQLite", () => {
           {
             source: "stripe",
             received: 1,
+            held: 0,
             delivered: 1,
             failed: 0,
             retried: 2,
@@ -291,7 +313,14 @@ describe("Activity on SQLite", () => {
       const day = yield* activity.over("24h");
 
       expect(day.sources).toEqual([
-        { source: null, received: 1, delivered: 0, failed: 0, retried: 0 },
+        {
+          source: null,
+          received: 1,
+          held: 0,
+          delivered: 0,
+          failed: 0,
+          retried: 0,
+        },
       ]);
     }).pipe(Effect.provide(TestLayer)),
   );

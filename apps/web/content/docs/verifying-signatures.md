@@ -1,0 +1,342 @@
+---
+title: Verifying signatures
+description: Check that each webhook really came from its provider, hold back what fails, and put right a wrong secret.
+---
+
+Stripe, GitHub, Shopify and most other providers sign each webhook with a
+secret only you and they know. Turn verification on for a source and
+Durablehooks checks that signature on every webhook from it, before
+anything is delivered, so your app is sent only what the provider really
+sent.
+
+## What verification does
+
+A source that verifies checks each webhook against its secret when it
+arrives:
+
+- **Verified**: the signature matches. The webhook is delivered as usual,
+  marked as verified.
+- **Held**: it does not. The webhook is stored, with why it failed, and
+  not delivered. The provider is answered `401`, so it knows the webhook
+  was refused.
+
+A held webhook is kept like any other: you can read it, see why it failed,
+and once its source's secret is right, [check it again](#checking-again)
+to deliver it.
+
+## Turning it on for a source
+
+How a source verifies is part of its routing, which is set from the
+config file with `dh apply`: the dashboard cannot change it yet (see
+[Routing](/docs/routing#setting-routing)). Name the provider under
+`sources`:
+
+```ts [durablehooks.config.ts]
+import { defineConfig } from "durablehooks/config";
+
+export default defineConfig({
+  sources: {
+    stripe: { verify: "stripe" },
+  },
+  destinations: {
+    app: { url: "https://example.com/webhooks/stripe" },
+  },
+  connections: [{ source: "stripe", destination: "app" }],
+});
+```
+
+```bash
+dh apply
+```
+
+`dh apply` warns of a source that verifies and has no secret yet: until
+it has one, every webhook from it is held. [Set the secret](#setting-the-secret)
+next, or set it first with `dh secrets set stripe`, which takes a secret
+for a source routing does not verify yet.
+
+## Providers
+
+| Provider          | `verify`              | What is checked                                                                 | Its secret, and where the provider shows it                                                                                                                                        |
+| ----------------- | --------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stripe            | `"stripe"`            | `stripe-signature`, signed within 5 minutes                                     | **Signing secret**, `whsec_...`: Developers, Webhooks, your endpoint, Signing secret                                                                                               |
+| GitHub            | `"github"`            | `x-hub-signature-256`                                                           | **Secret**, the text you typed when you made the webhook: the repository's or organization's Settings, Webhooks, your webhook, Secret                                              |
+| Shopify           | `"shopify"`           | `x-shopify-hmac-sha256`                                                         | **Client secret**: for an app, its Client credentials in the Dev Dashboard; for a webhook made in the store's admin, Settings, Notifications, Webhooks, under the list of webhooks |
+| Standard Webhooks | `"standard-webhooks"` | `webhook-id`, `webhook-timestamp`, `webhook-signature`, signed within 5 minutes | **Signing secret**, `whsec_...`: where the sender shows the endpoint's signing secret                                                                                              |
+| Svix              | `"svix"`              | `svix-id`, `svix-timestamp`, `svix-signature`, signed within 5 minutes          | **Signing secret**, `whsec_...`: the endpoint's page in the sender's webhooks portal (Clerk: Webhooks, your endpoint; Resend: Webhooks, your webhook), Signing secret              |
+| GitLab            | `"gitlab"`            | `x-gitlab-token`, a token rather than a signature                               | **Secret token**, the text you typed when you made the webhook: the project's or group's Settings, Webhooks, your webhook, Secret token                                            |
+
+Clerk and Resend send their webhooks through Svix: verify them as
+`"svix"`. A sender that signs with the Standard Webhooks format under its
+own `webhook-*` headers is `"standard-webhooks"`.
+
+## A sender of your own
+
+A sender no provider above covers is written out as one of three
+patterns, with `as` naming it.
+
+### An HMAC signature
+
+Most senders sign with an HMAC: a hash of the body, and often a time and
+an id, under the shared secret. Say where the signature is and what it
+covers:
+
+| Setting     | What it says                                                                                                                                                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `algorithm` | `"sha1"`, `"sha256"` or `"sha512"`.                                                                                                                                                                                                   |
+| `encoding`  | How the signature is written: `"hex"` or `"base64"`.                                                                                                                                                                                  |
+| `signature` | Where it is: `header`; `prefix`, text before it such as `"sha256="`; `field`, when the header is a `k=v,k=v` list such as `"v1"`; `several: true` when it may carry more than one (a repeated field, or entries separated by spaces). |
+| `timestamp` | Where the time it was signed is, if it is signed: `header`, `field`, and `toleranceSeconds`, how far from its arrival it may be. Unix seconds.                                                                                        |
+| `id`        | Where a message id is, if it is signed: `header` and `field`.                                                                                                                                                                         |
+| `signed`    | What is signed, in order: `"timestamp"`, `"id"`, `"body"`, and text between them as `{ literal: "." }`.                                                                                                                               |
+| `key`       | How the secret is used: `"text"`, as it is (the default), or `"base64"`, the bytes after an optional `whsec_`.                                                                                                                        |
+| `mode`      | `"enforce"` (the default) or `"report"`: see [below](#enforce-and-report).                                                                                                                                                            |
+
+Header names are written in lower case. What is signed must include the
+body, and a timestamp or an id is read exactly when it is signed. Calendly,
+for instance, documents a `Calendly-Webhook-Signature` header of the form
+`t=<seconds>,v1=<hex>`, an HMAC-SHA256 of the time, a dot and the body:
+
+```ts [durablehooks.config.ts]
+sources: {
+  calendly: {
+    verify: {
+      as: "hmac",
+      algorithm: "sha256",
+      encoding: "hex",
+      signature: { header: "calendly-webhook-signature", field: "v1" },
+      timestamp: {
+        header: "calendly-webhook-signature",
+        field: "t",
+        toleranceSeconds: 180,
+      },
+      signed: ["timestamp", { literal: "." }, "body"],
+    },
+  },
+},
+```
+
+### A shared token
+
+A sender that puts the secret itself in a header, as GitLab does:
+
+```ts
+verify: { as: "token", header: "x-webhook-token" }
+```
+
+### Basic authentication
+
+A sender that sends `Authorization: Basic ...`, as one given an address
+such as `https://user:password@<ingest address>/<source>` does. The
+secret is `user:password`:
+
+```ts [durablehooks.config.ts]
+sources: {
+  intranet: {
+    verify: { as: "basic" },
+  },
+},
+```
+
+A token or basic authentication proves only that the sender holds the
+secret: nothing covers the body, and the header is forwarded to your app
+with the rest.
+
+## Setting the secret
+
+Open **Connections**, then the source under **Sources**, to reach its
+screen. **Connect Stripe** there lists the steps, each marked done as the
+environment sees it happen: **Add this address at Stripe**, with the
+address to copy; **Set the signing secret**; **Receive a verified
+webhook**.
+
+Paste the secret into the card beside them, named as the provider names
+it (**Signing secret** for Stripe), and choose **Set secret**. It is
+checked first: a secret the provider's scheme cannot use is refused, such
+as a Standard Webhooks secret that is not base64 after `whsec_`.
+
+A provider's secret is never shown again, here or anywhere: the screen
+shows only its last four characters (**Ending 9f2c**), when it was set and
+by whom. It is kept encrypted, in the environment's own storage.
+**Remove** deletes it, and every webhook from the source is held until
+one is set again.
+
+## Enforce and report
+
+A source verifies in one of two modes:
+
+- **`enforce`**, the default: a webhook that fails is held.
+- **`report`**: a webhook that fails is recorded as failed and delivered
+  anyway, with `x-durablehooks-verified: false`.
+
+```ts
+stripe: { verify: { as: "stripe", mode: "report" } },
+```
+
+To turn verification on for a source that is already receiving live
+webhooks without holding any back by mistake:
+
+:::Steps
+
+### Report first
+
+Apply the source with `mode: "report"`, and set its secret.
+
+### Watch what fails
+
+**Connections** shows each source's verified and failed counts over the
+last day, and its screen **Verified, last day** and **Failed, last day**. On
+**Requests**, **Verification**: **Failed** lists what failed, each marked
+**Failed, delivered**.
+
+### Enforce
+
+Once nothing fails that should not, take `mode` out (or write
+`"enforce"`) and apply again. The source's screen shows the line to use.
+
+:::
+
+## Reading why one failed
+
+**Requests** marks each checked webhook: **Verified**, **Held**, or
+**Failed, delivered** under report mode. **Verification** narrows the list
+to **Verified**, **Failed** or **Not checked**. A held webhook's
+deliveries say **Not delivered**.
+
+A request's page has a **Verification** card: the verdict in a sentence,
+the check step by step under **Checked as Stripe** (the header found and
+read, when it was signed against when it arrived, which secret matched,
+by its last four), and for one that failed, why and **What to do**:
+
+| Reason                       | What the card says                                                   | What to do                                                                                                                                                            |
+| ---------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No secret                    | The source verifies and has no secret.                               | Set the source's secret.                                                                                                                                              |
+| A missing header             | No stripe-signature header. Is this sender Stripe?                   | Make sure the provider is what sends to this address, and that it signs what it sends (GitHub and GitLab sign only once the webhook has a secret).                    |
+| A header that cannot be read | The stripe-signature header could not be read as Stripe writes it: … | The sender does not sign as that provider does: check the source's `verify` names the right one.                                                                      |
+| Signed too long ago          | Signed 10 minutes before it arrived; 5 minutes allowed.              | A webhook sent again from a saved copy carries its old time and cannot pass: have the provider send it again. A time in the future means the sender's clock is ahead. |
+| No match                     | No signature matched the secret ending 9f2c.                         | Set the secret again, with the one this sender signs with.                                                                                                            |
+
+Where a provider has a known trap, the card adds it: for Stripe, that
+each endpoint has its own secret, test mode and live mode differ, and
+`stripe listen` signs with a secret of its own. The card never shows the
+signature that was expected.
+
+Under it, `dh verify` with the webhook's own headers runs the same check
+on your machine, so you can try a secret before you set it.
+
+## Checking again
+
+A held webhook is never replayed: a replay would deliver it round the
+check. Once the source's secret is right, it is checked again instead,
+with the secrets the source has now and its time read against when it
+first arrived. One that passes is delivered to where routing sends its
+source now.
+
+- **One webhook:** **Check again** on its page.
+- **Everything a source holds:** **Check N again** on the source's
+  screen, under **Failed verification**. It goes through every held
+  webhook a batch at a time and says what came of them in one line, such
+  as `Checked 50 again: 50 verified and delivered.`
+
+A source that no longer verifies, or now only reports, has nothing to
+hold a webhook for: checking it again releases and delivers it. One that
+fails again stays held, with the reason it fails for now.
+
+:::Callout{tone="warning" title="A provider may send it again too"}
+A held webhook was answered `401`, so its provider may also send the same
+event again by itself, and that copy is received as a new webhook.
+Durablehooks does not remove repeats: if you check the held one again and
+the provider has sent it again, your app receives both. Tell them apart
+by the provider's own event id, such as Stripe's `evt_...`.
+:::
+
+## Rolling a provider's secret
+
+When a provider gives you a new secret but goes on signing with the old
+one for a while, set the new one and keep accepting the old. Once a
+source has a secret, its card offers **New signing secret** and **Keep
+accepting the old one?**: **No: accept only the new one**, **For an
+hour**, **For a day**, or **For 7 days, the most**. Choose **Roll
+secret**. Meanwhile a webhook signed with either passes, and the card says
+until when the old one is accepted.
+
+At most three secrets are accepted at once for a source, the current one
+and two before it. A secret set with **No** (or `dh secrets set` without
+`--keep`) is the only one accepted from then on: every older one stops,
+one an earlier roll kept included, so a secret that leaked is gone at
+once.
+
+## The tolerance
+
+Stripe, Standard Webhooks and Svix sign the time with each webhook, and a
+webhook signed more than 5 minutes before (or after) it arrived fails, as
+the providers' own libraries would refuse it: an old copy of a signed
+request cannot be sent again. The time is always read against when the
+webhook arrived, so checking it again a day later reads it the same way.
+
+To allow more or less, give `toleranceSeconds`, a whole number of
+seconds:
+
+```ts
+stripe: { verify: { as: "stripe", toleranceSeconds: 600 } },
+```
+
+GitHub, Shopify and GitLab sign no time, so they take none. A sender of
+your own sets it in `timestamp`.
+
+## Sending a test event
+
+**Send test event** on a source's screen sends a webhook that Durablehooks
+signs with the source's own secret, as its provider would, so you can see
+the whole path work with nothing set up at the provider. For Stripe,
+GitHub and Shopify choose one of their events under **Event**: each is
+built with fresh identifiers, as that provider shapes it. Any other
+source is sent a small sample.
+
+**Make it fail?** sends one that fails its check on purpose, to see what
+that looks like and what your alerting does with it:
+
+| Choice                  | What is sent                                                                          |
+| ----------------------- | ------------------------------------------------------------------------------------- |
+| **No: sign it to pass** | Signed as the provider signs, with the source's secret.                               |
+| **Tampered**            | Its body is changed after it is signed. A token or basic authentication still passes. |
+| **Stale**               | Signed twice the tolerance before it is sent. Only where the provider signs a time.   |
+| **Unsigned**            | Sent with no signature at all.                                                        |
+| **Wrong secret**        | Signed with a random secret, not the source's.                                        |
+
+The result says what came of it, with the check step by step, and leads to
+the request. A test event is an ordinary webhook in every other way: it is
+listed under **Requests**, marked **Test**, and delivered to your app like
+any other. A source that does not verify is sent the sample unsigned.
+
+Every delivery of a test event carries `x-durablehooks-test: true`, and no
+other delivery does. Its provider signature is real, made with the
+source's own secret, and anyone who may send test events chose its body,
+so a handler in production that must not act on one (a payment, an email)
+refuses it or branches on that header. Trust the header once our
+signature has passed: a sender's own `x-durablehooks-*` headers are
+dropped (see [Signed deliveries](/docs/signed-deliveries#what-a-delivery-carries)).
+
+## From the terminal
+
+```bash
+dh secrets set stripe                     # asked for without echo; or - for standard input, or --from-env NAME
+dh secrets roll stripe --keep 24h         # a new secret, the old accepted for a day
+dh secrets list                           # every secret, by its last four
+dh secrets remove stripe
+
+dh trigger stripe                         # Stripe's test events
+dh trigger stripe payment_intent.succeeded
+dh trigger stripe invoice.paid --fault stale
+
+dh requests list --verification failed    # or verified, or none
+dh requests verify req_01...              # check one held webhook again
+dh requests verify --failed --source stripe
+
+dh verify --as stripe --secret-env STRIPE_WEBHOOK_SECRET \
+  -H "stripe-signature: t=...,v1=..." -d @event.json --at 2026-12-01T12:00:00Z
+```
+
+A secret is never given as an argument, so it never lands in your shell's
+history. `dh verify` needs no account: it runs the service's own check on
+your machine and prints each step. See
+[the CLI reference](/docs/cli#verifying-signatures).

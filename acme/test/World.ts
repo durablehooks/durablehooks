@@ -4,6 +4,7 @@
  * SQLite in memory: what the loop and the served API are tested on.
  */
 import { type Effect, Layer } from "effect";
+import { DestinationSecrets } from "../src/application/DestinationSecrets.ts";
 import type { Ledger } from "../src/application/Ledger.ts";
 import type { SettingsShape } from "../src/application/Settings.ts";
 import { Target } from "../src/application/Target.ts";
@@ -19,6 +20,12 @@ import {
 export const worldOf = (options: {
   readonly waits: ReadonlyArray<number>;
   readonly faults?: Faults;
+  /** A service from before sources verified (`FakeService`). */
+  readonly before?: boolean;
+  /** A service that refuses routing with `sources`. */
+  readonly refuseSources?: boolean;
+  /** A service that refuses the first routings applied (`FakeService`). */
+  readonly refuseRouting?: { readonly status: number; readonly times: number };
   readonly settings?: Partial<SettingsShape>;
   readonly onSend?: (url: string, webhook: Webhook) => void;
   readonly onReplay?: (deliveryId: string) => void;
@@ -28,9 +35,17 @@ export const worldOf = (options: {
   readonly ledger?: Layer.Layer<Ledger, never, Ledger>;
 }) =>
   Target.layer.pipe(
+    Layer.provideMerge(DestinationSecrets.layer),
     Layer.provideMerge(
       FakeService.layer({
         waits: options.waits,
+        ...(options.before === undefined ? {} : { before: options.before }),
+        ...(options.refuseSources === undefined
+          ? {}
+          : { refuseSources: options.refuseSources }),
+        ...(options.refuseRouting === undefined
+          ? {}
+          : { refuseRouting: options.refuseRouting }),
         ...(options.faults === undefined ? {} : { faults: options.faults }),
         ...(options.onSend === undefined ? {} : { onSend: options.onSend }),
         ...(options.onReplay === undefined

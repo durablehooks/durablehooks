@@ -116,7 +116,12 @@ export const hashOf = Effect.fn("Webhook.hashOf")(function* (body: Uint8Array) {
   return yield* digest.digestHex(Digest.sha256, body);
 });
 
-/** The webhook of an event, signed with the provider's secret. */
+/**
+ * The webhook of an event, signed with the provider's secret: Acme's
+ * signing secret, or the secret of a source the service verifies
+ * (`providerSecret`). A forged one's body is changed after it is signed.
+ * The event's token is always made with Acme's signing secret.
+ */
 export const build = Effect.fn("Webhook.build")(function* (input: {
   readonly kind: BodyKind;
   readonly provider: Provider;
@@ -124,15 +129,18 @@ export const build = Effect.fn("Webhook.build")(function* (input: {
   readonly scenario: string;
   readonly sentAt: DateTime.Utc;
   readonly secret: string;
+  readonly providerSecret?: string;
+  readonly forged?: boolean;
 }) {
   const seconds = Math.floor(DateTime.toEpochMillis(input.sentAt) / 1000);
-  const body = bodyOf({ ...input, seconds });
+  const signedBody = bodyOf({ ...input, seconds });
   const signature = yield* Signing.sign(
     input.provider,
-    input.secret,
-    body,
+    input.providerSecret ?? input.secret,
+    signedBody,
     seconds,
   );
+  const body = input.forged === true ? Signing.forge(signedBody) : signedBody;
   const token = yield* Signing.eventToken(input.secret, input.eventId);
   const github =
     input.provider === "github"

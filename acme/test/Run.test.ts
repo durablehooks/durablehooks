@@ -3,7 +3,8 @@
  * event of each scenario asked for (of every one when none is named), after
  * confirming the routing; one naming a scenario Acme does not have sends
  * nothing; two in a minute never name an event alike; one that cannot
- * confirm the routing sends nothing and says why. And a tick sends
+ * confirm the routing sends nothing and says why; `verified` and `forged`
+ * are sent as any other, once their sources are readied. And a tick sends
  * nothing: with nothing open it does not reach the service at all.
  */
 import { expect } from "bun:test";
@@ -53,14 +54,20 @@ it.effect(
           true,
         );
       }
-      // The routing first, then where to send, then one send each.
-      expect(service.calls.slice(0, 4)).toEqual([
+      // The routing first, then where to send, then the verifying
+      // sources' secrets (set, as none are yet) and the destination's
+      // signing secret, then one send each.
+      expect(service.calls.slice(0, 8)).toEqual([
         "routing",
         "applyRouting",
         "ingestOrigin",
         "address",
+        "secrets",
+        "setSourceSecret",
+        "setSourceSecret",
+        "destinationSecret",
       ]);
-      expect(service.calls.slice(4)).toEqual(scenarios.map(() => "send"));
+      expect(service.calls.slice(8)).toEqual(scenarios.map(() => "send"));
       expect(run.fetches).toBe(service.calls.length);
       expect(
         (yield* kept).map((event) => [event.scenario, event.verdict]).sort(),
@@ -90,6 +97,23 @@ it.effect(
 );
 
 it.effect(
+  "one verifying scenario: its source is readied, and one event of it alone is sent",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(DateTime.toEpochMillis(noon));
+      for (const name of ["verified", "forged"]) {
+        const run = yield* Run.fire([name], yield* DateTime.now);
+        expect(run.events.map((event) => event.scenario)).toEqual([name]);
+        expect(run.unsent).toBeNull();
+      }
+      const ledger = yield* Ledger;
+      // Ready, so nothing is noted beside them.
+      expect((yield* ledger.heartbeat).notes.size).toBe(0);
+    }).pipe(Effect.provide(worldOf({ waits: [1, 1] }))),
+  { timeout: 30_000 },
+);
+
+it.effect(
   "a scenario Acme does not have: nothing sent, nothing kept, the service not asked",
   () => {
     const service = recording();
@@ -103,7 +127,7 @@ it.effect(
       if (refused._tag !== "UnknownScenario") return;
       expect(refused.names).toEqual(["nope"]);
       expect(refused.message).toBe(
-        'Acme has no scenario named "nope", so it sent nothing. Its scenarios are steady, fan-out, intact, retry, outage, timeout, exhausted and replay.',
+        'Acme has no scenario named "nope", so it sent nothing. Its scenarios are steady, fan-out, intact, retry, outage, timeout, exhausted, replay, verified and forged.',
       );
       expect(yield* kept).toEqual([]);
       expect(service.calls).toEqual([]);
@@ -140,12 +164,14 @@ it.effect(
     Effect.gen(function* () {
       yield* TestClock.setTime(DateTime.toEpochMillis(noon));
       const run = yield* Run.fire(undefined, yield* DateTime.now);
-      // Two for the routing, two for where to send, four to send with.
+      // Two for the routing, two for where to send, four to send with:
+      // none left over to ready the verifying sources with, so those two
+      // are left out, and say whose failing that is.
       expect(run.events.map((event) => event.scenario)).toEqual(
         scenarios.slice(0, 4).map((scenario) => scenario.name),
       );
       expect(run.unsent).toBe(
-        "Acme could not start sending outage, timeout, exhausted and replay within its fetch budget or in time.",
+        "Acme did not send verified and forged: Acme could not set up its verifying sources, which is Acme's failing, not the service's (its fetches for this run ran out first). Acme could not start sending outage, timeout, exhausted and replay within its fetch budget or in time.",
       );
       expect(yield* kept).toHaveLength(4);
     }).pipe(
@@ -201,6 +227,7 @@ it.effect(
         lastCheckedAt: DateTime.makeUnsafe(
           DateTime.toEpochMillis(noon) + 2 * 60_000,
         ),
+        notes: new Map(),
       });
     }).pipe(Effect.provide(worldOf({ waits: [1, 1], onCall: service.onCall })));
   },

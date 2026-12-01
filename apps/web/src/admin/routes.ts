@@ -97,6 +97,8 @@ export const AdminRoute = Route.union({
   }),
   SignUp: Route.make("/sign-up"),
   Operators: Route.make("/operators"),
+  /** The secrets key's versions, and re-encrypting every environment. */
+  SecretsKey: Route.make("/secrets-key"),
   Log: Route.make("/log", {
     search: {
       before: Schema.optional(OperatorActionId),
@@ -138,6 +140,7 @@ export const ScreenRoute = AdminRoute.subset([
   "Person",
   "SignUp",
   "Operators",
+  "SecretsKey",
   "Log",
   "Canary",
   "CanaryEvent",
@@ -162,6 +165,7 @@ export const tabOf = (
   | "People"
   | "SignUp"
   | "Operators"
+  | "SecretsKey"
   | "Log"
   | "Canary"
   | null => {
@@ -177,6 +181,7 @@ export const tabOf = (
       return "People";
     case "SignUp":
     case "Operators":
+    case "SecretsKey":
     case "Log":
       return route._tag;
     case "Canary":

@@ -1,12 +1,19 @@
 /**
  * `dh apply` makes a config file the environment's routing, and
  * `dh routing` shows what is applied. Both show each source's address
- * whole, host and all, for a person to give a provider.
+ * whole, host and all, for a person to give a provider, and how each
+ * source routing says something of verifies.
+ *
+ * After applying routing in which a source verifies, `dh apply` reads the
+ * sources' overview and warns on stderr of each that has no secret (with
+ * the command that sets one) or is in report mode (`SourcesFormat.ts`).
+ * Routing in which none verifies is applied and printed as it always was,
+ * with no further call.
  */
 import { RoutingGroup } from "@durablehooks/api/Api";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
-import { Effect } from "effect";
+import { Console, Effect, Option } from "effect";
 import { Command, Flag } from "effect/cli";
 import * as ConfigFile from "../ConfigFile.ts";
 import * as DeliveryFormat from "../DeliveryFormat.ts";
@@ -21,6 +28,7 @@ import {
   client,
 } from "../Dh.ts";
 import * as Ingest from "../Ingest.ts";
+import * as SourcesFormat from "../SourcesFormat.ts";
 
 const { endpoints } = RoutingGroup;
 
@@ -29,7 +37,12 @@ const routingFor =
   (api: ApiClient, environmentId: EnvironmentId, local: boolean) =>
   (applied: AppliedRouting) =>
     Effect.map(Ingest.baseOfEnvironment(api, environmentId, local), (ingest) =>
-      DeliveryFormat.routing(applied, ingest),
+      [
+        DeliveryFormat.routing(applied, ingest),
+        ...(applied.appliedAt === null
+          ? []
+          : SourcesFormat.routingSources(applied.definition)),
+      ].join("\n"),
     );
 
 export const apply = Command.make(
@@ -56,10 +69,23 @@ export const apply = Command.make(
       applied,
       routingFor(api, environmentId, where.api.local),
     );
+    // What to do about the sources that verify: on stderr, after the
+    // result. Routing applied is not undone by an overview that could not
+    // be read, so that only goes unsaid.
+    if (SourcesFormat.verifiesIn(applied.definition).size > 0) {
+      const overview = yield* api.sources
+        .list({ params: { environmentId } })
+        .pipe(Effect.option);
+      if (Option.isSome(overview)) {
+        for (const warning of SourcesFormat.applyWarnings(overview.value)) {
+          yield* Console.error(warning);
+        }
+      }
+    }
   }, sessionEnded),
 ).pipe(
   Command.withDescription(
-    "Make a config file the environment's routing, replacing what was there",
+    "Make a config file the environment's routing, replacing what was there, and warn of each source that verifies with no secret, or only reports",
   ),
 );
 
@@ -77,4 +103,8 @@ export const routing = Command.make(
       routingFor(api, environmentId, where.api.local),
     );
   }, sessionEnded),
-).pipe(Command.withDescription("Show the environment's routing"));
+).pipe(
+  Command.withDescription(
+    "Show the environment's routing, and how each of its sources verifies",
+  ),
+);

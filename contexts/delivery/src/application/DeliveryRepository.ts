@@ -117,18 +117,20 @@ export class DeliveryRepository extends Context.Service<
      * Stores each change only where the delivery is still stored as it was
      * `read`: in the same state, with the same claim, schedule and count of
      * attempts. A delivery that changed since is left as it now is, and its
-     * event is not stored. Answers the deliveries that were stored. Either
+     * events are not stored. Answers the deliveries that were stored. Either
      * all of that is stored or none of it is.
      *
      * For a caller that read deliveries, then waited on something outside
      * the environment before writing them: a claim or an attempt that came
      * in meanwhile is kept, not overwritten with what was read before it.
+     * The sweep, around the queue; a hand-out, around signing, where it is
+     * also what lets only one of two hand-outs of a delivery claim it.
      */
     readonly saveIfUnchanged: (
       changes: ReadonlyArray<{
         readonly read: Delivery;
         readonly next: Delivery;
-        readonly event: DeliveryEvent;
+        readonly events: ReadonlyArray<DeliveryEvent>;
       }>,
     ) => Effect.Effect<ReadonlyArray<DeliveryId>, PersistenceError>;
 

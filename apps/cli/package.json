@@ -17,9 +17,11 @@
   "dependencies": {
     "@durablehooks/api": "workspace:*",
     "@durablehooks/delivery": "workspace:*",
+    "@durablehooks/fixtures": "workspace:*",
     "@durablehooks/http": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/routing": "workspace:*",
+    "@durablehooks/signatures": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
     "@effect/platform-bun": "catalog:",
     "effect": "catalog:"

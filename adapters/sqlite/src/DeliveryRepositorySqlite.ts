@@ -492,12 +492,12 @@ export const layer = Layer.effect(
         changed: ReadonlyArray<{
           readonly read: Delivery;
           readonly next: Delivery;
-          readonly event: DeliveryEvent;
+          readonly events: ReadonlyArray<DeliveryEvent>;
         }>,
       ) {
         const withLog = yield* Effect.forEach(changed, (change) =>
           Effect.map(
-            ChangeLog.rows([change.event], { encode: encodeEvent, subjectId }),
+            ChangeLog.rows(change.events, { encode: encodeEvent, subjectId }),
             (logRows) => ({ ...change, logRows }),
           ),
         );

@@ -3,11 +3,17 @@
  * fact the system records, and it never changes: everything that happens to a
  * webhook afterwards (routing, deliveries, attempts, replays) refers back to
  * it.
+ *
+ * Beside what arrived it keeps its verdict (`Verification.ts`), its
+ * caller's reading of whether the sender proved who it is, and whether it
+ * is a test event. A request whose verdict failed under `enforce` is
+ * **held**: it is given no delivery.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { HttpMethod } from "./HttpMethod.ts";
 import { RequestId } from "./RequestId.ts";
+import { isHeld, Verification } from "./Verification.ts";
 
 /**
  * The largest body a request may carry: 5 MiB.
@@ -35,6 +41,26 @@ export const Body = Schema.Uint8Array.check(
 );
 export type Body = typeof Body.Type;
 
+/**
+ * The request's verdict, or `null` when its source does not verify. Absent
+ * from an older server's answer and from every request stored before
+ * verdicts were, which read as `null`; a request made without one has
+ * none.
+ */
+const VerificationField = Schema.NullOr(Verification).pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed(null)),
+  Schema.withConstructorDefault(Effect.succeed(null)),
+);
+
+/**
+ * Whether the request is a test event, sent by Durablehooks itself rather
+ * than by a sender. Read as `false` where it is absent, as `verification`.
+ */
+const TestField = Schema.Boolean.pipe(
+  Schema.withDecodingDefaultKey(Effect.succeed(false)),
+  Schema.withConstructorDefault(Effect.succeed(false)),
+);
+
 /** A request without its body: what a list shows. */
 export class ReceivedRequestSummary extends Schema.Class<ReceivedRequestSummary>(
   "@durablehooks/delivery/ReceivedRequestSummary",
@@ -56,7 +82,14 @@ export class ReceivedRequestSummary extends Schema.Class<ReceivedRequestSummary>
   /** The `content-type` header, when the sender set one. */
   contentType: Schema.NullOr(Schema.String),
   bodySize: Schema.Int,
-}) {}
+  verification: VerificationField,
+  test: TestField,
+}) {
+  /** Failed verification under `enforce`, so given no delivery. */
+  get held(): boolean {
+    return isHeld(this.verification);
+  }
+}
 
 export class ReceivedRequest extends Schema.Class<ReceivedRequest>(
   "@durablehooks/delivery/ReceivedRequest",
@@ -77,7 +110,14 @@ export class ReceivedRequest extends Schema.Class<ReceivedRequest>(
   source: Schema.NullOr(Schema.String),
   headers: Headers,
   body: Body,
+  verification: VerificationField,
+  test: TestField,
 }) {
+  /** Failed verification under `enforce`, so given no delivery. */
+  get held(): boolean {
+    return isHeld(this.verification);
+  }
+
   get summary(): ReceivedRequestSummary {
     return new ReceivedRequestSummary({
       id: this.id,
@@ -89,6 +129,8 @@ export class ReceivedRequest extends Schema.Class<ReceivedRequest>(
       source: this.source,
       contentType: this.headers["content-type"] ?? null,
       bodySize: this.body.byteLength,
+      verification: this.verification,
+      test: this.test,
     });
   }
 }

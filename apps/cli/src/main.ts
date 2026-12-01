@@ -18,7 +18,9 @@
  * API it acted on, so stdout stays exactly the result.
  *
  * `dh send` and `dh tail` are the loop of trying it out: send a webhook to
- * the environment, and watch it arrive and be delivered.
+ * the environment, and watch it arrive and be delivered. `dh trigger`
+ * sends a provider's real-looking event, signed with the source's own
+ * secret.
  *
  * This module only puts the program together: the root command and what it
  * gives every command are in `Dh.ts`, each command in `commands/`, what a
@@ -38,9 +40,12 @@ import { login } from "./commands/Login.ts";
 import { logout } from "./commands/Logout.ts";
 import { requests } from "./commands/Requests.ts";
 import { apply, routing } from "./commands/Routing.ts";
+import { secrets } from "./commands/Secrets.ts";
 import { send } from "./commands/Send.ts";
 import { tail } from "./commands/Tail.ts";
+import { trigger } from "./commands/Trigger.ts";
 import { use } from "./commands/Use.ts";
+import { verify } from "./commands/Verify.ts";
 import { whoami } from "./commands/Whoami.ts";
 import { workspaces } from "./commands/Workspaces.ts";
 import { dh } from "./Dh.ts";
@@ -50,6 +55,8 @@ import * as Stopping from "./Stopping.ts";
 dh.pipe(
   Command.withSubcommands([
     send,
+    trigger,
+    verify,
     tail,
     requests,
     deliveries,
@@ -63,6 +70,7 @@ dh.pipe(
     workspaces,
     environments,
     keys,
+    secrets,
     listen,
     listener,
   ]),

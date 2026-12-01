@@ -30,6 +30,10 @@ import { Api } from "@durablehooks/api/Api";
 import { type Down, Outcome, Take, UpFrame } from "@durablehooks/api/Relay";
 import { principalHeader } from "@durablehooks/environment/PrincipalHeader";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
+import {
+  DestinationName,
+  SourceName,
+} from "@durablehooks/routing/domain/Names";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { InvitationId } from "@durablehooks/tenancy/domain/Invitation";
 import { local as localEnvironment } from "@durablehooks/kernel/EnvironmentId";
@@ -406,6 +410,130 @@ test(
     expect(elsewhere._tag).toBe("Forbidden");
     expect(managing._tag).toBe("Forbidden");
     expect(afterRevoke._tag).toBe("Unauthorized");
+  }),
+  timeout,
+);
+
+test(
+  "an environment's secrets are reached by its workspace's people and its own keys, and nobody else",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const owner = yield* apiAs(apiUrl, yield* ownerToken);
+    const workspace = yield* owner.workspaces.create({
+      payload: { name: "Secrets" },
+    });
+    const [mine, other] = yield* Effect.all(
+      ["production", "staging"].map((name) =>
+        owner.environments.create({
+          params: { workspaceId: workspace.id },
+          payload: { name },
+        }),
+      ),
+    );
+    if (mine === undefined || other === undefined) {
+      return yield* Effect.die(new Error("environments were not created"));
+    }
+    yield* owner.routing.apply({
+      params: { environmentId: mine.id },
+      payload: Schema.decodeUnknownSync(RoutingDefinition)({
+        destinations: { app: { url: "http://localhost:3000/webhooks" } },
+        connections: [{ source: "stripe", destination: "app" }],
+      }),
+    });
+    const [ownKey, otherKey] = yield* Effect.all(
+      [mine, other].map((environment) =>
+        owner.keys.issue({
+          params: { environmentId: environment.id },
+          payload: { name: "ci" },
+        }),
+      ),
+    );
+    if (ownKey === undefined || otherKey === undefined) {
+      return yield* Effect.die(new Error("keys were not issued"));
+    }
+
+    // The newcomer, signed in, is in none of the owner's workspaces.
+    yield* newcomerBrowser;
+    const signedIn = yield* auth(apiUrl, "/sign-in/email", {
+      email: "newcomer@example.com",
+      password,
+    });
+    const { token: newcomerToken } = yield* Schema.decodeUnknownEffect(Token)(
+      yield* signedIn.json,
+    );
+
+    /** How each secret endpoint, on `mine`, refuses `api`: its error's tag. */
+    const everyEndpoint = (api: Effect.Success<ReturnType<typeof apiAs>>) => {
+      const source = {
+        environmentId: mine.id,
+        source: SourceName.make("stripe"),
+      };
+      const destination = {
+        environmentId: mine.id,
+        destination: DestinationName.make("app"),
+      };
+      const tag = <A, E extends { readonly _tag: string }>(
+        call: Effect.Effect<A, E>,
+      ) => Effect.map(Effect.flip(call), (error) => error._tag);
+      return Effect.all([
+        tag(api.secrets.list({ params: { environmentId: mine.id } })),
+        tag(
+          api.secrets.setSource({
+            params: source,
+            payload: { secret: Redacted.make("whsec_not_theirs_to_set") },
+          }),
+        ),
+        tag(api.secrets.removeSource({ params: source })),
+        tag(api.secrets.revealDestination({ params: destination })),
+        tag(api.secrets.rollDestination({ params: destination, payload: {} })),
+      ]);
+    };
+
+    // This environment's own key may: it is how CI sets a secret.
+    const program = yield* apiAs(apiUrl, ownKey.secret);
+    const set = yield* program.secrets.setSource({
+      params: { environmentId: mine.id, source: SourceName.make("stripe") },
+      payload: { secret: Redacted.make("whsec_set_by_ci_7777") },
+    });
+    const revealed = yield* program.secrets.revealDestination({
+      params: {
+        environmentId: mine.id,
+        destination: DestinationName.make("app"),
+      },
+    });
+    expect(set).toMatchObject({ lastFour: "7777", setBy: ownKey.key.id });
+    expect(revealed.setBy).toBe(ownKey.key.id);
+
+    // Another environment's key, a person of another workspace, and
+    // nobody, are refused on every one, and change nothing.
+    const asOtherKey = yield* apiAs(apiUrl, otherKey.secret);
+    const asNewcomer = yield* apiAs(apiUrl, newcomerToken);
+    const asNobody = yield* apiAs(apiUrl);
+    for (const [who, api, refusal] of [
+      ["another environment's key", asOtherKey, "Forbidden"],
+      ["a person of another workspace", asNewcomer, "Forbidden"],
+      ["nobody", asNobody, "Unauthorized"],
+    ] as const) {
+      const refused = yield* everyEndpoint(api);
+      expect([who, ...refused]).toEqual([
+        who,
+        refusal,
+        refusal,
+        refusal,
+        refusal,
+        refusal,
+      ]);
+    }
+
+    const listed = yield* owner.secrets.list({
+      params: { environmentId: mine.id },
+    });
+    expect(
+      listed.map((summary) => [summary.kind, summary.name, summary.lastFour]),
+    ).toEqual([
+      ["source", "stripe", "7777"],
+      ["destination", "app", revealed.lastFour],
+    ]);
   }),
   timeout,
 );

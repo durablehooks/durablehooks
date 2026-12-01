@@ -83,18 +83,43 @@ marks:
 
 One row per hour in each object, a column per meter:
 
-| Meter            | Counts                                          | Billable?       |
-| ---------------- | ----------------------------------------------- | --------------- |
-| `requests`       | Webhooks accepted and stored.                   | The candidate.  |
-| `request_bytes`  | The bodies of those, in bytes.                  | Recorded.       |
-| `attempts`       | Attempts the dispatcher made, a retry included. | Recorded.       |
-| `relay_attempts` | Attempts a machine running `dh listen` made.    | Recorded.       |
-| `delivered`      | Deliveries settled as delivered.                | No: for health. |
-| `failed`         | Deliveries settled as failed.                   | No: for health. |
+| Meter               | Counts                                          | Billable?       |
+| ------------------- | ----------------------------------------------- | --------------- |
+| `requests`          | Webhooks accepted and stored, or released.      | The candidate.  |
+| `request_bytes`     | The bodies of those, in bytes.                  | Recorded.       |
+| `attempts`          | Attempts the dispatcher made, a retry included. | Recorded.       |
+| `relay_attempts`    | Attempts a machine running `dh listen` made.    | Recorded.       |
+| `delivered`         | Deliveries settled as delivered.                | No: for health. |
+| `failed`            | Deliveries settled as failed.                   | No: for health. |
+| `requests_rejected` | Webhooks stored and held by verification.       | Not decided.    |
 
 A webhook refused (paused, unknown address, too large) is never stored, so
 it is not counted. A delivery the sweep fails as `Unreachable` counts as
 `failed` and as no attempt: nothing was sent.
+
+A webhook held by verification (docs/signatures.md: it failed its check
+under `enforce`, and is stored and given no delivery) is counted on
+`requests_rejected` alone, in the transaction that stores it, and not on
+`requests` or `request_bytes`, so billing can leave it out. One that
+failed its check under `report` was delivered, and counts as any other.
+The meter begins with the migration that added it (`source_verdicts`),
+and nothing before it is counted again. The ledger, the meter Worker and
+the admin API's usage reads carry it as they carry any name.
+
+A held webhook checked again and released (its check passed once its
+source's secret was right, or its source no longer holds what fails) is
+delivered then, so it is counted then: one on `requests` and its body on
+`request_bytes`, in the hour it was released, in the transaction that
+gives it its deliveries. Its `requests_rejected`, counted in the hour it
+arrived, stays: it was held then. A held webhook checked again and still
+held adds nothing.
+
+A test event (`dh trigger`, the dashboard's **Send test event**) is sent
+by Durablehooks itself, so its request is counted on none of `requests`,
+`request_bytes` and `requests_rejected`, whatever its verdict, held or
+released. The attempts made delivering it are real sends to the
+customer's destination, and are counted on `attempts`, `relay_attempts`,
+`delivered` and `failed` as any are.
 
 Which meters are billed, and at what price, is not in the schema. Every
 meter is recorded the same way, so the choice can be made, or changed,

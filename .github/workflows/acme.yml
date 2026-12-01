@@ -108,10 +108,12 @@ jobs:
         env:
           ACME_URL: ${{ steps.deploy.outputs.url }}
         run: |
-          # One event of every scenario, eight webhooks into Acme's own
+          # One event of every scenario, ten webhooks into Acme's own
           # environment: a deploy that cannot send (a refused key, routing
           # it cannot apply, ingest not found) fails here, not when someone
-          # next runs it. Never re-sent on failure: ingest does not
+          # next runs it. A service that does not verify sources yet is
+          # sent the other eight, and `unsent` says why: that is not a
+          # failure. Never re-sent on failure: ingest does not
           # deduplicate. What it sent is checked by the cron from now on,
           # and shown in the control plane.
           # Its answer is kept in a file, so a refusal's own words are

@@ -25,3 +25,8 @@ export const CanaryTag = Query.Tag("canary");
  * does writes it; usage queries read it again on their own, every minute.
  */
 export const UsageTag = Query.Tag("usage");
+/**
+ * The secrets key's versions the service runs with. Only a deploy changes
+ * them, so nothing an operator does here invalidates it but asking again.
+ */
+export const SecretsKeyTag = Query.Tag("secrets-key");

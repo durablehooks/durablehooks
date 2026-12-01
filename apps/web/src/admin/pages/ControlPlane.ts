@@ -42,6 +42,7 @@ import { OperatorsPage } from "./operators/OperatorsPage.ts";
 import { OverviewPage } from "./overview/OverviewPage.ts";
 import { PeoplePage } from "./people/PeoplePage.ts";
 import { PersonPage } from "./people/PersonPage.ts";
+import { SecretsKeyPage } from "./secrets-key/SecretsKeyPage.ts";
 import { SignUpPage } from "./signup/SignUpPage.ts";
 import { WorkspacePage } from "./workspaces/WorkspacePage.ts";
 import { WorkspacesPage } from "./workspaces/WorkspacesPage.ts";
@@ -83,6 +84,7 @@ export const tabs = [
   ["People", "People"],
   ["SignUp", "Sign-up"],
   ["Operators", "Operators"],
+  ["SecretsKey", "Secrets key"],
   ["Log", "Log"],
   ["Canary", "Canary"],
 ] as const;
@@ -237,6 +239,8 @@ export const ControlPlaneNoDeps = Html.component({
           return SignUpPage(h, { key, props: { now } });
         case "Operators":
           return OperatorsPage(h, { key, props: { now } });
+        case "SecretsKey":
+          return SecretsKeyPage(h, { key, props: {} });
         case "Log":
           return LogPage(h, { key, props: { route, now } });
         case "Canary":

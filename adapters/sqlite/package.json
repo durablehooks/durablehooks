@@ -14,12 +14,14 @@
     "@durablehooks/delivery": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/routing": "workspace:*",
+    "@durablehooks/signatures": "workspace:*",
     "@durablehooks/usage": "workspace:*",
     "@effect/sql-sqlite-bun": "catalog:",
     "drizzle-orm": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {
+    "@durablehooks/secrets-store": "workspace:*",
     "@durablehooks/testing": "workspace:*",
     "@types/bun": "catalog:",
     "drizzle-kit": "catalog:"

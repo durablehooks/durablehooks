@@ -9,6 +9,13 @@
  * attempts out: they are attempts, not deliveries, and a stack of the two
  * would count one delivery several times.
  *
+ * Where a source verifies, held webhooks (stored, failed verification,
+ * given no delivery) are a figure of their own beside the others, with
+ * how many are held now; the chart, which counts deliveries, names them in
+ * each bar's words and draws none. A source that verifies with no secret,
+ * or everything from which failed verification in the last day, has a
+ * banner above everything, which leads to its screen.
+ *
  * On the person's own local environment it also says how to connect a
  * machine, while none is listening (`components/ConnectMachine.ts`, its
  * rules in `domain/Local.ts`): the steps, as the screen's only content
@@ -67,7 +74,10 @@ import * as Format from "#lib/format";
 import { GetActivity } from "../../queries/GetActivity.ts";
 import { GetPresence } from "../../queries/GetPresence.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
+import { GetSources } from "../../queries/GetSources.ts";
 import { ListDeliveries } from "../../queries/ListDeliveries.ts";
+import * as SourceSetup from "../../domain/SourceSetup.ts";
+import { Banner } from "#ui/banner";
 import { AppRoute, href } from "../../routes.ts";
 
 const OverviewRoute = AppRoute.subset(["Overview"]);
@@ -151,6 +161,14 @@ export const OverviewPageNoDeps = Html.component({
           ? undefined
           : { environmentId: props.route.params.environmentId },
     },
+    // How its sources verify: whether held webhooks are worth a figure, and
+    // what needs a banner.
+    sources: {
+      query: GetSources,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+      }),
+    },
   },
 }).make({
   init: () => ({}),
@@ -165,6 +183,55 @@ export const OverviewPageNoDeps = Html.component({
     /** A link in a card's head to the screen that shows all of it. */
     const more = buttonVariants({ variant: "outline", size: "sm" });
 
+    const sourcesNow = AsyncResult.isSuccess(h.queries.sources)
+      ? h.queries.sources.value.sources
+      : [];
+    const verifying = sourcesNow.some((source) => source.verify !== null);
+
+    /**
+     * A banner for each source that needs a person now: one that verifies
+     * with no secret, or everything from which fails verification. Each
+     * leads to the source's screen, where it is put right.
+     */
+    const alerts = () =>
+      sourcesNow.flatMap((source) => {
+        const alert = SourceSetup.alertOf(source);
+        return alert === undefined || alert._tag === "Held"
+          ? []
+          : [
+              Banner(h, { variant: "destructive", class: cn("items-start") })
+                .key(source.name)
+                .attrs({ role: "status", "data-slot": "source-alert" })
+                .children(
+                  Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
+                  h.span
+                    .class(cn("min-w-0 flex-1"))
+                    .children(SourceSetup.alertText(source, alert)),
+                  h.a
+                    .class(
+                      buttonVariants({
+                        variant: "outline",
+                        size: "sm",
+                        class: cn("-my-1"),
+                      }),
+                    )
+                    .attr(
+                      "href",
+                      href(
+                        AppRoute.Source({
+                          params: { environmentId, source: source.name },
+                        }),
+                      ),
+                    )
+                    .children(
+                      alert._tag === "Unsecured"
+                        ? "Set its secret"
+                        : `Open ${source.name}`,
+                    ),
+                ),
+            ];
+      });
+
     const tiles = (activity: Activity) => {
       const settled = activity.delivered + activity.failed;
       const change = Format.change(activity.received, activity.receivedBefore);
@@ -175,7 +242,16 @@ export const OverviewPageNoDeps = Html.component({
         activity.retried === 0
           ? null
           : `${Format.count(activity.retried)} ${activity.retried === 1 ? "attempt" : "attempts"} retried`;
-      return Stats(h, { class: cn("mb-4") }).children(
+      const heldNow = sourcesNow.reduce(
+        (sum, source) => sum + source.heldNow.count,
+        0,
+      );
+      // The backlog held now is said whatever the window held, and after
+      // verification was turned off too.
+      const withHeld = verifying || activity.held > 0 || heldNow > 0;
+      return Stats(h, {
+        class: cn("mb-4", withHeld && "grid-cols-5 max-md:grid-cols-2"),
+      }).children(
         Stat(h, {
           label: "Requests received",
           value: Format.count(activity.received),
@@ -209,6 +285,19 @@ export const OverviewPageNoDeps = Html.component({
                   .filter((part) => part !== null)
                   .join(" · "),
         }),
+        withHeld &&
+          Stat(h, {
+            label: "Held",
+            value: Format.count(activity.held),
+            class: cn("max-md:col-span-2"),
+            note:
+              heldNow > 0
+                ? `${Format.count(heldNow)}${sourcesNow.some((source) => source.heldNow.more) ? "+" : ""} held now, to check again`
+                : activity.held === 0
+                  ? // A webhook failed in report mode is delivered, not held.
+                    "No webhooks held in this window"
+                  : "Failed verification, not delivered",
+          }),
         Stat(h, {
           label: "Median response",
           value:
@@ -253,7 +342,9 @@ export const OverviewPageNoDeps = Html.component({
           ChartBars(h, { label: title }).children(
             steps.map((step) =>
               ChartBar(h, {
-                label: `${stepLabel(window, step)} UTC: ${Format.count(step.delivered)} delivered, ${Format.count(step.failed)} failed`,
+                // Held webhooks are requests, not deliveries, so they are
+                // not drawn in a bar of deliveries: the bar says them.
+                label: `${stepLabel(window, step)} UTC: ${Format.count(step.delivered)} delivered, ${Format.count(step.failed)} failed${step.held > 0 ? `, ${Format.count(step.held)} held by verification` : ""}`,
               })
                 .key(DateTime.formatIso(step.at))
                 .children(
@@ -392,17 +483,28 @@ export const OverviewPageNoDeps = Html.component({
                         Code(h).children(Format.count(source.received)),
                       ),
                       TableCell(h, { align: "end" }).children(
-                        settled === 0
-                          ? Status(h, {
-                              class: cn("text-faint-foreground"),
-                            }).children(Dot(h, { tone: "none" }), "Not routed")
-                          : Status(h).children(
-                              Dot(h, {
-                                tone:
-                                  source.failed > 0 ? "destructive" : "success",
-                              }),
-                              Format.percent(source.delivered, settled),
-                            ),
+                        // Held webhooks were routed, and given no delivery.
+                        settled === 0 && source.held > 0
+                          ? Status(h).children(
+                              Dot(h, { tone: "destructive" }),
+                              `${Format.count(source.held)} held`,
+                            )
+                          : settled === 0
+                            ? Status(h, {
+                                class: cn("text-faint-foreground"),
+                              }).children(
+                                Dot(h, { tone: "none" }),
+                                "Not routed",
+                              )
+                            : Status(h).children(
+                                Dot(h, {
+                                  tone:
+                                    source.failed > 0
+                                      ? "destructive"
+                                      : "success",
+                                }),
+                                Format.percent(source.delivered, settled),
+                              ),
                       ),
                     );
                 }),
@@ -510,6 +612,7 @@ export const OverviewPageNoDeps = Html.component({
 
     /** The screen as every environment has it. */
     const ordinary = (activity: Activity, empty: boolean) => [
+      ...alerts(),
       tiles(activity),
       empty ? firstWebhook() : chart(activity),
       h.div
@@ -616,5 +719,6 @@ export const OverviewPage = OverviewPageNoDeps.pipe(
     ListDeliveries.layer,
     GetPresence.layer,
     GetRouting.layer,
+    GetSources.layer,
   ]),
 );

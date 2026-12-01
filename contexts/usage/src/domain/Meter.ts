@@ -24,6 +24,12 @@ export const meters = [
   "delivered",
   /** Deliveries settled as failed, the sweep's giving up included. */
   "failed",
+  /**
+   * Webhooks stored and held by verification (docs/signatures.md): not
+   * counted in `requests` or `request_bytes`, so billing can leave them
+   * out.
+   */
+  "requests_rejected",
 ] as const;
 
 export const Meter = Schema.Literals(meters);

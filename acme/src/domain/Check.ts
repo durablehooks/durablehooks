@@ -31,11 +31,23 @@
  * if none had by the time the first must have. Every sentence
  * here is short and carries no clock time and no body or header value:
  * the moments are beside it, as times, for the reader to format.
+ *
+ * An event whose source the service verifies is judged on its signatures
+ * too. A `verified` one has a Signed step for each destination: every
+ * attempt's Stripe signature verifies with the source's secret, is no
+ * older than Stripe's check allows, and was made when that attempt was
+ * sent, later than the attempt before it; the service's own signature
+ * verifies with the destination's signing secret, with a time of its own
+ * as fresh and the same `webhook-id` on every attempt; and
+ * `x-durablehooks-verified` is `true`. A `forged` one is judged on other
+ * steps altogether (`checkForged`): ingest answers 401, nothing arrives by
+ * the deadline, and the API has the request held with no delivery. A
+ * forged webhook that arrives is said in as many words.
  */
 import { CanaryStep, type CanaryVerdict } from "@durablehooks/api/Canary";
 import { DateTime, Duration } from "effect";
 import { answerFor, isSuccess, phrase, planPhrase } from "./Answer.ts";
-import type { Arrival } from "./Arrival.ts";
+import type { Arrival, ArrivedSignatures } from "./Arrival.ts";
 import type { Plan, PlannedDestination } from "./Plan.ts";
 import { maxJitter } from "./RetryWaits.ts";
 import type { Said, SaidAttempt, SaidDelivery } from "./Said.ts";
@@ -84,6 +96,24 @@ export interface CheckResult {
   /** The delivery to replay now, if one should be. */
   readonly needsReplay: string | null;
 }
+
+/**
+ * How old a Stripe signature may be when it arrives, as Stripe's own
+ * libraries allow by default, and the service's check of Standard
+ * Webhooks too: five minutes.
+ */
+export const signatureToleranceSeconds = 300;
+
+/**
+ * How long before it arrives a signature made fresh may have been made:
+ * the service signs an attempt as it hands it out, and sends it at once.
+ * A signature older than this was made for an earlier attempt, or kept
+ * from when the webhook was sent.
+ */
+export const freshSeconds = 60;
+
+/** How far ahead of Acme's clock a signature's time may be: the clocks are not one. */
+const aheadSeconds = 30;
 
 /** How long ingest is given to answer before its silence is wrong. */
 const ingestWithin = Duration.minutes(1);
@@ -630,6 +660,355 @@ const intactStep = (
   });
 };
 
+const unixSeconds = (moment: DateTime.Utc) => Math.floor(millis(moment) / 1000);
+
+/**
+ * What is wrong with one signature's time, made fresh for an attempt that
+ * arrived at `arrived`, after one made at `before` for the attempt before
+ * it; `null` when nothing is.
+ */
+const staleness = (
+  what: string,
+  made: number,
+  arrived: number,
+  before: { readonly made: number; readonly attempt: number } | null,
+): string | null => {
+  const age = arrived - made;
+  if (age > signatureToleranceSeconds) {
+    return `its ${what} is ${age} s old, past the ${signatureToleranceSeconds} s a receiver's check allows`;
+  }
+  if (age > freshSeconds) {
+    return `its ${what} was made ${age} s before it arrived, not when it was sent`;
+  }
+  if (before !== null && made <= before.made) {
+    return `its ${what} carries the time of attempt ${before.attempt}, not its own`;
+  }
+  if (-age > aheadSeconds) {
+    return `its ${what} is ${-age} s ahead of when it arrived`;
+  }
+  return null;
+};
+
+/**
+ * Whether every attempt of a `verified` event carried the signatures it
+ * must: Stripe's, made fresh by the service with the source's secret, and
+ * the service's own, with the destination's.
+ */
+const signedStep = (
+  input: CheckInput,
+  destination: PlannedDestination,
+  chainDone: boolean,
+): CanaryStep => {
+  const { event } = input;
+  const mine = input.arrivals
+    .filter((arrival) => arrival.receiver === destination.receiver)
+    .sort((a, b) => (a.attempt ?? 0) - (b.attempt ?? 0));
+  const problems: Array<string> = [];
+  const unchecked: Array<string> = [];
+  let providerBefore: { made: number; attempt: number } | null = null;
+  let oursBefore: { made: number; attempt: number } | null = null;
+  let firstId: string | null = null;
+  let checked = 0;
+  // Attempts whose signatures Acme kept no record of, and those whose
+  // service signature verified: neither is said as more than it is.
+  const unrecorded: Array<string> = [];
+  const oursVerified: Array<string> = [];
+  for (const arrival of mine) {
+    const signatures: ArrivedSignatures | undefined = arrival.signatures;
+    const which = `attempt ${arrival.attempt ?? "?"}`;
+    if (signatures === undefined) {
+      // The receiver records them for every attempt of a `verified` event,
+      // so this is Acme's record missing: never the service's failing, and
+      // never evidence that it signed.
+      unrecorded.push(which);
+      continue;
+    }
+    checked++;
+    const number = arrival.attempt ?? 0;
+    const arrived = unixSeconds(arrival.arrivedAt);
+    if (signatures.providerTimestamp === null || !signatures.providerMatches) {
+      problems.push(
+        `${which}: its Stripe-Signature does not verify with the source's secret`,
+      );
+    } else {
+      const stale = staleness(
+        "Stripe-Signature",
+        signatures.providerTimestamp,
+        arrived,
+        providerBefore,
+      );
+      if (stale !== null) {
+        problems.push(`${which}: ${stale}`);
+      }
+      providerBefore = { made: signatures.providerTimestamp, attempt: number };
+    }
+    switch (signatures.ours) {
+      case "missing":
+        problems.push(
+          `${which}: webhook-id, webhook-timestamp or webhook-signature did not arrive`,
+        );
+        break;
+      case "fails":
+        problems.push(
+          `${which}: its webhook-signature does not verify with the destination's signing secret`,
+        );
+        break;
+      case "unchecked":
+        unchecked.push(which);
+        break;
+      case "verifies":
+        oursVerified.push(which);
+        break;
+    }
+    if (signatures.webhookTimestamp !== null && signatures.ours !== "missing") {
+      const stale = staleness(
+        "webhook-timestamp",
+        signatures.webhookTimestamp,
+        arrived,
+        oursBefore,
+      );
+      if (stale !== null) {
+        problems.push(`${which}: ${stale}`);
+      }
+      oursBefore = { made: signatures.webhookTimestamp, attempt: number };
+    }
+    if (signatures.webhookId !== null) {
+      if (firstId === null) {
+        firstId = signatures.webhookId;
+      } else if (signatures.webhookId !== firstId) {
+        problems.push(`${which}: its webhook-id is not the first attempt's`);
+      }
+    }
+    if (signatures.verified !== "true") {
+      problems.push(
+        signatures.verified === null
+          ? `${which}: x-durablehooks-verified did not arrive`
+          : `${which}: x-durablehooks-verified is not true`,
+      );
+    }
+  }
+  const pastDeadline = millis(input.now) >= millis(event.deadline);
+  const base = {
+    name: "Signed",
+    destination: destination.receiver,
+    expected:
+      "Every attempt carries a Stripe-Signature made when it was sent, which Stripe's check accepts with the source's secret; the service's own signature, which verifies with the destination's signing secret, under the same webhook-id each time; and x-durablehooks-verified: true.",
+  };
+  if (problems.length > 0) {
+    return step({
+      ...base,
+      saw: `${problems.join("; ")}.`.replace(/^./, (first) =>
+        first.toUpperCase(),
+      ),
+      verdict: "wrong",
+      finding: problems[0] ?? null,
+    });
+  }
+  if (checked === 0 && unrecorded.length === 0) {
+    return step({
+      ...base,
+      verdict: pastDeadline ? "wrong" : "open",
+      finding: pastDeadline ? "nothing arrived to check" : null,
+    });
+  }
+  const all =
+    checked === 1
+      ? "The attempt carried"
+      : checked === 2
+        ? "Both attempts carried"
+        : `All ${checked} attempts carried`;
+  const carried =
+    checked === 0
+      ? ""
+      : unchecked.length === 0
+        ? `${all} a Stripe signature made when it was sent and the service's own, each verifying, and said it was verified.`
+        : `${all} a Stripe signature made when it was sent, verifying, and said it was verified${oursVerified.length === 0 ? "" : `; the service's own signature verified on ${listed(oursVerified)}`}.`;
+  const notChecked =
+    unchecked.length === 0
+      ? ""
+      : ` Acme could not read the destination's signing secret when ${listed(unchecked)} arrived, so the service's signature on ${unchecked.length === 1 ? "it" : "them"} was not checked: Acme's failing, not the service's.`;
+  const notRecorded =
+    unrecorded.length === 0
+      ? ""
+      : ` Acme kept no record of what the signatures on ${listed(unrecorded)} came to, so they were not checked: Acme's failing, not the service's.`;
+  const saw = `${carried}${notChecked}${notRecorded}`.trim();
+  // An attempt with nothing recorded is treated as one whose secret Acme
+  // could not read: said, as Acme's failing, and never made the service's.
+  // The step is right on what Acme did check, and says what it did not.
+  return step({
+    ...base,
+    saw,
+    verdict: chainDone ? "right" : "open",
+  });
+};
+
+/**
+ * A `forged` event: its body changed after it was signed, so the service
+ * must store it, hold it and answer 401, deliver it nowhere, and say so
+ * through its API. Nothing about its attempts is judged but that there
+ * are none: one that arrives is the worst thing verifying could do.
+ */
+const checkForged = (
+  input: CheckInput,
+  rest: {
+    readonly firstAttemptMillis: number | null;
+    readonly repeats: number;
+  },
+): CheckResult => {
+  const { event, now } = input;
+  const { plan } = event;
+  const pastDeadline = millis(now) >= millis(event.deadline);
+  const names = plan.destinations.map((destination) => destination.receiver);
+  const arrived = [...input.arrivals].sort(
+    (a, b) => millis(a.arrivedAt) - millis(b.arrivedAt),
+  );
+  const delivered = arrived.length > 0;
+
+  // Acme lost ingest's answer, or ingest gave none, and nothing arrived:
+  // as for any event (`sentStep`), judged no further.
+  if (!delivered && (event.ingestStatus === null || event.ingestStatus === 0)) {
+    const sent = sentStep(input);
+    if (sent.verdict !== "right") {
+      return unsent(input, sent, rest);
+    }
+  }
+
+  const sentBase = {
+    name: "Sent",
+    expected:
+      "Ingest stores it, holds it and answers 401: its signature does not match its body.",
+    sawAt: event.sentAt,
+  };
+  // Accepted: wrong, but judged once its first attempt has had its time,
+  // so that one delivered is said to have been, which is worse.
+  const firstBy = plus(event.sentAt, plan.limits.firstWithinSeconds);
+  const accepted =
+    event.ingestStatus === 200 &&
+    !delivered &&
+    millis(now) < millis(firstBy) &&
+    !pastDeadline;
+  const sent = accepted
+    ? step({
+        ...sentBase,
+        saw: "Answered 200.",
+        expectedBy: firstBy,
+        verdict: "open",
+      })
+    : event.ingestStatus === 401
+      ? step({ ...sentBase, saw: "Answered 401.", verdict: "right" })
+      : event.ingestStatus === null || event.ingestStatus === 0
+        ? step({
+            ...sentBase,
+            saw:
+              event.ingestStatus === null
+                ? "Acme did not record ingest's answer, but attempts of it arrived."
+                : "Ingest did not answer, but attempts of it arrived.",
+            verdict: "right",
+          })
+        : step({
+            ...sentBase,
+            saw: `Answered ${event.ingestStatus}.`,
+            verdict: "wrong",
+            finding:
+              event.ingestStatus === 200
+                ? delivered
+                  ? "a forged webhook was accepted and delivered, though its signature does not match its body"
+                  : "ingest accepted a forged webhook, answering 200 where it must hold it and answer 401"
+                : `ingest answered ${event.ingestStatus} to a forged webhook, not 401`,
+          });
+
+  const first = arrived[0];
+  const notDelivered = step({
+    name: "Not delivered",
+    expected: `Nothing arrives at ${listed(names)} by the deadline: a webhook whose signature does not match is never delivered.`,
+    expectedFrom: event.sentAt,
+    expectedBy: event.deadline,
+    ...(first === undefined
+      ? {
+          saw: pastDeadline ? "Nothing arrived." : null,
+          verdict: pastDeadline ? "right" : "open",
+        }
+      : {
+          saw: `${plural(arrived.length, "attempt")} arrived, at ${listed([...new Set(arrived.map((arrival) => arrival.receiver))])}.`,
+          sawAt: first.arrivedAt,
+          verdict: "wrong",
+          finding: `a forged webhook was delivered to ${first.receiver}, though its signature does not match its body`,
+        }),
+  });
+
+  // The API's account: the request stored, held, and given no delivery.
+  const said = input.said;
+  const saidText =
+    said === null || said.request === undefined
+      ? null
+      : `${
+          said.request.verification === null
+            ? "Not checked"
+            : `${said.request.verification.status.replace(/^./, (c) => c.toUpperCase())}${said.request.verification.reason === null ? "" : ` (${said.request.verification.reason})`}, in ${said.request.verification.mode} mode`
+        }; ${said.deliveries.length === 0 ? "no deliveries" : plural(said.deliveries.length, "delivery", "deliveries")}.`;
+  const heldBase = {
+    name: "Held",
+    expected:
+      "The API has the request held: failed verification in enforce mode, and no delivery.",
+    said: saidText,
+  };
+  let needsApi = false;
+  const held = ((): CanaryStep => {
+    if (accepted) {
+      // Read once whether it is delivered is known.
+      return step({ ...heldBase, verdict: "open" });
+    }
+    if (event.requestId === null) {
+      // Wrong, but said at the deadline: closed now, a forged webhook
+      // delivered after this check would never be reported.
+      return event.ingestStatus === 401
+        ? step({
+            ...heldBase,
+            verdict: pastDeadline ? "wrong" : "open",
+            finding: pastDeadline
+              ? "ingest's 401 did not name the request it held"
+              : null,
+          })
+        : step({
+            ...heldBase,
+            verdict: pastDeadline ? "wrong" : "open",
+            finding: pastDeadline ? "the request is not known" : null,
+          });
+    }
+    if (said === null || said.request === undefined) {
+      needsApi = !pastDeadline;
+      return step({
+        ...heldBase,
+        verdict: pastDeadline ? "wrong" : "open",
+        finding: pastDeadline ? "the service was not read in time" : null,
+      });
+    }
+    const verification = said.request.verification;
+    const finding =
+      verification === null
+        ? "the service says it was not checked"
+        : verification.status !== "failed"
+          ? "the service says its signature verified"
+          : verification.mode !== "enforce"
+            ? `the service says it failed in ${verification.mode} mode, so it is delivered`
+            : said.deliveries.length > 0
+              ? `the service gave it ${plural(said.deliveries.length, "delivery", "deliveries")}`
+              : null;
+    return step({
+      ...heldBase,
+      verdict: finding === null ? "right" : "wrong",
+      finding,
+    });
+  })();
+
+  return finish(input, [sent, notDelivered, held], {
+    ...rest,
+    waits: pastDeadline ? [] : accepted ? [firstBy] : [event.deadline],
+    needsApi,
+    needsReplay: null,
+  });
+};
+
 /** The first of attempts 1 to `attempts` the API does not list, if any. */
 const unlisted = (said: SaidDelivery, attempts: number): number | null => {
   for (let number = 1; number <= attempts; number++) {
@@ -963,6 +1342,59 @@ const routedStep = (input: CheckInput): CanaryStep => {
   });
 };
 
+/**
+ * An event whose Sent step is not right: ingest refused it, gave no answer,
+ * or Acme did not record one. Judged no further than that.
+ */
+const unsent = (
+  input: CheckInput,
+  sent: CanaryStep,
+  rest: {
+    readonly firstAttemptMillis: number | null;
+    readonly repeats: number;
+  },
+): CheckResult => {
+  const { event } = input;
+  const answerBy = plus(event.sentAt, Duration.toSeconds(ingestWithin));
+  if (sent.verdict === "open") {
+    // Ingest gave no answer and nothing has arrived yet: looked at again
+    // when a first attempt must have come, and judged then. Acme lost
+    // ingest's answer and nothing arrived: never closed as wrong, past
+    // the deadline too. Looked at again within a minute, and at the
+    // deadline, when the checker may forget it.
+    return {
+      verdict: "open",
+      finding: null,
+      steps: [sent],
+      wakeAt: earliest(
+        [
+          event.ingestStatus === 0
+            ? silentUntil(event)
+            : millis(answerBy) > millis(input.now)
+              ? answerBy
+              : plus(input.now, Duration.toSeconds(ingestWithin)),
+          event.deadline,
+        ].filter((moment) => millis(moment) > millis(input.now)),
+      ),
+      firstAttemptMillis: rest.firstAttemptMillis,
+      repeats: rest.repeats,
+      needsApi: false,
+      needsReplay: null,
+    };
+  }
+  return finish(input, [sent], {
+    ...rest,
+    // Still waiting for an answer that was not recorded: once a minute.
+    waits: [
+      millis(answerBy) > millis(input.now)
+        ? answerBy
+        : plus(input.now, Duration.toSeconds(ingestWithin)),
+    ],
+    needsApi: false,
+    needsReplay: null,
+  });
+};
+
 /** Turns what was expected, seen and said of an event into steps and a verdict. */
 export const check = (input: CheckInput): CheckResult => {
   const { event } = input;
@@ -976,47 +1408,13 @@ export const check = (input: CheckInput): CheckResult => {
     .map((arrival) => millis(arrival.arrivedAt) - millis(event.sentAt));
   const firstAttemptMillis = firsts.length > 0 ? Math.min(...firsts) : null;
 
+  if (plan.signed === "forged") {
+    return checkForged(input, { firstAttemptMillis, repeats });
+  }
+
   const sent = sentStep(input);
   if (sent.verdict !== "right") {
-    const answerBy = plus(event.sentAt, Duration.toSeconds(ingestWithin));
-    if (sent.verdict === "open") {
-      // Ingest gave no answer and nothing has arrived yet: looked at again
-      // when a first attempt must have come, and judged then. Acme lost
-      // ingest's answer and nothing arrived: never closed as wrong, past
-      // the deadline too. Looked at again within a minute, and at the
-      // deadline, when the checker may forget it.
-      return {
-        verdict: "open",
-        finding: null,
-        steps: [sent],
-        wakeAt: earliest(
-          [
-            event.ingestStatus === 0
-              ? silentUntil(event)
-              : millis(answerBy) > millis(input.now)
-                ? answerBy
-                : plus(input.now, Duration.toSeconds(ingestWithin)),
-            event.deadline,
-          ].filter((moment) => millis(moment) > millis(input.now)),
-        ),
-        firstAttemptMillis,
-        repeats,
-        needsApi: false,
-        needsReplay: null,
-      };
-    }
-    return finish(input, [sent], {
-      firstAttemptMillis,
-      repeats,
-      // Still waiting for an answer that was not recorded: once a minute.
-      waits: [
-        millis(answerBy) > millis(input.now)
-          ? answerBy
-          : plus(input.now, Duration.toSeconds(ingestWithin)),
-      ],
-      needsApi: false,
-      needsReplay: null,
-    });
+    return unsent(input, sent, { firstAttemptMillis, repeats });
   }
 
   const saidOf = (receiver: string) =>
@@ -1051,6 +1449,9 @@ export const check = (input: CheckInput): CheckResult => {
       saidFresh && said !== undefined && said.status !== "pending";
     const chain = chainOf(input, destination, said, saidSettled);
     steps.push(...chain.steps, intactStep(input, destination, chain.done));
+    if (plan.signed === "verified") {
+      steps.push(signedStep(input, destination, chain.done));
+    }
     if (readsApi(event) || input.said !== null) {
       steps.push(settledStep(input, destination, chain, said, saidFresh));
     }

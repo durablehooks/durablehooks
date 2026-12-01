@@ -1,9 +1,16 @@
 /**
  * The Requests screen: every webhook the environment received, newest
- * first, narrowed by source, by what became of its deliveries, and by time.
+ * first, narrowed by source, by its verdict, by what became of its
+ * deliveries, and by time.
+ *
+ * Each row is marked with its verdict (verified, held, or failed and
+ * delivered anyway; nothing when it was not checked) and as a test event
+ * when it is one. A held request has no deliveries, and says it is held
+ * where they would be, never "Not routed".
  */
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
-import type { RequestListItem } from "@durablehooks/delivery/application/RequestPage";
+import type { RequestListEntry } from "@durablehooks/api/Verdicts";
+import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Schema } from "effect";
@@ -11,6 +18,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Code, Method } from "#ui/code";
 import { Page, PageHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
+import { Dot, Status } from "#ui/status";
 import {
   RowLink,
   Table,
@@ -29,6 +37,7 @@ import {
   Freshness,
   Problem,
 } from "../../components/Parts.ts";
+import { TestMark, VerdictMark } from "../../components/Verification.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Format from "#lib/format";
 import * as Since from "../../domain/Since.ts";
@@ -42,10 +51,19 @@ const RequestsRoute = AppRoute.subset(["Requests"]);
 export const RequestsPageMessage = UiSchema.TaggedEnum({
   SelectedSource: { source: Schema.String },
   SelectedDeliveries: { deliveries: Schema.String },
+  SelectedVerification: { verification: Schema.String },
   SelectedSince: { since: Schema.String },
 });
 
 const isDeliveriesFilter = Schema.is(DeliveriesFilter);
+const isVerificationFilter = Schema.is(VerificationFilter);
+
+const verificationChoices = [
+  { value: "", label: "Any" },
+  { value: "verified", label: "Verified" },
+  { value: "failed", label: "Failed" },
+  { value: "none", label: "Not checked" },
+];
 const isSince = Schema.is(Since.Since);
 
 const deliveriesChoices = [
@@ -108,6 +126,20 @@ export const RequestsPageNoDeps = Html.component({
           { history: "push" },
         ).pipe(Command.asNoop),
       ),
+    SelectedVerification: ($, { verification }) =>
+      $.run(
+        Router.patchSearch(
+          AppRoute,
+          $.props.route,
+          {
+            verification: isVerificationFilter(verification)
+              ? verification
+              : undefined,
+            before: undefined,
+          },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
     SelectedSince: ($, { since }) =>
       $.run(
         Router.patchSearch(
@@ -126,6 +158,7 @@ export const RequestsPageNoDeps = Html.component({
     const narrowed =
       search.source !== undefined ||
       search.deliveries !== undefined ||
+      search.verification !== undefined ||
       search.since !== "all";
 
     // The sources routing names, and the one the address names, which may
@@ -139,7 +172,7 @@ export const RequestsPageNoDeps = Html.component({
     );
     if (search.source !== undefined) sources.add(search.source);
 
-    const row = (item: RequestListItem) =>
+    const row = (item: RequestListEntry) =>
       TableRow(h, { link: true })
         .key(item.id)
         .children(
@@ -154,12 +187,25 @@ export const RequestsPageNoDeps = Html.component({
               Method(h).children(item.method),
               item.query === "" ? item.path : `${item.path}?${item.query}`,
             ),
+            (item.verification !== null || item.test) &&
+              h.span
+                .class(cn("ml-2 inline-flex gap-1 align-middle"))
+                .children(
+                  VerdictMark(h, item.verification),
+                  item.test && TestMark(h),
+                ),
           ),
           TableCell(h, {
             hideBelow: "md",
             class: cn("text-muted-foreground"),
           }).children(Code(h).children(Format.shortId(item.id))),
-          TableCell(h).children(DeliverySummary(h, item.deliveries)),
+          TableCell(h).children(
+            item.held
+              ? Status(h)
+                  .attr("title", "Failed verification: not delivered")
+                  .children(Dot(h, { tone: "destructive" }), "Not delivered")
+              : DeliverySummary(h, item.deliveries),
+          ),
           TableCell(h, {
             align: "end",
             hideBelow: "sm",
@@ -193,6 +239,22 @@ export const RequestsPageNoDeps = Html.component({
           onEmit: {
             Picked: ({ value }) =>
               RequestsPageMessage.SelectedSource({ source: value }),
+          },
+        }),
+        Filter(h, {
+          key: "verification",
+          props: {
+            label: "Verification",
+            value: search.verification ?? "",
+            choices: verificationChoices,
+            // Never hidden while it narrows the list: it is how it is cleared.
+            ...(search.verification === undefined
+              ? { hideBelow: "sm" as const }
+              : {}),
+          },
+          onEmit: {
+            Picked: ({ value }) =>
+              RequestsPageMessage.SelectedVerification({ verification: value }),
           },
         }),
         Filter(h, {

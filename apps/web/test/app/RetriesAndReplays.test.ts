@@ -8,7 +8,7 @@
 import { describe, expect } from "bun:test";
 import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
+import { RequestDetail } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
 import { Component } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
@@ -39,6 +39,7 @@ import {
   requestId,
   retrying,
   routing,
+  sources,
 } from "./fixtures.ts";
 
 const params = { environmentId };
@@ -46,7 +47,7 @@ const ingest = "https://in.acme.test/in/k3v8q2x9";
 
 describe("RequestPage", () => {
   const received = (source: string | null = "clerk") =>
-    new ReceivedRequest({
+    new RequestDetail({
       id: requestId(1),
       environmentId,
       receivedAt: DateTime.makeUnsafe("2026-11-27T11:54:00Z"),
@@ -63,6 +64,7 @@ describe("RequestPage", () => {
     }),
     now,
     ingest,
+    local: false,
   };
 
   it.effect(
@@ -517,7 +519,9 @@ describe("OverviewPage", () => {
       ingest,
       freshness: "live",
       local: null,
-    });
+    }).pipe(
+      Effect.tap((s) => Effect.sync(() => s.loaded("sources", sources()))),
+    );
 
   it.effect(
     "shows each destination's retried attempts beside its failures, and counts them under Failed",

@@ -22,7 +22,7 @@ import {
   WorkspaceId,
 } from "@durablehooks/tenancy/domain/Workspace";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, gt, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
 import { ControlDatabase } from "./ControlDatabase.ts";
 import { environments } from "./schema.ts";
@@ -40,6 +40,8 @@ const Row = Schema.Struct({
 });
 
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
+
+const decodeIds = Schema.decodeUnknownEffect(Schema.Array(EnvironmentId));
 
 const decodeCount = Schema.decodeUnknownEffect(
   Schema.Array(Schema.Struct({ total: Schema.Int, suspended: Schema.Int })),
@@ -199,6 +201,27 @@ export const layer = Layer.effect(
       return rows[0] ?? { total: 0, suspended: 0 };
     }, failAs("EnvironmentRepository.count"));
 
+    const listIds = Effect.fn("EnvironmentRepository.listIds")(
+      function* (query: {
+        readonly after?: EnvironmentId | undefined;
+        readonly limit: number;
+      }) {
+        // On the primary key, so a page is a seek, however many there are.
+        const rows = yield* db
+          .select({ id: environments.id })
+          .from(environments)
+          .where(
+            query.after === undefined
+              ? undefined
+              : gt(environments.id, query.after),
+          )
+          .orderBy(asc(environments.id))
+          .limit(query.limit);
+        return yield* decodeIds(rows.map((row) => row.id));
+      },
+      failAs("EnvironmentRepository.listIds"),
+    );
+
     const setSuspendedAt = Effect.fn("EnvironmentRepository.setSuspendedAt")(
       function* (id: EnvironmentId, at: DateTime.Utc | null) {
         yield* db
@@ -240,6 +263,7 @@ export const layer = Layer.effect(
       listByWorkspaces,
       findMany,
       count,
+      listIds,
       setSuspendedAt,
       setMachine,
       remove,

@@ -234,6 +234,45 @@ describe("Deliveries on SQLite", () => {
   );
 
   it.effect(
+    "a test event's job says it is one, on its retry too; a real webhook's says nothing",
+    () =>
+      Effect.gen(function* () {
+        const requests = yield* Requests;
+        const deliveries = yield* Deliveries;
+        const jobOf = (test: boolean) =>
+          Effect.gen(function* () {
+            const received = yield* requests.receive(
+              receiveInput({
+                headers: { "x-durablehooks-test": "true" },
+                targets: [billing],
+                test,
+              }),
+            );
+            const [deliveryId] = received.deliveries;
+            return Option.getOrThrow(
+              yield* deliveries.claim(deliveryId ?? DeliveryId.make("")),
+            );
+          });
+
+        const testJob = yield* jobOf(true);
+        expect(testJob.headers["x-durablehooks-test"]).toBe("true");
+        yield* report(
+          testJob.deliveryId,
+          new Unreachable({ reason: "connection refused" }),
+        );
+        yield* TestClock.adjust("2 hours");
+        const retry = Option.getOrThrow(
+          yield* deliveries.claim(testJob.deliveryId),
+        );
+        expect(retry.headers["x-durablehooks-attempt"]).toBe("2");
+        expect(retry.headers["x-durablehooks-test"]).toBe("true");
+
+        const realJob = yield* jobOf(false);
+        expect(realJob.headers["x-durablehooks-test"]).toBeUndefined();
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
     "a delivery keeps the timeout it was created with, and its job carries it",
     () =>
       Effect.gen(function* () {

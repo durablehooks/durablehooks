@@ -18,6 +18,14 @@
  *
  * Reports go every second here (`DURABLEHOOKS_USAGE_FLUSH_SECONDS`), and
  * are sent again after two seconds, growing to twelve, while unconfirmed.
+ *
+ * A webhook held by verification is counted on `requests_rejected` and not
+ * on `requests`, and reported so; released when it is checked again, it is
+ * counted on `requests` then. A test event's request is counted on no
+ * meter, and the attempts made delivering it are counted as any. And a paused environment refuses a
+ * webhook before it checks its signature: the object's log, captured as
+ * `Stack.make` captures it, says when a check passed a secret over, which
+ * a check that ran would.
  */
 import {
   afterAll as afterAllBun,
@@ -25,9 +33,11 @@ import {
   expect,
 } from "bun:test";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import { captureResourceLog } from "@alchemy.run/test/Core";
 import * as Test from "@alchemy.run/test/Bun";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import {
+  CheckedAgainWire,
   DeliveryDetailWire,
   MeterHoursWire,
   ReceivedWire,
@@ -70,7 +80,13 @@ const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
   providers: Cloudflare.providers(),
   dev: true,
 });
-const stack = beforeAll(deploy(UsageStack));
+const stack = beforeAll(
+  Effect.gen(function* () {
+    const objectLog = yield* captureResourceLog("EnvironmentHost");
+    const urls = yield* deploy(UsageStack);
+    return { ...urls, objectLog };
+  }),
+);
 afterAll(destroy(UsageStack));
 
 const timeout = { timeout: 120_000 };
@@ -363,6 +379,192 @@ test(
     // And sends none.
     yield* Effect.sleep(Duration.seconds(2));
     expect(yield* reportsOf(environmentId)).toEqual([]);
+  }),
+  timeout,
+);
+
+/** Applies routing to an environment through the probe. */
+const applyRouting = (environmentId: string, routing: unknown) =>
+  ok(
+    Schema.Unknown,
+    `${environmentPath(environmentId)}/routing`,
+    Schema.encodeSync(RoutingDefinitionWire)(
+      Schema.decodeUnknownSync(RoutingDefinition)(routing),
+    ),
+  );
+
+test(
+  "a webhook held by verification is counted as rejected, not as a request, and reported so",
+  Effect.gen(function* () {
+    const environmentId = yield* Stack.newEnvironment;
+    // `stripe` verifies, and has no secret: every webhook from it is held.
+    yield* applyRouting(environmentId, {
+      sources: { stripe: { verify: "stripe" } },
+      destinations: { app: { url: "http://localhost:3000/webhooks" } },
+      connections: [{ source: "stripe", destination: "app" }],
+    });
+    const held = yield* receive(environmentId);
+    const delivered = yield* receive(environmentId, "/linear");
+    const counted = yield* hours(environmentId);
+    const reports = yield* eventually(
+      reportsOf(environmentId),
+      (found) =>
+        found.some((report) =>
+          report.hours.some((totals) => totals.version === 2),
+        ),
+      "no report of both webhooks reached the queue",
+    );
+
+    expect(held.deliveries).toEqual([]);
+    expect(held.held).toBe(true);
+    expect(delivered.held).toBe(false);
+    expect(counted[0]?.meters).toMatchObject({
+      requests: 1,
+      request_bytes: '{"type":"invoice.paid"}'.length,
+      requests_rejected: 1,
+    });
+    const both = reports.find((report) =>
+      report.hours.some((totals) => totals.version === 2),
+    );
+    expect(both?.hours[0]?.meters).toEqual(counted[0]?.meters);
+  }),
+  timeout,
+);
+
+test(
+  "a held webhook released when it is checked again is counted as a request then; its rejection stays",
+  Effect.gen(function* () {
+    const environmentId = yield* Stack.newEnvironment;
+    const path = environmentPath(environmentId);
+    yield* applyRouting(environmentId, {
+      sources: { stripe: { verify: "stripe" } },
+      destinations: {},
+      connections: [],
+    });
+    const held = yield* receive(environmentId);
+    // The source no longer verifies: checking it again releases it.
+    yield* applyRouting(environmentId, {
+      destinations: {},
+      connections: [],
+    });
+    const checked = yield* ok(
+      CheckedAgainWire,
+      `${path}/verify/${held.request.id}`,
+      {},
+    );
+    const again = yield* ok(
+      CheckedAgainWire,
+      `${path}/verify/${held.request.id}`,
+      {},
+    );
+    const counted = yield* hours(environmentId);
+
+    expect(held.held).toBe(true);
+    expect(checked.outcome).toBe("released");
+    expect(checked.verification).toBeNull();
+    expect(again.outcome).toBe("notHeld");
+    expect(counted[0]?.meters).toMatchObject({
+      requests: 1,
+      request_bytes: '{"type":"invoice.paid"}'.length,
+      requests_rejected: 1,
+    });
+  }),
+  timeout,
+);
+
+test(
+  "a test event's request is counted on no meter; delivering it is counted as any attempt",
+  Effect.gen(function* () {
+    const environmentId = yield* Stack.newEnvironment;
+    const path = environmentPath(environmentId);
+    yield* applyRouting(environmentId, {
+      destinations: {
+        app: { url: `http://localhost:${destination.port}/test-event` },
+      },
+      connections: [{ source: "stripe", destination: "app" }],
+    });
+    const sent = yield* ok(ReceivedWire, `${path}/test`, {
+      source: "stripe",
+      body: '{"type":"invoice.paid"}',
+    });
+    // Refused once, then delivered on its retry a second later.
+    yield* eventually(
+      hours(environmentId),
+      ([hour]) => (hour?.meters["delivered"] ?? 0) === 1,
+      "the test event was not delivered",
+    );
+    const counted = yield* hours(environmentId);
+
+    expect(sent.request.test).toBe(true);
+    expect(sent.deliveries).toHaveLength(1);
+    expect(counted[0]?.meters).toMatchObject({
+      requests: 0,
+      request_bytes: 0,
+      requests_rejected: 0,
+      attempts: 2,
+      delivered: 1,
+    });
+  }),
+  timeout,
+);
+
+/** How the object says a check passed over a secret its scheme cannot use. */
+const passedOver = "secrets the source's scheme cannot use were passed over";
+
+test(
+  "a paused environment refuses a webhook from a verifying source before it checks it",
+  Effect.gen(function* () {
+    const { objectLog } = yield* stack;
+    const environmentId = yield* Stack.newEnvironment;
+    const path = environmentPath(environmentId);
+    // The line says no environment: no other test of this file sets a
+    // secret its source's scheme cannot use.
+    const mentions = Effect.map(
+      objectLog,
+      (log) =>
+        log.split("\n").filter((line) => line.includes(passedOver)).length,
+    );
+    // A secret Standard Webhooks cannot make a key of, set while `signed`
+    // did not verify; then routing has it verify so. A check of a webhook
+    // from it passes the secret over, and says so.
+    yield* ok(Schema.Unknown, `${path}/secret`, {
+      source: "signed",
+      secret: "not base64 at all!",
+    });
+    yield* applyRouting(environmentId, {
+      sources: { signed: { verify: "standard-webhooks" } },
+      destinations: {},
+      connections: [],
+    });
+    const before = yield* mentions;
+    yield* ok(Schema.Unknown, `${path}/pause`, {});
+
+    const refused = yield* call(`${path}/receive`, {
+      path: "/signed",
+      body: "{}",
+    });
+    // Long enough for the object's log of the call to reach the capture.
+    yield* Effect.sleep(Duration.seconds(1));
+    const whilePaused = yield* mentions;
+    yield* ok(Schema.Unknown, `${path}/resume`, {});
+    const checked = yield* receive(environmentId, "/signed");
+    const afterResume = yield* eventually(
+      mentions,
+      (count) => count > before,
+      "a webhook from the source was not checked once resumed",
+    );
+
+    expect(refused.status).toBe(500);
+    expect(refused.text).toContain("EnvironmentPaused");
+    // Nothing was checked, so nothing was decrypted, while paused.
+    expect(whilePaused).toBe(before);
+    expect(checked.held).toBe(true);
+    expect(afterResume).toBeGreaterThan(before);
+    // Nothing was stored while paused: the one counted is the one after.
+    expect((yield* hours(environmentId))[0]?.meters).toMatchObject({
+      requests: 0,
+      requests_rejected: 1,
+    });
   }),
   timeout,
 );
