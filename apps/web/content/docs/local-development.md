@@ -42,7 +42,8 @@ approve the sign-in. The page gives the address of this service's API.
 Save the config file shown as `durablehooks.config.ts`, with your app's
 address in place of the example's, and run `dh apply`. A destination
 marked `via: "listen"` is sent by your machine, not from the cloud, so it
-can be on `localhost`. Once it is applied and a source is connected to that
+can be on `localhost`; one without it is refused there, since the cloud
+sends only to public addresses. Once it is applied and a source is connected to that
 destination, the step says **Done**.
 
 ### Start listening

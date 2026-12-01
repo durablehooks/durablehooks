@@ -83,6 +83,7 @@ operator's account, and sign in at the admin address:
 
 ```bash
 DURABLEHOOKS_AUTH=true DURABLEHOOKS_OPERATORS=operator@example.test \
+DURABLEHOOKS_DESTINATIONS=any \
 DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601 \
 DURABLEHOOKS_DEV_WEB_PORT=4602 DURABLEHOOKS_DEV_ADMIN_PORT=4603 \
 bun alchemy dev --stage dev_operator
@@ -158,7 +159,10 @@ another environment, and `--json` prints the API's own encoding (`dh send
 local or hosted: there is no address to give.
 
 `bun run dev` runs the stack with sign-in off (`DURABLEHOOKS_AUTH=false`),
-and builds the dashboard with Effect UI's devtools: a button in the corner
+delivers to any address, `localhost` included
+(`DURABLEHOOKS_DESTINATIONS=any`, which a deployed stage refuses: there
+routing may name only public addresses, and an app on your machine is
+reached with `dh listen`), and builds the dashboard with Effect UI's devtools: a button in the corner
 of `/app` opens an inspector of what each part of the page holds and what
 each message changed, and Pick finds the part behind an element. For an
 agent to read the same, run their MCP server in another terminal and leave
@@ -184,7 +188,10 @@ bun dh login --api-url http://localhost:4401
 ```
 
 `dh login` opens the sign-in page in your browser, where you create the
-account the first time and approve the code the terminal shows.
+account the first time and approve the code the terminal shows. Like a
+deployed stage it sends only to public addresses, so routing to Acme on
+`localhost` is refused; add `DURABLEHOOKS_DESTINATIONS=any` to deliver
+there.
 
 The allowlist is addresses separated by commas, compared without case. An
 entry that is not an address is an error where the API Worker reads the
@@ -244,7 +251,8 @@ To run a second stack beside one that is already up, give it its own stage
 as well as its own ports, or the two will share state:
 
 ```bash
-DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601 \
+DURABLEHOOKS_DESTINATIONS=any \
+  DURABLEHOOKS_DEV_INGEST_PORT=4600 DURABLEHOOKS_DEV_API_PORT=4601 \
   DURABLEHOOKS_DEV_WEB_PORT=4602 DURABLEHOOKS_DEV_ADMIN_PORT=4603 \
   bun alchemy dev --stage dev_second
 ```

@@ -16,6 +16,7 @@ import {
   maxRequeueDelay,
   maxWaitForMachine,
   noMachineListening,
+  notSent,
   requeueAfter,
   sentNothing,
 } from "../src/domain/Delivery.ts";
@@ -248,8 +249,18 @@ describe("Delivery", () => {
     // A machine that could not reach its own destination did send.
     expect(sentNothing(forMachine, givenUp("connection refused"))).toBe(false);
     expect(sentNothing(forMachine, givenUp(noMachineListening, 3))).toBe(false);
-    // The dispatcher's attempts always went out.
+    // The dispatcher's attempts went out, but for one it refused to make.
     expect(sentNothing(delivery, givenUp(noMachineListening))).toBe(false);
+    expect(sentNothing(delivery, givenUp(notSent("Not public.")))).toBe(true);
+    expect(sentNothing(delivery, givenUp(notSent("Not public."), 3))).toBe(
+      false,
+    );
+    expect(sentNothing(forMachine, givenUp(notSent("Not public.")))).toBe(
+      false,
+    );
+    expect(notSent("Not public.")).toBe(
+      "Not sent: Not public. Change the destination's url and apply routing: the next retry goes where routing points then, and a delivery that has failed goes there when it is replayed.",
+    );
     expect(
       sentNothing(
         forMachine,

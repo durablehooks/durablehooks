@@ -16,6 +16,7 @@
     "@durablehooks/environment": "workspace:*",
     "@durablehooks/http": "workspace:*",
     "@durablehooks/notices-queue": "workspace:*",
+    "@durablehooks/routing": "workspace:*",
     "alchemy": "catalog:",
     "effect": "catalog:"
   },

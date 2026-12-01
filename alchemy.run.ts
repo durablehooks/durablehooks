@@ -74,6 +74,13 @@
  * be given another keyring (`DURABLEHOOKS_SECRETS_KEYRING`), for tests
  * that rotate the key; a deployed one may not.
  *
+ * The API Worker and the dispatcher send only to public addresses
+ * (`DestinationAddress.ts` in the routing context). A local stack, whose
+ * receivers are on `localhost`, is told otherwise with
+ * `DURABLEHOOKS_DESTINATIONS=any`; a deployed one may not be, since a
+ * Worker cannot reach a private network over `fetch` anyway, and `any`
+ * would only aim it at what is behind it.
+ *
  * The `prod` stage keeps its state in Cloudflare's state store, because it
  * is deployed from CI, whose runners start with an empty `.alchemy/`. That
  * state also holds the secret Better Auth signs sessions with, so a deploy
@@ -109,6 +116,7 @@ import EnvironmentHostLive, {
   EnvironmentHost,
 } from "@durablehooks/environment/EnvironmentHost";
 import IngestWorker from "@durablehooks/ingest/IngestWorker";
+import * as DestinationAddress from "@durablehooks/routing/domain/DestinationAddress";
 import WebWorker from "@durablehooks/web/worker/WebWorker";
 import * as Alchemy from "alchemy";
 import { Effect, Layer, Option } from "effect";
@@ -147,6 +155,14 @@ export default Alchemy.Stack(
     if (Option.isSome(keyring) && !local) {
       return yield* Effect.die(
         `${SecretsKeyring.setting} is for a local stack only: a deployed stage binds the keyring in adapters/secrets-store/src/SecretsKeyring.ts. Unset it to deploy.`,
+      );
+    }
+    // A deployed stage sends only to public addresses: `any` is for a
+    // stack whose receivers are on this machine.
+    const reach = yield* DestinationAddress.reach.pipe(Effect.orDie);
+    if (reach === "any" && !local) {
+      return yield* Effect.die(
+        `${DestinationAddress.setting}=any is for a local stack only: a deployed stage sends only to public addresses. Unset it to deploy.`,
       );
     }
     // Made before every other Worker, which names it as its Tail Worker.

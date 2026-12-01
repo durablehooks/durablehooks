@@ -61,7 +61,7 @@ Each key of `destinations` is a destination's name.
 
 | Field            | What it says                                                                                                    |
 | ---------------- | --------------------------------------------------------------------------------------------------------------- |
-| `url`            | The `http` or `https` URL webhooks are delivered to.                                                            |
+| `url`            | The `http` or `https` URL webhooks are delivered to: a public address, unless `via` is `"listen"`.              |
 | `timeoutSeconds` | How long the destination has to answer, a whole number of seconds from 1 to 30. 30 if left out.                 |
 | `via`            | `"listen"` to have the machine running `dh listen` send it, instead of the cloud. Left out, the cloud sends it. |
 
@@ -99,6 +99,13 @@ when:
   hold together (an HMAC that does not sign the body, say, or a
   `toleranceSeconds` for a provider that signs no time). The refusal names
   the source and says what is wrong.
+
+The service also refuses a destination the cloud sends to whose `url` is
+not a public address on the internet: `localhost`, a loopback or private
+address, a name such as `printer.local`, or a URL with a password in it
+([which are refused](/docs/routing#destinations)). The refusal names the
+destination, as `destinations.<name>.url`, and for `localhost` says to add
+`via: "listen"`, which the check leaves alone.
 
 ## Applying it
 
