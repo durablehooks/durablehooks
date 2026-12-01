@@ -305,6 +305,14 @@ test(
       unknown.push(yield* tryCode(nobody, "000000"));
     }
 
+    // A text too long to be an address is refused, not counted: every
+    // address counted is kept as a row.
+    const tooLong = yield* tryCode(`${"a".repeat(400)}@example.test`, "000000");
+
+    expect([tooLong.status, tooLong.body?.["code"]]).toEqual([
+      400,
+      "INVALID_EMAIL",
+    ]);
     expect(wrongTries.map((t) => t.status)).toEqual(Array(14).fill(400));
     expect(mailedWhileGuessing).toBe(1);
     expect(right.status).toBe(200);

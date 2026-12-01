@@ -253,6 +253,22 @@ const codeTriesUsed = (retryAfter: number) =>
   );
 
 /**
+ * The longest address a try at a code is counted for. This hook sees the
+ * body before Better Auth checks it, and every address it is given becomes
+ * a row's key (`code_tries`), so a text no mailbox can have is refused
+ * rather than stored. 320 is the most an address can be: 64 before the
+ * `@`, 255 after.
+ */
+const longestAddress = 320;
+
+/** What a code entered for a text too long to be an address answers. */
+const addressTooLong = () =>
+  new APIError("BAD_REQUEST", {
+    code: "INVALID_EMAIL",
+    message: "Invalid email",
+  });
+
+/**
  * Runs an Effect from inside Better Auth, whose hooks and callbacks are
  * promises outside any fiber: in a scope of its own, which is all a
  * statement on the control database needs, logged if it fails.
@@ -498,6 +514,9 @@ const withMail = (
         if (ctx.path !== undefined && codePaths.has(ctx.path)) {
           const body = decodeAddress(ctx.body);
           if (Option.isSome(body)) {
+            if (body.value.email.length > longestAddress) {
+              throw addressTooLong();
+            }
             await takeTry(body.value.email);
           }
           return;
