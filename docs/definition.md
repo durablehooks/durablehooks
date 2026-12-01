@@ -585,6 +585,12 @@ Each ends in something that runs.
   it is sent.** Its deliveries are attempted and recorded as not sent,
   with the reason, for a day of retries; the Connections screen does not
   mark such a destination, and `dh routing` prints it as it was applied.
+  A public URL in routing puts them right (the next retry, or a replay
+  once they have failed). Marking the destination `via: "listen"`, which
+  the refusal suggests for `localhost`, does not move them: who sends a
+  delivery is fixed when it is made, and a request's replay reuses its
+  delivery to the same destination, so those stay the cloud's and stay
+  refused. Only webhooks received after the change go to the machine.
 - **A late retry can fail a receiver's check of a signature we did not
   make.** A source that verifies has its provider's signature made again
   at every attempt where the provider signs a time, and every delivery
