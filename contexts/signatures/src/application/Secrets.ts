@@ -248,8 +248,12 @@ export class Secrets extends Context.Service<
        * The versions among `stored` that hold `secret` itself. Each is
        * opened here, inside the object, as a check opens them, and compared
        * in constant time; nothing of either is kept, logged or spanned. One
-       * that does not decrypt cannot be told apart, so it is taken as
-       * another secret and kept as it would have been.
+       * that cannot be opened now, because it does not decrypt or because
+       * the key version that sealed it cannot be read, cannot be told
+       * apart, so it is taken as another secret and kept as it would have
+       * been: the comparison only ever spares a duplicate, and never stops
+       * a change that would go through without it. The key it seals the
+       * new secret with is asked for apart, when it is encrypted.
        */
       const repeating = Effect.fnUntraced(function* (
         environmentId: EnvironmentId,
@@ -266,7 +270,10 @@ export class Secrets extends Context.Service<
                 wanted,
               ),
             ),
-            Effect.catchTag("SecretUnreadable", () => Effect.succeed(false)),
+            Effect.catchTags({
+              SecretUnreadable: () => Effect.succeed(false),
+              SecretsKeyUnavailable: () => Effect.succeed(false),
+            }),
           );
           if (same) {
             repeats.push(one);

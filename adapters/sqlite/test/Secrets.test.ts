@@ -9,6 +9,10 @@
  */
 import { describe, expect } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import {
+  Cipher,
+  SecretsKeyUnavailable,
+} from "@durablehooks/signatures/application/Cipher";
 import { SecretRepository } from "@durablehooks/signatures/application/SecretRepository";
 import { Secrets } from "@durablehooks/signatures/application/Secrets";
 import { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
@@ -16,11 +20,16 @@ import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
 import * as SigningSecret from "@durablehooks/signatures/domain/SigningSecret";
 import { it } from "@durablehooks/testing/it";
 import { asc, eq } from "drizzle-orm";
-import { DateTime, Effect, Option, Redacted, Ref, Schema } from "effect";
+import { DateTime, Effect, Layer, Option, Redacted, Ref, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/Database.ts";
 import { changeLog, secrets as secretsTable } from "../src/schema.ts";
-import { environmentId, SecretsTestLayer, TestSecretsKey } from "./support.ts";
+import {
+  cipherOn,
+  environmentId,
+  SecretsTestLayer,
+  TestSecretsKey,
+} from "./support.ts";
 
 const start = Date.UTC(2026, 10, 30, 12, 0, 0);
 const hour = 60 * 60;
@@ -499,6 +508,42 @@ describe("Secrets", () => {
           _tag: "SecretRolled",
           previousUntil: null,
         });
+      }).pipe(Effect.provide(SecretsTestLayer)),
+  );
+
+  it.effect(
+    "an older key that cannot be read now does not stop a roll: what it sealed is kept, as before there was a comparison",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        yield* setStripe(stripe);
+        // The key that sealed what is stored cannot be read, while the one
+        // the new secret is sealed with can.
+        const sealingOnly = Layer.effect(
+          Cipher,
+          Effect.map(Cipher, (cipher) =>
+            Cipher.of({
+              ...cipher,
+              decrypt: () =>
+                Effect.fail(
+                  new SecretsKeyUnavailable({
+                    message: "The key is unreadable.",
+                  }),
+                ),
+            }),
+          ),
+        ).pipe(Layer.provide(cipherOn({ versions: [1], sealing: 1 })));
+        const rolled = yield* setStripe(stripeNext, hour).pipe(
+          Effect.provide(
+            Layer.fresh(Secrets.layer).pipe(Layer.provide(sealingOnly)),
+          ),
+        );
+
+        expect(rolled.lastFour).toBe("2222");
+        expect(yield* stripeInForce).toEqual([
+          [stripeNext, "current"],
+          [stripe, "previous"],
+        ]);
       }).pipe(Effect.provide(SecretsTestLayer)),
   );
 
