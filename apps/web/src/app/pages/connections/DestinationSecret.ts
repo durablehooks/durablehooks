@@ -292,7 +292,9 @@ export const DestinationSecretNoDeps = Html.component({
         h.div
           .class(cn("min-w-0 flex-1"))
           .children(
-            h.p.class(cn("text-xs font-medium")).children("Signing secret"),
+            h.p
+              .class(cn("text-xs font-medium"))
+              .children("Durablehooks signing secret"),
             state,
           ),
         model.shown === null &&

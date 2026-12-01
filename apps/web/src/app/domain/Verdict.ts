@@ -13,6 +13,12 @@
  * what checking again did follows `dh requests verify`'s
  * (`apps/cli/src/CheckAgain.ts`), so the two say the same things.
  *
+ * The scheme is shown as its provider (`shownOf`, `checkedAs`): the
+ * preset's title beside its mark, and a line saying it is the built-in
+ * preset and what it reads, so a Stripe source reads as Stripe's preset
+ * and not as one more word. A scheme written out in routing says what
+ * pattern it is instead.
+ *
  * Pure, so every case is a row in a table. Nothing here is ever a
  * signature, nor a secret: of a key, only its last four characters.
  */
@@ -90,6 +96,79 @@ export const presetOf = (scheme: string): Preset | undefined =>
 export const schemeTitle = (scheme: string): string =>
   presetOf(scheme)?.title ??
   (scheme in titles ? titles[scheme as keyof typeof titles] : scheme);
+
+/**
+ * A scheme as the card shows it, as a provider: the key its mark is kept
+ * under (the preset's name, else the pattern's, which has no mark and is
+ * drawn as its initial), what it is called, and in one line what kind of
+ * check it is and what it reads.
+ */
+export interface SchemeShown {
+  readonly name: string;
+  readonly title: string;
+  readonly caption: string;
+}
+
+/** A pattern's words without their article: "HMAC signature". */
+const patternWords = (pattern: string): string | undefined => {
+  const words =
+    pattern in titles ? titles[pattern as keyof typeof titles] : undefined;
+  if (words === undefined) {
+    return undefined;
+  }
+  const bare = words.replace(/^(an?|the) /, "");
+  return `${bare.slice(0, 1).toUpperCase()}${bare.slice(1)}`;
+};
+
+const decodeVerify = Schema.decodeUnknownOption(Presets.Verify);
+
+/** A source's `verify` as routing keeps it, read with the registry, if it reads. */
+export const verifyOf = (written: unknown): Presets.Verify | undefined =>
+  written === undefined
+    ? undefined
+    : Option.getOrUndefined(decodeVerify(written));
+
+/**
+ * How a scheme is shown: a preset by its provider, a pattern written out
+ * by what it is. The caption reads what the scheme itself says (the
+ * headers it reads, the time it allows), never a provider's or a
+ * pattern's case: "Preset · HMAC signature in stripe-signature · within 5
+ * minutes".
+ */
+export const shownOf = (verify: Presets.Verify): SchemeShown => {
+  const scheme = Presets.resolve(verify);
+  const preset = Option.getOrUndefined(scheme.preset);
+  const what = patternWords(scheme.pattern) ?? scheme.pattern;
+  const reads =
+    scheme.reads.length === 0 ? "" : ` in ${scheme.reads.join(" and ")}`;
+  return {
+    name: scheme.name,
+    title: preset?.title ?? what,
+    caption: [
+      preset === undefined ? "Configured in routing" : "Preset",
+      `${what}${reads}`,
+      scheme.toleranceSeconds === undefined
+        ? undefined
+        : `within ${duration(scheme.toleranceSeconds)}`,
+    ]
+      .filter((part) => part !== undefined)
+      .join(" · "),
+  };
+};
+
+/**
+ * How a request's card shows the scheme it was checked as: a preset as
+ * the registry has it, and a pattern written out, which the request names
+ * only by its pattern, by that.
+ */
+export const checkedAs = (scheme: string): SchemeShown =>
+  isPresetName(scheme)
+    ? shownOf(scheme)
+    : {
+        name: scheme,
+        title: patternWords(scheme) ?? scheme,
+        caption: "Configured in routing",
+      };
 
 const keyWords = (label: KeyLabel): string =>
   label.lastFour === "" ? "the secret" : `the secret ending ${label.lastFour}`;

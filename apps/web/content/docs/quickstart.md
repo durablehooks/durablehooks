@@ -51,7 +51,8 @@ dh login --api-url <api address>
 dh apply
 ```
 
-**Connections** then shows `stripe` and where it goes. [Routing](/docs/routing)
+**Connections** then shows `stripe` and where it goes, under **Where
+webhooks go**. [Routing](/docs/routing)
 covers this in full.
 
 ### See it delivered

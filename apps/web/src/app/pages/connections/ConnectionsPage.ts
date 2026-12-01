@@ -1,19 +1,26 @@
 /**
- * The Connections screen, in three sections (docs/signatures.md, "The
- * dashboard"):
+ * The Connections screen (docs/signatures.md, "The dashboard"), from the
+ * whole to its parts:
  *
- * - **Sources**: where webhooks come from. Each with its ingest address,
- *   how it verifies and in which mode, its secret's state, the day's
- *   verdicts and how many are held now; each leads to its own screen.
- * - **Destinations**: where they go. Each with its address, which sources
- *   it is sent from, what its deliveries carry, and its signing secret
- *   (`DestinationSecret`: reveal it, roll it); and below them, how to
- *   verify a delivery in code (`VerifyInCode`).
- * - **Connections**: which source goes to which destination.
+ * - **Where webhooks go**: which source is delivered to which destination,
+ *   as a map with no addresses (`domain/RoutingMap.ts`), under a line that
+ *   says where routing comes from (the config file, `dh apply`) and which
+ *   version is applied.
+ * - **Sources**, incoming: where providers send webhooks. Each with its
+ *   provider's mark, its ingest address, how it verifies and in which
+ *   mode, its secret (the provider's, which its webhooks are checked
+ *   with), the day's verdicts and how many are held now; each leads to its
+ *   own screen.
+ * - **Destinations**, outgoing: where webhooks are delivered. Each with its
+ *   address, which sources it is sent from, what its deliveries carry, and
+ *   its signing secret (ours, which your app checks a delivery with:
+ *   `DestinationSecret`, reveal it, roll it); and below them, folded, how
+ *   to verify a delivery in code (`VerifyInCode`).
  *
- * Routing itself is read-only here: it is applied from a config file with
- * `dh apply`, and so is how a source verifies. Secrets are set here, or
- * from the terminal.
+ * The two kinds of secret are said apart on purpose: a source's is the
+ * provider's, a destination's is Durablehooks'. Routing itself is
+ * read-only here: it is applied from a config file with `dh apply`, and so
+ * is how a source verifies. Secrets are set here, or from the terminal.
  */
 import type {
   SourceOverview,
@@ -28,14 +35,15 @@ import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
 import { Badge } from "#ui/badge";
-import { Banner } from "#ui/banner";
+import { glyphSize, MarkTile } from "#ui/brand";
 import { Card, CardRow } from "#ui/card";
 import { Code } from "#ui/code";
+import { Disclosure, DisclosureSummary } from "#ui/disclosure";
 import {
   Flow,
   FlowAddress,
   FlowArrow,
-  FlowEnd,
+  FlowChip,
   FlowName,
   FlowSide,
 } from "#ui/flow";
@@ -45,6 +53,8 @@ import { Loading, State } from "#ui/state";
 import { Dot, Status } from "#ui/status";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
+import { SourceMark } from "../../components/Provider.ts";
+import * as RoutingMap from "../../domain/RoutingMap.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
@@ -132,33 +142,167 @@ export const ConnectionsPageNoDeps = Html.component({
     const named = (text: string) =>
       Code(h, { class: cn("font-medium text-foreground") }).children(text);
 
-    const banner = (applied: AppliedRouting) =>
-      Banner(h).children(
-        Icons.File(h),
-        h.span.children(
-          local
-            ? [
-                "This environment's routing comes from ",
-                named("durablehooks.config.ts"),
-                ". Edit the file and run ",
-                named("dh apply"),
-                ".",
-              ]
-            : [
-                "Routing is read-only here for now. Set it from a config file with ",
-                named("dh apply"),
-                " and an API key for this environment.",
-              ],
-        ),
-        h.span.class(cn("flex-1")),
-        Badge(h).children(
-          applied.appliedAt === null
-            ? "Nothing applied yet"
-            : `Version ${applied.version} · applied ${Format.ago(now, applied.appliedAt)}`,
-        ),
+    /** Where routing comes from, under the map's title. */
+    const provenance = local
+      ? [
+          "From ",
+          named("durablehooks.config.ts"),
+          ": edit the file and run ",
+          named("dh apply"),
+          ".",
+        ]
+      : [
+          "Routing is read-only here for now: set it from a config file with ",
+          named("dh apply"),
+          " and an API key for this environment.",
+        ];
+
+    const versionBadge = (applied: AppliedRouting) =>
+      Badge(h).children(
+        Icons.File(h, 12),
+        applied.appliedAt === null
+          ? "Nothing applied yet"
+          : `Version ${applied.version} · applied ${Format.ago(now, applied.appliedAt)}`,
       );
 
+    // Where webhooks go.
+
+    /** A destination's tile: the cloud sends it, or a machine does. */
+    const destinationMark = (listen: boolean, size: "sm" | "md") =>
+      MarkTile(h, { size, class: cn("text-muted-foreground") }).children(
+        listen
+          ? Icons.Terminal(h, glyphSize(size))
+          : Icons.Globe(h, glyphSize(size)),
+      );
+
+    const mapRow = (
+      row: RoutingMap.MapRow,
+      /** The source's overview, once it is read: how it verifies. */
+      overview: SourceOverview | undefined,
+    ) =>
+      Flow(h, { sides: "narrow" })
+        .key(row.source)
+        .attr("data-route", row.source)
+        .children(
+          FlowSide(h, {
+            class: cn("flex items-center gap-2.5 py-2.5"),
+          }).children(
+            SourceMark(h, overview?.verify ?? null, { size: "md" }),
+            h.div
+              .class(cn("min-w-0"))
+              .children(
+                h.div.class(cn("truncate font-medium")).children(row.source),
+                overview !== undefined &&
+                  h.div
+                    .class(cn("truncate text-xs text-muted-foreground"))
+                    .children(SourceSetup.mapCaption(overview.verify)),
+              ),
+          ),
+          FlowArrow(h),
+          FlowSide(h, {
+            class: cn(
+              "flex flex-wrap content-center items-center gap-1.5 py-2.5 max-sm:pt-0 max-sm:pl-13.5",
+            ),
+          }).children(
+            row.destinations.length === 0
+              ? h.span
+                  .class(cn("text-xs text-muted-foreground"))
+                  .children("Sent nowhere: stored, and delivered to nobody")
+              : row.destinations.map((destination) =>
+                  FlowChip(h)
+                    .key(destination.name)
+                    .attr("data-to", destination.name)
+                    .children(
+                      destination.listen
+                        ? Icons.Terminal(h, 13)
+                        : Icons.Globe(h, 13),
+                      h.span.class(cn("truncate")).children(destination.name),
+                      destination.listen &&
+                        h.span
+                          .class(
+                            cn("text-xs font-normal text-muted-foreground"),
+                          )
+                          .children("via dh listen"),
+                    ),
+                ),
+          ),
+        );
+
+    const mapSection = (
+      applied: AppliedRouting,
+      overview: SourcesOverview | undefined,
+    ) => {
+      const rows = RoutingMap.mapOf(applied.definition);
+      const idle = RoutingMap.unconnected(applied.definition);
+      return Section(h)
+        .attr("data-slot", "connections")
+        .children(
+          SectionHeader(h, {
+            title: "Where webhooks go",
+            description: h.span.children(provenance),
+            actions: versionBadge(applied),
+          }),
+          Card(h, { class: cn("overflow-hidden") }).children(
+            rows.length === 0
+              ? State(h, {
+                  title: "No connections",
+                  text: "Received webhooks are stored and sent nowhere until a connection names a destination for their source.",
+                })
+              : rows.map((row) =>
+                  mapRow(
+                    row,
+                    overview?.sources.find(
+                      (source) => source.name === row.source,
+                    ),
+                  ),
+                ),
+          ),
+          idle.length > 0 &&
+            h.p
+              .attr("data-slot", "unconnected")
+              .class(cn("mt-2 text-xs text-muted-foreground"))
+              .children(RoutingMap.unconnectedText(idle)),
+        );
+    };
+
     // Sources.
+
+    /** Its secret, the provider's: which one, or what its absence means. */
+    const sourceSecret = (source: SourceOverview) => {
+      const state = SourceSetup.secretState(source);
+      switch (state._tag) {
+        case "Unchecked":
+          return h.span.class(cn("text-muted-foreground")).children(state.text);
+        case "Missing":
+          // It may wrap, rather than lose what it says.
+          return h.span
+            .class(
+              cn(
+                "inline-flex items-center gap-1.5",
+                state.mode === "enforce"
+                  ? "text-destructive"
+                  : "text-foreground",
+              ),
+            )
+            .children(
+              Dot(h, {
+                tone: state.mode === "enforce" ? "destructive" : "warning",
+              }),
+              state.text,
+            );
+        case "Set":
+          return h.span
+            .class(cn("text-muted-foreground"))
+            .attr("title", Format.moment(state.setAt))
+            .children(
+              `${state.label} ending `,
+              Code(h, { class: cn("text-foreground") }).children(
+                state.lastFour,
+              ),
+              `, set ${Format.ago(now, state.setAt)}`,
+            );
+      }
+    };
 
     const sourceRow = (source: SourceOverview) => {
       const address = `${ingest}/${source.name}`;
@@ -172,85 +316,73 @@ export const ConnectionsPageNoDeps = Html.component({
         .key(source.name)
         .attr("data-source", source.name)
         .children(
-          h.div.class(cn("min-w-0")).children(
-            h.div.class(cn("flex items-center gap-2")).children(
-              h.a
-                .class(
-                  cn(
-                    "font-medium no-underline after:absolute after:inset-0 hover:underline",
-                  ),
-                )
-                .attr(
-                  "href",
-                  href(
-                    AppRoute.Source({
-                      params: { environmentId, source: source.name },
-                    }),
-                  ),
-                )
-                .children(source.name),
-              !source.inRouting &&
-                Badge(h)
-                  .attr(
-                    "title",
-                    "Routing does not name it: webhooks came from it in the last day.",
+          h.div.class(cn("flex min-w-0 items-center gap-3")).children(
+            SourceMark(h, verify, { size: "md" }),
+            h.div.class(cn("min-w-0")).children(
+              h.div.class(cn("flex items-center gap-2")).children(
+                h.a
+                  .class(
+                    cn(
+                      "font-medium no-underline after:absolute after:inset-0 hover:underline",
+                    ),
                   )
-                  .children("Not in routing"),
-            ),
-            // Above the row's link, so the copy button can be pressed.
-            FlowAddress(h, {
-              class: cn("relative z-10 w-fit max-w-full"),
-            }).children(
-              h.span.attr("title", address).children(bare(address)),
-              CopyButton(h, {
-                key: `copy-source:${source.name}`,
-                props: {
-                  text: address,
-                  label: `Copy the address ${source.name} is sent to`,
-                },
-              }),
-            ),
-          ),
-          h.div.class(cn("min-w-0 text-xs")).children(
-            h.div
-              .class(cn("flex flex-wrap items-center gap-1.5"))
-              .children(
-                verify === null
-                  ? h.span
-                      .class(cn("text-muted-foreground"))
-                      .children("Does not verify")
-                  : [
-                      Status(h).children(
-                        Icons.ShieldCheck(h, 13),
-                        SourceSetup.verifyWords(verify),
-                      ),
-                      verify.mode === "report" &&
-                        Badge(h, { variant: "warning" }).children("Report"),
-                    ],
-              ),
-            verify !== null &&
-              h.div.class(cn("mt-0.5 truncate")).children(
-                source.secret === null
-                  ? Status(h, { class: cn("text-destructive") }).children(
-                      Dot(h, { tone: "destructive" }),
-                      "No secret: every webhook fails",
+                  .attr(
+                    "href",
+                    href(
+                      AppRoute.Source({
+                        params: { environmentId, source: source.name },
+                      }),
+                    ),
+                  )
+                  .children(source.name),
+                !source.inRouting &&
+                  Badge(h)
+                    .attr(
+                      "title",
+                      "Routing does not name it: webhooks came from it in the last day.",
                     )
-                  : h.span
-                      .class(cn("text-muted-foreground"))
-                      .attr("title", Format.moment(source.secret.setAt))
-                      .children(
-                        "Secret ending ",
-                        Code(h, { class: cn("text-foreground") }).children(
-                          source.secret.lastFour,
-                        ),
-                        `, set ${Format.ago(now, source.secret.setAt)}`,
-                      ),
+                    .children("Not in routing"),
               ),
+              // Above the row's link, so the copy button can be pressed.
+              FlowAddress(h, {
+                class: cn("relative z-10 w-fit max-w-full"),
+              }).children(
+                h.span.attr("title", address).children(bare(address)),
+                CopyButton(h, {
+                  key: `copy-source:${source.name}`,
+                  props: {
+                    text: address,
+                    label: `Copy the address ${source.name} is sent to`,
+                  },
+                }),
+              ),
+            ),
           ),
+          h.div
+            .class(cn("min-w-0 text-xs max-md:pl-10"))
+            .children(
+              h.div
+                .class(cn("flex flex-wrap items-center gap-1.5"))
+                .children(
+                  verify === null
+                    ? h.span
+                        .class(cn("text-muted-foreground"))
+                        .children("Does not verify")
+                    : [
+                        Status(h).children(
+                          Icons.ShieldCheck(h, 13),
+                          SourceSetup.verifyWords(verify),
+                        ),
+                        verify.mode === "report" &&
+                          Badge(h, { variant: "warning" }).children("Report"),
+                      ],
+                ),
+              h.div.class(cn("mt-0.5")).children(sourceSecret(source)),
+            ),
           h.div
             .class(
               cn(
-                "flex items-center justify-end gap-3 text-xs whitespace-nowrap text-muted-foreground max-md:justify-start",
+                "flex items-center justify-end gap-3 text-xs whitespace-nowrap text-muted-foreground max-md:justify-start max-md:pl-10",
               ),
             )
             .children(
@@ -280,15 +412,23 @@ export const ConnectionsPageNoDeps = Html.component({
     const unlistedSources = (count: number) =>
       `And ${Format.count(count)} more ${count === 1 ? "source" : "sources"} webhooks came from in the last day, quieter than these.`;
 
+    const incoming = Badge(h).children(Icons.ArrowDownLeft(h, 12), "Incoming");
+    const outgoing = Badge(h).children(Icons.ArrowUpRight(h, 12), "Outgoing");
+
+    const sourcesHeader = (description: boolean) =>
+      SectionHeader(h, {
+        title: "Sources",
+        beside: incoming,
+        description: description
+          ? "Providers send webhooks to these addresses. A source's secret is the provider's own: every webhook from it is checked with it. Counts are of the last day."
+          : undefined,
+      });
+
     const sourcesSection = (overview: SourcesOverview) =>
       Section(h)
         .attr("data-slot", "sources")
         .children(
-          SectionHeader(h, {
-            title: "Sources",
-            description:
-              "Where webhooks come from. Open one to connect its provider, set its secret and send it a test event. Counts are of the last day.",
-          }),
+          sourcesHeader(true),
           Card(h, { class: cn("overflow-hidden") }).children(
             overview.sources.length === 0
               ? State(h, {
@@ -315,6 +455,7 @@ export const ConnectionsPageNoDeps = Html.component({
       lookup: "reading" | "failed" | "read",
     ) => {
       const destination = applied.definition.destinations[name];
+      const listen = destination?.via === "listen";
       const from = applied.definition.connections
         .filter((connection) => connection.destination === name)
         .map((connection) => connection.source as string);
@@ -332,68 +473,65 @@ export const ConnectionsPageNoDeps = Html.component({
           h.div
             .class(cn("grid grid-cols-2 gap-x-6 gap-y-3 max-md:grid-cols-1"))
             .children(
-              h.div.class(cn("min-w-0")).children(
-                FlowName(h).children(
-                  name,
-                  destination?.via === "listen"
-                    ? Badge(h).children("via dh listen")
-                    : null,
-                  destination?.timeoutSeconds !== undefined &&
+              h.div.class(cn("flex min-w-0 gap-3")).children(
+                destinationMark(listen, "md"),
+                h.div.class(cn("min-w-0")).children(
+                  FlowName(h).children(
+                    name,
+                    listen ? Badge(h).children("via dh listen") : null,
+                    destination?.timeoutSeconds !== undefined &&
+                      h.span
+                        .class(cn("text-xs font-normal text-muted-foreground"))
+                        .children(`${destination.timeoutSeconds} s to answer`),
+                  ),
+                  FlowAddress(h).children(
                     h.span
-                      .class(cn("text-xs font-normal text-muted-foreground"))
-                      .children(`${destination.timeoutSeconds} s to answer`),
-                ),
-                FlowAddress(h).children(
-                  h.span
-                    .attr("title", destination?.url ?? "")
-                    .children(destination?.url ?? "?"),
-                ),
-                h.p.class(cn("mt-1 text-xs text-muted-foreground")).children(
-                  from.length === 0
-                    ? "No source is connected to it: nothing is sent here."
-                    : [
-                        "Sent from ",
-                        ...from.flatMap((source, index) => [
-                          index > 0 ? ", " : "",
-                          h.a
-                            .key(source)
-                            .class(cn("text-foreground"))
-                            .attr(
-                              "href",
-                              href(
-                                AppRoute.Source({
-                                  params: { environmentId, source },
-                                }),
-                              ),
-                            )
-                            .children(source),
-                        ]),
-                        destination?.via === "listen"
-                          ? ", by the machine running dh listen."
-                          : ", from the cloud.",
-                      ],
+                      .attr("title", destination?.url ?? "")
+                      .children(destination?.url ?? "?"),
+                  ),
+                  h.p.class(cn("mt-1 text-xs text-muted-foreground")).children(
+                    from.length === 0
+                      ? "No source is connected to it: nothing is sent here."
+                      : [
+                          "Sent from ",
+                          ...from.flatMap((source, index) => [
+                            index > 0 ? ", " : "",
+                            h.a
+                              .key(source)
+                              .class(cn("text-foreground"))
+                              .attr(
+                                "href",
+                                href(
+                                  AppRoute.Source({
+                                    params: { environmentId, source },
+                                  }),
+                                ),
+                              )
+                              .children(source),
+                          ]),
+                          listen
+                            ? ", by the machine running dh listen."
+                            : ", from the cloud.",
+                        ],
+                  ),
                 ),
               ),
-              DestinationSecret(h, {
-                key: name,
-                props: {
-                  environmentId,
-                  destination: name,
-                  summary,
-                  now,
-                  lookup,
-                  pushed: WatchRules.pushes(h.props.freshness),
-                },
-              }),
+              h.div.class(cn("min-w-0 max-md:pl-10")).children(
+                DestinationSecret(h, {
+                  key: name,
+                  props: {
+                    environmentId,
+                    destination: name,
+                    summary,
+                    now,
+                    lookup,
+                    pushed: WatchRules.pushes(h.props.freshness),
+                  },
+                }),
+              ),
             ),
-          h.details.class(cn("group text-xs")).children(
-            h.summary
-              .class(
-                cn(
-                  "w-fit cursor-pointer text-muted-foreground select-none hover:text-foreground",
-                ),
-              )
-              .children("What its deliveries carry"),
+          Disclosure(h, { class: cn("pl-10") }).children(
+            DisclosureSummary(h).children("What its deliveries carry"),
             h.ul
               .class(
                 cn("mt-1.5 flex flex-col gap-1 pl-4 text-muted-foreground"),
@@ -434,10 +572,11 @@ export const ConnectionsPageNoDeps = Html.component({
         .children(
           SectionHeader(h, {
             title: "Destinations",
+            beside: outgoing,
             description:
-              "Where webhooks are delivered. Every delivery is signed with its destination's own secret, so your code can tell it came from here, unless its sender sent webhook-* headers of its own that are not Standard Webhooks'.",
+              "Webhooks are delivered to these addresses. Each delivery is signed with its destination's own signing secret, so your app can check it came from Durablehooks.",
           }),
-          Card(h, { class: cn("mb-4 overflow-hidden") }).children(
+          Card(h, { class: cn("overflow-hidden") }).children(
             names.length === 0
               ? State(h, {
                   title: "No destinations",
@@ -451,86 +590,10 @@ export const ConnectionsPageNoDeps = Html.component({
         );
     };
 
-    // Connections.
-
-    const connections = (applied: AppliedRouting) => {
-      const { definition } = applied;
-      const bySource = new Map<string, Array<string>>();
-      for (const connection of definition.connections) {
-        bySource.set(connection.source, [
-          ...(bySource.get(connection.source) ?? []),
-          connection.destination,
-        ]);
-      }
-      if (bySource.size === 0) {
-        return State(h, {
-          title: "No connections",
-          text: "Received webhooks are stored and sent nowhere until a connection names a destination for their source.",
-        });
-      }
-      return [...bySource].map(([source, destinations]) => {
-        const address = `${ingest}/${source}`;
-        return Flow(h)
-          .key(source)
-          .children(
-            FlowSide(h).children(
-              FlowName(h).children(source),
-              FlowAddress(h).children(
-                h.span.attr("title", address).children(bare(address)),
-                CopyButton(h, {
-                  key: `copy:${source}`,
-                  props: {
-                    text: address,
-                    label: `Copy the address ${source} is sent to`,
-                  },
-                }),
-              ),
-            ),
-            FlowArrow(h),
-            FlowSide(h).children(
-              destinations.map((name) => {
-                const destination = definition.destinations[name];
-                return FlowEnd(h)
-                  .key(name)
-                  .children(
-                    FlowName(h).children(
-                      name,
-                      h.span.class(cn("flex-1")),
-                      destination?.timeoutSeconds !== undefined &&
-                        h.span
-                          .class(cn("font-normal text-muted-foreground"))
-                          .children(
-                            `${destination.timeoutSeconds} s to answer`,
-                          ),
-                    ),
-                    FlowAddress(h).children(
-                      h.span
-                        .attr("title", destination?.url ?? "")
-                        .children(destination?.url ?? "?"),
-                    ),
-                  );
-              }),
-            ),
-          );
-      });
-    };
-
-    const connectionsSection = (applied: AppliedRouting) =>
-      Section(h)
-        .attr("data-slot", "connections")
-        .children(
-          SectionHeader(h, {
-            title: "Connections",
-            description: "Where each source's webhooks are sent.",
-          }),
-          Card(h).children(connections(applied)),
-        );
-
     return Page(h).children(
       PageHeader(h, {
         title: "Connections",
-        description:
-          "Where webhooks come from, how they are verified, and where they go.",
+        description: "Where webhooks come from, and where they go.",
       }),
       AsyncResult.match(h.queries.routing, {
         onInitial: () => Loading(h),
@@ -540,16 +603,16 @@ export const ConnectionsPageNoDeps = Html.component({
             ? h.queries.sources.value
             : undefined;
           return [
-            banner(applied),
+            mapSection(applied, sources),
             AsyncResult.match(h.queries.sources, {
               onInitial: () =>
                 Section(h).children(
-                  SectionHeader(h, { title: "Sources" }),
+                  sourcesHeader(false),
                   Card(h).children(Loading(h)),
                 ),
               onFailure: (failed) =>
                 Section(h).children(
-                  SectionHeader(h, { title: "Sources" }),
+                  sourcesHeader(false),
                   Card(h).children(Problem(h, failureOf(failed))),
                 ),
               onSuccess: ({ value }) => sourcesSection(value),
@@ -560,7 +623,6 @@ export const ConnectionsPageNoDeps = Html.component({
                 ? null
                 : (sources?.sources ?? []),
             ),
-            connectionsSection(applied),
           ];
         },
       }),

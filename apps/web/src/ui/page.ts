@@ -65,24 +65,42 @@ export const PageHeader = <
 export const Section = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
   h.section.class(cn("mt-7 first:mt-0", options.class));
 
-export const SectionHeader = <Msg, C extends View.Input<Msg, unknown> = never>(
+/**
+ * A section's heading, with a badge beside it if it says what kind of
+ * thing the section holds, a line under it (words, or words with code in
+ * them), and what acts on the section at the end of the row.
+ */
+export const SectionHeader = <
+  Msg,
+  C extends View.Input<Msg, unknown> = never,
+  B extends View.Input<Msg, unknown> = never,
+  D extends View.Input<Msg, unknown> = never,
+>(
   h: Html.H<Msg>,
   options: ClassOption & {
     readonly title: string;
-    readonly description?: string | undefined;
+    readonly beside?: B | undefined;
+    readonly description?: D | string | undefined;
     readonly actions?: C | undefined;
   },
 ) =>
   h.div
     .class(cn("mb-3 flex flex-wrap items-center gap-2.5", options.class))
     .children(
-      h.div.children(
-        h.h2.class(cn("text-md font-semibold")).children(options.title),
-        options.description !== undefined &&
-          h.p
-            .class(cn("mt-0.5 text-muted-foreground"))
-            .children(options.description),
-      ),
+      h.div
+        .class(cn("min-w-0"))
+        .children(
+          h.div
+            .class(cn("flex items-center gap-2"))
+            .children(
+              h.h2.class(cn("text-md font-semibold")).children(options.title),
+              options.beside,
+            ),
+          options.description !== undefined &&
+            h.p
+              .class(cn("mt-0.5 text-muted-foreground"))
+              .children(options.description),
+        ),
       h.span.class(cn("flex-1")),
       options.actions,
     );

@@ -35,6 +35,9 @@ export const targetFlags = (target: Target): string =>
       ? " --local"
       : ` --local -e ${target.environmentId}`;
 
+/** Where the docs say every command of verifying signatures, and its flags. */
+export const cliDocs = "/docs/cli#verifying-signatures";
+
 /** How long the dashboard suggests keeping a rolled secret. */
 export const suggestedKeep = "24h";
 

@@ -8,15 +8,28 @@ webhooks to one destination, a URL of your app.
 
 ## The Connections screen
 
-**Connections** shows the routing in three sections, with when it was last
-applied: **Sources**, each source the routing names and the fifty busiest
-others a webhook came from in the last day (a line under them says how
-many more there were), with the address it is sent to and how it is
-[verified](/docs/verifying-signatures); **Destinations**, each with its
-URL and its [signing secret](/docs/signed-deliveries); and
-**Connections**, which source goes to which destination. Before any
-routing is applied it says **Nothing applied yet**, and webhooks are
-stored and sent nowhere.
+**Connections** opens on **Where webhooks go**: each source the routing
+names, with its provider and how it is verified, and an arrow to the
+destinations its webhooks are delivered to (a machine's marked **via dh
+listen**). Beside it is the version applied and when; under it, a line
+names any destination no source is connected to. Before any routing is
+applied it says **Nothing applied yet**, and webhooks are stored and sent
+nowhere.
+
+Below the map are the two ends, each with its address:
+
+- **Sources**, marked **Incoming**: where providers send webhooks. Each
+  source the routing names and the fifty busiest others a webhook came
+  from in the last day (a line under them says how many more there were),
+  with the address to give the provider, how it is
+  [verified](/docs/verifying-signatures), and its secret, which is the
+  provider's: **Stripe signing secret ending a2ed**, or **No secret yet**.
+  Open one for its own screen.
+- **Destinations**, marked **Outgoing**: where webhooks are delivered.
+  Each with its URL, the sources sent to it, and its **Durablehooks signing
+  secret**, which your app checks each delivery with
+  ([Signed deliveries](/docs/signed-deliveries)). **Verify in your code**,
+  under them, opens on the code that does it.
 
 :::Callout{tone="note" title="Routing is read-only in the dashboard"}
 The dashboard shows routing but cannot change it yet. Today routing is set

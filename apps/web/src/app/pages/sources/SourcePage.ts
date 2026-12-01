@@ -49,6 +49,7 @@ import { RowLink, Table, TableBody, TableCell, TableRow } from "#ui/table";
 import { Copyable } from "../../components/Copyable.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
+import { ProviderMark } from "../../components/Provider.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
 import * as SignatureCommands from "../../domain/SignatureCommands.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
@@ -379,9 +380,20 @@ export const SourcePageNoDeps = Html.component({
         PageHeader(h, {
           title: name,
           beside: [
+            // The provider it verifies as, by its mark: a Stripe source
+            // reads as one at a glance.
             verify?.preset !== null &&
               verify?.preset !== undefined &&
-              Badge(h).children(verify.preset.title),
+              Badge(h)
+                .attrs({
+                  "data-slot": "provider",
+                  "data-provider": verify.preset.name,
+                  title: `${verify.preset.title}'s built-in preset`,
+                })
+                .children(
+                  ProviderMark(h, verify.preset, { size: "xs" }),
+                  verify.preset.title,
+                ),
             verify?.mode === "report" &&
               Badge(h, { variant: "warning" }).children("Report mode"),
           ],

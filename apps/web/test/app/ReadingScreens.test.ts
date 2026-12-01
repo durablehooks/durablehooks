@@ -333,13 +333,16 @@ describe("ConnectionsPage", () => {
     );
 
   it.effect(
-    "shows where each source is sent, and the address it is sent to",
+    "shows where each source is sent, and each destination's address below",
     () =>
       Effect.gen(function* () {
         const s = yield* open(false);
         s.loaded("routing", routing());
 
-        s.expect(Locator.text("in.acme.test/in/k3v8q2x9/stripe")).toExist();
+        s.expect(Locator.attr("data-route", "stripe")).toHaveText(
+          /stripe.*billing.*audit/,
+        );
+        s.expect(Locator.attr("data-route", "github")).toHaveText(/billing/);
         s.expect(Locator.text("https://audit.acme.test/in")).toExist();
         s.expect(Locator.text("5 s to answer")).toExist();
         s.expect(Locator.text("Version 4 · applied 12m ago")).toExist();

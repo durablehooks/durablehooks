@@ -1,16 +1,20 @@
 /**
  * A developer whose Stripe source was given the wrong secret finds out in
- * the dashboard why a webhook was held, sets the right secret there, and
- * checks the webhook again; then sends a test event from the source's
- * screen, and reveals the signing secret a destination's deliveries carry.
+ * the dashboard why a webhook was held, tests secrets against it in the
+ * page, sets the one that passes and checks the webhook again from there;
+ * then sends a test event from the source's screen, and reveals the
+ * signing secret a destination's deliveries carry.
  *
  * The documented promises (docs/signatures.md, "The dashboard"):
  * - A held request's screen says it is held, why (the reason in the
  *   service's words, naming the secret it tried by its last four), and
  *   offers Set secret and Check again, not Replay.
- * - The source's screen sets its secret from a form, and says what it now
- *   verifies with, by the last four.
- * - Check again delivers a held request that now passes, and says so.
+ * - Set secret leads to the source's screen.
+ * - Test a secret, on the request's page, checks a secret against the
+ *   request in the browser: a wrong one fails, the right one passes, and
+ *   only then is it offered to be set.
+ * - Set as <source>'s secret and check again sets it and delivers the
+ *   held request, and says so.
  * - Send test event sends one of the provider's events, signed with the
  *   source's own secret, and shows it verified.
  * - A destination's signing secret is revealed on demand, and is the one
@@ -105,22 +109,35 @@ inChrome(
       );
       expect(replayOffered).toBe(false);
 
-      // Set secret leads to the source's screen, where the secret is set.
+      // Set secret leads to the source's screen.
       yield* page.click('[data-slot=verification] a[href$="/sources/stripe"]');
       yield* page.says("Connect Stripe", "20 seconds");
-      yield* submit(page, { secret }, "[data-slot=secret-form]");
-      yield* page.says(
-        "Set. stripe now verifies with the secret ending 7c2e",
-        "20 seconds",
-      );
 
-      // Checked again, it passes and is delivered.
+      // Back on the request, secrets are tested in the page: the wrong one
+      // fails, and nothing is offered to set.
       yield* page.navigate(`${dashboard}/requests/${heldId}`);
       yield* page.shows(
-        'button[aria-label="Check this request again"]',
+        "[data-slot=try-secret] input[name=secret]",
         "20 seconds",
       );
-      yield* page.click('button[aria-label="Check this request again"]');
+      yield* page.fill(
+        "[data-slot=try-secret] input[name=secret]",
+        wrongSecret,
+      );
+      yield* page.click("[data-slot=try-secret] button[value=try]");
+      yield* page.shows("[data-slot=tried][data-passed=false]", "20 seconds");
+      const setOffered = yield* page.evaluate(
+        `!!document.querySelector('[data-slot=try-secret] button[value=set]')`,
+      );
+      expect(setOffered).toBe(false);
+
+      // The right one passes, and is set from there; the request is
+      // checked again, passes, and is delivered.
+      yield* page.fill("[data-slot=try-secret] input[name=secret]", secret);
+      yield* page.click("[data-slot=try-secret] button[value=try]");
+      yield* page.shows("[data-slot=tried][data-passed=true]", "20 seconds");
+      yield* page.says("This secret verifies this request.");
+      yield* page.click("[data-slot=try-secret] button[value=set]");
       yield* page.says("Verified, and delivered", "20 seconds");
       yield* page.says("Verified as Stripe, with the secret ending 7c2e.");
       const delivered = yield* acme.received(receiver, {
