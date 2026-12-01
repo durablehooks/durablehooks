@@ -1,7 +1,8 @@
 /**
  * What the error notices say: a new error names its Worker, its kind, its
  * message as code and how many times; one with no message names where it
- * happened; a flood lists the most frequent and how many more; the roll-up
+ * happened; a flood lists the most frequent and how many more, and its
+ * text, which a screen reader reads, names each kind; the roll-up
  * names the busiest in its first line and lists them all. Everything is
  * escaped, and a backtick in a message cannot end its code early.
  */
@@ -106,8 +107,15 @@ describe("a flood of new errors", () => {
       }),
       Facts.none,
     );
+    // The text, which a screen reader reads in place of the blocks, names
+    // each kind after the headline; the blocks keep the headline alone.
     expect(message.text).toBe(
-      "11 new errors at once, in api, ingest; the most frequent:",
+      "11 new errors at once, in api, ingest; the most frequent: api HTTP 503 (40 times); ingest HTTP 503 (12 times); and 9 more",
+    );
+    expect(message.blocks[0]).toEqual(
+      new Section({
+        text: "11 new errors at once, in api, ingest; the most frequent:",
+      }),
     );
     expect(message.blocks[1]).toEqual(
       new Section({
@@ -117,6 +125,25 @@ describe("a flood of new errors", () => {
           "…and 9 more",
         ].join("\n"),
       }),
+    );
+  });
+});
+
+describe("two new errors in one Worker", () => {
+  test("its text names each kind, not the Worker alone", () => {
+    const message = messageOf(
+      new NewErrors({
+        groups: [
+          group("api", "HTTP 503", "a store was unavailable", 5),
+          group("api", "TypeError", "x is undefined", 2),
+        ],
+        more: 0,
+        at,
+      }),
+      Facts.none,
+    );
+    expect(message.text).toBe(
+      "2 new errors at once, in api; the most frequent: api HTTP 503 (5 times); api TypeError (2 times)",
     );
   });
 });
@@ -197,6 +224,6 @@ describe("the channel", () => {
         new ErrorsSeen({ groups: [group("api", "HTTP 500", "boom", 2)], at }),
         Facts.none,
       ).text,
-    ).toBe("Errors seen in api");
+    ).toBe("Errors seen in api: api HTTP 500 (2 times)");
   });
 });

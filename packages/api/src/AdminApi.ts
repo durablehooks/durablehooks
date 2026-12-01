@@ -105,7 +105,6 @@ import {
   CanaryEventPage,
   CanaryReport,
   CanaryRun,
-  CanaryRunRequest,
   CanaryUnknownScenario,
   eventsQuery,
 } from "./Canary.ts";
@@ -1001,12 +1000,25 @@ export class CanaryUnreadable extends Schema.TaggedError<CanaryUnreadable>()(
 ) {}
 
 /**
+ * What an operator asks a run for: the canary's own `CanaryRunRequest`,
+ * narrowed to scenario names that are not empty. The canary's contract
+ * only grows and the canary decodes it too, so the narrowing is the admin
+ * API's: an empty name could not be recorded as a run's target in the
+ * operator log, and is refused as a 400 before anything is recorded or
+ * the canary is asked. What it decodes to is a `CanaryRunRequest`.
+ */
+export const OperatorCanaryRunRequest = Schema.Struct({
+  scenarios: Schema.optional(Schema.Array(Schema.NonEmptyString)),
+});
+
+/**
  * The canary's report and events, and runs. The admin Worker asks the
  * canary each time, with the token it was deployed with, and passes on
  * what it says: the browser never reaches the canary. The reads are not in
  * the operator log, as no read is; a run is, as everything an operator
- * does is. Its payload and answer are the canary's own (`CanaryRunRequest`,
- * `CanaryRun`), and so are its refusals: a scenario it does not have
+ * does is. Its payload is the canary's own with no empty scenario name
+ * (`OperatorCanaryRunRequest`), its answer is the canary's own
+ * (`CanaryRun`), and so are its refusals: a scenario it does not have
  * (400), and a run it could send nothing of, in its own sentence (503).
  */
 export class CanaryGroup extends HttpApiGroup.make("canary")
@@ -1036,7 +1048,7 @@ export class CanaryGroup extends HttpApiGroup.make("canary")
       ),
     ),
     HttpApiEndpoint.post("run", "/canary/runs", {
-      payload: CanaryRunRequest,
+      payload: OperatorCanaryRunRequest,
       success: CanaryRun,
       error: [
         CanaryNotConfigured,

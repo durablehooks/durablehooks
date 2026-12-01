@@ -3,12 +3,19 @@
  * of it: a burst of sign-ups, a spike of webhooks (and the floor that keeps
  * small numbers from being one), failing attempts, storage near the limit,
  * a stuck operator action, and usage reports not recorded in an hour. And
- * the windows the checks and the digest count over.
+ * the windows the checks and the digest count over, and a spike's key,
+ * which never mistakes a workspace for the group with none.
  */
 import { describe, expect, test } from "bun:test";
 import { DateTime } from "effect";
 import * as Checks from "../src/domain/Checks.ts";
-import { checkOf, keyOf, SignUpBurst } from "../src/domain/Found.ts";
+import {
+  checkOf,
+  FailureSpike,
+  keyOf,
+  SignUpBurst,
+  VolumeSpike,
+} from "../src/domain/Found.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 
@@ -38,6 +45,32 @@ describe("sign-up bursts", () => {
     const burst = new SignUpBurst({ domain: "example.com", count: 6, ...hour });
     expect(keyOf(burst)).toBe("sign-up-burst:example.com");
     expect(checkOf(burst)).toBe("sign-up-burst");
+  });
+});
+
+describe("a spike's workspace", () => {
+  test("is kept apart from the group with no workspace, whatever its identifier", () => {
+    const hour = Checks.lastHour(at("2026-12-01T10:10:00Z"));
+    const volume = (workspaceId: string | null) =>
+      new VolumeSpike({
+        workspaceId,
+        workspaceName: null,
+        requests: 5_000,
+        previousRequests: 100,
+        ...hour,
+      });
+    const failures = (workspaceId: string | null) =>
+      new FailureSpike({
+        workspaceId,
+        workspaceName: null,
+        attempts: 100,
+        failedAttempts: 90,
+        ...hour,
+      });
+    expect(keyOf(volume("org_1"))).toBe("volume-spike:workspace:org_1");
+    expect(keyOf(volume(null))).toBe("volume-spike:none");
+    expect(keyOf(volume("none"))).not.toBe(keyOf(volume(null)));
+    expect(keyOf(failures("none"))).not.toBe(keyOf(failures(null)));
   });
 });
 

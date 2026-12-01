@@ -118,8 +118,8 @@ describe("plan", () => {
   });
 
   test("a spike no longer found is forgotten quietly, but only after its cool-down", () => {
-    const recent = entry("volume-spike:org_1", "volume-spike", 2);
-    const old = entry("volume-spike:org_2", "volume-spike", 6);
+    const recent = entry("volume-spike:workspace:org_1", "volume-spike", 2);
+    const old = entry("volume-spike:workspace:org_2", "volume-spike", 6);
     const { recovered, forget } = plan({
       now,
       ran: ["volume-spike"],
@@ -127,11 +127,11 @@ describe("plan", () => {
       entries: [recent, old],
     });
     expect(recovered).toEqual([]);
-    expect(forget).toEqual(["volume-spike:org_2"]);
+    expect(forget).toEqual(["volume-spike:workspace:org_2"]);
   });
 
   test("a spike that comes back within its cool-down is not said again", () => {
-    const recent = entry("volume-spike:org_1", "volume-spike", 2);
+    const recent = entry("volume-spike:workspace:org_1", "volume-spike", 2);
     expect(
       plan({ now, ran: ["volume-spike"], found: [spike], entries: [recent] })
         .say,

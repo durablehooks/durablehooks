@@ -65,29 +65,14 @@ export const make = (
 ) => {
   // Built as a deploy builds it, whatever the shell running the tests says.
   process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
-  if (options.canary === undefined) {
-    delete process.env["DURABLEHOOKS_CANARY_URL"];
-    delete process.env["DURABLEHOOKS_CANARY_TOKEN"];
-  } else {
-    // Put back when the file ends, as every variable a file sets is.
-    setting("DURABLEHOOKS_CANARY_URL", options.canary.url);
-    setting("DURABLEHOOKS_CANARY_TOKEN", options.canary.token);
-  }
-  if (options.slack === undefined) {
-    delete process.env["DURABLEHOOKS_SLACK_BOT_TOKEN"];
-    delete process.env["DURABLEHOOKS_SLACK_CHANNEL"];
-    delete process.env["DURABLEHOOKS_SLACK_ALERTS_CHANNEL"];
-    delete process.env["DURABLEHOOKS_SLACK_API_URL"];
-  } else {
-    setting("DURABLEHOOKS_SLACK_BOT_TOKEN", options.slack.token);
-    setting("DURABLEHOOKS_SLACK_CHANNEL", options.slack.channel);
-    setting("DURABLEHOOKS_SLACK_API_URL", options.slack.apiUrl);
-    if (options.slack.alertsChannel === undefined) {
-      delete process.env["DURABLEHOOKS_SLACK_ALERTS_CHANNEL"];
-    } else {
-      setting("DURABLEHOOKS_SLACK_ALERTS_CHANNEL", options.slack.alertsChannel);
-    }
-  }
+  // Set, or unset, and put back when the file ends, as every variable a
+  // file sets is.
+  setting("DURABLEHOOKS_CANARY_URL", options.canary?.url);
+  setting("DURABLEHOOKS_CANARY_TOKEN", options.canary?.token);
+  setting("DURABLEHOOKS_SLACK_BOT_TOKEN", options.slack?.token);
+  setting("DURABLEHOOKS_SLACK_CHANNEL", options.slack?.channel);
+  setting("DURABLEHOOKS_SLACK_ALERTS_CHANNEL", options.slack?.alertsChannel);
+  setting("DURABLEHOOKS_SLACK_API_URL", options.slack?.apiUrl);
   const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
     providers: Cloudflare.providers(),
     dev: true,
@@ -105,9 +90,9 @@ export const make = (
 };
 
 /**
- * Sets a variable the stack reads when it is deployed, for the file that
- * calls this and no other, and puts back what was there when the file's
- * tests end.
+ * Sets a variable the stack reads when it is deployed, or unsets it when
+ * `value` is undefined, for the file that calls this and no other, and
+ * puts back what was there when the file's tests end.
  *
  * Every file of the layer runs in one process, one after another, in an
  * order that is not the same on every machine. A variable set and left
@@ -116,9 +101,13 @@ export const make = (
  * being evicted, on CI only. `DURABLEHOOKS_AUTH` is the exception, since
  * every file sets it.
  */
-export const setting = (name: string, value: string): void => {
+export const setting = (name: string, value: string | undefined): void => {
   const before = process.env[name];
-  process.env[name] = value;
+  if (value === undefined) {
+    delete process.env[name];
+  } else {
+    process.env[name] = value;
+  }
   restoreAfterFile(() => {
     if (before === undefined) {
       delete process.env[name];

@@ -15,7 +15,8 @@
  * by what it means, without the request it carried.
  *
  * With no webhook set, nothing is posted: each message is logged at debug
- * level and the post succeeds, so what Acme found is still kept as said.
+ * level and the post succeeds as `disabled`, so what Acme found is still
+ * kept as said, but no post is counted as one Slack took.
  *
  * Slack is not the service, so a post is not paid for from a tick's
  * budget of fetches (`Budget.ts`); but it is one of the Worker's
@@ -53,7 +54,10 @@ export const layer = (webhook: Redacted.Redacted<string> | null) =>
       if (webhook === null) {
         return Slack.of({
           post: (message) =>
-            Effect.logDebug("no Slack webhook is set; not posted", message),
+            Effect.logDebug(
+              "no Slack webhook is set; not posted",
+              message,
+            ).pipe(Effect.as("disabled" as const)),
         });
       }
       const client = yield* HttpClient.HttpClient;
@@ -69,7 +73,7 @@ export const layer = (webhook: Redacted.Redacted<string> | null) =>
             .pipe(Effect.mapError(() => noAnswer));
           const { status } = response;
           if (status >= 200 && status < 300) {
-            return;
+            return "posted" as const;
           }
           if (status === 429 || status >= 500) {
             return yield* new SlackError({
@@ -90,7 +94,7 @@ export const layer = (webhook: Redacted.Redacted<string> | null) =>
         });
 
       const post = Effect.fn("Slack.post")(function* (message: SlackText) {
-        yield* exchange(message).pipe(
+        return yield* exchange(message).pipe(
           // The client's own span would record the webhook's address.
           Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
           Effect.provideService(HttpClient.TracerPropagationEnabled, false),

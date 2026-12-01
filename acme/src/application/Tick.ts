@@ -66,8 +66,14 @@ const work = Effect.fn("Tick.work")(function* (now: DateTime.Utc) {
 
 export const run = Effect.fn("Tick.run")(function* (now: DateTime.Utc) {
   const heard = yield* Heard.make;
+  // A tick whose work failed still keeps what it heard, as a run does
+  // (`Run.ts`), and fails with its own error: a third 503 heard before a
+  // prune failed is not lost to the next tick's 200.
   const done = yield* work(now).pipe(
     Effect.provideService(Heard.Hearing, heard),
+    Effect.onError(() =>
+      Effect.flatMap(heard.statuses, (statuses) => Telling.keep(now, statuses)),
+    ),
   );
   const told = yield* Telling.tell(now, yield* heard.statuses).pipe(
     Effect.catch((error) =>

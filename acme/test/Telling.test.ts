@@ -6,7 +6,8 @@
  * once; the service out of reach for three rounds is told once, and
  * reachable again once; a tick with nothing open says nothing of it either
  * way, and a round refused by it is heard; a post Slack could not take is
- * told by the next tick; two ticks at once tell it once.
+ * told by the next tick; two ticks at once tell it once; a tick whose
+ * work fails still keeps what it heard.
  *
  * And `Telling.tell` alone, over the ledger with what it needs put in it,
  * for each race: ticks that overlap; a tick whose work took minutes
@@ -17,7 +18,8 @@
  * what changed; an hour of rows piled up behind a Down; a scenario wrong
  * again the tick it would have recovered, or with a wrong event past the
  * page of them a tick reads; one no longer sent; a trouble past the
- * findings it keeps; and a message too long for Slack.
+ * findings it keeps; a message too long for Slack; tellings done that
+ * cannot be forgotten; and no webhook set.
  */
 import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
@@ -33,7 +35,7 @@ import {
 import { TestClock } from "effect/testing";
 import * as LedgerD1 from "../src/adapters/LedgerD1.ts";
 import * as ToldD1 from "../src/adapters/ToldD1.ts";
-import { type Ledger, LedgerError } from "../src/application/Ledger.ts";
+import { Ledger, LedgerError } from "../src/application/Ledger.ts";
 import { Slack, SlackError } from "../src/application/Slack.ts";
 import * as Run from "../src/application/Run.ts";
 import * as Telling from "../src/application/Telling.ts";
@@ -88,6 +90,7 @@ const standIn = () => {
             });
           }
           posts.push(message.text);
+          return "posted" as const;
         }),
     }),
   );
@@ -353,14 +356,74 @@ it.effect(
   { timeout: 60_000 },
 );
 
+it.effect(
+  "a tick whose work fails still keeps what it heard of the service, and fails with its own error",
+  () => {
+    let unreachable = false;
+    let pruneFails = false;
+    const pruning = Layer.effect(
+      Ledger,
+      Effect.map(Ledger, (ledger) =>
+        Ledger.of({
+          ...ledger,
+          prune: (input) =>
+            pruneFails
+              ? Effect.fail(
+                  new LedgerError({
+                    operation: "Ledger.prune",
+                    message: "the ledger failed",
+                  }),
+                )
+              : ledger.prune(input),
+        }),
+      ),
+    );
+    return Effect.gen(function* () {
+      const told = yield* Told;
+      yield* TestClock.setTime(DateTime.toEpochMillis(noon));
+      // A round's events are open, and what the round heard is folded in.
+      yield* roundAndWait(1);
+      expect(yield* told.observations(10)).toEqual([]);
+
+      // The API does not answer the tick's checks, and its prune fails.
+      unreachable = true;
+      pruneFails = true;
+      const failed = yield* Effect.result(Tick.run(yield* DateTime.now));
+      expect(Result.isFailure(failed)).toBe(true);
+      if (Result.isFailure(failed)) {
+        expect(failed.failure).toMatchObject({ operation: "Ledger.prune" });
+      }
+      expect(
+        (yield* told.observations(10)).map((observed) => observed.part),
+      ).toEqual(["api"]);
+    }).pipe(
+      Effect.provideService(Scenarios, [steady]),
+      Effect.provide(
+        worldOf({
+          waits: [1, 1],
+          faults: { unreachable: () => unreachable },
+          ledger: pruning,
+        }),
+      ),
+    );
+  },
+  { timeout: 60_000 },
+);
+
 /** Calls of `Told` that fail, as many times as each is told to. */
 interface Breaks {
   settled: number;
   writeTrouble: number;
   rightSince: number;
+  forgetDone: number;
 }
 
-const unbroken = (): Breaks => ({ settled: 0, writeTrouble: 0, rightSince: 0 });
+const unbroken = (): Breaks => ({
+  settled: 0,
+  writeTrouble: 0,
+  rightSince: 0,
+  forgetDone: 0,
+});
 
 const broken = (operation: string) =>
   Effect.fail(new LedgerError({ operation, message: "the ledger failed" }));
@@ -395,6 +458,13 @@ const storeOf = (breaks: Breaks = unbroken(), database = TestDatabase) =>
                   return broken("Told.rightSince");
                 })
               : told.rightSince(scenario, from),
+          forgetDone: Effect.suspend(() => {
+            if (breaks.forgetDone > 0) {
+              breaks.forgetDone--;
+              return broken("Told.forgetDone");
+            }
+            return told.forgetDone;
+          }),
         }),
       ),
     ).pipe(Layer.provide(ToldD1.layer)),
@@ -535,6 +605,59 @@ it.effect(
       );
       expect((yield* told.troubles).get("steady")?.wrongs).toBe(1);
     }).pipe(steadyIn(slack, breaks));
+  },
+);
+
+it.effect(
+  "tellings all done that cannot be forgotten still count what Slack took, and are forgotten by the next tick",
+  () => {
+    const slack = standIn();
+    const breaks: Breaks = { ...unbroken(), forgetDone: 1 };
+    return Effect.gen(function* () {
+      const told = yield* Told;
+      yield* judged(eventAt(noon, 0), "wrong", "the body changed");
+
+      expect(yield* tell(minutes(1))).toBe(1);
+      expect(slack.posts).toHaveLength(1);
+      // Settled, so never posted again, but not yet forgotten.
+      expect((yield* told.tellings).map((item) => item.settled)).toEqual([1]);
+
+      expect(yield* tell(minutes(2))).toBe(0);
+      expect(slack.posts).toHaveLength(1);
+      expect(yield* told.tellings).toEqual([]);
+    }).pipe(steadyIn(slack, breaks));
+  },
+);
+
+it.effect(
+  "with no webhook set, what was decided is settled, and no post is counted as one Slack took",
+  () => {
+    const asked: Array<string> = [];
+    const disabled = Layer.succeed(
+      Slack,
+      Slack.of({
+        post: (message) =>
+          Effect.sync(() => {
+            asked.push(message.text);
+            return "disabled" as const;
+          }),
+      }),
+    );
+    return Effect.gen(function* () {
+      const told = yield* Told;
+      yield* judged(eventAt(noon, 0), "wrong", "the body changed");
+
+      expect(yield* tell(minutes(1))).toBe(0);
+      expect(asked).toHaveLength(1);
+      expect(yield* told.untold(10)).toEqual([]);
+      expect(yield* told.tellings).toEqual([]);
+
+      expect(yield* tell(minutes(2))).toBe(0);
+      expect(asked).toHaveLength(1);
+    }).pipe(
+      Effect.provideService(Scenarios, [steady]),
+      Effect.provide(Layer.merge(storeOf(), disabled)),
+    );
   },
 );
 

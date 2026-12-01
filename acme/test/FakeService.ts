@@ -369,47 +369,53 @@ export class FakeService {
           replay: (deliveryId) =>
             Effect.andThen(
               called("replay"),
-              reached(
-                "replay",
-                Effect.gen(function* () {
-                  options.onReplay?.(deliveryId);
-                  const lost =
-                    faults.replayUnanswered ?? faults.replayUnavailable;
-                  const unanswered = new ServiceError({
-                    operation: "replay",
-                    status:
-                      faults.replayUnavailable === undefined
-                        ? null
-                        : (faults.replayStatus ?? 503),
-                    message:
-                      faults.replayUnavailable === undefined
-                        ? "no answer"
-                        : faults.replayStatus === undefined
-                          ? "The service is unavailable."
-                          : `answered ${faults.replayStatus}`,
-                  });
-                  if (lost === "not made") {
-                    return yield* unanswered;
-                  }
-                  const delivery = (yield* Ref.get(deliveries)).get(deliveryId);
-                  if (delivery === undefined) {
-                    return;
-                  }
-                  yield* update(deliveryId, (current) => ({
-                    ...current,
-                    status: "pending",
-                  }));
-                  yield* start(
-                    Effect.sleep("1 second").pipe(
-                      Effect.andThen(
-                        attempt(deliveryId, delivery.attempts.length + 1, 0),
+              // Told before it is known to be reached: a replay asked for
+              // while the service cannot be reached was still asked for.
+              Effect.andThen(
+                Effect.sync(() => options.onReplay?.(deliveryId)),
+                reached(
+                  "replay",
+                  Effect.gen(function* () {
+                    const lost =
+                      faults.replayUnanswered ?? faults.replayUnavailable;
+                    const unanswered = new ServiceError({
+                      operation: "replay",
+                      status:
+                        faults.replayUnavailable === undefined
+                          ? null
+                          : (faults.replayStatus ?? 503),
+                      message:
+                        faults.replayUnavailable === undefined
+                          ? "no answer"
+                          : faults.replayStatus === undefined
+                            ? "The service is unavailable."
+                            : `answered ${faults.replayStatus}`,
+                    });
+                    if (lost === "not made") {
+                      return yield* unanswered;
+                    }
+                    const delivery = (yield* Ref.get(deliveries)).get(
+                      deliveryId,
+                    );
+                    if (delivery === undefined) {
+                      return;
+                    }
+                    yield* update(deliveryId, (current) => ({
+                      ...current,
+                      status: "pending",
+                    }));
+                    yield* start(
+                      Effect.sleep("1 second").pipe(
+                        Effect.andThen(
+                          attempt(deliveryId, delivery.attempts.length + 1, 0),
+                        ),
                       ),
-                    ),
-                  );
-                  if (lost === "made") {
-                    return yield* unanswered;
-                  }
-                }),
+                    );
+                    if (lost === "made") {
+                      return yield* unanswered;
+                    }
+                  }),
+                ),
               ),
             ),
         });

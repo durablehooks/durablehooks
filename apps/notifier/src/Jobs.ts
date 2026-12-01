@@ -18,10 +18,11 @@
  * A check whose read fails is logged and left out of its run, and the
  * others go on: one database that cannot answer never hides what another
  * shows. What the checks that ran found goes to `Alerting`, which posts
- * what the cool-downs allow. The digest goes on the notices queue
- * (`Notices`), like any producer's notice, so that Slack being down at
- * that moment costs it a retry, not the day's digest: it has no next run
- * an hour later to be said by, as a finding has.
+ * what the cool-downs allow; if it cannot, that is logged, and the hourly
+ * job's roll-up and forgetting still run. The digest goes on the notices
+ * queue (`Notices`), like any producer's notice, so that Slack being down
+ * at that moment costs it a retry, not the day's digest: it has no next
+ * run an hour later to be said by, as a finding has.
  *
  * A job never fails: whatever went wrong is logged, as an error, and the
  * cron trigger's run ends. The time is the `Clock`'s, so a test moves it.
@@ -84,7 +85,7 @@ const attempt = <E, R>(
   );
 
 /** Gives what the checks that ran found to `Alerting`, and logs what it said. */
-const raise = Effect.fn("Jobs.raise")(function* (
+const raiseFound = Effect.fn("Jobs.raise")(function* (
   job: string,
   outcomes: ReadonlyArray<Outcome>,
 ) {
@@ -105,6 +106,18 @@ const raise = Effect.fn("Jobs.raise")(function* (
     }),
   );
 });
+
+/**
+ * `raiseFound`, whose own failure (a cool-down table that cannot answer)
+ * is logged and ends nothing else: the hourly job's roll-up and its
+ * forgetting of old threads read stores of their own, and still run.
+ */
+const raise = (job: string, outcomes: ReadonlyArray<Outcome>) =>
+  raiseFound(job, outcomes).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logError(`what the ${job} checks found could not be said`, cause),
+    ),
+  );
 
 /** Ends a job: anything that went wrong is logged, and nothing fails. */
 const ended =

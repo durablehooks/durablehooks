@@ -234,9 +234,13 @@ export const checkOf = (found: Found): Check => {
   }
 };
 
-/** A workspace in a key: its identifier, or `none` for the ledger's group. */
+/**
+ * A workspace in a key: `workspace:` and its identifier, or `none` for the
+ * ledger's group of environments with no workspace known. The prefix keeps
+ * the two apart: a workspace's identifier may be any text, `none` too.
+ */
 const workspaceKey = (workspaceId: string | null): string =>
-  workspaceId ?? "none";
+  workspaceId === null ? "none" : `workspace:${workspaceId}`;
 
 /**
  * What a finding is about, as its cool-down is kept: two findings with one

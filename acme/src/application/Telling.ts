@@ -36,14 +36,16 @@
  *    a write failing after Slack took the post cannot lose it.
  * 3. Posts what is not yet posted, oldest first, at most `postsPerTick`,
  *    marking each settled once Slack took it (or refused it for good,
- *    which is logged). One Slack could not take now (no answer, a 429, a
- *    5xx) stops the posting, so the next tick posts it first: nothing is
- *    ever said before what was decided ahead of it. A part's Down not yet
+ *    which is logged, or no webhook is set: neither counts as posted).
+ *    One Slack could not take now (no answer, a 429, a 5xx) stops the
+ *    posting, so the next tick posts it first: nothing is ever said
+ *    before what was decided ahead of it. A part's Down not yet
  *    posted is posted before its Back; a part that came back before its
  *    Down was posted is said to have been down, then back, in order. A
  *    Down Slack refused for good is settled, so its Back goes ahead.
  *    Then every telling all done is forgotten, wherever it is in the
- *    order, in one statement.
+ *    order, in one statement; if that fails it is logged, and what Slack
+ *    took still counts.
  *
  * If the second step fails (a read of the ledger), the third still runs
  * for what earlier tellings decided, whose changes the first step made,
@@ -95,13 +97,14 @@ export const leaseSeconds = Duration.toSeconds(tellingBound) + 120;
 const noLongerSent = "No longer sent.";
 
 /**
- * Posts a text. Says what came of it: `posted`; `refused` for good,
- * which is settled as if it had been; or `later`, to be posted again.
+ * Posts a text. Says what came of it: `posted`; `disabled`, with no
+ * webhook set, and `refused` for good, each settled as if it had been
+ * posted but not counted as a post Slack took; or `later`, to be posted
+ * again.
  */
 const say = (text: string) =>
   Effect.flatMap(Slack, (slack) =>
     slack.post({ text }).pipe(
-      Effect.as("posted" as const),
       Effect.catch((error) =>
         error.again
           ? Effect.logWarning(
@@ -315,8 +318,17 @@ const telling = Effect.fn("Telling.telling")(function* (now: DateTime.Utc) {
   }).pipe(Effect.result);
 
   // 3. What is not yet posted, oldest first; then what is all done goes.
+  // A forgetting that fails loses none of what Slack took: what is done
+  // is forgotten by the next tick.
   const posted = yield* post(queue);
-  yield* told.forgetDone;
+  yield* told.forgetDone.pipe(
+    Effect.catch((error) =>
+      Effect.logWarning(
+        "tellings all done could not be forgotten; a later tick forgets them",
+        error,
+      ),
+    ),
+  );
   if (decided._tag === "Failure") {
     return yield* Effect.fail(decided.failure);
   }

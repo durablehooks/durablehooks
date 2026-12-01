@@ -40,7 +40,7 @@ const post = (text: string) =>
 describe("SlackHttp", () => {
   it.live("posts the message as its text", () =>
     Effect.gen(function* () {
-      yield* post("Acme: hello");
+      expect(yield* post("Acme: hello")).toBe("posted");
       expect(received.at(-1)).toEqual({
         path: "/ok",
         body: { text: "Acme: hello" },
@@ -76,10 +76,10 @@ describe("SlackHttp", () => {
     }),
   );
 
-  it.live("with no webhook, posts nothing", () =>
+  it.live("with no webhook, posts nothing, and says so", () =>
     Effect.gen(function* () {
       const before = received.length;
-      yield* post("not posted");
+      expect(yield* post("not posted")).toBe("disabled");
       expect(received.length).toBe(before);
     }).pipe(Effect.provide(slackAt(null))),
   );

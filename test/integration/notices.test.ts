@@ -491,8 +491,6 @@ test(
   Effect.gen(function* () {
     const { apiUrl, ingestUrl } = yield* stack;
     const session = yield* signUp("noether@example.test", "Emmy Noether");
-    // The workspace is made once the sign-up is posted: a workspace
-    // handled before its creator's thread is kept is a message of its own.
     const [first] = yield* callsWhere("the sign-up", (post) =>
       post.body.includes("New sign-up: noether@example.test"),
     );
@@ -509,6 +507,30 @@ test(
         HttpClientRequest.bearerToken(session),
       ),
     });
+
+    // The sign-up's thread is kept only once Slack has answered its post,
+    // and a workspace handled before then, by another invocation, is a
+    // message of its own. So "Rings" is made only once the thread is
+    // proved kept: by a workspace made first that replied in it, and whose
+    // note is on the first message. One that came too soon is passed over,
+    // and another is made.
+    let probes = 0;
+    yield* Effect.gen(function* () {
+      probes += 1;
+      const name = `Warm-up ${probes}`;
+      yield* noether.workspaces.create({ payload: { name } });
+      const [probe] = yield* callsWhere(
+        `the workspace ${name}`,
+        (post) =>
+          post.method === "chat.postMessage" &&
+          post.body.includes(`New workspace: ${name},`),
+      );
+      if (probe?.threadTs !== first.ts) {
+        return yield* Effect.fail(`${name} was not posted in the thread`);
+      }
+      yield* editedWith(first.ts, `Made workspace ${name}`);
+    }).pipe(Effect.retry({ times: 4 }));
+
     const workspace = yield* noether.workspaces.create({
       payload: { name: "Rings" },
     });
@@ -673,18 +695,20 @@ test(
       json: { reason: "a slip of the hand" },
     });
     expect(refused.status).toBe(409);
-    const texts = yield* postedWith("Operator action failed");
+    // Every one awaited: the queue may hand them over in any order.
+    const audited = [
+      "Failed sign-in to the control plane: operator@example.test",
+      "Operator signed in to the control plane: operator@example.test",
+      "Operator action succeeded: Allow an address to sign up (turing@example.test), by operator@example.test",
+      "Operator action succeeded: Suspend an environment (production in Machines), by operator@example.test",
+      "Operator action succeeded: Disable an account (turing@example.test), by operator@example.test",
+      "Operator action failed: Disable an account (operator@example.test), by operator@example.test",
+    ];
+    const texts = yield* postedWithAll(audited);
 
-    expect(texts).toEqual(
-      expect.arrayContaining([
-        "Failed sign-in to the control plane: operator@example.test",
-        "Operator signed in to the control plane: operator@example.test",
-        "Operator action succeeded: Allow an address to sign up (turing@example.test), by operator@example.test",
-        "Operator action succeeded: Suspend an environment (production in Machines), by operator@example.test",
-        "Operator action succeeded: Disable an account (turing@example.test), by operator@example.test",
-        "Operator action failed: Disable an account (operator@example.test), by operator@example.test",
-      ]),
-    );
+    for (const text of audited) {
+      expect(texts).toContain(text);
+    }
 
     const [suspendPost] = postsAbout("Suspend an environment");
     expect(suspendPost?.channel).toBe(growthChannel);

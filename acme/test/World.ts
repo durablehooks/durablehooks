@@ -24,7 +24,7 @@ import {
 /** A Slack that takes every post and keeps nothing. */
 export const QuietSlack = Layer.succeed(
   Slack,
-  Slack.of({ post: () => Effect.void }),
+  Slack.of({ post: () => Effect.succeed("posted" as const) }),
 );
 
 export const worldOf = (options: {

@@ -6,7 +6,8 @@
  * queue that fails costs nothing but a warning. Then what each Worker is
  * called (`WorkerNames`), and a batch off the queue (`Messages.makeBatch`):
  * the errors of a whole batch merged into one call, acked together or
- * handed back together, and every other notice handled on its own.
+ * handed back together, and every other notice handled on its own; once
+ * Slack asks to wait, the rest of the batch handed back unasked.
  */
 import { describe, expect, test } from "bun:test";
 import type * as cf from "@cloudflare/workers-types";
@@ -380,6 +381,115 @@ describe("a batch off the queue", () => {
         yield* handle([fresh.value, tired.value]);
         expect(fresh.settled).toEqual(["retry in 60s"]);
         expect(tired.settled).toEqual(["ack"]);
+      }),
+  );
+
+  it.effect(
+    "once Slack asks to wait, hands the rest of the batch back unasked, the errors too, after at least as long",
+    () =>
+      Effect.gen(function* () {
+        const announced: Array<string> = [];
+        let seenCalled = false;
+        const handle = Messages.makeBatch({
+          announce: (notice) =>
+            Effect.suspend(() => {
+              const email = notice._tag === "SignedUp" ? notice.email : "";
+              announced.push(email);
+              return email === "limited@example.com"
+                ? Effect.fail(
+                    new SlackUnavailable({
+                      status: 429,
+                      retryAfterSeconds: 90,
+                      reason: "ratelimited",
+                    }),
+                  )
+                : Effect.void;
+            }),
+          seen: () => Effect.sync(() => (seenCalled = true)),
+        });
+        const signUp = (email: string, attempts = 1) =>
+          queued(
+            new SignedUp({
+              userId: "usr_1",
+              email,
+              name: null,
+              admission: null,
+              at: DateTime.makeUnsafe("2026-12-01T10:00:00Z"),
+            }),
+            attempts,
+          );
+        const first = signUp("first@example.com");
+        const limited = signUp("limited@example.com");
+        const after = signUp("after@example.com", 6);
+        const tired = signUp("tired@example.com", Messages.maxRetries + 1);
+        const junk = queued("not a notice");
+        const errors = queued(seenNotice("a", 1));
+        yield* handle([
+          first.value,
+          errors.value,
+          limited.value,
+          after.value,
+          tired.value,
+          junk.value,
+        ]);
+
+        // Slack was asked for the first two only, and never of the errors.
+        expect(announced).toEqual(["first@example.com", "limited@example.com"]);
+        expect(seenCalled).toBe(false);
+        expect(first.settled).toEqual(["ack"]);
+        expect(limited.settled).toEqual(["retry in 90s"]);
+        // Each waits at least as long as Slack asked, longer by its tries.
+        expect(after.settled).toEqual(["retry in 480s"]);
+        expect(errors.settled).toEqual(["retry in 90s"]);
+        // Out of tries, and not a notice: dropped, as ever.
+        expect(tired.settled).toEqual(["ack"]);
+        expect(junk.settled).toEqual(["ack"]);
+      }),
+  );
+
+  it.effect(
+    "a failure that asks no wait holds nothing back: the rest of the batch is still asked",
+    () =>
+      Effect.gen(function* () {
+        const announced: Array<string> = [];
+        let seenCalled = false;
+        const handle = Messages.makeBatch({
+          announce: (notice) =>
+            Effect.suspend(() => {
+              const email = notice._tag === "SignedUp" ? notice.email : "";
+              announced.push(email);
+              return announced.length === 1
+                ? Effect.fail(
+                    new SlackUnavailable({
+                      status: 503,
+                      retryAfterSeconds: null,
+                      reason: "down",
+                    }),
+                  )
+                : Effect.void;
+            }),
+          seen: () => Effect.sync(() => (seenCalled = true)),
+        });
+        const signUp = (email: string) =>
+          queued(
+            new SignedUp({
+              userId: "usr_1",
+              email,
+              name: null,
+              admission: null,
+              at: DateTime.makeUnsafe("2026-12-01T10:00:00Z"),
+            }),
+          );
+        const one = signUp("one@example.com");
+        const two = signUp("two@example.com");
+        const errors = queued(seenNotice("a", 1));
+        yield* handle([one.value, two.value, errors.value]);
+
+        expect(announced).toEqual(["one@example.com", "two@example.com"]);
+        expect(seenCalled).toBe(true);
+        expect(one.settled).toEqual(["retry in 15s"]);
+        expect(two.settled).toEqual(["ack"]);
+        expect(errors.settled).toEqual(["ack"]);
       }),
   );
 

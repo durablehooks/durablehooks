@@ -3,9 +3,11 @@
  * sets, over stand-ins for what they read: which checks ran, over which
  * hour, and what each found, as `Alerting` is given it; that a check whose
  * read fails is left out and the others still run; that a deployment with
- * no canary has no canary check; and the daily digest's figures, from the
- * ledger and the directory, put on the notices queue; and the threads
- * kept in Slack forgotten after 30 days, hourly. The rules themselves
+ * no canary has no canary check; that findings which cannot be said, a
+ * roll-up that fails, or threads that cannot be forgotten, end nothing
+ * else; and the daily digest's figures, from the ledger and the
+ * directory, put on the notices queue; and the threads kept in Slack
+ * forgotten after 30 days, hourly. The rules themselves
  * are tested in the notices context; the reads in `adapters/d1`.
  */
 import { describe, expect } from "bun:test";
@@ -111,10 +113,15 @@ const world = (
     readonly log?: Partial<OperatorLogRepository["Service"]>;
     readonly operators?: OperatorList["Service"]["read"];
     readonly canary?: Canary["Service"]["report"];
+    readonly raise?: Alerting["Service"]["raise"];
     readonly rollUp?: ErrorAlerts["Service"]["rollUp"];
     readonly forgetThreads?: Threads["Service"]["forgetOpenedBefore"];
   } = {},
 ) => {
+  /** The hourly job's three steps after its checks, in the order asked. */
+  const steps: Array<"raise" | "rollUp" | "forget"> = [];
+  const step = (name: (typeof steps)[number]) =>
+    Effect.sync(() => steps.push(name));
   const runs: Array<CheckRun> = [];
   const rolledUp: Array<string> = [];
   const threadsBefore: Array<string> = [];
@@ -125,10 +132,14 @@ const world = (
       Alerting,
       Alerting.of({
         raise: (run) =>
-          Effect.sync(() => {
-            runs.push(run);
-            return { said: [], recovered: [], forgotten: [] };
-          }),
+          Effect.andThen(
+            step("raise"),
+            overrides.raise?.(run) ??
+              Effect.sync(() => {
+                runs.push(run);
+                return { said: [], recovered: [], forgotten: [] };
+              }),
+          ),
       }),
     ),
     Layer.succeed(
@@ -138,20 +149,25 @@ const world = (
     Layer.succeed(
       ErrorAlerts,
       only<ErrorAlerts["Service"]>({
-        rollUp:
+        rollUp: Effect.andThen(
+          step("rollUp"),
           overrides.rollUp ??
-          Effect.sync(() => {
-            rolledUp.push(iso(now));
-            return { said: [], forgotten: [] };
-          }),
+            Effect.sync(() => {
+              rolledUp.push(iso(now));
+              return { said: [], forgotten: [] };
+            }),
+        ),
       }),
     ),
     Layer.succeed(
       Threads,
       only<Threads["Service"]>({
-        forgetOpenedBefore:
-          overrides.forgetThreads ??
-          ((before) => Effect.sync(() => threadsBefore.push(iso(before)))),
+        forgetOpenedBefore: (before) =>
+          Effect.andThen(
+            step("forget"),
+            overrides.forgetThreads?.(before) ??
+              Effect.sync(() => threadsBefore.push(iso(before))),
+          ),
       }),
     ),
     Layer.succeed(
@@ -238,7 +254,7 @@ const world = (
       yield* TestClock.setTime(DateTime.toEpochMillis(now));
       return yield* job.pipe(Effect.provide(layer));
     });
-  return { run, runs, sent, asked, rolledUp, threadsBefore };
+  return { run, runs, sent, asked, rolledUp, threadsBefore, steps };
 };
 
 /** What a run found, by kind. */
@@ -249,18 +265,37 @@ describe("the hourly job", () => {
     "rolls the errors up after the checks, and a roll-up that fails ends nothing else",
     () =>
       Effect.gen(function* () {
-        const { run, runs } = world({ rollUp: down("ErrorCooldowns.list") });
+        const { run, runs, steps, threadsBefore } = world({
+          rollUp: down("ErrorCooldowns.list"),
+        });
         yield* run(Jobs.hourly);
+        expect(steps).toEqual(["raise", "rollUp", "forget"]);
         expect(runs).toHaveLength(1);
+        expect(threadsBefore).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
+    "checks whose findings cannot be said end nothing else: the roll-up and the forgetting still run",
+    () =>
+      Effect.gen(function* () {
+        const { run, steps, rolledUp, threadsBefore } = world({
+          raise: () => down("CooldownRepository.list"),
+        });
+        yield* run(Jobs.hourly);
+        expect(steps).toEqual(["raise", "rollUp", "forget"]);
+        expect(rolledUp).toHaveLength(1);
+        expect(threadsBefore).toHaveLength(1);
       }),
   );
 
   it.effect("old threads that cannot be forgotten end nothing else", () =>
     Effect.gen(function* () {
-      const { run, runs, rolledUp } = world({
+      const { run, runs, rolledUp, steps } = world({
         forgetThreads: () => down("Threads.forgetOpenedBefore"),
       });
       yield* run(Jobs.hourly);
+      expect(steps).toEqual(["raise", "rollUp", "forget"]);
       expect(runs).toHaveLength(1);
       expect(rolledUp).toHaveLength(1);
     }),

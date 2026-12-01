@@ -9,7 +9,8 @@
  * is posted (`Announcer`), one message each or one for a flood, and then
  * recorded as said. A post Slack would not take now gives its claims up,
  * so they are new again when the queue delivers the batch once more, and
- * fails, so it does. A claim that could not be given up stays counted,
+ * fails, so it does; so does a claim or a count that fails before any
+ * post, for the claims already made. A claim that could not be given up stays counted,
  * and the next roll-up says it. A batch that comes round again may count
  * some of its errors twice: counts are for reading at a glance, not
  * billing.
@@ -133,6 +134,28 @@ export class ErrorAlerts extends Context.Service<
           count: group.count,
         }));
 
+      /**
+       * Gives up claims made at `at` and not said, so they are new again;
+       * a row counted since is left as it is (`release`). One that cannot
+       * be given up is logged: the hourly roll-up says it.
+       */
+      const giveUp = (groups: ReadonlyArray<ErrorGroup>, at: DateTime.Utc) =>
+        Effect.forEach(
+          groups,
+          (group) =>
+            rows
+              .release({ key: keyOf(group.signature), at, count: group.count })
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning(
+                    "an error's claim could not be given up; the hourly roll-up says it",
+                    cause,
+                  ),
+                ),
+              ),
+          { discard: true },
+        );
+
       const seen = Effect.fn("ErrorAlerts.seen")(function* (
         groups: ReadonlyArray<ErrorGroup>,
       ) {
@@ -140,22 +163,26 @@ export class ErrorAlerts extends Context.Service<
         const staleBefore = DateTime.subtractDuration(at, errorCooldown);
         const fresh: Array<ErrorGroup> = [];
         const counted: Array<string> = [];
-        for (const group of groups) {
-          const key = keyOf(group.signature);
-          const claimed = yield* rows.claim({
-            key,
-            sample: group.sample,
-            count: group.count,
-            at,
-            staleBefore,
-          });
-          if (claimed) {
-            fresh.push(group);
-          } else {
-            yield* rows.count({ key, count: group.count, at });
-            counted.push(group.signature);
+        // A claim or a count that fails gives up the claims already made,
+        // so the batch's next delivery finds them new, not counted.
+        yield* Effect.gen(function* () {
+          for (const group of groups) {
+            const key = keyOf(group.signature);
+            const claimed = yield* rows.claim({
+              key,
+              sample: group.sample,
+              count: group.count,
+              at,
+              staleBefore,
+            });
+            if (claimed) {
+              fresh.push(group);
+            } else {
+              yield* rows.count({ key, count: group.count, at });
+              counted.push(group.signature);
+            }
           }
-        }
+        }).pipe(Effect.onError(() => giveUp(fresh, at)));
         yield* Effect.annotateCurrentSpan({
           "durablehooks.notice.errors": groups.length,
           "durablehooks.notice.new": fresh.length,
@@ -176,25 +203,7 @@ export class ErrorAlerts extends Context.Service<
               Effect.tapError(() =>
                 // Give up every claim not yet said, this post's and the
                 // ones after it, so the batch's next delivery says them.
-                Effect.forEach(
-                  posts.slice(index).flatMap(coveredBy),
-                  (group) =>
-                    rows
-                      .release({
-                        key: keyOf(group.signature),
-                        at,
-                        count: group.count,
-                      })
-                      .pipe(
-                        Effect.catchCause((cause) =>
-                          Effect.logWarning(
-                            "an error's claim could not be given up; the hourly roll-up says it",
-                            cause,
-                          ),
-                        ),
-                      ),
-                  { discard: true },
-                ),
+                giveUp(posts.slice(index).flatMap(coveredBy), at),
               ),
             );
           const covered = coveredBy(post);

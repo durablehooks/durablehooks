@@ -24,9 +24,16 @@ export class SlackError extends Schema.TaggedError<SlackError>()("SlackError", {
   message: Schema.String,
 }) {}
 
+/**
+ * What came of a post Slack did not refuse: `posted`, Slack took it; or
+ * `disabled`, no webhook is set, so nothing was sent, and the post is
+ * settled without being counted as one Slack took.
+ */
+export type Posted = "posted" | "disabled";
+
 export class Slack extends Context.Service<
   Slack,
   {
-    readonly post: (message: SlackText) => Effect.Effect<void, SlackError>;
+    readonly post: (message: SlackText) => Effect.Effect<Posted, SlackError>;
   }
 >()("acme/application/Slack") {}

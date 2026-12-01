@@ -79,10 +79,13 @@ JSON form (`Schema.toCodecJson(Notice)`).
   own word that it is limiting or failing: `ratelimited`,
   `internal_error`, `service_unavailable` and the like) is tried again after 15 seconds, then twice as
   long each time up to 15 minutes, and never sooner than a 429's
-  `Retry-After`, however long (up to the queue's longest delay, 12
+  `Retry-After`, however long (up to the queue's longest delay, 24
   hours): ten retries, about an hour and a quarter in all. Then it
   is logged as an error and dropped. There is no dead-letter queue: a
-  notice that late is not worth keeping.
+  notice that late is not worth keeping. Once a post in a batch is
+  answered with a 429 and `Retry-After`, the rest of the batch, its
+  errors included, is handed back without asking Slack, after at least
+  that long: asked now, each would be refused the same and spend a try.
 - **Dropping.** A message that is not a notice is logged as an error and
   acknowledged. So is a post Slack refused for good (any other code of
   an `ok: false` answer, such as `invalid_auth`, `token_revoked`,
@@ -457,9 +460,10 @@ Busiest workspaces
 In all: 42 people, 17 workspaces, 30 environments · usage from the ledger, a few minutes behind the environments
 ```
 
-Its notification is its first line: "Daily digest for the 24 hours to
-2026-12-01 08:00 UTC: 3 sign-ups, 1 new workspace, 1,204 webhooks
-received". A quiet day:
+Its notification, and what a screen reader reads in place of the
+blocks, is its text: "Daily digest for the 24 hours to 2026-12-01 08:00
+UTC: 3 sign-ups, 1 new workspace, 1,204 webhooks received; 1,100
+delivered, 20 failed". A quiet day:
 
 > Daily digest: no activity in the 24 hours to 2026-12-01 08:00 UTC
 
@@ -661,6 +665,12 @@ what a library writes.
 > • ingest: HTTP 503 on `POST /in/k3v8q2p4m7x9/stripe`, 12 times
 > (eight more lines, one per error)
 > …and 2 more
+
+Its text, which is its notification and what a screen reader reads in
+place of the list, names the first three in brief after that line:
+"12 new errors at once, in api, ingest; the most frequent: api HTTP 503
+(40 times); ingest HTTP 503 (12 times); dispatcher exception (3 times);
+and 9 more".
 
 > Still happening in the last hour: api HTTP 503 `PersistenceError: D1_ERROR` 214 times; ingest HTTP 503 on `POST /in/k3v8q2p4m7x9/stripe` 41 times; and 1 more
 

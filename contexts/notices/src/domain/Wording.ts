@@ -756,7 +756,9 @@ const digest = (notice: Digest): SlackMessage => {
     const line = `Daily digest: no activity in ${day}`;
     return message(line, details);
   }
-  const line = `Daily digest for ${day}: ${counted(notice.signUps.now, "sign-up")}, ${counted(notice.workspacesCreated.now, "new workspace")}, ${counted(notice.requests.now, "webhook")} received`;
+  // The message's text, which a screen reader reads in place of the
+  // blocks, and the notification shows: the headline and the key figures.
+  const line = `Daily digest for ${day}: ${counted(notice.signUps.now, "sign-up")}, ${counted(notice.workspacesCreated.now, "new workspace")}, ${counted(notice.requests.now, "webhook")} received; ${number(notice.delivered.now)} delivered, ${number(notice.failed.now)} failed`;
   const figures = [
     figureLine("Sign-ups", notice.signUps),
     figureLine("New workspaces", notice.workspacesCreated),
@@ -816,15 +818,42 @@ const workersOf = (groups: ReadonlyArray<ErrorGroup>): string =>
 const moreLine = (more: number): ReadonlyArray<string> =>
   more === 0 ? [] : [`…and ${counted(more, "more", "more")}`];
 
-/** A list of errors, as a message lists them. */
+/** How many errors a message's text names in brief; its list has the rest. */
+const inBrief = 3;
+
+/**
+ * The errors in a few words each, for a message's `text`, which a screen
+ * reader reads in place of the blocks: `api HTTP 503 (40 times); ingest
+ * TypeError (2 times); and 9 more`. The list in the blocks has each one's
+ * message.
+ */
+const errorsInBrief = (
+  groups: ReadonlyArray<ErrorGroup>,
+  more: number,
+): string => {
+  const named = groups
+    .slice(0, inBrief)
+    .map(
+      (group) =>
+        `${escape(group.sample.worker)} ${escape(group.sample.kind)} (${counted(group.count, "time")})`,
+    );
+  const rest = groups.length - named.length + more;
+  return `${named.join("; ")}${rest === 0 ? "" : `; and ${counted(rest, "more", "more")}`}`;
+};
+
+/**
+ * A list of errors, as a message lists them, under `line`. Its `text` is
+ * `text`: the line, and what a screen reader needs of the list.
+ */
 const errorList = (
   line: string,
+  text: string,
   groups: ReadonlyArray<ErrorGroup>,
   more: number,
   details: ReadonlyArray<string>,
 ): SlackMessage =>
   new SlackMessage({
-    text: line,
+    text,
     blocks: [
       new Section({ text: line }),
       new Section({
@@ -849,8 +878,10 @@ const newErrors = (notice: NewErrors): SlackMessage => {
     ]);
   }
   const all = notice.groups.length + notice.more;
+  const line = `${counted(all, "new error")} at once, in ${workersOf(notice.groups)}; the most frequent:`;
   return errorList(
-    `${counted(all, "new error")} at once, in ${workersOf(notice.groups)}; the most frequent:`,
+    line,
+    `${line} ${errorsInBrief(notice.groups, notice.more)}`,
     notice.groups,
     notice.more,
     [
@@ -889,17 +920,24 @@ const errorsRolledUp = (notice: ErrorsRolledUp): SlackMessage => {
     );
   const rest = notice.groups.length - named.length + notice.more;
   const line = `Still happening in the last hour: ${named.join("; ")}${rest === 0 ? "" : `; and ${counted(rest, "more", "more")}`}`;
-  return errorList(line, notice.groups, notice.more, [
+  // The line names the busiest already, each with its message.
+  return errorList(line, line, notice.groups, notice.more, [
     "counted since each was last said",
     "one that stops for six hours is forgotten, and is new the next time",
     when(notice.at),
   ]);
 };
 
-const errorsSeen = (notice: ErrorsSeen): SlackMessage =>
-  errorList(`Errors seen in ${workersOf(notice.groups)}`, notice.groups, 0, [
-    when(notice.at),
-  ]);
+const errorsSeen = (notice: ErrorsSeen): SlackMessage => {
+  const line = `Errors seen in ${workersOf(notice.groups)}`;
+  return errorList(
+    line,
+    `${line}: ${errorsInBrief(notice.groups, 0)}`,
+    notice.groups,
+    0,
+    [when(notice.at)],
+  );
+};
 
 /**
  * The line a notice adds to the first message of the thread it replies

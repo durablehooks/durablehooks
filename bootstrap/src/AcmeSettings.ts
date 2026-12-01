@@ -86,10 +86,17 @@ export const slackName = "ACME_SLACK_WEBHOOK_URL";
 const slackHost = "hooks.slack.com";
 
 /**
+ * An incoming webhook's path: `/services/`, then the workspace, the
+ * channel's webhook and its secret, each a segment. Slack's host alone
+ * names no channel, so it could deliver nothing.
+ */
+const webhookPath = /^\/services\/[^/]+\/[^/]+\/[^/]+$/;
+
+/**
  * What is wrong with an incoming webhook's address, or `None` if it will
- * do: Slack's own, over `https`, with no user name or password, so a
- * mistyped value cannot send Acme's posts anywhere else. The reason never
- * repeats the address.
+ * do: Slack's own, over `https`, with no user name or password, at an
+ * incoming webhook's path, so a mistyped value cannot send Acme's posts
+ * anywhere else, or nowhere. The reason never repeats the address.
  */
 export const webhookUrlProblem = (
   name: string,
@@ -107,6 +114,11 @@ export const webhookUrlProblem = (
   if (url.protocol !== "https:" || url.hostname !== slackHost) {
     return Option.some(
       `${name} must be a Slack incoming webhook, https://${slackHost}/services/...: the address is the channel's credential, and Acme's posts go nowhere else.`,
+    );
+  }
+  if (!webhookPath.test(url.pathname)) {
+    return Option.some(
+      `${name} is not a whole incoming webhook: give the channel's, https://${slackHost}/services/ and three parts after it, as Slack shows it.`,
     );
   }
   return Option.none();

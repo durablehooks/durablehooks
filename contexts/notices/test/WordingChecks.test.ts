@@ -348,7 +348,7 @@ describe("the daily digest", () => {
   test("gives each figure against the day before, the share that failed, and the busiest", () => {
     const message = messageOf(digest({}), Facts.none);
     expect(message.text).toBe(
-      "Daily digest for the 24 hours to 2026-12-01 08:00 UTC: 3 sign-ups, 1 new workspace, 1,204 webhooks received",
+      "Daily digest for the 24 hours to 2026-12-01 08:00 UTC: 3 sign-ups, 1 new workspace, 1,204 webhooks received; 1,100 delivered, 20 failed",
     );
     const [title, figures, busiest, details] = message.blocks;
     expect((title as Section).text).toBe(

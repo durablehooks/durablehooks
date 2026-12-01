@@ -18,13 +18,16 @@
  * - Out of tries: logged as an error and acked, which is the end of it.
  *
  * A batch (`makeBatch`) takes the errors the tail handler saw together,
- * and every other notice one at a time, as above.
+ * and every other notice one at a time, as above. Once Slack has asked to
+ * be left alone for a while (a 429 with `Retry-After`), the rest of the
+ * batch is handed back unasked, after at least that long: Slack would
+ * answer each the same, and each answer would spend one of its tries.
  *
  * The numbers. Slack's Web API is down, or limiting a channel,
  * for minutes at a time, and now and then for an hour. Each try waits
  * twice as long as the one before, from 15 seconds to at most 15 minutes,
  * and never less than a 429's `Retry-After`, which Slack means as the
- * wait before asking again (held only to the queue's longest delay, 12
+ * wait before asking again (held only to the queue's longest delay, 24
  * hours): 15 s, 30 s, 1, 2, 4 and 8 minutes, then 15 minutes four times. Ten retries (`maxRetries`, which
  * is also the consumer's setting) is about an hour and a quarter in all:
  * long enough to ride out most of Slack's incidents, short enough that a
@@ -96,6 +99,11 @@ const retryAfterOf = (cause: Cause.Cause<unknown>): number | null =>
     onSome: (error) => (isUnavailable(error) ? error.retryAfterSeconds : null),
   });
 
+/** The failure, if it was Slack asking to be left alone for a while. */
+const askedToWait = (
+  cause: Cause.Cause<unknown>,
+): Cause.Cause<unknown> | null => (retryAfterOf(cause) === null ? null : cause);
+
 /** Acks a message or hands it back, after `what` failed with `cause`. */
 const failed = (
   message: Message,
@@ -147,28 +155,44 @@ const noticeOf = (message: Message) =>
     return null;
   });
 
+/**
+ * Handles one message, and says whether Slack asked to be left alone for a
+ * while: the failure that asked, or null.
+ */
 export const make = <E>(options: {
   /** Looks up, words and posts a notice: `Announcer.announce`. */
   readonly announce: (notice: Notice) => Effect.Effect<void, E>;
 }) => {
-  const handle = Effect.fn("Notifier.message")(function* (message: Message) {
+  const handle = Effect.fn("Notifier.message")(function* (
+    message: Message,
+  ): Effect.fn.Return<Cause.Cause<unknown> | null> {
     yield* Effect.annotateCurrentSpan({
       "durablehooks.notice.message": message.id,
       "durablehooks.notice.attempts": message.attempts,
     });
     const notice = yield* noticeOf(message);
     if (notice === null) {
-      return;
+      return null;
     }
-    yield* options.announce(notice).pipe(
+    return yield* options.announce(notice).pipe(
       Effect.matchCauseEffect({
-        onSuccess: () => Effect.sync(() => message.ack()),
-        onFailure: (cause) => failed(message, "a notice", notice._tag, cause),
+        onSuccess: () =>
+          Effect.sync(() => {
+            message.ack();
+            return null;
+          }),
+        onFailure: (cause) =>
+          failed(message, "a notice", notice._tag, cause).pipe(
+            Effect.as(askedToWait(cause)),
+          ),
       }),
     );
   });
   return handle;
 };
+
+/** What is held back once Slack has asked to wait, as `failed` says it. */
+const heldBack = "held back while Slack asks to wait,";
 
 /**
  * What the notifier does with a batch off the queue: every notice but the
@@ -178,6 +202,12 @@ export const make = <E>(options: {
  * one message, and given to `seen` (`ErrorAlerts.seen`) once. They are
  * acknowledged, or handed back, together: `seen` gives up what it claimed
  * when it fails, so the batch's next delivery says it.
+ *
+ * Once a notice's post is answered with a 429 and `Retry-After`, every
+ * message after it in the batch, the errors included, is handed back
+ * without asking Slack, after at least as long as it asked (`failed`, with
+ * that answer): asked now, each would be refused the same and spend a try.
+ * A message not a notice is still dropped at once.
  */
 export const makeBatch = <E, F>(options: {
   readonly announce: (notice: Notice) => Effect.Effect<void, E>;
@@ -193,15 +223,35 @@ export const makeBatch = <E, F>(options: {
       readonly message: Message;
       readonly notice: ErrorsSeen;
     }> = [];
+    let waiting: Cause.Cause<unknown> | null = null;
     for (const message of messages) {
       const decoded = decodeNotice(message.body);
       if (Result.isSuccess(decoded) && decoded.success._tag === "ErrorsSeen") {
         errors.push({ message, notice: decoded.success });
+      } else if (waiting === null) {
+        waiting = yield* handle(message);
+      } else if (Result.isSuccess(decoded)) {
+        yield* failed(
+          message,
+          `a notice ${heldBack}`,
+          decoded.success._tag,
+          waiting,
+        );
       } else {
-        yield* handle(message);
+        yield* noticeOf(message);
       }
     }
     if (errors.length === 0) {
+      return;
+    }
+    if (waiting !== null) {
+      const cause = waiting;
+      yield* Effect.forEach(
+        errors,
+        ({ message }) =>
+          failed(message, `errors seen ${heldBack}`, "ErrorsSeen", cause),
+        { discard: true },
+      );
       return;
     }
     const groups = merged(errors.flatMap(({ notice }) => notice.groups));

@@ -3,13 +3,14 @@
  * seen again while its row is live is only counted; one silent past its
  * cool-down is new again; a flood is one message; a post Slack would not
  * take gives its claims up and fails, so the batch comes round again and
- * says them; and the hourly roll-up says what was counted, sets it back,
+ * says them, and so does a claim that fails, for those made before it; and the hourly roll-up says what was counted, sets it back,
  * keeps it when Slack is down, and forgets what stopped. The roll-up
  * replies in each error's thread, one reply per thread, and posts those
  * with none in one message of their own; a post Slack does not take
  * leaves only its own counts; and an error forgotten forgets its thread.
  */
 import { describe, expect } from "bun:test";
+import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { it } from "@durablehooks/testing/it";
 import { DateTime, Duration, Effect, Exit, Layer, Ref } from "effect";
 import { TestClock } from "effect/testing";
@@ -50,30 +51,44 @@ const setup = Effect.gen(function* () {
   const slackDown = yield* Ref.make(false);
   /** Which notices Slack does not take now, beside all while it is down. */
   const refuse = yield* Ref.make<(notice: Notice) => boolean>(() => false);
+  /** The keys whose claim fails, as a database that cannot answer. */
+  const claimFails = yield* Ref.make<ReadonlySet<string>>(new Set());
   const ms = DateTime.toEpochMillis;
 
   const rows = ErrorCooldowns.of({
     claim: ({ key, sample, count, at, staleBefore }) =>
-      Ref.modify(table, (entries) => {
-        const before = entries.get(key);
-        if (before !== undefined && ms(before.seenAt) >= ms(staleBefore)) {
-          return [false, entries];
-        }
-        return [
-          true,
-          new Map(entries).set(
-            key,
-            new ErrorEntry({
-              key,
-              sample,
-              firstAt: at,
-              lastAt: at,
-              seenAt: at,
-              pending: count,
+      Effect.flatMap(Ref.get(claimFails), (failing) =>
+        failing.has(key)
+          ? Effect.fail(
+              new PersistenceError({
+                operation: "ErrorCooldowns.claim",
+                cause: "down",
+              }),
+            )
+          : Ref.modify(table, (entries) => {
+              const before = entries.get(key);
+              if (
+                before !== undefined &&
+                ms(before.seenAt) >= ms(staleBefore)
+              ) {
+                return [false, entries];
+              }
+              return [
+                true,
+                new Map(entries).set(
+                  key,
+                  new ErrorEntry({
+                    key,
+                    sample,
+                    firstAt: at,
+                    lastAt: at,
+                    seenAt: at,
+                    pending: count,
+                  }),
+                ),
+              ];
             }),
-          ),
-        ];
-      }),
+      ),
     count: ({ key, count, at }) =>
       Ref.update(table, (entries) => {
         const before = entries.get(key);
@@ -165,7 +180,7 @@ const setup = Effect.gen(function* () {
     ),
   );
   yield* TestClock.setTime(DateTime.toEpochMillis(start));
-  return { alerts, table, posted, slackDown, refuse, threads };
+  return { alerts, table, posted, slackDown, refuse, claimFails, threads };
 });
 
 const pendingOf = (table: Map<string, ErrorEntry>, group: ErrorGroup) =>
@@ -249,6 +264,33 @@ describe("errors seen", () => {
         const result = yield* alerts.seen(groups);
         expect(result.said).toHaveLength(2);
         expect(yield* Ref.get(posted)).toHaveLength(2);
+      }),
+  );
+});
+
+describe("a claim that fails", () => {
+  it.effect(
+    "gives up the claims already made, so the batch's next delivery says them as new",
+    () =>
+      Effect.gen(function* () {
+        const { alerts, table, posted, claimFails } = yield* setup;
+        const first = seenTimes("first", 1);
+        const second = seenTimes("second", 1);
+        const [secondGroup] = second;
+        if (secondGroup === undefined) {
+          throw new Error("no group");
+        }
+        yield* Ref.set(claimFails, new Set([keyOf(secondGroup.signature)]));
+        const exit = yield* Effect.exit(alerts.seen([...first, ...second]));
+        expect(Exit.isFailure(exit)).toBe(true);
+        expect((yield* Ref.get(table)).size).toBe(0);
+        expect(yield* Ref.get(posted)).toEqual([]);
+
+        yield* Ref.set(claimFails, new Set());
+        yield* TestClock.adjust(Duration.seconds(15));
+        const result = yield* alerts.seen([...first, ...second]);
+        expect(result.said).toHaveLength(2);
+        expect(result.counted).toEqual([]);
       }),
   );
 });
