@@ -113,8 +113,7 @@ export const requestCode = Effect.fn("DeviceSignIn.requestCode")(function* (
 });
 
 const expired = new SignInError({
-  message:
-    "The code expired before it was approved. Run `dh login` again for a new one.",
+  message: "The code expired. Run dh login again.",
 });
 
 /**
@@ -166,7 +165,7 @@ export const awaitApproval = Effect.fn("DeviceSignIn.awaitApproval")(function* (
         continue;
       case "access_denied":
         return yield* new SignInError({
-          message: "Sign-in was denied in the browser. Nothing was stored.",
+          message: "Login denied in the browser. Nothing stored.",
         });
       case "expired_token":
         return yield* expired;

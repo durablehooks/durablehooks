@@ -28,14 +28,11 @@ const list = Command.make(
     const all = yield* api.keys.list({ params: { environmentId } });
     yield* show(answerOf(endpoints.list), all, (keys) =>
       keys.length === 0
-        ? "This environment has no API keys."
+        ? "No API keys."
         : keys.map(TenancyFormat.keyLine).join("\n"),
     );
   }, sessionEnded),
-).pipe(
-  Command.withDescription("List the environment's API keys"),
-  Command.withAlias("ls"),
-);
+).pipe(Command.withDescription("List API keys"), Command.withAlias("ls"));
 
 const create = Command.make(
   "create",
@@ -50,17 +47,13 @@ const create = Command.make(
     yield* actedOnEnvironment(environmentId);
     yield* show(answerOf(endpoints.issue), issued, TenancyFormat.keyIssued);
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Create an API key for the environment. Its secret is shown once",
-  ),
-);
+).pipe(Command.withDescription("Create an API key (its secret is shown once)"));
 
 const revoke = Command.make(
   "revoke",
   {
     id: Argument.String("key-id").pipe(
-      Argument.withDescription("The key to revoke, such as key_01..."),
+      Argument.withDescription("Key ID (key_...)"),
       Argument.withSchema(ApiKeyId),
     ),
   },
@@ -74,14 +67,12 @@ const revoke = Command.make(
     yield* show(
       answerOf(endpoints.revoke),
       key,
-      (revoked) => `Revoked ${revoked.name} (${revoked.id}).`,
+      (revoked) => `Revoked ${revoked.name} (${revoked.id})`,
     );
   }, sessionEnded),
-).pipe(Command.withDescription("Revoke an API key, at once and for good"));
+).pipe(Command.withDescription("Revoke an API key"));
 
 export const keys = Command.make("keys").pipe(
-  Command.withDescription(
-    "Credentials for programs. A key works in one environment",
-  ),
+  Command.withDescription("Manage API keys"),
   Command.withSubcommands([list, create, revoke]),
 );

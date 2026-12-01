@@ -64,7 +64,7 @@ const chooseAfterLogin = Effect.fnUntraced(function* (
           workspace,
           environment: created,
         }),
-        note: `Created the workspace ${workspace.name} and its environment ${created.name}.`,
+        note: `Created workspace ${workspace.name} and environment ${created.name}.`,
       };
     }
     case "CreateEnvironment": {
@@ -77,13 +77,13 @@ const chooseAfterLogin = Effect.fnUntraced(function* (
           workspace: plan.workspace,
           environment: created,
         }),
-        note: `Created the environment ${created.name} in ${plan.workspace.name}.`,
+        note: `Created environment ${created.name} in ${plan.workspace.name}.`,
       };
     }
     case "Nowhere":
       return {
         picked: Option.none<Selection.Placed>(),
-        note: "None of your workspaces has an environment. Create one with `dh environments create <name> -w <workspace>`.",
+        note: "No environments yet. Create one: dh environments create <name> -w <workspace>",
       };
     case "Picked":
       return { picked: Option.some(plan.placed), note: "" };
@@ -93,7 +93,7 @@ const chooseAfterLogin = Effect.fnUntraced(function* (
         picked: chosen,
         note: Option.isSome(chosen)
           ? ""
-          : "You have several environments, and none is selected. Choose one with `dh use`.",
+          : "No environment selected. Choose one: dh use",
       };
     }
   }
@@ -103,9 +103,7 @@ export const login = Command.make(
   "login",
   {
     noBrowser: Flag.Boolean("no-browser").pipe(
-      Flag.withDescription(
-        "Only print the address to approve the sign-in at; do not open a browser",
-      ),
+      Flag.withDescription("Print the URL instead of opening a browser"),
       Flag.withDefault(false),
     ),
   },
@@ -123,7 +121,7 @@ export const login = Command.make(
       Effect.catchTag("Unauthorized", () => Effect.succeed(Option.none())),
     );
     if (Option.isSome(who) && who.value._tag === "Anyone") {
-      const said = `Sign-in is off on ${where.url}: there is nothing to sign in to. Commands work without it.`;
+      const said = `Sign-in is off on ${where.url}; no login needed.`;
       if (!root.json) {
         return yield* Console.log(said);
       }
@@ -139,23 +137,17 @@ export const login = Command.make(
     const code = yield* DeviceSignIn.requestCode(where.url);
     yield* Console.error(
       [
-        "To sign in, open this address and approve the code:",
-        "",
-        `  ${code.verification_uri_complete}`,
-        "",
-        `  Code: ${DeviceSignIn.formatCode(code.user_code)}`,
-        "",
+        `Code: ${DeviceSignIn.formatCode(code.user_code)}`,
+        `Open: ${code.verification_uri_complete}`,
       ].join("\n"),
     );
     if (!noBrowser && !(yield* Browser.open(code.verification_uri_complete))) {
-      yield* Console.error(
-        "The browser could not be opened. Open the address yourself.",
-      );
+      yield* Console.error("Could not open a browser; open the URL yourself.");
     }
-    yield* Console.error("Waiting for approval. Press Ctrl-C to stop.");
+    yield* Console.error("Waiting for approval... (Ctrl-C to stop)");
 
     const token = yield* DeviceSignIn.awaitApproval(where.url, code).pipe(
-      Stopping.untilCtrlC("Stopped waiting. Nothing was stored."),
+      Stopping.untilCtrlC("Stopped. Nothing stored."),
     );
     const email = yield* DeviceSignIn.accountOf(where.url, token);
     const previous = (yield* Credentials.load).sessions[where.url]?.environment;
@@ -190,7 +182,7 @@ export const login = Command.make(
         }),
       });
     }
-    const lines = [`Signed in to ${where.url} as ${email}.`];
+    const lines = [`Logged in to ${where.url} as ${email}`];
     if (note !== "") {
       lines.push(note);
     }
@@ -201,14 +193,8 @@ export const login = Command.make(
           ...picked.value,
           ingest: yield* Ingest.baseOf(signedIn, picked.value.environment.slug),
         }),
-        "",
-        `Commands now act on ${picked.value.environment.name}. \`dh use\` changes that; --local or \`dh use local\` goes to the local stack.`,
       );
     }
     yield* Console.log(lines.join("\n"));
   }),
-).pipe(
-  Command.withDescription(
-    "Sign in through the browser, and make this API the one commands go to",
-  ),
-);
+).pipe(Command.withDescription("Log in through the browser"));

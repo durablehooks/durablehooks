@@ -37,31 +37,23 @@ const get = Command.make(
     const view = yield* api.alerts.get({ params: { environmentId } });
     yield* show(answerOf(endpoints.get), view, AlertsFormat.lines);
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Say who the environment's alerts go to: mail to the workspace's members, and the webhook by its host and last four",
-  ),
-);
+).pipe(Command.withDescription("Show where alerts go"));
 
 const set = Command.make(
   "set",
   {
     mail: Flag.Literals("mail", ["on", "off"]).pipe(
-      Flag.withDescription(
-        "Mail the workspace's members when a destination starts failing and when it is resolved, or stop",
-      ),
+      Flag.withDescription("Mail the workspace's members"),
       Flag.optional,
     ),
     webhookUrl: Flag.Boolean("webhook-url").pipe(
       Flag.withDescription(
-        "Set the webhook alerts are posted to (a Slack incoming webhook works as it is). Its URL is read from standard input, or asked for: never give it as a value",
+        "Set the alert webhook, such as Slack's (URL read from stdin or prompt)",
       ),
       Flag.withDefault(false),
     ),
     fromEnv: Flag.String("from-env").pipe(
-      Flag.withDescription(
-        "With --webhook-url: the environment variable that holds its URL, as in CI",
-      ),
+      Flag.withDescription("With --webhook-url: variable holding the URL"),
       Flag.optional,
     ),
   },
@@ -88,11 +80,7 @@ const set = Command.make(
     yield* actedOnEnvironment(environmentId);
     yield* show(answerOf(endpoints.set), view, AlertsFormat.lines);
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Turn mail to the workspace's members on or off, and set the webhook alerts are posted to",
-  ),
-);
+).pipe(Command.withDescription("Change where alerts go"));
 
 const removeWebhook = Command.make(
   "remove-webhook",
@@ -110,7 +98,7 @@ const removeWebhook = Command.make(
     }
     yield* Console.log(AlertsFormat.removedLine);
   }, sessionEnded),
-).pipe(Command.withDescription("Remove the webhook alerts are posted to"));
+).pipe(Command.withDescription("Remove the alert webhook"));
 
 const test = Command.make(
   "test",
@@ -124,15 +112,9 @@ const test = Command.make(
       AlertsFormat.testLine(answer.channels),
     );
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Send a test alert to everyone who is told, the way every alert is sent",
-  ),
-);
+).pipe(Command.withDescription("Send a test alert"));
 
 export const alerts = Command.make("alerts").pipe(
-  Command.withDescription(
-    "Who is told when a destination starts failing, and when it is resolved",
-  ),
+  Command.withDescription("Manage failure alerts"),
   Command.withSubcommands([get, set, removeWebhook, test]),
 );

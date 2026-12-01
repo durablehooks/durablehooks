@@ -44,12 +44,12 @@ describe("dh deliveries replay", () => {
 
   test("neither is refused, saying what to give", () => {
     expect(usage(Replay.choose(none))).toContain(
-      "dh deliveries replay --failed",
+      "--failed for every failed one",
     );
     // Narrowing alone is not a form.
     expect(
       usage(Replay.choose({ ...none, destination: Option.some("billing") })),
-    ).toContain("Say what to replay");
+    ).toContain("Which delivery?");
   });
 
   test("both are refused, and so is narrowing a single delivery", () => {
@@ -64,8 +64,8 @@ describe("dh deliveries replay", () => {
 
   test("says how many were replayed", () => {
     expect(Replay.replayedCount(0)).toBe("No failed deliveries to replay.");
-    expect(Replay.replayedCount(1)).toBe("Replayed 1 failed delivery.");
-    expect(Replay.replayedCount(130)).toBe("Replayed 130 failed deliveries.");
+    expect(Replay.replayedCount(1)).toBe("Replayed 1 failed delivery");
+    expect(Replay.replayedCount(130)).toBe("Replayed 130 failed deliveries");
   });
 });
 
@@ -100,10 +100,10 @@ describe("dh requests replay", () => {
 
   test("with none, says routing sends the source nowhere, or not there", () => {
     expect(Replay.requestReplayed([], Option.none())).toContain(
-      "routing sends this request's source nowhere",
+      "the request's source is not routed.",
     );
     expect(Replay.requestReplayed([], Option.some("billing"))).toBe(
-      "Nothing replayed: routing does not send this request's source to billing.",
+      "Nothing replayed: the request's source is not routed to billing.",
     );
   });
 });

@@ -13,7 +13,8 @@
  * `--list`, it lists the provider's events.
  *
  * What was received is said as `dh send` says it (`Send.accepted`,
- * `VerdictFormat.reasonBlock`), so the two say the same things. A test
+ * `VerdictFormat.reasonBlock`), so the two say the same things, with a
+ * `Fault` row saying whether the fault asked for had its effect. A test
  * event held when no fault was asked for is a failure (exit 1), as a held
  * `dh send` is; one held by the fault that was asked for is what was
  * asked, and is not.
@@ -52,7 +53,7 @@ export const providerOf = (input: {
       ? Result.succeed(input.as)
       : Result.fail(
           new TriggerUsage({
-            message: `There are no test events of ${input.as.value}. --as takes one of: ${providerList}.`,
+            message: `No test events for ${input.as.value}. --as takes: ${providerList}.`,
           }),
         );
   }
@@ -76,7 +77,7 @@ export const choose = (input: {
     if (input.list || Option.isSome(input.event)) {
       return Result.fail(
         new TriggerUsage({
-          message: `${source} does not verify as a provider that has test events, so it has none of its own. Choose whose to send with --as (${providerList}), or send a small sample with \`dh trigger ${source}\`.`,
+          message: `${source} has no test events (it does not verify as a provider). Pick a provider with --as (${providerList}), or send a sample: dh trigger ${source}`,
         }),
       );
     }
@@ -92,7 +93,7 @@ export const choose = (input: {
     onNone: () =>
       Result.fail(
         new TriggerUsage({
-          message: `${provider} has no test event ${event}. There are: ${Fixtures.forProvider(
+          message: `No ${provider} event ${event}. Events: ${Fixtures.forProvider(
             provider,
           )
             .map((fixture) => fixture.event)
@@ -119,7 +120,7 @@ export const list = (
       (fixture) => `${fixture.event.padEnd(width)}  ${fixture.description}`,
     ),
     "",
-    `Send one with \`dh trigger ${source} <event>${chosenBy === "as" ? ` --as ${provider}` : ""}\`.`,
+    `Send one: dh trigger ${source} <event>${chosenBy === "as" ? ` --as ${provider}` : ""}`,
   ].join("\n");
 };
 
@@ -144,6 +145,10 @@ export const listed = (provider: string) =>
 export const failed = (received: TestEventReceived): boolean =>
   received.held && received.fault === null;
 
+/** The `Fault` row: the fault asked for, and whether it had its effect. */
+const faultRow = (fault: string, effect: string): string =>
+  VerdictFormat.row("Fault", `${fault} (${effect})`);
+
 /** What a person is told of a test event received. */
 export const received = (
   received: TestEventReceived,
@@ -152,11 +157,11 @@ export const received = (
   const { verification, fault } = received;
   if (received.held) {
     return [
-      `Received as ${received.id}, held, not delivered:`,
+      VerdictFormat.row("Received", `${received.id}  held`),
       ...(verification === null ? [] : VerdictFormat.reasonBlock(verification)),
       fault === null
         ? VerdictFormat.checkAgainHint(received.id)
-        : `It was sent with --fault ${fault}, so this is the failure that was asked for.`,
+        : faultRow(fault, "as asked"),
     ].join("\n");
   }
   return [
@@ -168,15 +173,14 @@ export const received = (
     ...(fault === null
       ? []
       : verification === null
-        ? [
-            `--fault ${fault} changed nothing: ${source} does not verify, so nothing was checked.`,
-          ]
+        ? [faultRow(fault, `no effect: ${source} does not verify`)]
         : verification.status === "verified"
           ? [
-              `It was sent with --fault ${fault}, and still verified: what ${verification.scheme} checks does not cover that.`,
+              faultRow(
+                fault,
+                `no effect: ${verification.scheme} does not check it`,
+              ),
             ]
-          : [
-              `It was sent with --fault ${fault}, so this is the failure that was asked for.`,
-            ]),
+          : [faultRow(fault, "as asked")]),
   ].join("\n");
 };

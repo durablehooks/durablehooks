@@ -52,10 +52,10 @@ const useLocal = Effect.gen(function* () {
     },
     () =>
       [
-        `Commands now go to the local stack, at ${local.apiUrl}.`,
+        `Using the local stack (${local.apiUrl})`,
         ...(kept.length > 0
           ? [
-              `Your session for ${kept.join(", ")} is kept: \`dh use <environment>\` goes back to it.`,
+              `Session kept for ${kept.join(", ")}; switch back: dh use <environment>`,
             ]
           : []),
       ].join("\n"),
@@ -67,7 +67,7 @@ export const use = Command.make(
   {
     choice: Argument.String("environment").pipe(
       Argument.withDescription(
-        "An environment's identifier, slug or name, or `local` for the local stack. Asked for when absent",
+        "Environment ID, slug or name, or local (default: prompt)",
       ),
       Argument.optional,
     ),
@@ -86,8 +86,8 @@ export const use = Command.make(
     if (session === undefined) {
       return yield* new Selection.SelectionUnclear({
         message: where.local
-          ? `There is no session for ${where.url}. The local stack acts on its local environment without one.`
-          : `There is no session for ${where.url}. Sign in with \`dh login\` first.`,
+          ? `No session for ${where.url}; the local stack needs none.`
+          : `Not logged in to ${where.url}. Log in: dh login`,
       });
     }
     const asSession = sessionEndedFor(where.url, {
@@ -136,16 +136,8 @@ export const use = Command.make(
       },
       () =>
         Effect.map(Ingest.baseOf(api, picked.environment.slug), (ingest) =>
-          [
-            `Commands now act on ${picked.environment.name}, at ${where.url}.`,
-            "",
-            TenancyFormat.inUse({ ...picked, ingest }),
-          ].join("\n"),
+          TenancyFormat.switched({ ...picked, ingest, apiUrl: where.url }),
         ),
     );
   }),
-).pipe(
-  Command.withDescription(
-    "Choose the environment plain commands act on, or `local` for the local stack",
-  ),
-);
+).pipe(Command.withDescription("Choose the environment commands act on"));

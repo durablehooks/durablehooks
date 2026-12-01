@@ -37,18 +37,30 @@ export const environmentLine = (environment: Environment): string =>
 /** A new environment, with what to do with it next. */
 export const environmentCreated = (environment: Environment): string =>
   [
-    `Created ${environment.name}`,
-    "",
-    `  identifier  ${environment.id}`,
-    `  send to     /in/${environment.slug}/<source>   (on the ingest address)`,
-    "",
-    "Make plain commands act on it with:",
-    `  dh use ${environment.slug}`,
+    `Created ${environmentLabel(environment)}`,
+    `  send to  /in/${environment.slug}/<source>`,
+    `Use it: dh use ${environment.slug}`,
   ].join("\n");
 
 /** An environment as one phrase: its name, and the identifier to type. */
 export const environmentLabel = (environment: Environment): string =>
   `${environment.name} (${environment.id})`;
+
+/**
+ * The environment `dh use` switched to, at which API, then its workspace
+ * and where to send webhooks.
+ */
+export const switched = (options: {
+  readonly workspace: Workspace;
+  readonly environment: Environment;
+  readonly ingest: string;
+  readonly apiUrl: string;
+}): string =>
+  [
+    `Using ${environmentLabel(options.environment)} at ${options.apiUrl}`,
+    `  workspace  ${options.workspace.name}`,
+    `  send to    ${options.ingest}/<source>`,
+  ].join("\n");
 
 /** The environment plain commands now act on, and where to send webhooks. */
 export const inUse = (options: {
@@ -83,7 +95,7 @@ export const keyIssued = (issued: IssuedApiKey): string => {
     "",
     `  ${secret}`,
     "",
-    "This is the only time the secret is shown. Give it to a program as:",
+    "Copy it now: it is not shown again.",
     `  export DURABLEHOOKS_API_KEY=${secret}`,
     `  export DURABLEHOOKS_ENVIRONMENT=${issued.key.environmentId}`,
   ].join("\n");
@@ -92,10 +104,10 @@ export const keyIssued = (issued: IssuedApiKey): string => {
 export const principal = (who: Principal): string => {
   switch (who._tag) {
     case "Anyone":
-      return "Sign-in is off on this stack: every request may do everything.";
+      return "Sign-in off: every request is allowed";
     case "SignedInUser":
-      return `Signed in as user ${who.userId}.`;
+      return `Logged in as user ${who.userId}`;
     case "KeyHolder":
-      return `API key ${who.keyId}, for environment ${who.environmentId}.`;
+      return `API key ${who.keyId} (environment ${who.environmentId})`;
   }
 };

@@ -37,14 +37,10 @@ export const changeOf = (options: {
 }): Result.Result<Change, AlertsUsage> => {
   const fromEnv = options.fromEnv ?? Option.none<string>();
   if (Option.isSome(fromEnv) && !options.webhookUrl) {
-    return usage(
-      "--from-env says where the webhook URL is read from: give it with --webhook-url.",
-    );
+    return usage("--from-env goes with --webhook-url.");
   }
   return Option.isNone(options.mail) && !options.webhookUrl
-    ? usage(
-        "Say what to change: --mail on or --mail off, --webhook-url to set the webhook (its address is read from standard input, a variable --from-env names, or asked for), or both.",
-      )
+    ? usage("Nothing to change. Pass --mail on|off, --webhook-url, or both.")
     : Result.succeed({
         mail: Option.match(options.mail, {
           onNone: () => undefined,
@@ -65,13 +61,13 @@ export const webhookFrom = (
   Option.isSome(fromEnv)
     ? { _tag: "Variable", name: fromEnv.value }
     : stdinIsTerminal
-      ? { _tag: "Prompt", message: "Webhook URL to post alerts to" }
+      ? { _tag: "Prompt", message: "Alert webhook URL" }
       : { _tag: "Stdin" };
 
 /** Nothing was given where the address was to be read. */
 export const noWebhook = new AlertsUsage({
   message:
-    'No webhook URL was given. Pipe it in (`printf %s "$SLACK_WEBHOOK_URL" | dh alerts set --webhook-url`), or run it at a terminal to be asked for it.',
+    "No webhook URL given. Pipe it in, use --from-env NAME, or run in a terminal to be prompted.",
 });
 
 /** The variable `--from-env` names is not set. */
@@ -84,9 +80,9 @@ export const offeredWords = (offered: MailOffered): string => {
     case "yes":
       return "";
     case "mail-off":
-      return " (this deployment sends no mail)";
+      return " (mail unavailable here)";
     case "sign-in-off":
-      return " (sign-in is off: there are no members to mail)";
+      return " (sign-in off: no members)";
   }
 };
 
@@ -95,28 +91,28 @@ const at = (time: DateTime.Utc) => DateTime.formatIso(time);
 /** Alert settings, as `get` and `set` print them. */
 export const lines = (view: AlertsView): string =>
   [
-    `Mail     ${view.mail ? "on: the workspace's members are mailed" : "off"}${offeredWords(view.mailOffered)}`,
+    `Mail     ${view.mail ? "on" : "off"}${offeredWords(view.mailOffered)}`,
     view.webhook === null
-      ? "Webhook  No webhook"
-      : `Webhook  ${view.webhook.host}, ending ${view.webhook.lastFour}, set ${at(view.webhook.setAt)} by ${view.webhook.setBy}`,
+      ? "Webhook  none"
+      : `Webhook  ${view.webhook.host}  ending ${view.webhook.lastFour}  set ${at(view.webhook.setAt)} by ${view.webhook.setBy}`,
   ].join("\n");
 
 /** What `remove-webhook` printed once it is removed. */
-export const removedLine = "The webhook was removed: alerts are not posted.";
+export const removedLine = "Removed the alert webhook";
 
 const channelWords: Record<Channel, string> = {
-  mail: "by mail to the workspace's members",
-  webhook: "to the webhook",
+  mail: "mail",
+  webhook: "webhook",
 };
 
 /** What `test` handed a test alert to. */
 export const testLine = (channels: ReadonlyArray<Channel>): string =>
-  `A test alert is on its way ${channels.map((channel) => channelWords[channel]).join(" and ")}.`;
+  `Sent a test alert: ${channels.map((channel) => channelWords[channel]).join(", ")}`;
 
 /** What a refused address is answered with. Its reason never quotes it. */
 export const invalidWebhook = (reason: string): string =>
-  `The webhook URL was refused, and nothing was changed: ${reason}`;
+  `Webhook URL refused; nothing changed: ${reason}`;
 
 /** What a test with nobody to tell is answered with. */
 export const nothingToAlert =
-  "Nobody is told yet, so no test was sent. Turn mail on with `dh alerts set --mail on`, or set a webhook with `dh alerts set --webhook-url`.";
+  "No alert channel is on; nothing sent. Turn one on: dh alerts set --mail on (or --webhook-url)";

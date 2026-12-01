@@ -11,7 +11,9 @@ import { Flag } from "effect/cli";
 import { Ago } from "./Ago.ts";
 
 export const limit = Flag.Int("limit").pipe(
-  Flag.withDescription(`How many to show, up to ${maxPageSize}`),
+  Flag.withDescription(
+    `How many to show (default ${defaultPageSize}, max ${maxPageSize})`,
+  ),
   Flag.withDefault(defaultPageSize),
 );
 
@@ -21,16 +23,14 @@ export const before = <A extends string>(
   schema: Schema.Codec<A, string>,
 ) =>
   Flag.String("before").pipe(
-    Flag.withDescription(`Show only ${noun} older than this one`),
+    Flag.withDescription(`Show ${noun} older than this ID`),
     Flag.withSchema(schema),
     Flag.optional,
   );
 
 /** How far back a list goes, as `--since 24h`. */
 export const since = Flag.String("since").pipe(
-  Flag.withDescription(
-    "Show only what arrived in the last so long, such as 90m, 24h or 7d",
-  ),
+  Flag.withDescription("Show only the last so long, such as 90m, 24h or 7d"),
   Flag.withSchema(Ago),
   Flag.optional,
 );

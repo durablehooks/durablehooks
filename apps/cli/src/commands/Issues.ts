@@ -24,7 +24,7 @@ import * as Paging from "../Paging.ts";
 const { endpoints } = IssuesGroup;
 
 const issueArgument = Argument.String("issue-id").pipe(
-  Argument.withDescription("The issue, such as iss_01..."),
+  Argument.withDescription("Issue ID (iss_...)"),
   Argument.withSchema(IssueId),
 );
 
@@ -34,9 +34,7 @@ const list = Command.make(
     limit: Paging.limit,
     before: Paging.before("issues", IssueId),
     state: Flag.Literals("state", IssueFilter.literals).pipe(
-      Flag.withDescription(
-        "Show only issues in this state; live is open and acknowledged",
-      ),
+      Flag.withDescription("Filter by state (live: open or acknowledged)"),
       Flag.optional,
     ),
   },
@@ -60,7 +58,7 @@ const list = Command.make(
     );
   }, sessionEnded),
 ).pipe(
-  Command.withDescription("List issues, the newest opened first"),
+  Command.withDescription("List issues, newest first"),
   Command.withAlias("ls"),
 );
 
@@ -75,7 +73,7 @@ const get = Command.make(
     });
     yield* show(answerOf(endpoints.get), issue, IssueFormat.detail);
   }, sessionEnded),
-).pipe(Command.withDescription("Show one issue"));
+).pipe(Command.withDescription("Show an issue"));
 
 const ack = Command.make(
   "ack",
@@ -93,11 +91,7 @@ const ack = Command.make(
       IssueFormat.summaryLine,
     );
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Acknowledge an issue: it stays grouped, and is still resolved by the next delivery that succeeds",
-  ),
-);
+).pipe(Command.withDescription("Acknowledge an issue"));
 
 const resolve = Command.make(
   "resolve",
@@ -111,15 +105,9 @@ const resolve = Command.make(
     yield* actedOnEnvironment(environmentId);
     yield* show(answerOf(endpoints.resolve), issue, IssueFormat.summaryLine);
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Resolve an issue by hand, for good: the next failure of its kind opens a new one",
-  ),
-);
+).pipe(Command.withDescription("Resolve an issue"));
 
 export const issues = Command.make("issues").pipe(
-  Command.withDescription(
-    "A destination's failures of one kind, grouped for as long as they last",
-  ),
+  Command.withDescription("Inspect and resolve issues"),
   Command.withSubcommands([list, get, ack, resolve]),
 );

@@ -103,13 +103,13 @@ describe("Verify.stepLine", () => {
       }),
     ].map(Verify.stepLine);
     expect(lines).toEqual([
-      "ok  Found stripe-signature.",
-      "x   No stripe-signature header.",
-      "ok  Read 2 signatures in stripe-signature.",
-      "x   Could not read the timestamp in stripe-signature.",
-      "x   Signed 2025-01-01T00:00:00.000Z, 10 minutes before it arrived at 2025-01-01T00:10:00.000Z; 5 minutes allowed.",
-      "ok  The signature matched the secret ending 1a2b.",
-      "x   No token matched the secret ending 9f2c or the secret ending 1a2b.",
+      "✓ Found stripe-signature.",
+      "✕ No stripe-signature header.",
+      "✓ Read 2 signatures in stripe-signature.",
+      "✕ Could not read the timestamp in stripe-signature.",
+      "✕ Signed 2025-01-01T00:00:00.000Z, 10 minutes before it arrived at 2025-01-01T00:10:00.000Z; 5 minutes allowed.",
+      "✓ The signature matched the secret ending 1a2b.",
+      "✕ No token matched the secret ending 9f2c or the secret ending 1a2b.",
     ]);
   });
 });
@@ -145,13 +145,13 @@ describe("Verify.report", () => {
     Effect.gen(function* () {
       expect(yield* checked(signature(secret))).toBe(
         [
-          "ok  Found stripe-signature.",
-          "ok  Read 1 signature in stripe-signature.",
-          "ok  Read the timestamp in stripe-signature.",
-          "ok  Signed 2025-01-01T00:00:00.000Z, 30 seconds before it arrived at 2025-01-01T00:00:30.000Z; 5 minutes allowed.",
-          "ok  The signature matched the secret ending 9f2c.",
+          "✓ Found stripe-signature.",
+          "✓ Read 1 signature in stripe-signature.",
+          "✓ Read the timestamp in stripe-signature.",
+          "✓ Signed 2025-01-01T00:00:00.000Z, 30 seconds before it arrived at 2025-01-01T00:00:30.000Z; 5 minutes allowed.",
+          "✓ The signature matched the secret ending 9f2c.",
           "",
-          "Verified as stripe, with the secret ending 9f2c.",
+          "Verified as stripe (secret ending 9f2c)",
         ].join("\n"),
       );
     }),
@@ -162,9 +162,9 @@ describe("Verify.report", () => {
       const expected = signature(secret);
       const printed = yield* checked(signature("whsec_another_secret"));
       expect(printed.split("\n").slice(-3)).toEqual([
-        "x   No signature matched the secret ending 9f2c.",
+        "✕ No signature matched the secret ending 9f2c.",
         "",
-        "Not verified as stripe. No signature matched the secret ending 9f2c. Each Stripe endpoint has its own secret, test mode and live mode differ, and `stripe listen` signs with a secret of its own.",
+        "Not verified as stripe: No signature matched the secret ending 9f2c. Each Stripe endpoint has its own secret, test mode and live mode differ, and `stripe listen` signs with a secret of its own.",
       ]);
       expect(printed).not.toContain(expected.slice(-64));
       expect(printed).not.toContain(secret);

@@ -64,8 +64,7 @@ export class SelectionUnclear extends Schema.TaggedError<SelectionUnclear>()(
 ) {}
 
 export const noEnvironments = new SelectionUnclear({
-  message:
-    "You have no environments yet. Create one with `dh environments create <name>`.",
+  message: "No environments. Create one: dh environments create <name>",
 });
 
 /** The one environment a word names, or why there is not one. */
@@ -78,7 +77,7 @@ export const pick = (
     return Result.fail(
       new SelectionUnclear({
         message: [
-          `No environment is called ${word}. You have:`,
+          `No environment called ${word}. You have:`,
           ...all.map(placedLine),
         ].join("\n"),
       }),
@@ -90,7 +89,7 @@ export const pick = (
       Result.fail(
         new SelectionUnclear({
           message: [
-            `Several environments are called ${word}. Name one by its identifier:`,
+            `Several environments are called ${word}. Pick one by ID:`,
             ...matches.map(placedLine),
           ].join("\n"),
         }),
@@ -102,7 +101,7 @@ export const pick = (
 export const unnamed = (all: ReadonlyArray<Placed>): SelectionUnclear =>
   new SelectionUnclear({
     message: [
-      "Name the environment: dh use <environment>. You have:",
+      "Which environment? dh use <environment>. You have:",
       ...all.map(placedLine),
     ].join("\n"),
   });
@@ -157,8 +156,7 @@ export const workspaceOf = (
   if (all.length === 0) {
     return Result.fail(
       new WorkspaceUnclear({
-        message:
-          "You are in no workspace. Create one with `dh workspaces create <name>`.",
+        message: "No workspaces. Create one: dh workspaces create <name>",
       }),
     );
   }
@@ -168,7 +166,7 @@ export const workspaceOf = (
       Result.fail(
         new WorkspaceUnclear({
           message: [
-            "You are in several workspaces. Name one with --workspace:",
+            "Which workspace? Pass --workspace. You have:",
             ...all.map(TenancyFormat.workspaceLine),
           ].join("\n"),
         }),

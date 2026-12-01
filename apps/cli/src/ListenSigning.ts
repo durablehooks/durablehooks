@@ -51,6 +51,13 @@ export const verifiedOf = (
       : "unchecked";
 };
 
+/**
+ * What `dh listen` says on stderr when no destination in routing goes
+ * `via: "listen"`: nothing will be sent here, and how to change that.
+ */
+export const noListenedDestination =
+  'Warning: no destination has via: "listen"; nothing will be sent here. Add it to one in durablehooks.config.ts, then dh apply';
+
 /** What a delivery's line says of it, or nothing when it was not checked. */
 export const verifiedWords = (verified: Verified): string | undefined =>
   verified === "verified"
@@ -151,15 +158,15 @@ export const sourceLine = (
   const header = signatureHeaderOf(scheme);
   const named = header === undefined ? "signature" : headerWords(header);
   const carries = scheme.goesStale
-    ? `deliveries carry a fresh ${named} for ${title} secret`
-    : `deliveries carry its ${named} as it was sent, which does not go stale`;
+    ? `a fresh ${named} for ${title} secret`
+    : `its ${named} as sent`;
   const name = printable(source);
   const said =
     scheme.mode === "report"
-      ? `${name} is verified in report mode: when it verifies, ${carries}; what fails is delivered as sent, marked failed.`
-      : `${name} is verified: ${carries}.`;
+      ? `${name}: verified ones carry ${carries}; failed ones go as sent (report mode)`
+      : `${name}: deliveries carry ${carries}`;
   return hasSecret === false
-    ? `${said} It has no secret yet, so every webhook from it fails: dh secrets set ${name}`
+    ? `${said}. No secret, so its webhooks fail: dh secrets set ${name}`
     : said;
 };
 
@@ -173,9 +180,9 @@ export const secretLine = (sent: Sent): string => {
     case "Shown":
       return `Signing secret: ${sent.secret.secret}   ${about}`;
     case "Withheld":
-      return `Signing secret: not printed with --json; ${revealCommand(sent.name)} prints it   ${about}`;
+      return `Signing secret: hidden with --json (${revealCommand(sent.name)})   ${about}`;
     case "Unread":
-      return `Signing secret: could not be read just now; ${revealCommand(sent.name)} prints it   ${about}`;
+      return `Signing secret: unavailable (${revealCommand(sent.name)})   ${about}`;
   }
 };
 

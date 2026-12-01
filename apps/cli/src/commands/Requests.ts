@@ -48,34 +48,30 @@ const list = Command.make(
     limit: Paging.limit,
     before: Paging.before("requests", RequestId),
     source: Flag.String("source").pipe(
-      Flag.withDescription("Show only requests from this source"),
+      Flag.withDescription("Filter by source"),
       Flag.optional,
     ),
     deliveries: Flag.Literals("deliveries", DeliveriesFilter.literals).pipe(
-      Flag.withDescription(
-        "Show only requests with a delivery that failed, or one still pending, or with none",
-      ),
+      Flag.withDescription("Filter by delivery state"),
       Flag.optional,
     ),
     verification: Flag.Literals(
       "verification",
       VerificationFilter.literals,
     ).pipe(
-      Flag.withDescription(
-        "Show only requests verified, failed verification (held or delivered anyway), or not checked (none)",
-      ),
+      Flag.withDescription("Filter by verdict (none: not checked)"),
       Flag.optional,
     ),
     since: Paging.since,
     field: Flag.String("field").pipe(
       Flag.withDescription(
-        "A path into each JSON body to show after its line, such as data.object.amount. Repeat it for up to three",
+        "JSON body path to show, such as data.object.amount (up to 3)",
       ),
       Flag.atLeast(0),
     ),
     search: Flag.String("search").pipe(
       Flag.withDescription(
-        'Show only requests every term matches: path:value for a field of the JSON body, header.name:value for a header, words or "quoted text" anywhere in the body or headers. A call searches the newest 2000 at most, and says the --before that goes on',
+        'Search bodies and headers: path:value, header.name:value, words or "quoted text" (newest 2000 per call)',
       ),
       Flag.optional,
     ),
@@ -123,15 +119,13 @@ const list = Command.make(
     );
   }, sessionEnded),
 ).pipe(
-  Command.withDescription(
-    "List received requests, newest first, each with its event type and its verdict when its source verifies",
-  ),
+  Command.withDescription("List requests, newest first"),
   Command.withAlias("ls"),
 );
 
 const get = Command.make(
   "get",
-  { id: requestIdArgument("The request to show, such as req_01...") },
+  { id: requestIdArgument("Request ID (req_...)") },
   Effect.fn(function* ({ id }) {
     const environmentId = yield* environment;
     const api = yield* client;
@@ -140,15 +134,11 @@ const get = Command.make(
     });
     yield* show(answerOf(endpoints.get), request, RequestFormat.detail);
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Show one request with its check step by step, its headers and body",
-  ),
-);
+).pipe(Command.withDescription("Show a request: its check, headers and body"));
 
 const deliveries = Command.make(
   "deliveries",
-  { id: requestIdArgument("The request, such as req_01...") },
+  { id: requestIdArgument("Request ID (req_...)") },
   Effect.fn(function* ({ id }) {
     const environmentId = yield* environment;
     const api = yield* client;
@@ -157,24 +147,18 @@ const deliveries = Command.make(
     });
     yield* show(answerOf(endpoints.deliveries), owed, (all) =>
       all.length === 0
-        ? "No deliveries: no connection sent this request anywhere."
+        ? "No deliveries (not routed)."
         : all.map(DeliveryFormat.detail).join("\n\n"),
     );
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Show every delivery a request was given, with their attempts",
-  ),
-);
+).pipe(Command.withDescription("Show a request's deliveries and attempts"));
 
 const replay = Command.make(
   "replay",
   {
-    id: requestIdArgument("The request to replay, such as req_01..."),
+    id: requestIdArgument("Request ID (req_...)"),
     destination: Flag.String("destination").pipe(
-      Flag.withDescription(
-        "Replay it only to this destination, of those routing sends its source to",
-      ),
+      Flag.withDescription("Replay only to this destination"),
       Flag.optional,
     ),
   },
@@ -191,25 +175,22 @@ const replay = Command.make(
     );
   }, sessionEnded),
 ).pipe(
+  Command.withShortDescription("Replay a request"),
   Command.withDescription(
-    "Replay a request to where routing sends its source now: each delivery is attempted again, and one is created for a destination it has none for",
+    "Replay a request to every destination routing sends its source to now",
   ),
 );
 
 const verify = Command.make(
   "verify",
   {
-    id: requestIdArgument(
-      "The held request to check again, such as req_01...",
-    ).pipe(Argument.optional),
+    id: requestIdArgument("Held request ID (req_...)").pipe(Argument.optional),
     failed: Flag.Boolean("failed").pipe(
-      Flag.withDescription(
-        "Check every held request again, instead of one, until none is left to check",
-      ),
+      Flag.withDescription("Check every held request again"),
       Flag.withDefault(false),
     ),
     source: Flag.String("source").pipe(
-      Flag.withDescription("With --failed: only those from this source"),
+      Flag.withDescription("With --failed: only this source"),
       Flag.optional,
     ),
   },
@@ -256,12 +237,13 @@ const verify = Command.make(
     }
   }, sessionEnded),
 ).pipe(
+  Command.withShortDescription("Check held requests again"),
   Command.withDescription(
-    "Check a held request again, or every held one with --failed, with what its source says now: each that passes is delivered, and one whose source no longer holds what fails is released. Run it once the source's secret is right",
+    "Check a held request again, or every one with --failed, with the source's secret now. Each that passes is delivered",
   ),
 );
 
 export const requests = Command.make("requests").pipe(
-  Command.withDescription("Webhooks as they were received"),
+  Command.withDescription("Inspect, replay and check requests"),
   Command.withSubcommands([list, get, deliveries, replay, verify]),
 );

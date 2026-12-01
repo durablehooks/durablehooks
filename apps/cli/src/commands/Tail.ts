@@ -108,10 +108,10 @@ export const tail = Command.make(
         case "Watching": {
           const said = event.again
             ? lostSince
-              ? Console.error("Connected again.")
+              ? Console.error("Reconnected.")
               : Effect.void
             : Console.error(
-                `Watching ${label}, at ${where.api.url}: each request as it arrives (-->), each delivery as it settles and each attempt that will be retried (<--), and each issue as it opens (!!) and is resolved (ok). Press Ctrl-C to stop.`,
+                `Watching ${label} at ${where.api.url}. Ctrl-C to stop.`,
               );
           lostSince = false;
           return said;
@@ -121,7 +121,7 @@ export const tail = Command.make(
         case "Lost":
           lostSince = true;
           return Console.error(
-            `The connection was lost (${RelayRules.endingText(event.ending)}). Connecting again in ${Math.ceil(event.retryInMillis / 1000)}s.`,
+            RelayRules.lostLine(event.ending, event.retryInMillis),
           );
         case "Show":
           return Effect.flatMap(DateTime.now, (now) =>
@@ -134,7 +134,7 @@ export const tail = Command.make(
           );
         case "Unread":
           return Console.error(
-            `The API did not answer for ${subjectOf(event.show)}, so it is not shown.`,
+            `Skipped ${subjectOf(event.show)}: the API did not answer.`,
           );
         case "Behind":
           return Console.error(TailRules.behindMessage);
@@ -154,7 +154,8 @@ export const tail = Command.make(
     yield* exitWith(TailRules.stopMessage(stop));
   }),
 ).pipe(
+  Command.withShortDescription("Stream activity live"),
   Command.withDescription(
-    "Watch the environment live: each request as it arrives, with its verdict when its source verifies, each attempt that failed and will be retried, each delivery as it settles, and each issue as it opens and is resolved, until Ctrl-C",
+    "Stream requests, deliveries and issues as they happen, until Ctrl-C",
   ),
 );

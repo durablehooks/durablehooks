@@ -127,7 +127,7 @@ describe("DeliveryFormat", () => {
       dueAt: next,
     });
     expect(DeliveryFormat.summaryLine(waiting)).toBe(
-      "dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC  2026-11-26T12:00:00.000Z  pending    503  app (http://localhost:3000/hooks)  retrying: next attempt at 2026-11-26T12:00:31.000Z",
+      "dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC  2026-11-26T12:00:00.000Z  pending    503  app (http://localhost:3000/hooks)  retrying, next at 2026-11-26T12:00:31.000Z",
     );
     const text = DeliveryFormat.detail(
       new DeliveryDetail({
@@ -144,7 +144,7 @@ describe("DeliveryFormat", () => {
       }),
     );
     expect(text.split("\n").at(-1)).toBe(
-      "attempt 2  2026-11-26T12:00:31.000Z  to come: a retry, after attempt 1 failed",
+      "attempt 2  2026-11-26T12:00:31.000Z  next (retry)",
     );
   });
 
@@ -158,9 +158,7 @@ describe("DeliveryFormat", () => {
     expect(
       DeliveryFormat.summaryLine(delivery({ attemptCount: 1 })),
     ).not.toContain("retrying");
-    expect(text.split("\n").at(-1)).toBe(
-      "attempt 2  to come, now: the delivery was replayed",
-    );
+    expect(text.split("\n").at(-1)).toBe("attempt 2  next (replayed)");
   });
 
   test("a failed delivery says how many attempts it had", () => {
@@ -224,7 +222,7 @@ describe("DeliveryFormat", () => {
       DeliveryFormat.detail(
         new DeliveryDetail({ delivery: delivery(), attempts: [] }),
       ),
-    ).toContain("No attempt yet.");
+    ).toContain("No attempts yet");
   });
 
   test("routing shows the path a sender posts to for each connection", () => {
@@ -238,13 +236,13 @@ describe("DeliveryFormat", () => {
     });
 
     expect(DeliveryFormat.routing(applied, "/in/env_X").split("\n")).toEqual([
-      "Routing version 3, applied 2026-11-26T12:00:00.000Z",
+      "Routing v3, applied 2026-11-26T12:00:00.000Z",
       "",
       "/in/env_X/stripe",
       "  -> app (http://localhost:3000/hooks)",
     ]);
     expect(DeliveryFormat.routing(AppliedRouting.none, "/in/env_X")).toContain(
-      "No routing has been applied",
+      "No routing applied",
     );
   });
 
@@ -265,7 +263,7 @@ describe("DeliveryFormat", () => {
     });
 
     expect(DeliveryFormat.routing(applied, "/in/env_X").split("\n")).toEqual([
-      "Routing version 1, applied 2026-11-26T12:00:00.000Z",
+      "Routing v1, applied 2026-11-26T12:00:00.000Z",
       "",
       "/in/env_X/stripe",
       "  -> app (http://localhost:3000/hooks, timeout 5s)",
@@ -296,7 +294,7 @@ describe("DeliveryFormat", () => {
     });
 
     expect(DeliveryFormat.routing(applied, "/in/env_X").split("\n")).toEqual([
-      "Routing version 2, applied 2026-11-26T12:00:00.000Z",
+      "Routing v2, applied 2026-11-26T12:00:00.000Z",
       "",
       "/in/env_X/stripe",
       "  -> app (http://localhost:3000/hooks, timeout 5s, via dh listen)",
@@ -318,7 +316,7 @@ describe("DeliveryFormat", () => {
     );
 
     expect(text.split("\n").at(-1)).toBe(
-      "No attempt yet. Waiting for a machine running dh listen; fails at 2026-11-26T13:00:00.000Z if none takes it.",
+      "No attempts yet: waiting for dh listen (fails at 2026-11-26T13:00:00.000Z)",
     );
   });
 });

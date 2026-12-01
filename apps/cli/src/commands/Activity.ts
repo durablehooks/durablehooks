@@ -13,7 +13,7 @@ export const activity = Command.make(
   "activity",
   {
     window: Flag.Literals("window", Window.literals).pipe(
-      Flag.withDescription("How far back to count"),
+      Flag.withDescription("Time window (default: 24h)"),
       Flag.withDefault(defaultWindow),
     ),
   },
@@ -30,8 +30,4 @@ export const activity = Command.make(
       ActivityFormat.summary,
     );
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Count what the environment received, held and delivered lately",
-  ),
-);
+).pipe(Command.withDescription("Show recent counts"));

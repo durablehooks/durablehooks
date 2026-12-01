@@ -42,12 +42,12 @@ const list = Command.make(
     const all = yield* api.workspaces.list();
     yield* show(answerOf(endpoints.list), all, (workspaces) =>
       workspaces.length === 0
-        ? "You are in no workspace. Create one with `dh workspaces create <name>`."
+        ? "No workspaces. Create one: dh workspaces create <name>"
         : workspaces.map(TenancyFormat.workspaceLine).join("\n"),
     );
   }, sessionEnded),
 ).pipe(
-  Command.withDescription("List the workspaces you belong to"),
+  Command.withDescription("List your workspaces"),
   Command.withAlias("ls"),
 );
 
@@ -57,14 +57,14 @@ const create = Command.make(
   Effect.fn(function* (input) {
     const api = yield* client;
     const workspace = yield* api.workspaces.create({ payload: input });
-    yield* actedOn("Created");
+    yield* actedOn();
     yield* show(
       answerOf(endpoints.create),
       workspace,
       (created) => `Created ${TenancyFormat.workspaceLine(created)}`,
     );
   }, sessionEnded),
-).pipe(Command.withDescription("Create a workspace, with you as its owner"));
+).pipe(Command.withDescription("Create a workspace"));
 
 const members = Command.make(
   "members",
@@ -78,11 +78,9 @@ const members = Command.make(
       people.map(TenancyFormat.memberLine).join("\n"),
     );
   }, sessionEnded),
-).pipe(Command.withDescription("List the people in a workspace"));
+).pipe(Command.withDescription("List a workspace's members"));
 
 export const workspaces = Command.make("workspaces").pipe(
-  Command.withDescription(
-    "The unit of membership. A workspace owns environments",
-  ),
+  Command.withDescription("Manage workspaces"),
   Command.withSubcommands([list, create, members]),
 );

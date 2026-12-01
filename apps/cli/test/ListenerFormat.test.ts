@@ -32,7 +32,7 @@ const listening = (principal: Principal, online: boolean) =>
 describe("ListenerFormat.presence", () => {
   test("nobody listening says how to start", () => {
     expect(ListenerFormat.presence(new Presence({ listening: null }))).toBe(
-      "Nobody is listening to this environment. Start `dh listen` to receive its deliveries here.",
+      "No machine is listening. Start one: dh listen",
     );
   });
 
@@ -42,8 +42,7 @@ describe("ListenerFormat.presence", () => {
         listening(new SignedInUser({ userId: UserId.make("user_1") }), true),
       ).split("\n"),
     ).toEqual([
-      "Mara's MacBook is listening, online.",
-      "",
+      "Mara's MacBook  online",
       `  listener   ${listener}`,
       "  as         user user_1",
       "  connected  2026-11-28T12:00:00.000Z",
@@ -55,14 +54,12 @@ describe("ListenerFormat.presence", () => {
     const [first] = ListenerFormat.presence(
       listening(new Anyone({}), false),
     ).split("\n");
-    expect(first).toBe(
-      "Mara's MacBook is listening, but has not been heard from since 2026-11-28T12:05:00.000Z.",
-    );
+    expect(first).toBe("Mara's MacBook  offline");
   });
 
   test("as anyone, or as an API key", () => {
     expect(ListenerFormat.presence(listening(new Anyone({}), true))).toContain(
-      "  as         anyone (sign-in is off)",
+      "  as         anyone (sign-in off)",
     );
     const keyId = ApiKeyId.make("key_01M8F0TE5CYABT9AWXMDS4RYV2");
     expect(

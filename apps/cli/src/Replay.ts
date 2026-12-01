@@ -48,7 +48,7 @@ export const choose = <Since>(input: {
       return Result.fail(
         new ReplayUsage({
           message:
-            "Give a delivery to replay, or --failed to replay the failed ones, not both.\n--destination and --since narrow --failed.",
+            "Give a delivery or --failed, not both. --destination and --since narrow --failed.",
         }),
       );
     }
@@ -58,7 +58,7 @@ export const choose = <Since>(input: {
     return Result.fail(
       new ReplayUsage({
         message:
-          "Say what to replay: a delivery, such as `dh deliveries replay dlv_01...`, or every failed one, with `dh deliveries replay --failed`.",
+          "Which delivery? Give one (dh deliveries replay dlv_01...) or --failed for every failed one.",
       }),
     );
   }
@@ -73,7 +73,7 @@ export const choose = <Since>(input: {
 export const replayedCount = (count: number): string =>
   count === 0
     ? "No failed deliveries to replay."
-    : `Replayed ${count} failed ${count === 1 ? "delivery" : "deliveries"}.`;
+    : `Replayed ${count} failed ${count === 1 ? "delivery" : "deliveries"}`;
 
 /**
  * The deliveries a request was replayed to, one line each, or why there
@@ -87,9 +87,8 @@ export const requestReplayed = (
     return replayed.map(summaryLine).join("\n");
   }
   return Option.match(destination, {
-    onNone: () =>
-      "Nothing replayed: routing sends this request's source nowhere.\nConnect the source to a destination, run `dh apply`, and replay it again.",
+    onNone: () => "Nothing replayed: the request's source is not routed.",
     onSome: (name) =>
-      `Nothing replayed: routing does not send this request's source to ${name}.`,
+      `Nothing replayed: the request's source is not routed to ${name}.`,
   });
 };

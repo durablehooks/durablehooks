@@ -12,7 +12,7 @@ import { printable } from "./Printable.ts";
 const who = (principal: Principal): string => {
   switch (principal._tag) {
     case "Anyone":
-      return "anyone (sign-in is off)";
+      return "anyone (sign-in off)";
     case "SignedInUser":
       return `user ${principal.userId}`;
     case "KeyHolder":
@@ -23,15 +23,10 @@ const who = (principal: Principal): string => {
 export const presence = (found: Presence): string => {
   const listening = found.listening;
   if (listening === null) {
-    return "Nobody is listening to this environment. Start `dh listen` to receive its deliveries here.";
+    return "No machine is listening. Start one: dh listen";
   }
   return [
-    `${printable(listening.machine)} is listening${
-      listening.online
-        ? ", online."
-        : `, but has not been heard from since ${DateTime.formatIso(listening.heardAt)}.`
-    }`,
-    "",
+    `${printable(listening.machine)}  ${listening.online ? "online" : "offline"}`,
     `  listener   ${listening.listener}`,
     `  as         ${who(listening.principal)}`,
     `  connected  ${DateTime.formatIso(listening.connectedAt)}`,

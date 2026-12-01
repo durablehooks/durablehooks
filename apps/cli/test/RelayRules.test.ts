@@ -79,7 +79,7 @@ describe("RelayRules.afterClose", () => {
 describe("RelayRules.protocolStopMessage", () => {
   test("names the command to run again", () => {
     expect(RelayRules.protocolStopMessage({ _tag: "Outdated" }, "tail")).toBe(
-      "This environment speaks a newer relay protocol than this dh. Update dh, then run `dh tail` again.",
+      "Stopped: this dh is too old for the environment's relay. Update dh, then run dh tail again.",
     );
     expect(
       RelayRules.protocolStopMessage(
@@ -87,7 +87,7 @@ describe("RelayRules.protocolStopMessage", () => {
         "listen",
       ),
     ).toBe(
-      "The environment could not read what this dh sent (closed with 1007), so it has stopped. Update dh, then run `dh listen` again.",
+      "Stopped: the environment could not read what dh sent (closed with 1007). Update dh, then run dh listen again.",
     );
   });
 });

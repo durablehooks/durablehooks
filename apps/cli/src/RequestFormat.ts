@@ -170,7 +170,7 @@ export const searchLines = <A>(
     page.next === null
       ? []
       : page.items.length === 0
-        ? [`Nothing matched in ${which}. More: --before ${page.next}`]
+        ? [`No matches in ${which}. More: --before ${page.next}`]
         : ["", `Searched ${which}. More: --before ${page.next}`];
   if (shown.length === 0 && more.length === 0) {
     return "No requests match.";

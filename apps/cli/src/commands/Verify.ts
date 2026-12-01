@@ -53,31 +53,25 @@ export const verify = Command.make(
   {
     as: Flag.String("as").pipe(
       Flag.withDescription(
-        `The provider whose scheme to check with: ${Presets.presetNames.join(", ")}`,
+        `Provider scheme (${Presets.presetNames.join(", ")})`,
       ),
     ),
     secretEnv: Flag.String("secret-env").pipe(
-      Flag.withDescription(
-        "The environment variable that holds the secret. Without it, the secret is asked for, without echo",
-      ),
+      Flag.withDescription("Variable holding the secret (default: prompt)"),
       Flag.optional,
     ),
     data: Flag.String("data").pipe(
       Flag.withAlias("d"),
-      Flag.withDescription(
-        "The body exactly as it arrived: text, @file to read a file, or - to read standard input",
-      ),
+      Flag.withDescription("Body as received: text, @file, or - for stdin"),
     ),
     header: Flag.String("header").pipe(
       Flag.withAlias("H"),
-      Flag.withDescription(
-        'A header that arrived with it, as "name: value". Repeat it for more',
-      ),
+      Flag.withDescription('Header as received, "name: value", repeatable'),
       Flag.atLeast(0),
     ),
     at: Flag.String("at").pipe(
       Flag.withDescription(
-        "When the webhook arrived, as an ISO time such as 2025-01-01T12:00:00Z. Now when absent",
+        "Arrival time, such as 2025-01-01T12:00:00Z (default: now)",
       ),
       Flag.optional,
     ),
@@ -105,7 +99,8 @@ export const verify = Command.make(
     }
   }),
 ).pipe(
+  Command.withShortDescription("Check a signature locally"),
   Command.withDescription(
-    "Check a webhook's signature as the service would, on this machine, and say each step",
+    "Check a webhook's signature on this machine, as the service would",
   ),
 );

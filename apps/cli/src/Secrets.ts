@@ -10,9 +10,9 @@
  *
  * How a source verifies, as routing says, changes what is said of it: a
  * preset's own words when its secret is asked for ("Stripe signing secret
- * (whsec_...)"), what it now verifies with once one is set, and, for a
- * source routing does not verify, what to add to the config file. A
- * source routing says nothing of is told of as before.
+ * (whsec_...)"), and, for a source routing does not verify, what to add
+ * to the config file. A source routing says nothing of is told of as
+ * before.
  */
 import type { SourceVerify } from "@durablehooks/api/Sources";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
@@ -46,12 +46,12 @@ export const keepSeconds = (
   const decoded = decodeKeep(text.value);
   if (Option.isNone(decoded)) {
     return usage(
-      `--keep wants a number and a unit of s, m, h or d, such as 24h or 7d. Got: ${text.value}`,
+      `--keep wants a number and s, m, h or d, such as 24h. Got: ${text.value}`,
     );
   }
   const seconds = Math.round(Duration.toSeconds(decoded.value));
   return seconds > maxKeepSeconds
-    ? usage(`--keep keeps the old secret 7 days at most. Got: ${text.value}`)
+    ? usage(`--keep is 7d at most. Got: ${text.value}`)
     : Result.succeed(seconds);
 };
 
@@ -69,7 +69,7 @@ export const secretFrom = (options: {
 }): Result.Result<From, SecretsUsage> => {
   if (Option.isSome(options.dash) && options.dash.value !== "-") {
     return usage(
-      "The secret is never given as an argument, where it would stay in your shell's history. Leave it out to be asked for it, pipe it in with -, or name the variable that holds it with --from-env NAME.",
+      "Don't pass the secret as an argument: it stays in shell history. Omit it to be prompted, pipe it with -, or use --from-env NAME.",
     );
   }
   if (Option.isSome(options.dash) && Option.isSome(options.fromEnv)) {
@@ -106,7 +106,7 @@ export const promptFor = (
 /** Nothing was given and nobody is at the keyboard to be asked. */
 export const noSecret = new SecretsUsage({
   message:
-    "No secret was given. Run it in a terminal to be asked for it, pipe it in with -, or name the variable that holds it with --from-env NAME.",
+    "No secret given. Run in a terminal to be prompted, pipe it with -, or use --from-env NAME.",
 });
 
 /** `--from-env` names a variable that is not set. */
@@ -124,9 +124,7 @@ export const rollTarget = (options: {
   readonly destination: Option.Option<string>;
 }): Result.Result<RollTarget, SecretsUsage> => {
   if (Option.isSome(options.source) && Option.isSome(options.destination)) {
-    return usage(
-      "Roll a source's secret (dh secrets roll <source>) or a destination's (dh secrets roll --destination <name>), not both at once.",
-    );
+    return usage("Give a source or --destination, not both.");
   }
   if (Option.isSome(options.source)) {
     return Result.succeed({ _tag: "Source", name: options.source.value });
@@ -138,37 +136,32 @@ export const rollTarget = (options: {
     });
   }
   return usage(
-    "Which secret? Name a source (dh secrets roll <source>) or a destination (dh secrets roll --destination <name>).",
+    "Which secret? Give a source (dh secrets roll <source>) or --destination <name>.",
   );
 };
 
 const at = (time: DateTime.Utc) => DateTime.formatIso(time);
 
 /**
- * What a source has, after it was set or rolled: what it now verifies
- * with, when routing verifies it (`Set. stripe now verifies with the
- * secret ending 9f2c.`), else the secret it has.
+ * What a source has, after it was set or rolled: the secret by its last
+ * four (`Set stripe's secret, ending 9f2c`), then each older one kept and
+ * until when. Whether routing verifies the source is said apart, on
+ * stderr, only when it does not (`notVerified`).
  */
-export const setLine = (
-  summary: SecretSummary,
-  verify?: SourceVerify,
-): string => {
-  const kept = summary.previous.map(
-    (previous) =>
-      `the one ending ${previous.lastFour} is accepted until ${at(previous.acceptedUntil)}`,
-  );
-  const first =
-    verify === undefined
-      ? `${summary.name} now has the secret ending ${summary.lastFour}`
-      : `Set. ${summary.name} now verifies with the secret ending ${summary.lastFour}`;
-  return [first, ...kept].join("; ") + ".";
-};
+export const setLine = (summary: SecretSummary): string =>
+  [
+    `Set ${summary.name}'s secret, ending ${summary.lastFour}`,
+    ...summary.previous.map(
+      (previous) =>
+        `Kept the one ending ${previous.lastFour} until ${at(previous.acceptedUntil)}`,
+    ),
+  ].join("\n");
 
 const isPresetName = Schema.is(Presets.PresetName);
 
 /**
  * What a source routing does not verify is told when its secret is set,
- * on stderr: the secret is kept, checks nothing yet, and what to add to
+ * on stderr, one line: the secret checks nothing yet, and what to add to
  * the config file so it does. A source named as a preset is offered that
  * preset.
  */
@@ -176,16 +169,13 @@ export const notVerified = (source: string): string => {
   const verify = isPresetName(source)
     ? `"${source}"`
     : `"<${Presets.presetNames.join(" | ")}>"`;
-  return [
-    `Routing does not verify ${source}, so its secret checks nothing yet. To verify its webhooks, add it to the config file's sources and run \`dh apply\`:`,
-    // Quoted: a name may hold `-` or start with a digit.
-    `  sources: { ${JSON.stringify(source)}: { verify: ${verify} } },`,
-  ].join("\n");
+  // Quoted: a name may hold `-` or start with a digit.
+  return `Warning: routing does not verify ${source} yet. Add sources: { ${JSON.stringify(source)}: { verify: ${verify} } } to the config file, then dh apply`;
 };
 
 /** A source whose secret was removed. */
 export const removedLine = (source: string): string =>
-  `Removed ${source}'s secret.`;
+  `Removed ${source}'s secret`;
 
 const kindWords = { source: "source", destination: "destination" } as const;
 
@@ -193,13 +183,13 @@ const kindWords = { source: "source", destination: "destination" } as const;
 const verifyNote = (verify: SourceVerify | undefined): string =>
   verify === undefined
     ? ""
-    : `  ${verifyWords(verify)}${verify.mode === "report" ? ", in report mode" : ""}`;
+    : `  ${verifyWords(verify)}${verify.mode === "report" ? ", report mode" : ""}`;
 
 /**
  * Every secret an environment has, one line each, previous ones beneath;
  * a source's line ends with how routing says it verifies (`verifies`, by
  * name). A source that verifies and has no secret is listed too, at the
- * end, as having none: every webhook from it fails.
+ * end, as having none (`webhooks fail`).
  */
 export const listLines = (
   summaries: ReadonlyArray<SecretSummary>,
@@ -212,7 +202,7 @@ export const listLines = (
   );
   const missing = [...verifies.keys()].filter((name) => !set.has(name)).sort();
   if (summaries.length === 0 && missing.length === 0) {
-    return "This environment has no secrets set.";
+    return "No secrets.";
   }
   const width = Math.max(
     ...summaries.map((summary) => summary.name.length),
@@ -228,7 +218,7 @@ export const listLines = (
     ]),
     ...missing.map(
       (name) =>
-        `${"source".padEnd(11)}  ${name.padEnd(width)}  no secret${verifyNote(verifies.get(name))}: every webhook from it fails`,
+        `${"source".padEnd(11)}  ${name.padEnd(width)}  no secret (webhooks fail)${verifyNote(verifies.get(name))}`,
     ),
   ].join("\n");
 };
@@ -240,5 +230,5 @@ export const rolledDestination = (
   now: DateTime.Utc,
 ): string =>
   keptSeconds === 0
-    ? `${destination} has a new signing secret, and it is the only one: no older one is in force.`
-    : `${destination} has a new signing secret. The old one stays in force beside it until ${at(DateTime.addDuration(now, Duration.seconds(keptSeconds)))}.`;
+    ? `Rolled ${destination}'s signing secret`
+    : `Rolled ${destination}'s signing secret; the old one works until ${at(DateTime.addDuration(now, Duration.seconds(keptSeconds)))}`;

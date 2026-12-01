@@ -30,11 +30,11 @@ const list = Command.make(
     limit: Paging.limit,
     before: Paging.before("deliveries", DeliveryId),
     status: Flag.Literals("status", DeliveryStatus.literals).pipe(
-      Flag.withDescription("Show only deliveries in this state"),
+      Flag.withDescription("Filter by status"),
       Flag.optional,
     ),
     destination: Flag.String("destination").pipe(
-      Flag.withDescription("Show only deliveries to this destination"),
+      Flag.withDescription("Filter by destination"),
       Flag.optional,
     ),
     since: Paging.since,
@@ -65,7 +65,7 @@ const get = Command.make(
   "get",
   {
     id: Argument.String("delivery-id").pipe(
-      Argument.withDescription("The delivery to show, such as dlv_01..."),
+      Argument.withDescription("Delivery ID (dlv_...)"),
       Argument.withSchema(DeliveryId),
     ),
   },
@@ -77,29 +77,27 @@ const get = Command.make(
     });
     yield* show(answerOf(endpoints.get), detail, DeliveryFormat.detail);
   }, sessionEnded),
-).pipe(Command.withDescription("Show one delivery with its attempts"));
+).pipe(Command.withDescription("Show a delivery and its attempts"));
 
 const replay = Command.make(
   "replay",
   {
     id: Argument.String("delivery-id").pipe(
-      Argument.withDescription(
-        "The delivery to replay, such as dlv_01..., whatever its status",
-      ),
+      Argument.withDescription("Delivery ID (dlv_...)"),
       Argument.withSchema(DeliveryId),
       Argument.optional,
     ),
     failed: Flag.Boolean("failed").pipe(
-      Flag.withDescription("Replay every failed delivery, instead of one"),
+      Flag.withDescription("Replay every failed delivery"),
       Flag.withDefault(false),
     ),
     destination: Flag.String("destination").pipe(
-      Flag.withDescription("With --failed: only those to this destination"),
+      Flag.withDescription("With --failed: only this destination"),
       Flag.optional,
     ),
     since: Flag.String("since").pipe(
       Flag.withDescription(
-        "With --failed: only those created in the last so long, such as 90m, 24h or 7d",
+        "With --failed: only those created within, such as 24h",
       ),
       Flag.withSchema(Ago),
       Flag.optional,
@@ -149,15 +147,9 @@ const replay = Command.make(
       (all) => Replay.replayedCount(all.replayed.length),
     );
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Replay a delivery, or every failed one with --failed: each is attempted again, as another attempt of its own",
-  ),
-);
+).pipe(Command.withDescription("Replay a delivery, or every failed one"));
 
 export const deliveries = Command.make("deliveries").pipe(
-  Command.withDescription(
-    "Requests on their way to a destination, and what came of each attempt",
-  ),
+  Command.withDescription("Inspect and replay deliveries"),
   Command.withSubcommands([list, get, replay]),
 );

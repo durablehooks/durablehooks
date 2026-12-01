@@ -80,7 +80,7 @@ describe("Selection.pick", () => {
       onSuccess: () => "",
       onFailure: (error) => error.message,
     });
-    expect(message).toStartWith("No environment is called nowhere. You have:");
+    expect(message).toStartWith("No environment called nowhere. You have:");
     for (const placed of all) {
       expect(message).toContain(placed.environment.id);
     }
@@ -92,7 +92,7 @@ describe("Selection.pick", () => {
       onFailure: (error) => error.message,
     });
     expect(message.split("\n")).toEqual([
-      "Several environments are called twin. Name one by its identifier:",
+      "Several environments are called twin. Pick one by ID:",
       Selection.placedLine(twinA),
       Selection.placedLine(twinB),
     ]);
@@ -179,13 +179,13 @@ describe("Selection.workspaceOf", () => {
 
   test("none: says to create one", () => {
     expect(message([])).toBe(
-      "You are in no workspace. Create one with `dh workspaces create <name>`.",
+      "No workspaces. Create one: dh workspaces create <name>",
     );
   });
 
   test("several: lists them, to name one", () => {
     expect(message([acme, side]).split("\n")).toEqual([
-      "You are in several workspaces. Name one with --workspace:",
+      "Which workspace? Pass --workspace. You have:",
       "org_acme  Acme",
       "org_side  Side",
     ]);

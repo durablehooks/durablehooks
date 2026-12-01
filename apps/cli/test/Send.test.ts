@@ -88,28 +88,23 @@ describe("Send.contentTypeOf", () => {
 });
 
 describe("Send.accepted", () => {
-  test("names the request and each delivery, and how to follow them", () => {
+  test("names the request and each delivery, in rows", () => {
     expect(
       Send.accepted({ id: requestId, deliveries: [first, second] }, "stripe"),
     ).toBe(
       [
-        `Received as ${requestId}, with 2 deliveries:`,
-        `  ${first}`,
-        `  ${second}`,
-        "",
-        "`dh tail` shows each outcome as it happens; `dh deliveries get <id>` shows one in full.",
+        `Received    ${requestId}`,
+        `Deliveries  ${first}`,
+        `            ${second}`,
       ].join("\n"),
     );
-    expect(
-      Send.accepted({ id: requestId, deliveries: [first] }, "stripe"),
-    ).toContain("with 1 delivery:");
   });
 
   test("says when the source is connected to nothing", () => {
     expect(Send.accepted({ id: requestId, deliveries: [] }, "github")).toBe(
       [
-        `Received as ${requestId}.`,
-        "No connection sends github anywhere: it is stored and sent nowhere. `dh routing` shows the routing.",
+        `Received    ${requestId}`,
+        "Deliveries  none (github is not routed)",
       ].join("\n"),
     );
   });
@@ -124,12 +119,15 @@ describe("Send.accepted", () => {
     });
     expect(
       Send.accepted({ id: requestId, deliveries: [first] }, "stripe", verified),
-    ).toContain(
-      `Received as ${requestId}, verified (stripe), with 1 delivery:`,
+    ).toBe(
+      [
+        `Received    ${requestId}  verified (stripe)`,
+        `Deliveries  ${first}`,
+      ].join("\n"),
     );
     expect(
       Send.accepted({ id: requestId, deliveries: [] }, "stripe", verified),
-    ).toContain(`Received as ${requestId}, verified (stripe).`);
+    ).toContain(`Received    ${requestId}  verified (stripe)\n`);
   });
 
   test("says one that failed under report was delivered anyway, and why", () => {
@@ -147,12 +145,9 @@ describe("Send.accepted", () => {
       Send.accepted({ id: requestId, deliveries: [first] }, "github", failed),
     ).toBe(
       [
-        `Received as ${requestId}, with 1 delivery:`,
-        `  ${first}`,
-        "It failed verification as github, and was delivered anyway: the source reports, and does not enforce.",
-        "  x  The source verifies and has no secret.",
-        "",
-        "`dh tail` shows each outcome as it happens; `dh deliveries get <id>` shows one in full.",
+        `Received    ${requestId}  failed (report mode)`,
+        "Reason      The source verifies and has no secret.",
+        `Deliveries  ${first}`,
       ].join("\n"),
     );
   });

@@ -37,7 +37,7 @@ const table = (rows: ReadonlyArray<ReadonlyArray<string>>): Array<string> => {
 export const summary = (activity: Activity): string => {
   const span = windows[activity.window];
   const lines = [
-    `The last ${span}, to ${DateTime.formatIso(activity.until)}`,
+    `Last ${span}, to ${DateTime.formatIso(activity.until)}`,
     "",
     ...table([
       [
@@ -45,22 +45,10 @@ export const summary = (activity: Activity): string => {
         count(activity.received),
         `(${count(activity.receivedBefore)} in the ${span} before)`,
       ],
-      ...(activity.held > 0
-        ? [
-            [
-              "held",
-              count(activity.held),
-              "(of those received: failed verification, not delivered)",
-            ],
-          ]
-        : []),
+      ...(activity.held > 0 ? [["held", count(activity.held)]] : []),
       ["delivered", count(activity.delivered)],
       ["failed", count(activity.failed)],
-      [
-        "retried",
-        count(activity.retried),
-        "(attempts that failed, to be tried again)",
-      ],
+      ["retried", count(activity.retried)],
       ["pending", count(activity.pending), "(now)"],
     ]),
     // Outside the table: its one long cell would push the notes beside the
@@ -68,7 +56,7 @@ export const summary = (activity: Activity): string => {
     `  response   ${
       activity.responseMillis === null
         ? "-"
-        : `${count(activity.responseMillis.median)} ms median, ${count(activity.responseMillis.p95)} ms p95`
+        : `${count(activity.responseMillis.median)} ms p50, ${count(activity.responseMillis.p95)} ms p95`
     }`,
   ];
   if (activity.sources.length > 0) {

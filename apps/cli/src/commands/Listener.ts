@@ -21,8 +21,4 @@ export const listener = Command.make(
       ListenerFormat.presence,
     );
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Say which machine is listening to the environment with `dh listen`, and whether it is online",
-  ),
-);
+).pipe(Command.withDescription("Show which machine is listening"));

@@ -52,21 +52,17 @@ export const whoami = Command.make(
         Effect.gen(function* () {
           return [
             who._tag === "SignedInUser" && where.credential._tag === "Session"
-              ? `Signed in as ${where.credential.email} (user ${who.userId}).`
+              ? `Logged in as ${where.credential.email} (${who.userId})`
               : TenancyFormat.principal(who),
             "",
-            `  API          ${where.api.url}${where.api.local ? " (the local stack)" : ""}`,
+            `  api          ${where.api.url}${where.api.local ? " (local stack)" : ""}`,
             `  environment  ${
               Option.isSome(environmentId)
                 ? yield* describe(environmentId.value)
-                : "none selected: choose one with `dh use`"
+                : "none (choose one: dh use)"
             }`,
           ].join("\n");
         }),
     );
   }, sessionEnded),
-).pipe(
-  Command.withDescription(
-    "Say who the API takes you for, and which API and environment commands go to",
-  ),
-);
+).pipe(Command.withDescription("Show who you are and where commands go"));

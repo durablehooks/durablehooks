@@ -20,7 +20,7 @@ describe("Failures", () => {
         }),
       ),
     ).toBe(
-      "Routing was refused, and the routing in force is unchanged:\ndestinations.app.url: Why it was refused.",
+      "Routing refused (unchanged):\ndestinations.app.url: Why it was refused.",
     );
   });
 
@@ -34,7 +34,7 @@ describe("Failures", () => {
     expect(Option.isSome(refused)).toBe(true);
     const said = destinationRefused(Option.getOrThrow(refused));
     expect(said).toStartWith(
-      "Routing was refused, and the routing in force is unchanged:\ndestinations.app.url: http://localhost:3000 ",
+      "Routing refused (unchanged):\ndestinations.app.url: http://localhost:3000 ",
     );
     expect(said).toContain('via: "listen"');
   });

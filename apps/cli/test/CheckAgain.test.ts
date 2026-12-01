@@ -106,18 +106,17 @@ describe("CheckAgain.choose", () => {
 describe("CheckAgain.one", () => {
   test("verified: delivered, with its deliveries", () => {
     expect(CheckAgain.one(check("verified", passed, [delivery]))).toBe(
-      [
-        `Checked ${id} again: verified (stripe), and delivered, with 1 delivery:`,
-        `  ${delivery}`,
-      ].join("\n"),
+      [`Checked     ${id}  verified (stripe)`, `Deliveries  ${delivery}`].join(
+        "\n",
+      ),
     );
   });
 
   test("verified and sent nowhere says so", () => {
     expect(CheckAgain.one(check("verified", passed))).toBe(
       [
-        `Checked ${id} again: verified (stripe).`,
-        "No connection sends stripe anywhere: it is stored and sent nowhere. `dh routing` shows the routing.",
+        `Checked     ${id}  verified (stripe)`,
+        "Deliveries  none (stripe is not routed)",
       ].join("\n"),
     );
   });
@@ -125,11 +124,11 @@ describe("CheckAgain.one", () => {
   test("still held: why, the preset's hint, and what to do", () => {
     expect(CheckAgain.one(check("held", noMatch))).toBe(
       [
-        `Checked ${id} again: still held, and not delivered.`,
-        "  x  No signature matched the secret ending 9f2c.",
-        "     Each Stripe endpoint has its own secret, test mode and live mode differ,",
-        "     and `stripe listen` signs with a secret of its own.",
-        "Set the source's secret with `dh secrets set stripe`, then check it again.",
+        `Checked     ${id}  still held`,
+        "Reason      No signature matched the secret ending 9f2c.",
+        "            Each Stripe endpoint has its own secret, test mode and live mode",
+        "            differ, and `stripe listen` signs with a secret of its own.",
+        "Fix the secret, then check again: dh secrets set stripe",
       ].join("\n"),
     );
   });
@@ -137,39 +136,38 @@ describe("CheckAgain.one", () => {
   test("released: because its source no longer verifies, or now only reports", () => {
     expect(CheckAgain.one(check("released", null, [delivery]))).toBe(
       [
-        `Checked ${id} again: released, and delivered, with 1 delivery:`,
-        `  ${delivery}`,
-        "Its source no longer verifies, so nothing holds it: it was delivered with no verdict.",
+        `Checked     ${id}  released (source no longer verifies)`,
+        `Deliveries  ${delivery}`,
       ].join("\n"),
     );
     const reported = new RequestVerification({ ...noMatch, mode: "report" });
-    expect(
-      CheckAgain.one(check("released", reported, [delivery])).split("\n")[2],
-    ).toBe(
-      "It failed as stripe again, and was delivered anyway: its source now reports, and does not enforce.",
+    const lines = CheckAgain.one(check("released", reported, [delivery])).split(
+      "\n",
     );
+    expect(lines[0]).toBe(`Checked     ${id}  released (report mode)`);
+    expect(lines[1]).toBe(
+      "Reason      No signature matched the secret ending 9f2c.",
+    );
+    expect(lines.at(-1)).toBe(`Deliveries  ${delivery}`);
   });
 
   test("released to nowhere: nothing is said to have been delivered", () => {
     const nowhere = CheckAgain.one(check("released", null));
-    expect(nowhere).toContain(
-      "Its source no longer verifies, so nothing holds it.",
-    );
+    expect(nowhere).toContain("released (source no longer verifies)");
+    expect(nowhere).toContain("Deliveries  none (stripe is not routed)");
     expect(nowhere).not.toContain("delivered");
     const reported = new RequestVerification({ ...noMatch, mode: "report" });
     const reportedNowhere = CheckAgain.one(check("released", reported));
-    expect(reportedNowhere).toContain(
-      "It failed as stripe again, and is no longer held: its source now reports, and does not enforce.",
-    );
-    expect(reportedNowhere).not.toContain("delivered anyway");
+    expect(reportedNowhere).toContain("released (report mode)");
+    expect(reportedNowhere).not.toContain("delivered");
   });
 
   test("not held: nothing was done, and why not", () => {
     expect(CheckAgain.one(check("notHeld", passed))).toBe(
-      `${id} is not held, so nothing was done: it is verified.`,
+      `${id} is not held (verified); nothing to do.`,
     );
     expect(CheckAgain.one(check("notHeld", null))).toBe(
-      `${id} is not held, so nothing was done: its source did not verify it.`,
+      `${id} is not held (not checked); nothing to do.`,
     );
   });
 });
@@ -180,7 +178,7 @@ describe("CheckAgain.summary", () => {
       check("verified", passed, [delivery]),
     );
     expect(CheckAgain.summary(all, Option.some("stripe"))).toBe(
-      "Checked 50 again: 50 verified and delivered.",
+      "Checked 50 again: 50 verified and delivered",
     );
     expect(CheckAgain.anyHeld(all)).toBe(false);
   });
@@ -195,7 +193,7 @@ describe("CheckAgain.summary", () => {
     ];
     expect(CheckAgain.summary(all, Option.none())).toBe(
       [
-        "Checked 5 again: 1 verified and delivered, 1 released and delivered, 3 still held.",
+        "Checked 5 again: 1 verified and delivered, 1 released and delivered, 3 still held",
         "Most still held: No signature matched the secret ending 9f2c. Each Stripe",
         "  endpoint has its own secret, test mode and live mode differ, and `stripe",
         "  listen` signs with a secret of its own.",
@@ -209,16 +207,14 @@ describe("CheckAgain.summary", () => {
         Option.none(),
       ),
     ).toBe(
-      "Checked 2 again: 1 verified and sent nowhere, 1 released and sent nowhere.",
+      "Checked 2 again: 1 verified and sent nowhere, 1 released and sent nowhere",
     );
   });
 
   test("nothing held, nothing to check", () => {
-    expect(CheckAgain.summary([], Option.none())).toBe(
-      "No request is held: there is nothing to check again.",
-    );
+    expect(CheckAgain.summary([], Option.none())).toBe("No held requests.");
     expect(CheckAgain.summary([], Option.some("github"))).toBe(
-      "No request from github is held: there is nothing to check again.",
+      "No held requests from github.",
     );
   });
 });

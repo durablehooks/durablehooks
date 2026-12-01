@@ -13,9 +13,9 @@
  * Ingest says nothing of a webhook's verdict but that it held one (a 401
  * with the request's identifier): the reason is the API's to tell, to
  * whoever may read the request. So `dh send` reads it back, and says the
- * verdict in the line it already prints (`verified (stripe)`), or why it
- * was held or failed (`VerdictFormat.ts`). A request not checked is told
- * of exactly as before verdicts.
+ * verdict beside the request (`verified (stripe)`), and why one was held
+ * or failed (`VerdictFormat.ts`). A request not checked is told of exactly
+ * as before verdicts.
  */
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -52,7 +52,7 @@ export const header = (
   if (colon === -1 || !tokenPattern.test(name)) {
     return Result.fail(
       new SendUsage({
-        message: `-H wants a header as "name: value", such as "stripe-signature: t=1,v1=abc". Got: ${text}`,
+        message: `-H wants "name: value", such as "stripe-signature: t=1,v1=abc". Got: ${text}`,
       }),
     );
   }
@@ -134,9 +134,21 @@ export const Held = Schema.Struct({ id: RequestId, error: Schema.String });
 type Verdict = Pick<Verification, "status" | "mode" | "scheme" | "check">;
 
 /**
- * What a person is told once ingest has stored the request, with its
- * verdict when it was checked: `verified (stripe)` in the first line, or
- * under `report`, after its deliveries, that it failed and why.
+ * The `Deliveries` row of a result: each delivery's identifier, or none
+ * when routing sends `source` nowhere.
+ */
+export const deliveriesRows = (
+  deliveries: ReadonlyArray<string>,
+  source: string,
+): ReadonlyArray<string> =>
+  deliveries.length === 0
+    ? [VerdictFormat.row("Deliveries", `none (${source} is not routed)`)]
+    : VerdictFormat.rows("Deliveries", deliveries);
+
+/**
+ * What a person is told once ingest has stored the request, as rows: the
+ * request with its verdict when it was checked (`verified (stripe)`, or
+ * `failed (report mode)` with the reason beneath), then its deliveries.
  */
 export const accepted = (
   answer: Accepted,
@@ -144,26 +156,17 @@ export const accepted = (
   verification: Verdict | null = null,
 ): string => {
   const { id, deliveries } = answer;
-  const verified =
-    verification?.status === "verified"
-      ? `, verified (${verification.scheme})`
-      : "";
-  const failed =
-    verification !== null && verification.status === "failed"
-      ? [VerdictFormat.deliveredAnyway(verification)]
-      : [];
-  if (deliveries.length === 0) {
-    return [
-      `Received as ${id}${verified}.`,
-      ...failed,
-      `No connection sends ${source} anywhere: it is stored and sent nowhere. \`dh routing\` shows the routing.`,
-    ].join("\n");
-  }
+  const verdict =
+    verification === null
+      ? ""
+      : verification.status === "failed"
+        ? "  failed (report mode)"
+        : `  verified (${verification.scheme})`;
   return [
-    `Received as ${id}${verified}, with ${deliveries.length === 1 ? "1 delivery" : `${deliveries.length} deliveries`}:`,
-    ...deliveries.map((delivery) => `  ${delivery}`),
-    ...failed,
-    "",
-    "`dh tail` shows each outcome as it happens; `dh deliveries get <id>` shows one in full.",
+    VerdictFormat.row("Received", `${id}${verdict}`),
+    ...(verification !== null && verification.status === "failed"
+      ? VerdictFormat.reasonBlock(verification)
+      : []),
+    ...deliveriesRows(deliveries, source),
   ].join("\n");
 };

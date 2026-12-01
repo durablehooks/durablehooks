@@ -43,7 +43,7 @@ describe("SendTo.refusal", () => {
     test(`refuses ${url}${hosts.length > 0 ? ` with --allow-host ${hosts.join(" ")}` : ""}, naming ${host} and the flag`, () => {
       expect(SendTo.refusal(url, hosts)).toEqual(
         Option.some(
-          `dh listen sends only to this machine, and ${host.includes(":") ? `[${host}]` : host} is not it. Start dh listen with --allow-host ${host} to send there.`,
+          `Not sent: ${host.includes(":") ? `[${host}]` : host} is not this machine. Restart dh listen with --allow-host ${host} to allow it.`,
         ),
       );
     });

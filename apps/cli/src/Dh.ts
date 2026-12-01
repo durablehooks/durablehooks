@@ -56,21 +56,19 @@ export const dh = Command.make("dh").pipe(
   Command.withSharedFlags({
     apiUrl: Flag.String("api-url").pipe(
       Flag.withDescription(
-        "Base URL of the Durablehooks API (or DURABLEHOOKS_API_URL). Defaults to the one `dh login` signed in to, else the local stack",
+        "API address (default: from dh login, else local) [$DURABLEHOOKS_API_URL]",
       ),
       Flag.withFallbackConfig(Config.String("DURABLEHOOKS_API_URL")),
       Flag.optional,
     ),
     local: Flag.Boolean("local").pipe(
-      Flag.withDescription(
-        "Talk to the local stack for this command, whatever `dh login` selected",
-      ),
+      Flag.withDescription("Use the local stack for this command"),
       Flag.withDefault(false),
     ),
     environment: Flag.String("environment").pipe(
       Flag.withAlias("e"),
       Flag.withDescription(
-        "The environment to act on (or DURABLEHOOKS_ENVIRONMENT). Defaults to an API key's own, else the one `dh use` selected, else the local one",
+        "Environment to act on (default: from dh use) [$DURABLEHOOKS_ENVIRONMENT]",
       ),
       Flag.withFallbackConfig(Config.String("DURABLEHOOKS_ENVIRONMENT")),
       Flag.withSchema(EnvironmentId),
@@ -78,7 +76,7 @@ export const dh = Command.make("dh").pipe(
     ),
     apiKey: Flag.Redacted("api-key").pipe(
       Flag.withDescription(
-        "An API key to send (or DURABLEHOOKS_API_KEY). Without one, the session from `dh login` is used",
+        "API key to use instead of your session [$DURABLEHOOKS_API_KEY]",
       ),
       Flag.withFallbackConfig(Config.Redacted("DURABLEHOOKS_API_KEY")),
       Flag.optional,
@@ -88,7 +86,7 @@ export const dh = Command.make("dh").pipe(
       Flag.withDefault(false),
     ),
   }),
-  Command.withDescription("Durablehooks: webhooks on Durable Objects"),
+  Command.withDescription("Durablehooks from the command line"),
 );
 
 /** The API, credential and environment this command goes to. */
@@ -114,8 +112,7 @@ export const rememberedApi = Effect.gen(function* () {
 
 /** `dh login` and `dh use` were not told which API, and nothing says. */
 export const noApi = new Target.TargetUnclear({
-  message:
-    "Which API? Give its address once, as --api-url https://..., and it is remembered after that.",
+  message: "Which API? Pass --api-url https://... once; it is remembered.",
 });
 
 export const clientFor = (
@@ -195,18 +192,26 @@ export const describe = Effect.fnUntraced(function* (
 });
 
 /**
- * Says, on stderr, where a change was made. Stdout keeps only the result,
- * so `--json` output is unchanged.
+ * The line that says where a change was made:
+ * `→ staging (env_01...) at https://api.example.com`, or with no place
+ * the API alone.
  */
-export const actedOn = Effect.fnUntraced(function* (place: string) {
+export const whereLine = (apiUrl: string, place?: string): string =>
+  place === undefined ? `→ ${apiUrl}` : `→ ${place} at ${apiUrl}`;
+
+/**
+ * Says, on stderr, where a change was made (`whereLine`). Stdout keeps
+ * only the result, so `--json` output is unchanged.
+ */
+export const actedOn = Effect.fnUntraced(function* (place?: string) {
   const { api } = yield* target;
-  yield* Console.error(`${place}, at ${api.url}.`);
+  yield* Console.error(whereLine(api.url, place));
 });
 
 export const actedOnEnvironment = Effect.fnUntraced(function* (
   environmentId: EnvironmentId,
 ) {
-  yield* actedOn(`In ${yield* describe(environmentId)}`);
+  yield* actedOn(yield* describe(environmentId));
 });
 
 /** A stored session the API no longer accepts. */
@@ -236,7 +241,7 @@ export const sessionEndedFor =
           sent._tag === "Session"
             ? Effect.fail(
                 new SessionEnded({
-                  message: `Your session for ${apiUrl} has ended. Run \`dh login\` to sign in again.`,
+                  message: `Session ended for ${apiUrl}. Log in again: dh login`,
                 }),
               )
             : Effect.fail(error),
@@ -309,7 +314,7 @@ export const answerOf = <
 
 /** A name for people to read, for what a command creates. */
 export const nameArgument = Argument.String("name").pipe(
-  Argument.withDescription("A name for people to read"),
+  Argument.withDescription("Display name"),
   Argument.withSchema(DisplayName),
 );
 
@@ -317,7 +322,7 @@ export const nameArgument = Argument.String("name").pipe(
 export const workspaceFlag = Flag.String("workspace").pipe(
   Flag.withAlias("w"),
   Flag.withDescription(
-    "The workspace to act in (or DURABLEHOOKS_WORKSPACE). Not needed when you are in exactly one",
+    "Workspace to act in, if you are in several [$DURABLEHOOKS_WORKSPACE]",
   ),
   Flag.withFallbackConfig(Config.String("DURABLEHOOKS_WORKSPACE")),
   Flag.withSchema(WorkspaceId),
