@@ -26,3 +26,8 @@ export const RoutingTag = Query.Tag("routing");
 export const InvitationsTag = Query.Tag("invitations");
 /** The signed-in person's own passkeys. */
 export const PasskeysTag = Query.Tag("passkeys");
+/**
+ * How the deployment signs people in. It changes only with a deploy, so
+ * only a screen that could not read it asks again.
+ */
+export const SignInMethodsTag = Query.Tag("sign-in-methods");

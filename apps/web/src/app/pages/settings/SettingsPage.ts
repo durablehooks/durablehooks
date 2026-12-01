@@ -18,22 +18,28 @@
  * (`PasskeysSection.ts`): theirs in every workspace, not this
  * environment's. Only where the deployment offers passkeys, and so never
  * with sign-in off.
+ *
+ * Whether mail and passkeys are offered is a read of its own
+ * (`GetSignInMethods`). Only an answer that says no hides them; a read
+ * that failed says so in one line beside the sections, with Try again,
+ * rather than leave an owner thinking there are no invitations.
  */
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { Workspace } from "@durablehooks/tenancy/domain/Workspace";
 import { mayInvite } from "@durablehooks/tenancy/domain/WorkspaceRole";
-import { Component, Head } from "@effect/ui";
+import { Command, Component, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { Avatar } from "#ui/avatar";
+import { Button } from "#ui/button";
 import { Code } from "#ui/code";
 import { Detail, Details } from "#ui/details";
 import { Hint } from "#ui/label";
 import { SideNav, SideNavLink } from "#ui/nav";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
-import { Loading } from "#ui/state";
+import { Loading, State } from "#ui/state";
 import {
   Table,
   TableBody,
@@ -49,6 +55,7 @@ import * as Format from "#lib/format";
 import { roleOf } from "../../domain/Invitations.ts";
 import { GetSignInMethods } from "../../queries/GetSignInMethods.ts";
 import { ListMembers } from "../../queries/ListMembers.ts";
+import { SignInMethodsTag } from "../../queries/tags.ts";
 import { AppRoute, href, type SettingsSection } from "../../routes.ts";
 import { EnvironmentsSection } from "./EnvironmentsSection.ts";
 import { InvitationsSection } from "./InvitationsSection.ts";
@@ -56,6 +63,23 @@ import { KeysSection } from "./KeysSection.ts";
 import { PasskeysSection } from "./PasskeysSection.ts";
 
 const SettingsRoute = AppRoute.subset(["Settings"]);
+
+export const SettingsPageMessage = UiSchema.TaggedEnum({
+  /** Asked to read again how the deployment signs people in. */
+  ClickedReadMethods: {},
+});
+
+/** Reads again how the deployment signs people in, after a failed read. */
+export class ReadMethodsAgain extends Command.Service<ReadMethodsAgain>()(
+  "settings/ReadMethodsAgain",
+  { invalidates: () => [SignInMethodsTag] },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
+}
+
+/** What Settings says when it could not learn what the deployment offers. */
+export const methodsUnread =
+  "Whether this deployment offers invitations and passkeys could not be read, so they are not shown.";
 
 const sections: ReadonlyArray<{
   readonly section: SettingsSection;
@@ -98,7 +122,7 @@ export const SettingsPageNoDeps = Html.component({
     viewerId: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({}),
-  message: Schema.Never,
+  message: SettingsPageMessage,
   queries: {
     members: {
       query: ListMembers,
@@ -117,7 +141,9 @@ export const SettingsPageNoDeps = Html.component({
   },
 }).make({
   init: () => ({}),
-  update: {},
+  update: {
+    ClickedReadMethods: ($) => $.run(ReadMethodsAgain.make()),
+  },
   head: () => [Head.title("Settings")],
   view: (h) => {
     const { route, now, ingest, place, viewerId } = h.props;
@@ -125,6 +151,8 @@ export const SettingsPageNoDeps = Html.component({
     const passkeys =
       AsyncResult.isSuccess(h.queries.methods) &&
       h.queries.methods.value.passkeys;
+    const methodsFailed =
+      place !== null && AsyncResult.isFailure(h.queries.methods);
     const asked = place === null ? "general" : route.search.section;
     // An address that names Passkeys where none are offered shows General.
     const section =
@@ -292,6 +320,18 @@ export const SettingsPageNoDeps = Html.component({
                 .filter((each) => place !== null || each.section === "general")
                 .map(link),
             ),
+            methodsFailed &&
+              State(h, {
+                alert: true,
+                class: cn("px-3 py-4"),
+                title: "Some settings could not be loaded",
+                text: methodsUnread,
+                action: Button(h, {
+                  variant: "outline",
+                  size: "sm",
+                  onPress: SettingsPageMessage.ClickedReadMethods(),
+                }).children("Try again"),
+              }).key("methods"),
             place !== null &&
               passkeys &&
               h.div
@@ -317,7 +357,12 @@ export const SettingsPageNoDeps = Html.component({
               : section === "keys"
                 ? KeysSection(h, { props: { environmentId, now } })
                 : section === "passkeys"
-                  ? place !== null && PasskeysSection(h, { props: {} })
+                  ? place !== null &&
+                    AsyncResult.match(h.queries.methods, {
+                      onInitial: () => Loading(h),
+                      onFailure: () => false,
+                      onSuccess: () => PasskeysSection(h, { props: {} }),
+                    })
                   : place !== null &&
                     EnvironmentsSection(h, {
                       props: {
@@ -333,5 +378,9 @@ export const SettingsPageNoDeps = Html.component({
 });
 
 export const SettingsPage = SettingsPageNoDeps.pipe(
-  Component.provide([ListMembers.layer, GetSignInMethods.layer]),
+  Component.provide([
+    ListMembers.layer,
+    GetSignInMethods.layer,
+    ReadMethodsAgain.layer,
+  ]),
 );

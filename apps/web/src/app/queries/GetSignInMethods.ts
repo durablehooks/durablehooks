@@ -9,6 +9,7 @@ import { Query } from "@effect/ui";
 import { Effect, Layer } from "effect";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
+import { SignInMethodsTag } from "./tags.ts";
 
 export class GetSignInMethods extends Query.Service<GetSignInMethods>()(
   "session/GetSignInMethods",
@@ -16,6 +17,7 @@ export class GetSignInMethods extends Query.Service<GetSignInMethods>()(
     success: SignInMethods,
     error: Failure.Failure,
     staleTime: "Infinity",
+    tags: [SignInMethodsTag],
   },
 ) {
   static readonly layer = this.toLayer(

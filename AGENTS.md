@@ -353,6 +353,9 @@ options, the browser's sheet and the passkey made in one Command
 (`SESSION_NOT_FRESH`): the section says "Sign in again to add a passkey"
 and signs out, which leaves the address, so the way in returns the person
 here. A browser that cannot make one is not offered to, and not told why.
+Only an answer of `GetSignInMethods` that says off hides Passkeys and the
+invitations; a read that failed is one line beside the sections with Try
+again (`ReadMethodsAgain`, which invalidates `SignInMethodsTag`).
 
 Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
