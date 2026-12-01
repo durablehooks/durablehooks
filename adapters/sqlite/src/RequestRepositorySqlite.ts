@@ -161,6 +161,8 @@ export interface ListQuery {
   readonly limit: number;
   readonly before: RequestId | undefined;
   readonly notBefore: RequestId | undefined;
+  /** None received before this: `notBefore` alone lets in the few stored just after it. */
+  readonly receivedSince?: DateTime.Utc | undefined;
   readonly source: string | undefined;
   readonly deliveries: "failed" | "pending" | "none" | undefined;
   readonly verification: VerificationFilter | undefined;
@@ -219,23 +221,29 @@ export const listQuery = (db: Database["Service"], query: ListQuery) => {
             .limit(query.limit),
         )
       : undefined;
+  const received =
+    query.receivedSince === undefined
+      ? undefined
+      : gte(requests.receivedAt, DateTime.toEpochMillis(query.receivedSince));
 
   return db
     .select(summaryColumns)
     .from(requests)
     .where(
-      withDeliveryIn ??
-        and(
-          query.before ? lt(requests.id, query.before) : undefined,
-          query.notBefore ? gte(requests.id, query.notBefore) : undefined,
-          query.source === undefined
-            ? undefined
-            : eq(requests.source, query.source),
-          // Written out, not bound: the index of unrouted requests is
-          // used only when the condition can be seen.
-          state === "none" ? sql`${requests.deliveryCount} = 0` : undefined,
-          verdict,
-        ),
+      withDeliveryIn !== undefined
+        ? and(withDeliveryIn, received)
+        : and(
+            received,
+            query.before ? lt(requests.id, query.before) : undefined,
+            query.notBefore ? gte(requests.id, query.notBefore) : undefined,
+            query.source === undefined
+              ? undefined
+              : eq(requests.source, query.source),
+            // Written out, not bound: the index of unrouted requests is
+            // used only when the condition can be seen.
+            state === "none" ? sql`${requests.deliveryCount} = 0` : undefined,
+            verdict,
+          ),
     )
     .orderBy(desc(requests.id))
     .limit(query.limit);

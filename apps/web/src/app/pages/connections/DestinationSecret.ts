@@ -154,6 +154,11 @@ export const DestinationSecretNoDeps = Html.component({
     destination: Schema.String,
     /** Its secret's last four and when; `null` before it is first made. */
     summary: Schema.NullOr(SecretSummary),
+    /**
+     * Whether the secrets were read: `summary` is `null` for one not made
+     * only once they were. Reveal works either way.
+     */
+    lookup: Schema.Literals(["reading", "failed", "read"]),
     now: Schema.DateTimeUtc,
   }),
   model: Schema.Struct({
@@ -205,7 +210,7 @@ export const DestinationSecretNoDeps = Html.component({
     FailedRollSecret: ($, { message }) => $.evolve({ error: message }),
   },
   view: (h, model) => {
-    const { destination, summary, now } = h.props;
+    const { destination, summary, now, lookup } = h.props;
     const revealing = h.isRunning(RevealDestinationSecret);
     const rollingNow = h.isRunning(RollDestinationSecret);
 
@@ -213,7 +218,11 @@ export const DestinationSecretNoDeps = Html.component({
       .class(cn("text-xs text-muted-foreground"))
       .children(
         summary === null
-          ? "Made the first time a delivery is signed, or it is revealed."
+          ? lookup === "failed"
+            ? "Its state could not be read just now. Reveal still shows it."
+            : lookup === "reading"
+              ? "…"
+              : "Made the first time a delivery is signed, or it is revealed."
           : [
               "Ending ",
               Code(h, { class: cn("text-foreground") }).children(
@@ -328,7 +337,7 @@ export const DestinationSecretNoDeps = Html.component({
                           `Roll ${destination}'s signing secret?`,
                         ),
                         AlertDialogDescription(h, alertDialog).children(
-                          "A new secret is made and shown once here. While the old one is kept, every delivery carries a signature for each, so your code can change over without one refused.",
+                          "A new secret is made and shown once here. While the old one is kept, every delivery we sign carries a signature for each, so your code can change over without one refused.",
                         ),
                       ),
                       Label(h, { class: cn("mt-4") }).children(

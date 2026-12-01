@@ -1,6 +1,7 @@
-# Signatures: design
+# Signatures
 
-Written on 2026-11-30 and built on 2026-12-01. It answers a gap
+The design, written on 2026-11-30, and what was built from it on
+2026-12-01. It answers a gap
 [definition.md](definition.md) named, "A late retry can fail a receiver's
 signature check", with the way out it named: verify the sender's signature
 at ingest and sign deliveries ourselves. It is also the first slice of
@@ -78,23 +79,23 @@ everything else ran in the local simulator.
 
 ## What was decided
 
-| Decision                   | Choice                                                                                                                                                                                                                                                                                                                                            |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where a secret is set      | From the dashboard or `dh`. The config file names how a source is verified and never holds a secret, since it is committed.                                                                                                                                                                                                                       |
-| A webhook that fails       | Stored, marked failed, given no delivery, and the sender is answered 401. It can be checked again once the secret is right, and then it is delivered. Nothing is lost to a wrong secret.                                                                                                                                                          |
-| First presets              | Stripe, GitHub, Shopify, and any HMAC written out in the config file. Ours to add, each a file of data: Standard Webhooks and Svix (we implement the format for signing anyway; they cover Clerk and Resend) and GitLab (the first on `token`).                                                                                                   |
-| How a destination verifies | Both ways. Every delivery carries a Durablehooks signature in the Standard Webhooks format, with a secret per destination. A provider signature that carries a timestamp is also made again, fresh, with the source's own secret, at every attempt, so the app's existing check keeps working.                                                    |
-| How secrets are kept       | In the environment's own database, each encrypted (AES-256-GCM) under a key derived from one key in Cloudflare's Secrets Store that the bootstrap stack makes. The data stays with its environment, and no database holds a readable secret.                                                                                                      |
-| Switching a live source    | A source verifies in `enforce` (hold back what fails) or `report` (record the verdict, deliver anyway), so verification can be turned on without holding back live traffic by mistake.                                                                                                                                                            |
-| Who may manage secrets     | Mine, open to change: whoever may change the environment's routing (`Access.toEnvironment`), a key included, since `dh secrets set` belongs in CI and the canary needs a destination's secret. A key can already read every payload and reroute it.                                                                                               |
-| Can a secret be read back  | Mine: a provider's secret never (only its last four characters, as Cloudflare does); a destination's signing secret always (as Stripe does), since `dh listen` prints it.                                                                                                                                                                         |
-| Billing a rejected webhook | Not decided. It is counted apart (`requests_rejected`) so billing can leave it out.                                                                                                                                                                                                                                                               |
-| Adding a provider          | One file of data. A provider is a preset: a named filling-in of a pattern. Verifying, making a signature fresh, `dh verify`, `dh trigger`, the config file's types and the dashboard all read one list of presets, and none names a provider.                                                                                                     |
-| Patterns to begin with     | Three, so the interface is proven by more than one. `hmac` (every preset above but GitLab), `token` (a shared token in a header, as GitLab sends) and `basic`. Hookdeck and Convoy both offer those three.                                                                                                                                        |
-| A timestamp's tolerance    | Checked: five minutes either way, as the providers' own libraries allow, changed per source with `toleranceSeconds`. Hookdeck does not check it at all for Standard Webhooks.                                                                                                                                                                     |
-| Our signature              | On every delivery, with no switch to turn it off: it adds three headers a handler that does not check them ignores, and a switch can be added later without breaking anything, where one shipped now could never be taken away. Never over a sender's own `webhook-*` headers that are not Standard Webhooks': those go as sent, without ours.    |
-| Replaying a held request   | Refused, and told to check it again: a replay never goes round verification.                                                                                                                                                                                                                                                                      |
-| A test event               | Mine, open to change: marked as one (`requests.test`) and shown as one, and every delivery of it carries `x-durablehooks-test: true`. Its request is counted on no meter (`requests`, `request_bytes`, `requests_rejected`); the attempts made delivering it are real sends, and are counted as any. The activity counts include it: it happened. |
+| Decision                   | Choice                                                                                                                                                                                                                                                                                                                                                                               |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Where a secret is set      | From the dashboard or `dh`. The config file names how a source is verified and never holds a secret, since it is committed.                                                                                                                                                                                                                                                          |
+| A webhook that fails       | Stored, marked failed, given no delivery, and the sender is answered 401. It can be checked again once the secret is right, and then it is delivered. Nothing is lost to a wrong secret.                                                                                                                                                                                             |
+| Presets                    | Six, each a file of data: Stripe, GitHub, Shopify, Standard Webhooks and Svix (we implement the format for signing anyway; they cover Clerk and Resend) and GitLab (the first on `token`), and any HMAC, token or basic authentication written out in the config file. The first three were the first decided; the other three were built with them.                                 |
+| How a destination verifies | Both ways. Every delivery carries a Durablehooks signature in the Standard Webhooks format, with a secret per destination (but for a sender's own `webhook-*` that are not a whole set: "Our signature", below). A provider signature that carries a timestamp is also made again, fresh, with the source's own secret, at every attempt, so the app's existing check keeps working. |
+| How secrets are kept       | In the environment's own database, each encrypted (AES-256-GCM) under a key derived from one key in Cloudflare's Secrets Store that the bootstrap stack makes. The data stays with its environment, and no database holds a readable secret.                                                                                                                                         |
+| Switching a live source    | A source verifies in `enforce` (hold back what fails) or `report` (record the verdict, deliver anyway), so verification can be turned on without holding back live traffic by mistake.                                                                                                                                                                                               |
+| Who may manage secrets     | Mine, open to change: whoever may change the environment's routing (`Access.toEnvironment`), a key included, since `dh secrets set` belongs in CI and the canary needs a destination's secret. A key can already read every payload and reroute it.                                                                                                                                  |
+| Can a secret be read back  | Mine: a provider's secret never (only its last four characters, as Cloudflare does); a destination's signing secret always (as Stripe does), since `dh listen` prints it.                                                                                                                                                                                                            |
+| Billing a rejected webhook | Not decided. It is counted apart (`requests_rejected`) so billing can leave it out.                                                                                                                                                                                                                                                                                                  |
+| Adding a provider          | One file of data. A provider is a preset: a named filling-in of a pattern. Verifying, making a signature fresh, `dh verify`, `dh trigger`, the config file's types and the dashboard all read one list of presets, and none names a provider.                                                                                                                                        |
+| Patterns to begin with     | Three, so the interface is proven by more than one. `hmac` (every preset above but GitLab), `token` (a shared token in a header, as GitLab sends) and `basic`. Hookdeck and Convoy both offer those three.                                                                                                                                                                           |
+| A timestamp's tolerance    | Checked: five minutes either way, as the providers' own libraries allow, changed per source with `toleranceSeconds`. Hookdeck does not check it at all for Standard Webhooks.                                                                                                                                                                                                        |
+| Our signature              | On every delivery, with no switch to turn it off: it adds three headers a handler that does not check them ignores, and a switch can be added later without breaking anything, where one shipped now could never be taken away. Never over a sender's own `webhook-*` headers that are not Standard Webhooks': those go as sent, without ours.                                       |
+| Replaying a held request   | Refused, and told to check it again: a replay never goes round verification.                                                                                                                                                                                                                                                                                                         |
+| A test event               | Mine, open to change: marked as one (`requests.test`) and shown as one, and every delivery of it carries `x-durablehooks-test: true`. Its request is counted on no meter (`requests`, `request_bytes`, `requests_rejected`); the attempts made delivering it are real sends, and are counted as any. The activity counts include it: it happened.                                    |
 
 ## What a person does
 
@@ -198,7 +199,9 @@ its source verified it, read from the job's own `x-durablehooks-verified`,
 so no call is made. The secret is printed whole, on stderr, read through
 the reveal endpoint; under `--json` it is not printed, and the line says
 to run `dh secrets reveal --destination app`, as it does when the reveal
-is refused or fails. Listening never waits on either. A source that
+is refused or fails. Listening never waits on either: they are read in
+a fiber of their own once the first connection is up, and printed when
+they have been, so connecting and every delivery go on meanwhile. A source that
 verifies with no secret adds that every webhook from it fails, and how to
 set one.
 
@@ -232,7 +235,8 @@ Checked 50 again: 50 verified and delivered.
 ```
 
 `dh requests verify <id>` checks one and says what came of it (verified
-and delivered, with its deliveries; released, and why; still held, with
+and delivered, with its deliveries, or sent nowhere where no connection
+sends its source; released, and why; still held, with
 the reason, its hint and the command that sets the secret; or not held,
 with nothing done). `--failed` goes batch after batch until none is left,
 then says the one line above, with how many are still held and the reason
@@ -297,7 +301,11 @@ signatures until the old one ends.
   to the config file, offered a sample test event (unsigned, with no
   fault), and no secret form unless one is set.
 - **Overview.** The **Held** figure shows where a source verifies or
-  anything was held, with how many are held now. The chart counts
+  anything was held, in the window or now, with how many are held now
+  (none held in the window is "No webhooks held in this window", never
+  that nothing failed: report mode delivers what fails). A source on
+  **Sources** whose webhooks were all held says how many, never "Not
+  routed". The chart counts
   deliveries, so it draws no held webhook; a bar's words name them. A
   banner while a source verifies with no secret, or everything from it
   failed in the last day, leads to its screen.
@@ -979,7 +987,7 @@ seven days beside the new one; `--keep` allows the same.
 
 ## The build plan
 
-Seven slices, each a commit on `t3/signatures`:
+Seven slices, each a commit of its own:
 
 1. **Patterns and presets, pure, and `dh verify`.** Checked by `bun test
 contexts/signatures apps/cli`. An HMAC is made once per key and

@@ -458,16 +458,35 @@ export const SourcePageNoDeps = Html.component({
         onFailure: (failed) => Problem(h, failureOf(failed)),
         onSuccess: ({ value: overview }) => {
           const source = overview.sources.find((each) => each.name === name);
-          return source === undefined
+          // The overview lists only the busiest sources routing does not
+          // name: one left out may well have sent webhooks today.
+          return source === undefined && overview.unlisted > 0
             ? State(h, {
-                title: "No such source",
-                text: `Routing does not name ${name}, and nothing has come from it in the last day.`,
+                title: "Not among the sources listed",
+                text: `Routing does not name ${name}, and only the busiest sources it does not name are listed here, so what came from ${name} is not shown on this screen. Its requests are.`,
                 action: h.a
                   .class(buttonVariants({ variant: "outline", size: "sm" }))
-                  .attr("href", connections)
-                  .children("See connections"),
+                  .attr(
+                    "href",
+                    href(
+                      AppRoute.Requests({
+                        params: { environmentId },
+                        search: { source: name },
+                      }),
+                    ),
+                  )
+                  .children("See its requests"),
               })
-            : screen(source);
+            : source === undefined
+              ? State(h, {
+                  title: "No such source",
+                  text: `Routing does not name ${name}, and nothing has come from it in the last day.`,
+                  action: h.a
+                    .class(buttonVariants({ variant: "outline", size: "sm" }))
+                    .attr("href", connections)
+                    .children("See connections"),
+                })
+              : screen(source);
         },
       }),
     );

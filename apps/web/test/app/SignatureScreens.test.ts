@@ -374,6 +374,51 @@ describe("a request's Verification card", () => {
     }),
   );
 
+  it.effect(
+    "held with no secret: the command that checks it on your machine still carries its signature",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("request", checkedRequest(verdict(failures.NoSecret))).loaded(
+          "deliveries",
+          [],
+        );
+        s.expect(
+          Locator.text('-H "stripe-signature: t=1795769959,v1='),
+        ).toExist();
+      }),
+  );
+
+  it.effect(
+    "released because its source no longer verifies: what came of it stays when the card goes",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("request", checkedRequest(verdict(failures.NoMatch))).loaded(
+          "deliveries",
+          [],
+        );
+        s.click(
+          Locator.inside(
+            card,
+            HtmlLocator.role("button", { name: "Check this request again" }),
+          ),
+        ).expectExact(CheckRequest);
+        s.resolve(
+          CheckRequest,
+          RequestPageMessage.SucceededCheckRequest({
+            check: checkedAgain("released", null, 1),
+          }),
+        );
+        // Read again: its source no longer verifies, so it has no verdict.
+        s.loaded("request", checkedRequest(null));
+        s.expect(card).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "checked-again")).toHaveText(
+          /Released, and delivered/,
+        );
+      }),
+  );
+
   it.effect("says plainly why it could not be checked again", () =>
     Effect.gen(function* () {
       const story = yield* Story.make(RequestPageNoDeps, props);
@@ -465,6 +510,26 @@ describe("a source's screen", () => {
   );
 
   it.effect(
+    "a source left out of an overview that lists only the busiest is never said to have sent nothing",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open("quiet");
+        s.loaded(
+          "sources",
+          new SourcesOverview({ ...sources(source("stripe")), unlisted: 1 }),
+        ).loaded("failures", { items: [], next: null });
+        s.expect(Locator.text("No such source")).toBeAbsent();
+        s.expect(Locator.text("nothing has come from it")).toBeAbsent();
+        s.expect(
+          HtmlLocator.role("link", { name: "See its requests" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests?source=quiet`,
+        );
+      }),
+  );
+
+  it.effect(
     "one that verifies with no secret: what needs doing, the steps, and its last failures",
     () =>
       Effect.gen(function* () {
@@ -533,7 +598,7 @@ describe("a source's screen", () => {
           /Report mode: what fails is delivered anyway/,
         );
         s.expect(
-          Locator.text('  sources: { payments: { verify: "github" } },'),
+          Locator.text('  sources: { "payments": { verify: "github" } },'),
         ).toExist();
         s.expect(Locator.text("dh apply --local")).toExist();
         s.expect(Locator.attr("data-slot", "check-held")).toBeAbsent();
@@ -551,7 +616,7 @@ describe("a source's screen", () => {
         });
         s.expect(Locator.attr("data-slot", "not-verifying")).toExist();
         s.expect(
-          Locator.text('  sources: { stripe: { verify: "stripe" } },'),
+          Locator.text('  sources: { "stripe": { verify: "stripe" } },'),
         ).toExist();
         s.expect(Locator.text(`dh apply -e ${environmentId}`)).toExist();
         s.expect(Locator.attr("data-slot", "connect-source")).toBeAbsent();
@@ -687,6 +752,44 @@ describe("a source's secret", () => {
       );
     }),
   );
+
+  it.effect("never sets and removes it at once", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(SecretSectionNoDeps, {
+        ...props,
+        secret: sourceSecret(),
+      });
+      // A remove asked before the set began is not run while it runs.
+      s.click(HtmlLocator.role("button", { name: "Remove" })).expectNone();
+      s.fire(Locator.attr("data-slot", "secret-form"), "submit", {
+        entries: [["secret", "whsec_new"]],
+      }).expectExact(SetSourceSecret);
+      s.keepPending(SetSourceSecret);
+      s.click(
+        HtmlLocator.role("button", { name: "Remove secret" }),
+      ).expectExact(SetSourceSecret);
+      // Nor is Remove offered while it runs.
+      s.expect(HtmlLocator.role("button", { name: "Remove" })).toBeAbsent();
+      s.resolve(
+        SetSourceSecret,
+        SecretSectionMessage.SucceededSetSecret({ summary }),
+      );
+      s.expect(HtmlLocator.role("button", { name: "Remove" })).toExist();
+      // And a set is not run while a remove runs.
+      s.click(HtmlLocator.role("button", { name: "Remove" })).expectNone();
+      s.click(
+        HtmlLocator.role("button", { name: "Remove secret" }),
+      ).expectExact(RemoveSourceSecret);
+      s.keepPending(RemoveSourceSecret);
+      s.fire(Locator.attr("data-slot", "secret-form"), "submit", {
+        entries: [["secret", "whsec_other"]],
+      }).expectExact(RemoveSourceSecret);
+      s.resolve(
+        RemoveSourceSecret,
+        SecretSectionMessage.CompletedRemoveSecret({ message: null }),
+      );
+    }),
+  );
 });
 
 describe("sending a test event", () => {
@@ -761,6 +864,31 @@ describe("sending a test event", () => {
           `/env/${environmentId}/requests/${requestId(7)}`,
         );
         s.expect(Locator.attr("data-slot", "check-steps")).toExist();
+      }),
+  );
+
+  it.effect(
+    "one that failed in report mode, and was delivered, is never to be checked again",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TestEventSectionNoDeps, props);
+        s.fire(Locator.attr("data-slot", "test-event-form"), "submit", {
+          entries: [
+            ["event", "invoice.paid"],
+            ["fault", ""],
+          ],
+        }).expectExact(SendTestEvent);
+        s.resolve(
+          SendTestEvent,
+          TestEventSectionMessage.SucceededSendTestEvent({
+            event: "invoice.paid",
+            received: testEvent(verdict(failures.NoSecret, "report")),
+          }),
+        );
+        s.expect(Locator.attr("data-slot", "reason")).toHaveText(
+          /Set the source's secret/,
+        );
+        s.expect(Locator.text("check this request again")).toBeAbsent();
       }),
   );
 
@@ -1006,6 +1134,38 @@ describe("Connections, in three sections", () => {
         s.expect(Locator.text("Routing is read-only here")).toExist();
       }),
   );
+
+  it.effect(
+    "a destination's details say what could not be read, never that it is not there",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("routing", routing())
+          .loadFailed(
+            "sources",
+            new Failure({
+              reason: "unreachable",
+              message: "Nothing answered.",
+            }),
+          )
+          .loadFailed(
+            "secrets",
+            new Failure({
+              reason: "unreachable",
+              message: "Nothing answered.",
+            }),
+          );
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-destination", "billing"),
+            Locator.text("Its sources could not be read just now"),
+          ),
+        ).toExist();
+        s.expect(Locator.attr("data-destination", "billing")).toHaveText(
+          /our signature, with this destination's secret/,
+        );
+      }),
+  );
 });
 
 describe("a destination's signing secret", () => {
@@ -1021,7 +1181,29 @@ describe("a destination's signing secret", () => {
       previous: [],
     }),
     now,
+    lookup: "read" as const,
   };
+
+  it.effect(
+    "a list of secrets that could not be read is never said as one not made",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(DestinationSecretNoDeps, {
+          ...props,
+          summary: null,
+          lookup: "failed",
+        });
+        s.expect(
+          Locator.text("Made the first time a delivery is signed"),
+        ).toBeAbsent();
+        s.expect(
+          Locator.text("Its state could not be read just now"),
+        ).toExist();
+        s.expect(
+          HtmlLocator.role("button", { name: "Reveal app's signing secret" }),
+        ).toExist();
+      }),
+  );
 
   it.effect(
     "reveals it on demand, as a new key is shown, until the person is done",
@@ -1123,6 +1305,11 @@ describe("verify in your code", () => {
           /new Webhook\(process\.env\.DURABLEHOOKS_SIGNING_SECRET\)/,
         );
         s.expect(Locator.text("npm install standardwebhooks")).toExist();
+        // The one delivery that carries none of ours, and still refused.
+        s.expect(
+          Locator.text("that are not a whole Standard Webhooks set"),
+        ).toExist();
+        s.expect(Locator.text("refusing any that does not verify")).toExist();
         s.click(HtmlLocator.role("button", { name: "Python" }));
         s.expect(Locator.attr("data-slot", "snippet")).toHaveText(
           /Webhook\(os\.environ\["DURABLEHOOKS_SIGNING_SECRET"\]\)/,
@@ -1175,6 +1362,84 @@ describe("the Overview, where sources verify", () => {
         s.expect(
           HtmlLocator.role("link", { name: "Set its secret" }),
         ).toHaveAttribute("href", `/env/${environmentId}/sources/github`);
+      }),
+  );
+
+  it.effect(
+    "the held backlog is said whatever the window held, and none held never claims nothing failed",
+    () =>
+      Effect.gen(function* () {
+        // Held two hours ago, still held, and the window shows the last hour.
+        const s = yield* open();
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", {
+              verify: "stripe",
+              secret: sourceSecret(),
+              heldNow: { count: 1, more: false },
+            }),
+          ),
+        )
+          .loaded("activity", activity({ held: 0 }))
+          .loaded("failed", { items: [], next: null });
+        s.expect(Locator.text("1 held now, to check again")).toExist();
+        s.expect(Locator.text("Nothing failed verification")).toBeAbsent();
+        // Verification since turned off: the backlog still shows.
+        const off = yield* open();
+        off
+          .loaded(
+            "sources",
+            sources(source("stripe", { heldNow: { count: 2, more: false } })),
+          )
+          .loaded("activity", activity({ held: 0 }))
+          .loaded("failed", { items: [], next: null });
+        off.expect(Locator.text("2 held now, to check again")).toExist();
+        // None held, now or in the window: said as that, not as a pass.
+        const none = yield* open();
+        none
+          .loaded(
+            "sources",
+            sources(
+              source("stripe", { verify: "stripe", secret: sourceSecret() }),
+            ),
+          )
+          .loaded("activity", activity({ held: 0 }))
+          .loaded("failed", { items: [], next: null });
+        none.expect(Locator.text("No webhooks held in this window")).toExist();
+      }),
+  );
+
+  it.effect(
+    "a source whose webhooks were all held reads Held, not Not routed",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "sources",
+          sources(
+            source("stripe", { verify: "stripe", secret: sourceSecret() }),
+          ),
+        )
+          .loaded(
+            "activity",
+            activity({
+              held: 4,
+              sources: [
+                {
+                  source: "stripe",
+                  received: 4,
+                  held: 4,
+                  delivered: 0,
+                  failed: 0,
+                  retried: 0,
+                },
+              ],
+            }),
+          )
+          .loaded("failed", { items: [], next: null });
+        s.expect(Locator.text("Not routed")).toBeAbsent();
+        s.expect(Locator.text("4 held")).toExist();
       }),
   );
 

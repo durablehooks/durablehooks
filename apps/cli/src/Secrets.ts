@@ -178,7 +178,8 @@ export const notVerified = (source: string): string => {
     : `"<${Presets.presetNames.join(" | ")}>"`;
   return [
     `Routing does not verify ${source}, so its secret checks nothing yet. To verify its webhooks, add it to the config file's sources and run \`dh apply\`:`,
-    `  sources: { ${source}: { verify: ${verify} } },`,
+    // Quoted: a name may hold `-` or start with a digit.
+    `  sources: { ${JSON.stringify(source)}: { verify: ${verify} } },`,
   ].join("\n");
 };
 

@@ -19,8 +19,9 @@
  * check reads it, with the source's secret (which is then what
  * `signatureOk` says); the service's own, as the Standard Webhooks
  * specification says, with the destination's signing secret
- * (`DestinationSecrets`, waited for a few seconds at most, and `unchecked`
- * when it could not be read: Acme's failing); the times each carries, the
+ * (`DestinationSecrets`, waited for a few seconds at most, read again
+ * before a signature is said to fail, since the one kept may have been
+ * rolled, and `unchecked` when it could not be read: Acme's failing); the times each carries, the
  * `webhook-id`, and `x-durablehooks-verified`. An attempt of any other
  * event carries the service's headers too, and they are not looked at.
  */
@@ -105,12 +106,29 @@ const signaturesOf = Effect.fn("Receiver.signaturesOf")(function* (
     body,
   );
   const destinationSecrets = yield* DestinationSecrets;
+  const within = Effect.timeout(Duration.seconds(receiverWaitSeconds));
   const secret = yield* destinationSecrets
     .get(receiver)
-    .pipe(Effect.timeout(Duration.seconds(receiverWaitSeconds)), Effect.option);
-  const ours = Option.isNone(secret)
+    .pipe(within, Effect.option);
+  const first = Option.isNone(secret)
     ? "unchecked"
     : yield* OurSignature.verify(Redacted.value(secret.value), headers, body);
+  // The secret kept may have been rolled since: one that fails is checked
+  // again with the secret read now, and unread is Acme's failing.
+  const again =
+    first === "fails"
+      ? yield* destinationSecrets.reread(receiver).pipe(within, Effect.option)
+      : Option.none();
+  const ours =
+    first !== "fails"
+      ? first
+      : Option.isNone(again)
+        ? "unchecked"
+        : yield* OurSignature.verify(
+            Redacted.value(again.value),
+            headers,
+            body,
+          );
   const webhookId = headers[OurSignature.idHeader];
   return new ArrivedSignatures({
     providerTimestamp: stripe.timestamp,

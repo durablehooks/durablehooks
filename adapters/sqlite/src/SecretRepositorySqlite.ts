@@ -116,8 +116,17 @@ export const layer = Layer.effect(
       name: string,
       at: DateTime.Utc,
     ) {
-      const rows = yield* readQuery(db, kind, name, at);
-      const [latest] = yield* decodeLatest(yield* latestQuery(db, kind, name));
+      // One transaction, so the rows and the newest version are of one
+      // moment: a write between the two would let a change commit over a
+      // list it did not read. Each statement takes the database alone, and
+      // a call can yield between two, letting another call's write in.
+      const { rows, latestRows } = yield* db.transaction((tx) =>
+        Effect.all({
+          rows: readQuery(tx, kind, name, at),
+          latestRows: latestQuery(tx, kind, name),
+        }),
+      );
+      const [latest] = yield* decodeLatest(latestRows);
       const inForce = yield* Effect.forEach(rows, (row) =>
         Effect.map(toRecord(row), (record) => ({
           record,

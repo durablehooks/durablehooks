@@ -128,5 +128,6 @@ export const NoDestinationSecrets = Layer.succeed(
   DestinationSecrets,
   DestinationSecrets.of({
     get: () => Effect.die("no destination's secret is asked for here"),
+    reread: () => Effect.die("no destination's secret is asked for here"),
   }),
 );

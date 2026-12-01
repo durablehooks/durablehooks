@@ -247,7 +247,10 @@ export const RequestsPageNoDeps = Html.component({
             label: "Verification",
             value: search.verification ?? "",
             choices: verificationChoices,
-            hideBelow: "sm",
+            // Never hidden while it narrows the list: it is how it is cleared.
+            ...(search.verification === undefined
+              ? { hideBelow: "sm" as const }
+              : {}),
           },
           onEmit: {
             Picked: ({ value }) =>

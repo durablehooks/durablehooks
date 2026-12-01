@@ -67,20 +67,21 @@ const settle = (
   Effect.gen(function* () {
     const settled: Array<string> = [];
     const recorded: Array<RecordAttemptInput> = [];
+    let sends = 0;
     const handle = Dispatch.make({
       environment: () => ({
         claimDelivery: () => claim,
         recordAttempt: (input) =>
           Effect.sync(() => recorded.push(input)).pipe(Effect.andThen(record)),
       }),
-      send: () => Effect.succeed(sent),
+      send: () => Effect.sync(() => sends++).pipe(Effect.as(sent)),
     });
     yield* handle({
       body,
       ack: () => settled.push("ack"),
       retry: () => settled.push("retry"),
     });
-    return { settled, recorded };
+    return { settled, recorded, sends };
   });
 
 const message = { environmentId, deliveryId };
@@ -128,6 +129,10 @@ describe("Dispatch", () => {
       );
       expect(recorded).toEqual([{ deliveryId, ...sent }]);
       expect(settled).toEqual(["ack"]);
+      // The assertion below rests on this one: sends are counted.
+      expect(
+        (yield* settle(message, Effect.succeed(Option.some(job)))).sends,
+      ).toBe(1);
     }),
   );
 
@@ -135,7 +140,7 @@ describe("Dispatch", () => {
     "retries, and sends nothing, when the delivery could not be signed",
     () =>
       Effect.gen(function* () {
-        const { settled, recorded } = yield* settle(
+        const { settled, recorded, sends } = yield* settle(
           message,
           Effect.fail(
             new SigningUnavailable({
@@ -146,6 +151,7 @@ describe("Dispatch", () => {
         );
         expect(settled).toEqual(["retry"]);
         expect(recorded).toEqual([]);
+        expect(sends).toBe(0);
       }),
   );
 

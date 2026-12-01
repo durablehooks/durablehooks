@@ -399,3 +399,10 @@ export const make = <Stub extends EnvironmentStub>(
 
 /** One environment, as `make` gives it. */
 export type Client = ReturnType<typeof make>;
+
+/**
+ * What storing a webhook can fail with, as the contract declares it: for a
+ * Worker that answers a sender by it (ingest), which so need not know
+ * which context each error comes from.
+ */
+export type ReceiveError = Effect.Error<ReturnType<Client["receive"]>>;

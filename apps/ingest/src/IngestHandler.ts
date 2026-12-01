@@ -27,20 +27,13 @@
  */
 import { HttpMethod } from "@durablehooks/delivery/domain/HttpMethod";
 import { maxBodyBytes } from "@durablehooks/delivery/domain/ReceivedRequest";
-import type { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
 import type {
   IncomingRequest,
-  PayloadTooLarge,
   Received,
 } from "@durablehooks/delivery/application/Requests";
-import type { EnvironmentGone } from "@durablehooks/environment/Environment";
-import type { EnvironmentUnreachable } from "@durablehooks/environment/EnvironmentClient";
+import type { ReceiveError } from "@durablehooks/environment/EnvironmentClient";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import type {
-  SecretsKeyUnavailable,
-  SecretUnreadable,
-} from "@durablehooks/signatures/application/Cipher";
 import { Cause, Effect, Option, Schema } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as IngestRoute from "./IngestRoute.ts";
@@ -70,17 +63,7 @@ export const make = <R>(options: {
   /** Stores the request in its environment, answering once it is kept. */
   readonly receive: (
     input: IncomingRequest,
-  ) => Effect.Effect<
-    Received,
-    | PayloadTooLarge
-    | EnvironmentPaused
-    | EnvironmentGone
-    | PersistenceError
-    | EnvironmentUnreachable
-    | SecretsKeyUnavailable
-    | SecretUnreadable,
-    R
-  >;
+  ) => Effect.Effect<Received, ReceiveError, R>;
 }) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;

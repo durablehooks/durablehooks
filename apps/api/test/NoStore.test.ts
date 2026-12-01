@@ -53,6 +53,22 @@ describe("NoStore", () => {
     }
   });
 
+  test("a path the router matches, however it is written, is not stored either", async () => {
+    for (const path of [
+      "/v1//environments/env_1/destinations/app/secret",
+      "//v1/environments/env_1/destinations//app/secret",
+      "/v1/environments/env_1/destinations/app/SECRET",
+      "/v1/environments/env_1/destinations/app/%73ecret",
+    ]) {
+      const response = await send("GET", path);
+      expect(response.status).toBe(200);
+      expect([path, response.headers.get("cache-control")]).toEqual([
+        path,
+        "no-store",
+      ]);
+    }
+  });
+
   test("anything else is left as it was", async () => {
     const response = await send("GET", "/v1/environments/env_1/secrets");
     expect(response.headers.get("cache-control")).toBeNull();

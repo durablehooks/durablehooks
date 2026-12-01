@@ -103,26 +103,39 @@ const quoted = (text: string): string =>
 
 /**
  * Runs the service's own check of a request on the machine, with a secret
- * from a variable, before it is set (`dh verify`): the headers the check
- * read, as they arrived, the body saved beside it, and the moment it
- * arrived. Only for a scheme that is a preset, which `--as` names.
+ * from a variable, before it is set (`dh verify`): every header the
+ * scheme's check reads, as it arrived (whether or not a check of it ran:
+ * one held for having no secret took no step), the body saved beside it,
+ * and the moment it arrived. Only for a scheme that is a preset, which
+ * `--as` names.
  */
 export const verifyLocally = (input: {
   readonly scheme: string;
   readonly source: string;
   readonly receivedAt: string;
-  readonly headers: ReadonlyArray<readonly [name: string, value: string]>;
-}): string | undefined =>
-  isPresetName(input.scheme)
-    ? [
-        `dh verify --as ${input.scheme} --secret-env ${secretVariable(input.source)}`,
-        `  --at ${input.receivedAt}`,
-        ...input.headers.map(
-          ([name, value]) => `  -H ${quoted(`${name}: ${value}`)}`,
-        ),
-        "  -d @body.json",
-      ].join(" \\\n")
-    : undefined;
+  /** The request's headers, as they arrived. */
+  readonly headers: Readonly<Record<string, string>>;
+}): string | undefined => {
+  if (!isPresetName(input.scheme)) {
+    return undefined;
+  }
+  const read = Presets.resolve(input.scheme).reads.flatMap((name) => {
+    const value = input.headers[name];
+    return value === undefined ? [] : [`  -H ${quoted(`${name}: ${value}`)}`];
+  });
+  return [
+    `dh verify --as ${input.scheme} --secret-env ${secretVariable(input.source)}`,
+    `  --at ${input.receivedAt}`,
+    ...read,
+    "  -d @body.json",
+  ].join(" \\\n");
+};
+
+/**
+ * A source's name as a key of the config file's `sources`: quoted, since
+ * a name may hold `-` or start with a digit, as `dh secrets set` writes it.
+ */
+const sourceKey = (source: string): string => JSON.stringify(source);
 
 /**
  * What to add to the config file's `sources` so a source verifies, as
@@ -133,7 +146,7 @@ export const verifySnippet = (source: string): string => {
   const verify = isPresetName(source)
     ? `"${source}"`
     : `"<${Presets.presetNames.join(" | ")}>"`;
-  return `  sources: { ${source}: { verify: ${verify} } },`;
+  return `  sources: { ${sourceKey(source)}: { verify: ${verify} } },`;
 };
 
 /**
@@ -158,6 +171,6 @@ export const enforceSnippet = (
     isPresetName(preset) &&
     Presets.resolve(preset).toleranceSeconds !== toleranceSeconds;
   return custom
-    ? `  sources: { ${source}: { verify: { as: "${preset}", toleranceSeconds: ${toleranceSeconds} } } },`
-    : `  sources: { ${source}: { verify: "${preset}" } },`;
+    ? `  sources: { ${sourceKey(source)}: { verify: { as: "${preset}", toleranceSeconds: ${toleranceSeconds} } } },`
+    : `  sources: { ${sourceKey(source)}: { verify: "${preset}" } },`;
 };

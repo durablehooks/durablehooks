@@ -306,14 +306,16 @@ export const ConnectionsPageNoDeps = Html.component({
     const destinationRow = (
       applied: AppliedRouting,
       name: string,
-      sources: ReadonlyArray<SourceOverview>,
+      /** `null` when the sources could not be read. */
+      sources: ReadonlyArray<SourceOverview> | null,
       secrets: ReadonlyArray<SecretSummary> | undefined,
+      lookup: "reading" | "failed" | "read",
     ) => {
       const destination = applied.definition.destinations[name];
       const from = applied.definition.connections
         .filter((connection) => connection.destination === name)
         .map((connection) => connection.source as string);
-      const fromSources = sources.filter((source) =>
+      const fromSources = (sources ?? []).filter((source) =>
         from.includes(source.name),
       );
       const summary =
@@ -371,47 +373,65 @@ export const ConnectionsPageNoDeps = Html.component({
               ),
               DestinationSecret(h, {
                 key: name,
-                props: { environmentId, destination: name, summary, now },
+                props: {
+                  environmentId,
+                  destination: name,
+                  summary,
+                  now,
+                  lookup,
+                },
               }),
             ),
-          h.details
-            .class(cn("group text-xs"))
-            .children(
-              h.summary
-                .class(
-                  cn(
-                    "w-fit cursor-pointer text-muted-foreground select-none hover:text-foreground",
-                  ),
-                )
-                .children("What its deliveries carry"),
-              h.ul
-                .class(
-                  cn("mt-1.5 flex flex-col gap-1 pl-4 text-muted-foreground"),
-                )
-                .children(
-                  carries(fromSources).map((line) =>
-                    h.li.key(line).class(cn("list-disc")).children(line),
-                  ),
+          h.details.class(cn("group text-xs")).children(
+            h.summary
+              .class(
+                cn(
+                  "w-fit cursor-pointer text-muted-foreground select-none hover:text-foreground",
                 ),
-            ),
+              )
+              .children("What its deliveries carry"),
+            h.ul
+              .class(
+                cn("mt-1.5 flex flex-col gap-1 pl-4 text-muted-foreground"),
+              )
+              .children(
+                carries(fromSources).map((line) =>
+                  h.li.key(line).class(cn("list-disc")).children(line),
+                ),
+                // Without its sources, whether they verify is not known.
+                sources === null &&
+                  from.length > 0 &&
+                  h.li
+                    .key("sources-unread")
+                    .class(cn("list-disc"))
+                    .children(
+                      "Its sources could not be read just now, so whether they add x-durablehooks-verified or a provider's fresh signature is not said here.",
+                    ),
+              ),
+          ),
         );
     };
 
     const destinationsSection = (
       applied: AppliedRouting,
-      sources: ReadonlyArray<SourceOverview>,
+      sources: ReadonlyArray<SourceOverview> | null,
     ) => {
       const names = Object.keys(applied.definition.destinations).sort();
       const secrets = AsyncResult.isSuccess(h.queries.secrets)
         ? h.queries.secrets.value
         : undefined;
+      const lookup = AsyncResult.isSuccess(h.queries.secrets)
+        ? "read"
+        : AsyncResult.isFailure(h.queries.secrets)
+          ? "failed"
+          : "reading";
       return Section(h)
         .attr("data-slot", "destinations")
         .children(
           SectionHeader(h, {
             title: "Destinations",
             description:
-              "Where webhooks are delivered. Every delivery is signed with its destination's own secret, so your code can tell it came from here.",
+              "Where webhooks are delivered. Every delivery is signed with its destination's own secret, so your code can tell it came from here, unless its sender sent webhook-* headers of its own that are not Standard Webhooks'.",
           }),
           Card(h, { class: cn("mb-4 overflow-hidden") }).children(
             names.length === 0
@@ -420,7 +440,7 @@ export const ConnectionsPageNoDeps = Html.component({
                   text: "A destination is named in the config file, with the address its webhooks are delivered to.",
                 })
               : names.map((name) =>
-                  destinationRow(applied, name, sources, secrets),
+                  destinationRow(applied, name, sources, secrets, lookup),
                 ),
           ),
           names.length > 0 && VerifyInCode(h, { props: {} }),
@@ -530,7 +550,12 @@ export const ConnectionsPageNoDeps = Html.component({
                 ),
               onSuccess: ({ value }) => sourcesSection(value),
             }),
-            destinationsSection(applied, sources?.sources ?? []),
+            destinationsSection(
+              applied,
+              AsyncResult.isFailure(h.queries.sources)
+                ? null
+                : (sources?.sources ?? []),
+            ),
             connectionsSection(applied),
           ];
         },

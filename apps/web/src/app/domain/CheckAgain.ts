@@ -5,8 +5,9 @@
  * for the next batch and what every batch together did.
  *
  * The words follow `dh requests verify`'s (`apps/cli/src/CheckAgain.ts`):
- * verified and delivered; released, and why; still held, and why; not
- * held, so nothing done. And for many: "Checked 50 again: 50 verified and
+ * verified and delivered (or sent nowhere, where no connection sends its
+ * source); released, and why; still held, and why; not held, so nothing
+ * done. And for many: "Checked 50 again: 50 verified and
  * delivered.", with the reason most of those still held failed for.
  *
  * The bulk endpoint answers a hundred at a time, newest first, with `next`
@@ -96,6 +97,9 @@ export const Tally = Schema.Struct({
   checked: Schema.Int,
   verified: Schema.Int,
   released: Schema.Int,
+  /** Of those verified or released, the ones no connection sent anywhere. */
+  verifiedNowhere: Schema.Int,
+  releasedNowhere: Schema.Int,
   held: Schema.Int,
   notHeld: Schema.Int,
   /** Of those still held, why, by the sentence, and how many each. */
@@ -109,6 +113,8 @@ export const empty: Tally = {
   checked: 0,
   verified: 0,
   released: 0,
+  verifiedNowhere: 0,
+  releasedNowhere: 0,
   held: 0,
   notHeld: 0,
   reasons: [],
@@ -132,6 +138,10 @@ export const add = (
 ): Tally => {
   const count = (outcome: RequestCheck["outcome"]) =>
     checks.filter((check) => check.outcome === outcome).length;
+  const nowhere = (outcome: RequestCheck["outcome"]) =>
+    checks.filter(
+      (check) => check.outcome === outcome && check.deliveries.length === 0,
+    ).length;
   const reasons = new Map(
     tally.reasons.map((each) => [each.reason, each.count]),
   );
@@ -145,6 +155,8 @@ export const add = (
     checked: tally.checked + checks.length,
     verified: tally.verified + count("verified"),
     released: tally.released + count("released"),
+    verifiedNowhere: tally.verifiedNowhere + nowhere("verified"),
+    releasedNowhere: tally.releasedNowhere + nowhere("released"),
     held: tally.held + count("held"),
     notHeld: tally.notHeld + count("notHeld"),
     reasons: [...reasons]
@@ -177,9 +189,12 @@ export const summary = (tally: Tally, source: string): Said => {
       text: "There was nothing to check again.",
     };
   }
+  // Delivered only where a connection gave it a delivery.
   const parts = [
-    [tally.verified, "verified and delivered"],
-    [tally.released, "released and delivered"],
+    [tally.verified - tally.verifiedNowhere, "verified and delivered"],
+    [tally.verifiedNowhere, "verified and sent nowhere"],
+    [tally.released - tally.releasedNowhere, "released and delivered"],
+    [tally.releasedNowhere, "released and sent nowhere"],
     [tally.held, "still held"],
     [tally.notHeld, "no longer held"],
   ] as const;

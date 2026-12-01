@@ -123,7 +123,11 @@ export const trigger = Command.make(
       }
       return yield* show(
         Schema.String,
-        Trigger.list(chosen.provider, source),
+        Trigger.list(
+          chosen.provider,
+          source,
+          Option.isSome(as) ? "as" : "source",
+        ),
         (text) => text,
       );
     }

@@ -4,7 +4,9 @@
  * handed out"). Every delivery carries a signature in the Standard
  * Webhooks format (`webhook-id`, `webhook-timestamp`, `webhook-signature`),
  * made with the destination's own signing secret, so any Standard
- * Webhooks library checks it.
+ * Webhooks library checks it; but for a sender's own `webhook-*` that are
+ * not a whole set, which go as sent with none of ours, and are refused as
+ * anything that does not verify is.
  *
  * One snippet per language: the Standard Webhooks project's own library
  * where it publishes one (checked against its source: each takes the
@@ -130,8 +132,10 @@ export const snippets: ReadonlyArray<Snippet> = [
       '  const timestamp = headers["webhook-timestamp"];',
       "  // Five minutes either way, as the libraries allow.",
       "  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;",
+      "  // The body's bytes as they arrived, never turned into text first.",
       '  const expected = createHmac("sha256", key)',
-      "    .update(`${id}.${timestamp}.${rawBody}`)",
+      "    .update(`${id}.${timestamp}.`)",
+      "    .update(rawBody)",
       '    .digest("base64");',
       "  // Several signatures while a secret is rolled: any one will do.",
       '  return headers["webhook-signature"].split(" ").some((entry) => {',

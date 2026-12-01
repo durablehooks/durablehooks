@@ -14,7 +14,7 @@
 import * as ListenerId from "@durablehooks/delivery/domain/ListenerId";
 import { Outcome } from "@durablehooks/api/Relay";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { Console, Effect, Option, Redacted, Schema } from "effect";
+import { Console, Deferred, Effect, Option, Redacted, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 import * as DeliveryFormat from "../DeliveryFormat.ts";
@@ -72,7 +72,8 @@ const warnIfNothingGoesHere = Effect.fnUntraced(function* (
  * listening (`ListenSigning.lines`): each destination it sends to, its
  * signing secret, revealed through the API (or, with `--json`, not), and
  * what a delivery from each verifying source carries. A routing it cannot
- * read says nothing, and a secret it cannot read says how to read it:
+ * read says nothing, and a secret it cannot read says how to read it.
+ * Read in a fiber of its own once the first connection is up, so
  * listening never waits on any of it.
  */
 const signingLines = Effect.fnUntraced(function* (
@@ -150,21 +151,25 @@ export const listen = Command.make(
     const warnOnce = yield* Effect.cached(
       warnIfNothingGoesHere(api, environmentId),
     );
-    // Read once, before the first connection, and printed once it is up.
-    const signingOnce = yield* Effect.cached(
-      signingLines(api, environmentId, root.json),
+    // Read once the first connection is up, in a fiber of its own, and
+    // printed when it has been read: neither connecting nor a delivery
+    // waits on it, however long its calls take.
+    const welcomed = yield* Deferred.make<void>();
+    yield* Effect.forkChild(
+      Deferred.await(welcomed).pipe(
+        Effect.andThen(signingLines(api, environmentId, root.json)),
+        Effect.flatMap((lines) =>
+          Effect.forEach(lines, (line) => Console.error(line), {
+            discard: true,
+          }),
+        ),
+      ),
     );
     // The ordinary call made before each connection: it is where a bad
     // credential or an environment that is not the caller's fails.
     const check = api.relay
       .presence({ params: { environmentId } })
-      .pipe(
-        Effect.asVoid,
-        sessionEnded,
-        Effect.andThen(warnOnce),
-        Effect.andThen(signingOnce),
-        Effect.asVoid,
-      );
+      .pipe(Effect.asVoid, sessionEnded, Effect.andThen(warnOnce));
     const machine = yield* MachineName.current(name);
     const listener = yield* ListenerId.generate.pipe(
       Effect.provide(SecureRandom.layerWebCrypto),
@@ -176,14 +181,12 @@ export const listen = Command.make(
         case "Welcomed":
           return event.again
             ? Console.error("Connected again.")
-            : Effect.gen(function* () {
-                yield* Console.error(
-                  `Listening to ${label}, at ${where.api.url}, as ${machine}. Press Ctrl-C to stop.`,
-                );
-                for (const line of yield* signingOnce) {
-                  yield* Console.error(line);
-                }
-              });
+            : Console.error(
+                `Listening to ${label}, at ${where.api.url}, as ${machine}. Press Ctrl-C to stop.`,
+              ).pipe(
+                Effect.andThen(Deferred.succeed(welcomed, undefined)),
+                Effect.asVoid,
+              );
         case "Lost":
           return Console.error(
             `The connection was lost (${RelayRules.endingText(event.ending)}). Connecting again in ${Math.ceil(event.retryInMillis / 1000)}s.`,

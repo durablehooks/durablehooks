@@ -69,14 +69,16 @@ last hour, 24 hours or 7 days (**1h**, **24h**, **7d**):
   percentile.
 
 Where a source verifies, **Held** counts the webhooks held in the window,
-and how many are held now. A source that verifies with no secret, or from
+and how many are held now, waiting to be checked again, however long ago
+they arrived. A source that verifies with no secret, or from
 which everything failed verification in the last day, has a banner above
 the figures that leads to its screen.
 
 Below are a chart of deliveries over the window, **Needs attention** with
 the destinations whose deliveries failed (and **View all failed**), and
-**Sources** with how each source's deliveries went; a source no connection
-names is **Not routed**.
+**Sources** with how each source's deliveries went; a source whose
+webhooks were all held says how many, and one no connection names is
+**Not routed**.
 
 ## From the terminal
 

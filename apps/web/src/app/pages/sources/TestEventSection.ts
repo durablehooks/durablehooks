@@ -298,7 +298,11 @@ export const TestEventSectionNoDeps = Html.component({
           reason !== undefined &&
             verification !== null &&
             received.fault === null &&
-            Reason(h, reason, verification.scheme, { class: cn("mt-3") }),
+            Reason(h, reason, verification.scheme, {
+              class: cn("mt-3"),
+              // Only a held one is checked again; one in report mode was delivered.
+              held: received.held,
+            }),
           verification !== null &&
             CheckSteps(h, verification.check, { class: cn("mt-4") }),
         );

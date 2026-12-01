@@ -35,7 +35,11 @@ export class RequestRepository extends Context.Service<
     /**
      * The newest requests first. With `before`, only requests older than that
      * one, so the last item of a page is the `before` of the next. With
-     * `notBefore`, none older than that identifier. `deliveries` keeps the
+     * `notBefore`, none older than that identifier, and with
+     * `receivedSince`, none received before that moment (an identifier is
+     * made once a request is stored, a little after it was received, so
+     * the two together bound "since" by the index and keep it exact).
+     * `deliveries` keeps the
      * requests with a delivery in that state, or with none at all.
      * `verification` keeps the requests with that verdict, or with none.
      */
@@ -43,6 +47,7 @@ export class RequestRepository extends Context.Service<
       readonly limit: number;
       readonly before: RequestId | undefined;
       readonly notBefore: RequestId | undefined;
+      readonly receivedSince?: DateTime.Utc | undefined;
       readonly source: string | undefined;
       readonly deliveries: DeliveriesFilter | undefined;
       readonly verification: VerificationFilter | undefined;

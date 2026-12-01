@@ -105,6 +105,12 @@ export interface SignatureFaults {
   /** No `x-durablehooks-verified`. */
   readonly verifiedMissing?: boolean;
   /**
+   * Not a fault: each destination's signing secret is rolled, keeping
+   * nothing, once its first attempt has been made; from then on the
+   * service signs with, and shows, the new one.
+   */
+  readonly rolled?: boolean;
+  /**
    * A webhook that fails its check is `delivered` as if it passed, or
    * `accepted`: answered 200, and still held.
    */
@@ -235,6 +241,12 @@ export class FakeService {
         /** Sources' secrets as Acme set them, by name. */
         const sourceSecrets = yield* Ref.make(new Map<string, string>());
         const sigFaults = faults.signatures ?? {};
+        /** Destinations whose signing secret `rolled` has rolled. */
+        const rolled = new Set<string>();
+        const signingSecretOf = (destination: string) =>
+          rolled.has(destination)
+            ? destinationSecretOf(`rolled-${destination}`)
+            : destinationSecretOf(destination);
         // The receivers are called as Acme's routes would call them, with
         // the destinations' secrets read from this model's API.
         const context =
@@ -319,7 +331,7 @@ export class FakeService {
             if (!sigFaults.oursMissing) {
               const secret = sigFaults.oursWrong
                 ? destinationSecretOf(`not-${delivery.destination}`)
-                : destinationSecretOf(delivery.destination);
+                : signingSecretOf(delivery.destination);
               signedNow["webhook-id"] = delivery.id;
               signedNow["webhook-timestamp"] = String(t);
               signedNow["webhook-signature"] = ourSignature(
@@ -368,6 +380,9 @@ export class FakeService {
               Effect.provideService(DestinationSecrets, receiverSecrets),
               Effect.orDie,
             );
+            if (sigFaults.rolled === true) {
+              rolled.add(delivery.destination);
+            }
             const timedOut = answer.delaySeconds >= timeout;
             yield* Effect.sleep(
               `${timedOut ? timeout : answer.delaySeconds} seconds`,
@@ -566,7 +581,7 @@ export class FakeService {
           destinationSecret: (destination) =>
             options.before
               ? Effect.fail(missing("destinationSecret"))
-              : Effect.succeed(Redacted.make(destinationSecretOf(destination))),
+              : Effect.sync(() => Redacted.make(signingSecretOf(destination))),
           request: (requestId) =>
             options.before
               ? Effect.fail(missing("request"))

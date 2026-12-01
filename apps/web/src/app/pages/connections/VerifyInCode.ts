@@ -67,9 +67,11 @@ export const VerifyInCode = Html.component({
               Code(h).children("webhook-timestamp"),
               ", ",
               Code(h).children("webhook-signature"),
-              "), made with its destination's own signing secret. Reveal it above, keep it in ",
+              "), made with its destination's own signing secret, unless its sender sent ",
+              Code(h).children("webhook-*"),
+              " headers of its own that are not a whole Standard Webhooks set: those go as sent, with none of ours. Reveal the secret above, keep it in ",
               Code(h).children(VerifySnippets.variable),
-              ", and check each delivery before trusting it:",
+              ", and check each delivery before trusting it, refusing any that does not verify:",
             ),
           snippet !== undefined && [
             snippet.install !== null &&

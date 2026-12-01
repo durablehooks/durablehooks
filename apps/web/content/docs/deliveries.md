@@ -52,7 +52,8 @@ provider's signature. Three headers are added:
 
 Every delivery is also signed by Durablehooks, with a secret of its
 destination's own (`webhook-id`, `webhook-timestamp`, `webhook-signature`),
-and says whether its webhook was verified (`x-durablehooks-verified`), so
+unless its sender sent `webhook-*` headers of its own that are not a whole
+Standard Webhooks set, which go as sent; and it says whether its webhook was verified (`x-durablehooks-verified`), so
 your app can tell it came from here: see
 [Signed deliveries](/docs/signed-deliveries). A sender's own
 `x-durablehooks-*` headers are not passed on.
@@ -103,8 +104,12 @@ made at every attempt.
 
 Your app may now and then receive the same attempt twice, when the sending
 was cut off before its answer was recorded. Use
-`x-durablehooks-delivery-id`, or `webhook-id`, to recognise a delivery it
-has already handled.
+`x-durablehooks-delivery-id` to recognise a delivery it has already
+handled: it is always ours, one for each request and destination.
+`webhook-id` is the same id when Durablehooks signs alone, but where the
+sender signs with Standard Webhooks itself it is the sender's own id, kept
+as sent (and so the same at every destination), and where the sender's
+`webhook-*` are not a whole set it is whatever the sender put there.
 
 ## Replay
 

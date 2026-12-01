@@ -114,6 +114,25 @@ describe("every preset", () => {
   }
 });
 
+describe("what a scheme reads", () => {
+  test("names every header its check reads, before any check has run", () => {
+    expect(schemeOf("stripe").reads).toEqual(["stripe-signature"]);
+    expect(schemeOf("standard-webhooks").reads).toEqual([
+      "webhook-signature",
+      "webhook-timestamp",
+      "webhook-id",
+    ]);
+    expect(schemeOf("gitlab").reads).toEqual(["x-gitlab-token"]);
+    expect(schemeOf({ as: "basic" }).reads).toEqual(["authorization"]);
+    // Each is a header its provider's example carries.
+    for (const [name, preset] of all) {
+      for (const header of schemeOf(name as Presets.PresetName).reads) {
+        expect(Object.keys(preset.example.headers)).toContain(header);
+      }
+    }
+  });
+});
+
 describe("the examples, checked apart from the code", () => {
   test("GitHub's is the one its documentation publishes", () => {
     const { example } = Presets.presets.github;
@@ -283,6 +302,28 @@ describe("a source's verify", () => {
         signed: ["timestamp", "body"],
       }),
     ).toContain("x-signature is read for more than one value");
+    // Two values from one field: `sign` would write the field twice, and
+    // `verify` refuses a header with a field twice.
+    expect(
+      refusal({
+        ...hmac,
+        signature: { header: "x-meta", field: "v1" },
+        timestamp: { header: "x-meta", field: "t", toleranceSeconds: 60 },
+        id: { header: "x-meta", field: "t" },
+        signed: ["id", "timestamp", "body"],
+      }),
+    ).toContain("x-meta's field t is read for more than one value");
+    // Stripe's layout, a field each, is fine.
+    expect(
+      Result.isSuccess(
+        decode({
+          ...hmac,
+          signature: { header: "x-meta", field: "v1" },
+          timestamp: { header: "x-meta", field: "t", toleranceSeconds: 60 },
+          signed: ["timestamp", "body"],
+        }),
+      ),
+    ).toBe(true);
     expect(refusal({ ...hmac, algorithm: "md5", signed: ["body"] })).toContain(
       'Expected "sha1" | "sha256" | "sha512"',
     );

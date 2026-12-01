@@ -102,8 +102,16 @@ export const choose = (input: {
   });
 };
 
-/** A provider's events, one per line, each with what it is. */
-export const list = (provider: string, source: string): string => {
+/**
+ * A provider's events, one per line, each with what it is, and the command
+ * that sends one: with `--as` where that is what chose the provider, since
+ * without it a source that does not verify has none.
+ */
+export const list = (
+  provider: string,
+  source: string,
+  chosenBy: "as" | "source" = "source",
+): string => {
   const fixtures = Fixtures.forProvider(provider);
   const width = Math.max(...fixtures.map((fixture) => fixture.event.length));
   return [
@@ -111,7 +119,7 @@ export const list = (provider: string, source: string): string => {
       (fixture) => `${fixture.event.padEnd(width)}  ${fixture.description}`,
     ),
     "",
-    `Send one with \`dh trigger ${source} <event>\`.`,
+    `Send one with \`dh trigger ${source} <event>${chosenBy === "as" ? ` --as ${provider}` : ""}\`.`,
   ].join("\n");
 };
 

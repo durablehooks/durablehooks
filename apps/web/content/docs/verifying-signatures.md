@@ -129,10 +129,12 @@ A sender that sends `Authorization: Basic ...`, as one given an address
 such as `https://user:password@<ingest address>/<source>` does. The
 secret is `user:password`:
 
-```ts
-verify: {
-  as: "basic";
-}
+```ts [durablehooks.config.ts]
+sources: {
+  intranet: {
+    verify: { as: "basic" },
+  },
+},
 ```
 
 A token or basic authentication proves only that the sender holds the

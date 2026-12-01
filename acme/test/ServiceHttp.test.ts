@@ -247,6 +247,28 @@ it.effect(
 );
 
 it.effect(
+  "a destination's secret answered in a shape Acme cannot read is never quoted in the error",
+  () =>
+    Effect.gen(function* () {
+      for (const body of [
+        '{"secret":whsec_leaked}',
+        '{"secret":["whsec_leaked"]}',
+      ]) {
+        const error = yield* Effect.provide(
+          Effect.flip(
+            Effect.flatMap(Service, (service) =>
+              service.destinationSecret("verified"),
+            ),
+          ),
+          answering(body),
+        );
+        expect(error.message).toContain("could not be read");
+        expect(error.message).not.toContain("whsec_leaked");
+      }
+    }),
+);
+
+it.effect(
   "an endpoint a service from before does not have fails with its 404",
   () =>
     Effect.gen(function* () {

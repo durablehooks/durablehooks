@@ -46,6 +46,11 @@ and sign deliveries as Durablehooks would, and set a source's secret to
 one of its own choosing, so that what it forges is verified: revoke it at
 once.
 
+Revoking stops the key, not what it read: a signing secret it revealed
+still signs for its destination until that secret is rolled. So after
+revoking a key that leaked, roll each destination's signing secret with
+**No: accept only the new one**, and set each source's secret again.
+
 ## From the terminal
 
 ```bash

@@ -19,13 +19,12 @@ import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRe
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { EnvironmentGone } from "@durablehooks/environment/Environment";
-import { EnvironmentUnreachable } from "@durablehooks/environment/EnvironmentClient";
+import {
+  EnvironmentUnreachable,
+  type ReceiveError,
+} from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import {
-  SecretsKeyUnavailable,
-  SecretUnreadable,
-} from "@durablehooks/signatures/application/Cipher";
 import { it } from "@durablehooks/testing/it";
 import { DateTime, Effect, Option } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -52,16 +51,7 @@ const received = new Received({
 
 type Receive = (
   input: IncomingRequest,
-) => Effect.Effect<
-  Received,
-  | PayloadTooLarge
-  | EnvironmentPaused
-  | EnvironmentGone
-  | PersistenceError
-  | EnvironmentUnreachable
-  | SecretsKeyUnavailable
-  | SecretUnreadable
->;
+) => Effect.Effect<Received, ReceiveError>;
 
 /** `received`, with this verdict, and the deliveries a verdict leaves it. */
 const judged = (verification: Verification) =>
@@ -173,10 +163,18 @@ describe("IngestHandler", () => {
     "a secret that could not be read is no verdict: a 503, to send again",
     () =>
       Effect.gen(function* () {
-        for (const error of [
-          new SecretsKeyUnavailable({ message: "The key is unreadable." }),
-          new SecretUnreadable({ kind: "source", name: "stripe" }),
-        ]) {
+        // As the contract declares them, by tag: ingest knows no more of
+        // the signatures context than that.
+        const secretErrors = [
+          { _tag: "SecretsKeyUnavailable", message: "The key is unreadable." },
+          { _tag: "SecretUnreadable", kind: "source", name: "stripe" },
+        ] as unknown as ReadonlyArray<
+          Extract<
+            ReceiveError,
+            { readonly _tag: "SecretsKeyUnavailable" | "SecretUnreadable" }
+          >
+        >;
+        for (const error of secretErrors) {
           const answer = yield* post(() => Effect.fail(error));
           expect(answer).toEqual({
             status: 503,

@@ -178,18 +178,32 @@ export const SecretSectionNoDeps = Html.component({
     error: Schema.NullOr(Schema.String),
     /** The question before a remove is open. */
     removing: Schema.Boolean,
+    /**
+     * A set or a remove under way: while one is, the other is not run, so
+     * a remove never lands after a set it was not meant for.
+     */
+    busy: Schema.NullOr(Schema.Literals(["setting", "removing"])),
   }),
   message: SecretSectionMessage,
   // A secret must never be written to the browser's history.
   restore: false,
 }).make({
-  init: () => ({ secretsSet: 0, set: null, error: null, removing: false }),
+  init: () => ({
+    secretsSet: 0,
+    set: null,
+    error: null,
+    removing: false,
+    busy: null,
+  }),
   update: {
     SubmittedSecretForm: ($, { secret, keepSeconds }) => {
+      if ($.model.busy !== null) {
+        return $.evolve({});
+      }
       const problem = typedProblem(Redacted.value(secret));
       return problem !== null
         ? $.evolve({ error: problem, set: null })
-        : $.evolve({ error: null, set: null }).run(
+        : $.evolve({ error: null, set: null, busy: "setting" }).run(
             SetSourceSecret.make({
               environmentId: $.props.environmentId,
               source: $.props.source,
@@ -203,21 +217,30 @@ export const SecretSectionNoDeps = Html.component({
         secretsSet: $.model.secretsSet + 1,
         set: setText(summary, $.props.verify !== null),
         error: null,
+        busy: null,
       }),
-    FailedSetSecret: ($, { message }) => $.evolve({ error: message }),
-    ClickedRemoveSecret: ($) => $.evolve({ removing: true, set: null }),
+    FailedSetSecret: ($, { message }) =>
+      $.evolve({ error: message, busy: null }),
+    ClickedRemoveSecret: ($) =>
+      $.model.busy !== null
+        ? $.evolve({})
+        : $.evolve({ removing: true, set: null }),
     CancelledRemoveSecret: ($) => $.evolve({ removing: false }),
+    // The question may have been opened before a set began.
     ClickedConfirmRemoveSecret: ($) =>
-      $.evolve({ removing: false, error: null }).run(
-        RemoveSourceSecret.make({
-          environmentId: $.props.environmentId,
-          source: $.props.source,
-        }),
-      ),
+      $.model.busy !== null
+        ? $.evolve({ removing: false })
+        : $.evolve({ removing: false, error: null, busy: "removing" }).run(
+            RemoveSourceSecret.make({
+              environmentId: $.props.environmentId,
+              source: $.props.source,
+            }),
+          ),
     CompletedRemoveSecret: ($, { message }) =>
       $.evolve({
         error: message,
         set: message === null ? `Removed ${$.props.source}'s secret.` : null,
+        busy: null,
       }),
     ClickedDismissSet: ($) => $.evolve({ set: null }),
   },
@@ -226,6 +249,7 @@ export const SecretSectionNoDeps = Html.component({
     const preset = verify?.preset ?? null;
     const label = SourceSetup.secretLabel(verify);
     const setting = h.isRunning(SetSourceSecret);
+    const removingNow = model.busy === "removing";
     const rolling = secret !== null;
     const target = { signIn: !local, environmentId };
 
@@ -322,14 +346,19 @@ export const SecretSectionNoDeps = Html.component({
               ),
           ),
         h.div.class(cn("flex flex-wrap items-center gap-2")).children(
-          Button(h, { loading: setting, props: { type: "submit" } }).children(
+          Button(h, {
+            loading: setting,
+            props: { type: "submit", disabled: removingNow },
+          }).children(
             setting ? "Saving…" : rolling ? "Roll secret" : "Set secret",
           ),
           rolling &&
+            model.busy !== "setting" &&
             Button(h, {
               variant: "destructive-outline",
+              loading: removingNow,
               onPress: SecretSectionMessage.ClickedRemoveSecret(),
-            }).children("Remove"),
+            }).children(removingNow ? "Removing…" : "Remove"),
         ),
       );
 

@@ -708,15 +708,22 @@ const signedStep = (
   let oursBefore: { made: number; attempt: number } | null = null;
   let firstId: string | null = null;
   let checked = 0;
+  // Attempts whose signatures Acme kept no record of, and those whose
+  // service signature verified: neither is said as more than it is.
+  const unrecorded: Array<string> = [];
+  const oursVerified: Array<string> = [];
   for (const arrival of mine) {
     const signatures: ArrivedSignatures | undefined = arrival.signatures;
+    const which = `attempt ${arrival.attempt ?? "?"}`;
     if (signatures === undefined) {
-      // Kept before Acme checked signatures as they arrived.
+      // The receiver records them for every attempt of a `verified` event,
+      // so this is Acme's record missing: never the service's failing, and
+      // never evidence that it signed.
+      unrecorded.push(which);
       continue;
     }
     checked++;
     const number = arrival.attempt ?? 0;
-    const which = `attempt ${arrival.attempt ?? "?"}`;
     const arrived = unixSeconds(arrival.arrivedAt);
     if (signatures.providerTimestamp === null || !signatures.providerMatches) {
       problems.push(
@@ -749,6 +756,7 @@ const signedStep = (
         unchecked.push(which);
         break;
       case "verifies":
+        oursVerified.push(which);
         break;
     }
     if (signatures.webhookTimestamp !== null && signatures.ours !== "missing") {
@@ -795,7 +803,7 @@ const signedStep = (
       finding: problems[0] ?? null,
     });
   }
-  if (checked === 0) {
+  if (checked === 0 && unrecorded.length === 0) {
     return step({
       ...base,
       verdict: pastDeadline ? "wrong" : "open",
@@ -808,13 +816,27 @@ const signedStep = (
       : checked === 2
         ? "Both attempts carried"
         : `All ${checked} attempts carried`;
+  const carried =
+    checked === 0
+      ? ""
+      : unchecked.length === 0
+        ? `${all} a Stripe signature made when it was sent and the service's own, each verifying, and said it was verified.`
+        : `${all} a Stripe signature made when it was sent, verifying, and said it was verified${oursVerified.length === 0 ? "" : `; the service's own signature verified on ${listed(oursVerified)}`}.`;
   const notChecked =
     unchecked.length === 0
       ? ""
       : ` Acme could not read the destination's signing secret when ${listed(unchecked)} arrived, so the service's signature on ${unchecked.length === 1 ? "it" : "them"} was not checked: Acme's failing, not the service's.`;
+  const notRecorded =
+    unrecorded.length === 0
+      ? ""
+      : ` Acme kept no record of what the signatures on ${listed(unrecorded)} came to, so they were not checked: Acme's failing, not the service's.`;
+  const saw = `${carried}${notChecked}${notRecorded}`.trim();
+  // An attempt with nothing recorded is treated as one whose secret Acme
+  // could not read: said, as Acme's failing, and never made the service's.
+  // The step is right on what Acme did check, and says what it did not.
   return step({
     ...base,
-    saw: `${all} a Stripe signature made when it was sent and the service's own, each verifying, and said it was verified.${notChecked}`,
+    saw,
     verdict: chainDone ? "right" : "open",
   });
 };
@@ -936,11 +958,15 @@ const checkForged = (
       return step({ ...heldBase, verdict: "open" });
     }
     if (event.requestId === null) {
+      // Wrong, but said at the deadline: closed now, a forged webhook
+      // delivered after this check would never be reported.
       return event.ingestStatus === 401
         ? step({
             ...heldBase,
-            verdict: "wrong",
-            finding: "ingest's 401 did not name the request it held",
+            verdict: pastDeadline ? "wrong" : "open",
+            finding: pastDeadline
+              ? "ingest's 401 did not name the request it held"
+              : null,
           })
         : step({
             ...heldBase,

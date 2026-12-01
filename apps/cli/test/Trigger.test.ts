@@ -174,6 +174,10 @@ describe("Trigger.list", () => {
       "",
       "Send one with `dh trigger shop <event>`.",
     ]);
+    // Chosen with --as, the command keeps it: without, nothing chooses one.
+    expect(Trigger.list("stripe", "orders", "as").split("\n").at(-1)).toBe(
+      "Send one with `dh trigger orders <event> --as stripe`.",
+    );
     expect(Trigger.listed("github").map((each) => each.event)).toEqual([
       "ping",
       "push",

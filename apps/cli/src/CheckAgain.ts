@@ -82,6 +82,10 @@ const withDeliveries = (check: RequestCheck) =>
     ? "."
     : `, with ${deliveriesWord(check.deliveries.length)}:`;
 
+/** "and delivered", only where a connection gave it a delivery. */
+const andDelivered = (check: RequestCheck) =>
+  check.deliveries.length === 0 ? "" : ", and delivered";
+
 /** What one check did, as `dh requests verify <id>` says it. */
 export const one = (check: RequestCheck): string => {
   const id = check.requestId;
@@ -89,12 +93,12 @@ export const one = (check: RequestCheck): string => {
   switch (check.outcome) {
     case "verified":
       return [
-        `Checked ${id} again: verified (${verification?.scheme ?? "?"}), and delivered${withDeliveries(check)}`,
+        `Checked ${id} again: verified (${verification?.scheme ?? "?"})${andDelivered(check)}${withDeliveries(check)}`,
         ...delivered(check),
       ].join("\n");
     case "released":
       return [
-        `Checked ${id} again: released, and delivered${withDeliveries(check)}`,
+        `Checked ${id} again: released${andDelivered(check)}${withDeliveries(check)}`,
         ...delivered(check),
         ...(verification === null
           ? [
@@ -165,11 +169,18 @@ export const summary = (
         `No request from ${name} is held: there is nothing to check again.`,
     });
   }
-  const count = (outcome: RequestCheck["outcome"]) =>
-    checks.filter((check) => check.outcome === outcome).length;
+  const count = (outcome: RequestCheck["outcome"], nowhere?: boolean) =>
+    checks.filter(
+      (check) =>
+        check.outcome === outcome &&
+        (nowhere === undefined || (check.deliveries.length === 0) === nowhere),
+    ).length;
+  // Delivered only where a connection gave it a delivery.
   const parts = [
-    [count("verified"), "verified and delivered"],
-    [count("released"), "released and delivered"],
+    [count("verified", false), "verified and delivered"],
+    [count("verified", true), "verified and sent nowhere"],
+    [count("released", false), "released and delivered"],
+    [count("released", true), "released and sent nowhere"],
     [count("held"), "still held"],
     [count("notHeld"), "no longer held"],
   ] as const;

@@ -1,12 +1,15 @@
 ---
 title: Signed deliveries
-description: Every delivery is signed with its destination's own secret, so your app can tell it came from Durablehooks. How to check it, and what each delivery carries.
+description: Deliveries are signed with their destination's own secret, so your app can tell they came from Durablehooks. How to check it, and what each delivery carries.
 ---
 
 Anyone who finds your app's webhook URL can post to it. So every delivery
 Durablehooks sends carries a signature of its own, made with a secret that
 belongs to its destination, and your app checks it before it trusts what
-it was sent.
+it was sent. The one exception is a sender that sends `webhook-*` headers
+of its own that are not a whole Standard Webhooks set: those go as sent,
+with none of ours (see [What a delivery carries](#what-a-delivery-carries)),
+and your app refuses them as it refuses anything that does not verify.
 
 ## Our signature
 
@@ -112,8 +115,10 @@ export const verify = (rawBody, headers) => {
   const timestamp = headers["webhook-timestamp"];
   // Five minutes either way, as the libraries allow.
   if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
+  // The body's bytes as they arrived, never turned into text first.
   const expected = createHmac("sha256", key)
-    .update(`${id}.${timestamp}.${rawBody}`)
+    .update(`${id}.${timestamp}.`)
+    .update(rawBody)
     .digest("base64");
   // Several signatures while a secret is rolled: any one will do.
   return headers["webhook-signature"].split(" ").some((entry) => {
@@ -157,7 +162,7 @@ for a script.
 **Roll** beside **Reveal** makes a new signing secret. It asks first how
 long to keep the old one: **No: accept only the new one**, **For an
 hour**, **For a day**, or **For 7 days, the most**. While both are kept,
-every delivery carries a signature for each, two `v1,` entries in
+every delivery we sign carries a signature for each, two `v1,` entries in
 `webhook-signature`, and any Standard Webhooks library accepts either. So
 put the new secret in your app at any time before the old one ends.
 
@@ -243,8 +248,9 @@ it arrived, byte for byte.
 
 ## Signing cannot be turned off
 
-Every delivery is signed, whatever its destination. An app that does not
-check the headers ignores them.
+Every delivery is signed, whatever its destination, but for the sender's
+own `webhook-*` above. An app that does not check the headers ignores
+them.
 
 ## From the terminal
 

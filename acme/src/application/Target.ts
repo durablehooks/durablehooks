@@ -305,8 +305,19 @@ export class Target extends Context.Service<
             return failed(`reading ${receiver}'s signing secret`, read.failure);
           }
         }
-        yield* Ref.update(kept, (current) => ({ ...current, secretsAt: now }));
-        return Readiness.ready;
+        // Another tick may have applied routing without the sources while
+        // these were waited on: ready only if they still verify.
+        return yield* Ref.modify(
+          kept,
+          (current): [Readiness.Readiness, Kept] =>
+            current.sources?._tag === "Ready"
+              ? [Readiness.ready, { ...current, secretsAt: now }]
+              : [
+                  current.sources ??
+                    Readiness.unready("the routing in force could not be read"),
+                  current,
+                ],
+        );
       });
 
       return Target.of({ base, routing, verifying });

@@ -124,7 +124,7 @@ interface Shape {
 /**
  * What makes settings mean something: the body is signed, the timestamp
  * and the id are signed exactly when they are read, and a header that
- * holds more than one of the values is read by its fields.
+ * holds more than one of the values is read by its fields, a field each.
  */
 export const consistent = Schema.makeFilter((settings: Shape) => {
   const signs = (part: "timestamp" | "id" | "body") =>
@@ -157,6 +157,10 @@ export const consistent = Schema.makeFilter((settings: Shape) => {
       shared.some((other) => other.field === undefined)
     ) {
       return `${use.header} is read for more than one value, so each must be read from a field of it`;
+    }
+    // `sign` would write the field twice, and `verify` refuses that.
+    if (shared.filter((other) => other.field === use.field).length > 1) {
+      return `${use.header}'s field ${use.field} is read for more than one value, so each must be read from a field of its own`;
     }
   }
   return true;
@@ -533,4 +537,11 @@ export const Hmac: Pattern<Settings> = {
   goesStale: (settings) => settings.timestamp !== undefined,
   toleranceSeconds: (settings) => settings.timestamp?.toleranceSeconds,
   requires: (settings) => (settings.id === undefined ? [] : [settings.id]),
+  reads: (settings) => [
+    ...new Set(
+      [settings.signature, settings.timestamp, settings.id].flatMap((at) =>
+        at === undefined ? [] : [at.header],
+      ),
+    ),
+  ],
 };

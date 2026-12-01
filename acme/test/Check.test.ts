@@ -1243,6 +1243,30 @@ describe("verified", () => {
       "Acme could not read the destination's signing secret when attempt 2 arrived",
     );
     expect(signed?.saw).toContain("Acme's failing, not the service's");
+    // Only the signature that was checked is said to have verified.
+    expect(signed?.saw).not.toContain("each verifying");
+    expect(signed?.saw).toContain(
+      "the service's own signature verified on attempt 1",
+    );
+  });
+
+  test("an attempt whose signatures Acme kept no record of is said as not checked, and never made the service's failing", () => {
+    const signed = attempts(() => ({}));
+    const second = signed[1];
+    if (second === undefined) throw new Error("two attempts");
+    const { signatures: _, ...unrecorded } = second;
+    const result = run(plan, {
+      arrivals: [signed[0] as Arrival, new Arrival(unrecorded)],
+    });
+    const step = result.steps.find((one) => one.name === "Signed");
+    expect(step?.verdict).toBe("right");
+    expect(step?.saw).toContain("The attempt carried");
+    expect(step?.saw).not.toContain("Both attempts carried");
+    expect(step?.saw).toContain(
+      "Acme kept no record of what the signatures on attempt 2 came to",
+    );
+    expect(step?.saw).toContain("Acme's failing, not the service's");
+    expect(result.verdict).not.toBe("wrong");
   });
 });
 
@@ -1299,6 +1323,19 @@ describe("forged", () => {
     expect(result.finding).toBe(
       "Held: ingest's 401 did not name the request it held.",
     );
+  });
+
+  test("a 401 that does not name the request is judged at the deadline, so a delivery after it is still said", () => {
+    const early = run(plan, { event: { requestId: null }, now: plus(noon, 5) });
+    expect(early.verdict).toBe("open");
+    const delivered = run(plan, {
+      event: { requestId: null },
+      arrivals: [arrival("forged", 1, plus(noon, 60), answer(200))],
+    });
+    expect(wrongSteps(delivered)).toEqual([
+      "Not delivered: a forged webhook was delivered to forged, though its signature does not match its body",
+      "Held: ingest's 401 did not name the request it held",
+    ]);
   });
 
   test("a status that is not 401 is wrong, and says which", () => {

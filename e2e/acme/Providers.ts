@@ -188,7 +188,17 @@ export const verifyStandardWebhooks = (
   if (Math.abs(nowSeconds - t) > toleranceSeconds) {
     return "Message timestamp too old or too new";
   }
-  const key = Buffer.from(secret.replace(/^whsec_/, ""), "base64");
+  // Strictly base64, as the libraries read it: Buffer would pass over a
+  // character it cannot read, and check with some other key.
+  const encoded = secret.replace(/^whsec_/, "");
+  if (
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+      encoded,
+    )
+  ) {
+    return "The signing secret is not base64";
+  }
+  const key = Buffer.from(encoded, "base64");
   const expected = createHmac("sha256", key)
     .update(`${id}.${timestamp}.`)
     .update(body)

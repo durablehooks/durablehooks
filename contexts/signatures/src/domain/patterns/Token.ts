@@ -84,4 +84,5 @@ export const Token: Pattern<Settings> = {
   goesStale: () => false,
   toleranceSeconds: () => undefined,
   requires: () => [],
+  reads: (settings) => [settings.header],
 };

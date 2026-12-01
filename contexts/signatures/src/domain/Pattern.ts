@@ -105,6 +105,12 @@ export interface Pattern<Settings> {
    * signed whatever its pattern.
    */
   readonly requires: (settings: Settings) => ReadonlyArray<ValueRead>;
+  /**
+   * Every header `verify` reads, by name: what a request copied to be
+   * checked elsewhere (`dh verify`) must carry, whether or not a check of
+   * it ever ran (one with no secret took no step).
+   */
+  readonly reads: (settings: Settings) => ReadonlyArray<string>;
 }
 
 /** Where a value is read from a request: a header, or a field of one. */

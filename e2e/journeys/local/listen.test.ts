@@ -447,9 +447,12 @@ journey(
         expect(headers["x-durablehooks-verified"]).toBe("true");
 
         const deliveryId = headers["x-durablehooks-delivery-id"] ?? "";
+        expect(deliveryId).not.toBe("");
+        const literal = (text: string) =>
+          text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         yield* process.line(
           new RegExp(
-            `^${deliveryId}  delivered +\\d+ms  ${url}  200  .*  verified$`,
+            `^${literal(deliveryId)}  delivered +\\d+ms  ${literal(url)}  200  .*  verified$`,
           ),
           "30 seconds",
         );

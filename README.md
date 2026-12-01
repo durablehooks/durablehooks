@@ -34,8 +34,9 @@ is written and acknowledged where it arrives. It is written in
   GitHub, Shopify, Standard Webhooks, Svix, GitLab, or an HMAC, token or
   basic authentication written out), holding back what fails until it is
   checked again with the right secret; every delivery is signed with its
-  destination's own secret, and a verified provider signature is made
-  fresh at every attempt. `dh trigger` sends a signed test event.
+  destination's own secret (unless its sender sent `webhook-*` headers of
+  its own that are not a whole Standard Webhooks set: those go as sent),
+  and a verified provider signature is made fresh at every attempt. `dh trigger` sends a signed test event.
 - `dh listen`: a hosted environment hands the deliveries of destinations
   that say `via: "listen"` to your machine, which sends them to the app you
   are developing and reports back.

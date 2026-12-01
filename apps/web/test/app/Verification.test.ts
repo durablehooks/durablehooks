@@ -301,6 +301,19 @@ describe("checking every held request again", () => {
       title: "Checked 1 again: 1 verified and delivered.",
       text: null,
     });
+    // Delivered only where a connection gave it a delivery.
+    expect(
+      CheckAgain.summary(
+        CheckAgain.add(CheckAgain.empty, [
+          checkedAgain("verified", verdict(passed()), 1),
+          checkedAgain("verified", verdict(passed())),
+          checkedAgain("released", null),
+        ]),
+        "stripe",
+      ).title,
+    ).toBe(
+      "Checked 3 again: 1 verified and delivered, 1 verified and sent nowhere, 1 released and sent nowhere.",
+    );
     expect(CheckAgain.summary(CheckAgain.empty, "stripe").title).toBe(
       "No request from stripe is held",
     );
@@ -493,7 +506,10 @@ describe("every command the dashboard prints about verification", () => {
         scheme: "stripe",
         source: "stripe",
         receivedAt: "2026-11-27T11:59:19.000Z",
-        headers: [["stripe-signature", 't=1,v1="$x"']],
+        headers: {
+          "stripe-signature": 't=1,v1="$x"',
+          "content-type": "application/json",
+        },
       }),
     ).toBe(
       [
@@ -509,7 +525,7 @@ describe("every command the dashboard prints about verification", () => {
         scheme: "hmac",
         source: "orders",
         receivedAt: "2026-11-27T11:59:19.000Z",
-        headers: [],
+        headers: {},
       }),
     ).toBeUndefined();
     expect(SignatureCommands.secretVariable("my-shop.eu")).toBe(
@@ -519,21 +535,32 @@ describe("every command the dashboard prints about verification", () => {
 
   test("the config file's lines, as dh secrets set prints them", () => {
     expect(SignatureCommands.verifySnippet("stripe")).toBe(
-      '  sources: { stripe: { verify: "stripe" } },',
+      '  sources: { "stripe": { verify: "stripe" } },',
     );
     expect(SignatureCommands.verifySnippet("orders")).toBe(
-      '  sources: { orders: { verify: "<stripe | github | shopify | standard-webhooks | svix | gitlab>" } },',
+      '  sources: { "orders": { verify: "<stripe | github | shopify | standard-webhooks | svix | gitlab>" } },',
     );
     expect(SignatureCommands.enforceSnippet("payments", "github")).toBe(
-      '  sources: { payments: { verify: "github" } },',
+      '  sources: { "payments": { verify: "github" } },',
     );
     expect(SignatureCommands.enforceSnippet("payments", "stripe", 300)).toBe(
-      '  sources: { payments: { verify: "stripe" } },',
+      '  sources: { "payments": { verify: "stripe" } },',
     );
     expect(SignatureCommands.enforceSnippet("payments", "stripe", 600)).toBe(
-      '  sources: { payments: { verify: { as: "stripe", toleranceSeconds: 600 } } },',
+      '  sources: { "payments": { verify: { as: "stripe", toleranceSeconds: 600 } } },',
     );
     expect(SignatureCommands.enforceSnippet("orders", null)).toBeUndefined();
+    // A name with `-`, or that starts with a digit, is still a key that reads.
+    for (const line of [
+      SignatureCommands.verifySnippet("stripe-prod"),
+      SignatureCommands.enforceSnippet("2nd-shop", "shopify") ?? "",
+      SignatureCommands.enforceSnippet("stripe-eu", "stripe", 600) ?? "",
+    ]) {
+      const { sources } = new Function(`return {${line}}`)() as {
+        readonly sources: Record<string, unknown>;
+      };
+      expect(Object.keys(sources)).toHaveLength(1);
+    }
   });
 });
 
@@ -609,5 +636,41 @@ describe("the API's refusals, said plainly", () => {
       secret: Redacted.make("whsec_x"),
     });
     expect(said.message).not.toContain("whsec_x");
+  });
+});
+
+describe("the snippet with no library", () => {
+  test("verifies a body that is not text, hashing its bytes as they arrived", async () => {
+    const { createHmac } = await import("node:crypto");
+    const { mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const snippet = VerifySnippets.snippets.find((each) => each.id === "hmac");
+    if (snippet === undefined) throw new Error("no hmac snippet");
+    const key = Buffer.from("MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw", "base64");
+    process.env[VerifySnippets.variable] = `whsec_${key.toString("base64")}`;
+    const file = join(mkdtempSync(join(tmpdir(), "snippet-")), "verify.mjs");
+    writeFileSync(file, snippet.code);
+    const { verify } = (await import(file)) as {
+      readonly verify: (
+        rawBody: Buffer,
+        headers: Record<string, string>,
+      ) => boolean;
+    };
+    // Not UTF-8: interpolated into a string, these bytes would change.
+    const body = Buffer.from([0xff, 0xfe, 0x7b, 0x80]);
+    const id = "msg_1";
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const signature = createHmac("sha256", key)
+      .update(`${id}.${timestamp}.`)
+      .update(body)
+      .digest("base64");
+    expect(
+      verify(body, {
+        "webhook-id": id,
+        "webhook-timestamp": timestamp,
+        "webhook-signature": `v1,${signature}`,
+      }),
+    ).toBe(true);
   });
 });

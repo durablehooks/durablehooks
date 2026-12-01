@@ -245,8 +245,10 @@ export class Requests extends Context.Service<
         const rows = yield* repository.list({
           limit: query.limit + 1,
           before: query.before,
-          // Identifiers sort by time, so "since" is a bound on them.
+          // Identifiers sort by time, so "since" is a bound on them; and
+          // on when each was received, which is what it means.
           notBefore: query.since ? RequestId.floor(query.since) : undefined,
+          receivedSince: query.since,
           source: query.source,
           deliveries: query.deliveries,
           verification: query.verification,

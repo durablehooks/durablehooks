@@ -198,12 +198,15 @@ export class Deliveries extends Context.Service<
         if (yield* paused) {
           return Option.none<DispatchJob>();
         }
-        const { delivery, events } = yield* retarget(found, now);
+        // The claim holds from when it is written, not from when the
+        // delivery was read: signing may take a while.
+        const claimedAt = yield* DateTime.now;
+        const { delivery, events } = yield* retarget(found, claimedAt);
         // The claim, and the new destination if any, are stored only over
         // the delivery as it was read before signing, so of two hand-outs
         // that signed it at once, one claims it and the other gets nothing.
         const claimed = yield* deliveries.saveIfUnchanged([
-          { read: found, next: delivery.claimed(now), events },
+          { read: found, next: delivery.claimed(claimedAt), events },
         ]);
         if (claimed.length === 0) {
           return Option.none<DispatchJob>();

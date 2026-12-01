@@ -235,7 +235,9 @@ verify yet, and says what to add to the config file; with `--keep`, set
 also keeps the old secret accepted, as `roll` does.
 
 A destination's signing secret is ours, which every delivery to it is
-signed with (see [Signed deliveries](/docs/signed-deliveries)). `reveal`
+signed with, unless its sender sent `webhook-*` headers of its own that
+are not a whole Standard Webhooks set (see
+[Signed deliveries](/docs/signed-deliveries#what-a-delivery-carries)). `reveal`
 and `roll --destination` print it alone on standard output, so
 `$(dh secrets reveal --destination app)` is the secret and nothing else.
 

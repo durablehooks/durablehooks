@@ -10,15 +10,23 @@
 import { type Built, type Fixture, json } from "../Fixture.ts";
 import type { Fresh } from "../Fresh.ts";
 
-/** The headers GitHub sends with an event of `name`, for one hook. */
-const headers = (fresh: Fresh, name: string, hookId: number) => ({
+/**
+ * The headers GitHub sends with an event of `name`, for one hook on the
+ * repository `repositoryId`: the hook's target is that repository.
+ */
+const headers = (
+  fresh: Fresh,
+  name: string,
+  hookId: number,
+  repositoryId: number,
+) => ({
   "content-type": "application/json",
   "user-agent": `GitHub-Hookshot/${fresh.hex(7)}`,
   "x-github-event": name,
   "x-github-delivery": fresh.uuid(),
   "x-github-hook-id": String(hookId),
   "x-github-hook-installation-target-type": "repository",
-  "x-github-hook-installation-target-id": String(fresh.digits(9)),
+  "x-github-hook-installation-target-id": String(repositoryId),
 });
 
 const user = (fresh: Fresh) => ({
@@ -50,11 +58,12 @@ const event = (
   payload: (hookId: number) => Record<string, unknown>,
 ): Built => {
   const hookId = fresh.digits(9);
+  const repo = repository(fresh);
   return {
-    headers: headers(fresh, name, hookId),
+    headers: headers(fresh, name, hookId, repo.id),
     body: json({
       ...payload(hookId),
-      repository: repository(fresh),
+      repository: repo,
       sender: user(fresh),
     }),
   };

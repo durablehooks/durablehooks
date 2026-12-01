@@ -131,6 +131,10 @@ describe("The fixtures", () => {
           expect(
             fixture.event.startsWith(built.headers["x-github-event"]!),
           ).toBe(true);
+          // The hook's target is the repository the body names.
+          expect(built.headers["x-github-hook-installation-target-id"]).toBe(
+            String((body["repository"] as { readonly id: number }).id),
+          );
         }
         // Every address is an example one.
         for (const email of built.body.match(/[\w.+-]+@[\w.-]+/g) ?? []) {

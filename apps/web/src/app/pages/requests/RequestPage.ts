@@ -579,16 +579,7 @@ export const RequestPageNoDeps = Html.component({
               scheme: verification.scheme,
               source,
               receivedAt: DateTime.formatIso(request.receivedAt),
-              headers: [
-                ...new Set(
-                  verification.check.steps.flatMap((step) =>
-                    "header" in step ? [step.header] : [],
-                  ),
-                ),
-              ].flatMap((name) => {
-                const value = request.headers[name];
-                return value === undefined ? [] : [[name, value] as const];
-              }),
+              headers: request.headers,
             });
       return Card(h, { class: cn("mb-4 overflow-hidden") })
         .attr("data-slot", "verification")
@@ -783,8 +774,11 @@ export const RequestPageNoDeps = Html.component({
               }),
               Fact(h, { label: "Source", value: request.source ?? "None" }),
             ),
-            request.verification !== null &&
-              verificationCard(request, request.verification),
+            // What checking again did stays when the card goes: a request
+            // released because its source no longer verifies has no verdict.
+            request.verification !== null
+              ? verificationCard(request, request.verification)
+              : h.div.class(cn("mb-4 empty:hidden")).children(checkedAgain()),
             h.div
               .class(
                 cn("grid grid-cols-11 items-start gap-4 max-md:grid-cols-1"),

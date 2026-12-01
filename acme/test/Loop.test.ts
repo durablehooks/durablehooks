@@ -465,6 +465,19 @@ it.effect(
   { timeout: 30_000 },
 );
 
+it.effect(
+  "a destination's secret rolled after Acme read it is read again, never blamed on the service",
+  () =>
+    Effect.gen(function* () {
+      const events = yield* signedWrong({ rolled: true });
+      expect(events.length).toBeGreaterThan(0);
+      expect(verdicts(events).filter((line) => line.includes("wrong"))).toEqual(
+        [],
+      );
+    }),
+  { timeout: 30_000 },
+);
+
 /** Every scenario but the volume one's, sending, against a service that is behind. */
 const behind = (options: {
   readonly before?: boolean;

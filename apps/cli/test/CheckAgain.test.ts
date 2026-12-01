@@ -116,7 +116,7 @@ describe("CheckAgain.one", () => {
   test("verified and sent nowhere says so", () => {
     expect(CheckAgain.one(check("verified", passed))).toBe(
       [
-        `Checked ${id} again: verified (stripe), and delivered.`,
+        `Checked ${id} again: verified (stripe).`,
         "No connection sends stripe anywhere: it is stored and sent nowhere. `dh routing` shows the routing.",
       ].join("\n"),
     );
@@ -188,6 +188,15 @@ describe("CheckAgain.summary", () => {
       ].join("\n"),
     );
     expect(CheckAgain.anyHeld(all)).toBe(true);
+    // Delivered only where a connection gave it a delivery.
+    expect(
+      CheckAgain.summary(
+        [check("verified", passed), check("released", null)],
+        Option.none(),
+      ),
+    ).toBe(
+      "Checked 2 again: 1 verified and sent nowhere, 1 released and sent nowhere.",
+    );
   });
 
   test("nothing held, nothing to check", () => {

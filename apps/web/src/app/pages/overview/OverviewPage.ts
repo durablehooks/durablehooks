@@ -246,7 +246,9 @@ export const OverviewPageNoDeps = Html.component({
         (sum, source) => sum + source.heldNow.count,
         0,
       );
-      const withHeld = verifying || activity.held > 0;
+      // The backlog held now is said whatever the window held, and after
+      // verification was turned off too.
+      const withHeld = verifying || activity.held > 0 || heldNow > 0;
       return Stats(h, {
         class: cn("mb-4", withHeld && "grid-cols-5 max-md:grid-cols-2"),
       }).children(
@@ -289,10 +291,11 @@ export const OverviewPageNoDeps = Html.component({
             value: Format.count(activity.held),
             class: cn("max-md:col-span-2"),
             note:
-              activity.held === 0
-                ? "Nothing failed verification"
-                : heldNow > 0
-                  ? `${Format.count(heldNow)}${sourcesNow.some((source) => source.heldNow.more) ? "+" : ""} held now, to check again`
+              heldNow > 0
+                ? `${Format.count(heldNow)}${sourcesNow.some((source) => source.heldNow.more) ? "+" : ""} held now, to check again`
+                : activity.held === 0
+                  ? // A webhook failed in report mode is delivered, not held.
+                    "No webhooks held in this window"
                   : "Failed verification, not delivered",
           }),
         Stat(h, {
@@ -480,17 +483,28 @@ export const OverviewPageNoDeps = Html.component({
                         Code(h).children(Format.count(source.received)),
                       ),
                       TableCell(h, { align: "end" }).children(
-                        settled === 0
-                          ? Status(h, {
-                              class: cn("text-faint-foreground"),
-                            }).children(Dot(h, { tone: "none" }), "Not routed")
-                          : Status(h).children(
-                              Dot(h, {
-                                tone:
-                                  source.failed > 0 ? "destructive" : "success",
-                              }),
-                              Format.percent(source.delivered, settled),
-                            ),
+                        // Held webhooks were routed, and given no delivery.
+                        settled === 0 && source.held > 0
+                          ? Status(h).children(
+                              Dot(h, { tone: "destructive" }),
+                              `${Format.count(source.held)} held`,
+                            )
+                          : settled === 0
+                            ? Status(h, {
+                                class: cn("text-faint-foreground"),
+                              }).children(
+                                Dot(h, { tone: "none" }),
+                                "Not routed",
+                              )
+                            : Status(h).children(
+                                Dot(h, {
+                                  tone:
+                                    source.failed > 0
+                                      ? "destructive"
+                                      : "success",
+                                }),
+                                Format.percent(source.delivered, settled),
+                              ),
                       ),
                     );
                 }),

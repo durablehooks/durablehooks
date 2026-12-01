@@ -57,6 +57,37 @@ describe("Requests on SQLite", () => {
     }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect(
+    "since is when it was received, though its identifier was made later",
+    () =>
+      Effect.gen(function* () {
+        const requests = yield* Requests;
+        const at = Date.UTC(2026, 10, 26, 12, 0, 0);
+        // Received at noon, stored (and its identifier made) 40 ms later,
+        // once its signature was checked.
+        yield* TestClock.setTime(at + 40);
+        const { request } = yield* requests.receive(
+          input({ receivedAt: DateTime.makeUnsafe(at) }),
+        );
+        const since = (millis: number) =>
+          requests
+            .list({ limit: 10, since: DateTime.makeUnsafe(millis) })
+            .pipe(Effect.map((page) => page.items.map((item) => item.id)));
+
+        expect(yield* since(at)).toEqual([request.id]);
+        expect(yield* since(at + 20)).toEqual([]);
+        expect(
+          yield* requests
+            .list({
+              limit: 10,
+              since: DateTime.makeUnsafe(at + 20),
+              deliveries: "pending",
+            })
+            .pipe(Effect.map((page) => page.items)),
+        ).toEqual([]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("lists newest first and pages without gaps or repeats", () =>
     Effect.gen(function* () {
       const requests = yield* Requests;

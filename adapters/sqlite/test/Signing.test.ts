@@ -363,6 +363,25 @@ describe("A hand-out while signing is waited on, on SQLite", () => {
       }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect(
+    "a claim's hold starts when it is written, however long signing took",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        const signing = yield* TestSigning;
+        const reads = yield* DeliveryReads;
+        const id = yield* receive([billing]);
+        // Signing outlasts a claim's whole hold.
+        yield* Ref.set(signing.meanwhile, TestClock.adjust("100 seconds"));
+
+        expect(Option.isSome(yield* claimed(id))).toBe(true);
+
+        const { delivery } = yield* reads.get(id);
+        expect(delivery.isClaimable(yield* DateTime.now)).toBe(false);
+        expect(Option.isNone(yield* claimed(id))).toBe(true);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("two hand-outs of one delivery at once give one job", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(start);

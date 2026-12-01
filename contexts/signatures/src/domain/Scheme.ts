@@ -73,6 +73,8 @@ export interface Scheme {
   readonly toleranceSeconds: number | undefined;
   /** See `Pattern.requires`. */
   readonly requires: ReadonlyArray<ValueRead>;
+  /** See `Pattern.reads`. */
+  readonly reads: ReadonlyArray<string>;
   /** A failed check's reason as the sentence a person reads. */
   readonly sentence: (reason: FailureReason.FailureReason) => string;
 }
@@ -108,6 +110,7 @@ export const make = <P extends PatternName>(options: {
     goesStale: pattern.goesStale(settings),
     toleranceSeconds: pattern.toleranceSeconds(settings),
     requires: pattern.requires(settings),
+    reads: pattern.reads(settings),
     sentence: (reason) => FailureReason.sentence(reason, about),
   };
 };

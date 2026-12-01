@@ -75,7 +75,8 @@ pass them over.
   receiver its source is connected to by the event's deadline; and the API
   must have the request held (failed verification, `enforce`) with no
   delivery. One that arrives is wrong, and says it was a forged webhook
-  delivered.
+  delivered. A 401 that does not name the request is wrong too, said at
+  the deadline, so a forged webhook delivered after it is still said.
 
 **The secrets.** A verifying source's secret is Acme's own: `whsec_` and the
 hex of an HMAC of the source's name under the signing secret the stack
@@ -85,8 +86,11 @@ list of secrets (`GET .../secrets`) shows another by its last four, and
 reads the destination's signing secret (`GET
 .../destinations/verified/secret`) to check the service's signature on what
 arrives; a receiver in an isolate that has not read it reads it itself,
-waiting a few seconds at most, and an attempt it could not check is said as
-Acme's failing, not the service's. Neither secret is written to the ledger
+waiting a few seconds at most, and reads it again before it says a
+signature does not verify, since the one it kept may have been rolled
+since. An attempt it could not check, or kept no record of
+the signatures on, is said as Acme's failing, not the service's, and the
+step says which attempts it did check. Neither secret is written to the ledger
 or a log. A stack that lost its state, and so its signing secret, sets new
 ones; events in flight then are lost to the event token anyway.
 

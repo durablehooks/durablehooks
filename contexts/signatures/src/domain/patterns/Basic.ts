@@ -114,4 +114,5 @@ export const Basic: Pattern<Settings> = {
   goesStale: () => false,
   toleranceSeconds: () => undefined,
   requires: () => [],
+  reads: () => [header],
 };
