@@ -84,5 +84,7 @@ if (import.meta.main) {
     console.error(`No files for shard ${shard} of ${shards}`);
     process.exit(1);
   }
-  console.log(mine.join("\n"));
+  // As paths, not filters: without `./`, Bun runs every file whose path
+  // contains the text (`relay.test.ts` would also run `relay.test.tsx`).
+  console.log(mine.map((file) => `./${file}`).join("\n"));
 }
