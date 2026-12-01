@@ -15,13 +15,18 @@
  * pass through; Durablehooks's documented headers are added; the headers of
  * the connection the webhook arrived on (`host`, `content-length`,
  * `x-forwarded-*`, `cf-*`, `x-real-ip`) are the destination's own, never
- * the sender's; and nothing of Durablehooks's internals goes along.
+ * the sender's; and nothing of Durablehooks's internals goes along. Every
+ * delivery is also signed (docs/signatures.md, "What a delivery carries"):
+ * `webhook-id` (the delivery's id), `webhook-timestamp` and
+ * `webhook-signature`, which a Standard Webhooks check accepts with the
+ * destination's secret from `dh secrets reveal`.
  * docs/definition.md ("No telemetry exporter is wired") says a delivery
  * carries `traceparent`; these journeys treat Durablehooks's own trace
  * context reaching a customer's app as a leak, and expect it to fail.
  */
 import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
+import { verifyStandardWebhooks } from "../../acme/Providers.ts";
 import * as Accepted from "../../support/Accepted.ts";
 import type { Received } from "../../acme/Wire.ts";
 import { Acme } from "../../support/Acme.ts";
@@ -368,6 +373,10 @@ journey(
       "x-durablehooks-delivery-id": deliveryId,
       "x-durablehooks-request-id": accepted.id,
       "x-durablehooks-attempt": "1",
+      // Ours, made as it was sent: its time and signature are checked below.
+      "webhook-id": deliveryId,
+      "webhook-timestamp": arrived.headers["webhook-timestamp"] ?? "",
+      "webhook-signature": arrived.headers["webhook-signature"] ?? "",
     };
     // The sender's own headers that matter are among them, unchanged.
     expect(expected).toMatchObject({
@@ -383,6 +392,18 @@ journey(
         ),
       ),
     ).toEqual(expected);
+    // And ours is a Standard Webhooks signature with the destination's
+    // secret, made just now.
+    const revealed = yield* dh.run("secrets", "reveal", "--destination", "app");
+    expect(revealed.code).toBe(0);
+    expect(
+      verifyStandardWebhooks(
+        arrived.headers,
+        new Uint8Array(Buffer.from(arrived.bodyBase64, "base64")),
+        revealed.stdout.trim(),
+        Math.floor(Date.now() / 1000),
+      ),
+    ).toBe("ok");
   }),
 );
 

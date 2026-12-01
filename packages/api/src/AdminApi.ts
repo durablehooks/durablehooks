@@ -10,7 +10,8 @@
  * web Worker answer them as they answer any path they do not have.
  *
  * Every endpoint is behind `OperatorAuthentication`, which gives the handler
- * the operator calling. What an operator is shown is who the operators are
+ * the operator calling, but one: how operators may sign in
+ * (`OperatorSignInGroup`), which the sign-in screen reads before anyone has. What an operator is shown is who the operators are
  * (the deployment's list, which Cloudflare's Secrets Store will not show
  * back, read-only, beside the account each address has), who may sign up,
  * the people with accounts, the directory, what an operator pasted into
@@ -22,14 +23,19 @@
  * suspended or exists at all; each change is in the operator log. An
  * operator is also shown the canary's report, if the deployment has one
  * (`CanaryGroup`): that is the canary's own account of the events it made
- * up and sent, not a tenant's data. And an operator can ask the canary to
- * send (a run), which is in the operator log too.
+ * up and sent, not a tenant's data, and an operator can ask the canary to
+ * send (a run), which is in the operator log too. And of the secrets key
+ * (`SecretsKeyGroup`), the versions the environment Worker runs with, each
+ * by its fingerprint, never a key, and re-encrypting every environment's
+ * secrets under the sealing one, which is a change, so it is logged.
  *
  * **Never a tenant's webhooks.** This is the owner's decision, not a
  * default. Of an environment's data an operator sees only what the
  * Schemas below list: identifiers, times, a source's name, a delivery's
  * status, how many attempts, the last attempt's response status, duration
- * and kind of failure, counts (by destination only by host), and of a
+ * and kind of failure, counts (by destination only by host), of a source
+ * how it verifies (the scheme's name and mode) and whether it has a secret,
+ * never the secret nor its last four, and of a
  * destination only the host of its URL, never its name. No
  * body, no header, no path or query of a URL (a chat webhook's URL carries
  * its secret in the path). The public API's types are not passed through:
@@ -58,7 +64,13 @@ import {
   PersonPage,
   SessionsEnded,
 } from "@durablehooks/tenancy/application/People";
-import { AllowedAddressNotFound } from "@durablehooks/tenancy/application/SignUpAllowlist";
+import { InvitedRecently } from "@durablehooks/tenancy/application/InvitationMails";
+import { MailNotSent } from "@durablehooks/tenancy/application/Mailer";
+import {
+  AddressAllowed,
+  AllowedAddressNotFound,
+  MailOff,
+} from "@durablehooks/tenancy/application/SignUpAllowlist";
 import {
   EnvironmentNotFound,
   EnvironmentRecord,
@@ -87,7 +99,7 @@ import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Grain } from "@durablehooks/usage/domain/UsageRange";
 import { UsageWindow } from "@durablehooks/usage/domain/UsageWindow";
-import { Context, Schema, SchemaTransformation } from "effect";
+import { Context, Effect, Schema, SchemaTransformation } from "effect";
 import {
   HttpApi,
   HttpApiEndpoint,
@@ -289,6 +301,86 @@ export class OperatorEnvironment extends Schema.Class<OperatorEnvironment>(
   record: EnvironmentRecord,
   activity: OperatorActivity,
   presence: OperatorPresence,
+}) {}
+
+/**
+ * How a source verifies, as an operator may see it: the scheme's name and
+ * the mode, nothing of its settings. A source verified by a pattern written
+ * out in the config file (a custom `hmac`) is named by the pattern alone:
+ * its header's name and the rest are the tenant's configuration.
+ */
+export const OperatorSourceVerify = Schema.Struct({
+  /** A preset's name (`stripe`), or the pattern's (`hmac`) when none. */
+  scheme: Schema.String,
+  /** The provider's own name (`Stripe`), or `null` for a pattern. */
+  title: Schema.NullOr(Schema.String),
+  /** The pattern: `hmac`, `token` or `basic`, and any added later. */
+  pattern: Schema.String,
+  /** `enforce` holds what fails; `report` delivers it anyway. */
+  mode: Schema.Literals(["enforce", "report"]),
+});
+export type OperatorSourceVerify = typeof OperatorSourceVerify.Type;
+
+/** The verdicts on a source's webhooks over the counted span. */
+export const OperatorSourceCounts = Schema.Struct({
+  /** Every webhook stored from it, whatever its verdict. */
+  received: Schema.Int,
+  verified: Schema.Int,
+  /** Failed verification: held, or delivered anyway under `report`. */
+  failed: Schema.Int,
+  /** Of the failed, those held. */
+  held: Schema.Int,
+});
+
+/**
+ * One source of an environment and how its webhooks are verified, as an
+ * operator may see it: **whether** a secret is set, never the secret, nor
+ * its last four characters, nor who set it or when; never a check's steps,
+ * which name a secret's last four and what the headers looked like; and
+ * never the destinations routing sends it to, whose names are the tenant's.
+ */
+export class OperatorSource extends Schema.Class<OperatorSource>(
+  "@durablehooks/api/OperatorSource",
+)({
+  /** The source's name, as in its ingest address. */
+  name: Schema.String,
+  /**
+   * Whether routing names it. One it does not is here only because
+   * webhooks came from it in the span.
+   */
+  inRouting: Schema.Boolean,
+  /** How it verifies; `null` when it does not. */
+  verify: Schema.NullOr(OperatorSourceVerify),
+  /**
+   * Whether it has a secret. A source that verifies with none fails every
+   * webhook from it: under `enforce`, every one is held.
+   */
+  secretSet: Schema.Boolean,
+  counts: OperatorSourceCounts,
+  /**
+   * How many of its webhooks are held now, whenever they arrived, up to
+   * 100; `more` when there are more than that.
+   */
+  heldNow: Schema.Struct({ count: Schema.Int, more: Schema.Boolean }),
+}) {}
+
+/** An environment's sources and how each verifies, as an operator may see them. */
+export class OperatorSources extends Schema.Class<OperatorSources>(
+  "@durablehooks/api/OperatorSources",
+)({
+  /** The span `counts` cover: the last day, in whole hours. */
+  from: Schema.DateTimeUtc,
+  until: Schema.DateTimeUtc,
+  /**
+   * By name: every source routing names, and those a webhook came from in
+   * the day up to fifty more, the busiest first.
+   */
+  sources: Schema.Array(OperatorSource),
+  /** How many more a webhook came from in the day than are listed. */
+  unlisted: Schema.Int.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(0)),
+    Schema.withConstructorDefault(Effect.succeed(0)),
+  ),
 }) {}
 
 /**
@@ -690,8 +782,26 @@ export class LogGroup extends HttpApiGroup.make("log")
     }),
   ) {}
 
+/**
+ * Whether this deployment mails the addresses an operator lets sign up:
+ * it sends mail, and knows where the dashboard is. Off, letting an
+ * address sign up sends nothing, and there is no mail to send again.
+ */
+export class SignUpMailing extends Schema.Class<SignUpMailing>(
+  "@durablehooks/api/SignUpMailing",
+)({
+  mail: Schema.Boolean,
+}) {}
+
 export class SignUpGroup extends HttpApiGroup.make("signUp")
   .add(
+    HttpApiEndpoint.get("mailing", "/sign-up/mail", {
+      success: SignUpMailing,
+    }).annotateMerge(
+      summary(
+        "Say whether letting an address sign up mails it, and so whether its mail can be sent again",
+      ),
+    ),
     HttpApiEndpoint.get("list", "/sign-up/addresses", {
       success: Schema.Array(AllowedAddress),
       error: unavailable,
@@ -705,9 +815,35 @@ export class SignUpGroup extends HttpApiGroup.make("signUp")
         email: EmailAddress,
         reason: Schema.optional(Reason),
       }),
-      success: AllowedAddress,
+      success: AddressAllowed,
       error: unavailable,
-    }).annotateMerge(summary("Let an address sign up")),
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary: "Let an address sign up",
+        description:
+          "On a deployment that sends mail, an address no operator had added yet is also mailed a link to sign up: `mail` says whether it was `sent`, `held` (the address had its invitation mails for the hour) or `failed`. The address is allowed either way. `null` when no mail was due.",
+      }),
+    ),
+    HttpApiEndpoint.post("inviteAgain", "/sign-up/addresses/invite", {
+      payload: Schema.Struct({
+        email: EmailAddress,
+        reason: Schema.optional(Reason),
+      }),
+      success: HttpApiSchema.NoContent,
+      error: [
+        AllowedAddressNotFound.pipe(HttpApiSchema.status(404)),
+        MailOff.pipe(HttpApiSchema.status(404)),
+        InvitedRecently.pipe(HttpApiSchema.status(429)),
+        MailNotSent.pipe(HttpApiSchema.status(503)),
+        ...unavailable,
+      ],
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary: "Mail an allowed address again that it may sign up",
+        description:
+          "In the operator log as `sign-up.invite-again`. At most three invitation mails go to one address an hour, however they are sent: past that it is `InvitedRecently`. Only on a deployment that sends mail.",
+      }),
+    ),
     HttpApiEndpoint.post("disallow", "/sign-up/addresses/remove", {
       payload: Schema.Struct({
         email: EmailAddress,
@@ -877,6 +1013,25 @@ export class DirectoryGroup extends HttpApiGroup.make("directory")
           "List an environment's deliveries, newest first, optionally only those in one state",
         description:
           "Of a destination only its URL's host; never a webhook's body or headers. `before` is the last delivery of the page before.",
+      }),
+    ),
+    HttpApiEndpoint.get(
+      "environmentSources",
+      "/directory/environments/:environmentId/sources",
+      {
+        params: { environmentId: EnvironmentId },
+        success: OperatorSources,
+        error: [
+          EnvironmentNotFound.pipe(HttpApiSchema.status(404)),
+          ...unavailable,
+        ],
+      },
+    ).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "List an environment's sources: how each verifies, in which mode, whether it has a secret, and its verdicts over the last day",
+        description:
+          "Whether a secret is set, never the secret nor its last four; never a check's steps, a header or a body; never a destination's name.",
       }),
     ),
     HttpApiEndpoint.post(
@@ -1143,7 +1298,161 @@ export class UsageGroup extends HttpApiGroup.make("usage")
     }),
   ) {}
 
-// `middleware` covers only the groups added before it, so it comes last.
+/** A version of the secrets key the environment Worker binds. */
+export class OperatorKeyInUse extends Schema.Class<OperatorKeyInUse>(
+  "@durablehooks/api/OperatorKeyInUse",
+)({
+  version: Schema.Int,
+  /**
+   * 16 hexadecimal characters that name the key without showing it, as
+   * `bun run bootstrap:key` prints them for the offline copy. `null` when
+   * the Worker could not read that key just now.
+   */
+  fingerprint: Schema.NullOr(Schema.String),
+}) {}
+
+/** What one environment's object said it runs with. */
+export const OperatorKeysAnswered = Schema.TaggedStruct("Answered", {
+  environmentId: EnvironmentId,
+  /** The version new secrets are encrypted with. */
+  sealing: Schema.Int,
+  /** Every version bound, oldest first. */
+  keys: Schema.Array(OperatorKeyInUse),
+});
+
+/** The directory has no environment: nothing to ask yet. */
+export const OperatorNoEnvironment = Schema.TaggedStruct("NoEnvironment", {});
+
+/**
+ * Why an environment could not be asked: its object did not answer, a key
+ * it needed could not be read, or its storage failed.
+ */
+export const OperatorNotAskedReason = Schema.Literals([
+  "unreachable",
+  "key-unavailable",
+  "storage",
+]);
+
+/** Environments were asked, and none answered. */
+export const OperatorKeysUnanswered = Schema.TaggedStruct("Unanswered", {
+  asked: Schema.Int,
+  /** Why the last one asked did not answer. */
+  reason: OperatorNotAskedReason,
+});
+
+/** The secrets keys the service runs with, as read through one environment. */
+export class OperatorSecretsKeys extends Schema.Class<OperatorSecretsKeys>(
+  "@durablehooks/api/OperatorSecretsKeys",
+)({
+  /** How many environments the directory has: what a walk asks. */
+  environments: Schema.Int,
+  reading: Schema.Union([
+    OperatorKeysAnswered,
+    OperatorNoEnvironment,
+    OperatorKeysUnanswered,
+  ]),
+}) {}
+
+/** What one page of re-encrypting did. Counts and identifiers only. */
+export class OperatorResealPage extends Schema.Class<OperatorResealPage>(
+  "@durablehooks/api/OperatorResealPage",
+)({
+  /** Environments asked, a deleted one included: it holds nothing. */
+  asked: Schema.Int,
+  /** Secrets now under the sealing version that were not. */
+  resealed: Schema.Int,
+  /** Environments with secrets that did not decrypt, left as they were. */
+  unreadable: Schema.Array(
+    Schema.Struct({ environmentId: EnvironmentId, count: Schema.Int }),
+  ),
+  /** Environments that could not be asked, and why. */
+  notAsked: Schema.Array(
+    Schema.Struct({
+      environmentId: EnvironmentId,
+      reason: OperatorNotAskedReason,
+    }),
+  ),
+  /** Pass as `after` for the next page. `null` on the last page. */
+  next: Schema.NullOr(EnvironmentId),
+}) {}
+
+/**
+ * The secrets key (docs/signatures.md, "The secrets key's life"). Under
+ * `/v1/secrets-key`, which no public path is.
+ */
+export class SecretsKeyGroup extends HttpApiGroup.make("secretsKey")
+  .add(
+    HttpApiEndpoint.get("keys", "/secrets-key", {
+      success: OperatorSecretsKeys,
+      error: unavailable,
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "Show the versions of the secrets key the environment Worker runs with, each by its fingerprint",
+        description:
+          "Read through the first of the directory's environments whose object answers; the same fingerprint as the offline copy's is the same key. Never a key. A directory with no environment, or none answering, is said in `reading`, not refused. Not logged.",
+      }),
+    ),
+    HttpApiEndpoint.post("reseal", "/secrets-key/reseal", {
+      payload: Schema.Struct({
+        /** The `next` of the page before; none to start. */
+        after: Schema.optional(EnvironmentId),
+        reason: Reason,
+      }),
+      success: OperatorResealPage,
+      error: unavailable,
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "Re-encrypt the secrets of the next page of environments under the sealing version",
+        description:
+          "A page of environments in the order of their identifiers, after `after`: each re-encrypts what it holds under another version. Harmless to repeat. An environment that holds secrets that did not decrypt, or could not be asked, is listed, never a failure. Each page is logged as `secrets-key.reseal`.",
+      }),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Secrets key",
+      description:
+        "The keys every environment's secrets are encrypted under: never a key, only versions and fingerprints.",
+    }),
+  ) {}
+
+/**
+ * How operators may sign in to the control plane: whether a passkey can,
+ * as the API Worker says of the deployment (`SignInMethods`). Mail is not
+ * here: the control plane offers no code and no reset.
+ */
+export class OperatorSignInMethods extends Schema.Class<OperatorSignInMethods>(
+  "@durablehooks/api/OperatorSignInMethods",
+)({
+  passkeys: Schema.Boolean,
+}) {}
+
+/**
+ * The one group read with no credential: it is added after
+ * `OperatorAuthentication`, which covers only the groups before it.
+ */
+export class OperatorSignInGroup extends HttpApiGroup.make("operatorSignIn")
+  .add(
+    HttpApiEndpoint.get("methods", "/operator-sign-in", {
+      success: OperatorSignInMethods,
+      error: unavailable,
+    }).annotateMerge(
+      summary("Say how operators may sign in here, with no credential"),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Operators' sign-in",
+      description: "How operators sign in here. Needs no credential.",
+    }),
+  ) {}
+
+// `middleware` covers only the groups added before it, so it comes after
+// them all, and before the one group that needs no operator.
 export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(OperatorGroup)
   .add(LogGroup)
@@ -1152,7 +1461,9 @@ export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(DirectoryGroup)
   .add(UsageGroup)
   .add(CanaryGroup)
+  .add(SecretsKeyGroup)
   .middleware(OperatorAuthentication)
+  .add(OperatorSignInGroup)
   .annotateMerge(
     OpenApi.annotations({ title: "Durablehooks control plane" }),
   ) {}

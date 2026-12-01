@@ -204,6 +204,8 @@ journey(
     const groups = subcommandsIn(root.stdout);
     expect(groups).toEqual([
       "send",
+      "trigger",
+      "verify",
       "tail",
       "requests",
       "deliveries",
@@ -217,6 +219,7 @@ journey(
       "workspaces",
       "environments",
       "keys",
+      "secrets",
       "listen",
       "listener",
     ]);

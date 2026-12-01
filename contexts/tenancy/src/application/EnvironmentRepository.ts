@@ -60,6 +60,16 @@ export class EnvironmentRepository extends Context.Service<
       PersistenceError
     >;
 
+    /**
+     * The identifiers of up to `limit` environments, in the order of their
+     * identifiers, after `after` when given: a stable order to walk every
+     * environment in, a page at a time. One statement.
+     */
+    readonly listIds: (query: {
+      readonly after?: EnvironmentId | undefined;
+      readonly limit: number;
+    }) => Effect.Effect<ReadonlyArray<EnvironmentId>, PersistenceError>;
+
     /** A workspace's environments, oldest first. */
     readonly listByWorkspace: (
       workspaceId: WorkspaceId,

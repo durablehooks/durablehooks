@@ -13,6 +13,7 @@ import {
   type OperatorDeliveryPage,
   type OperatorEnvironment,
   OperatorPresence,
+  type OperatorSources,
 } from "@durablehooks/api/AdminApi";
 import type { OperatorLogPage } from "@durablehooks/tenancy/application/OperatorLog";
 import { EnvironmentRecord } from "@durablehooks/tenancy/application/TenantDirectory";
@@ -46,6 +47,8 @@ import {
   now,
   operatorDelivery,
   operatorEnvironment,
+  operatorSource,
+  operatorSources,
   slug,
   workspace,
   workspaceId,
@@ -69,6 +72,7 @@ interface Given {
   readonly deliveries?: OperatorDeliveryPage;
   readonly history?: OperatorLogPage;
   readonly suspension?: OperatorLogPage;
+  readonly sources?: OperatorSources;
 }
 
 /**
@@ -83,6 +87,11 @@ const open = (environment: OperatorEnvironment, given: Given = {}) =>
       now,
     });
     s.keepPending("usage");
+    if (given.sources === undefined) {
+      s.keepPending("sources");
+    } else {
+      s.loaded("sources", given.sources);
+    }
     s.loaded("environment", environment);
     s.loaded("deliveries", given.deliveries ?? deliveryPage);
     s.loaded("history", given.history ?? none);
@@ -100,6 +109,7 @@ const tell = (environment: OperatorEnvironment, given: Given = {}) =>
       now,
     });
     story.keepPending("usage");
+    story.keepPending("sources");
     story.loaded("environment", environment);
     story.loaded("deliveries", given.deliveries ?? deliveryPage);
     story.loaded("history", given.history ?? none);
@@ -298,6 +308,7 @@ describe("EnvironmentPage", () => {
   it.effect("says it is loading, gone, or out of reach with a retry", () =>
     Effect.gen(function* () {
       const loading = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      loading.keepPending("sources");
       loading.keepPending("usage");
       loading.keepPending("environment");
       loading.keepPending("deliveries");
@@ -305,6 +316,8 @@ describe("EnvironmentPage", () => {
       loading.expect(Locator.text("Loading…")).toExist();
 
       const gone = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+
+      gone.keepPending("sources");
       const missing = new Failure({
         reason: "not-found",
         message: "No such environment.",
@@ -319,6 +332,7 @@ describe("EnvironmentPage", () => {
 
       // A 503 for the whole view: the object could not be reached.
       const unreachable = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      unreachable.keepPending("sources");
       unreachable.keepPending("usage");
       const down = new Failure({
         reason: "unreachable",
@@ -792,6 +806,7 @@ describe("EnvironmentPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        s.keepPending("sources");
         s.loaded("deliveries", deliveryPage);
         s.loaded("history", none);
         s.loaded("environment", operatorEnvironment());
@@ -833,6 +848,7 @@ describe("EnvironmentPage", () => {
   it.effect("says when nothing was reported or measured yet", () =>
     Effect.gen(function* () {
       const never = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      never.keepPending("sources");
       never.loaded("deliveries", deliveryPage);
       never.loaded("history", none);
       never.loaded("environment", operatorEnvironment());
@@ -843,6 +859,8 @@ describe("EnvironmentPage", () => {
       never.expect(Locator.text("Nothing reported yet")).toExist();
 
       const unmeasured = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+
+      unmeasured.keepPending("sources");
       unmeasured.loaded("deliveries", deliveryPage);
       unmeasured.loaded("history", none);
       unmeasured.loaded("environment", operatorEnvironment());
@@ -860,6 +878,7 @@ describe("EnvironmentPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        s.keepPending("sources");
         s.loaded("deliveries", deliveryPage);
         s.loaded("history", none);
         s.loaded("environment", operatorEnvironment());
@@ -890,6 +909,7 @@ describe("EnvironmentPage", () => {
     Effect.gen(function* () {
       const gone = new Failure({ reason: "not-found", message: "Gone." });
       const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      s.keepPending("sources");
       s.loadFailed("deliveries", gone);
       s.loaded("history", none);
       s.loadFailed("environment", gone);
@@ -911,6 +931,7 @@ describe("EnvironmentPage", () => {
 
       // Never heard of by either: no such environment, and nothing more.
       const nowhere = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+      nowhere.keepPending("sources");
       nowhere.loadFailed("deliveries", gone);
       nowhere.loaded("history", none);
       nowhere.loadFailed("environment", gone);
@@ -931,6 +952,7 @@ describe("EnvironmentPage", () => {
 
         // The ledger has not answered yet.
         const reading = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        reading.keepPending("sources");
         reading.loadFailed("deliveries", gone);
         reading.loaded("history", none);
         reading.loadFailed("environment", gone);
@@ -946,6 +968,7 @@ describe("EnvironmentPage", () => {
         // The ledger could not answer: said in the Usage section, with a
         // retry, never as no such environment.
         const failed = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+        failed.keepPending("sources");
         failed.loadFailed("deliveries", gone);
         failed.loaded("history", none);
         failed.loadFailed("environment", gone);
@@ -968,4 +991,173 @@ describe("EnvironmentPage", () => {
         failed.resolve(ReadEnvironmentUsageAgain, Component.noop);
       }),
   );
+
+  describe("Verification", () => {
+    const section = Locator.attr("data-slot", "verification");
+
+    it.effect(
+      "says how a source verifies, that it has a secret, and its day's verdicts",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open(operatorEnvironment(), {
+            sources: operatorSources([
+              operatorSource({ heldNow: { count: 2, more: false } }),
+            ]),
+          });
+
+          s.expect(
+            HtmlLocator.role("heading", { name: "Verification" }),
+          ).toExist();
+          s.expect(section).toHaveText(
+            /stripe.*Stripe.*Secret set.*118.*2.*2.*2/,
+          );
+          s.expect(Locator.attr("data-secret", "set")).toExist();
+          s.expect(Locator.attr("data-slot", "report-mode")).toBeAbsent();
+          s.expect(Locator.attr("data-slot", "no-secret")).toBeAbsent();
+          // Never the secret, nor any of it: the API gives no more.
+          s.expect(Locator.text("whsec_")).toBeAbsent();
+          s.expect(Locator.text("secret ending")).toBeAbsent();
+          s.expect(Locator.attr("data-slot", "unlisted-sources")).toBeAbsent();
+        }),
+    );
+
+    it.effect(
+      "says in one line how many more sources webhooks came from than are listed",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open(operatorEnvironment(), {
+            sources: operatorSources([operatorSource()], 12),
+          });
+
+          s.expect(Locator.attr("data-slot", "unlisted-sources")).toHaveText(
+            "And 12 more sources webhooks came from in the last day, quieter than these.",
+          );
+        }),
+    );
+
+    it.effect(
+      "marks a source that verifies with no secret, since everything from it is held",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open(operatorEnvironment(), {
+            sources: operatorSources([
+              operatorSource({
+                secretSet: false,
+                counts: { received: 40, verified: 0, failed: 40, held: 40 },
+                heldNow: { count: 100, more: true },
+              }),
+            ]),
+          });
+
+          s.expect(Locator.attr("data-secret", "missing-held")).toHaveText(
+            "No secret: all held",
+          );
+          s.expect(Locator.attr("data-slot", "no-secret")).toHaveText(
+            "stripe verifies with no secret: every webhook from it is held.",
+          );
+          s.expect(Locator.text("100+")).toExist();
+        }),
+    );
+
+    it.effect(
+      "says a source only reports, and that one with no secret there is delivered anyway",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open(operatorEnvironment(), {
+            sources: operatorSources([
+              operatorSource({
+                name: "github",
+                verify: {
+                  scheme: "github",
+                  title: "GitHub",
+                  pattern: "hmac",
+                  mode: "report",
+                },
+                secretSet: false,
+                counts: { received: 9, verified: 0, failed: 9, held: 0 },
+              }),
+            ]),
+          });
+
+          s.expect(Locator.attr("data-slot", "report-mode")).toHaveText(
+            "Report",
+          );
+          s.expect(Locator.attr("data-secret", "missing-delivered")).toHaveText(
+            "No secret",
+          );
+          // Nothing is held under report mode, so no banner says it is.
+          s.expect(Locator.attr("data-slot", "no-secret")).toBeAbsent();
+        }),
+    );
+
+    it.effect(
+      "names a pattern written out by the pattern, and says a source that does not verify",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open(operatorEnvironment(), {
+            sources: operatorSources([
+              operatorSource({
+                name: "billing",
+                verify: {
+                  scheme: "hmac",
+                  title: null,
+                  pattern: "hmac",
+                  mode: "enforce",
+                },
+              }),
+              operatorSource({
+                name: "legacy",
+                inRouting: false,
+                verify: null,
+                secretSet: false,
+                counts: { received: 3, verified: 0, failed: 0, held: 0 },
+              }),
+            ]),
+          });
+
+          s.expect(section).toHaveText(/billing.*hmac.*Secret set/);
+          s.expect(section).toHaveText(/legacy.*Not in routing.*Not verified/);
+          s.expect(Locator.attr("data-secret", "unused")).toBeAbsent();
+        }),
+    );
+
+    it.effect("says when there is nothing to show", () =>
+      Effect.gen(function* () {
+        const s = yield* open(operatorEnvironment(), {
+          sources: operatorSources([]),
+        });
+
+        s.expect(section).toHaveText(/No sources.*routing names none/);
+      }),
+    );
+
+    it.effect(
+      "keeps the rest of the screen when they cannot be read, and reads them again",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
+          s.keepPending("usage");
+          s.loaded("environment", operatorEnvironment());
+          s.loaded("deliveries", deliveryPage);
+          s.loaded("history", none);
+          s.loadFailed(
+            "sources",
+            new Failure({
+              reason: "unreachable",
+              message: "The environment could not be reached. Try again.",
+            }),
+          );
+
+          s.expect(
+            HtmlLocator.role("heading", { name: "production" }),
+          ).toExist();
+          s.expect(section).toHaveText(/could not be reached/);
+          s.click(
+            HtmlLocator.role("button", { name: "Try again" }),
+          ).expectExact(ReadEnvironmentAgain);
+          expect(s.pending[0]?.command.invalidates).toEqual([DirectoryTag]);
+          s.resolve(ReadEnvironmentAgain, Component.noop);
+        }),
+    );
+  });
 });

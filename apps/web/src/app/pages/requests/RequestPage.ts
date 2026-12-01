@@ -1,22 +1,32 @@
 /**
- * One request: what was received, exactly as it arrived, and what became
- * of each delivery it was given: every attempt, and the one to come while
- * a delivery waits for a retry.
+ * One request: what was received, exactly as it arrived, its verdict, and
+ * what became of each delivery it was given: every attempt, and the one to
+ * come while a delivery waits for a retry.
  *
  * It is where a person replays by hand: the request, to wherever routing
  * sends its source now, or one delivery of it. Either is another attempt
  * at the same delivery, never a copy.
+ *
+ * A request its source verified has a Verification card
+ * (docs/signatures.md, "The dashboard"): the verdict as a sentence, the
+ * check step by step, and on a failure why, the provider's hint and what
+ * to do. A held request was given no delivery, and says so where they
+ * would be; it is checked again (**Check again**, the single-request
+ * endpoint), never replayed, which the API refuses: a replay never goes
+ * round the check. What checking again did is said in the endpoint's own
+ * four outcomes, until the page is left. A test event says it is one.
  */
 import type { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import type { Attempt } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import type { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
+import { RequestCheck } from "@durablehooks/api/CheckAgain";
+import type { RequestDetail } from "@durablehooks/api/Verdicts";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Command, Component, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Tabs } from "@effect/ui-kit";
-import { Effect, Layer, Schema } from "effect";
+import { DateTime, Effect, Layer, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { Badge } from "#ui/badge";
@@ -35,7 +45,7 @@ import { Hint } from "#ui/label";
 import { Fact, Facts, Key, KeyValues, Value } from "#ui/list";
 import { Page, PageHeader } from "#ui/page";
 import { Loading, Note, State } from "#ui/state";
-import { Dot } from "#ui/status";
+import { Dot, Status } from "#ui/status";
 import { TabsIndicator, TabsList, TabsPanel, TabsTab } from "#ui/tabs";
 import { Timeline, TimelineItem, TimelineNote } from "#ui/timeline";
 import { CopyButton } from "../../components/CopyButton.ts";
@@ -51,8 +61,18 @@ import * as Format from "#lib/format";
 import * as DeliveryState from "../../domain/DeliveryState.ts";
 import * as Json from "../../domain/Json.ts";
 import { GetRequest, GetRequestDeliveries } from "../../queries/GetRequest.ts";
-import { DeliveriesTag } from "../../queries/tags.ts";
+import { DeliveriesTag, VerificationTag } from "../../queries/tags.ts";
 import { AppRoute, href } from "../../routes.ts";
+import * as CheckAgain from "../../domain/CheckAgain.ts";
+import * as SignatureCommands from "../../domain/SignatureCommands.ts";
+import * as Verdict from "../../domain/Verdict.ts";
+import { Copyable } from "../../components/Copyable.ts";
+import {
+  CheckSteps,
+  Reason,
+  TestMark,
+  VerdictMark,
+} from "../../components/Verification.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
 
@@ -68,6 +88,9 @@ export const RequestPageMessage = UiSchema.TaggedEnum({
   FailedReplayRequest: { message: Schema.String },
   ClickedReplayDelivery: { deliveryId: DeliveryId },
   FailedReplayDelivery: { deliveryId: DeliveryId, message: Schema.String },
+  ClickedCheckAgain: {},
+  SucceededCheckRequest: { check: RequestCheck },
+  FailedCheckRequest: { message: Schema.String },
 });
 
 const isPane = Schema.is(Pane);
@@ -138,6 +161,38 @@ export class ReplayDelivery extends Command.Service<ReplayDelivery>()(
   ).pipe(Layer.provide(DashboardApi.layer));
 }
 
+/**
+ * Checks a held request again, with what its source says now and its
+ * timestamp read against when it arrived: delivered if it passes, or if
+ * its source no longer holds what fails. One not held is left alone. Its
+ * verdict and its deliveries change, so both are read again.
+ */
+export class CheckRequest extends Command.Service<CheckRequest>()(
+  "requests/CheckRequest",
+  {
+    args: { environmentId: EnvironmentId, requestId: RequestId },
+    success: RequestPageMessage,
+    invalidates: () => [VerificationTag, DeliveriesTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* DashboardApi;
+      return (params) =>
+        api.requests.verify({ params }).pipe(
+          Effect.match({
+            onSuccess: (check) =>
+              RequestPageMessage.SucceededCheckRequest({ check }),
+            onFailure: (error) =>
+              RequestPageMessage.FailedCheckRequest({
+                message: Failure.from(error).message,
+              }),
+          }),
+        );
+    }),
+  ).pipe(Layer.provide(DashboardApi.layer));
+}
+
 export const RequestPageNoDeps = Html.component({
   name: "RequestPage",
   props: Schema.Struct({
@@ -145,8 +200,14 @@ export const RequestPageNoDeps = Html.component({
     now: Schema.DateTimeUtc,
     /** Where this environment's webhooks are sent, without the source. */
     ingest: Schema.String,
+    /** Whether the stack runs with sign-in off: its commands say `--local`. */
+    local: Schema.Boolean,
   }),
   model: Schema.Struct({
+    /** What the last check again did, until the page is left. */
+    checked: Schema.NullOr(RequestCheck),
+    /** Why the last check again could not be made. */
+    checkError: Schema.NullOr(Schema.String),
     pane: Pane,
     /** Why replaying the request failed, until it is replayed again. */
     replayError: Schema.NullOr(Schema.String),
@@ -167,6 +228,8 @@ export const RequestPageNoDeps = Html.component({
   },
 }).make({
   init: () => ({
+    checked: null,
+    checkError: null,
     pane: "body" as const,
     replayError: null,
     replayedNowhere: false,
@@ -190,10 +253,16 @@ export const RequestPageNoDeps = Html.component({
       ),
     FailedReplayDelivery: ($, { deliveryId, message }) =>
       $.evolve({ deliveryError: { deliveryId, message } }),
+    ClickedCheckAgain: ($) =>
+      $.evolve({ checked: null, checkError: null }).run(
+        CheckRequest.make($.props.route.params),
+      ),
+    SucceededCheckRequest: ($, { check }) => $.evolve({ checked: check }),
+    FailedCheckRequest: ($, { message }) => $.evolve({ checkError: message }),
   },
   head: ({ props }) => [Head.title(props.route.params.requestId)],
   view: (h, model) => {
-    const { route, now, ingest } = h.props;
+    const { route, now, ingest, local } = h.props;
     const { environmentId, requestId } = route.params;
     const requests = href(AppRoute.Requests({ params: { environmentId } }));
 
@@ -339,7 +408,7 @@ export const RequestPageNoDeps = Html.component({
     /** A line in the place of a body there is nothing to show of. */
     const note = (text: string) => Note(h).children(text);
 
-    const body = (request: ReceivedRequest) => {
+    const body = (request: RequestDetail) => {
       const shown = Json.show(request.body);
       switch (shown._tag) {
         case "Empty":
@@ -370,7 +439,7 @@ export const RequestPageNoDeps = Html.component({
       }
     };
 
-    const headers = (request: ReceivedRequest) =>
+    const headers = (request: RequestDetail) =>
       KeyValues(h).children(
         Object.entries(request.headers)
           .sort(([a], [b]) => a.localeCompare(b))
@@ -384,7 +453,7 @@ export const RequestPageNoDeps = Html.component({
      * The request as it arrived, in two panes. The tabs sit in the card's
      * head, and the line under the current one lies on the head's own rule.
      */
-    const received = (request: ReceivedRequest) =>
+    const received = (request: RequestDetail) =>
       Tabs(h, {
         props: {
           value: model.pane,
@@ -444,6 +513,169 @@ export const RequestPageNoDeps = Html.component({
         },
       });
 
+    const target = { signIn: !local, environmentId };
+    const checking = h.isRunning(CheckRequest);
+
+    /** Check again, for a held request: the one way out of being held. */
+    const checkAgainButton = (variant: "default" | "outline") =>
+      Button(h, {
+        variant,
+        size: "sm",
+        loading: checking,
+        onPress: RequestPageMessage.ClickedCheckAgain(),
+      })
+        .attr("aria-label", "Check this request again")
+        .children(Icons.Refresh(h, 13), checking ? "Checking…" : "Check again");
+
+    /** What the last check again did, in the endpoint's own outcome. */
+    const checkedAgain = () => {
+      if (model.checkError !== null) {
+        return Hint(h, { tone: "destructive", class: cn("mt-3") })
+          .attr("role", "alert")
+          .children(model.checkError);
+      }
+      if (model.checked === null) {
+        return null;
+      }
+      const said = CheckAgain.one(model.checked);
+      return Banner(h, {
+        variant: said.tone === "default" ? "default" : said.tone,
+        class: cn("mt-3 mb-0 items-start"),
+      })
+        .attrs({ role: "status", "data-slot": "checked-again" })
+        .children(
+          h.div
+            .class(cn("min-w-0 flex-1"))
+            .children(
+              h.strong.class(cn("font-medium")).children(said.title),
+              said.text !== null &&
+                h.p
+                  .class(cn("mt-0.5 text-muted-foreground"))
+                  .children(said.text),
+            ),
+        );
+    };
+
+    /**
+     * The Verification card: the verdict as a sentence, why it failed and
+     * what to do, and the check step by step beside it.
+     */
+    const verificationCard = (
+      request: RequestDetail,
+      verification: NonNullable<RequestDetail["verification"]>,
+    ) => {
+      const reason = Verdict.reasonOf(verification.check);
+      const held = request.held;
+      const source = request.source;
+      const sourcePage =
+        source === null
+          ? null
+          : href(AppRoute.Source({ params: { environmentId, source } }));
+      const fixable = reason !== undefined && Verdict.secretCouldFix(reason);
+      const locally =
+        reason === undefined || source === null
+          ? undefined
+          : SignatureCommands.verifyLocally({
+              scheme: verification.scheme,
+              source,
+              receivedAt: DateTime.formatIso(request.receivedAt),
+              headers: request.headers,
+            });
+      return Card(h, { class: cn("mb-4 overflow-hidden") })
+        .attr("data-slot", "verification")
+        .children(
+          // Its actions go under the title on a phone, rather than out of
+          // the card.
+          CardHeader(h, { class: cn("flex-wrap") }).children(
+            CardTitle(h).children("Verification"),
+            VerdictMark(h, verification),
+            h.span.class(cn("flex-1")),
+            reason !== undefined &&
+              fixable &&
+              sourcePage !== null &&
+              h.a
+                .class(buttonVariants({ variant: "outline", size: "sm" }))
+                .attr("href", sourcePage)
+                .children("Set secret"),
+            held && checkAgainButton("default"),
+          ),
+          h.div
+            .class(
+              cn("grid grid-cols-2 gap-x-8 gap-y-5 p-4 max-md:grid-cols-1"),
+            )
+            .children(
+              h.div.class(cn("min-w-0")).children(
+                h.p
+                  .attr("data-slot", "verdict")
+                  .class(cn("text-md font-medium text-foreground"))
+                  .children(Verdict.headline(verification)),
+                // The headline already says what a failure came to.
+                (request.test || reason === undefined) &&
+                  h.p
+                    .class(cn("mt-1 text-muted-foreground"))
+                    .children(
+                      request.test
+                        ? "A test event: signed by Durablehooks, as the source's scheme signs, and checked as any webhook is."
+                        : verification.mode === "enforce"
+                          ? "Its source enforces: a webhook that fails is held, and given no delivery."
+                          : "Its source reports: a webhook that fails is delivered anyway, marked as failed.",
+                    ),
+                reason !== undefined &&
+                  Reason(h, reason, verification.scheme, {
+                    class: cn("mt-3"),
+                    held,
+                  }),
+                checkedAgain(),
+                held &&
+                  h.div.class(cn("mt-4")).children(
+                    h.p
+                      .class(cn("text-xs text-muted-foreground"))
+                      .children(
+                        "A webhook that passes is delivered now, as a new one would be. Its provider was answered 401, so it may also send the same webhook again by itself, and then both arrive.",
+                      ),
+                    h.p
+                      .class(cn("mt-3 text-xs font-medium"))
+                      .children("From the terminal"),
+                    Copyable(h, {
+                      key: "verify-request",
+                      text: SignatureCommands.verifyRequest(target, requestId),
+                      label: "Copy the command that checks it again",
+                    }),
+                    locally !== undefined && [
+                      h.p
+                        .class(cn("mt-3 text-xs text-muted-foreground"))
+                        .children(
+                          "Try a secret on your machine before you set it: save the body as body.json, put the secret in ",
+                          Code(h).children(
+                            SignatureCommands.secretVariable(source ?? ""),
+                          ),
+                          ", and run the service's own check:",
+                        ),
+                      Copyable(h, {
+                        key: "verify-locally",
+                        text: locally,
+                        label:
+                          "Copy the command that checks it on your machine",
+                      }),
+                    ],
+                  ),
+              ),
+              h.div
+                .class(cn("min-w-0"))
+                .children(
+                  h.h3
+                    .class(
+                      cn("mb-2.5 text-xs font-medium text-muted-foreground"),
+                    )
+                    .children(
+                      `Checked as ${Verdict.schemeTitle(verification.scheme)}`,
+                    ),
+                  CheckSteps(h, verification.check),
+                ),
+            ),
+        );
+    };
+
     return Page(h).children(
       Breadcrumb(h).children(
         BreadcrumbLink(h, { href: requests }).children("Requests"),
@@ -466,6 +698,7 @@ export const RequestPageNoDeps = Html.component({
             ? h.queries.deliveries.value
             : undefined;
           const counts = { pending: 0, delivered: 0, failed: 0 };
+          const deliveriesNote = Verdict.deliveriesNote(request.verification);
           const replayingRequest = h.isRunning(ReplayRequest);
           for (const { delivery } of owed ?? []) counts[delivery.status] += 1;
 
@@ -475,8 +708,10 @@ export const RequestPageNoDeps = Html.component({
                 Method(h, { class: cn("text-sm") }).children(request.method),
                 path,
               ],
-              beside:
+              beside: [
                 request.source !== null && Badge(h).children(request.source),
+                request.test && TestMark(h),
+              ],
               actions: [
                 CopyButton(h, {
                   key: "curl",
@@ -486,15 +721,18 @@ export const RequestPageNoDeps = Html.component({
                     caption: "Copy as cURL",
                   },
                 }),
-                Button(h, {
-                  loading: replayingRequest,
-                  onPress: RequestPageMessage.ClickedReplayRequest(),
-                })
-                  .attr("aria-label", "Replay this request")
-                  .children(
-                    Icons.Replay(h),
-                    replayingRequest ? "Replaying…" : "Replay",
-                  ),
+                // A held request is checked again, never replayed: a replay
+                // would deliver round the check, and the API refuses it.
+                !request.held &&
+                  Button(h, {
+                    loading: replayingRequest,
+                    onPress: RequestPageMessage.ClickedReplayRequest(),
+                  })
+                    .attr("aria-label", "Replay this request")
+                    .children(
+                      Icons.Replay(h),
+                      replayingRequest ? "Replaying…" : "Replay",
+                    ),
               ],
             }),
             model.replayError !== null &&
@@ -516,7 +754,14 @@ export const RequestPageNoDeps = Html.component({
               }),
               Fact(h, {
                 label: "Deliveries",
-                value: owed === undefined ? "…" : DeliverySummary(h, counts),
+                value: request.held
+                  ? Status(h).children(
+                      Dot(h, { tone: "destructive" }),
+                      "Not delivered: held",
+                    )
+                  : owed === undefined
+                    ? "…"
+                    : DeliverySummary(h, counts),
               }),
               Fact(h, {
                 label: "Size",
@@ -529,6 +774,11 @@ export const RequestPageNoDeps = Html.component({
               }),
               Fact(h, { label: "Source", value: request.source ?? "None" }),
             ),
+            // What checking again did stays when the card goes: a request
+            // released because its source no longer verifies has no verdict.
+            request.verification !== null
+              ? verificationCard(request, request.verification)
+              : h.div.class(cn("mb-4 empty:hidden")).children(checkedAgain()),
             h.div
               .class(
                 cn("grid grid-cols-11 items-start gap-4 max-md:grid-cols-1"),
@@ -536,36 +786,63 @@ export const RequestPageNoDeps = Html.component({
               .children(
                 Card(h, { class: cn("col-span-5 max-md:col-span-1") }).children(
                   CardHeader(h).children(CardTitle(h).children("Deliveries")),
-                  AsyncResult.match(h.queries.deliveries, {
-                    onInitial: () => Loading(h),
-                    onFailure: (failed) => Problem(h, failureOf(failed)),
-                    onSuccess: ({ value }) =>
-                      value.length === 0
-                        ? State(h, {
-                            title: "Sent nowhere",
-                            text:
-                              request.source === null
-                                ? "The path names no source, so no connection could match it."
-                                : `No connection sent "${request.source}" anywhere when this arrived.`,
-                            action: h.a
-                              .class(
-                                buttonVariants({
-                                  variant: "outline",
-                                  size: "sm",
-                                }),
-                              )
-                              .attr(
-                                "href",
-                                href(
-                                  AppRoute.Connections({
-                                    params: { environmentId },
-                                  }),
-                                ),
-                              )
-                              .children("See connections"),
-                          })
-                        : value.map(deliveryCard),
-                  }),
+                  deliveriesNote !== null &&
+                    !request.held &&
+                    h.p
+                      .attr("data-slot", "deliveries-note")
+                      .class(
+                        cn(
+                          "flex items-start gap-2 border-b bg-warning/10 px-4 py-2.5 text-xs",
+                        ),
+                      )
+                      .children(
+                        Dot(h, { tone: "warning", class: cn("mt-1") }),
+                        h.span.children(
+                          h.strong
+                            .class(cn("font-medium"))
+                            .children(deliveriesNote.title),
+                          ". ",
+                          h.span
+                            .class(cn("text-muted-foreground"))
+                            .children(deliveriesNote.text),
+                        ),
+                      ),
+                  request.held && deliveriesNote !== null
+                    ? State(h, {
+                        title: deliveriesNote.title,
+                        text: deliveriesNote.text,
+                        action: checkAgainButton("outline"),
+                      }).attr("data-slot", "held")
+                    : AsyncResult.match(h.queries.deliveries, {
+                        onInitial: () => Loading(h),
+                        onFailure: (failed) => Problem(h, failureOf(failed)),
+                        onSuccess: ({ value }) =>
+                          value.length === 0
+                            ? State(h, {
+                                title: "Sent nowhere",
+                                text:
+                                  request.source === null
+                                    ? "The path names no source, so no connection could match it."
+                                    : `No connection sent "${request.source}" anywhere when this arrived.`,
+                                action: h.a
+                                  .class(
+                                    buttonVariants({
+                                      variant: "outline",
+                                      size: "sm",
+                                    }),
+                                  )
+                                  .attr(
+                                    "href",
+                                    href(
+                                      AppRoute.Connections({
+                                        params: { environmentId },
+                                      }),
+                                    ),
+                                  )
+                                  .children("See connections"),
+                              })
+                            : value.map(deliveryCard),
+                      }),
                 ),
                 h.div
                   .class(cn("col-span-6 min-w-0 max-md:col-span-1"))
@@ -584,5 +861,6 @@ export const RequestPage = RequestPageNoDeps.pipe(
     GetRequestDeliveries.layer,
     ReplayRequest.layer,
     ReplayDelivery.layer,
+    CheckRequest.layer,
   ]),
 );

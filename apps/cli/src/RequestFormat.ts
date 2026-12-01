@@ -1,14 +1,26 @@
 /**
  * How requests are shown in a terminal. Kept apart from the commands so the
  * text can be tested without running one.
+ *
+ * A request's verdict ends its line (`verified`, `held`, `failed
+ * (delivered)`), and in `dh tail` says why one failed; a request in full
+ * shows its check step by step (`VerdictFormat.ts`). One not checked is
+ * shown exactly as before verdicts. A test event (`dh trigger`) is marked
+ * `test` after its line; a held one in full says how to check it again.
  */
+import type { CheckOutcome } from "@durablehooks/delivery/domain/CheckOutcome";
 import type {
   ReceivedRequest,
   ReceivedRequestSummary,
 } from "@durablehooks/delivery/domain/ReceivedRequest";
+import type { Verification } from "@durablehooks/delivery/domain/Verification";
 import { DateTime } from "effect";
+import * as VerdictFormat from "./VerdictFormat.ts";
 
-/** One line per request: identifier, time, method, path, size, type. */
+/**
+ * One line per request: identifier, time, method, path, size, type, and
+ * its verdict when it was checked.
+ */
 export const summaryLine = (summary: ReceivedRequestSummary): string =>
   [
     summary.id,
@@ -17,11 +29,18 @@ export const summaryLine = (summary: ReceivedRequestSummary): string =>
     summary.query === "" ? summary.path : `${summary.path}?${summary.query}`,
     `${summary.bodySize}B`,
     summary.contentType ?? "-",
-  ].join("  ");
+  ].join("  ") +
+  testSuffix(summary) +
+  VerdictFormat.listSuffix(summary.verification);
+
+/** What a test event's line has after its type: `  test`. */
+const testSuffix = (summary: { readonly test: boolean }): string =>
+  summary.test ? "  test" : "";
 
 /**
  * A request as `dh tail` shows it arriving: when, `-->`, then what a list
- * shows of it. The arrows read like a conversation, in then out.
+ * shows of it. The arrows read like a conversation, in then out. A failed
+ * verdict says why, from the change itself: nothing is read for it.
  */
 export const arrivalLine = (summary: ReceivedRequestSummary): string =>
   [
@@ -32,6 +51,31 @@ export const arrivalLine = (summary: ReceivedRequestSummary): string =>
     summary.query === "" ? summary.path : `${summary.path}?${summary.query}`,
     `${summary.bodySize}B`,
     summary.contentType ?? "-",
+  ].join("  ") +
+  testSuffix(summary) +
+  VerdictFormat.tailSuffix(summary.verification);
+
+/**
+ * A held request checked again, as `dh tail` shows it: when, `-->` (it
+ * goes in again), the request, and what came of it: verified and given
+ * its deliveries, released without passing and why, or still held and
+ * why, from the change itself.
+ */
+export const checkedAgainLine = (event: {
+  readonly requestId: string;
+  readonly occurredAt: DateTime.Utc;
+  readonly outcome: CheckOutcome;
+  readonly verification: Pick<
+    Verification,
+    "status" | "mode" | "scheme" | "check"
+  > | null;
+  readonly deliveries: number;
+}): string =>
+  [
+    DateTime.formatIso(event.occurredAt),
+    "-->",
+    event.requestId,
+    `checked again: ${VerdictFormat.checkedAgainWords(event)}`,
   ].join("  ");
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -51,11 +95,23 @@ export const bodyText = (body: Uint8Array): string => {
   }
 };
 
-/** A request in full: its line, then headers, then body. */
+/**
+ * A request in full: its line, then its verdict step by step if it was
+ * checked, then headers, then body.
+ */
 export const detail = (request: ReceivedRequest): string =>
   [
     summaryLine(request.summary),
     "",
+    ...(request.verification === null
+      ? []
+      : [
+          VerdictFormat.block(request.verification),
+          ...(request.held
+            ? ["", VerdictFormat.checkAgainHint(request.id)]
+            : []),
+          "",
+        ]),
     ...Object.entries(request.headers)
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([name, value]) => `${name}: ${value}`),

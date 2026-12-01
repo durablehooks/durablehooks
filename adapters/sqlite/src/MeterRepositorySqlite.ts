@@ -27,6 +27,7 @@ const HourRow = Schema.Struct({
   relayAttempts: MeterCount,
   delivered: MeterCount,
   failed: MeterCount,
+  requestsRejected: MeterCount,
   version: Version,
   sentVersion: Schema.Int,
   settledVersion: Schema.Int,
@@ -60,6 +61,7 @@ const toMeterHour = (row: typeof HourRow.Type): MeterHour =>
       relay_attempts: row.relayAttempts,
       delivered: row.delivered,
       failed: row.failed,
+      requests_rejected: row.requestsRejected,
     },
   });
 

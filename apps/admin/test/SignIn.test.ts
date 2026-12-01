@@ -6,29 +6,49 @@ import * as SameOrigin from "../src/SameOrigin.ts";
 import * as SignIn from "../src/SignIn.ts";
 
 describe("SignIn", () => {
-  it.effect("passes on exactly sign-in, sign-out and the session", () =>
-    Effect.sync(() => {
-      expect(SignIn.route("POST", "/api/auth/sign-in/email")).toEqual(
-        Option.some("sign-in"),
-      );
-      expect(SignIn.route("POST", "/api/auth/sign-out")).toEqual(
-        Option.some("sign-out"),
-      );
-      expect(SignIn.route("GET", "/api/auth/get-session")).toEqual(
-        Option.some("session"),
-      );
-      for (const [method, path] of [
-        ["POST", "/api/auth/sign-up/email"],
-        ["POST", "/api/auth/organization/create"],
-        ["POST", "/api/auth/device/code"],
-        ["GET", "/api/auth/device"],
-        ["GET", "/api/auth/sign-in/email"],
-        ["POST", "/api/auth/get-session"],
-        ["POST", "/api/auth/sign-in/email/"],
-      ] as const) {
-        expect(SignIn.route(method, path)).toEqual(Option.none());
-      }
-    }),
+  it.effect(
+    "passes on exactly sign-in, sign-out, the session and a passkey's sign-in",
+    () =>
+      Effect.sync(() => {
+        expect(SignIn.route("POST", "/api/auth/sign-in/email")).toEqual(
+          Option.some("sign-in"),
+        );
+        expect(SignIn.route("POST", "/api/auth/sign-out")).toEqual(
+          Option.some("sign-out"),
+        );
+        expect(SignIn.route("GET", "/api/auth/get-session")).toEqual(
+          Option.some("session"),
+        );
+        expect(
+          SignIn.route(
+            "GET",
+            "/api/auth/passkey/generate-authenticate-options",
+          ),
+        ).toEqual(Option.some("passkey-challenge"));
+        expect(
+          SignIn.route("POST", "/api/auth/passkey/verify-authentication"),
+        ).toEqual(Option.some("passkey-sign-in"));
+        for (const [method, path] of [
+          ["POST", "/api/auth/sign-up/email"],
+          ["POST", "/api/auth/organization/create"],
+          ["POST", "/api/auth/device/code"],
+          ["GET", "/api/auth/device"],
+          ["GET", "/api/auth/sign-in/email"],
+          ["POST", "/api/auth/get-session"],
+          ["POST", "/api/auth/sign-in/email/"],
+          // Adding, listing, renaming and removing a passkey are the
+          // dashboard's, on the web origin.
+          ["GET", "/api/auth/passkey/generate-register-options"],
+          ["POST", "/api/auth/passkey/verify-registration"],
+          ["GET", "/api/auth/passkey/list-user-passkeys"],
+          ["POST", "/api/auth/passkey/update-passkey"],
+          ["POST", "/api/auth/passkey/delete-passkey"],
+          ["POST", "/api/auth/passkey/generate-authenticate-options"],
+          ["GET", "/api/auth/passkey/verify-authentication"],
+        ] as const) {
+          expect(SignIn.route(method, path)).toEqual(Option.none());
+        }
+      }),
   );
 
   it.effect("reads the address a sign-in gives, or none", () =>

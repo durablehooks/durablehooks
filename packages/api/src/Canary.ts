@@ -268,7 +268,8 @@ export class CanaryUnknownScenario extends Schema.TaggedError<CanaryUnknownScena
 /**
  * A run sent nothing, for a reason of the canary's own, in its own
  * sentence: it could not confirm its routing in the service, learn where
- * to send, or sign what it sends. This says nothing about the service
+ * to send, or sign what it sends, or every scenario asked for is one it
+ * does not send to this service yet. This says nothing about the service
  * except what the sentence says.
  */
 export class CanaryCannotSend extends Schema.TaggedError<CanaryCannotSend>()(

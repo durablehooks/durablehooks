@@ -365,4 +365,21 @@ describe("DeliveryFormat.sentLine", () => {
       "dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC  failed     10001ms  http://localhost:3000/webhooks  timed out after 10000ms",
     );
   });
+
+  test("ends with whether the webhook was verified, when it was checked", () => {
+    expect(
+      DeliveryFormat.sentLine({
+        ...sent,
+        status: "delivered",
+        outcome: new Responded({
+          status: 200,
+          contentType: null,
+          bodyExcerpt: new Uint8Array(),
+        }),
+        verified: "verified",
+      }),
+    ).toBe(
+      "dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC  delivered     12ms  http://localhost:3000/webhooks  200  -  verified",
+    );
+  });
 });

@@ -55,7 +55,7 @@ export class Accounts extends Context.Service<
                   `All ${size} addresses of ${stage}'s sign-up pool have been used. Restart \`bun run e2e:up\` for a fresh pool.`,
                 ),
               )
-            : Effect.succeed(Instances.address(from)),
+            : Effect.succeed(Instances.address(stage, from)),
         ),
       }),
     );
@@ -83,8 +83,12 @@ export class Accounts extends Context.Service<
     );
 }
 
-/** Enough for a run's hosted journeys, on a stack started for the run. */
-const addresses = Array.from({ length: 100 }, (_, n) => Instances.address(n));
+/**
+ * Enough for a run's hosted journeys, on a stack started for the run,
+ * each carrying the stage's name.
+ */
+const addresses = (stage: string) =>
+  Array.from({ length: 100 }, (_, n) => Instances.address(stage, n));
 
 export const Base = Ledger.layer.pipe(
   Layer.provideMerge(RunDirectory.layer),
@@ -107,10 +111,12 @@ const attachedHosted: Hosted = Layer.mergeAll(
   ),
 );
 
-const localHosted: Hosted = Layer.mergeAll(
-  LocalStack.hostedLocal(addresses),
-  Accounts.local(addresses),
-);
+const localHosted: Hosted = Layer.unwrap(
+  Effect.gen(function* () {
+    const stack = yield* LocalStack.HostedStack;
+    return Accounts.local(addresses(stack.name));
+  }),
+).pipe(Layer.provideMerge(LocalStack.hostedLocal(addresses)));
 
 const hosted = Layer.unwrap(
   Effect.map(

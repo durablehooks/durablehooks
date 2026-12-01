@@ -70,7 +70,7 @@ describe("UsageReport", () => {
     ).toThrow();
   });
 
-  test("the meters counted today are six names", () => {
+  test("the meters counted today are seven names", () => {
     expect(meters).toEqual([
       "requests",
       "request_bytes",
@@ -78,6 +78,7 @@ describe("UsageReport", () => {
       "relay_attempts",
       "delivered",
       "failed",
+      "requests_rejected",
     ]);
     expect(Schema.is(Meter)("requests")).toBe(true);
     expect(Schema.is(Meter)("outbound_messages")).toBe(false);

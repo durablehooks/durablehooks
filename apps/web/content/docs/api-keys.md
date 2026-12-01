@@ -30,7 +30,26 @@ DURABLEHOOKS_API_KEY=$DURABLEHOOKS_API_KEY \
 
 A step like this, run when `durablehooks.config.ts` changes, keeps an
 environment's [routing](/docs/routing) in step with your repository. Keep
-the key in your CI's secrets: `dh` never stores one.
+the key in your CI's secrets: `dh` never stores one. A key can set a
+source's secret too, so the same job can run
+`dh secrets set stripe --from-env STRIPE_WEBHOOK_SECRET`.
+
+## What a key can do
+
+A key acts on its environment's webhooks, routing and secrets as a member
+does: it can read every webhook received, change the routing, replay and
+check webhooks again, send test events, and manage the secrets. It can set, roll and remove a
+source's secret, and reveal and roll a destination's
+[signing secret](/docs/signed-deliveries). A provider's secret it cannot
+read back: nobody can. So a key that leaks can read the signing secrets
+and sign deliveries as Durablehooks would, and set a source's secret to
+one of its own choosing, so that what it forges is verified: revoke it at
+once.
+
+Revoking stops the key, not what it read: a signing secret it revealed
+still signs for its destination until that secret is rolled. So after
+revoking a key that leaked, roll each destination's signing secret with
+**No: accept only the new one**, and set each source's secret again.
 
 ## From the terminal
 

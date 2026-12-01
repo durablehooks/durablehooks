@@ -1,13 +1,13 @@
 /**
- * The screens that let someone in: the sign-in form, and the approval of a
- * `dh login` code. Each is sent what a person would do and asked what it
- * shows and what it asks for.
+ * The approval of a `dh login` code. It is sent what a person would do and
+ * asked what it shows and what it asks for. The way in itself is in
+ * `WayIn.test.ts`.
  */
 import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
-import { Effect, Redacted } from "effect";
+import { Effect } from "effect";
 import { normalize, pretty } from "../../src/app/domain/DeviceCode.ts";
 import {
   Decide,
@@ -15,77 +15,7 @@ import {
   DevicePageNoDeps,
 } from "../../src/app/pages/device/DevicePage.ts";
 import { Review } from "../../src/app/queries/ReviewCode.ts";
-import {
-  SignInPageMessage,
-  SignInPageNoDeps,
-  SubmitCredentials,
-} from "../../src/app/pages/signin/SignInPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
-
-describe("SignInPage", () => {
-  const credentials = {
-    name: "",
-    email: "mara@acme.test",
-    password: Redacted.make("correct-horse"),
-  };
-
-  it.effect("sends what was typed, and says so when it is refused", () =>
-    Effect.gen(function* () {
-      const story = yield* Story.make(SignInPageNoDeps, {
-        initialMode: "sign-in",
-      });
-      story
-        .send(SignInPageMessage.SubmittedForm(credentials))
-        .expectExact(SubmitCredentials);
-      expect(story.pending[0]?.command.args).toMatchObject({
-        mode: "sign-in",
-        email: "mara@acme.test",
-      });
-      story.resolve(
-        SubmitCredentials,
-        SignInPageMessage.FailedSignIn({
-          message: "That email and password did not work.",
-        }),
-      );
-
-      expect(story.model).toEqual({
-        mode: "sign-in",
-        error: "That email and password did not work.",
-      });
-    }),
-  );
-
-  it.effect("asks for a name only when making an account", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(SignInPageNoDeps, {
-        initialMode: "sign-in",
-        reason: "Sign in to approve the code from your terminal.",
-      });
-      s.expect(HtmlLocator.label("Name")).toBeAbsent();
-      s.expect(
-        Locator.text("Sign in to approve the code from your terminal."),
-      ).toExist();
-
-      // Switching is the page's own: the address, and so where the person
-      // was going, stays as it is.
-      s.click(HtmlLocator.role("button", { name: "Create an account" }));
-      s.expect(HtmlLocator.label("Name")).toExist();
-      s.expect(Locator.text("Create your account")).toExist();
-      s.click(HtmlLocator.role("button", { name: "Sign in" }));
-      s.expect(HtmlLocator.label("Name")).toBeAbsent();
-    }),
-  );
-
-  it.effect("starts on the form the address names", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(SignInPageNoDeps, {
-        initialMode: "sign-up",
-      });
-
-      s.expect(HtmlLocator.label("Name")).toExist();
-    }),
-  );
-});
 
 describe("DevicePage", () => {
   const open = (code?: string) =>

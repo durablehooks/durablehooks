@@ -5,9 +5,19 @@
  * they are tested without either.
  *
  * A sender that gets a 200 can rely on the webhook being kept. Any other
- * answer tells it to send again: 404 and 405 and 413 for a request that
- * will never be kept as it is, 503 with `Retry-After` for one that was not
- * stored this time.
+ * answer but 401 tells it to send again: 404 and 405 and 413 for a request
+ * that will never be kept as it is, 503 with `Retry-After` for one that
+ * was not stored this time, whether a store failed, something broke, or
+ * the secrets a signature is checked with could not be read (that is no
+ * verdict at all).
+ *
+ * A webhook whose source verifies (docs/signatures.md) is answered by its
+ * verdict. Verified, or failed under `report`, it is a 200 as any other. A
+ * held one, failed under `enforce`, is a 401: it is stored, and given no
+ * delivery. Its answer names the request and says nothing of why it
+ * failed: the reason is read through the API, by someone who may, and
+ * telling a forger which check it failed would help it. A sender may send
+ * it again by itself; ingest does not deduplicate, and each is kept.
  *
  * An environment an operator suspended is answered 403 and keeps nothing:
  * a sender that tries again later delivers once it is resumed. One that was
@@ -17,14 +27,11 @@
  */
 import { HttpMethod } from "@durablehooks/delivery/domain/HttpMethod";
 import { maxBodyBytes } from "@durablehooks/delivery/domain/ReceivedRequest";
-import type { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
 import type {
   IncomingRequest,
-  PayloadTooLarge,
   Received,
 } from "@durablehooks/delivery/application/Requests";
-import type { EnvironmentGone } from "@durablehooks/environment/Environment";
-import type { EnvironmentUnreachable } from "@durablehooks/environment/EnvironmentClient";
+import type { ReceiveError } from "@durablehooks/environment/EnvironmentClient";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Cause, Effect, Option, Schema } from "effect";
@@ -37,6 +44,10 @@ export const retryAfterSeconds = "1";
 const decodeMethod = Schema.decodeUnknownOption(HttpMethod);
 
 const noEnvironment = "No environment has this address";
+
+/** What a held webhook's sender is told: the same, whatever the reason. */
+export const heldMessage =
+  "The webhook failed verification: it was stored and will not be delivered";
 
 const refuse = (
   status: number,
@@ -52,15 +63,7 @@ export const make = <R>(options: {
   /** Stores the request in its environment, answering once it is kept. */
   readonly receive: (
     input: IncomingRequest,
-  ) => Effect.Effect<
-    Received,
-    | PayloadTooLarge
-    | EnvironmentPaused
-    | EnvironmentGone
-    | PersistenceError
-    | EnvironmentUnreachable,
-    R
-  >;
+  ) => Effect.Effect<Received, ReceiveError, R>;
 }) =>
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
@@ -98,10 +101,15 @@ export const make = <R>(options: {
       })
       .pipe(
         Effect.flatMap((received) =>
-          HttpServerResponse.json({
-            id: received.request.id,
-            deliveries: received.deliveries,
-          }),
+          received.held
+            ? HttpServerResponse.json(
+                { id: received.request.id, error: heldMessage },
+                { status: 401 },
+              )
+            : HttpServerResponse.json({
+                id: received.request.id,
+                deliveries: received.deliveries,
+              }),
         ),
         // Deleted since the directory was asked, or never in it: answer as
         // for an address nobody has.

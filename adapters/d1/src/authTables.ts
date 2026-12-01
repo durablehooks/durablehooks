@@ -1,6 +1,6 @@
 /**
  * The tables of the sign-in system that this package reads: Better Auth's
- * `organization`, `member`, `user` and `session`. Better Auth creates and
+ * `organization`, `member`, `invitation`, `user` and `session`. Better Auth creates and
  * migrates them; they are declared here only so they can be read (and, for
  * the control plane, a person's sessions deleted) with one statement each,
  * and they are deliberately outside `schema.ts` so no migration of ours
@@ -11,7 +11,7 @@
  * sort correctly as text. A session's `token` is not declared: nothing here
  * may read it.
  */
-import { sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { Schema } from "effect";
 
 /*
@@ -36,10 +36,28 @@ export const member = sqliteTable("member", {
   createdAt: text("createdAt").notNull(),
 });
 
+/**
+ * An invitation to an organization, from its plugin. `role` may be empty
+ * where the plugin allows it; `status` is `pending`, `accepted`,
+ * `rejected` or `canceled`. Only read here: the sign-in system writes it.
+ */
+export const invitation = sqliteTable("invitation", {
+  id: text("id").primaryKey(),
+  organizationId: text("organizationId").notNull(),
+  email: text("email").notNull(),
+  role: text("role"),
+  status: text("status").notNull(),
+  expiresAt: text("expiresAt").notNull(),
+  createdAt: text("createdAt").notNull(),
+  inviterId: text("inviterId").notNull(),
+});
+
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   email: text("email").notNull(),
+  /** A boolean, which SQLite keeps as 1 or 0. */
+  emailVerified: integer("emailVerified").notNull(),
   createdAt: text("createdAt").notNull(),
 });
 

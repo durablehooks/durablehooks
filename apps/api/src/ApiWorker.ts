@@ -8,8 +8,19 @@
  * ingest from the API they talk to and are never told it another way; and
  * its own address, for the dashboard to tell `dh` (`--api-url`).
  *
+ * Invitations into a workspace (`Invitations`) are served only on a
+ * deployment that sends mail: elsewhere each of their endpoints answers 404
+ * `MailOff`. Their rules are `Access`'s; writing one is the sign-in
+ * system's, through its server API, as the person asking (the request's
+ * own credentials), since its own endpoints for them are not served
+ * (`Auth.ts`). Inviting, and sending an invitation again, is also limited
+ * per client address (`ClientLimits`): the sign-in system's limits cover
+ * only its own endpoints.
+ *
  * Every endpoint is behind `Authentication`, which asks `Principals.ts` who
- * is calling. Beside them it serves the sign-in system's own endpoints, and
+ * is calling, but one: `/v1/sign-in`, which says how this deployment signs
+ * people in (whether it sends mail, whether passkeys are offered), for a screen shown before anyone has
+ * signed in. Beside them it serves the sign-in system's own endpoints, and
  * `/device`, which sends a person on to the dashboard to approve
  * `dh login`; those are how a caller gets credentials, so they are not
  * behind it. Also beside them, and authenticated as the API is, is the
@@ -18,7 +29,10 @@
  * let in by a session cookie must come from the dashboard's origin
  * (`TrustedOrigins.ts`). A store that cannot answer for now
  * is a 503 with `Retry-After` (`Unavailable.ts`, `RetryAfter.ts`); one that
- * failed for good is a 500. This file is the wiring. Sign-in is on unless
+ * failed for good is a 500. An environment's secrets are the object's to
+ * keep: this Worker passes a secret on as it arrived, `Redacted`, says who
+ * set it (`SetBy.ts`), and sends every answer under a secret's path
+ * `no-store` (`NoStore.ts`). This file is the wiring. Sign-in is on unless
  * `DURABLEHOOKS_AUTH=false`, which `bun run dev` sets: with it off, every
  * request is `Anyone` and may reach any environment, which is right for a
  * stack that only its developer can reach and wrong anywhere else.
@@ -29,15 +43,25 @@ import {
   Api,
   Authentication,
   CurrentPrincipal,
+  DestinationSecret,
   defaultPageSize,
   defaultWindow,
   ServiceUnavailable,
+  SignInMethods,
+  TooManyRequests,
 } from "@durablehooks/api/Api";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
+import { checkOf, checksOf } from "@durablehooks/api/CheckAgain";
+import { refusedVerify } from "@durablehooks/api/SourcesVerify";
+import { receivedOf } from "@durablehooks/api/TestEvents";
+import { detailOf, pageOf } from "@durablehooks/api/Verdicts";
 import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
+import * as ClientLimitsD1 from "@durablehooks/d1/ClientLimitsD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
+import * as InvitationMailRepositoryD1 from "@durablehooks/d1/InvitationMailRepositoryD1";
+import * as InvitationRepositoryD1 from "@durablehooks/d1/InvitationRepositoryD1";
 import * as WorkspaceRepositoryD1 from "@durablehooks/d1/WorkspaceRepositoryD1";
 import {
   Environment,
@@ -46,15 +70,30 @@ import {
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import {
   Access,
   noEnvironment,
 } from "@durablehooks/tenancy/application/Access";
 import { ApiKeys } from "@durablehooks/tenancy/application/ApiKeys";
+import { ClientLimits } from "@durablehooks/tenancy/application/ClientLimits";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
+import { InvitationMails } from "@durablehooks/tenancy/application/InvitationMails";
+import { Invitations } from "@durablehooks/tenancy/application/Invitations";
+import { Mailer } from "@durablehooks/tenancy/application/Mailer";
+import { MailOff } from "@durablehooks/tenancy/application/SignUpAllowlist";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
+import type { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
 import { RuntimeContext, Stage } from "alchemy";
-import { Config, Effect, Layer, Option, Schema } from "effect";
+import {
+  Config,
+  DateTime,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Schema,
+} from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
 import {
   Etag,
@@ -65,10 +104,13 @@ import {
 } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { Auth, basePath } from "./Auth.ts";
+import { clientAddress } from "./ClientAddress.ts";
 import * as IngestOrigin from "./IngestOrigin.ts";
+import * as NoStore from "./NoStore.ts";
 import * as Principals from "./Principals.ts";
 import * as RelayUpgrade from "./RelayUpgrade.ts";
 import * as RetryAfter from "./RetryAfter.ts";
+import { setBy } from "./SetBy.ts";
 import { unavailable } from "./Unavailable.ts";
 import * as WebOrigin from "./WebOrigin.ts";
 
@@ -108,6 +150,14 @@ const named = Effect.serviceOption(Stage).pipe(
 );
 
 const isGone = Schema.is(EnvironmentGone);
+
+/** How many invitations one client address may send in a minute. */
+const invitesPerMinute = 10;
+
+/** What every invitation endpoint answers on a deployment with no mail. */
+const noInvitations = new MailOff({
+  message: "This deployment sends no mail, so it has no invitations.",
+});
 
 /** Whether requests must carry credentials. On unless explicitly turned off. */
 const signInRequired = Config.Boolean("DURABLEHOOKS_AUTH").pipe(
@@ -161,10 +211,91 @@ export default ApiWorker.make(
           .pipe(Effect.provide(RuntimeContext.phantom)),
     });
 
+    /**
+     * The request being answered, as the sign-in system reads a caller:
+     * its headers, which carry the session cookie or bearer token
+     * `Authentication` already accepted. An invitation is written as that
+     * person, by the sign-in system's own rules, after `Access` said yes.
+     */
+    const asCaller = <A, E>(
+      call: (headers: Headers) => Effect.Effect<A, E, RuntimeContext>,
+    ) =>
+      Effect.gen(function* () {
+        const request = yield* Effect.serviceOption(
+          HttpServerRequest.HttpServerRequest,
+        );
+        if (Option.isNone(request)) {
+          return yield* Effect.die(
+            new Error("an invitation is written only in answer to a request"),
+          );
+        }
+        return yield* call(new Headers(Object.entries(request.value.headers)));
+      }).pipe(Effect.provide(RuntimeContext.phantom));
+
+    // Invitations need mail, and the dashboard's address for their links.
+    const InvitationsLive: Layer.Layer<never, never, Access | ControlDatabase> =
+      Option.isSome(auth.mailer) && Option.isSome(web)
+        ? Invitations.layer.pipe(
+            Layer.provide(
+              InvitationRepositoryD1.layer({
+                invite: ({ organizationId, email, role }) =>
+                  asCaller((headers) =>
+                    auth.api.createInvitation({
+                      headers,
+                      body: { organizationId, email, role },
+                    }),
+                  ).pipe(
+                    // One pending for the address already: made by
+                    // someone else since the use case read what it replaces.
+                    Effect.mapError((error) =>
+                      error.body?.code ===
+                      "USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION"
+                        ? new InvitationRepositoryD1.AlreadyInvited()
+                        : error.body?.code === "INVALID_EMAIL"
+                          ? new InvitationRepositoryD1.AddressRefused()
+                          : error,
+                    ),
+                  ),
+                cancel: (invitationId) =>
+                  asCaller((headers) =>
+                    auth.api.cancelInvitation({
+                      headers,
+                      body: { invitationId },
+                    }),
+                  ),
+                accept: (invitationId) =>
+                  asCaller((headers) =>
+                    auth.api.acceptInvitation({
+                      headers,
+                      body: { invitationId },
+                    }),
+                  ),
+                reject: (invitationId) =>
+                  asCaller((headers) =>
+                    auth.api.rejectInvitation({
+                      headers,
+                      body: { invitationId },
+                    }),
+                  ),
+              }),
+            ),
+            Layer.provide(
+              InvitationMails.layer(web.value).pipe(
+                Layer.provide([
+                  InvitationMailRepositoryD1.layer,
+                  Layer.succeed(Mailer, auth.mailer.value),
+                ]),
+              ),
+            ),
+          )
+        : Layer.empty;
+
     const Tenancy = Layer.mergeAll(
       Workspaces.layer,
       Environments.layer,
       ApiKeys.layer,
+      InvitationsLive,
+      ClientLimitsD1.layer,
     ).pipe(
       Layer.provideMerge(Access.layer),
       Layer.provide(
@@ -237,6 +368,16 @@ export default ApiWorker.make(
       ),
     );
 
+    // Read by the dashboard before anyone signs in, so it is outside
+    // `Authentication`.
+    const signInMethods = new SignInMethods({
+      mail: auth.mail,
+      passkeys: auth.passkeys,
+    });
+    const signInGroup = HttpApiBuilder.group(Api, "signIn", (handlers) =>
+      handlers.handle("methods", () => Effect.succeed(signInMethods)),
+    );
+
     const workspaces = HttpApiBuilder.group(Api, "workspaces", (handlers) =>
       Effect.gen(function* () {
         const use = yield* Workspaces;
@@ -253,6 +394,101 @@ export default ApiWorker.make(
             Effect.flatMap(caller, (principal) =>
               use.members(principal, params.workspaceId),
             ).pipe(unavailable),
+          );
+      }),
+    );
+
+    const invitations = HttpApiBuilder.group(Api, "invitations", (handlers) =>
+      Effect.gen(function* () {
+        const on = yield* Effect.serviceOption(Invitations);
+        const limits = yield* ClientLimits;
+        /** Runs `f` on the use cases, or answers that there are none. */
+        const use = <A, E>(
+          f: (
+            use: Invitations["Service"],
+            principal: typeof CurrentPrincipal.Service,
+          ) => Effect.Effect<A, E>,
+        ) =>
+          unavailable(
+            Option.match(on, {
+              onNone: (): Effect.Effect<A, E | MailOff, CurrentPrincipal> =>
+                Effect.fail(noInvitations),
+              onSome: (invitations) =>
+                Effect.flatMap(caller, (principal) =>
+                  f(invitations, principal),
+                ),
+            }),
+          );
+        /**
+         * One more invitation mailed from this client address, unless it
+         * sent its ten this minute. An address not said is not counted.
+         */
+        const perClient = Effect.gen(function* () {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const address = clientAddress(request.headers["cf-connecting-ip"]);
+          if (Option.isNone(address) || Option.isNone(on)) {
+            return;
+          }
+          const taken = yield* limits.take(
+            `invite:${address.value}`,
+            yield* DateTime.now,
+            { window: Duration.minutes(1), max: invitesPerMinute },
+          );
+          if (!taken) {
+            return yield* new TooManyRequests({
+              message: "Too many invitations from here. Try again in a minute.",
+            });
+          }
+        }).pipe(unavailable);
+        return handlers
+          .handle("invite", ({ params, payload }) =>
+            Effect.andThen(
+              perClient,
+              use((invitations, principal) =>
+                invitations.invite(principal, params.workspaceId, payload),
+              ),
+            ),
+          )
+          .handle("pending", ({ params }) =>
+            use((invitations, principal) =>
+              invitations.pending(principal, params.workspaceId),
+            ),
+          )
+          .handle("sendAgain", ({ params }) =>
+            Effect.andThen(
+              perClient,
+              use((invitations, principal) =>
+                invitations.sendAgain(
+                  principal,
+                  params.workspaceId,
+                  params.invitationId,
+                ),
+              ),
+            ),
+          )
+          .handle("revoke", ({ params }) =>
+            use((invitations, principal) =>
+              invitations.revoke(
+                principal,
+                params.workspaceId,
+                params.invitationId,
+              ),
+            ),
+          )
+          .handle("read", ({ params }) =>
+            use((invitations, principal) =>
+              invitations.read(principal, params.invitationId),
+            ),
+          )
+          .handle("accept", ({ params }) =>
+            use((invitations, principal) =>
+              invitations.accept(principal, params.invitationId),
+            ),
+          )
+          .handle("decline", ({ params }) =>
+            use((invitations, principal) =>
+              invitations.decline(principal, params.invitationId),
+            ),
           );
       }),
     );
@@ -315,33 +551,55 @@ export default ApiWorker.make(
     const requests = HttpApiBuilder.group(Api, "requests", (handlers) =>
       Effect.gen(function* () {
         const onEnvironment = yield* reach;
-        return handlers
-          .handle("list", ({ params, query }) =>
-            onEnvironment(params, (object) =>
-              object.listRequests({
-                ...query,
-                limit: query.limit ?? defaultPageSize,
-              }),
-            ),
-          )
-          .handle("get", ({ params }) =>
-            onEnvironment(params, (object) =>
-              object.getRequest(params.requestId),
-            ),
-          )
-          .handle("deliveries", ({ params }) =>
-            onEnvironment(params, (object) =>
-              object.requestDeliveries(params.requestId),
-            ),
-          )
-          .handle("replay", ({ params, payload }) =>
-            onEnvironment(params, (object) =>
-              object.replayRequest(
-                params.requestId,
-                payload.destination ?? null,
+        // A request's verdict is kept with its check as JSON; the API
+        // types the check (`Verdicts.ts`).
+        return (
+          handlers
+            .handle("list", ({ params, query }) =>
+              onEnvironment(params, (object) =>
+                object
+                  .listRequests({
+                    ...query,
+                    limit: query.limit ?? defaultPageSize,
+                  })
+                  .pipe(Effect.flatMap(pageOf)),
               ),
-            ),
-          );
+            )
+            .handle("get", ({ params }) =>
+              onEnvironment(params, (object) =>
+                object
+                  .getRequest(params.requestId)
+                  .pipe(Effect.flatMap(detailOf)),
+              ),
+            )
+            .handle("deliveries", ({ params }) =>
+              onEnvironment(params, (object) =>
+                object.requestDeliveries(params.requestId),
+              ),
+            )
+            // Checking held requests again: the check is typed as a
+            // request's is (`CheckAgain.ts`).
+            .handle("verify", ({ params }) =>
+              onEnvironment(params, (object) =>
+                object
+                  .verifyRequest(params.requestId)
+                  .pipe(Effect.flatMap(checkOf)),
+              ),
+            )
+            .handle("verifyHeld", ({ params, payload }) =>
+              onEnvironment(params, (object) =>
+                object.verifyRequests(payload).pipe(Effect.flatMap(checksOf)),
+              ),
+            )
+            .handle("replay", ({ params, payload }) =>
+              onEnvironment(params, (object) =>
+                object.replayRequest(
+                  params.requestId,
+                  payload.destination ?? null,
+                ),
+              ),
+            )
+        );
       }),
     );
 
@@ -390,12 +648,22 @@ export default ApiWorker.make(
     const routing = HttpApiBuilder.group(Api, "routing", (handlers) =>
       Effect.gen(function* () {
         const onEnvironment = yield* reach;
+        // A source's `verify` the registry refuses is refused once the
+        // caller may reach the environment, naming the source, before the
+        // object is asked; the object checks too.
+        const checked = (definition: RoutingDefinition) =>
+          Option.match(refusedVerify(definition), {
+            onSome: Effect.fail,
+            onNone: () => Effect.void,
+          });
         return handlers
           .handle("get", ({ params }) =>
             onEnvironment(params, (object) => object.getRouting()),
           )
           .handle("apply", ({ params, payload }) =>
-            onEnvironment(params, (object) => object.applyRouting(payload)),
+            onEnvironment(params, (object) =>
+              Effect.andThen(checked(payload), object.applyRouting(payload)),
+            ),
           );
       }),
     );
@@ -406,6 +674,96 @@ export default ApiWorker.make(
         return handlers.handle("presence", ({ params }) =>
           onEnvironment(params, (object) => object.presence()),
         );
+      }),
+    );
+
+    /** A destination's secret as the API answers it. */
+    const destinationSecret = (revealed: {
+      readonly secret: DestinationSecret["secret"];
+      readonly record: SecretRecord;
+    }) =>
+      new DestinationSecret({
+        destination: revealed.record.name,
+        secret: revealed.secret,
+        lastFour: revealed.record.lastFour,
+        setAt: revealed.record.setAt,
+        setBy: revealed.record.setBy,
+      });
+
+    const secrets = HttpApiBuilder.group(Api, "secrets", (handlers) =>
+      Effect.gen(function* () {
+        const onEnvironment = yield* reach;
+        return handlers
+          .handle("list", ({ params }) =>
+            onEnvironment(params, (object) => object.listSecrets()),
+          )
+          .handle("setSource", ({ params, payload }) =>
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object.setSourceSecret({
+                  source: params.source,
+                  secret: payload.secret,
+                  keepPreviousSeconds: payload.keepPreviousSeconds ?? 0,
+                  setBy: setBy(who),
+                }),
+              ),
+            ),
+          )
+          .handle("removeSource", ({ params }) =>
+            onEnvironment(params, (object) =>
+              object.removeSourceSecret(params.source),
+            ),
+          )
+          .handle("revealDestination", ({ params }) =>
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object
+                  .revealDestinationSecret(params.destination, setBy(who))
+                  .pipe(Effect.map(destinationSecret)),
+              ),
+            ),
+          )
+          .handle("rollDestination", ({ params, payload }) =>
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object
+                  .rollDestinationSecret({
+                    destination: params.destination,
+                    keepPreviousSeconds: payload.keepPreviousSeconds ?? 0,
+                    setBy: setBy(who),
+                  })
+                  .pipe(Effect.map(destinationSecret)),
+              ),
+            ),
+          );
+      }),
+    );
+
+    const sources = HttpApiBuilder.group(Api, "sources", (handlers) =>
+      Effect.gen(function* () {
+        const onEnvironment = yield* reach;
+        return handlers
+          .handle("list", ({ params }) =>
+            onEnvironment(params, (object) => object.sources()),
+          )
+          .handle("test", ({ params, payload }) =>
+            onEnvironment(params, (object) =>
+              object
+                .testEvent({
+                  source: params.source,
+                  headers: payload.headers ?? {
+                    "content-type": "application/json",
+                  },
+                  body: new TextEncoder().encode(payload.body),
+                  fault: payload.fault ?? null,
+                })
+                .pipe(
+                  Effect.flatMap((received) =>
+                    receivedOf(received, payload.fault ?? null),
+                  ),
+                ),
+            ),
+          );
       }),
     );
 
@@ -445,12 +803,17 @@ export default ApiWorker.make(
         // on a tenant's relay.
         RelayUpgrade.layer(objects, principals, Option.toArray(web)),
         RetryAfter.layer,
+        NoStore.layer,
       ).pipe(
         Layer.provide([
           relay,
+          secrets,
+          sources,
           session,
+          signInGroup,
           addresses,
           workspaces,
+          invitations,
           environments,
           keys,
           requests,
@@ -468,5 +831,6 @@ export default ApiWorker.make(
     Effect.provide(Auth.layer),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
     Effect.provide(Cloudflare.SecretsStore.ReadSecretBinding),
+    Effect.provide(Cloudflare.Email.SendBinding),
   ),
 );

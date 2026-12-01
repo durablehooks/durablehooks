@@ -2,7 +2,7 @@ import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Locator } from "@effect/ui/testing";
+import { Locator, Scene } from "@effect/ui/testing";
 import { Effect } from "effect";
 import { Filter, FilterEvents } from "#ui/filter";
 import type { Freshness } from "../../src/app/domain/WatchRules.ts";
@@ -34,6 +34,29 @@ const open = (
   });
 
 describe("RequestsPage", () => {
+  it.effect(
+    "keeps the verification filter on a phone while it narrows the list, so it can be cleared",
+    () =>
+      Effect.gen(function* () {
+        const verificationFilter = (s: { readonly view: unknown }) =>
+          Scene.children(s.view as never, Filter).find(
+            (child) => child.key === "verification",
+          )?.props as { readonly hideBelow?: string } | undefined;
+        const narrowed = yield* open({ verification: "failed" });
+        narrowed.loaded("routing", routing).loaded("page", {
+          items: [],
+          next: null,
+        });
+        expect(verificationFilter(narrowed)?.hideBelow).toBeUndefined();
+        const any = yield* open();
+        any.loaded("routing", routing).loaded("page", {
+          items: [],
+          next: null,
+        });
+        expect(verificationFilter(any)?.hideBelow).toBe("sm");
+      }),
+  );
+
   it.effect(
     "says Live, with its pulse, only while what happens is pushed, and otherwise what is true",
     () =>

@@ -4,11 +4,12 @@
  * the status it was given, and a webhook's send ends too. A replay
  * answered 2xx is accepted whatever its body does, and ingest's 200 says
  * whether its answer was cut off or came whole and wrong. Only a 200 names
- * a request, whatever another status's body holds.
+ * a request, whatever another status's body holds, and a 401, which holds
+ * the one it names. A destination's signing secret is read as a secret.
  */
 import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
-import { Effect, Fiber, Layer } from "effect";
+import { Effect, Fiber, Layer, Redacted } from "effect";
 import { FetchHttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 import * as ServiceHttp from "../src/adapters/ServiceHttp.ts";
@@ -185,5 +186,96 @@ it.effect(
           deliveryIds: null,
         });
       }
+    }),
+);
+
+it.effect(
+  "ingest's 401 names the request it stored and held, which the API is then asked of",
+  () =>
+    Effect.gen(function* () {
+      const held = yield* Effect.provide(
+        Effect.flatMap(Service, (service) =>
+          service.send("https://in.example.test/in/x/forged", webhook),
+        ),
+        answering(
+          '{"id":"req_9","error":"The webhook\'s signature could not be verified."}',
+          401,
+        ),
+      );
+      expect(held).toEqual({
+        status: 401,
+        error: "The webhook's signature could not be verified.",
+        answer: "read",
+        requestId: "req_9",
+        deliveryIds: null,
+      });
+    }),
+);
+
+it.effect(
+  "a destination's signing secret is read as a secret, and a request's verdict as the API says it",
+  () =>
+    Effect.gen(function* () {
+      const secret = yield* Effect.provide(
+        Effect.flatMap(Service, (service) =>
+          service.destinationSecret("verified"),
+        ),
+        answering(
+          '{"destination":"verified","secret":"whsec_abc","lastFour":"_abc","setAt":"2026-12-01T00:00:00.000Z","setBy":"key"}',
+        ),
+      );
+      expect(Redacted.isRedacted(secret)).toBe(true);
+      expect(Redacted.value(secret)).toBe("whsec_abc");
+      const request = yield* Effect.provide(
+        Effect.flatMap(Service, (service) => service.request("req_9")),
+        answering(
+          '{"id":"req_9","body":"e30=","verification":{"status":"failed","mode":"enforce","reason":"NoMatch","scheme":"stripe","check":{}}}',
+        ),
+      );
+      expect(request.verification).toMatchObject({
+        status: "failed",
+        mode: "enforce",
+        reason: "NoMatch",
+      });
+      // A service from before verdicts says nothing of one.
+      const before = yield* Effect.provide(
+        Effect.flatMap(Service, (service) => service.request("req_9")),
+        answering('{"id":"req_9"}'),
+      );
+      expect(before.verification).toBeNull();
+    }),
+);
+
+it.effect(
+  "a destination's secret answered in a shape Acme cannot read is never quoted in the error",
+  () =>
+    Effect.gen(function* () {
+      for (const body of [
+        '{"secret":whsec_leaked}',
+        '{"secret":["whsec_leaked"]}',
+      ]) {
+        const error = yield* Effect.provide(
+          Effect.flip(
+            Effect.flatMap(Service, (service) =>
+              service.destinationSecret("verified"),
+            ),
+          ),
+          answering(body),
+        );
+        expect(error.message).toContain("could not be read");
+        expect(error.message).not.toContain("whsec_leaked");
+      }
+    }),
+);
+
+it.effect(
+  "an endpoint a service from before does not have fails with its 404",
+  () =>
+    Effect.gen(function* () {
+      const missing = yield* Effect.provide(
+        Effect.flatMap(Service, (service) => Effect.flip(service.secrets)),
+        answering('{"_tag":"RouteNotFound"}', 404),
+      );
+      expect(missing.status).toBe(404);
     }),
 );

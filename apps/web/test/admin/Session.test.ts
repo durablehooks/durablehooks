@@ -5,6 +5,7 @@
  * query would have had, and sent what a person would do.
  */
 import { describe, expect } from "bun:test";
+import { OperatorSignInMethods } from "@durablehooks/api/AdminApi";
 import { CanaryEventId } from "@durablehooks/api/Canary";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
@@ -32,10 +33,13 @@ import * as Failure from "../../src/admin/services/Failure.ts";
 import { SignInRefused } from "../../src/admin/services/SignIn.ts";
 import { now, operator } from "./fixtures.ts";
 
+const passkeysOff = new OperatorSignInMethods({ passkeys: false });
+
 describe("SignInPage", () => {
   it.effect("sends the address and the password, redacted", () =>
     Effect.gen(function* () {
       const story = yield* Story.make(SignInPageNoDeps, {});
+      story.loaded("methods", passkeysOff);
       story
         .send(
           SignInPageMessage.SubmittedForm({
@@ -53,7 +57,7 @@ describe("SignInPage", () => {
         SignInPageMessage.FailedSignIn({ message: refused }),
       );
       // Nothing typed is kept: only what went wrong.
-      expect(story.model).toEqual({ error: refused });
+      expect(story.model).toEqual({ error: refused, passkeyError: null });
     }),
   );
 
@@ -79,6 +83,7 @@ describe("SignInPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(SignInPageNoDeps, {});
+        s.loaded("methods", passkeysOff);
 
         s.expect(Locator.text("Sign in to the control plane")).toExist();
         s.expect(Locator.text("Control plane")).toExist();

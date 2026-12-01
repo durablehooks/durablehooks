@@ -4,48 +4,55 @@
  * API, at the origin the API says ingest is served at, so there is no
  * address of ingest's to give. What to send, from the flags, is decided in
  * `Send.ts`; this module makes the request and reads the answer.
+ *
+ * Ingest answers only that a webhook was held, so the request is read back
+ * through the API to say its verdict: why one was held (exiting 1, as any
+ * refusal does), that one was verified, or that one failed and was
+ * delivered anyway. A read that fails leaves it unsaid, and for a held one
+ * says how to read it.
  */
+import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { SourceName } from "@durablehooks/routing/domain/Names";
-import { Console, DateTime, Effect, FileSystem, Option, Schema } from "effect";
+import { Console, DateTime, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import {
   HttpClient,
   type HttpClientError,
   HttpClientRequest,
 } from "effect/http";
-import { client, environmentOf, sessionEnded, show, target } from "../Dh.ts";
+import * as Body from "../Body.ts";
+import {
+  type ApiClient,
+  client,
+  dh,
+  environmentOf,
+  sessionEnded,
+  show,
+  target,
+} from "../Dh.ts";
 import * as Ingest from "../Ingest.ts";
 import * as Send from "../Send.ts";
 import * as Unavailable from "../Unavailable.ts";
+import * as VerdictFormat from "../VerdictFormat.ts";
 
 const decodeAccepted = Schema.decodeUnknownEffect(Send.Accepted);
 const decodeRefused = Schema.decodeUnknownOption(Send.Refused);
+const decodeHeld = Schema.decodeUnknownOption(Send.Held);
 
-/** The bytes `-d` names, or the sample when there is no `-d`. */
-const bodyOf = Effect.fnUntraced(function* (
-  source: Send.BodySource,
-  name: SourceName,
-) {
-  switch (source._tag) {
-    case "Sample":
-      return new TextEncoder().encode(Send.sample(name, yield* DateTime.now));
-    case "Text":
-      return new TextEncoder().encode(source.text);
-    case "Stdin":
-      return yield* Effect.promise(() => Bun.stdin.bytes());
-    case "File": {
-      const fs = yield* FileSystem.FileSystem;
-      return yield* fs.readFile(source.path).pipe(
-        Effect.mapError(
-          () =>
-            new Send.SendUsage({
-              message: `-d @${source.path}: there is no file there that can be read.`,
-            }),
-        ),
-      );
-    }
-  }
-});
+/**
+ * A request's verdict, read back through the API: `None` when it could
+ * not be read (no access to read requests, say), which leaves it unsaid.
+ */
+const verdictOf = (
+  api: ApiClient,
+  environmentId: EnvironmentId,
+  requestId: RequestId,
+) =>
+  api.requests.get({ params: { environmentId, requestId } }).pipe(
+    Effect.map((request) => Option.fromNullishOr(request.verification)),
+    Effect.orElseSucceed(() => Option.none()),
+  );
 
 export const send = Command.make(
   "send",
@@ -75,9 +82,9 @@ export const send = Command.make(
     const where = yield* target;
     const environmentId = yield* environmentOf(where);
     const headers = yield* Effect.fromResult(Send.headers(header));
-    const body = yield* bodyOf(
+    const body = yield* Body.read(
       Send.bodySource(Option.getOrUndefined(data)),
-      source,
+      Effect.map(DateTime.now, (now) => Send.sample(source, now)),
     );
     const api = yield* client;
     const origin = yield* Ingest.originOf(api);
@@ -121,6 +128,18 @@ export const send = Command.make(
     const answer = yield* response.json.pipe(
       Effect.catch(() => Effect.succeed(undefined)),
     );
+    const held = response.status === 401 ? decodeHeld(answer) : Option.none();
+    if (Option.isSome(held)) {
+      const { id, error } = held.value;
+      const verdict = yield* verdictOf(api, environmentId, id);
+      return yield* new Send.IngestRefused({
+        message: Option.match(verdict, {
+          onNone: () => VerdictFormat.heldUnread(id, error),
+          onSome: (verification) =>
+            VerdictFormat.heldAtIngest(id, verification),
+        }),
+      });
+    }
     if (response.status !== 200) {
       const said = Option.match(decodeRefused(answer), {
         onNone: () => "",
@@ -131,12 +150,16 @@ export const send = Command.make(
       });
     }
     const accepted = yield* decodeAccepted(answer).pipe(Effect.orDie);
+    // Only a person is told the verdict: `--json` is ingest's answer.
+    const verdict = (yield* dh).json
+      ? Option.none()
+      : yield* verdictOf(api, environmentId, accepted.id);
     yield* show(Send.Accepted, accepted, (shown) =>
-      Send.accepted(shown, source),
+      Send.accepted(shown, source, Option.getOrNull(verdict)),
     );
   }, sessionEnded),
 ).pipe(
   Command.withDescription(
-    "Send a webhook to the environment, as a provider would, and say what became of it",
+    "Send a webhook to the environment, as a provider would, and say what became of it: its verdict when its source verifies, and why it was held",
   ),
 );

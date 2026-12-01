@@ -108,6 +108,11 @@ export const arrivals = sqliteTable(
     answeredStatus: integer("answered_status").notNull(),
     answeredDelaySeconds: integer("answered_delay_seconds").notNull(),
     repeats: integer("repeats").notNull().default(0),
+    /**
+     * `ArrivedSignatures`, as JSON, for an event whose source the service
+     * verifies; `NULL` for any other.
+     */
+    signatures: text("signatures"),
   },
   // One row per attempt of a delivery: a repeat counts up `repeats`. The
   // event's arrivals are read by its prefix.
@@ -118,10 +123,15 @@ export const arrivals = sqliteTable(
   ],
 );
 
-/** When Acme last sent (`sent`) and last checked (`checked`). */
+/**
+ * When Acme last sent (`sent`) and last checked (`checked`); and, as
+ * `note:<scenario>`, why a scenario is not being sent now, said when it
+ * was last decided (`note`, `NULL` once it is sent again).
+ */
 export const heartbeat = sqliteTable("heartbeat", {
   name: text("name").primaryKey(),
   at: integer("at").notNull(),
+  note: text("note"),
 });
 
 export const relations = defineRelations({ events, arrivals, heartbeat });

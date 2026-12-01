@@ -4,13 +4,17 @@ description: durablehooks.config.ts, the file dh apply makes an environment's ro
 ---
 
 The config file states an environment's [routing](/docs/routing): its
-destinations and its connections. `dh apply` reads it, checks it, and makes
-it the routing of the environment `dh` acts on.
+destinations, its connections, and how its sources are verified. `dh apply`
+reads it, checks it, and makes it the routing of the environment `dh` acts
+on.
 
 ```ts [durablehooks.config.ts]
 import { defineConfig } from "durablehooks/config";
 
 export default defineConfig({
+  sources: {
+    stripe: { verify: "stripe" },
+  },
   destinations: {
     app: { url: "https://example.com/webhooks" },
     audit: { url: "https://audit.example.com/in", timeoutSeconds: 10 },
@@ -21,6 +25,35 @@ export default defineConfig({
   ],
 });
 ```
+
+## Sources
+
+`sources` is optional. Each key is a source's name, and says how that
+source's webhooks are [verified](/docs/verifying-signatures). A source
+needs no entry to be connected, and an entry needs no connection.
+
+| Field    | What it says                                                                       |
+| -------- | ---------------------------------------------------------------------------------- |
+| `verify` | How its webhooks are checked. Left out, they are not checked, and nothing is held. |
+
+`verify` is one of:
+
+- a provider's name: `"stripe"`, `"github"`, `"shopify"`,
+  `"standard-webhooks"`, `"svix"` or `"gitlab"`;
+- a provider, with how it is run: `{ as: "stripe", mode: "report" }`.
+  `mode` is `"enforce"` (the default: what fails is held) or `"report"`
+  (what fails is delivered anyway, marked as failed). `toleranceSeconds`,
+  a whole number of seconds from 1, changes how far from its arrival a
+  signed time may be, for the providers that sign one (`stripe`,
+  `standard-webhooks`, `svix`; 300 if left out);
+- a pattern written out, for a sender none of those covers:
+  `{ as: "hmac", algorithm, encoding, signature, signed, ... }`,
+  `{ as: "token", header }` or `{ as: "basic" }`, each with an optional
+  `mode`. Their settings are in
+  [Verifying signatures](/docs/verifying-signatures#a-sender-of-your-own).
+
+The file never holds a secret: a source's secret is set in the dashboard,
+or with `dh secrets set`.
 
 ## Destinations
 
@@ -40,7 +73,8 @@ Each key of `destinations` is a destination's name.
 | `destination` | One of the names under `destinations`. |
 
 Source and destination names are lower-case letters, digits, `-` and `_`,
-start with a letter or a digit, and are at most 63 characters long.
+start with a letter or a digit, and are at most 63 characters long, under
+`sources` as in connections.
 
 ## What is checked
 
@@ -49,10 +83,22 @@ defined is an error in your editor. `dh apply` checks the file again, the
 way the environment will, and refuses the whole file, changing nothing,
 when:
 
+- it sets a key the file does not take, anywhere: `source` for `sources`,
+  `verfiy` in a source, `timeoutSecond` in a destination, or a misspelt
+  setting inside `verify`. Each is named, with where it is and the keys
+  that can be set there, since a key dropped without a word would leave a
+  source unverified or a destination on the default timeout. The service
+  refuses such a key in a source too, whatever client applies the
+  routing;
 - a destination's `url` is not `http` or `https`;
 - a `timeoutSeconds` is not a whole number from 1 to 30;
 - a connection names a destination that is not defined;
-- a connection is listed twice.
+- a connection is listed twice;
+- a source's name is not well formed;
+- a source's `verify` names no provider or pattern, or its settings do not
+  hold together (an HMAC that does not sign the body, say, or a
+  `toleranceSeconds` for a provider that signs no time). The refusal names
+  the source and says what is wrong.
 
 ## Applying it
 

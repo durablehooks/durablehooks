@@ -66,6 +66,8 @@ app answered.
 
 - [Receiving webhooks](/docs/receiving): what a provider is answered, and
   the limits.
+- [Verifying signatures](/docs/verifying-signatures): check that each
+  webhook came from its provider, and hold back what did not.
 - [Deliveries](/docs/deliveries): what each status means.
 - [Inspecting requests](/docs/inspecting): the Requests list, its filters,
   and the Overview's numbers.

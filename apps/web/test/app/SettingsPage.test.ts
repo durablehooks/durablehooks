@@ -5,10 +5,11 @@
  * and what it asks for.
  */
 import { describe, expect } from "bun:test";
+import { SignInMethods } from "@durablehooks/api/Api";
 import { it } from "@durablehooks/testing/it";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
 import { Member } from "@durablehooks/tenancy/domain/Member";
-import { Router } from "@effect/ui";
+import { Component, Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { DateTime, Effect, Redacted, Schema } from "effect";
@@ -23,7 +24,14 @@ import {
   KeysSectionNoDeps,
   RevokeKey,
 } from "../../src/app/pages/settings/KeysSection.ts";
-import { SettingsPageNoDeps } from "../../src/app/pages/settings/SettingsPage.ts";
+import {
+  methodsUnread,
+  ReadMethodsAgain,
+  SettingsPageMessage,
+  SettingsPageNoDeps,
+} from "../../src/app/pages/settings/SettingsPage.ts";
+import { SignInMethodsTag } from "../../src/app/queries/tags.ts";
+import { Failure } from "../../src/app/services/Failure.ts";
 import { AppRoute, type SettingsSection } from "../../src/app/routes.ts";
 import { environment, environmentId, now, workspace } from "./fixtures.ts";
 
@@ -47,11 +55,13 @@ describe("SettingsPage", () => {
         environment: production,
         environments: [production, staging],
       },
+      viewerId: "user_1",
     });
 
   it.effect("lists the workspace's members with their roles", () =>
     Effect.gen(function* () {
       const s = yield* open("members");
+      s.loaded("methods", new SignInMethods({ mail: false, passkeys: false }));
       s.loaded("members", [
         new Member({
           userId: Schema.decodeUnknownSync(Member.fields.userId)("user_1"),
@@ -77,6 +87,7 @@ describe("SettingsPage", () => {
   it.effect("says the environment's address and where it belongs", () =>
     Effect.gen(function* () {
       const s = yield* open("general");
+      s.loaded("methods", new SignInMethods({ mail: false, passkeys: false }));
 
       s.expect(Locator.text("production")).toExist();
       s.expect(Locator.text(`${ingest}/<source>`)).toExist();
@@ -91,11 +102,76 @@ describe("SettingsPage", () => {
         now,
         ingest,
         place: null,
+        viewerId: null,
       });
 
       s.expect(Locator.text("Local environment")).toExist();
       s.expect(HtmlLocator.role("link", { name: "API keys" })).toBeAbsent();
       s.expect(Locator.text(`${ingest}/<source>`)).toExist();
+    }),
+  );
+
+  const owner = new Member({
+    userId: Schema.decodeUnknownSync(Member.fields.userId)("user_1"),
+    name: "Mara Lind",
+    email: "mara@acme.test",
+    role: "owner",
+    joinedAt: DateTime.makeUnsafe("2026-11-03T09:00:00Z"),
+  });
+  const unreachable = new Failure({
+    reason: "unreachable",
+    message: "Durablehooks could not be reached. Try again.",
+  });
+
+  it.effect(
+    "says so when what the deployment offers could not be read, and does not pretend it is off",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open("members");
+        s.loadFailed("methods", unreachable);
+        s.loaded("members", [owner]);
+
+        s.expect(HtmlLocator.role("alert")).toHaveText(
+          new RegExp(methodsUnread),
+        );
+        s.expect(HtmlLocator.role("button", { name: "Try again" })).toExist();
+        // The members are still listed; the invitations are not drawn.
+        s.expect(Locator.text("Mara Lind")).toExist();
+        s.expect(Locator.text("Your account")).toBeAbsent();
+      }),
+  );
+
+  it.effect("says nothing of it when the answer is that both are off", () =>
+    Effect.gen(function* () {
+      const s = yield* open("members");
+      s.loaded("methods", new SignInMethods({ mail: false, passkeys: false }));
+      s.loaded("members", [owner]);
+
+      s.expect(HtmlLocator.role("alert")).toBeAbsent();
+      s.expect(HtmlLocator.role("button", { name: "Try again" })).toBeAbsent();
+    }),
+  );
+
+  it.effect("reads it again when asked to", () =>
+    Effect.gen(function* () {
+      const story = yield* Story.make(SettingsPageNoDeps, {
+        route: AppRoute.Settings({ params, search: { section: "members" } }),
+        now,
+        ingest,
+        place: {
+          workspace: workspace(),
+          environment: production,
+          environments: [production],
+        },
+        viewerId: "user_1",
+      });
+      story.loadFailed("methods", unreachable);
+      story.loaded("members", [owner]);
+      story
+        .send(SettingsPageMessage.ClickedReadMethods())
+        .expectExact(ReadMethodsAgain);
+      expect(story.pending[0]?.command.invalidates).toEqual([SignInMethodsTag]);
+      story.resolve(ReadMethodsAgain, Component.noop);
     }),
   );
 });

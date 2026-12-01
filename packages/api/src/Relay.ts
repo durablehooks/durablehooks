@@ -52,6 +52,7 @@ import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ListenerId } from "@durablehooks/delivery/domain/ListenerId";
 import { MachineName } from "@durablehooks/delivery/domain/MachineName";
 import { RoutingEvent } from "@durablehooks/routing/domain/RoutingEvent";
+import { SecretEvent } from "@durablehooks/signatures/domain/SecretEvent";
 import { Option, Schema, SchemaTransformation } from "effect";
 
 /** The version of this protocol, as `Connect` carries it. */
@@ -330,12 +331,19 @@ export type WatchDown = typeof WatchDown.Type;
 /** A frame to a watcher, as the text message that carries it. */
 export const WatchFrame = Schema.fromJsonString(Schema.toCodecJson(WatchDown));
 
-/** An event a change can carry that this build knows. */
-export type KnownEvent = DeliveryEvent | RoutingEvent;
+/**
+ * An event a change can carry that this build knows. A secret's events
+ * name it by its last four, never the secret (`SecretEvent`).
+ */
+export type KnownEvent = DeliveryEvent | RoutingEvent | SecretEvent;
 
 const decodeKnown = Schema.decodeUnknownOption(
   Schema.toCodecJson(
-    Schema.Union([...DeliveryEvent.members, ...RoutingEvent.members]),
+    Schema.Union([
+      ...DeliveryEvent.members,
+      ...RoutingEvent.members,
+      ...SecretEvent.members,
+    ]),
   ),
 );
 

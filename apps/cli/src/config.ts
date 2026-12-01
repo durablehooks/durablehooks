@@ -2,10 +2,11 @@
  * What a Durablehooks config file is written with.
  *
  * A config states an environment's routing: where webhooks are sent on to
- * (`destinations`) and which source goes where (`connections`). A source
- * needs no declaration: it is the first segment of the path a sender posts
- * to, so webhooks posted to `/in/<environment>/stripe` are the source
- * `stripe`.
+ * (`destinations`), which source goes where (`connections`), and how a
+ * source's webhooks are verified (`sources`). A source needs no
+ * declaration: it is the first segment of the path a sender posts to, so
+ * webhooks posted to `/in/<environment>/stripe` are the source `stripe`.
+ * It is under `sources` only to say how it is verified.
  *
  * **Example** (`durablehooks.config.ts`)
  *
@@ -13,6 +14,9 @@
  * import { defineConfig } from "durablehooks/config"
  *
  * export default defineConfig({
+ *   sources: {
+ *     stripe: { verify: "stripe" },
+ *   },
  *   destinations: {
  *     app: { url: "http://localhost:3000/webhooks/stripe", via: "listen" },
  *     audit: { url: "https://audit.example.com/in", timeoutSeconds: 10 },
@@ -26,8 +30,41 @@
  *
  * `dh apply` reads the file, checks it, and makes it the environment's
  * routing. Here `audit` is sent to from Cloudflare, and `app` by the machine
- * running `dh listen`, on that machine.
+ * running `dh listen`, on that machine, and a webhook from `stripe` is
+ * delivered only if it carries Stripe's signature, made with the secret
+ * `dh secrets set stripe` was given.
+ *
+ * What `verify` may say is the registry's (`Presets.Verify`), so every
+ * preset's name is offered as it is typed, and a new preset needs no
+ * change here.
  */
+import type * as Presets from "@durablehooks/signatures/domain/Presets";
+
+/**
+ * How a source's webhooks are verified: one of
+ *
+ * - a preset's name, such as `"stripe"`, `"github"`, `"shopify"`,
+ *   `"standard-webhooks"`, `"svix"` or `"gitlab"`;
+ * - a preset, with how it is run: `{ as: "stripe", mode: "report" }`, or
+ *   `toleranceSeconds` for one that signs a timestamp;
+ * - a pattern written out, for a sender no preset names:
+ *   `{ as: "hmac", algorithm, encoding, signature, signed, ... }`,
+ *   `{ as: "token", header }` or `{ as: "basic" }`.
+ *
+ * `mode` is `"enforce"` when absent: a webhook that fails is stored, given
+ * no delivery, and its sender answered 401. `"report"` records the verdict
+ * and delivers it anyway, to turn verification on for a live source
+ * without holding anything back.
+ */
+export type VerifyConfig = (typeof Presets.Verify)["Encoded"];
+
+export interface SourceConfig {
+  /**
+   * How its webhooks are verified, with the secret set by
+   * `dh secrets set <source>`: never in this file. Absent: not verified.
+   */
+  readonly verify?: VerifyConfig;
+}
 
 export interface DestinationConfig {
   /**
@@ -68,6 +105,12 @@ export interface ConnectionConfig<Destination extends string> {
 }
 
 export interface Config<Destination extends string = string> {
+  /**
+   * Sources by name, the first segment of the ingest path: lower-case
+   * letters, digits, `-` or `_`. Only to say how one is verified: a source
+   * needs no entry to be connected, and an entry needs no connection.
+   */
+  readonly sources?: Readonly<Record<string, SourceConfig>>;
   /** Destinations by name. Lower-case letters, digits, `-` or `_`. */
   readonly destinations: Readonly<Record<Destination, DestinationConfig>>;
   readonly connections: ReadonlyArray<ConnectionConfig<NoInfer<Destination>>>;

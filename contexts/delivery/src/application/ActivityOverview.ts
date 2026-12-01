@@ -1,12 +1,14 @@
 /**
  * The use case behind the overview: what an environment received and
- * delivered over the last hour, day or week, read from its counts.
+ * delivered over the last hour, day or week, read from its counts; and
+ * behind the sources' rows, the verdicts on each source's webhooks over
+ * the last day (`verdicts`).
  *
  * It reads a bounded number of small rows whatever the environment's
  * traffic, so it is safe to ask for often.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { Context, DateTime, Duration, Effect, Layer } from "effect";
+import { Context, DateTime, Duration, Effect, Layer, Option } from "effect";
 import * as Stats from "../domain/Stats.ts";
 import {
   Activity,
@@ -14,7 +16,17 @@ import {
   type SourceActivity,
 } from "./Activity.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
+import { RequestRepository } from "./RequestRepository.ts";
+import {
+  heldCountCap,
+  seenSourcesCap,
+  type SourceVerdictCounts,
+  SourceVerdicts,
+} from "./SourceVerdicts.ts";
 import { StatsRepository } from "./StatsRepository.ts";
+
+/** The window `verdicts` counts over: a day, as the overview's day is. */
+export const verdictsWindow: Stats.Window = "24h";
 
 export class ActivityOverview extends Context.Service<
   ActivityOverview,
@@ -23,6 +35,20 @@ export class ActivityOverview extends Context.Service<
     readonly over: (
       window: Stats.Window,
     ) => Effect.Effect<Activity, PersistenceError>;
+
+    /**
+     * The verdicts on each source's webhooks over the day that ends now
+     * (`verdictsWindow`), when each last failed, and how many of each
+     * source's requests are held now. One entry per source
+     * named in `sources` (what the caller knows of, whether or not
+     * anything came from it), and per source anything came from in the
+     * day up to `seenSourcesCap` of the rest, the busiest first, by name;
+     * how many more there are is `unlisted`. Each entry is two reads, so
+     * names a sender chose cost no more than the cap.
+     */
+    readonly verdicts: (
+      sources: ReadonlyArray<string>,
+    ) => Effect.Effect<SourceVerdicts, PersistenceError>;
   }
 >()("@durablehooks/delivery/application/ActivityOverview") {
   static readonly layer = Layer.effect(
@@ -30,6 +56,7 @@ export class ActivityOverview extends Context.Service<
     Effect.gen(function* () {
       const stats = yield* StatsRepository;
       const deliveries = yield* DeliveryRepository;
+      const requests = yield* RequestRepository;
 
       const over = Effect.fn("ActivityOverview.over")(function* (
         window: Stats.Window,
@@ -51,6 +78,7 @@ export class ActivityOverview extends Context.Service<
           until: from,
         });
         const settled = yield* stats.settledByStep(range, step);
+        const held = yield* stats.heldByStep(range, step);
         const bySource = yield* stats.settledBySource(range);
         const byDestination = yield* stats.settledByDestination(range);
         const durations = yield* stats.durations(range);
@@ -58,6 +86,9 @@ export class ActivityOverview extends Context.Service<
 
         const settledAt = new Map(
           settled.map((row) => [DateTime.toEpochMillis(row.at), row]),
+        );
+        const heldAt = new Map(
+          held.map((row) => [DateTime.toEpochMillis(row.at), row.held]),
         );
         const steps: Array<ActivityStep> = [];
         for (
@@ -71,6 +102,7 @@ export class ActivityOverview extends Context.Service<
             delivered: row?.delivered ?? 0,
             failed: row?.failed ?? 0,
             retried: row?.retried ?? 0,
+            held: heldAt.get(DateTime.toEpochMillis(at)) ?? 0,
           });
         }
 
@@ -79,6 +111,7 @@ export class ActivityOverview extends Context.Service<
           sources.get(source) ?? {
             source,
             received: 0,
+            held: 0,
             delivered: 0,
             failed: 0,
             retried: 0,
@@ -87,6 +120,7 @@ export class ActivityOverview extends Context.Service<
           sources.set(row.source, {
             ...sourceNamed(row.source),
             received: row.received,
+            held: row.held,
           });
         }
         for (const row of bySource) {
@@ -110,6 +144,7 @@ export class ActivityOverview extends Context.Service<
           stepMillis,
           received: sum(received.map((row) => row.received)),
           receivedBefore: sum(receivedBefore.map((row) => row.received)),
+          held: sum(received.map((row) => row.held)),
           delivered: sum(steps.map((step) => step.delivered)),
           failed: sum(steps.map((step) => step.failed)),
           retried: sum(steps.map((step) => step.retried)),
@@ -129,7 +164,84 @@ export class ActivityOverview extends Context.Service<
         });
       });
 
-      return ActivityOverview.of({ over });
+      const verdicts = Effect.fn("ActivityOverview.verdicts")(function* (
+        named: ReadonlyArray<string>,
+      ) {
+        const { from, until } = Stats.span(verdictsWindow, yield* DateTime.now);
+        const counted = yield* stats.receivedBySource({ from, until });
+        const bySource = new Map<
+          string,
+          Omit<SourceVerdictCounts, "lastFailure" | "heldNow">
+        >();
+        for (const name of named) {
+          bySource.set(name, {
+            source: name,
+            received: 0,
+            verified: 0,
+            failed: 0,
+            held: 0,
+            unchecked: 0,
+          });
+        }
+        const asked = new Set(named);
+        // A request whose path named no source is no source's.
+        const seen = counted.flatMap((row) =>
+          row.source === null ? [] : [{ ...row, source: row.source }],
+        );
+        const others = seen
+          .filter((row) => !asked.has(row.source))
+          .sort(
+            (a, b) =>
+              b.received - a.received ||
+              (a.source < b.source ? -1 : a.source > b.source ? 1 : 0),
+          );
+        const listed = new Set([
+          ...asked,
+          ...others.slice(0, seenSourcesCap).map((row) => row.source),
+        ]);
+        for (const row of seen) {
+          if (listed.has(row.source)) {
+            bySource.set(row.source, {
+              source: row.source,
+              received: row.received,
+              verified: row.verified,
+              failed: row.failed,
+              held: row.held,
+              unchecked: Math.max(0, row.received - row.verified - row.failed),
+            });
+          }
+        }
+        const sources = yield* Effect.forEach(
+          [...bySource.values()].sort((a, b) =>
+            a.source < b.source ? -1 : a.source > b.source ? 1 : 0,
+          ),
+          (counts) =>
+            Effect.gen(function* () {
+              const last = yield* requests.lastFailure(counts.source);
+              // One more than the cap says whether there are more.
+              const held = yield* requests.heldCount({
+                source: counts.source,
+                limit: heldCountCap + 1,
+              });
+              return {
+                ...counts,
+                lastFailure: Option.getOrNull(last),
+                heldNow: {
+                  count: Math.min(held, heldCountCap),
+                  more: held > heldCountCap,
+                },
+              };
+            }),
+        );
+        return new SourceVerdicts({
+          from,
+          until,
+          sources,
+          unlisted: Math.max(0, others.length - seenSourcesCap),
+        });
+      });
+
+      return ActivityOverview.of({ over, verdicts });
     }),
   );
 }

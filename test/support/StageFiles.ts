@@ -297,6 +297,29 @@ export const unclaimedSince = (
   return found;
 };
 
+/**
+ * Where the local `send_email` simulator writes every message it is given:
+ * `local/email/`, the text of a message under `text/` and its HTML under
+ * `html/`, each in a file with a random name. The folder is the runtime's,
+ * not a stage's, and no file in it names the stage that wrote it, so
+ * `footprint` cannot find them: a caller compares `mails` before and after.
+ */
+export const mailFolder = (root: string = alchemy): string =>
+  join(root, "local", "email");
+
+/** Every file and folder under the mail folder now, the folder included. */
+export const mails = (root: string = alchemy): ReadonlySet<string> => {
+  const found = new Set<string>();
+  const walk = (path: string) => {
+    found.add(path);
+    if (statSync(path).isDirectory()) {
+      for (const name of readdirSync(path)) walk(join(path, name));
+    }
+  };
+  if (existsSync(mailFolder(root))) walk(mailFolder(root));
+  return found;
+};
+
 /** Removes everything the stage left, and returns what was removed. */
 export const remove = (stage: string, startedAt?: number) =>
   Effect.flatMap(footprint(stage), (named) =>

@@ -25,7 +25,8 @@ are quicker still.
 
 **Then the slow layers, only where you touched them, one file at a time:**
 
-- `contexts/`, `adapters/`, `packages/kernel`, `packages/testing`,
+- `contexts/` (`contexts/signatures` included), `adapters/`,
+  `packages/kernel`, `packages/testing`, `packages/fixtures`,
   `bootstrap/`, docs: nothing more. The unit tests cover them. Never run
   the bootstrap stack to check it: it changes the real account and
   repository.
@@ -34,25 +35,60 @@ are quicker still.
   integration file for that path.
   `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
   is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
-  sign-in, workspaces, keys, slugs, local environments and `dh login`; `admin.test.ts` is the
+  sign-in, workspaces, keys, slugs, local environments and `dh login`;
+  `accounts-mail.test.ts` is account mail on a stack that sends it (codes
+  that confirm an address, resets, one code a minute) and the limits on
+  signing in; `invitations.test.ts` is invitations on such a stack (a
+  teammate invited, signing up, accepting; who learns nothing from an
+  invitation's identifier; the limits; an operator's mail to an address
+  let in); `passkeys.test.ts` is passkeys on a stack on `localhost`
+  (adding one and signing in with it, through a software authenticator,
+  `Authenticator.ts`; what is refused; the limits; an operator's passkey
+  on the control plane, and anyone else's); `admin.test.ts` is the
   control plane's door (operators, their sign-in, the log), and
   `admin-tenants.test.ts` its work across tenants (sign-up, people, the
   directory, and what an operator is never shown). `admin.test.ts` also
   covers how the admin Worker serves the control plane's app, and
   `admin-canary.test.ts` how it reads a canary and runs it, against a
   stand-in for one.
+  `admin-secrets-key.test.ts` is a rotation of the secrets key as an
+  operator does it (the keys by fingerprint, the walk that re-encrypts
+  every environment, the stack deployed again with each keyring, who is
+  refused, the log).
   `usage.test.ts` is usage through the whole pipeline (ingest, the
   meter, the ledger, the admin API's usage reads: the Overview, workspaces
   ranked and listed, one workspace, one environment; a deleted
   environment's last usage), and `usage-object.test.ts` the object's side alone (its
-  reports, re-sending, settling, a purge's final reports), on a stack of
-  its own with a probe Worker in the meter's place.
+  reports, re-sending, settling, a purge's final reports, a held webhook
+  on `requests_rejected`), on a stack of its own with a probe Worker in
+  the meter's place. `signatures.test.ts` is signatures through the
+  stack: a source's and a destination's secrets (set, listed by their
+  last four, rolled, revealed, `no-store`, one environment's not
+  another's), verifying in through ingest (verified, held with a 401,
+  report mode, a `verify` or a secret refused), the sources' overview and
+  held webhooks in the activity, checking held webhooks again (delivered
+  with a provider's signature made fresh), and test events with each
+  fault. `deliver.test.ts` also holds a retry's signatures made fresh,
+  `relay.test.ts` a machine's `Take` signed, `hosted.test.ts` who may
+  manage secrets, and `admin-tenants.test.ts` what an operator sees of a
+  source. `secrets-key.test.ts` is the secrets key's keyring moved
+  through the stack, deployed three times with another keyring.
 - `acme/`: `bun test acme`, which runs the whole loop against a model of
-  the service. To see it against the real thing, run it beside a local
+  the service, its `verified` and `forged` scenarios included, and a
+  service that is behind (no `sources`, no secret endpoints). To see it against the real thing, run it beside a local
   stack (`acme/README.md`); never deploy it to check it.
 - What a person sees (`dh`'s output or flags, an HTTP response, the
   `/device` page): the journey that covers it, in `e2e/journeys/local/` or
-  `e2e/journeys/hosted/`.
+  `e2e/journeys/hosted/`. Signatures have three, all local:
+  `verification.test.ts` (`dh apply`'s warning, `dh secrets set`, a
+  verified and a held `dh send`, `dh requests list --verification`, `dh
+tail`, and what the app receives, checked as Stripe's library and a
+  Standard Webhooks library would), `signatures.test.ts` (a wrong
+  secret, 401, `dh requests verify --failed`, `dh trigger` with and
+  without a fault) and `dashboard-signatures.test.ts` (a held webhook put
+  right from its page, a test event from the source's screen, a
+  destination's secret revealed); `listen.test.ts` holds what `dh listen`
+  prints of signing.
 - A dashboard screen (`apps/web/src/app`, `src/ui`): its tests in
   `apps/web/test/app`, then the screen itself, running, read through the
   devtools ("Check a dashboard change running", under Recipes).
@@ -106,10 +142,15 @@ configuration, and none needs a Cloudflare account:
 
 ```
 apps/          thin deployables: wiring only, no business rules
-  ingest/        Worker: the public endpoint senders post to
+  ingest/        Worker: the public endpoint senders post to, which answers
+                 a held webhook 401
   api/           Worker: serves the management API contract, sign-in, and the
                  relay's upgrade, with the origins a session cookie may act
-                 from (`TrustedOrigins.ts`)
+                 from (`TrustedOrigins.ts`); `no-store` on every answer
+                 under a secret's path (`NoStore.ts`); who set a secret,
+                 as a label (`SetBy.ts`); whether passkeys are offered
+                 and what they are bound to (`RelyingParty.ts`), and the
+                 passkey plugin's options and rules (`Passkeys.ts`)
   environment/   the environment Durable Object, the Worker that hosts it,
                  the dispatch queue, the usage queue and its dead letters
                  (`UsageReportQueueResource.ts`), the object's one alarm
@@ -119,7 +160,13 @@ apps/          thin deployables: wiring only, no business rules
                  `PrincipalHeader.ts`), and of a watcher's, which is sent
                  the change log as it is written, and told when who is
                  listening changes (`WatcherSockets.ts`, its
-                 rules in `Watcher.ts`)
+                 rules in `Watcher.ts`). `EnvironmentLive.ts` joins
+                 routing, delivery and signatures: verifying at receive,
+                 signing at hand-out, checking a held webhook again, a
+                 test event, the sources' overview. Its Worker alone binds
+                 the secrets keys; the object re-encrypts its secrets
+                 (`resealSecrets`) and says, by fingerprint, which keys it
+                 read (`secretsKeys`), neither on the public API
   dispatcher/    Worker: takes deliveries off the queue and sends them
   meter/         Worker: takes usage reports off their queue and its dead
                  letters, writes them to the ledger and settles each
@@ -133,11 +180,21 @@ apps/          thin deployables: wiring only, no business rules
                  (`UsageView.ts`), a deleted environment's last usage
                  recorded in the ledger, the canary's report, read from
                  where it is deployed, and its runs, asked for there
-                 (`Canary.ts`), and the control
+                 (`Canary.ts`), the secrets key's
+                 versions and the walk that re-encrypts every
+                 environment (`SecretsKeyView.ts`, on the objects'
+                 `secretsKeys` and `resealSecrets`), and the control
                  plane's app: its built files and its one document
                  (`AdminShell.ts`)
   cli/           dh, a client of the API contract, and the config file's
-                 types. `dh listen` is a dispatcher for one machine
+                 types. `dh listen` is a dispatcher for one machine.
+                 `dh verify` runs the signatures context's check on the
+                 machine (`Verify.ts`); `dh secrets` (`Secrets.ts`,
+                 `SecretInput.ts`), `dh trigger` (`Trigger.ts`) and
+                 `dh requests verify` (`CheckAgain.ts`) are the API's;
+                 how a verdict and a source are said is `VerdictFormat.ts`
+                 and `SourcesFormat.ts`, and what `dh listen` says of
+                 signing `ListenSigning.ts`
   web/           everything a browser opens, on Effect UI: the public site
                  (`/`, `/pricing`), the docs (`/docs`, Markdown in
                  `content/docs/`), the dashboard (`/app`), the control
@@ -150,11 +207,38 @@ apps/          thin deployables: wiring only, no business rules
 contexts/      bounded contexts: pure domain and use cases
   delivery/      requests, deliveries and attempts, and the machine a
                  delivery `via: "listen"` goes to (`Listener.ts`: which
-                 socket is the listener, and whether it is online)
-  routing/       which destinations a source's webhooks go to
+                 socket is the listener, and whether it is online). A
+                 request's verdict, kept as its caller gave it
+                 (`domain/Verification.ts`), held when it failed under
+                 `enforce`; checking a held one again (`Rechecks.ts`);
+                 the `DeliverySigning` port a hand-out asks for its
+                 headers
+  routing/       which destinations a source's webhooks go to, and what is
+                 said of a source (`sources.<name>.verify`), kept as
+                 written and never read
+  signatures/    proving who sent a webhook, and proving it was us
+                 (docs/signatures.md). Its domain is three layers: patterns,
+                 code and few (`domain/patterns/`: `Hmac`, `Token`,
+                 `Basic`, on `Pattern.ts`); presets, a pattern filled in
+                 for one provider, data only (`domain/presets/`); and the
+                 registry, the one list (`Presets.ts`), which `resolve`s a
+                 source's `verify` to a `Scheme`. Beside them a check's
+                 steps and verdict (`Check.ts`, `FailureReason.ts`), our
+                 signature (`OurSignature.ts`) and what a delivery carries
+                 (`DeliveryHeaders.ts`). Its use cases: `Secrets` (on the
+                 `SecretRepository` and `Cipher` ports), `Verification`,
+                 `Signing`, `TestEvents`
   tenancy/       workspaces, environments, API keys, who may reach what,
-                 who may sign up and sign in, and the operators, their
-                 use cases across tenants and their log
+                 who may sign up and sign in, the mail an account is sent
+                 (`AccountMail`, worded by `RenderedMail`, sent through the
+                 `Mailer` port, one code a minute and five an hour to
+                 an address by `AccountMails`, fifteen tries at a code
+                 an hour for an address by `CodeTries`), invitations into a
+                 workspace (`Invitations`, the roles in `WorkspaceRole`,
+                 three invitation mails an hour to an address by
+                 `InvitationMails`), and the operators, their use cases
+                 across tenants and their log, rotating the secrets key
+                 among them (`SecretsKeyRotation.ts`)
   usage/         what an environment counts by the hour (its meters) and
                  how it reports them to the ledger (`Metering`: report,
                  settle, when to wake); the ledger's side: `Ledger`
@@ -164,38 +248,75 @@ contexts/      bounded contexts: pure domain and use cases
                  `UsageScope`), docs/usage.md
 adapters/      implementations of the contexts' ports
   sqlite/        Drizzle on SQLite: Durable Object storage, or a file;
-                 the delivery, routing and usage contexts' ports. The
-                 usage meter is counted in the delivery repositories'
-                 transactions (`MeterRows.ts`, beside `StatsRows.ts`)
+                 the delivery, routing, usage and signatures contexts'
+                 ports. The usage meter is counted in the delivery
+                 repositories' transactions (`MeterRows.ts`, beside
+                 `StatsRows.ts`, which counts verdicts too). A request's
+                 verdict is in its row (`RequestRepositorySqlite.ts`), an
+                 environment's secrets, encrypted, in `secrets`
+                 (`SecretRepositorySqlite.ts`)
   d1/            Drizzle on D1: the control database (directory, keys,
-                 the operator log, sign-up and disabled accounts), and
+                 the operator log, sign-up and disabled accounts, when
+                 each address was last sent a code or an invitation, the
+                 tries at each address's codes, the counts per client
+                 address), invitations read from Better
+                 Auth's table and written through its server API
+                 (`InvitationRepositoryD1.ts`, `InvitedAddressesD1.ts`), and
                  the Usage database, the ledger (`usageSchema.ts`,
                  `usage-migrations/`, `UsageDatabaseResource.ts`,
                  `LedgerRepositoryD1.ts`); usage's `Owners` port on the
                  directory (`OwnersD1.ts`)
   http/          sends a delivery over HTTP and reports the outcome, for the
                  dispatcher and `dh listen` alike
-  secrets-store/ the operators' list: a Cloudflare Secrets Store secret,
-                 made locally and looked up when deployed
-                 (`OperatorListSecret.ts`), read through a 30-second
-                 cache (`CachedOperatorList.ts`)
+  secrets-store/ the account's Secrets Store secrets, each made in the
+                 simulator locally and looked up when deployed
+                 (`AccountSecret.ts`): the operators' list
+                 (`OperatorListSecret.ts`), read through a 30-second cache
+                 (`CachedOperatorList.ts`); and the secrets key, a secret
+                 per version of the keyring (`SecretsKeyring.ts`, the one
+                 list of versions: sealing, reading, retiring; named by
+                 `SecretsKeySecretName.ts`), bound by `SecretsKeySecret.ts`,
+                 each read once per instance (`CachedSecretsKey.ts`) into
+                 `SecretsKeys.ts`, a key's fingerprint
+                 (`SecretsKeyFingerprint.ts`), and the signatures context's
+                 `Cipher` on them (`AeadCipher.ts`: AES-256-GCM, a key per
+                 environment and version)
+  email/         account mail: tenancy's `Mailer` on a Cloudflare Email
+                 Sending binding (`AccountMailer.ts`), made only when
+                 `DURABLEHOOKS_MAIL_FROM` names a sender (`MailFrom.ts`),
+                 on the API Worker and the admin Worker
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
-  api/           the HttpApi contract, the control plane's own contract
+  api/           the HttpApi contract (and `SignInGroup`, the one group
+                 outside `Authentication`), the control plane's own contract
                  (`AdminApi.ts`), the relay's wire protocol
                  (`Relay.ts`) and presence (`Presence.ts`), and the
                  canary's report and runs, and the API a canary serves
-                 them through (`Canary.ts`)
-  testing/       it.effect for bun:test
+                 them through (`Canary.ts`). Of signatures: the sources'
+                 overview (`Sources.ts`), routing whose `verify` the
+                 registry refuses (`SourcesVerify.ts`), a request's
+                 verdict typed (`Verdicts.ts`), checking again
+                 (`CheckAgain.ts`) and a test event (`TestEvents.ts`)
+  testing/       it.effect for bun:test, and `CryptoAtOnce`, WebCrypto's
+                 answers at once for a test that moves the clock
+  fixtures/      test events as data, by provider and event, built with
+                 fresh identifiers (`Fixtures.ts`): what `dh trigger` and
+                 the dashboard send, and the server signs
   docs-kit/      docs from Markdown on Effect UI: compiled to a manifest at
                  build time, rendered with replaceable views. Knows nothing
                  of Durablehooks, so it can become a package of its own
 alchemy.run.ts the one stack that wires every Worker
 bootstrap/     the bootstrap stack (`bootstrap.run.ts`, `bun run bootstrap`):
                what `prod` is deployed into and cannot make for itself, run
-               by hand: the operators' list, CI's Cloudflare token and its
-               permissions (`src/CiDeployToken.ts`), the GitHub
-               environment CI deploys from. Beside it, Acme's own
+               by hand: the operators' list, the secrets keys
+               (`src/SecretsKey.ts`, one per keyring line, each kept by
+               `src/KeptKey.ts`: generated once, or restored from its
+               offline copy after `src/Restore.ts` checks it; never
+               adopted but in a restore; `bun run bootstrap:key`, `key.ts`,
+               prints the offline copy), CI's
+               Cloudflare token and its permissions
+               (`src/CiDeployToken.ts`), the GitHub environment CI
+               deploys from. Beside it, Acme's own
                (`acme.run.ts`, `bun run bootstrap:acme`, run with the
                profile of Acme's account): the token Acme's CI deploys
                with (`src/AcmeCiToken.ts`), the report token, the `acme`
@@ -208,8 +329,10 @@ acme/          Acme, the canary: a customer of the hosted service, as a
                account by `.github/workflows/acme.yml`. When asked to (a
                run, `POST /runs`) it sends webhooks to its environment;
                it receives the deliveries, and each minute checks each
-               event against what it expected and what the API says; the
-               control plane shows its report. Its own
+               event against what it expected and what the API says, a
+               verified and a forged webhook among them
+               (`scenarios/Verified.ts`, `Forged.ts`); the control plane
+               shows its report. Its own
                package, which nothing imports, and which imports nothing of
                ours but `@durablehooks/api/Canary` (`acme/README.md`)
 durablehooks.config.ts  the routing this checkout develops against
@@ -261,9 +384,10 @@ Analytics.ts the switch for the dashboard's product analytics and errors
 
 Inside the dashboard (`src/app`): `pages/` has one component per screen, in
 folders that follow the address; `queries/` the reads, one `Query` each;
-`services/` the three things it talks to (the API client, the sign-in
-system's endpoints, and `Watcher`, the environment's socket that says what
-changed), and `Analytics`, product analytics (below); `domain/` pure helpers (`WatchRules.ts` is what the socket's
+`services/` the things it talks to (the API client, the sign-in
+system's endpoints, `Watcher`, the environment's socket that says what
+changed, and `WebAuthn`, the browser's passkey sheet), and `Analytics`,
+product analytics (below); `domain/` pure helpers (`WatchRules.ts` is what the socket's
 frames and closes lead to, and every timing of how fresh the screens are
 kept; `Local.ts` is whose a local environment is, how its machine stands,
 and every command the Overview prints to connect one); `components/` what
@@ -285,6 +409,95 @@ is in `domain/Analytics.ts`, and `sanitize` there is the SDK's
 `before_send`. `main.ts` loads `PostHogLayer.ts`, and with it
 `posthog-js/no-external`, only in a script built with a token; otherwise
 it provides `Analytics.none`, as the tests do.
+
+Of signatures (docs/signatures.md, "The dashboard"): a source has a screen
+of its own, `pages/sources/SourcePage.ts` (`/env/:id/sources/:source`,
+under the Connections tab), with a section per thing a person does there,
+each a component that keeps what was done to itself
+(`SecretSection.ts`, `TestEventSection.ts`, `CheckHeldSection.ts`). A
+request's page has the Verification card; Connections has three sections,
+and a destination's signing secret (`connections/DestinationSecret.ts`:
+reveal, roll) and "Verify in your code" (`VerifyInCode.ts`). What a
+verdict is said as is `domain/Verdict.ts` (the mark, the headline, each
+step, the reason and what to do), what a source is said as and the steps
+that connect its provider `domain/SourceSetup.ts`, what checking again did
+`domain/CheckAgain.ts`, the choices of how long to keep a rolled secret
+`domain/Rolling.ts`, the snippets `domain/VerifySnippets.ts` (which the
+public docs show word for word), and every command printed about
+signatures `domain/SignatureCommands.ts`. `components/Verification.ts`
+draws a verdict's mark and a check's steps; `components/Copyable.ts` a
+command to copy. Reads of a source's state, a request's verdict and the
+secrets (`GetSources`, `ListSecrets`) carry `VerificationTag`, which a
+secret's or a check's row in the change log invalidates.
+
+The way in (`pages/signin/`) is what `App.ts` shows anyone signed out, at
+any address. `SignInPage.ts` asks how the deployment signs people in
+(`GetSignInMethods`, `GET /v1/sign-in`) and shows one step at a time
+(`domain/WayIn.ts`): the form (`SignInForm.ts`), and with mail on the code
+that confirms an address (`confirm/`), asking for a reset
+(`forgot-password/`) and the code with a new password (`reset-password/`).
+Each step is a component of its own with its own Commands, and asks the
+way in for the next step (`RequestedStep`); the way in decides where that
+is. On its own addresses (`/`, `/sign-in`, `/sign-up`, `/sign-in/*`) each
+step has an address, the address a code went to in its search; anywhere
+else (`/device?user_code=...`, an environment's page) the address is left
+alone and the step is the way in's Model, so once signed in the person is
+where they were going. `Fields.ts` is what the steps draw alike (the code's
+field, the alert and status lines). With mail off it is the form alone,
+as it was before mail, and so it is when `GetSignInMethods` could not be
+read; a step only mail carries shows Loading until it is answered. The
+code's step sends the password the account is to have: the way in
+carries the one just typed (signing up, or signing in unconfirmed) in
+its Model as `Redacted` (`carried`, for that address only; a Model with
+a `Redacted` is never restored), and where it has none (a reload, a link)
+the step asks for it, saying the account will have it. A passkey is a part of the form: where
+`GET /v1/sign-in` says `passkeys` and the browser can use one
+(`GetPasskeySupport`, asked only then), signing in (not sign-up, not a
+code's step) offers "Sign in with a passkey" below the password, which
+runs `SignInWithPasskey`: the challenge, the browser's sheet
+(`services/WebAuthn.ts`, on `@simplewebauthn/browser`) and the answer
+sent back, in one Command, so what the browser answers is never a
+message, a Model or a prop. Its failures are worded in `WayIn.ts`
+(`passkeySheetEnded`, `passkeyRefusal`); a sheet closed, timed out or
+with nothing for this site are one gentle line, since a browser tells a
+page none of them apart. Two links name an address, and with mail
+the form shows it filled in and read-only (`fixedEmail`, from
+`fixedEmailOf`), with "Use a different address", which goes to the way
+in's own form and leaves the link behind: an invitation's
+(`/invitations/<id>?email=`, where the form starts on making an account
+and says only that they were invited) and the sign-up an operator mailed
+(`/sign-up?email=`).
+
+Invitations (only with mail): Settings' Members (`SettingsPage.ts`) reads
+the viewer's role off `ListMembers` (`domain/Invitations.ts`, `roleOf`)
+and, for an owner or an admin, draws `InvitationsSection.ts` around the
+members' table (its `members` slot): the form that invites with a role
+they may give (a native `select`, read on submit), what each answer
+means, and the pending list with Send again and Revoke (asked first).
+`App.ts` shows anyone signed in at `/invitations/<id>`
+`pages/invitations/InvitationPage.ts`: Accept (to the workspace's first
+environment) and Decline, each ended state in words, and for any other
+account "There is no invitation here for this account" with Sign out,
+which leaves the address as it is so the way in shows at the same link.
+With mail off it is the page that is not there.
+
+Passkeys in Settings: where the deployment offers them, the side list of
+`SettingsPage.ts` has "Your account", apart from the environment's and the
+workspace's sections, with Passkeys (`?section=passkeys`,
+`PasskeysSection.ts`): the person's own passkeys (`ListPasskeys`, tagged
+`PasskeysTag`; name, when added, and "Can sync" or "One device only" from
+the plugin's `deviceType`, never `backedUp`, which it does not keep up to
+date), "Add a passkey" with an optional name (empty, it is named for the
+browser and system, `domain/Passkey.ts`, `deviceName`), Rename, and Remove
+after a question that says the password still works. Adding runs the
+options, the browser's sheet and the passkey made in one Command
+(`AddPasskey`). A session over a day old is refused one
+(`SESSION_NOT_FRESH`): the section says "Sign in again to add a passkey"
+and signs out, which leaves the address, so the way in returns the person
+here. A browser that cannot make one is not offered to, and not told why.
+Only an answer of `GetSignInMethods` that says off hides Passkeys and the
+invitations; a read that failed is one line beside the sections with Try
+again (`ReadMethodsAgain`, which invalidates `SignInMethodsTag`).
 
 Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
@@ -308,7 +521,12 @@ query), on a screen (`pages/find/FindPage.ts`) that reads the address's
 text the same way before asking, and goes straight to one thing found,
 replacing itself in the history, or lists several by kind. `services/`
 holds the admin contract's client,
-the three sign-in endpoints the admin origin passes on, and `Failure`;
+the sign-in endpoints the admin origin passes on (a passkey's two among
+them, whose refusals it reads as `PasskeyRefused`), `WebAuthn` (the
+browser's sheet, signing in only), and `Failure`. The way in
+(`pages/signin/SignInPage.ts`) offers "Sign in with a passkey" where
+`GET /v1/operator-sign-in` says so and the browser can, and says of a
+tenant's passkey exactly what it says of one that did not verify;
 `components/` holds `Problem` (a list that could not be read, with a
 retry where nothing answered), `ReasonDialog` (the question before a
 change: what will and will not happen, the reason the log keeps, and for
@@ -332,10 +550,27 @@ environment is `environments/EnvironmentPage.ts`, and `tabOf` in
 deliveries are a query of their own (`ListEnvironmentDeliveries`), a page
 at a time and narrowed to a state in the address; the Log's filters
 (operator, action, outcome, target) are in its address too, and paging
-keeps them. What the control plane shares with the dashboard is in the
+keeps them. An environment's screen has a **Verification** section, each
+source's verification as an operator may see it, read apart
+(`GetEnvironmentSources`, said by `domain/Verification.ts`), so the screen
+draws without it. What the control plane shares with the dashboard is in the
 component library: `#ui/chart` (with `chartCeiling`), `#ui/trend` (a
 figure's move, an arrow only when it moved), `#ui/gauge` (a share of a
 limit), and `Format.storage`.
+`pages/secrets-key/SecretsKeyPage.ts` is the secrets key's screen (tab
+**Secrets key**, `/secrets-key`): under **Keys in use**, each version the
+environment Worker binds, whether it seals or only reads, and its
+fingerprint, read through one environment (`GetSecretsKeys`, tagged
+`SecretsKeyTag`), with a line saying to compare it with what `bun run
+bootstrap:key` prints; and **Re-encrypt every environment**, which asks
+with `ReasonDialog` and then walks the directory a page at a time, each
+page the `ResealSecrets` Command whose answer starts the next. The pass
+(its reason, where the next page starts, the totals) is the Model
+(`domain/SecretsKey.ts`, which also says what a finished pass means: an
+older version can be retired only after one that found nothing, nothing
+unreadable and nobody unasked); a page that fails stops it, and
+**Continue** goes on from there. It keeps nothing after Back
+(`restore: false`).
 `pages/canary/CanaryPage.ts` is the canary's status page
 (`GET /v1/canary`), with its list of events below it, narrowed by
 `scenario` and `verdict` in the address (wrong by default, `all` for
@@ -376,13 +611,36 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    delivery context stores the request with one delivery per destination, in
    one transaction. Then it puts a message per delivery for the dispatcher
    on the queue, nudges the machine listening if any delivery is for a
-   machine, and answers the sender.
+   machine, and answers the sender. If routing says the source verifies
+   (`sources.<name>.verify`), the object first refuses a paused
+   environment (`Requests.accepting`, before any secret is decrypted),
+   reads the `verify` as a scheme with the signatures context's registry
+   (`Verification.schemeOf`), and checks the request against the source's
+   secrets in force, its timestamp against the moment it arrived
+   (`Verification.check`). The check becomes the delivery context's
+   verdict, stored with the request; one that failed under `enforce` is
+   held: given no targets, so no delivery, and ingest answers it 401 with
+   a fixed message and no reason. Under `report` it is delivered as any
+   other. A secret or the key that cannot be read is no verdict: the call
+   fails, and ingest answers 503.
 3. The dispatcher Worker takes a message, asks the object for the job
    (`claimDelivery`), sends it with `HttpSender`, and reports the outcome
    (`recordAttempt`). The job goes where the delivery's destination points
    in routing at that moment (the `Destinations` port, which
    `EnvironmentLive.ts` fills from routing), and the attempt records the
-   URL. The object settles the delivery if the attempt succeeded.
+   URL. The object settles the delivery if the attempt succeeded. A
+   hand-out is signed before it is claimed (`DeliverySigning`, filled from
+   the signatures context's `Signing`): ours with the destination's
+   secrets, a provider's made fresh for a verified request, and
+   `x-durablehooks-verified` (and `x-durablehooks-test` on a test
+   event's); never over a header the sender sent but a signature made
+   fresh, so a sender's own `webhook-*` that are not a whole Standard
+   Webhooks set go as sent and that delivery carries none of ours
+   (`DeliveryHeaders.ts`); then the claim is written only over the
+   delivery as it was read. A delivery that cannot be signed (the key or a
+   secret unreadable) is neither claimed nor sent: `claimDelivery` fails
+   with `SigningUnavailable`, the dispatcher hands its message back, and
+   the sweep offers it again.
 4. A failed attempt is retried: the delivery stays pending, with `readyAt`
    and `dueAt` at the end of a wait from `RetrySchedule`, and fails only
    when the waits are used up. Nobody may claim it before `readyAt`, so a
@@ -417,7 +675,26 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    good: a replay is another attempt of it, never a copy. Replaying a
    request also creates a delivery for a destination routing has connected
    since. "Retry" is automatic and "replay" is by hand, in every name.
-8. An environment an operator suspended is paused, in its own database
+   A held request has no delivery and is never replayed (`RequestHeld`,
+   409): a replay would deliver it round the check. It is checked again
+   instead (`verifyRequest`, `verifyRequests`, the delivery context's
+   `Rechecks` with the object's judgement): with what routing says of its
+   source now and the secrets in force now, its timestamp still read
+   against when it arrived. One that passes is verified and given its
+   deliveries, where routing sends its source now; one whose source no
+   longer verifies, or only reports, is released and delivered; one that
+   fails again stays held. The write applies only over a request still
+   held, so two checks at once give one set of deliveries, announced as a
+   replay's are.
+8. A test event (`dh trigger`, **Send test event**) is a body the caller
+   built (a fixture of `packages/fixtures`, or a sample) that the object
+   signs with the source's own secrets as its scheme signs, optionally
+   with a fault (`TestEvents`), then receives through `receiveIncoming`,
+   the path a webhook from ingest takes, marked `test`. A source that does
+   not verify gets it unsigned, and refuses a fault. Every delivery of it
+   carries `x-durablehooks-test: true` (`ForwardedHeaders.ts`), and no
+   other delivery does.
+9. An environment an operator suspended is paused, in its own database
    (the delivery context's `PauseRepository`, set and ended by
    `Pauses`). `Requests.receive` refuses
    with `EnvironmentPaused`, which ingest answers 403, and nothing is
@@ -430,21 +707,28 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    recorded. `Pauses.resume` gives a machine's deliveries their hour
    again, sets the wake-up again and nudges the listener, and what waited
    goes out.
-9. A deleted environment's object holds only a marker (`goneKey` in
-   `EnvironmentLive.ts`), with its last usage as final reports, which
-   `purge` put on the usage queue before emptying storage and answers
-   every time it is run, and answers every other call with
-   `EnvironmentGone`:
-   ingest answers it as an unknown address, the API
-   as an environment that never existed, the dispatcher drops the message.
-10. Each step above that changes something writes its event to the
+10. A deleted environment's object holds only a marker (`goneKey` in
+    `EnvironmentLive.ts`), with its last usage as final reports, which
+    `purge` put on the usage queue before emptying storage and answers
+    every time it is run, and answers every other call with
+    `EnvironmentGone`:
+    ingest answers it as an unknown address, the API
+    as an environment that never existed, the dispatcher drops the message.
+11. Each step above that changes something writes its event to the
     environment's change log in the same transaction. When the call that
     wrote it ends, the object sends every watcher's socket (`dh tail`, the
     dashboard) the rows after the sequence that socket was last sent
     (`publish`, docs/relay.md, "Watchers"). And when a listener's socket is
     let in or closes, every watcher is sent `ListenerChanged`, a nudge with
     no sequence, so the dashboard reads presence again at once.
-11. Usage is counted in the transactions above (a request stored, an
+    `RequestReceived` carries a verdict whole and whether it is a test, so
+    `dh tail` prints it with no read; a held request checked again is
+    `RequestCheckedAgain`, which `dh tail` prints and which makes the
+    dashboard read deliveries and what verification says again; a
+    secret set, rolled or removed (`SecretSet`, `SecretRolled`,
+    `SecretRemoved`, with the name and last four only) makes the
+    dashboard read verification again, and `dh tail` print nothing.
+12. Usage is counted in the transactions above (a request stored, an
     attempt recorded, a delivery settled) into the hour's row of
     `usage_hours`. After each call that can count, the object asks for
     usage's wake-up within the flush interval (`Metering.counted`, cheap:
@@ -462,28 +746,38 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     environment, the admin Worker stores its workspace in the ledger
     before the directory's row goes, and records the final reports the
     purge answers before the delete counts as done (the meter records the
-    same reports from the queue; the second changes nothing).
-12. Each member has a local environment of their own in each workspace
+    same reports from the queue; the second changes nothing). A held
+    webhook is counted on `requests_rejected` alone, not `requests` or
+    `request_bytes`, until it is released, when it counts on those; a
+    test event's request is on no meter, and its attempts are counted as
+    any.
+13. Each member has a local environment of their own in each workspace
     (`localTo` on the directory's row, `Environments.local`), made the
     first time they open it from the dashboard's menu. It is an ordinary
     environment: none of the steps above changes for it.
 
-Contexts never import each other. `EnvironmentLive.ts` hosts both and joins
-them: it is the only place that knows routing's answer becomes delivery's
-input, when a webhook is received, when a request is replayed, and when a
-delivery is handed out.
+Contexts never import each other. `EnvironmentLive.ts` hosts routing,
+delivery and signatures and joins them: it is the only place that knows
+routing's answer becomes delivery's input, and that a source's `verify`
+becomes a scheme whose check becomes a verdict, when a webhook is received,
+when a request is replayed or checked again, for a test event, and when a
+delivery is handed out and signed.
 
 ### Who may do what
 
 Sign-in is on unless `DURABLEHOOKS_AUTH=false`, which `bun run dev` and most
 tests set. The API, ingest and admin Workers all read that switch.
 
-- **The API.** Every endpoint is behind the `Authentication` middleware in
-  `packages/api`, which gives the handler a `Principal`: `Anyone` (sign-in
+- **The API.** Every endpoint but one is behind the `Authentication`
+  middleware in `packages/api`, which gives the handler a `Principal`:
+  `Anyone` (sign-in
   off), `SignedInUser` (a Better Auth session, as a cookie or a bearer
   token) or `KeyHolder` (an API key, `dh_...`). A handler that touches an
   environment goes through `Access.toEnvironment` first. The rules are in
-  `contexts/tenancy/src/application/Access.ts` and nowhere else.
+  `contexts/tenancy/src/application/Access.ts` and nowhere else. The one
+  is `GET /v1/sign-in` (`SignInGroup`, added after the middleware), which
+  says how this deployment signs people in (`{ mail, passkeys }`) to a
+  screen shown before anyone has.
 - **Signing in.** Better Auth's own endpoints (`/api/auth/*`) and `/device`
   are outside `Authentication`: they are how a caller gets credentials.
   `dh login` is OAuth device authorization (RFC 8628) through Better Auth's
@@ -493,6 +787,127 @@ tests set. The API, ingest and admin Workers all read that switch.
   API's `/device`, which only sends the browser on to the dashboard's
   screen (`apps/web/src/app/pages/device/DevicePage.ts`). The client id
   and both paths are in `packages/api/src/DeviceAuthorization.ts`.
+- **Passkeys.** Beside the password, never instead of it, through
+  `@better-auth/passkey` (`apps/api/src/Passkeys.ts`). Whether a
+  deployment has them, and what they are bound to, is one rule
+  (`RelyingParty.decide`): `DURABLEHOOKS_DOMAIN` set and both origins under
+  it over `https`, the domain; both origins on `localhost`, `localhost`;
+  anything else (`workers.dev`, `127.0.0.1`), none, and then the plugin is
+  not loaded and its paths are not served. A ceremony is checked against
+  exactly the web and admin origins the stack bound. A person signed in on
+  the dashboard adds one (`GET /api/auth/passkey/generate-register-options`,
+  then `POST /api/auth/passkey/verify-registration`), lists, renames and
+  removes theirs (`list-user-passkeys`, `update-passkey`, `delete-passkey`,
+  each the caller's own only); anyone signs in with one
+  (`generate-authenticate-options`, then `verify-authentication`). A
+  passkey is discoverable and verifies its person. Adding one needs a
+  session made within the day (Better Auth's `freshAge`) and refuses an
+  `Authorization` header, so `dh`'s token cannot become a passkey; with
+  mail, adding and using one needs a confirmed address. A passkey's session
+  goes through `session.create.before` like every other, so a disabled
+  account gets none. Each path but listing is limited per client address.
+  `GET /v1/sign-in` says `passkeys`.
+- **Mail, and the limits on signing in.** A deployment that sets
+  `DURABLEHOOKS_MAIL_FROM` sends account mail through Cloudflare Email
+  Sending (`adapters/email`); unset, the API Worker has no `send_email`
+  binding and accounts work as they did before there was mail (so turning
+  mail off lets an account that never confirmed sign in with its password:
+  `docs/definition.md`, Known gaps). With mail,
+  `apps/api/src/Auth.ts` turns on Better Auth's `emailOTP` plugin and
+  `requireEmailVerification`: sign-up sends a six-digit code and gives no
+  session; entering it (`/api/auth/email-otp/verify-email`, with
+  `password` beside `email` and `otp`) confirms the address and signs in,
+  and the account's password becomes the one given with the code: whoever
+  proves the mailbox chooses it, since a sign-up over an existing
+  unconfirmed account leaves its credential alone. A missing or
+  out-of-length password is a 400 (`PASSWORD_REQUIRED`,
+  `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`) before the code is looked
+  at or a try taken; the `before` hook keeps it, `Redacted`, in request
+  state, and `beforeEmailVerification` sets it (ending the account's
+  sessions if it differs) before the address is marked confirmed, so a
+  password that cannot be set leaves the address unconfirmed; signing in unconfirmed is a 403
+  (`EMAIL_NOT_VERIFIED`) that sends a code; a reset is
+  `/email-otp/request-password-reset` then `/email-otp/reset-password`,
+  which ends every session. A code lasts 10 minutes, is void after 3
+  wrong tries, is stored encrypted and is the same code while it lasts, so
+  asking again never voids one already sent. Every code mail goes through
+  `AccountMails`, which sends an address at most one a minute and five an
+  hour (the `code_mails` table); held, the answer is unchanged and nothing
+  is sent. The mail's hour does not bound guessing, since Better Auth
+  stores a new code with new tries when the last is used up whether or
+  not its mail goes: `CodeTries` does. Every served path that checks a
+  code (`verify-email`, `check-verification-otp`, `reset-password`) first
+  takes one of the address's 15 tries an hour (`codeTriesAnHour`, the
+  `code_tries` table, counted for any address, with an account or not),
+  in a `before` hook in `Auth.ts`; past them it is a 429
+  `TOO_MANY_CODE_TRIES` with `Retry-After`, before the code is looked at.
+  Better Auth's paths for signing in by code alone, changing an address
+  and links instead of codes are not served (`notServed`). Whatever the
+  setting, a password sign-in and a sign-up, with mail every code path,
+  and with passkeys every passkey path but listing, are limited per
+  `cf-connecting-ip` in Better Auth's `rateLimit` table (429 with
+  `Retry-After`); every other path is never counted, so reading a session
+  writes nothing. The dashboard offers the code, its
+  sending again and a reset only where `GET /v1/sign-in` says `mail`
+  (`pages/signin/`); a code and a password are `Schema.Redacted` from the
+  moment the form is read, and the address may be in the address bar.
+  It offers passkeys only where `GET /v1/sign-in` says `passkeys` and the
+  browser can use one.
+- **Invitations.** Only with mail; the dashboard's screens are in
+  "Inside the dashboard". A member whose role lets them
+  (`WorkspaceRole`: an owner or an admin; this deployment has the
+  organization plugin's three default roles and no others) invites an
+  address with a role no higher than their own, at
+  `POST /v1/workspaces/<id>/invitations`; lists, sends again and revokes
+  beside it. The person invited reads, accepts and declines at
+  `/v1/invitations/<id>`. These are the API's own endpoints
+  (`InvitationsGroup`, `Invitations`), which decide with `Access`
+  (`toInvite`, `toManageInvitations`) and then call the organization
+  plugin's server API as the person asking: `ApiWorker.ts` passes it the
+  request's own headers (`asCaller`), so the plugin's checks run a second
+  time, as that person. The plugin's own invitation endpoints are served
+  on no deployment (`invitationPaths` in `Auth.ts`). An invitation lasts 7
+  days; inviting an address again revokes its pending one and makes
+  another; sending again keeps the identifier and gives it 7 days. One rule
+  holds for all three: only someone who may give a pending invitation's
+  role may replace, send again or revoke it. To anyone else it is not
+  listed, and sending it again or revoking it is `InvitationNotFound`;
+  inviting its address is `Forbidden` before anything is written
+  (`Access.toInvite`, given the roles of what it would replace, from
+  `InvitationRepository.pendingFor`), and the dashboard draws no Send
+  again or Revoke on such a row. Replacing revokes exactly the invitations
+  it checked, by identifier, through the plugin as the caller, and then
+  asks for the new one; the plugin replaces nothing itself
+  (`cancelPendingInvitationsOnReInvite: false`) and refuses while another
+  is pending, so one made between the read and the write stands and the
+  invite is `InvitedMeanwhile` (409). An invitation's role never changes
+  once made, which is what makes revoking by identifier sound. Sending
+  again is the one write to an invitation that does not go through the
+  plugin, which resends only by address (and with nothing pending makes a
+  new one): `InvitationRepositoryD1.sendAgain` gives the row checked a new
+  expiry in one conditional statement, only while its identifier,
+  workspace, `pending` status and role still match; no row written is
+  `InvitationNotFound`, with nothing changed or mailed. Nothing else about
+  an invitation is written directly. An address `EmailAddress` takes and
+  the plugin refuses (`INVALID_EMAIL`, such as two dots in a row) is
+  `AddressNotInvitable` (400, `field: "email"`), not a store failure;
+  `EmailAddress` stays as loose as it is, since the operators' sign-up
+  list shares it. Only
+  the account with the invited address, confirmed, may read or answer
+  one: anyone else is answered `InvitationNotFound` exactly as for an
+  identifier that never was, and an unconfirmed account
+  `AddressNotConfirmed` whatever it asks, so an identifier is safe to
+  guess at. The mail (`WorkspaceInvitation`) has one link,
+  `<web origin>/app/invitations/<id>?email=<address>`, from the web origin
+  the stack bound (`WebOrigin.ts`). An address is mailed at most three
+  invitations an hour, from anyone (`InvitationMails`, the
+  `invitation_mails` table, counted apart from codes so an invitation
+  never holds back the code that follows); a held one is `InvitedRecently`
+  before anything changes. One client address sends at most ten a minute
+  (`ClientLimits`, the `client_counts` table), since the sign-in system's
+  limits cover only its own paths. With mail off every invitation
+  endpoint answers 404 `MailOff`. An address with a pending invitation
+  may sign up (`InvitedAddresses`).
 - **The dashboard.** A browser never calls the API Worker's address. It
   calls the web Worker's, which passes `/v1` and `/api/auth` on over a
   service binding (`apps/web/src/worker/Forwarded.ts`), so the session cookie
@@ -578,9 +993,16 @@ tests set. The API, ingest and admin Workers all read that switch.
   screen (`pages/operators/OperatorsPage.ts`, `GET /v1/operators`,
   `People.operators`) shows the list as the Worker reads it, read-only,
   each address beside its account; it is never changed from there. Operators sign in on the admin origin, so its cookie is
-  its own: it passes exactly sign-in, sign-out and the session on to the
-  API Worker (`apps/admin/src/SignIn.ts`), answers a sign-in for any other
-  address as a wrong password without passing it on, and resolves the
+  its own: it passes exactly sign-in, sign-out, the session and the two
+  calls of a passkey sign-in on to the API Worker (`apps/admin/src/SignIn.ts`),
+  answers a sign-in for any other address as a wrong password without
+  passing it on, reads a passkey sign-in's answer before passing it on
+  (an account that is not an operator's has the session it made ended,
+  gets no cookie, and is answered as a passkey that could not be
+  verified; an operator's is logged as `operator.passkey-sign-in` before
+  the cookie is handed over), says with no credential whether passkeys
+  are offered (`GET /v1/operator-sign-in`, `OperatorSignInGroup`, from the
+  API Worker's own `GET /v1/sign-in`), and resolves the
   caller by asking the API Worker for the session the `Cookie` header
   carries, never an `Authorization` header, so `dh`'s bearer token does not
   work there. A request that changes something must carry its own origin
@@ -602,7 +1024,22 @@ tests set. The API, ingest and admin Workers all read that switch.
   is never shown a webhook's body or headers, nor any of a destination's URL
   but its host, nor a destination's name (the object's counts by
   destination are added up by host, from the object's routing), nor which
-  machine listens (only whether one does). Never
+  machine listens (only whether one does). Of a source
+  (`GET /v1/directory/environments/:id/sources`, `OperatorSources`), how it
+  verifies and in which mode, whether it has a secret, its day's counts
+  and how many are held now: never a secret, its last four or who set it,
+  a check's steps, its last failure or the destinations it is sent to.
+  Operators set, reveal, roll and check nothing of a tenant's secrets, so
+  the log has no action for any of that. What they do to secrets is
+  re-encrypt every environment's under the secrets key's sealing version
+  (`SecretsKeyRotation`, `GET /v1/secrets-key` and
+  `POST /v1/secrets-key/reseal`, through the `EnvironmentStore` port's
+  `secretsKeys` and `resealSecrets`): it changes no secret, and each page
+  of the walk (25 environments, five at once, in the order of their
+  identifiers) is logged as `secrets-key.reseal` with the reason and no
+  target. Of it they are shown versions, fingerprints, counts and
+  environment identifiers: never a key, a secret, its name or last four.
+  Never
   pass a public API type through to `AdminApi`. The directory's record
   reaches an operator as `EnvironmentEntry` (`domain/EnvironmentEntry.ts`), copied
   field by field from tenancy's `Environment` by `entryOf`, so a field added
@@ -664,6 +1101,18 @@ tests set. The API, ingest and admin Workers all read that switch.
   trigger); `wrong` is for good, and an arrival for an event already
   `right` opens it again. A replay is asked for only by the check whose
   write claimed it, and never again once it may have reached the service.
+  Two scenarios hold the service to signatures (`verified`, `forged`),
+  each with a source of its own that verifies as Stripe, with a secret
+  Acme derives from its own and sets through the API, and checks Acme
+  wrote from the docs: every attempt of a verified webhook carries a fresh
+  Stripe signature and a valid one of ours; a forged one is answered 401
+  and never arrives; a run lists it among what it sent all the same. A
+  service that is behind (it refuses routing with `sources`, drops it, or
+  has no secret endpoints) is not sent those two: a run sends the rest of
+  what it was asked for and says why it left them out (one asked only for
+  them sends nothing, `CanaryCannotSend` with that sentence), their report
+  line says why, and every other scenario runs as ever, so a canary ahead
+  of the service is never wrong about it.
   Its report
   (`CanaryApi`) is behind a bearer token of its own. The admin Worker
   reads that report server-side (`apps/admin/src/Canary.ts`), with a
@@ -690,28 +1139,69 @@ tests set. The API, ingest and admin Workers all read that switch.
   canary that cannot be read is `CanaryUnreadable` (502: `unreachable`,
   `refused`, `unreadable` or `unsupported`), which says nothing about the
   service.
+- **Secrets.** An environment's secrets are a source's (the provider's,
+  which its webhooks are checked with) and a destination's (ours, which
+  every delivery to it is signed with). Whoever may reach the environment
+  (`Access.toEnvironment`), an API key included, may set, roll and remove
+  a source's, and reveal and roll a destination's: `dh secrets set`
+  belongs in CI, and the canary needs a destination's. A provider's secret
+  is never shown back to anyone, only its last four; a destination's can
+  always be revealed, and is made the first time it is needed. Every
+  answer under a secret's path is `no-store` (`apps/api/src/NoStore.ts`).
+  Each is kept in the environment's own database, encrypted with
+  AES-256-GCM under a key derived (HKDF) from the secrets key's sealing
+  version and the environment's identifier, bound to where it is stored
+  (`adapters/secrets-store/src/AeadCipher.ts`), and opened with the version
+  its row names. The secrets key has versions, listed in the keyring
+  (`adapters/secrets-store/src/SecretsKeyring.ts`), each a Secrets Store
+  secret the bootstrap makes (`DURABLEHOOKS_SECRETS_KEY`,
+  `DURABLEHOOKS_SECRETS_KEY_<n>`); only the environment Worker binds them,
+  read-only, and secrets are encrypted and decrypted only inside the
+  object, which re-encrypts its own under the sealing version
+  (`resealSecrets`) for a rotation. No key ever leaves the object: what it
+  says of one is a fingerprint (`secretsKeys`). Rotating it is the control
+  plane's: its Secrets key screen shows each bound version's fingerprint
+  and walks every environment's `resealSecrets` (docs/signatures.md, "The
+  secrets key's life"). The config file never holds a secret.
 - **Who may sign up, and who may sign in.** Better Auth asks
   `SignInPolicy` (`contexts/tenancy`) from two hooks in
   `apps/api/src/Auth.ts`. Sign-up: an address on
   `DURABLEHOOKS_SIGNUP_ALLOWLIST` (optional; the hosted service does not
-  set it), one an operator added (`sign_up_allowlist`), or an operator's
-  own, which is how the first operator gets in. A new session: any account
+  set it), one an operator added (`sign_up_allowlist`), one with a pending
+  invitation to a workspace (only with mail), or an operator's
+  own, which is how the first operator gets in. With mail, an operator
+  adding an address also mails it a link to the dashboard's sign-up
+  (`SignUpInvitation`, `<web origin>/app/sign-up?email=<address>`; the
+  admin Worker is bound the sender and, by the stack, the web origin,
+  `DashboardOrigin.ts`), logged as `sign-up.invite` inside the
+  `sign-up.allow`; a mail that did not go leaves the address added, says
+  so in the answer (`mail`) and fails that row of the log. The operator
+  can send it again (`POST /v1/sign-up/addresses/invite`,
+  `sign-up.invite-again`), within the same three an hour. The control
+  plane's Sign-up asks `GET /v1/sign-up/mail` (`SignUpMailing`) whether
+  mail is sent, says whether an address's mail went, and offers "Send the
+  mail again" only then. With mail, a sign-up is
+  also asked in a `before` hook, so one that may not is a 403 rather than
+  Better Auth's answer for an address that has an account (the next note
+  of the traps). A new session: any account
   an operator has not disabled (`disabled_accounts`). Disabling writes that
   row, then deletes the account's sessions; with no session cached in a
   cookie, nothing else is checked per request. A database or an operators'
   list that cannot answer is a 503 from the hook, never a yes.
 - **The control database** is one D1 database. Better Auth owns its tables
   (users, sessions, organizations, members, device codes) and migrates them
-  when the stack deploys. Ours (`environments`, `api_keys`, `operator_log`,
-  `sign_up_allowlist`, `disabled_accounts`) are in `adapters/d1`;
+  when the stack deploys, among them `verification` (codes, encrypted)
+  and `rateLimit` (the limits' counts). Ours (`environments`, `api_keys`,
+  `operator_log`, `sign_up_allowlist`, `disabled_accounts`, `code_mails`,
+  `code_tries`, `invitation_mails`, `client_counts`) are in `adapters/d1`;
   `environments` also keeps the machine each was last listened to from
   (`machine_name`, `machine_connected_at`) and the member it is local to
   (`local_to`). A
   workspace is a Better Auth organization: it is created through Better
   Auth, and membership is read from its `member` table. The admin Worker
   binds it too, for the operator log and its use cases, and reads Better
-  Auth's `user`, `session`, `organization` and `member` tables through
-  `authTables.ts`; it deletes `session` rows to sign a person out, and
+  Auth's `user`, `session`, `organization`, `member` and `invitation`
+  tables through `authTables.ts`; it deletes `session` rows to sign a person out, and
   never reads a session's token.
 
 ### Dependency rules
@@ -734,6 +1224,21 @@ apps  ->  adapters  ->  contexts  ->  packages/kernel
   because `dh listen` is a dispatcher and must classify an outcome exactly
   as the cloud's does; never the server's storage (`adapters/sqlite`,
   `adapters/d1`).
+- The signatures context's domain is pure and runs anywhere, and is meant
+  to: the CLI and the dashboard import it (the registry, a scheme, a
+  check, a reason's sentence), so `dh verify` runs the service's own
+  check, and both say a verdict in the same words as the object stores it.
+  What a browser runs imports only its `domain`; the CLI also its errors,
+  as types, to say them, as `packages/api` does.
+- Routing keeps a source's `verify` as JSON and never reads it, and the
+  delivery context keeps a verdict (its status and mode to act on, the
+  rest as JSON) without working it out: neither imports the signatures
+  context. `packages/api` may import all three, so it is where `verify`
+  is checked against the registry for the API and `dh apply`
+  (`SourcesVerify.ts`); the object joins them at run time.
+- `packages/fixtures` imports only `effect` (`bunfig.toml` holds it to
+  that), so a browser and Bun run it alike. The server does not declare
+  it: a client builds a test event, and the server signs what it is sent.
 - Inside `apps/web`, the component library (`src/ui`, `src/lib`) imports
   none of the dashboard, the control plane and the site, and those three do
   not import each other: a page of the site is rendered without the
@@ -942,6 +1447,15 @@ site and the dashboard, and the linter holds every file to them.
   run's world, and writes its expectations from the documentation, with its
   own small schemas. Never a bare sleep: wait with `eventually`, Acme's
   long poll, or a process's next line.
+- The hosted end-to-end stack sends account mail, as the hosted service
+  does: signing up there takes the code from the mail
+  (`e2e/support/Mailbox.ts` reads what the local simulator writes under
+  `.alchemy/local/email/`). A journey that is not about signing up makes
+  its owner with `Browser.signUpConfirmed` (`Owner.ts` does), one in Chrome
+  enters the code with `confirmOnPage`. Every address a hosted stage lets
+  sign up carries the stage's name (`LocalStack.addressFor`), which is how
+  its mail is told apart and removed with it: make a new address that
+  way.
 
 ## Recipes
 
@@ -1102,6 +1616,72 @@ needs.
    `contexts/routing/src/domain/RoutingDefinition.ts`.
 2. Mirror it in the types people write against: `apps/cli/src/config.ts`.
 3. Cover both in `contexts/routing/test` and `apps/cli/test/ConfigFile.test.ts`.
+4. Say it in `apps/web/content/docs/config-file.md`.
+
+What a source's `verify` may say is not routing's to know: routing keeps it
+as JSON, and its type in `config.ts` is the registry's own
+(`Presets.Verify["Encoded"]`). A new preset, mode or setting of a pattern
+changes `contexts/signatures` alone (the next two recipes), and the config
+file's types follow. A new key beside `verify` is a routing change, as
+above.
+
+### Add a provider
+
+A provider whose scheme fits a pattern (an HMAC, a token, basic
+authentication) is data:
+
+1. A preset in `contexts/signatures/src/domain/presets/<Provider>.ts`:
+   its name, title, pattern and settings, the secret's label, what it
+   looks like and where the provider shows it, a hint for any reason it is
+   known to cause, and its `example`, the provider's published signed
+   request where there is one (where there is none, one computed apart
+   from the code under test, with `node:crypto`, and `from` says so). No
+   function anywhere in it.
+2. Its line in `Presets.ts`'s `presets`. Nothing else names a provider:
+   the config file's type, `dh verify --as`, the dashboard's words and the
+   object all read the registry.
+3. `contexts/signatures/test/Presets.test.ts` verifies every preset's
+   example and fails one that holds a function; add the example's own
+   check, apart from the code, beside the others in "the examples,
+   checked apart from the code".
+4. Test events, if it has any: a file in `packages/fixtures/src/providers/`
+   and its line in `Fixtures.ts`; then `dh trigger` and **Send test
+   event** offer them.
+5. Its row in the table under "Providers" in
+   `apps/web/content/docs/verifying-signatures.md`, from what the preset
+   says, and in `docs/signatures.md`.
+
+`bun test contexts/signatures packages/fixtures apps/cli apps/web` covers
+it.
+
+### Add a pattern
+
+A provider no pattern fits (a key pair, as Discord signs; a signature over
+the address, as Twilio's) needs a pattern: code, one module.
+
+1. `contexts/signatures/src/domain/patterns/<Name>.ts`, filling
+   `Pattern.ts`'s interface and nothing else: `Settings` (a Schema, with a
+   filter for settings that must hold together), `key` (refuse a secret
+   that makes no key, with `InvalidSecret`, never quoting it), `verify`
+   (every step and the verdict, never a failure for a bad request, the
+   time read against `at`, which is the arrival), `sign` (`Option.none()`
+   where a signature cannot be made again; otherwise a signature per key
+   where the scheme carries several), `goesStale` (whether what `sign`
+   makes carries a time a receiver checks: only then is a provider's
+   signature made fresh at hand-out), `toleranceSeconds` and `requires`
+   (what `sign` reads and does not make, which a test event is given).
+2. Its line in `Patterns.ts` (`SettingsOf`, `patterns`, `titles`), and
+   its form in `Presets.ts` (`{ as: "<name>", ...fields, mode? }`, in
+   `Verify` and `resolve`).
+3. Tests beside it in `contexts/signatures/test`, with a provider's
+   published example.
+
+Nothing else changes: the object, the API, the CLI and the dashboard run
+any scheme the same way, and none branches on a pattern or a provider. If
+one seems to need to, the interface is missing something. A new reason
+for failing is a change to `FailureReason.ts`, its sentence, and every
+`switch` on a reason's tag (the dashboard's `domain/Verdict.ts` has one;
+the type checker finds the rest).
 
 ### Add a Worker
 
@@ -1214,16 +1794,65 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
 - **A test that moves a `TestClock` must not wait on WebCrypto.** A digest
   or an HMAC there is made on real threads, in real time, so the clock can
   step while one is being made, and what the test sees then depends on the
-  machine. Acme's loop test gives the same answers at once
-  (`CryptoAtOnce` in `acme/test/support.ts`); give a new clock-driven test
-  that hashes or signs the same.
+  machine. `CryptoAtOnce` (`packages/testing`, and Acme's own in
+  `acme/test/support.ts`) gives the same answers at once; give a new
+  clock-driven test that hashes, signs or encrypts the same. Every use case
+  of the signatures context hashes.
 - **An integration file that wants a canary says so.** `Stack.make` takes
   `canary: { url, token }` and sets the two settings from it, or removes
   them: the files share one process, and one file's settings would
   otherwise reach the next. Every other file's stack has no canary.
 - **`HttpApi.middleware` covers only groups added before it.** Add new
   groups above `.middleware(Authentication)` in `packages/api/src/Api.ts`,
-  or they are served without it.
+  or they are served without it. The one group below it, `SignInGroup`,
+  is there on purpose, and `packages/api/test/Api.test.ts` names it as the
+  only endpoint anyone may call.
+- **Better Auth swallows whatever a mail callback throws.** It calls
+  `sendVerificationOTP` through `runInBackgroundOrAwait`, which logs and
+  drops a failure, and Alchemy's `BetterAuth` hands that work to the end of
+  the request unless told otherwise. So with mail on, `Auth.ts` gives Better
+  Auth no background handler (it then waits for the mail), the callback
+  marks the request in Better Auth's request state (`mailFailed`) when the
+  mail could not be sent, and the `after` hook turns the mark into a 503
+  (`MAIL_NOT_SENT`) on signing up and signing in (`mailPaths`). Asking for
+  a code again or for a reset answers the same for an address with no
+  account, which is sent nothing, so there a mail that could not be sent
+  is only logged: a 503 would say the address has an account. Throwing
+  from the callback does nothing.
+- **With addresses to confirm, Better Auth turns a refused sign-up into a
+  success.** `requireEmailVerification` makes sign-up answer an address
+  that has an account as if it were new, and it answers a 403 from the
+  `user.create.before` hook the same way, so "Sign-up is closed" would
+  become a 200 with no session and no mail. `Auth.ts` asks the policy in a
+  `before` hook first.
+- **The local simulator gives every request `cf-connecting-ip:
+127.0.0.1`.** Its entry Worker sets it when a request has none, so every
+  request a local stack or a test makes has one. The limits count no
+  loopback address for that reason; a test that means to be limited sends
+  the header itself, with an address such as `203.0.113.7`.
+- **Local mail is a file, and a test moves the clock in the database.**
+  Under `alchemy dev` and the tests, a sent mail's text is written to
+  `.alchemy/local/email/text/` (`test/integration/Mailbox.ts` reads it,
+  `preload.ts` removes what a run wrote). The stack runs on the real
+  clock, so `accounts-mail.test.ts` expires a code, or ages an address's
+  last code mail, by writing to the stage's control database file with
+  `bun:sqlite` (`invitations.test.ts` expires an invitation the same way).
+  Every mail names its address in its first line, with a space on either
+  side: that is how a test finds a stage's mail, so a new kind must too.
+- **Better Auth's `disabledPaths` closes its router, not its server API.**
+  The organization plugin's invitation paths are disabled on every
+  deployment, and the API Worker still calls `auth.api.createInvitation`
+  and the rest. Its rate limits count only requests through the router,
+  so an endpoint of ours that calls the server API is limited by us
+  (`ClientLimits`). Its other organization paths (a member's role,
+  removing a member, leaving, deleting a workspace) are still served by
+  its own rules: see `docs/definition.md`, Known gaps.
+- **An invitation is written as the person whose request it is.** The
+  sign-in system's invitation calls need a session, so `ApiWorker.ts`
+  gives `InvitationRepositoryD1` functions that read the request being
+  answered from the fiber (`asCaller`) and pass its headers on. Called
+  anywhere but in a handler they die: never call `Invitations`' writes
+  from a queue, an alarm or a test of the Worker without a request.
 - **Better Auth's tables are never in our migrations.** Its migrate step
   creates them when the stack deploys, from the options in
   `apps/api/src/Auth.ts`, and runs again whenever a plugin or field changes
@@ -1281,6 +1910,14 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   head is put together with one. Without it the site renders with no
   title, description or language, and nothing fails: an integration test
   checks for them.
+- **A passkey's relying party ID is for good.** Every passkey is bound to
+  the ID it was made for, and voided by any change to it: a different
+  `DURABLEHOOKS_DOMAIN`, or the dashboard or control plane served outside
+  it. Decide it only in `RelyingParty.ts`, and never give an ID to an
+  address that will move (`workers.dev`). The plugin's table is migrated
+  even where passkeys are off: Better Auth's migration is planned from the
+  options built while the stack is planned, when the origins are unknown
+  (`Planning`), so the plugin is loaded then for its table alone.
 - **Better Auth rate-limits `GET /api/auth/device`** to five calls per code
   lifetime when it runs in production. The dashboard asks once per code
   (`ReviewCode`, never stale); do not poll it.
@@ -1329,6 +1966,17 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   Auth compares it with the `Origin` header and sets its cookie for the
   host it sees. Change that and sign-in from the dashboard fails with
   "Invalid origin".
+- **What a browser's passkey sheet answers stays in one Command.** It is
+  not a password, but it signs in for a few minutes, so it goes from the
+  browser service (`services/WebAuthn.ts`, in each app) straight into the
+  request inside the Command that asked for the challenge
+  (`SignInWithPasskey`, `AddPasskey`), and never into a message, a Model or
+  a prop, where the devtools would show it. A test gives the service a
+  stand-in; only the journeys see a real sheet, in Chrome with a virtual
+  authenticator (`Chrome.Page.addAuthenticator`), which belongs to that one
+  Chrome: a journey that needs a passkey is one browser throughout, and
+  signs out of the dashboard before it opens the control plane, since
+  locally its cookie reaches every port.
 - **A form in the dashboard is not controlled.** Its fields are read from
   the `submit` event's `entries`, so a scene test cannot type into one:
   test what a submission does with a `Story` and the form's message.
@@ -1554,6 +2202,138 @@ bun alchemy dev --stage dev_<name>`.
   there.
 - **The integration layer removes what its stage left** in `.alchemy/`
   when it ends (`test/integration/preload.ts`), and only what it created.
+- **A signature's timestamp is read against when the webhook arrived,**
+  never the clock. `Pattern.verify` is given the arrival (`receivedAt`),
+  so checking a held webhook again a week later reads it as it arrived.
+  Pass the arrival in anything new that checks.
+- **A preset is data, and nothing branches on a provider.** A preset file
+  holds no function (the registry's test walks each one), and the object,
+  the API, `dh` and the dashboard run any scheme through `Scheme.ts`
+  without asking which provider or pattern it is. A provider that seems to
+  need code of its own needs a pattern ("Add a pattern").
+- **The service never shows the signature it expected,** and nothing
+  signs a body and hands the signature back. Either would sign any body
+  for whoever can read a request. A check's steps carry a secret's last
+  four and never a signature; a test event's answer carries no headers.
+- **A secret is `Redacted` from end to end.** In a form it is read on
+  submit as `Schema.Redacted`, in the API's payloads and answers it is
+  `Redacted`, and in `dh` from the moment it is read. Between the API
+  Worker and the object it crosses as text (`SetSourceSecretWire`,
+  `RevealedSecretWire`), on a call nothing logs or traces: never log,
+  span or put in an error anything of such a call's arguments or answer.
+  A provider's secret is never read back at all.
+- **A delivery is signed, then claimed.** Other calls to the object are
+  taken to run while WebCrypto is waited on, so a hand-out reads the
+  delivery, signs, and claims it with a write that applies only over the
+  delivery as it was read (`saveIfUnchanged`); a hand-out that lost
+  finds nothing, and a machine's `Take` reads the next. Never claim first
+  and sign after: its release is one more write that can fail.
+- **A delivery that cannot be signed is not sent, and not claimed.** A
+  secrets key or a secret that cannot be read fails the hand-out with
+  `SigningUnavailable` and writes nothing: the dispatcher hands its
+  message back, the sweep offers it again. Never send one unsigned.
+- **A sender's `x-durablehooks-*` headers are dropped**
+  (`ForwardedHeaders.ts`), so `x-durablehooks-verified` and
+  `x-durablehooks-test` can only be ours. A new header of ours goes under
+  that prefix.
+- **We never replace or remove a header the sender sent, except to make
+  fresh a signature we verified.** Ours goes on a delivery under
+  `webhook-*` only when the sender sent none of those three, or all three
+  as Standard Webhooks writes them (then beside its signature, over its id
+  and time). Any other `webhook-*` of the sender's (a provider's own
+  `webhook-signature` in hex) goes as sent, and that delivery carries no
+  signature of ours (`DeliveryHeaders.ts`, docs/definition.md, "Known
+  gaps"). A verified request's id is the one its scheme read at receive,
+  used as it is at hand-out.
+- **A secret set or rolled with nothing kept is the only one.** Every
+  other secret of its name, previous ones an earlier roll kept included,
+  is deleted in the same transaction (`SecretRepositorySqlite.ts`), so a
+  leaked one stops at once.
+- **The secrets key is a Secrets Store secret per keyring line, which
+  the bootstrap makes, once.** Its kept key (`bootstrap/src/KeptKey.ts`)
+  generates it and the bootstrap's state keeps it; a sealing or reading
+  one is protected and never adopted, `--adopt` included, except in a
+  restore, since a new key loses every secret stored under it. Only the
+  environment Worker binds them. `DURABLEHOOKS_SECRETS_KEY` (and `_<n>`)
+  is a variable only locally, read past the Worker's own configuration
+  as the operators' list is (`SecretsKeySecret.ts`); unset, a local stack
+  uses a development key per version everyone can read. A deploy to an
+  account without a key stops and says to run the bootstrap.
+- **The keyring changes only as its comment says.** A version's number is
+  never used again; a new one is added `reading` and the bootstrap run
+  before the deploy that binds it; a line is deleted only after a run of
+  the bootstrap saw it `retiring`, and only once every environment was
+  resealed (`resealSecrets`). `DURABLEHOOKS_SECRETS_KEYRING` overrides it
+  on a local stack only, for tests; `alchemy.run.ts` refuses it anywhere
+  else. A key is printed only by `bun run bootstrap:key`, never logged,
+  spanned or put in an error: say a version and its fingerprint.
+- **Locally each Secrets Store secret is in a store of its own.** The
+  simulator seeds its secrets at once, and two written into one store
+  fail on its file's lock (`SQLITE_BUSY`). A new account secret declared
+  through `AccountSecret.ts` gives its own `localStore`.
+- **`HttpApi` answers a payload its Schema refuses with an empty 400.** A
+  check whose message matters is made in the handler, after access: the
+  apply endpoint takes the routing context's plain Schema, and the API
+  Worker checks each source's `verify` with `SourcesVerify.refusedVerify`
+  (`InvalidVerify`, naming the source); the object checks again.
+- **A Schema drops a key it does not know, silently.** A misspelt key in
+  routing would be a setting not applied (`verfiy`: a source that does not
+  verify). So a source keeps its unknown keys (`Source` in
+  `RoutingDefinition.ts`) and `refusedVerify` refuses them by name, and a
+  key inside `verify` no form takes, on the server and in `dh apply`;
+  `dh apply` also refuses any unknown key anywhere in the config file
+  (`unknownKeys`). Routing in force is read leniently, as stored. A new
+  key beside `verify` goes in `sourceFields`, or it is refused.
+- **The sources' overview lists at most fifty sources routing does not
+  name,** the busiest first, and says how many more (`unlisted`): anybody
+  can post to any well-formed source name, and each listed source is two
+  reads in the object that also serves ingest (`seenSourcesCap`).
+- **A held request has no delivery,** so it is also listed under
+  `deliveries=none`, the Requests screen's **Not routed** filter included,
+  though its row says "Not delivered". Narrowed by both, the list is the
+  held ones.
+- **A secret set for a source is checked against the scheme routing has
+  then.** One a later `verify` cannot use is passed over when a webhook is
+  checked, and with none left the verdict is `NoSecret`, not a defect.
+- **Verdict counts begin with their migration,** as the other counts do:
+  the day's verified, failed and held, and `requests_rejected`, have no
+  backfill.
+- **A test event's request is on no usage meter; its attempts are.** They
+  are real sends to a real destination. A released request is counted on
+  `requests` when it is released; its `requests_rejected` stays.
+- **On a source's screen, what comes and goes is keyed.** An element added
+  or removed before a component's position draws the component anew, and
+  what a person just did in it (a test event's result) is gone. The
+  source screen's banner, address and columns carry keys for that reason
+  (`SourcePage.ts`); keep them, and key anything new that comes and goes.
+- **Every command the dashboard prints about signatures is in
+  `domain/SignatureCommands.ts`,** as those of connecting a machine are in
+  `domain/Local.ts`, each one `dh` runs today, in a table of tests.
+  Change a flag in `apps/cli` and change it there.
+- **The docs show the dashboard's snippets word for word.**
+  `apps/web/content/docs/signed-deliveries.md` has each of
+  `domain/VerifySnippets.ts`'s, and a test in `apps/web/test/site` fails
+  when they part. Change both.
+- **Acme's verifying scenarios are not sent to a service that is behind.**
+  Acme and the service are deployed apart: against a service that refuses
+  `sources`, drops it, or has no secret endpoints, a run leaves `verified`
+  and `forged` out and says why, and so does the report, never judging
+  them wrong.
+- **A second code to one address within a minute is not sent, and nothing
+  says so.** Signing up and then asking for a reset at once leaves the
+  reset's mail unsent, and the sign-up's code is no use to it: a code
+  that confirms an address is refused where a reset's is asked for
+  (`/email-otp/reset-password`), so the reset waits a minute and asks
+  again. "Send the code again"
+  on the way in therefore never promises a mail (`WayIn.sentAgain`), and a
+  journey that needs a second mail within the minute asks again until it
+  comes, as the page tells a person to (`hosted/sign-in-page`).
+- **The way in never moves an address it does not own.** A person signed
+  out at `/device?user_code=...` who signs up is asked for the code on the
+  same address, so `dh login`'s approval follows. A step pushed onto the
+  history there would lose where they were going: add a step to
+  `SignInPage.ts`'s `stepAt` and `addressOf`, never a `Router.push` of
+  your own from a step.
 
 ## Vendored repositories
 

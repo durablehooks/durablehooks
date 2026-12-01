@@ -50,6 +50,14 @@ provider's signature. Three headers are added:
 | `x-durablehooks-delivery-id` | The delivery's id, the same for each attempt.    |
 | `x-durablehooks-attempt`     | Which attempt this is: `1` for the first.        |
 
+Every delivery is also signed by Durablehooks, with a secret of its
+destination's own (`webhook-id`, `webhook-timestamp`, `webhook-signature`),
+unless its sender sent `webhook-*` headers of its own that are not a whole
+Standard Webhooks set, which go as sent; and it says whether its webhook was verified (`x-durablehooks-verified`), so
+your app can tell it came from here: see
+[Signed deliveries](/docs/signed-deliveries). A sender's own
+`x-durablehooks-*` headers are not passed on.
+
 ## Retries
 
 An attempt fails when your app answers with anything but a `2xx` status,
@@ -83,16 +91,25 @@ it when your app is ready.
 :::
 
 :::Callout{tone="warning" title="A provider's signature can be too old for a late retry"}
-Each attempt carries the provider's original signature. Some libraries
-refuse a signature older than a few minutes: Stripe's allow five by
-default. If your app checks the signature's age, allow for the retries you
-want it to accept.
+Some libraries refuse a provider's signature older than a few minutes:
+Stripe's allow five by default. For a source that
+[verifies](/docs/verifying-signatures) as Stripe, Standard Webhooks or Svix,
+the provider's signature is made again at every attempt, so a retry or a
+replay passes. For any other source each attempt carries the signature as
+the provider sent it: if your app checks its age, allow for the retries
+you want it to accept, or check
+[ours](/docs/signed-deliveries#checking-it-in-your-app) instead, which is
+made at every attempt.
 :::
 
 Your app may now and then receive the same attempt twice, when the sending
 was cut off before its answer was recorded. Use
 `x-durablehooks-delivery-id` to recognise a delivery it has already
-handled.
+handled: it is always ours, one for each request and destination.
+`webhook-id` is the same id when Durablehooks signs alone, but where the
+sender signs with Standard Webhooks itself it is the sender's own id, kept
+as sent (and so the same at every destination), and where the sender's
+`webhook-*` are not a whole set it is whatever the sender put there.
 
 ## Replay
 
@@ -109,6 +126,12 @@ fails, the retries start again.
 - **Every failed delivery:** **Replay N failed** on **Deliveries** replays
   the failed deliveries the **Destination** and **Created** filters name.
 
+A replay is signed afresh, as every attempt is. A webhook held because it
+failed its source's signature check has no deliveries and cannot be
+replayed, since a replay would deliver it round the check: once the
+source's secret is right, it is
+[checked again](/docs/verifying-signatures#checking-again) instead.
+
 A request's **Copy as cURL** does something else: its command sends the
 same request to your ingest address, which makes a new request and new
 deliveries.
@@ -122,6 +145,7 @@ dh tail                                 # each failed attempt, and each delivery
 dh deliveries replay dlv_01...          # send one again
 dh deliveries replay --failed           # send every failed one again
 dh requests replay req_01...            # send a request to where its source goes now
+dh requests verify req_01...            # check a held webhook again, and deliver it if it passes
 ```
 
 See [the CLI reference](/docs/cli#watching-and-reading).

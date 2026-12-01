@@ -15,7 +15,9 @@
  * given the web Worker's address, the admin Worker's and the ingest
  * Worker's, from the `url` Alchemy reports for each (`WebOrigin.ts`,
  * `AdminOrigin.ts`, `IngestOrigin.ts`). Clients ask the API where ingest
- * is; nobody else is told.
+ * is; nobody else is told. On a deployment that sends mail the admin
+ * Worker is given the web Worker's address too (`DashboardOrigin.ts`), for
+ * the link in the mail an operator's sign-up invitation sends.
  *
  * Usage leaves each environment's object on a queue, as reports; the meter
  * Worker writes them to the ledger and tells each object what it holds
@@ -35,6 +37,15 @@
  * tests, the stack makes it in the simulator from `DURABLEHOOKS_OPERATORS`
  * in its environment.
  *
+ * The keys environments' secrets are encrypted with are kept the same
+ * way, a secret per version the keyring binds
+ * (`adapters/secrets-store`'s `SecretsKeyring`): each made once by the
+ * bootstrap stack, looked up when deployed, made in the simulator locally
+ * (from its variable if set, else a development key of its own), and bound
+ * to the environment Worker alone (`SecretsKeySecret`). A local stack may
+ * be given another keyring (`DURABLEHOOKS_SECRETS_KEYRING`), for tests
+ * that rotate the key; a deployed one may not.
+ *
  * The `prod` stage keeps its state in Cloudflare's state store, because it
  * is deployed from CI, whose runners start with an empty `.alchemy/`. That
  * state also holds the secret Better Auth signs sessions with, so a deploy
@@ -50,6 +61,7 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import AdminWorker from "@durablehooks/admin/AdminWorker";
+import * as DashboardOrigin from "@durablehooks/admin/DashboardOrigin";
 import * as AdminOrigin from "@durablehooks/api-worker/AdminOrigin";
 import ApiWorkerLive, { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
 import * as IngestOrigin from "@durablehooks/api-worker/IngestOrigin";
@@ -57,6 +69,8 @@ import * as WebOrigin from "@durablehooks/api-worker/WebOrigin";
 import * as Analytics from "@durablehooks/web/Analytics";
 import * as Web from "@durablehooks/web/Build";
 import * as DevTools from "@durablehooks/web/DevTools";
+import * as SecretsKeySecret from "@durablehooks/secrets-store/SecretsKeySecret";
+import * as SecretsKeyring from "@durablehooks/secrets-store/SecretsKeyring";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import MeterWorker from "@durablehooks/meter/MeterWorker";
 import EnvironmentHostLive, {
@@ -88,9 +102,19 @@ export default Alchemy.Stack(
     // would serve a dashboard that reaches for a server on the visitor's
     // own machine, under a looser content security policy.
     const devtools = yield* DevTools.enabled;
-    if (devtools && !(yield* Alchemy.AlchemyContext).dev) {
+    const local = (yield* Alchemy.AlchemyContext).dev;
+    if (devtools && !local) {
       return yield* Effect.die(
         "DURABLEHOOKS_DEVTOOLS is for `alchemy dev` only. Unset it to deploy.",
+      );
+    }
+    // A deployed Worker binds the keyring in code, the one the bootstrap
+    // made keys for: another, given here, would bind keys the account may
+    // not have, or seal with a version nothing else knows of.
+    const keyring = yield* SecretsKeySecret.keyringOverride.pipe(Effect.orDie);
+    if (Option.isSome(keyring) && !local) {
+      return yield* Effect.die(
+        `${SecretsKeyring.setting} is for a local stack only: a deployed stage binds the keyring in adapters/secrets-store/src/SecretsKeyring.ts. Unset it to deploy.`,
       );
     }
     yield* EnvironmentHost;
@@ -114,6 +138,8 @@ export default Alchemy.Stack(
     yield* WebOrigin.bind(api, web.url.as<string>());
     yield* AdminOrigin.bind(api, admin.url.as<string>());
     yield* IngestOrigin.bind(api, ingest.url.as<string>());
+    // Only with mail: the link in an operator's sign-up invitation.
+    yield* DashboardOrigin.bind(admin, web.url.as<string>());
 
     return {
       ingestUrl: ingest.url.as<string>(),

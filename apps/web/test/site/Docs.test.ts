@@ -8,6 +8,7 @@ import { it } from "@durablehooks/testing/it";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator } from "@effect/ui/testing";
 import { Effect } from "effect";
+import * as VerifySnippets from "../../src/app/domain/VerifySnippets.ts";
 import { docsSearchIndex } from "../../src/Build.ts";
 import { site } from "../../src/site/Docs.ts";
 import * as DocsManifest from "../../src/site/DocsManifest.ts";
@@ -82,6 +83,30 @@ describe("the docs", () => {
     expect(body).toContain("<pre");
     expect(text).toContain("x-durablehooks-delivery-id");
     expect(text).toContain("dh deliveries list");
+  });
+
+  test("show the dashboard's own code for checking a delivery's signature", async () => {
+    // The docs and "Verify in your code" say the same code. The page is
+    // formatted as Markdown is, so a long line may be broken differently:
+    // compared without the layout.
+    const page = await Bun.file(
+      new URL("../../content/docs/signed-deliveries.md", import.meta.url),
+    ).text();
+    const bare = (code: string) =>
+      code.replace(/\s+/g, "").replace(/,\)/g, ")");
+    for (const snippet of VerifySnippets.snippets) {
+      expect({
+        snippet: snippet.id,
+        shown: bare(page).includes(bare(snippet.code)),
+      }).toEqual({
+        snippet: snippet.id,
+        shown: true,
+      });
+      if (snippet.install !== null) {
+        expect(page).toContain(snippet.install);
+      }
+    }
+    expect(page).toContain(VerifySnippets.variable);
   });
 
   test("llms.txt lists every page", () => {

@@ -37,6 +37,7 @@ import * as LedgerD1 from "./adapters/LedgerD1.ts";
 import { LedgerDatabase } from "./adapters/LedgerDatabase.ts";
 import * as ServiceHttp from "./adapters/ServiceHttp.ts";
 import { FetchBudgetFromString } from "./application/Budget.ts";
+import { DestinationSecrets } from "./application/DestinationSecrets.ts";
 import { refusal, Settings } from "./application/Settings.ts";
 import { Target } from "./application/Target.ts";
 import * as Tick from "./application/Tick.ts";
@@ -113,6 +114,8 @@ export default class AcmeWorker extends Cloudflare.Worker<AcmeWorker>()(
       Mac.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)),
     );
     const Live = Target.layer.pipe(
+      // Shared by the runs and the receivers of this isolate.
+      Layer.provideMerge(DestinationSecrets.layer),
       Layer.provideMerge(Layer.mergeAll(LedgerD1.layer, ServiceHttp.layer)),
       Layer.provideMerge(Base),
     );

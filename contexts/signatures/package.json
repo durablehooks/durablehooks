@@ -1,0 +1,21 @@
+{
+  "name": "@durablehooks/signatures",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The signatures context: how a webhook proves who sent it (patterns), how each provider fills one in (presets), and the signature Durablehooks adds to a delivery. Pure domain and use cases.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@durablehooks/kernel": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

@@ -7,6 +7,10 @@
 import { describe, expect, test } from "bun:test";
 import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
+import {
+  DeliveryEvent,
+  RequestCheckedAgain,
+} from "@durablehooks/delivery/domain/DeliveryEvent";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { DateTime, Option, Schema } from "effect";
@@ -198,6 +202,33 @@ describe("a watcher's frames", () => {
 });
 
 describe("eventOf", () => {
+  test("reads a held request checked again; a build from before it skips it", () => {
+    const checked = {
+      _tag: "RequestCheckedAgain",
+      requestId: "req_01M8F0TE5CYABT9AWXMDS4RYV2",
+      environmentId: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+      occurredAt: "2026-11-30T09:00:00.000Z",
+      source: "stripe",
+      outcome: "released",
+      verification: null,
+      deliveries: 1,
+    };
+    expect(
+      Option.getOrThrow(Relay.eventOf(change("RequestCheckedAgain", checked))),
+    ).toMatchObject({ _tag: "RequestCheckedAgain", outcome: "released" });
+    // As a build that knows only the kinds before it reads the row.
+    const before = Schema.decodeUnknownOption(
+      Schema.toCodecJson(
+        Schema.Union(
+          DeliveryEvent.members.filter(
+            (member) => member !== RequestCheckedAgain,
+          ),
+        ),
+      ),
+    );
+    expect(Option.isNone(before(checked))).toBe(true);
+  });
+
   test("reads a change as the event it carries", () => {
     const event = Relay.eventOf(change("AttemptRecorded", attemptRecorded));
 
@@ -243,6 +274,55 @@ describe("eventOf", () => {
     expect(before).not.toHaveProperty("query");
     expect(before).not.toHaveProperty("source");
     expect(before).not.toHaveProperty("contentType");
+  });
+
+  test("reads a request received with its verdict, and one written before verdicts as having none", () => {
+    const judged = Option.getOrThrow(
+      Relay.eventOf(
+        change("RequestReceived", {
+          ...requestReceived,
+          verification: {
+            status: "failed",
+            mode: "enforce",
+            reason: "NoMatch",
+            scheme: "stripe",
+            check: { steps: [], verdict: { _tag: "Failed" } },
+          },
+          test: false,
+        }),
+      ),
+    );
+    const before = Option.getOrThrow(
+      Relay.eventOf(change("RequestReceived", requestReceived)),
+    );
+
+    if (
+      judged._tag !== "RequestReceived" ||
+      before._tag !== "RequestReceived"
+    ) {
+      throw new Error("not a request received");
+    }
+    expect(Option.getOrThrow(judged.summary).held).toBe(true);
+    expect(Option.getOrThrow(before.summary).verification).toBeNull();
+    expect(Option.getOrThrow(before.summary).test).toBe(false);
+  });
+
+  test("reads a secret's events, which name it by its last four", () => {
+    const set = Relay.eventOf(
+      change("SecretSet", {
+        _tag: "SecretSet",
+        kind: "source",
+        name: "stripe",
+        lastFour: "1111",
+        occurredAt: "2026-11-30T12:00:00.000Z",
+      }),
+    );
+
+    expect(Option.getOrThrow(set)).toMatchObject({
+      _tag: "SecretSet",
+      name: "stripe",
+      lastFour: "1111",
+    });
   });
 
   test("says none for a kind it does not know, a payload that does not read, or one that is not its kind", () => {

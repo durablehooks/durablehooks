@@ -27,12 +27,18 @@
  * `startWithinMillis` after its moment had passed, or the budget ran out,
  * before the call to ingest) is deleted at once, and the run says it was
  * not sent.
+ *
+ * A scenario whose source the service verifies (`signed`) is signed with
+ * its source's own secret; a `forged` one has its body changed after it is
+ * signed. Whether such a scenario may be sent at all (`Readiness`) is the
+ * run's to decide, before it asks for anything here.
  */
 import type { CanaryEventId } from "@durablehooks/api/Canary";
 import { Clock, DateTime, Effect, Redacted, Schema } from "effect";
 import * as EventIds from "../domain/EventIds.ts";
 import { deadlineOf, type Plan } from "../domain/Plan.ts";
 import { planOf, type Scenario } from "../domain/Scenario.ts";
+import * as Signing from "../domain/Signing.ts";
 import * as Webhook from "../domain/Webhook.ts";
 import type { Budget } from "./Budget.ts";
 import { Ledger, type NewEvent, type Sending } from "./Ledger.ts";
@@ -119,6 +125,7 @@ export const send = Effect.fn("Sender.send")(function* (
     Effect.gen(function* () {
       const id = EventIds.make(minute, scenario.name, yield* EventIds.suffix);
       const kind = scenario.body(minute);
+      const { signed } = scenario;
       const webhook = yield* Webhook.build({
         kind,
         provider: scenario.provider,
@@ -126,6 +133,15 @@ export const send = Effect.fn("Sender.send")(function* (
         scenario: scenario.name,
         sentAt: now,
         secret,
+        ...(signed === undefined
+          ? {}
+          : {
+              providerSecret: yield* Signing.sourceSecret(
+                secret,
+                scenario.source,
+              ),
+              forged: signed === "forged",
+            }),
       });
       const plan: Plan = planOf(scenario, {
         body: kind,

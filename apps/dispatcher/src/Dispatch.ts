@@ -18,6 +18,9 @@
  * - The environment was deleted (`EnvironmentGone`): acked. It has nothing
  *   to send, now or ever.
  * - Sent and recorded: acked.
+ * - The delivery could not be signed (`SigningUnavailable`): nothing was
+ *   claimed, so it is retried like any failure. The sweep queues it too
+ *   once it falls due, and nothing was sent unsigned.
  * - The environment could not be reached, or anything else failed or
  *   broke: retried. The queue sends it again, and the claim it may have
  *   made lapses before then (`claimLease`).
@@ -37,22 +40,25 @@ export interface Message {
   readonly retry: () => void;
 }
 
-/** The two calls the dispatcher makes of an environment. */
-export interface Environment<E, R> {
+/**
+ * The two calls the dispatcher makes of an environment, each with errors
+ * of its own (`E` claiming, `EA` recording).
+ */
+export interface Environment<E, R, EA = E> {
   /** The job to send, or `None` when the delivery is not pending. */
   readonly claimDelivery: (
     id: DeliveryId,
   ) => Effect.Effect<Option.Option<DispatchJob>, E, R>;
   readonly recordAttempt: (
     input: RecordAttemptInput,
-  ) => Effect.Effect<unknown, E, R>;
+  ) => Effect.Effect<unknown, EA, R>;
 }
 
 const decodeMessage = Schema.decodeUnknownOption(DispatchMessage);
 const isGone = Schema.is(EnvironmentGone);
 
-export const make = <E, R, ES, RS>(options: {
-  readonly environment: (id: EnvironmentId) => Environment<E, R>;
+export const make = <E, R, ES, RS, EA = E>(options: {
+  readonly environment: (id: EnvironmentId) => Environment<E, R, EA>;
   /** Sends a job, and says what came of it. */
   readonly send: (
     job: DispatchJob,

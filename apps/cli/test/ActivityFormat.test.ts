@@ -92,4 +92,40 @@ describe("ActivityFormat", () => {
     expect(text).not.toContain("Sources");
     expect(text).not.toContain("Destinations");
   });
+
+  test("shows held webhooks beside those received, and by source, only when there were some", () => {
+    const text = ActivityFormat.summary(
+      activity({
+        held: 14,
+        sources: [
+          {
+            source: "stripe",
+            received: 8214,
+            held: 14,
+            delivered: 9000,
+            failed: 0,
+            retried: 0,
+          },
+          {
+            source: null,
+            received: 2,
+            held: 0,
+            delivered: 0,
+            failed: 0,
+            retried: 0,
+          },
+        ],
+      }),
+    );
+    expect(text).toContain(
+      "  held       14      (of those received: failed verification, not delivered)",
+    );
+    expect(text).toContain(
+      "  stripe  8,214 received  14 held  9,000 delivered  0 failed  0 retried",
+    );
+    expect(text).toContain(
+      "  (none)  2 received      0 held   0 delivered      0 failed  0 retried",
+    );
+    expect(ActivityFormat.summary(activity())).not.toContain("held");
+  });
 });

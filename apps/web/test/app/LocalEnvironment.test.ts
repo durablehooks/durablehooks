@@ -34,6 +34,7 @@ import {
   routing,
   signedIn,
   workspace,
+  sources,
 } from "./fixtures.ts";
 
 const production = environment();
@@ -597,7 +598,9 @@ describe("the Overview of a local environment", () => {
       ingest,
       freshness: "live",
       local,
-    });
+    }).pipe(
+      Effect.tap((s) => Effect.sync(() => s.loaded("sources", sources()))),
+    );
   const hosted = {
     signIn: true,
     slug: "m1n3k0ca1abc",

@@ -53,7 +53,12 @@ import { CountDeliveries } from "../queries/CountDeliveries.ts";
 import { GetAddresses } from "../queries/GetAddresses.ts";
 import { GetPresence } from "../queries/GetPresence.ts";
 import { find, ListPlaces } from "../queries/ListPlaces.ts";
-import { DeliveriesTag, PlacesTag, RoutingTag } from "../queries/tags.ts";
+import {
+  DeliveriesTag,
+  PlacesTag,
+  RoutingTag,
+  VerificationTag,
+} from "../queries/tags.ts";
 import { AppRoute, EnvironmentRoute, href } from "../routes.ts";
 import { ConnectionsPage } from "./connections/ConnectionsPage.ts";
 import { DeliveriesPage } from "./deliveries/DeliveriesPage.ts";
@@ -61,6 +66,7 @@ import { OverviewPage } from "./overview/OverviewPage.ts";
 import { RequestPage } from "./requests/RequestPage.ts";
 import { RequestsPage } from "./requests/RequestsPage.ts";
 import { SettingsPage } from "./settings/SettingsPage.ts";
+import { SourcePage } from "./sources/SourcePage.ts";
 import { type Signal, Watcher } from "../services/Watcher.ts";
 
 const tabs = [
@@ -71,9 +77,16 @@ const tabs = [
   ["Settings", "Settings"],
 ] as const;
 
-/** The tab a route is under: a request's own page is under Requests. */
+/**
+ * The tab a route is under: a request's own page is under Requests, a
+ * source's under Connections.
+ */
 const tabOf = (route: EnvironmentRoute): (typeof tabs)[number][0] =>
-  route._tag === "Request" ? "Requests" : route._tag;
+  route._tag === "Request"
+    ? "Requests"
+    : route._tag === "Source"
+      ? "Connections"
+      : route._tag;
 
 /**
  * What the reads a change asks for say: which tags to read again, and
@@ -83,6 +96,7 @@ const reads = {
   deliveries: Schema.Boolean,
   routing: Schema.Boolean,
   presence: Schema.Boolean,
+  verification: Schema.Boolean,
 };
 
 export const EnvironmentPageMessage = UiSchema.TaggedEnum({
@@ -115,9 +129,16 @@ export class ReadAgain extends Command.Service<ReadAgain>()(
   {
     args: { environmentId: EnvironmentId.EnvironmentId, ...reads },
     success: EnvironmentPageMessage,
-    invalidates: ({ environmentId, deliveries, routing, presence }) => [
+    invalidates: ({
+      environmentId,
+      deliveries,
+      routing,
+      presence,
+      verification,
+    }) => [
       ...(deliveries ? [DeliveriesTag] : []),
       ...(routing ? [RoutingTag] : []),
+      ...(verification ? [VerificationTag] : []),
       // This environment's presence only: the menu may hold others'. And
       // the directory, which remembers the machine once it has connected:
       // read before it ever had, the list would still say none had, and a
@@ -194,24 +215,16 @@ export const EnvironmentPageNoDeps = Html.component({
   init: () => ({ ...WatchRules.idle, freshness: "polling" as const }),
   update: {
     ChangedFreshness: ($, { freshness }) => $.evolve({ freshness }),
-    HeardChanges: ($, { deliveries, routing, presence }) => {
-      const { state, read } = WatchRules.ask($.model, {
-        deliveries,
-        routing,
-        presence,
-      });
+    HeardChanges: ($, { _tag: _, ...asked }) => {
+      const { state, read } = WatchRules.ask($.model, asked);
       return WatchRules.isNothing(read)
         ? $.evolve(state)
         : $.evolve(state).run(
             readAgain($.props.route.params.environmentId, read),
           );
     },
-    TickedPoll: ($, { deliveries, routing, presence }) => {
-      const { state, read } = WatchRules.ask($.model, {
-        deliveries,
-        routing,
-        presence,
-      });
+    TickedPoll: ($, { _tag: _, ...asked }) => {
+      const { state, read } = WatchRules.ask($.model, asked);
       return WatchRules.isNothing(read)
         ? $.evolve(state)
         : $.evolve(state).run(
@@ -325,11 +338,19 @@ export const EnvironmentPageNoDeps = Html.component({
         case "Requests":
           return RequestsPage(h, { key, props: { route, now, freshness } });
         case "Request":
-          return RequestPage(h, { key, props: { route, now, ingest } });
+          return RequestPage(h, {
+            key,
+            props: { route, now, ingest, local },
+          });
         case "Deliveries":
           return DeliveriesPage(h, {
             key,
             props: { route, now, freshness },
+          });
+        case "Source":
+          return SourcePage(h, {
+            key,
+            props: { route, now, ingest, local },
           });
         case "Connections":
           return ConnectionsPage(h, {
@@ -351,6 +372,7 @@ export const EnvironmentPageNoDeps = Html.component({
                       environment: here.environment,
                       environments: here.place.environments,
                     },
+              viewerId: viewer._tag === "SignedIn" ? viewer.person.id : null,
             },
           });
       }

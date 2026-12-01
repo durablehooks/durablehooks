@@ -19,6 +19,8 @@ import {
   ReceivedRequestSummary,
 } from "./ReceivedRequest.ts";
 import { RequestId } from "./RequestId.ts";
+import { CheckOutcome } from "./CheckOutcome.ts";
+import { Verification } from "./Verification.ts";
 
 /**
  * A sender delivered a webhook and it was stored. It carries every field of
@@ -42,6 +44,14 @@ export class RequestReceived extends Schema.TaggedClass<RequestReceived>()(
     query: Schema.optionalKey(Schema.String),
     source: Schema.optionalKey(Schema.NullOr(Schema.String)),
     contentType: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    /**
+     * The request's verdict, whole, so a watcher can say it without
+     * reading the request: `null` when its source does not verify. Missing
+     * from events recorded before verdicts were, which had none.
+     */
+    verification: Schema.optionalKey(Schema.NullOr(Verification)),
+    /** Whether it is a test event. Missing from events before: not one. */
+    test: Schema.optionalKey(Schema.Boolean),
   },
 ) {
   static of(request: ReceivedRequest): RequestReceived {
@@ -56,13 +66,16 @@ export class RequestReceived extends Schema.TaggedClass<RequestReceived>()(
       query: summary.query,
       source: summary.source,
       contentType: summary.contentType,
+      verification: summary.verification,
+      test: summary.test,
     });
   }
 
   /**
    * The request's summary, exactly as `ReceivedRequest.summary` gives it,
    * when the event carries all of it: `None` for one recorded before
-   * `query`, `source` and `contentType` were.
+   * `query`, `source` and `contentType` were. One recorded before verdicts
+   * were had none, and was no test event.
    */
   get summary(): Option.Option<ReceivedRequestSummary> {
     const { query, source, contentType } = this;
@@ -84,8 +97,52 @@ export class RequestReceived extends Schema.TaggedClass<RequestReceived>()(
         source,
         contentType,
         bodySize: this.bodySize,
+        verification: this.verification ?? null,
+        test: this.test ?? false,
       }),
     );
+  }
+}
+
+/**
+ * A held request was checked again, against what its source says now
+ * (docs/signatures.md, "Checking again"): it passed and was given its
+ * deliveries (`verified`), its source no longer holds what fails and it
+ * was given them anyway (`released`), or it failed again and is still
+ * held (`held`), its verdict now this check's. Its deliveries' own
+ * `DeliveryCreated` follow it in the log. It carries the verdict whole,
+ * as `RequestReceived` does, so a watcher can say why without a read.
+ */
+export class RequestCheckedAgain extends Schema.TaggedClass<RequestCheckedAgain>()(
+  "RequestCheckedAgain",
+  {
+    requestId: RequestId,
+    environmentId: EnvironmentId,
+    occurredAt: Schema.DateTimeUtc,
+    source: Schema.NullOr(Schema.String),
+    outcome: CheckOutcome,
+    /** The verdict stored now: `null` when its source no longer verifies. */
+    verification: Schema.NullOr(Verification),
+    /** How many deliveries this check gave it: none while it is held. */
+    deliveries: Schema.Int,
+  },
+) {
+  static of(
+    request: Pick<ReceivedRequest, "id" | "environmentId" | "source">,
+    verification: Verification | null,
+    outcome: CheckOutcome,
+    deliveries: number,
+    occurredAt: DateTime.Utc,
+  ): RequestCheckedAgain {
+    return new RequestCheckedAgain({
+      requestId: request.id,
+      environmentId: request.environmentId,
+      occurredAt,
+      source: request.source,
+      outcome,
+      verification,
+      deliveries,
+    });
   }
 }
 
@@ -324,6 +381,7 @@ export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
 /** Every event of this context. */
 export const DeliveryEvent = Schema.Union([
   RequestReceived,
+  RequestCheckedAgain,
   DeliveryCreated,
   DeliveryRequeued,
   DeliveryWaitingForMachine,
@@ -337,4 +395,6 @@ export type DeliveryEvent = typeof DeliveryEvent.Type;
 
 /** The identifier of the thing an event is about. */
 export const subjectId = (event: DeliveryEvent): string =>
-  event._tag === "RequestReceived" ? event.requestId : event.deliveryId;
+  event._tag === "RequestReceived" || event._tag === "RequestCheckedAgain"
+    ? event.requestId
+    : event.deliveryId;

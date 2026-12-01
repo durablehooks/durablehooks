@@ -3,9 +3,15 @@
  * person, a time, some rows.
  */
 import { Presence } from "@durablehooks/api/Presence";
+import {
+  SourceOverview,
+  SourcesOverview,
+  verifyOf,
+} from "@durablehooks/api/Sources";
+import * as Presets from "@durablehooks/signatures/domain/Presets";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
-import { RequestListItem } from "@durablehooks/delivery/application/RequestPage";
+import { RequestListEntry } from "@durablehooks/api/Verdicts";
 import {
   Attempt,
   type AttemptOutcome,
@@ -38,9 +44,9 @@ export const deliveryId = (index: number) =>
 
 export const request = (
   index: number,
-  overrides: Partial<RequestListItem> = {},
-): RequestListItem =>
-  new RequestListItem({
+  overrides: Partial<RequestListEntry> = {},
+): RequestListEntry =>
+  new RequestListEntry({
     id: requestId(index),
     environmentId,
     receivedAt: DateTime.makeUnsafe("2026-11-27T11:59:19Z"),
@@ -293,3 +299,76 @@ export const person = {
 };
 
 export const signedIn: Viewer = Viewer.SignedIn({ person });
+
+/**
+ * A source as the sources' overview answers it: one routing names, that
+ * does not verify and has nothing counted, unless told otherwise. A
+ * `verify` of a preset's name is read as the registry reads it.
+ */
+export const source = (
+  name: string,
+  overrides: {
+    readonly verify?: string | null;
+    readonly mode?: "enforce" | "report";
+    readonly secret?: SourceOverview["secret"];
+    readonly counts?: Partial<SourceOverview["counts"]>;
+    readonly heldNow?: SourceOverview["heldNow"];
+    readonly lastFailure?: SourceOverview["lastFailure"];
+    readonly destinations?: ReadonlyArray<string>;
+    readonly inRouting?: boolean;
+  } = {},
+): SourceOverview =>
+  new SourceOverview({
+    name,
+    inRouting: overrides.inRouting ?? true,
+    destinations: overrides.destinations ?? ["billing"],
+    verify:
+      overrides.verify === undefined || overrides.verify === null
+        ? null
+        : verifyOf(
+            Presets.resolve(
+              overrides.mode === undefined
+                ? (overrides.verify as Presets.PresetName)
+                : ({
+                    as: overrides.verify,
+                    mode: overrides.mode,
+                  } as Presets.Verify),
+            ),
+          ),
+    secret: overrides.secret ?? null,
+    counts: {
+      received: 0,
+      verified: 0,
+      failed: 0,
+      held: 0,
+      unchecked: 0,
+      ...overrides.counts,
+    },
+    lastFailure: overrides.lastFailure ?? null,
+    heldNow: overrides.heldNow ?? { count: 0, more: false },
+  });
+
+/** A secret's state, set an hour before `now`, ending `lastFour`. */
+export const sourceSecret = (
+  lastFour = "9f2c",
+  previous: SourceOverview["secret"] extends infer S
+    ? S extends { readonly previous: infer P }
+      ? P
+      : never
+    : never = [],
+): NonNullable<SourceOverview["secret"]> => ({
+  lastFour,
+  setAt: DateTime.makeUnsafe("2026-11-27T11:00:00Z"),
+  setBy: "mara@acme.test",
+  previous,
+});
+
+/** The sources' overview of a day, of `sources`. */
+export const sources = (
+  ...listed: ReadonlyArray<SourceOverview>
+): SourcesOverview =>
+  new SourcesOverview({
+    from: DateTime.makeUnsafe("2026-11-26T12:00:00Z"),
+    until: DateTime.makeUnsafe("2026-11-27T12:00:00Z"),
+    sources: listed,
+  });

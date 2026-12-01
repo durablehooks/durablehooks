@@ -57,6 +57,77 @@ describe("Requests on SQLite", () => {
     }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect(
+    "since is when it was received, though its identifier was made later",
+    () =>
+      Effect.gen(function* () {
+        const requests = yield* Requests;
+        const at = Date.UTC(2026, 10, 26, 12, 0, 0);
+        // Received at noon, stored (and its identifier made) 40 ms later,
+        // once its signature was checked.
+        yield* TestClock.setTime(at + 40);
+        const { request } = yield* requests.receive(
+          input({ receivedAt: DateTime.makeUnsafe(at) }),
+        );
+        const since = (millis: number) =>
+          requests
+            .list({ limit: 10, since: DateTime.makeUnsafe(millis) })
+            .pipe(Effect.map((page) => page.items.map((item) => item.id)));
+
+        expect(yield* since(at)).toEqual([request.id]);
+        expect(yield* since(at + 20)).toEqual([]);
+        expect(
+          yield* requests
+            .list({
+              limit: 10,
+              since: DateTime.makeUnsafe(at + 20),
+              deliveries: "pending",
+            })
+            .pipe(Effect.map((page) => page.items)),
+        ).toEqual([]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "since narrows before the page is cut, for requests found by their deliveries",
+    () =>
+      Effect.gen(function* () {
+        const requests = yield* Requests;
+        const at = Date.UTC(2026, 10, 26, 12, 0, 0);
+        const billing = {
+          destination: "billing",
+          url: "https://billing.example.com/hooks",
+          timeoutSeconds: 30,
+          via: "dispatch",
+        } as const;
+        // Received and stored just after noon.
+        yield* TestClock.setTime(at + 5);
+        const { request: wanted } = yield* requests.receive(
+          input({ targets: [billing] }),
+        );
+        // Three received before noon, stored after it: their identifiers
+        // are newer than the one wanted, and would fill a page of two with
+        // the one more a list reads to know whether another page follows.
+        for (const stored of [at + 10, at + 11, at + 12]) {
+          yield* TestClock.setTime(stored);
+          yield* requests.receive(
+            input({
+              targets: [billing],
+              receivedAt: DateTime.makeUnsafe(at - 10),
+            }),
+          );
+        }
+
+        const page = yield* requests.list({
+          limit: 2,
+          since: DateTime.makeUnsafe(at),
+          deliveries: "pending",
+        });
+
+        expect(page.items.map((item) => item.id)).toEqual([wanted.id]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("lists newest first and pages without gaps or repeats", () =>
     Effect.gen(function* () {
       const requests = yield* Requests;
