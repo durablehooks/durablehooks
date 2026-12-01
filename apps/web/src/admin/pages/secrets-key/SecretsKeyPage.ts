@@ -44,6 +44,7 @@ import { Fact, Facts } from "#ui/list";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
 import { Dot } from "#ui/status";
+import { InfoTip } from "#ui/tooltip";
 import {
   Table,
   TableBody,
@@ -60,6 +61,7 @@ import {
 } from "../../components/ReasonDialog.ts";
 import {
   notAskedWords,
+  offlineCopyCommand,
   outcome,
   Pass,
   resumed,
@@ -129,8 +131,8 @@ export class ReadKeysAgain extends Command.Service<ReadKeysAgain>()(
 
 const isReason = Schema.is(Reason);
 
-const tooLong = `A reason is at most ${maxReasonLength} characters.`;
-const missing = "Give a reason. It is kept in the log with every page.";
+const tooLong = `Keep the reason to ${maxReasonLength} characters.`;
+const missing = "Enter a reason.";
 
 /** The page that goes on from where a pass is. */
 const nextPage = (pass: Pass) =>
@@ -224,7 +226,7 @@ export const SecretsKeyPageNoDeps = Html.component({
           TableCell(h).children(
             key.version === sealingVersion
               ? Badge(h, { variant: "success" }).children("Seals")
-              : Badge(h).children("Reads only"),
+              : Badge(h).children("Reads"),
           ),
           TableCell(h, { align: "end" }).children(
             key.fingerprint === null
@@ -243,17 +245,14 @@ export const SecretsKeyPageNoDeps = Html.component({
       switch (reading._tag) {
         case "NoEnvironment":
           return TableFrame(h).children(
-            State(h, {
-              title: "No environment to ask yet",
-              text: "The keys are read through an environment's object, and the directory has none. Once there is one, they show here.",
-            }),
+            State(h, { title: "No environment to ask yet" }),
           );
         case "Unanswered":
           return TableFrame(h).children(
             State(h, {
               alert: true,
               title: "No environment answered",
-              text: `${reading.asked === 1 ? "One environment was" : `${reading.asked} environments were`} asked; the last: ${notAskedWords(reading.reason).toLowerCase()}. Try again in a moment.`,
+              text: `${reading.asked === 1 ? "One environment was" : `${reading.asked} environments were`} asked; the last: ${notAskedWords(reading.reason).toLowerCase()}.`,
               action: Button(h, {
                 variant: "outline",
                 size: "sm",
@@ -265,16 +264,23 @@ export const SecretsKeyPageNoDeps = Html.component({
           const unread = reading.keys.filter((key) => key.fingerprint === null);
           return [
             unread.length > 0 &&
-              Banner(h, { variant: "destructive", class: cn("items-start") })
+              Banner(h, { variant: "destructive" })
                 .attr("role", "alert")
                 .attr("data-slot", "unread-keys")
                 .children(
-                  Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
+                  Dot(h, { tone: "destructive" }),
                   h.p
                     .class(cn("min-w-0 flex-1"))
                     .children(
-                      `The Worker could not read ${unread.map((key) => `version ${key.version}`).join(" or ")} just now. A secret under it cannot be checked, signed or revealed until it can: check that version's secret in the account's Secrets Store.`,
+                      `The Worker could not read ${unread.map((key) => `version ${key.version}`).join(" or ")} just now. Check its secret in the Secrets Store.`,
                     ),
+                  InfoTip(h, {
+                    key: "unread-tip",
+                    props: {
+                      text: "Until it is read, secrets under it cannot be checked, signed or revealed",
+                      label: "About unread keys",
+                    },
+                  }),
                 ),
             TableFrame(h).children(
               Table(h).children(
@@ -282,7 +288,20 @@ export const SecretsKeyPageNoDeps = Html.component({
                   h.tr.children(
                     TableHead(h).children("Version"),
                     TableHead(h).children("Use"),
-                    TableHead(h, { align: "end" }).children("Fingerprint"),
+                    TableHead(h, { align: "end" }).children(
+                      h.span
+                        .class(cn("inline-flex items-center gap-1"))
+                        .children(
+                          "Fingerprint",
+                          InfoTip(h, {
+                            key: "fingerprint-tip",
+                            props: {
+                              text: `Compare with what ${offlineCopyCommand} prints: the same fingerprint is the same key`,
+                              label: "About fingerprints",
+                            },
+                          }),
+                        ),
+                    ),
                   ),
                 ),
                 TableBody(h).children(
@@ -294,12 +313,11 @@ export const SecretsKeyPageNoDeps = Html.component({
               .class(cn("mt-2 text-xs text-muted-foreground"))
               .attr("data-slot", "asked")
               .children(
-                "As the environment Worker read them, asked through ",
+                "Read through ",
                 TextLink(h, {
                   href: environmentHref(reading.environmentId),
                   class: cn("font-mono"),
                 }).children(reading.environmentId),
-                ".",
               ),
           ];
         }
@@ -352,9 +370,7 @@ export const SecretsKeyPageNoDeps = Html.component({
               h.p
                 .class(cn("text-sm text-destructive"))
                 .attr("role", "alert")
-                .children(
-                  `${pass.failure} Continue goes on from where it stopped; what was done stays done.`,
-                ),
+                .children(pass.failure),
             !pass.running &&
               pass.failure === null &&
               result !== null &&
@@ -404,7 +420,16 @@ export const SecretsKeyPageNoDeps = Html.component({
         Section(h)
           .attr("data-slot", "unreadable")
           .children(
-            SectionHeader(h, { title: "Secrets that did not decrypt" }),
+            SectionHeader(h, {
+              title: "Secrets that did not decrypt",
+              beside: InfoTip(h, {
+                key: "unreadable-tip",
+                props: {
+                  text: "Left as they were. Bind their version again as reading and run again, or have the tenant set them anew",
+                  label: "About secrets that did not decrypt",
+                },
+              }),
+            }),
             TableFrame(h).children(
               Table(h).children(
                 TableHeader(h).children(
@@ -432,7 +457,16 @@ export const SecretsKeyPageNoDeps = Html.component({
         Section(h)
           .attr("data-slot", "not-asked")
           .children(
-            SectionHeader(h, { title: "Environments not asked" }),
+            SectionHeader(h, {
+              title: "Environments not asked",
+              beside: InfoTip(h, {
+                key: "not-asked-tip",
+                props: {
+                  text: "Nothing was changed in these; running again may reach them",
+                  label: "About environments not asked",
+                },
+              }),
+            }),
             TableFrame(h).children(
               Table(h).children(
                 TableHeader(h).children(
@@ -486,6 +520,13 @@ export const SecretsKeyPageNoDeps = Html.component({
         .children(
           SectionHeader(h, {
             title: "Re-encrypt every environment",
+            beside: InfoTip(h, {
+              key: "reseal-tip",
+              props: {
+                text: "25 environments at a time, under the sealing version; safe to repeat",
+                label: "About re-encrypting",
+              },
+            }),
             actions:
               pass === null &&
               Button(h, {
@@ -494,10 +535,7 @@ export const SecretsKeyPageNoDeps = Html.component({
           }),
           pass === null
             ? TableFrame(h).children(
-                State(h, {
-                  title: "Not run since this screen opened",
-                  text: "What it does is shown here as it goes: environments asked, secrets re-encrypted, and any that could not be done.",
-                }),
+                State(h, { title: "Not run since this screen opened" }),
               )
             : [progress(pass), ...problems(pass)],
         ),
@@ -505,11 +543,10 @@ export const SecretsKeyPageNoDeps = Html.component({
         key: "reseal",
         open: model.asking,
         title: "Re-encrypt every environment's secrets?",
-        description: `Every environment's stored secrets are encrypted again under ${version}, a page of environments at a time, while this screen stays open.`,
+        description: `Every environment's stored secrets are encrypted again under ${version}.`,
         points: [
-          "No secret changes: each decrypts to what it was, and its last four, who set it and when stay as they are.",
-          "No customer sees anything: nothing is delivered, held or verified differently, and nothing is written to their activity.",
-          "Secrets already under it are left alone, so running it again is harmless.",
+          "No secret changes, and no tenant sees anything.",
+          "Keep this screen open while it runs.",
         ],
         confirm: "Re-encrypt",
         reason: "required",

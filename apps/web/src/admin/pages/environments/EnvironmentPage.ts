@@ -98,6 +98,7 @@ import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Stat, Stats } from "#ui/stat";
 import { Loading, State } from "#ui/state";
 import { Dot, Live, Status } from "#ui/status";
+import { InfoTip } from "#ui/tooltip";
 import {
   Table,
   TableBody,
@@ -313,9 +314,9 @@ const isSlug = Schema.is(EnvironmentSlug);
 /** Why a reason given cannot be used, or `null` when it can. */
 const reasonProblem = (reason: string | undefined): string | null =>
   reason === undefined
-    ? "Give a reason. It is kept in the log with the change."
+    ? "Enter a reason."
     : reason.length > maxReasonLength
-      ? `A reason is at most ${maxReasonLength} characters.`
+      ? `Keep the reason to ${maxReasonLength} characters.`
       : null;
 
 const windows: ReadonlyArray<{
@@ -507,7 +508,7 @@ export const EnvironmentPageNoDeps = Html.component({
       // guard for an answer that reached here another way.
       if (slug !== record.environment.slug || !isSlug(slug)) {
         return $.evolve({
-          error: "Type the environment's slug exactly, to show it is this one.",
+          error: "Type the slug exactly.",
         });
       }
       const problem = reasonProblem(reason);
@@ -578,26 +579,27 @@ export const EnvironmentPageNoDeps = Html.component({
         BreadcrumbCurrent(h).children(current),
       );
 
-    /** Whether a machine is listening, in a few words. */
+    /**
+     * Whether a machine is listening, in the dashboard's words (online, or
+     * connected and quiet: offline), and when it was last heard from.
+     */
     const presence = ({ presence }: OperatorEnvironment) =>
       !presence.listening
         ? Status(h, { class: cn("text-muted-foreground") }).children(
             Dot(h, { tone: "none" }),
-            "No machine is listening",
+            "Not listening",
           )
-        : presence.online
-          ? Status(h).children(
-              Dot(h, { tone: "success" }),
-              presence.heardAt === null
-                ? "A machine is listening"
-                : `A machine is listening, heard from ${Format.ago(now, presence.heardAt)}`,
-            )
-          : Status(h).children(
-              Dot(h, { tone: "warning" }),
-              presence.heardAt === null
-                ? "A machine is connected, and has not been heard from"
-                : `A machine is connected, last heard from ${Format.ago(now, presence.heardAt)}`,
-            );
+        : Status(h).children(
+            Dot(h, { tone: presence.online ? "success" : "warning" }),
+            presence.online ? "Online" : "Offline",
+            h.span
+              .class(cn("text-muted-foreground"))
+              .children(
+                presence.heardAt === null
+                  ? " · never heard from"
+                  : ` · heard ${Format.ago(now, presence.heardAt)}`,
+              ),
+          );
 
     const facts = (environment: OperatorEnvironment) => {
       const { record } = environment;
@@ -606,9 +608,7 @@ export const EnvironmentPageNoDeps = Html.component({
           label: "Workspace",
           value:
             record.workspace === null
-              ? h.span
-                  .class(cn("text-muted-foreground"))
-                  .children("Its workspace is gone")
+              ? h.span.class(cn("text-muted-foreground")).children("Deleted")
               : TextLink(h, {
                   href: workspaceHref(record.workspace.id),
                 }).children(record.workspace.name),
@@ -619,16 +619,11 @@ export const EnvironmentPageNoDeps = Html.component({
           value: environment.suspended
             ? Status(h, { class: cn("font-medium text-destructive") }).children(
                 Dot(h, { tone: "destructive" }),
-                environment.suspendedAt === null
-                  ? "Suspended"
-                  : `Suspended since ${Format.moment(environment.suspendedAt)}`,
+                "Suspended",
               )
-            : Status(h).children(
-                Dot(h, { tone: "success" }),
-                "Active: accepting webhooks and sending deliveries",
-              ),
+            : Status(h).children(Dot(h, { tone: "success" }), "Active"),
         }),
-        Detail(h, { label: "Listening", value: presence(environment) }),
+        Detail(h, { label: "Machine", value: presence(environment) }),
         Detail(h, {
           label: "Slug",
           value: Code(h).children(record.environment.slug),
@@ -781,7 +776,6 @@ export const EnvironmentPageNoDeps = Html.component({
         activity.destinations.length === 0
           ? State(h, {
               title: "Nothing sent",
-              text: `No delivery settled or was retried in ${chosen?.over ?? "the window"}.`,
             })
           : Table(h).children(
               TableHeader(h).children(
@@ -792,7 +786,7 @@ export const EnvironmentPageNoDeps = Html.component({
                   TableHead(h)
                     .attr(
                       "title",
-                      "The host each destination has in routing now. A destination pointed at another host since carries its earlier counts with it.",
+                      "Its host in routing now; earlier counts move with it",
                     )
                     .children("Host"),
                   TableHead(h, { align: "end" }).children("Delivered"),
@@ -815,7 +809,7 @@ export const EnvironmentPageNoDeps = Html.component({
                                 .class(cn("text-muted-foreground"))
                                 .attr(
                                   "title",
-                                  "Destinations its routing no longer has, whose address is not known now",
+                                  "Removed from routing, so its address is not known",
                                 )
                                 .children("No longer in routing")
                             : Code(h).children(destination.host),
@@ -849,7 +843,6 @@ export const EnvironmentPageNoDeps = Html.component({
         activity.sources.length === 0
           ? State(h, {
               title: "Nothing received",
-              text: `No webhook arrived in ${chosen?.over ?? "the window"}.`,
             })
           : Table(h).children(
               TableHeader(h).children(
@@ -911,8 +904,7 @@ export const EnvironmentPageNoDeps = Html.component({
             source.verify?.mode === "report" &&
               Badge(h, { variant: "warning" })
                 .attrs({
-                  title:
-                    "Report mode: what fails verification is delivered anyway.",
+                  title: "Failures are delivered anyway",
                   "data-slot": "report-mode",
                 })
                 .children("Report"),
@@ -1009,12 +1001,7 @@ export const EnvironmentPageNoDeps = Html.component({
     const verificationContent = (overview: OperatorSources) => {
       const holding = Verification.holdingEverything(overview.sources);
       return overview.sources.length === 0
-        ? TableFrame(h).children(
-            State(h, {
-              title: "No sources",
-              text: "Its routing names none, and no webhook arrived in the last day.",
-            }),
-          )
+        ? TableFrame(h).children(State(h, { title: "No sources" }))
         : [
             holding.length > 0 &&
               Banner(h, {
@@ -1028,8 +1015,8 @@ export const EnvironmentPageNoDeps = Html.component({
                     .class(cn("min-w-0 flex-1"))
                     .children(
                       holding.length === 1
-                        ? `${holding[0]?.name ?? "A source"} verifies with no secret: every webhook from it is held.`
-                        : `${Format.count(holding.length)} sources verify with no secret: every webhook from them is held.`,
+                        ? `${holding[0]?.name ?? "A source"} has no secret: every webhook is held`
+                        : `${Format.count(holding.length)} sources have no secret: every webhook is held`,
                     ),
                 ),
             TableFrame(h).children(
@@ -1046,12 +1033,12 @@ export const EnvironmentPageNoDeps = Html.component({
                       "Failed",
                     ),
                     TableHead(h, { align: "end", hideBelow: "md" })
-                      .attr("title", "Of those that failed, those held")
+                      .attr("title", "Of those that failed")
                       .children("Held"),
                     TableHead(h, { align: "end" })
                       .attr(
                         "title",
-                        "Held now, whenever they arrived: not delivered until checked again",
+                        "Whenever they arrived; not delivered until checked again",
                       )
                       .children("Held now"),
                   ),
@@ -1064,7 +1051,7 @@ export const EnvironmentPageNoDeps = Html.component({
                 .attr("data-slot", "unlisted-sources")
                 .class(cn("mt-2 text-xs text-muted-foreground"))
                 .children(
-                  `And ${Format.count(overview.unlisted)} more ${overview.unlisted === 1 ? "source" : "sources"} webhooks came from in the last day, quieter than these.`,
+                  `${Format.count(overview.unlisted)} quieter ${overview.unlisted === 1 ? "source" : "sources"} not shown`,
                 ),
           ];
     };
@@ -1139,7 +1126,17 @@ export const EnvironmentPageNoDeps = Html.component({
       reported(usage, name),
     ];
 
-    const usageHeader = () => SectionHeader(h, { title: "Usage" });
+    const usageHeader = () =>
+      SectionHeader(h, {
+        title: "Usage",
+        beside: InfoTip(h, {
+          key: "usage-tip",
+          props: {
+            text: "Reported every few minutes, so behind Activity, which is live",
+            label: "About usage",
+          },
+        }),
+      });
 
     const usageSection = (name: string) =>
       Section(h)
@@ -1152,10 +1149,7 @@ export const EnvironmentPageNoDeps = Html.component({
               const failure = failureOf(failed);
               return TableFrame(h).children(
                 failure?.reason === "not-found"
-                  ? State(h, {
-                      title: "Nothing reported yet",
-                      text: "An environment reports what it counted a few minutes after it first receives a webhook.",
-                    })
+                  ? State(h, { title: "Nothing reported yet" })
                   : Problem(
                       h,
                       failure,
@@ -1223,7 +1217,16 @@ export const EnvironmentPageNoDeps = Html.component({
       return Section(h)
         .attr("id", "deliveries")
         .children(
-          SectionHeader(h, { title: "Deliveries" }),
+          SectionHeader(h, {
+            title: "Deliveries",
+            beside: InfoTip(h, {
+              key: "deliveries-tip",
+              props: {
+                text: "Of where each went, only the host; never a body or header",
+                label: "About deliveries",
+              },
+            }),
+          }),
           FilterBar(h).children(
             Filter(h, {
               key: "deliveries-state",
@@ -1251,21 +1254,12 @@ export const EnvironmentPageNoDeps = Html.component({
                     ? // A page that emptied while it was shown (its last
                       // pending delivery settled) still leads back.
                       [
-                        State(h, {
-                          title: "No older deliveries",
-                          text: "Nothing is left on this page. Go back to the newest.",
-                        }),
+                        State(h, { title: "No older deliveries" }),
                         Pager(h, { newest: newestHref(status), older: null }),
                       ]
                     : status !== undefined
-                      ? State(h, {
-                          title: "No deliveries match",
-                          text: "Try another state above.",
-                        })
-                      : State(h, {
-                          title: "No deliveries yet",
-                          text: "A delivery is made for each destination a request's source is connected to.",
-                        })
+                      ? State(h, { title: "No deliveries match" })
+                      : State(h, { title: "No deliveries yet" })
                   : [
                       Table(h).children(
                         TableHeader(h).children(
@@ -1375,10 +1369,7 @@ export const EnvironmentPageNoDeps = Html.component({
         SectionHeader(h, { title: "API keys" }),
         TableFrame(h).children(
           environment.record.keys.length === 0
-            ? State(h, {
-                title: "No API keys",
-                text: "Nobody has made a key for this environment.",
-              })
+            ? State(h, { title: "No API keys" })
             : Table(h).children(
                 TableHeader(h).children(
                   h.tr.children(
@@ -1413,12 +1404,10 @@ export const EnvironmentPageNoDeps = Html.component({
           key: "suspend",
           open: model.asking === "suspend",
           title: `Suspend ${name}?`,
-          description: "Its webhooks stop until an operator resumes it.",
+          description: "Its webhooks stop until it is resumed.",
           points: [
-            "Webhooks sent to its address are refused with 403 and not stored.",
-            "Nothing is sent, to a destination or to a machine listening.",
+            "Webhooks to it are refused with 403, and nothing is sent.",
             "Its tenants can still sign in and read what it holds.",
-            "A sender that retries delivers once it is resumed; one that does not retry loses what it sent meanwhile.",
           ],
           confirm: "Suspend environment",
           reason: "required",
@@ -1433,12 +1422,7 @@ export const EnvironmentPageNoDeps = Html.component({
           key: "resume",
           open: model.asking === "resume",
           title: `Resume ${name}?`,
-          description: "It takes webhooks again, and sends what it holds.",
-          points: [
-            "Webhooks sent to its address are accepted again.",
-            "What was pending goes out, to its destinations and to a machine listening.",
-            "A delivery for a listening machine that is more than an hour old is failed, as it would have been.",
-          ],
+          description: "It takes webhooks again, and what is pending goes out.",
           confirm: "Resume environment",
           reason: "required",
           busy: h.isRunning(ResumeEnvironment),
@@ -1453,9 +1437,8 @@ export const EnvironmentPageNoDeps = Html.component({
           title: `Delete ${name} for good?`,
           description: "This cannot be undone.",
           points: [
-            "Every request, delivery and attempt it holds is destroyed.",
-            "Its API keys stop working, and its address answers as one nobody has.",
-            "Its workspace and the workspace's other environments are not touched.",
+            "Its requests, deliveries and attempts are destroyed.",
+            "Its API keys and its address stop working.",
           ],
           confirm: "Delete environment",
           reason: "required",
@@ -1477,8 +1460,7 @@ export const EnvironmentPageNoDeps = Html.component({
           key: "revoke",
           open: model.revoking !== null,
           title: `Revoke the key "${revoking?.name ?? "this key"}"?`,
-          description:
-            "Whatever uses it stops working at once. A revoked key cannot be brought back; the environment's owners can make another.",
+          description: "Anything using it stops working. This can't be undone.",
           confirm: "Revoke key",
           reason: "required",
           destructive: true,
@@ -1504,12 +1486,12 @@ export const EnvironmentPageNoDeps = Html.component({
           : undefined;
       return (
         last !== undefined &&
-        h.p
-          .class(cn("mt-0.5"))
+        h.span
+          .class(cn("text-muted-foreground"))
           .attr("data-slot", "suspended-by")
           .children(
             last.reason === null
-              ? `By ${last.operatorEmail}.`
+              ? `By ${last.operatorEmail}`
               : `By ${last.operatorEmail}: ${last.reason}`,
           )
       );
@@ -1525,14 +1507,12 @@ export const EnvironmentPageNoDeps = Html.component({
           actions: h.div
             .class(cn("flex flex-wrap items-center gap-2"))
             .children(
-              environment.suspended
-                ? Button(h, {
-                    onPress: EnvironmentPageMessage.ClickedResume(),
-                  }).children("Resume")
-                : Button(h, {
-                    variant: "outline",
-                    onPress: EnvironmentPageMessage.ClickedSuspend(),
-                  }).children("Suspend"),
+              // A suspended one is resumed from its banner, below.
+              !environment.suspended &&
+                Button(h, {
+                  variant: "outline",
+                  onPress: EnvironmentPageMessage.ClickedSuspend(),
+                }).children("Suspend"),
               Button(h, {
                 variant: "destructive-outline",
                 onPress: EnvironmentPageMessage.ClickedDelete(),
@@ -1540,28 +1520,31 @@ export const EnvironmentPageNoDeps = Html.component({
             ),
         }),
         environment.suspended &&
-          Banner(h, { variant: "destructive", class: cn("items-start") })
+          Banner(h, { variant: "destructive" })
             .attr("role", "status")
             .attr("data-slot", "suspended-banner")
             .children(
-              Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
-              h.div
-                .class(cn("min-w-0 flex-1"))
-                .children(
-                  h.strong
-                    .class(cn("font-semibold"))
-                    .children(
-                      environment.suspendedAt === null
-                        ? "Suspended"
-                        : `Suspended ${Format.ago(now, environment.suspendedAt)}, since ${Format.moment(environment.suspendedAt)}`,
-                    ),
-                  suspendedByLine(environment.suspendedAt),
-                  h.p
-                    .class(cn("mt-0.5 text-muted-foreground"))
-                    .children(
-                      "Webhooks to its address are refused with 403 and nothing is sent. Its tenants can still read what it holds. Resume it to send what is pending.",
-                    ),
-                ),
+              Dot(h, { tone: "destructive" }),
+              h.div.class(cn("flex min-w-0 flex-1 flex-wrap gap-x-2")).children(
+                h.strong
+                  .class(cn("font-semibold"))
+                  .attr(
+                    "title",
+                    environment.suspendedAt === null
+                      ? undefined
+                      : Format.moment(environment.suspendedAt),
+                  )
+                  .children(
+                    environment.suspendedAt === null
+                      ? "Suspended"
+                      : `Suspended ${Format.ago(now, environment.suspendedAt)}`,
+                  ),
+                suspendedByLine(environment.suspendedAt),
+              ),
+              Button(h, {
+                size: "sm",
+                onPress: EnvironmentPageMessage.ClickedResume(),
+              }).children("Resume"),
             ),
         facts(environment),
         Section(h).children(
@@ -1654,12 +1637,12 @@ export const EnvironmentPageNoDeps = Html.component({
                     ? "Not in the directory"
                     : "This environment was deleted",
                 text: unheardOf
-                  ? "It does not exist, or it was deleted."
+                  ? undefined
                   : usage === undefined
-                    ? "It does not exist, or it was deleted. What it used, if anything, is read from the usage ledger, below."
+                    ? "Reading its usage from the ledger."
                     : usage.finalReportAt === null
-                      ? "The directory no longer has it. What it used is kept, below."
-                      : `It was deleted ${Format.moment(usage.finalReportAt)}. What it used is kept, below.`,
+                      ? "Its usage is below."
+                      : `Deleted ${Format.moment(usage.finalReportAt)}. Its usage is below.`,
                 action: h.a
                   .class(buttonVariants({ variant: "outline", size: "sm" }))
                   .attr(

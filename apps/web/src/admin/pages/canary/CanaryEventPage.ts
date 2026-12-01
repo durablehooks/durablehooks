@@ -343,10 +343,7 @@ export const CanaryEventPageNoDeps = Html.component({
         SectionHeader(h, { title: "Steps" }),
         TableFrame(h).children(
           event.steps.length === 0
-            ? State(h, {
-                title: "No steps",
-                text: "The canary has not said what to check of this event.",
-              })
+            ? State(h, { title: "No steps" })
             : Table(h).children(
                 TableHeader(h).children(
                   h.tr.children(
@@ -430,7 +427,7 @@ export const CanaryEventPageNoDeps = Html.component({
                     ? State(h, {
                         alert: true,
                         title: "No such event",
-                        text: "The canary does not have it. It keeps events that came out right for a week, so an older one is gone.",
+                        text: "Events that came out right are kept for a week.",
                         action: back(),
                       })
                     : Problem(

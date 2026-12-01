@@ -195,7 +195,7 @@ describe("CanaryPage", () => {
         const warning = Locator.attr("data-slot", "canary-quiet");
         s.expect(warning).toHaveText(/The canary may have stopped\./);
         s.expect(warning).toHaveText(
-          /It last checked the events it sent 10m ago, and checks every minute\. Until it checks again, nothing it sent is judged, and what it says here is not current\./,
+          /Last checked 10m ago; what it says here is not current\./,
         );
       }),
   );
@@ -228,7 +228,7 @@ describe("CanaryPage", () => {
       s.loaded("events", { events: [], next: null });
 
       s.expect(Locator.attr("data-slot", "canary-quiet")).toHaveText(
-        /It has never checked the events it sent\./,
+        /Never checked; what it says here is not current\./,
       );
       s.expect(Locator.attr("data-slot", "canary-heard")).toHaveText(
         /Nobody has run it yet · last checked never/,
@@ -265,7 +265,9 @@ describe("CanaryPage", () => {
         down.loadFailed("report", unreadable("unreachable"));
         down
           .expect(HtmlLocator.role("alert"))
-          .toHaveText(/This could not be loaded.*The canary did not answer\./);
+          .toHaveText(
+            /This could not be loaded.*The canary did not answer, which says nothing of the service\./,
+          );
         down
           .click(HtmlLocator.role("button", { name: "Try again" }))
           .expectExact(ReadCanaryAgain);
@@ -292,7 +294,7 @@ describe("CanaryPage", () => {
         ahead
           .expect(HtmlLocator.role("alert"))
           .toHaveText(
-            /This could not be read.*a report this control plane cannot read.*one may be ahead of the other/,
+            /This could not be read.*report cannot be read here: one of the two is behind/,
           );
         ahead
           .expect(HtmlLocator.role("button", { name: "Try again" }))
@@ -391,13 +393,6 @@ describe("CanaryPage", () => {
       open.loaded("report", reading(report()));
       open.loaded("events", { events: [], next: null });
       open.expect(Locator.text("Nothing is open.")).toExist();
-      open
-        .expect(
-          Locator.text(
-            "No event of the scenario steady is still being checked.",
-          ),
-        )
-        .toExist();
     }),
   );
 
@@ -731,7 +726,7 @@ describe("CanaryEventPage", () => {
         Failure.from({ _tag: "CanaryEventNotFound", eventId: eventId(1) }),
       );
       s.expect(HtmlLocator.role("alert")).toHaveText(
-        /No such event.*keeps events that came out right for a week/,
+        /No such event.*Events that came out right are kept for a week/,
       );
       s.expect(
         HtmlLocator.role("link", { name: "Open the canary" }),
@@ -886,12 +881,12 @@ describe("Canary", () => {
       );
       expect(
         Canary.emptyEvents({ verdict: "all", scenario: "retry" }).text,
-      ).toBe(
-        "The canary keeps no event of the scenario retry. It sends only when it is run: send one above.",
-      );
+      ).toBe("It sends only when run: send one above.");
       expect(Canary.emptyEvents({ verdict: "all" }).text).toBe(
-        "The canary keeps no event. It sends only when it is run: run it above.",
+        "It sends only when run: run it above.",
       );
+      // A list narrowed by a verdict says only its state: the filters say the rest.
+      expect(Canary.emptyEvents({ verdict: "open" }).text).toBeUndefined();
     }),
   );
 

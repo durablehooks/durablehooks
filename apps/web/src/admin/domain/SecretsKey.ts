@@ -139,19 +139,19 @@ export const outcome = (
     return {
       tone: "warning",
       title: "Not every environment is done",
-      text: `${parts.join(", and ")}. An older version cannot be retired until each is put right and a pass finds nothing left.`,
+      text: `${parts.join(", and ")}. Retire no older version until a pass finds nothing left.`,
     };
   }
   if (pass.resealed > 0) {
     return {
       tone: "success",
       title: `Re-encrypted under ${version}`,
-      text: `Run it again to make sure: when a pass finds nothing to re-encrypt, every environment's secrets are under ${version}, and an older version can be retired.`,
+      text: "Run it again: once a pass finds nothing left, an older version can be retired.",
     };
   }
   return {
     tone: "success",
     title: `Every environment's secrets are under ${version}`,
-    text: `Nothing was left to re-encrypt, nothing was unreadable, and every environment answered. An older version can be retired: ${retiringDoc} says how.`,
+    text: `An older version can be retired (${retiringDoc}).`,
   };
 };

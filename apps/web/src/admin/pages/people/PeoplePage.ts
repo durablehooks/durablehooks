@@ -146,16 +146,13 @@ export const PeoplePageNoDeps = Html.component({
               ? email !== undefined
                 ? State(h, {
                     title: "Nobody matches",
-                    text: `No account's address has "${email}" in it.`,
                   })
                 : before !== undefined
                   ? State(h, {
                       title: "Nobody older",
-                      text: "This is the first account there was.",
                     })
                   : State(h, {
                       title: "Nobody has an account yet",
-                      text: "People appear here once they sign up.",
                     })
               : [
                   Table(h).children(

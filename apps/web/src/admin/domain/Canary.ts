@@ -126,43 +126,33 @@ export const listVerdicts: ReadonlyArray<{
   { verdict: "all", label: "All" },
 ];
 
-/** What an empty list of events says, from what narrowed it. */
+/**
+ * What an empty list of events says, from what narrowed it: the state,
+ * and only for a list narrowed by nothing but a scenario, the one thing
+ * that fills it (the filters above say the rest).
+ */
 export const emptyEvents = (search: {
   readonly scenario?: string | undefined;
   readonly verdict?: CanaryListVerdict | undefined;
   readonly before?: string | undefined;
-}): { readonly title: string; readonly text: string } => {
+}): { readonly title: string; readonly text?: string | undefined } => {
   if (search.before !== undefined) {
-    return {
-      title: "Nothing older",
-      text: "These are the oldest events the canary keeps.",
-    };
+    return { title: "Nothing older" };
   }
-  const of =
-    search.scenario === undefined ? "" : ` of the scenario ${search.scenario}`;
   switch (search.verdict ?? "wrong") {
     case "wrong":
-      return {
-        title: "Nothing is wrong.",
-        text: `No event${of} the canary keeps came out wrong.`,
-      };
+      return { title: "Nothing is wrong." };
     case "open":
-      return {
-        title: "Nothing is open.",
-        text: `No event${of} is still being checked.`,
-      };
+      return { title: "Nothing is open." };
     case "right":
-      return {
-        title: "Nothing came out right.",
-        text: `No event${of} the canary keeps has been checked right yet.`,
-      };
+      return { title: "Nothing came out right." };
     case "all":
       return {
         title: "No events.",
         text:
           search.scenario === undefined
-            ? "The canary keeps no event. It sends only when it is run: run it above."
-            : `The canary keeps no event of the scenario ${search.scenario}. It sends only when it is run: send one above.`,
+            ? "It sends only when run: run it above."
+            : "It sends only when run: send one above.",
       };
   }
 };

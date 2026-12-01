@@ -48,11 +48,11 @@ export const FindPageMessage = UiSchema.TaggedEnum({
 
 /** What can be pasted, said where nothing was found or nothing was asked. */
 export const pastable =
-  "Paste an environment's identifier or slug, an ingest URL, an API key's identifier or hint, a workspace's name or identifier, or part of a person's address.";
+  "Paste an ID, a slug, an ingest URL, a key's hint, a workspace's name or part of an address.";
 
 /** Said for text that holds an API key's secret. */
 export const secretText =
-  "Nothing was looked up. Paste the key's hint (its first nine characters) or its identifier instead.";
+  "Nothing was looked up. Paste the key's hint (its first nine characters) or its identifier.";
 
 /** What of an environment the pasted text was. */
 const matches: Readonly<Record<EnvironmentMatch, string>> = {

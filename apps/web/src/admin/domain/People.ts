@@ -24,4 +24,4 @@ export const lastActive = (
 
 /** What "last active" means, for a pointer that rests on it. */
 export const lastActiveMeans =
-  "When their newest session was last brought up to date, which the sign-in system does at most once a day.";
+  "From their newest session, updated at most once a day";

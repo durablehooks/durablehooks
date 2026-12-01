@@ -126,8 +126,7 @@ export const UsageFigures = <M>(
               .class(cn("text-destructive"))
               .attrs({
                 "data-slot": "usage-held",
-                title:
-                  "Failed verification and held: stored, not delivered, and counted apart",
+                title: "Failed verification: stored, not delivered",
               })
               .children(`${Format.count(held)} more held`),
           }),
@@ -190,10 +189,7 @@ export const UsageChart = <M>(
       ),
     ),
     empty
-      ? State(h, {
-          title: `Nothing settled in ${words.over}`,
-          text: "No delivery was delivered or failed in this window.",
-        })
+      ? State(h, { title: `Nothing settled in ${words.over}` })
       : Chart(h, { class: cn("p-4") }).children(
           ChartYAxis(h).children(
             h.span.children(Format.compact(top)),

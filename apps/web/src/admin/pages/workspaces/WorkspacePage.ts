@@ -394,7 +394,6 @@ export const WorkspacePageNoDeps = Html.component({
                 ? State(h, {
                     alert: true,
                     title: "No such workspace",
-                    text: "It does not exist, or it was deleted.",
                     action: h.a
                       .class(buttonVariants({ variant: "outline", size: "sm" }))
                       .attr("href", list)
@@ -423,29 +422,29 @@ export const WorkspacePageNoDeps = Html.component({
             // What an operator did to it comes before its figures: a
             // suspended environment takes nothing until it is resumed.
             suspended > 0 &&
-              Banner(h, { variant: "destructive", class: cn("items-start") })
+              Banner(h, { variant: "destructive" })
                 .attrs({ role: "status", "data-slot": "suspended-banner" })
                 .children(
-                  Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
-                  h.div.class(cn("min-w-0 flex-1")).children(
-                    h.strong
-                      .class(cn("font-semibold"))
-                      .children(
-                        `${counted(suspended, "environment is", "environments are")} suspended`,
+                  Dot(h, { tone: "destructive" }),
+                  h.div
+                    .class(cn("flex min-w-0 flex-1 flex-wrap gap-x-2"))
+                    .children(
+                      h.strong
+                        .class(cn("font-semibold"))
+                        .children(
+                          `${counted(suspended, "environment", "environments")} suspended`,
+                        ),
+                      h.span.children(
+                        ...suspendedOnes.flatMap((environment, index) => [
+                          index > 0 ? ", " : "",
+                          TextLink(h, {
+                            href: environmentHref(environment.id),
+                          })
+                            .key(environment.id)
+                            .children(environment.name),
+                        ]),
                       ),
-                    h.p.class(cn("mt-0.5 text-muted-foreground")).children(
-                      "Webhooks to it are refused and nothing is sent until it is resumed: ",
-                      ...suspendedOnes.flatMap((environment, index) => [
-                        index > 0 ? ", " : "",
-                        TextLink(h, {
-                          href: environmentHref(environment.id),
-                        })
-                          .key(environment.id)
-                          .children(environment.name),
-                      ]),
-                      ".",
                     ),
-                  ),
                 ),
             usageSection(),
             Section(h).children(
@@ -454,7 +453,6 @@ export const WorkspacePageNoDeps = Html.component({
                 detail.environments.length === 0 && deleted.length === 0
                   ? State(h, {
                       title: "No environments",
-                      text: "This workspace has none yet.",
                     })
                   : [
                       Table(h).children(
@@ -496,7 +494,7 @@ export const WorkspacePageNoDeps = Html.component({
                 h.p
                   .class(cn("mt-2 text-xs text-muted-foreground"))
                   .children(
-                    `${counted(deleted.length, "deleted environment still has", "deleted environments still have")} usage in ${words.over}. The ledger keeps what each counted after it is gone; open one to see it.`,
+                    `${counted(deleted.length, "deleted environment", "deleted environments")} with usage in ${words.over}, kept by the ledger`,
                   ),
             ),
             Section(h).children(
@@ -505,7 +503,6 @@ export const WorkspacePageNoDeps = Html.component({
                 detail.members.length === 0
                   ? State(h, {
                       title: "No members",
-                      text: "Nobody is in this workspace.",
                     })
                   : Table(h).children(
                       TableHeader(h).children(

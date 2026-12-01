@@ -65,7 +65,7 @@ describe("SecretsKeyPage: the keys in use", () => {
       s.loaded("keys", rotating());
 
       s.expect(Locator.attr("data-version", "1")).toHaveText(
-        /Version 1.*Reads only.*1111aaaa2222bbbb/,
+        /Version 1.*Reads.*1111aaaa2222bbbb/,
       );
       s.expect(Locator.attr("data-version", "2")).toHaveText(
         /Version 2.*Seals.*3333cccc4444dddd/,
@@ -162,7 +162,7 @@ describe("SecretsKeyPage: re-encrypting every environment", () => {
           Locator.text("Re-encrypt every environment's secrets?"),
         ).toExist();
         s.expect(Locator.attr("data-slot", "consequences")).toHaveText(
-          /No secret changes.*No customer sees anything.*running it again is harmless/,
+          /No secret changes, and no tenant sees anything.*Keep this screen open/,
         );
         s.expect(Locator.attr("name", "reason")).toHaveAttribute(
           "required",
@@ -171,7 +171,7 @@ describe("SecretsKeyPage: re-encrypting every environment", () => {
         s.fire(Locator.attr("data-slot", "reason-form"), "submit", {
           entries: [["reason", ""]],
         }).expectNone();
-        s.expect(HtmlLocator.role("alert")).toHaveText(/Give a reason/);
+        s.expect(HtmlLocator.role("alert")).toHaveText(/Enter a reason/);
       }),
   );
 
@@ -313,7 +313,7 @@ describe("SecretsKeyPage: re-encrypting every environment", () => {
         SecretsKeyPageMessage.FailedResealSecrets({ message: "Not now." }),
       );
       s.expect(Locator.attr("data-slot", "pass")).toHaveText(
-        /Stopped.*Not now\. Continue goes on from where it stopped/,
+        /Stopped.*Continue.*Not now\./,
       );
     }),
   );
@@ -340,7 +340,7 @@ describe("SecretsKeyPage: re-encrypting every environment", () => {
           /Every environment's secrets are under version 2/,
         );
         s.expect(Locator.attr("data-slot", "outcome")).toHaveText(
-          /An older version can be retired: docs\/signatures\.md, “The secrets key's life” says how\./,
+          /An older version can be retired \(docs\/signatures\.md, “The secrets key's life”\)\./,
         );
         s.click(HtmlLocator.role("button", { name: "Run again" })).expectNone();
         s.expect(
@@ -382,7 +382,7 @@ describe("SecretsKeyPage: re-encrypting every environment", () => {
           }),
         );
         s.expect(Locator.attr("data-slot", "outcome")).toHaveText(
-          /Run it again to make sure/,
+          /Run it again: once a pass finds nothing left/,
         );
 
         const problems = yield* HtmlScene.make(SecretsKeyPageNoDeps, {});
@@ -411,7 +411,7 @@ describe("SecretsKeyPage: re-encrypting every environment", () => {
         problems
           .expect(Locator.attr("data-slot", "outcome"))
           .toHaveText(
-            /1 environment holds secrets that did not decrypt, and 1 environment could not be asked\. An older version cannot be retired/,
+            /1 environment holds secrets that did not decrypt, and 1 environment could not be asked\. Retire no older version/,
           );
         problems
           .expect(Locator.attr("data-slot", "unreadable"))

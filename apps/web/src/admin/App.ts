@@ -140,8 +140,8 @@ export const AppNoDeps = Html.component({
               CenteredTitle(h).children("This account is not an operator"),
               CenteredText(h).children(
                 viewer.email === null
-                  ? "You are signed in, but not with an operator's account. Sign out, then sign in with one."
-                  : `You are signed in as ${viewer.email}, which is not an operator's account. Sign out, then sign in with one.`,
+                  ? "Sign out, then sign in as an operator."
+                  : `Signed in as ${viewer.email}. Sign out, then sign in as an operator.`,
               ),
               CenteredActions(h).children(
                 Button(h, {

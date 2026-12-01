@@ -364,7 +364,7 @@ describe("OverviewPage", () => {
         s.expect(list).toHaveText(
           /The canary may have stopped.*1 of 2 scenarios wrong.*Globex: 33\.3% of deliveries failed.*2 usage reports could not be recorded.*1 environment is suspended/,
         );
-        s.expect(list).toHaveText(/last checked 20m ago/);
+        s.expect(list).toHaveText(/Last checked 20m ago/);
         s.expect(
           HtmlLocator.role("link", { name: "See what is wrong" }),
         ).toHaveAttribute("href", "/canary?verdict=wrong");

@@ -130,9 +130,7 @@ describe("App", () => {
       s.loaded("viewer", Viewer.NotOperator({ email: "tenant@example.test" }));
 
       s.expect(Locator.text("This account is not an operator")).toExist();
-      s.expect(
-        Locator.text("You are signed in as tenant@example.test"),
-      ).toExist();
+      s.expect(Locator.text("Signed in as tenant@example.test")).toExist();
 
       s.click(HtmlLocator.role("button", { name: "Sign out" })).expectExact(
         LeaveAccount,

@@ -162,7 +162,7 @@ describe("PersonPage", () => {
       s.expect(
         HtmlLocator.role("heading", { name: "mara@example.test" }),
       ).toExist();
-      s.expect(Locator.text("Active: can sign in")).toExist();
+      s.expect(Locator.text("Active")).toExist();
       s.expect(Locator.attr("data-slot", "disabled-banner")).toBeAbsent();
       s.expect(HtmlLocator.role("link", { name: "Acme" })).toHaveAttribute(
         "href",
@@ -271,9 +271,10 @@ describe("PersonPage", () => {
 
       s.expect(Locator.attr("data-slot", "disabled")).toHaveText("Disabled");
       s.expect(Locator.attr("data-slot", "disabled-banner")).toHaveText(
-        /Disabled 3h ago.*cannot sign in.*keep receiving webhooks.*API keys keep working/,
+        /Disabled 3h ago.*webhooks and API keys keep working.*Enable/,
       );
-      s.expect(HtmlLocator.role("button", { name: "Enable" })).toExist();
+      // Enabled from the banner, the one place it is offered.
+      s.expect(HtmlLocator.role("button", { name: "Enable" })).toHaveCount(1);
       s.expect(HtmlLocator.role("button", { name: "Disable" })).toBeAbsent();
     }),
   );
@@ -301,9 +302,7 @@ describe("PersonPage", () => {
           PersonPageMessage.SucceededEndSessions({ ended: 2 }),
         );
         expect(story.model.asking).toBeNull();
-        expect(story.model.notice).toMatch(
-          /Ended 2 sessions\. They are signed out everywhere, and can sign in again\./,
-        );
+        expect(story.model.notice).toBe("Ended 2 sessions");
       }),
   );
 
@@ -338,7 +337,7 @@ describe("PersonPage", () => {
         s.click(HtmlLocator.role("button", { name: "Disable" })).expectNone();
         s.expect(Locator.text("Disable mara@example.test?")).toExist();
         s.expect(Locator.attr("data-slot", "consequences")).toHaveText(
-          /no new one can begin.*keep receiving webhooks.*API keys keep working/,
+          /keep receiving webhooks.*API keys keep working/,
         );
         s.expect(Locator.attr("name", "reason")).toHaveAttribute(
           "required",
@@ -348,7 +347,7 @@ describe("PersonPage", () => {
         s.fire(Locator.attr("data-slot", "reason-form"), "submit", {
           entries: [["reason", ""]],
         }).expectNone();
-        s.expect(HtmlLocator.role("alert")).toHaveText(/Give a reason/);
+        s.expect(HtmlLocator.role("alert")).toHaveText(/Enter a reason/);
 
         s.fire(Locator.attr("data-slot", "reason-form"), "submit", {
           entries: [["reason", "Abusing the free tier"]],

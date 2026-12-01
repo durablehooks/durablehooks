@@ -30,7 +30,6 @@ import {
   CenteredDivider,
   CenteredMark,
   CenteredNote,
-  CenteredText,
   CenteredTitle,
 } from "#ui/centered";
 import { inputVariants } from "#ui/input";
@@ -257,9 +256,6 @@ export const SignInPageNoDeps = Html.component({
         .class(cn("mb-3"))
         .children(Badge(h, { variant: "solid" }).children("Control plane")),
       CenteredTitle(h).children("Sign in to the control plane"),
-      CenteredText(h).children(
-        "For the people who run Durablehooks. Sign in with your own account.",
-      ),
       h.form
         .class(cn("flex flex-col gap-3 text-left"))
         .on("submit", ({ entries }) => {
@@ -312,9 +308,7 @@ export const SignInPageNoDeps = Html.component({
               "Add a passkey in the dashboard, under Settings, then Passkeys.",
             ),
           ),
-      CenteredNote(h).children(
-        "This is not the dashboard. Only an operator's account can sign in here, and everything done here is recorded in the operator log.",
-      ),
+      CenteredNote(h).children("Operators only. Every action is logged."),
     );
   },
 });

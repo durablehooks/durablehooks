@@ -222,16 +222,13 @@ export const WorkspacesPageNoDeps = Html.component({
               ? name !== undefined
                 ? State(h, {
                     title: "No workspace matches",
-                    text: `No workspace's name has "${name}" in it.`,
                   })
                 : before !== undefined
                   ? State(h, {
                       title: "Nothing older",
-                      text: "This is the first workspace there was.",
                     })
                   : State(h, {
                       title: "No workspaces yet",
-                      text: "A workspace is made when someone signs up and logs in for the first time.",
                     })
               : [
                   Table(h).children(
@@ -288,7 +285,6 @@ export const WorkspacesPageNoDeps = Html.component({
             value.workspaces.length === 0
               ? State(h, {
                   title: `Nothing was received in ${words.over}`,
-                  text: "A workspace is listed here once one of its environments receives a webhook.",
                 })
               : [
                   WorkspaceUsageTable(h, {
@@ -296,7 +292,7 @@ export const WorkspacesPageNoDeps = Html.component({
                     window: listWindow,
                   }),
                   CardFooter(h, { class: cn("rounded-none") }).children(
-                    `Most received first, in ${words.over}: at most ${Format.count(busiestShown)}. A workspace that received nothing is not listed.`,
+                    `Top ${Format.count(busiestShown)} by received in ${words.over}`,
                   ),
                 ],
         }),

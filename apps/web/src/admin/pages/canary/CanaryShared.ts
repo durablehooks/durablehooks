@@ -40,11 +40,11 @@ export const NoCanary = <M>(h: Html.H<M>) => {
       h.p
         .class(cn("mt-1"))
         .children(
-          "To show one here, set ",
+          "Set ",
           named(canaryUrlSetting),
-          " to the canary's address and ",
+          " and ",
           named(canaryTokenSetting),
-          " to its token, on the admin Worker, and deploy.",
+          " on the admin Worker, and deploy.",
         ),
     );
 };

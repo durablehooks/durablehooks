@@ -65,22 +65,22 @@ const canaryReasons = {
   unreachable: {
     reason: "unreachable",
     message:
-      "The canary did not answer. This says nothing about the service; try again in a moment.",
+      "The canary did not answer, which says nothing of the service. Try again in a moment.",
   },
   refused: {
     reason: "unreadable",
     message:
-      "The canary refused the control plane's token. DURABLEHOOKS_CANARY_TOKEN must be the token the canary was deployed with.",
+      "The canary refused the control plane's token. Set DURABLEHOOKS_CANARY_TOKEN to the one it was deployed with.",
   },
   unreadable: {
     reason: "unreadable",
     message:
-      "The canary answered with a report this control plane cannot read. The two are deployed apart, and one may be ahead of the other: deploy the one that is behind.",
+      "The canary's report cannot be read here: one of the two is behind. Deploy it.",
   },
   unsupported: {
     reason: "unreadable",
     message:
-      "This canary cannot be asked to send from here: it is older than this control plane. Deploy the canary.",
+      "This canary is older than this control plane, so it cannot be run from here. Deploy the canary.",
   },
 } as const satisfies Record<
   string,
@@ -159,12 +159,12 @@ const runReasons = {
   unreachable: {
     reason: "unreachable",
     message:
-      "The canary did not answer, so whether it sent anything is not known: its events will show what it did. This says nothing about the service.",
+      "The canary did not answer, so whether it sent anything is not known. Its events will show.",
   },
   unreadable: {
     reason: "unreadable",
     message:
-      "The canary's answer is not one this control plane can read, so whether it sent anything is not known: its events will show what it did. The two are deployed apart: deploy the one that is behind.",
+      "The canary's answer cannot be read here, so whether it sent anything is not known. Its events will show; deploy whichever of the two is behind.",
   },
 } as const satisfies Record<
   string,

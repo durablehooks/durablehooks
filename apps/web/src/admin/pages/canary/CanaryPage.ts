@@ -63,6 +63,7 @@ import { Stat, Stats } from "#ui/stat";
 import { Loading, State } from "#ui/state";
 import { Dot } from "#ui/status";
 import { Strip, StripCell } from "#ui/strip";
+import { InfoTip } from "#ui/tooltip";
 import {
   opensHere,
   RowLink,
@@ -455,24 +456,23 @@ export const CanaryPageNoDeps = Html.component({
     };
 
     const quietWarning = (report: CanaryReport) =>
-      Banner(h, { variant: "warning", class: cn("items-start") })
+      Banner(h, { variant: "warning" })
         .attr("role", "status")
         .attr("data-slot", "canary-quiet")
         .children(
-          Dot(h, { tone: "warning", class: cn("mt-1.5") }),
+          Dot(h, { tone: "warning" }),
           h.div
-            .class(cn("min-w-0 flex-1"))
+            .class(cn("flex min-w-0 flex-1 flex-wrap gap-x-2"))
             .children(
               h.strong
                 .class(cn("font-semibold"))
                 .children("The canary may have stopped."),
-              h.p
-                .class(cn("mt-0.5 text-muted-foreground"))
+              h.span
+                .class(cn("text-muted-foreground"))
                 .children(
                   report.lastCheckedAt === null
-                    ? "It has never checked the events it sent. "
-                    : `It last checked the events it sent ${Format.ago(now, report.lastCheckedAt)}, and checks every minute. `,
-                  "Until it checks again, nothing it sent is judged, and what it says here is not current.",
+                    ? "Never checked; what it says here is not current."
+                    : `Last checked ${Format.ago(now, report.lastCheckedAt)}; what it says here is not current.`,
                 ),
             ),
         );
@@ -689,10 +689,7 @@ export const CanaryPageNoDeps = Html.component({
         runOutcome("scenario"),
         TableFrame(h).children(
           report.scenarios.length === 0
-            ? State(h, {
-                title: "No scenarios yet",
-                text: "The canary has not reported any scenario.",
-              })
+            ? State(h, { title: "No scenarios yet" })
             : Table(h).children(
                 TableHeader(h).children(
                   h.tr.children(
@@ -778,7 +775,16 @@ export const CanaryPageNoDeps = Html.component({
 
     const events = (report: CanaryReport) =>
       Section(h).children(
-        SectionHeader(h, { title: "Events" }),
+        SectionHeader(h, {
+          title: "Events",
+          beside: InfoTip(h, {
+            key: "events-tip",
+            props: {
+              text: "Events that came out right are kept for a week",
+              label: "About events",
+            },
+          }),
+        }),
         FilterBar(h).children(
           Filter(h, {
             key: "verdict",

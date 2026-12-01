@@ -94,29 +94,24 @@ export const allowedNotice = (
   mail: AllowMail,
   mailing: boolean,
 ): { readonly tone: "success" | "warning"; readonly text: string } => {
-  const allowed = `${email} can now create an account.`;
+  const allowed = `${email} added`;
   switch (mail) {
     case "sent":
-      return {
-        tone: "success",
-        text: `${allowed} A mail with a link to sign up was sent to it.`,
-      };
+      return { tone: "success", text: `${allowed} · sign-up link mailed` };
     case "held":
       return {
         tone: "warning",
-        text: `${allowed} No mail was sent: the address was already mailed three times this hour. Send it again later.`,
+        text: `${allowed} · not mailed: three mails this hour already. Send it again later.`,
       };
     case "failed":
       return {
         tone: "warning",
-        text: `${allowed} The mail with a link to sign up could not be sent: send it again in a moment.`,
+        text: `${allowed} · the mail failed. Send it again in a moment.`,
       };
     case null:
       return {
         tone: "success",
-        text: mailing
-          ? `${allowed} It had been added before, so no mail was sent: send it again from the list if it is wanted.`
-          : allowed,
+        text: mailing ? `${email} was already added · not mailed` : allowed,
       };
   }
 };
@@ -273,13 +268,13 @@ export const SignUpPageNoDeps = Html.component({
       const address = email.trim();
       if (!isEmail(address)) {
         return $.evolve({
-          allowError: "Give one email address, such as name@example.test.",
+          allowError: "Enter one email address.",
         });
       }
       const why = reason?.trim();
       if (why !== undefined && why.length > maxReasonLength) {
         return $.evolve({
-          allowError: `A reason is at most ${maxReasonLength} characters.`,
+          allowError: `Keep the reason to ${maxReasonLength} characters.`,
         });
       }
       return $.evolve({ allowError: null, notice: null }).run(
@@ -317,7 +312,7 @@ export const SignUpPageNoDeps = Html.component({
         removing: null,
         notice: {
           tone: "default",
-          text: `${email} can no longer create an account, unless it is an operator's. Any account already made with it is unchanged.`,
+          text: `${email} removed`,
         },
       }),
     // The question stays open, with what went wrong under the field.
@@ -339,7 +334,7 @@ export const SignUpPageNoDeps = Html.component({
         mailing: null,
         notice: {
           tone: "success",
-          text: `The mail with a link to sign up was sent to ${email} again.`,
+          text: `Sign-up link mailed to ${email} again`,
         },
       }),
     // The question stays open, with what went wrong under the field.
@@ -418,10 +413,7 @@ export const SignUpPageNoDeps = Html.component({
                   )
               : h.span
                   .class(cn("text-xs text-faint-foreground"))
-                  .attr(
-                    "title",
-                    "On the deployment's list, which only a deploy changes.",
-                  )
+                  .attr("title", "On the deployment's list")
                   .children("Set by deploy"),
           ),
         );
@@ -499,7 +491,7 @@ export const SignUpPageNoDeps = Html.component({
             value.length === 0
               ? State(h, {
                   title: "Nobody may sign up",
-                  text: "No address is on the deployment's list, and none has been added here, so only an operator's own address may sign up. Add one above to let that person create an account.",
+                  text: "Only operators can. Allow an address above.",
                 })
               : Table(h).children(
                   TableHeader(h).children(
@@ -519,7 +511,10 @@ export const SignUpPageNoDeps = Html.component({
         open: model.removing !== null,
         title: `Stop ${model.removing ?? "this address"} from signing up?`,
         description:
-          "No new account can be made with this address, unless it is an operator's, which may always sign up. An account already made with it is not affected: to stop that person, disable their account.",
+          "No new account can be made with it, unless it is an operator's.",
+        points: [
+          "An account already made with it is not affected; disable it to stop them.",
+        ],
         confirm: "Stop sign-up",
         reason: "optional",
         destructive: true,
@@ -532,8 +527,7 @@ export const SignUpPageNoDeps = Html.component({
         key: "mail-again",
         open: model.mailing !== null,
         title: `Mail ${model.mailing ?? "this address"} again?`,
-        description:
-          "It is sent the link to sign up on the dashboard again, as when it was added. At most three such mails go to one address in an hour.",
+        description: "The sign-up link is mailed again; three at most an hour.",
         confirm: "Send the mail",
         reason: "optional",
         busy: h.isRunning(InviteAgain),

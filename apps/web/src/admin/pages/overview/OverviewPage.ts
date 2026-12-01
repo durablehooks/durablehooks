@@ -14,7 +14,9 @@
  * read.
  *
  * Usage is the ledger's: what environments report, a few minutes behind,
- * and the screen says so once. The directory's sizes are as they are now.
+ * which a tooltip beside the title says once. The directory's sizes are as
+ * they are now; what "active" means, and that a report not recorded is
+ * sent again, are tooltips beside their sections.
  * The window is in the address, and every workspace it links to opens
  * over the same window, so the numbers an operator followed are the ones
  * they find.
@@ -38,6 +40,7 @@ import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
 import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Stat, Stats } from "#ui/stat";
 import { Loading, State } from "#ui/state";
+import { InfoTip } from "#ui/tooltip";
 import { Dot, Status } from "#ui/status";
 import {
   RowLink,
@@ -167,7 +170,16 @@ export const OverviewPageNoDeps = Html.component({
     const tenants = (overview: OperatorUsageOverview) => {
       const { directory, active } = overview;
       return Section(h).children(
-        SectionHeader(h, { title: "Tenants" }),
+        SectionHeader(h, {
+          title: "Tenants",
+          beside: InfoTip(h, {
+            key: "tenants-tip",
+            props: {
+              text: `Active: counted something in ${words.over}`,
+              label: "About tenants",
+            },
+          }),
+        }),
         Stats(h, { class: cn("grid-cols-3 max-sm:grid-cols-1") })
           .attr("data-slot", "tenants")
           .children(
@@ -252,10 +264,7 @@ export const OverviewPageNoDeps = Html.component({
         }),
         TableFrame(h).children(
           largest.length === 0
-            ? State(h, {
-                title: "No sizes reported yet",
-                text: "An environment reports how much it holds with its usage.",
-              })
+            ? State(h, { title: "No sizes reported yet" })
             : Table(h).children(
                 TableHeader(h).children(
                   h.tr.children(
@@ -325,10 +334,7 @@ export const OverviewPageNoDeps = Html.component({
       neverReported(overview)
         ? [
             TableFrame(h, { class: cn("mb-4") }).children(
-              State(h, {
-                title: "Nothing has been reported yet",
-                text: "Usage shows here a few minutes after an environment receives its first webhook.",
-              }),
+              State(h, { title: "Nothing has been reported yet" }),
             ),
             tenants(overview),
             deadLetters(overview),
@@ -364,6 +370,13 @@ export const OverviewPageNoDeps = Html.component({
     return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Overview",
+        beside: InfoTip(h, {
+          key: "overview-tip",
+          props: {
+            text: "Usage is what environments report, a few minutes behind",
+            label: "About these numbers",
+          },
+        }),
         actions: Segmented(h, { label: "Window" }).children(
           Usage.windows.map((each) =>
             SegmentedLink(h, {

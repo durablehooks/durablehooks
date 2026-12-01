@@ -296,10 +296,9 @@ inChrome(
         { email: invited, reason: "Starting on Monday" },
         "[data-slot=allow-form]",
       );
-      yield* page.says(`${invited} can now create an account.`);
       // This stack sends mail, so the address is mailed a link to sign up,
       // and the screen says it went.
-      yield* page.says("A mail with a link to sign up was sent to it.");
+      yield* page.says(`${invited} added · sign-up link mailed`);
       yield* page.says(`Added by ${operatorOf(hosted.name)}`);
       yield* page.says("Send the mail again");
 
@@ -728,9 +727,8 @@ inChrome(
       const page = yield* operatorPage(chromePath);
       yield* openScreen(page, "/secrets-key");
       yield* page.says("Keys in use", "30 seconds");
-      yield* page.says(
-        "Compare it with the one bun run bootstrap:key prints for the offline copy",
-      );
+      // Beside the fingerprints, what to compare them with.
+      yield* page.shows('button[aria-label="About fingerprints"]');
       // The one version the stack runs with seals, shown by fingerprint.
       const fingerprint = yield* page.shows(
         "[data-slot=fingerprint]",
@@ -747,9 +745,7 @@ inChrome(
 
       // Every page asked, nothing was under another version.
       const outcome = yield* page.shows("[data-slot=outcome]", "60 seconds");
-      expect(outcome).toContain(
-        "Nothing was left to re-encrypt, nothing was unreadable, and every environment answered.",
-      );
+      expect(outcome).toContain("An older version can be retired");
       yield* page.says("Every environment's secrets are under version 1");
       expect(yield* page.text("[data-slot=progress]")).toMatch(
         /environments asked/,

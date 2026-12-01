@@ -276,7 +276,7 @@ describe("WorkspacesPage, by usage", () => {
         );
         s.expect(Locator.attr("data-slot", "no-workspace")).toExist();
         s.expect(
-          Locator.text("Most received first, in the last 7 days"),
+          Locator.text("Top 50 by received in the last 7 days"),
         ).toExist();
         expect([listWindow, busiestShown]).toEqual(["7d", 50]);
       }),
@@ -342,7 +342,7 @@ describe("WorkspacePage", () => {
           /staging.*Suspended/,
         );
         // Said first, above its figures, with the way to it.
-        s.expect(Locator.text("1 environment is suspended")).toExist();
+        s.expect(Locator.text("1 environment suspended")).toExist();
         s.expect(
           Locator.inside(
             Locator.attr("data-slot", "suspended-banner"),
@@ -459,9 +459,7 @@ describe("WorkspacePage, its usage", () => {
         s.expect(
           Locator.inside(deleted, HtmlLocator.role("link")),
         ).toHaveAttribute("href", `/environments/${deletedEnvironmentId}`);
-        s.expect(
-          Locator.text("1 deleted environment still has usage"),
-        ).toExist();
+        s.expect(Locator.text("1 deleted environment with usage")).toExist();
         expect(
           deletedEnvironments(
             workspaceDetail.environments,

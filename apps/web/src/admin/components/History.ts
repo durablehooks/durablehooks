@@ -120,10 +120,7 @@ export const History = <M>(
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value: page }) =>
             page.items.length === 0
-              ? State(h, {
-                  title: "Nothing done to it yet",
-                  text: `No operator has acted on this ${options.noun}.`,
-                })
+              ? State(h, { title: `No actions on this ${options.noun} yet` })
               : Table(h).children(
                   TableHeader(h).children(
                     h.tr.children(

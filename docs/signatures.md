@@ -929,11 +929,11 @@ sealing version and each bound version's fingerprint, from the key as the
 Worker read it (`null` for one it could not read). The control plane's
 **Secrets key** screen (`/secrets-key`, `GET /v1/secrets-key` on the admin
 origin) shows it under **Keys in use**: each bound version, whether it
-**Seals** or **Reads only**, and its fingerprint, read through the first of
+**Seals** or **Reads**, and its fingerprint, read through the first of
 the directory's environments whose object answers (`SecretsKeyRotation`
-in `contexts/tenancy`). It says what the fingerprint is for: compare it
-with the one `bun run bootstrap:key` prints for the offline copy; the same
-fingerprint is the same key. A key the Worker could not read is "Could not
+in `contexts/tenancy`). A tooltip on the Fingerprint column says what it
+is for: compare it with the one `bun run bootstrap:key` prints for the
+offline copy; the same fingerprint is the same key. A key the Worker could not read is "Could not
 be read", with a banner; a directory with no environment is "No
 environment to ask yet"; none answering is "No environment answered", with
 why the last did not. Nothing public reaches it.

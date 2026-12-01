@@ -4,12 +4,14 @@
  * channels notices are posted to (docs/notices.md, "Channels and
  * settings").
  *
- * The Slack section says which workspace and bot the app's token is, or
- * why it is not connected and what to do about it; what is chosen now,
- * when and by whom, or plainly that nothing is posted until channels are
- * chosen; and two drop-downs of the channels the app can see, growth and
- * alerts. A channel the app is not in is offered and cannot be picked,
- * with the hint to invite the app there first: the Worker would refuse it.
+ * The Slack section says, as names and values, which workspace and bot
+ * the app's token is, or why it is not connected and what to do about
+ * it; when the channels were chosen and by whom, or a Not posting badge;
+ * and two drop-downs of the channels the app can see, growth and alerts,
+ * which show the choice made (the channels are named as rows only where
+ * the drop-downs cannot be drawn). A channel the app is not in is offered
+ * and cannot be picked, with the hint to invite the app there first: the
+ * Worker would refuse it.
  *
  * Saving asks first, with a reason the log keeps, as every change does.
  * The Worker asks Slack for the channels again before it records the
@@ -33,13 +35,14 @@ import { Effect, Layer, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
+import { Badge } from "#ui/badge";
 import { Banner } from "#ui/banner";
 import { Button } from "#ui/button";
 import { Card, CardRow } from "#ui/card";
 import { Code } from "#ui/code";
+import { Detail, Details } from "#ui/details";
 import { Hint } from "#ui/label";
 import { TextLink } from "#ui/link";
-import { Fact, Facts } from "#ui/list";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
 import { Loading } from "#ui/state";
 import { Dot } from "#ui/status";
@@ -144,13 +147,15 @@ export class ReadSlackAgain extends Command.Service<ReadSlackAgain>()(
 
 const isReason = Schema.is(Reason);
 
-const tooLong = `A reason is at most ${maxReasonLength} characters.`;
-const missing = "Give a reason. It is kept in the log with the choice.";
+const tooLong = `Keep the reason to ${maxReasonLength} characters.`;
+const missing = "Enter a reason.";
 
-/** What is posted to each channel. */
-const growthCarries =
-  "Sign-ups, workspaces and their first steps, operators' actions, the daily digest, deploys.";
-const alertsCarries = "Checks that found something, and errors.";
+/** What is posted to each channel, as a fragment under its drop-down. */
+const growthCarries = "Sign-ups, operators' actions, the digest, deploys";
+const alertsCarries = "Checks that found something, and errors";
+
+/** A list of names and values inside a card, ruled off from what follows. */
+const inCard = cn("rounded-none border-0 border-b last:border-b-0");
 
 export const SettingsPageNoDeps = Html.component({
   name: "SettingsPage",
@@ -285,62 +290,58 @@ export const SettingsPageNoDeps = Html.component({
           said === null ? undefined : trouble(said, "app"),
         );
       }
-      return CardRow(h, { class: cn("flex flex-wrap items-center gap-2") })
+      return Details(h, { class: inCard })
         .attr("data-slot", "app")
         .children(
-          Dot(h, { tone: "success" }),
-          h.span.children(
-            "Connected to ",
-            value.url === null
-              ? h.strong.class(cn("font-medium")).children(value.team)
-              : TextLink(h, { href: value.url, class: cn("font-medium") })
-                  .attr("rel", "noreferrer")
-                  .attr("target", "_blank")
-                  .children(value.team),
-            " as ",
-            h.strong.class(cn("font-medium")).children(`@${value.bot}`),
-          ),
+          Detail(h, {
+            label: "Workspace",
+            value:
+              value.url === null
+                ? value.team
+                : TextLink(h, { href: value.url })
+                    .attr("rel", "noreferrer")
+                    .attr("target", "_blank")
+                    .children(value.team),
+          }),
+          Detail(h, { label: "Bot", value: `@${value.bot}` }),
         );
     };
 
-    const current = (choice: OperatorSlackChoice | null) =>
+    /**
+     * When the channels were chosen, and by whom; the channels themselves
+     * only when the drop-downs, which show them, are not drawn.
+     */
+    const current = (choice: OperatorSlackChoice | null, listed: boolean) =>
       choice === null
-        ? CardRow(h).children(
-            Banner(h, { variant: "warning", class: cn("mb-0") })
-              .attr("data-slot", "no-choice")
-              .children(
-                Dot(h, { tone: "warning" }),
-                h.p
-                  .class(cn("min-w-0 flex-1"))
-                  .children(
-                    "Nothing is posted to Slack until channels are chosen.",
-                  ),
-              ),
+        ? Details(h, { class: inCard }).children(
+            Detail(h, {
+              label: "Posting",
+              value: Badge(h, { variant: "warning" })
+                .attr("data-slot", "no-choice")
+                .children("Not posting"),
+            }),
           )
-        : CardRow(h, { class: cn("p-0") })
+        : Details(h, { class: inCard })
             .attr("data-slot", "choice")
             .children(
-              Facts(h, { class: cn("mb-0 rounded-none border-0") }).children(
-                Fact(h, {
+              !listed && [
+                Detail(h, {
                   label: "Growth",
                   value: channelName(choice.growth.name),
                 }),
-                Fact(h, {
+                Detail(h, {
                   label: "Alerts",
                   value:
                     choice.alerts === null
                       ? `Same as growth (${channelName(choice.growth.name)})`
                       : channelName(choice.alerts.name),
                 }),
-                Fact(h, {
-                  label: "Chosen",
-                  value: h.span
-                    .attr("title", Format.moment(choice.chosenAt))
-                    .children(
-                      `${Format.ago(now, choice.chosenAt)} by ${choice.chosenBy}`,
-                    ),
-                }),
-              ),
+              ],
+              Detail(h, {
+                label: "Chosen",
+                value: `${Format.ago(now, choice.chosenAt)} by ${choice.chosenBy}`,
+                title: Format.moment(choice.chosenAt),
+              }),
             );
 
     const form = (value: OperatorSlackSettings) => {
@@ -414,15 +415,15 @@ export const SettingsPageNoDeps = Html.component({
                   h.p
                     .attr("data-slot", "invite")
                     .children(
-                      "A channel the app is not in is listed but cannot be picked. In Slack, type ",
+                      "To pick a greyed-out channel, type ",
                       named(`/invite ${bot}`),
-                      " in it first, then read the channels again.",
+                      " in it in Slack, then read the channels again.",
                     ),
                 !channels.complete &&
                   h.p
                     .attr("data-slot", "incomplete")
                     .children(
-                      `Slack has more channels than the ${Format.count(channels.channels.length)} read here. One not listed cannot be picked: invite the app to it, and it is listed first.`,
+                      `Only the first ${Format.count(channels.channels.length)} channels are listed. Invite the app to another to list it first.`,
                     ),
               ),
           model.refused !== null &&
@@ -460,7 +461,7 @@ export const SettingsPageNoDeps = Html.component({
             onSuccess: ({ value }) =>
               Card(h).children(
                 app(value.app),
-                current(value.choice),
+                current(value.choice, value.channels._tag === "Listed"),
                 form(value),
               ),
           }),
@@ -476,10 +477,10 @@ export const SettingsPageNoDeps = Html.component({
         open: model.asking,
         title: "Post notices to these channels?",
         description:
-          "Slack is asked for the channels again first: one it does not list, or that the app is not in, is refused, and nothing changes.",
+          "Notices go to them within 30 seconds, starting with this change.",
         points: [
-          "The notifier posts to them within 30 seconds, starting with the notice of this change in the growth channel.",
-          "Nothing already posted moves, and no tenant sees anything.",
+          "A channel the app is not in is refused, and nothing changes.",
+          "Nothing already posted moves.",
         ],
         confirm: "Save channels",
         reason: "required",
