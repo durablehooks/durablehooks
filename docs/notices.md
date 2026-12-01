@@ -772,7 +772,10 @@ method is one statement, a list of keys sent as one JSON value read with
 `Announcer.announce` words the notice, then:
 
 1. Finds the thread it replies in, if any. A lookup that fails is
-   logged, and the notice is a message of its own.
+   logged, and the notice is a message of its own. So is one whose
+   thread is in another channel than the settings name for it now (the
+   setting changed since): it is posted there instead, and the keys it is
+   kept under move to it, so nothing more goes to the channel left.
 2. Posts it, as a reply when the thread was found. `SlackUnavailable`
    fails, as ever, so the queue tries again.
 3. Once posted: keeps its keys (on the thread it replied in, or on itself

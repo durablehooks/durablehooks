@@ -329,8 +329,13 @@ const telling = Effect.fn("Telling.telling")(function* (now: DateTime.Utc) {
       ),
     ),
   );
+  // A decision that could not be kept is logged, and what Slack took is
+  // still counted: the next tick decides again from the same ledger.
   if (decided._tag === "Failure") {
-    return yield* Effect.fail(decided.failure);
+    yield* Effect.logError(
+      "what changed could not be decided; a later tick decides it",
+      decided.failure,
+    );
   }
   return posted;
 });

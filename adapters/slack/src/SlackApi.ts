@@ -314,7 +314,11 @@ const posting = (settings: Settings) =>
       yield* call("chat.update", updateBody(ref, message));
     });
 
-    return Slack.of({ post, update });
+    return Slack.of({
+      post,
+      channelId: (channel) => Option.some(channelFor(settings, channel)),
+      update,
+    });
   });
 
 /** Posts nothing, and says at debug level what it would have posted. */
@@ -329,6 +333,7 @@ const disabled = Slack.of({
       }),
       Effect.as(Option.none()),
     ),
+  channelId: () => Option.none(),
   update: () => Effect.void,
 });
 

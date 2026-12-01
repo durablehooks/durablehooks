@@ -79,19 +79,27 @@ export class Announcer extends Context.Service<
             ),
           );
         const threading = threadingOf(notice, facts);
+        // A thread kept in another channel than this notice's now (its
+        // setting changed since) is not replied in: the notice starts its
+        // own, where the settings send it.
+        const here = slack.channelId(channel);
         const thread: Option.Option<Thread> =
           threading.replyTo === null
             ? Option.none()
-            : yield* threads
-                .find(threading.replyTo)
-                .pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.logWarning(
-                      "the thread a notice replies in could not be looked up; it is posted as a message of its own",
-                      cause,
-                    ).pipe(Effect.as(Option.none<Thread>())),
+            : yield* threads.find(threading.replyTo).pipe(
+                Effect.map(
+                  Option.filter(
+                    (found) =>
+                      Option.isSome(here) && found.ref.channel === here.value,
                   ),
-                );
+                ),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning(
+                    "the thread a notice replies in could not be looked up; it is posted as a message of its own",
+                    cause,
+                  ).pipe(Effect.as(Option.none<Thread>())),
+                ),
+              );
         yield* Effect.annotateCurrentSpan(
           "durablehooks.notice.reply",
           Option.isSome(thread),

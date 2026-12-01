@@ -592,8 +592,8 @@ it.effect(
       const told = yield* Told;
       yield* judged(eventAt(noon, 0), "wrong", "the body changed");
 
-      const failed = yield* Effect.result(tell(minutes(1)));
-      expect(Result.isFailure(failed)).toBe(true);
+      // The failed change is logged, and nothing is posted.
+      expect(yield* tell(minutes(1))).toBe(0);
       expect(slack.posts).toEqual([]);
       // The event is told, and its count waits in the decision kept.
       expect(yield* told.untold(10)).toEqual([]);
@@ -782,7 +782,7 @@ const headings = (posts: ReadonlyArray<string>) =>
   posts.map((post) => post.split("\n")[0]);
 
 it.effect(
-  "a Down Slack could not take is posted by the next tick, though that tick cannot decide what changed",
+  "a Down Slack could not take is posted, and counted, by the next tick, though that tick cannot decide what changed",
   () => {
     const slack = standIn();
     const breaks = unbroken();
@@ -797,9 +797,9 @@ it.effect(
       expect(yield* Telling.tell(minutes(2), down)).toBe(0);
       expect(slack.posts).toEqual([]);
 
+      // The Down Slack took is counted, though the decision failed.
       breaks.rightSince = 1;
-      const failed = yield* Effect.result(Telling.tell(minutes(3), down));
-      expect(Result.isFailure(failed)).toBe(true);
+      expect(yield* Telling.tell(minutes(3), down)).toBe(1);
       expect(headings(slack.posts)).toEqual([
         "*Acme cannot reach the service*",
       ]);

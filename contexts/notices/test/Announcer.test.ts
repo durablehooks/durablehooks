@@ -127,6 +127,12 @@ const setup = Effect.fnUntraced(function* (
     options.facts ?? Effect.succeed(Facts.none),
   );
 
+  // The channel IDs the settings name; a test may change one, as a new
+  // setting would.
+  const where: Record<Channel, string> = {
+    growth: "C0GROWTH01",
+    alerts: "C0ALERTS01",
+  };
   const slack = Slack.of({
     post: (channel, message, postOptions) =>
       Effect.gen(function* () {
@@ -134,9 +140,7 @@ const setup = Effect.fnUntraced(function* (
           Effect.map(Ref.get(posted), (all) =>
             Option.some(
               new SlackRef({
-                channel:
-                  postOptions?.thread?.channel ??
-                  (channel === "growth" ? "C0GROWTH01" : "C0ALERTS01"),
+                channel: postOptions?.thread?.channel ?? where[channel],
                 ts: `1764504271.${String(all.length + 1).padStart(6, "0")}`,
               }),
             ),
@@ -149,6 +153,7 @@ const setup = Effect.fnUntraced(function* (
         }
         return answer;
       }),
+    channelId: (channel) => Option.some(where[channel]),
     update: (ref, message) =>
       Ref.update(updated, (all) => [...all, { ref, message }]).pipe(
         Effect.andThen(options.update ?? Effect.void),
@@ -174,7 +179,7 @@ const setup = Effect.fnUntraced(function* (
     layer,
   );
   const announce = (each: Notice) => Effect.exit(announcer.announce(each));
-  return { announce, posted, updated, threads, facts };
+  return { announce, posted, updated, threads, facts, where };
 });
 
 const keysOf = (rows: ReadonlyMap<string, MemoryThreads.Row>) =>
@@ -356,6 +361,25 @@ describe("a person's thread", () => {
         yield* announce(firstRequest);
         expect((yield* Ref.get(posted))[2]?.options).toEqual({});
         expect(yield* Ref.get(updated)).toHaveLength(1);
+      }),
+  );
+  it.effect(
+    "a thread kept in a channel the settings no longer name is not replied in: the notice starts its own",
+    () =>
+      Effect.gen(function* () {
+        const { announce, posted, updated, threads, where } = yield* setup();
+        expect(yield* announce(signedUp)).toEqual(Exit.void);
+        where.growth = "C0GROWTH02";
+
+        expect(yield* announce(notice)).toEqual(Exit.void);
+        const workspace = (yield* Ref.get(posted))[1];
+        expect(workspace?.options).toEqual({});
+        expect(workspace?.ref.channel).toBe("C0GROWTH02");
+        expect(yield* Ref.get(updated)).toEqual([]);
+        // Its key is kept on its own message, in the channel named now.
+        expect(
+          (yield* Ref.get(threads.rows)).get("workspace:org_1")?.ref,
+        ).toEqual(workspace?.ref);
       }),
   );
 });

@@ -68,6 +68,12 @@ export class Slack extends Context.Service<
       Option.Option<SlackRef>,
       SlackUnavailable | SlackRejected
     >;
+    /**
+     * The Slack channel ID a channel is posted to now, or `None` with no
+     * Slack: a thread kept in another (the setting changed since) is not
+     * replied in.
+     */
+    readonly channelId: (channel: Channel) => Option.Option<string>;
     /** Replaces a message the app posted; with no Slack, does nothing. */
     readonly update: (
       ref: SlackRef,
