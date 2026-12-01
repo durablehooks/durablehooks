@@ -100,7 +100,7 @@ export const VerifyInCode = Html.component({
           h.p
             .class(cn("mt-3 text-xs text-muted-foreground"))
             .children(
-              "Check the raw body, exactly as it arrived. While a secret is rolled, a delivery carries a signature for each secret in force, and any one passes. A verified source's own signature (Stripe's, say) is made fresh too, so the provider's own check keeps working with the secret you already have.",
+              "Check the raw body, exactly as it arrived. While a secret is rolled, a signed delivery carries a signature for each secret in force, and any one passes. A verified source's own signature (Stripe's, say) is made fresh too, so the provider's own check keeps working with the secret you already have.",
             ),
         ),
       );

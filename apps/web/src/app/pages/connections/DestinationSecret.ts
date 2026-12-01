@@ -6,7 +6,7 @@
  * - **Reveal** reads it on demand and shows it as Settings shows a new API
  *   key, with a button that copies it, until the person says **Done**.
  * - **Roll** asks first, with how long the old one stays accepted beside
- *   the new one (deliveries carry both signatures meanwhile), then shows
+ *   the new one (signed deliveries carry both signatures meanwhile), then shows
  *   the new one the same way.
  *
  * The secret is `Schema.Redacted` in every message and in the Model, so
@@ -253,7 +253,7 @@ export const DestinationSecretNoDeps = Html.component({
               model.shown.rolled
                 ? model.shown.keptUntil === null
                   ? `${destination} has a new signing secret, and it is the only one in force: put it where your code reads it now.`
-                  : `${destination} has a new signing secret. The old one stays in force beside it until ${Format.moment(model.shown.keptUntil)}: deliveries carry both signatures until then.`
+                  : `${destination} has a new signing secret. The old one stays in force beside it until ${Format.moment(model.shown.keptUntil)}: signed deliveries carry both signatures until then.`
                 : `${destination}'s signing secret. Keep it where your code reads it, never in the code itself.`,
             ),
           h.div.class(cn("mt-2 flex items-center gap-2")).children(
