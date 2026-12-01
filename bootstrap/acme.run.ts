@@ -38,8 +38,14 @@
  * wrote, so a later run needs the same four again; give a new key to
  * replace the old one.
  *
- * Every resource is protected: a plan that would delete or replace one,
- * `alchemy destroy` included, stops before anything is applied.
+ * A fifth is optional: `ACME_SLACK_WEBHOOK_URL`, the Slack channel Acme
+ * tells what it finds, and its deploy's outcome. Given, it becomes a
+ * secret of the `acme` environment; not given, that secret is removed, so
+ * the run says the whole of what CI deploys with, and running it again
+ * without the webhook turns Acme's Slack off at its next deploy.
+ *
+ * Every other resource is protected: a plan that would delete or replace
+ * one, `alchemy destroy` included, stops before anything is applied.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as GitHub from "@alchemy.run/github";
@@ -49,6 +55,7 @@ import {
   ConfigProvider,
   Effect,
   Layer,
+  Option,
   Redacted,
   Result,
 } from "effect";
@@ -71,8 +78,9 @@ const usage = [
 ].join(" ");
 
 /**
- * The four settings, from the environment of the process running the
- * bootstrap, read past Alchemy's own configuration, and checked.
+ * The four settings and the optional Slack webhook, from the environment
+ * of the process running the bootstrap, read past Alchemy's own
+ * configuration, and checked.
  */
 const settings = Effect.gen(function* () {
   const given = yield* Effect.gen(function* () {
@@ -83,6 +91,7 @@ const settings = Effect.gen(function* () {
       environmentId: yield* read(AcmeSettings.names.environmentId),
       apiKey: yield* read(AcmeSettings.names.apiKey),
       acmeUrl: yield* read(AcmeSettings.names.acmeUrl),
+      slack: yield* read(AcmeSettings.slackName),
     };
   }).pipe(
     Effect.provideServiceEffect(
@@ -91,7 +100,21 @@ const settings = Effect.gen(function* () {
     ),
     Effect.orDie,
   );
-  const decoded = AcmeSettings.decode(given);
+  const { slack: slackGiven, ...four } = given;
+  const slack = AcmeSettings.decodeSlack(slackGiven);
+  if (Result.isFailure(slack)) {
+    return yield* Effect.die(
+      new Error(
+        [
+          slack.failure,
+          `Give the channel's incoming webhook as ${AcmeSettings.slackName}, or leave it unset for no Slack, and run it again:`,
+          `  ${AcmeSettings.slackName}=https://hooks.slack.com/services/... ${usage}`,
+          "Nothing was changed.",
+        ].join("\n"),
+      ),
+    );
+  }
+  const decoded = AcmeSettings.decode(four);
   if (Result.isFailure(decoded)) {
     return yield* Effect.die(
       new Error(
@@ -105,7 +128,7 @@ const settings = Effect.gen(function* () {
       ),
     );
   }
-  return decoded.success;
+  return { ...decoded.success, slack: slack.success };
 });
 
 export default Alchemy.Stack(
@@ -174,6 +197,16 @@ export default Alchemy.Stack(
       value: given.environmentId,
     });
 
+    // Set when given, and removed when not: a resource left out of a run is
+    // deleted, which is why this one is not protected.
+    if (Option.isSome(given.slack)) {
+      yield* GitHub.Secret("SlackWebhookUrl", {
+        ...inAcme,
+        name: AcmeSettings.slackName,
+        value: given.slack.value,
+      }).pipe(Alchemy.RemovalPolicy.destroy());
+    }
+
     // The service's own deploy reads these two, from the environment its
     // own bootstrap owns: named here, never made or changed.
     yield* GitHub.Variable("CanaryUrl", {
@@ -193,6 +226,9 @@ export default Alchemy.Stack(
       ciToken: token.name,
       environment: acme.htmlUrl,
       acme: given.acmeUrl,
+      slack: Option.isSome(given.slack)
+        ? "set"
+        : "not set: Acme posts nothing to Slack",
     };
   }).pipe(Alchemy.RemovalPolicy.protect()),
 );

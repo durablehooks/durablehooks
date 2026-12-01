@@ -1,0 +1,192 @@
+/**
+ * Which Slack channels notices are posted to, as an operator chose them in
+ * the control plane (docs/notices.md, "Channels and settings"), and the
+ * rules a choice is checked by.
+ *
+ * The choice is the service's own setting, kept in the control database,
+ * so a channel is changed without a deploy. It names each channel by its
+ * ID, which stays the same when the channel is renamed, and keeps the name
+ * it had when it was chosen, for the control plane and the Log to show.
+ * Alerts have a channel of their own, or none, and then go to the growth
+ * channel's.
+ *
+ * Slack is asked for the channels the app can see (`ListedChannel`) when
+ * the choice is shown and again when it is made: a channel is taken only
+ * if it is among them and the app is a member of it, since the app posts
+ * only where it was invited (`/invite`). Archived channels are never
+ * listed, so an archived one is not found.
+ */
+import { Schema } from "effect";
+import type { Channel } from "./Channel.ts";
+
+/**
+ * A Slack channel's ID: `C…`, or `G…` for a private channel made before
+ * Slack gave those `C` too.
+ */
+export const SlackChannelId = Schema.String.check(
+  Schema.isPattern(/^[CG][A-Z0-9]{8,}$/, {
+    message: "Expected a Slack channel's ID, such as C0123456789",
+  }),
+);
+export type SlackChannelId = typeof SlackChannelId.Type;
+
+/** A channel as it was chosen: its ID, and its name then. */
+export class ChosenChannel extends Schema.Class<ChosenChannel>(
+  "@durablehooks/notices/ChosenChannel",
+)({
+  id: SlackChannelId,
+  /** Its name when it was chosen, without `#`; Slack may have renamed it since. */
+  name: Schema.String,
+}) {}
+
+/** The channels notices are posted to, and who chose them when. */
+export class ChannelChoice extends Schema.Class<ChannelChoice>(
+  "@durablehooks/notices/ChannelChoice",
+)({
+  growth: ChosenChannel,
+  /** Alerts' own channel, or null: then alerts go to the growth channel. */
+  alerts: Schema.NullOr(ChosenChannel),
+  at: Schema.DateTimeUtc,
+  /** The address of the operator who chose them. */
+  by: Schema.String,
+}) {}
+
+/** The Slack channel ID a channel's notices are posted to under a choice. */
+export const channelIdOf = (choice: ChannelChoice, channel: Channel): string =>
+  channel === "alerts" && choice.alerts !== null
+    ? choice.alerts.id
+    : choice.growth.id;
+
+/**
+ * The action an operator's choice is recorded as in the operator log. The
+ * notifier reads that action's notice with the choice as it is now, not as
+ * it was cached, so the notice that a choice was made is the first posted
+ * where it says (`Announcer`).
+ */
+export const chooseAction = "slack.channels";
+
+/** A channel the app can see, as Slack lists it. */
+export class ListedChannel extends Schema.Class<ListedChannel>(
+  "@durablehooks/notices/ListedChannel",
+)({
+  id: Schema.String,
+  name: Schema.String,
+  private: Schema.Boolean,
+  /** Whether the app is in it, and so may post there. */
+  member: Schema.Boolean,
+}) {}
+
+/**
+ * The channels Slack listed, by name. `complete` is false when there were
+ * more than are read (`maxListed` in the adapter): a channel not among
+ * them may still exist.
+ */
+export class ChannelListing extends Schema.Class<ChannelListing>(
+  "@durablehooks/notices/ChannelListing",
+)({
+  channels: Schema.Array(ListedChannel),
+  complete: Schema.Boolean,
+}) {}
+
+/** Which workspace, and which bot, the app's token is: Slack's `auth.test`. */
+export class SlackIdentity extends Schema.Class<SlackIdentity>(
+  "@durablehooks/notices/SlackIdentity",
+)({
+  /** The workspace's name. */
+  team: Schema.String,
+  teamId: Schema.String,
+  /** The workspace's address, such as `https://example.slack.com/`. */
+  url: Schema.NullOr(Schema.String),
+  /** The bot user's name. */
+  bot: Schema.String,
+  botId: Schema.NullOr(Schema.String),
+}) {}
+
+/**
+ * Why a channel asked for cannot be chosen: Slack did not list it (it does
+ * not exist, is archived, or is private and the app is not in it), or the
+ * app is not in it.
+ */
+export const RefusalReason = Schema.Literals(["not-found", "not-a-member"]);
+export type RefusalReason = typeof RefusalReason.Type;
+
+/** A channel asked for that cannot be chosen, and why. */
+export interface Refusal {
+  readonly channel: Channel;
+  readonly id: string;
+  readonly reason: RefusalReason;
+  /** Its name, when Slack listed it. */
+  readonly name: string | null;
+}
+
+/** What an operator asks for: a channel's ID for each, alerts' optional. */
+export interface Asked {
+  readonly growth: string;
+  readonly alerts: string | null;
+}
+
+/**
+ * Checks what was asked for against what Slack listed: the choice, or
+ * every channel that cannot be chosen and why.
+ */
+export const check = (
+  listing: ChannelListing,
+  asked: Asked,
+):
+  | {
+      readonly _tag: "Chosen";
+      readonly growth: ChosenChannel;
+      readonly alerts: ChosenChannel | null;
+    }
+  | { readonly _tag: "Refused"; readonly refusals: ReadonlyArray<Refusal> } => {
+  const byId = new Map(listing.channels.map((each) => [each.id, each]));
+  const refusals: Array<Refusal> = [];
+  const take = (channel: Channel, id: string): ChosenChannel | null => {
+    const listed = byId.get(id);
+    if (listed === undefined) {
+      refusals.push({ channel, id, reason: "not-found", name: null });
+      return null;
+    }
+    if (!listed.member) {
+      refusals.push({
+        channel,
+        id,
+        reason: "not-a-member",
+        name: listed.name,
+      });
+      return null;
+    }
+    return new ChosenChannel({ id: listed.id, name: listed.name });
+  };
+  const growth = take("growth", asked.growth);
+  const alerts = asked.alerts === null ? null : take("alerts", asked.alerts);
+  return growth === null || refusals.length > 0
+    ? { _tag: "Refused", refusals }
+    : { _tag: "Chosen", growth, alerts };
+};
+
+/** A refusal in a sentence, naming the channel and what to do. */
+export const refusalWords = (refusal: Refusal): string => {
+  const which = refusal.channel === "growth" ? "The growth" : "The alerts";
+  return refusal.reason === "not-found"
+    ? `${which} channel ${refusal.id} is not one the app can see: it does not exist, is archived, or is private and the app is not in it.`
+    : `${which} channel #${refusal.name ?? refusal.id} does not have the app in it: invite the app to #${refusal.name ?? refusal.id} first (/invite @Durablehooks).`;
+};
+
+/** The longest label the operator log keeps for a target. */
+const maxLabel = 128;
+
+/**
+ * What the operator log keeps as the choice's target's label: the names
+ * chosen, cut to what the log keeps.
+ */
+export const choiceLabel = (choice: {
+  readonly growth: ChosenChannel;
+  readonly alerts: ChosenChannel | null;
+}): string => {
+  const label =
+    choice.alerts === null
+      ? `#${choice.growth.name}, alerts there too`
+      : `#${choice.growth.name}, alerts to #${choice.alerts.name}`;
+  return label.length <= maxLabel ? label : `${label.slice(0, maxLabel - 1)}…`;
+};

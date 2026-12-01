@@ -1,14 +1,22 @@
 /**
- * The canary, as the admin Worker reads it and asks it to run: where it
- * is, with what token, and what each way of failing to reach it is called
- * in the control plane's contract (`CanaryGroup` in `AdminApi.ts`).
+ * The canary, as the service's own Workers read it and the admin Worker
+ * asks it to run: where it is, with what token, and what each way of
+ * failing to reach it is called in the control plane's contract
+ * (`CanaryGroup` in `AdminApi.ts`).
  *
  * A canary is a customer of the hosted service that knows what it sent
- * (`@durablehooks/api/Canary`). It is deployed on its own, in another
- * account, so the browser never reaches it: the admin Worker asks it,
- * server-side, each time an operator opens a Canary screen, and passes on
- * what it says. The control plane's content security policy stays as it is,
- * and the report stays behind operators' sign-in.
+ * (`Canary.ts`). It is deployed on its own, in another account, so the
+ * browser never reaches it: the admin Worker asks it, server-side, each
+ * time an operator opens a Canary screen, and passes on what it says. The
+ * control plane's content security policy stays as it is, and the report
+ * stays behind operators' sign-in. The notifier Worker asks it every five
+ * minutes too, to say in Slack when the canary itself has stopped
+ * (docs/notices.md).
+ *
+ * It is here, beside the contract it is a client of, because two Workers
+ * read it and apps do not import each other; and not in an adapter, which
+ * may not import an API contract. It is a client like any other: it
+ * imports only `effect` and this package, never anything of a server.
  *
  * - **Settings.** Two, both optional, read in the Worker's outer Effect so
  *   Alchemy binds them: `DURABLEHOOKS_CANARY_URL`, the canary's origin, and
@@ -38,7 +46,8 @@
  * - **A run is an operator's action.** It is written to the operator log
  *   before the canary is asked (`run` takes the log's `record` as
  *   `recorded`), named `canary.run`, with the scenarios asked for as its
- *   target and no reason: unlike every other action, nothing is asked
+ *   target (both the admin Worker's, `apps/admin/src/CanaryRun.ts`) and
+ *   no reason: unlike every other action, nothing is asked
  *   before it, since a run only sends webhooks into the canary's own
  *   environment. The bound is outside the log's row, so a run cut short
  *   is recorded as `interrupted`: whether it sent anything is not known.
@@ -55,17 +64,13 @@ import {
   type CanaryRun,
   CanaryUnknownScenario,
   type CanaryVerdict,
-} from "@durablehooks/api/Canary";
+} from "./Canary.ts";
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import {
-  ActionName,
-  type Target,
-} from "@durablehooks/tenancy/domain/OperatorAction";
 import {
   CanaryNotConfigured,
   CanaryReading,
   CanaryUnreadable,
-} from "@durablehooks/api/AdminApi";
+} from "./AdminApi.ts";
 import {
   Config,
   Context,
@@ -98,34 +103,6 @@ export const timeout = Duration.seconds(10);
  * waiting on the button something within one.
  */
 export const runTimeout = Duration.seconds(60);
-
-/** The action a run is recorded as in the operator log. */
-export const runAction = ActionName.make("canary.run");
-
-/** A target's identifier is at most this long in the log. */
-const maxTargetId = 128;
-
-/**
- * What a run is recorded as done to: the canary's scenarios, by the names
- * asked for, once each in the order given; `*` with the label "Every
- * scenario" for a round. A list too long for the log ends in `…`.
- */
-export const runTarget = (
-  scenarios: ReadonlyArray<string> | undefined,
-): Target => {
-  const names = [...new Set(scenarios ?? [])];
-  if (names.length === 0) {
-    return { kind: "canary", id: "*", label: "Every scenario" };
-  }
-  const joined = names.join(", ");
-  return {
-    kind: "canary",
-    id:
-      joined.length <= maxTargetId
-        ? joined
-        : `${joined.slice(0, maxTargetId - 1)}…`,
-  };
-};
 
 /**
  * Wraps a run in the operator log: the log's `record`, with the operator
@@ -299,7 +276,7 @@ const statusOf = (status: number): CanaryUnreadable =>
           message: `The canary answered with status ${status}, which this control plane does not expect. The two are deployed apart: deploy the one that is behind.`,
         });
 
-/** The canary, read for the control plane. */
+/** The canary, read for the control plane and the notifier. */
 export class Canary extends Context.Service<
   Canary,
   {
@@ -334,7 +311,7 @@ export class Canary extends Context.Service<
       | PersistenceError
     >;
   }
->()("@durablehooks/admin/Canary") {
+>()("@durablehooks/api/CanaryClient") {
   /**
    * Reads the canary these settings name, through the `HttpClient` given:
    * the platform's `fetch` in the Worker, a fake in the tests.

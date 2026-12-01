@@ -81,6 +81,10 @@ const personColumns = {
   lastActiveAt: sql`(select max("session"."updatedAt") from "session" where "session"."userId" = "user"."id")`,
 };
 
+const decodeDomains = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ domain: Schema.String, count: Schema.Int })),
+);
+
 export const layer = Layer.effect(
   PeopleRepository,
   Effect.gen(function* () {
@@ -131,6 +135,22 @@ export const layer = Layer.effect(
       );
       return rows[0] ?? { total: 0, created: 0 };
     }, failAs("PeopleRepository.count"));
+
+    const signUpsByDomain = Effect.fn("PeopleRepository.signUpsByDomain")(
+      function* (query: {
+        readonly from: DateTime.Utc;
+        readonly until: DateTime.Utc;
+        readonly atLeast: number;
+      }) {
+        // Better Auth's dates are ISO text, which compares in time order.
+        return yield* decodeDomains(
+          yield* db.all(
+            sql`SELECT lower(substr(${user.email}, instr(${user.email}, '@') + 1)) AS "domain", count(*) AS "count" FROM ${user} WHERE ${user.createdAt} >= ${DateTime.formatIso(query.from)} AND ${user.createdAt} < ${DateTime.formatIso(query.until)} GROUP BY 1 HAVING count(*) >= ${query.atLeast} ORDER BY 2 DESC, 1`,
+          ),
+        );
+      },
+      failAs("PeopleRepository.signUpsByDomain"),
+    );
 
     const findByEmails = Effect.fn("PeopleRepository.findByEmails")(function* (
       emails: ReadonlyArray<string>,
@@ -236,6 +256,7 @@ export const layer = Layer.effect(
       list,
       find,
       count,
+      signUpsByDomain,
       findByEmails,
       workspacesOf,
       sessionsOf,

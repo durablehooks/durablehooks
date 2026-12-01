@@ -32,6 +32,9 @@
       "path": "contexts/usage"
     },
     {
+      "path": "contexts/notices"
+    },
+    {
       "path": "adapters/sqlite"
     },
     {
@@ -42,6 +45,12 @@
     },
     {
       "path": "adapters/secrets-store"
+    },
+    {
+      "path": "adapters/notices-queue"
+    },
+    {
+      "path": "adapters/slack"
     },
     {
       "path": "adapters/email"
@@ -63,6 +72,9 @@
     },
     {
       "path": "apps/meter"
+    },
+    {
+      "path": "apps/notifier"
     },
     {
       "path": "apps/cli"

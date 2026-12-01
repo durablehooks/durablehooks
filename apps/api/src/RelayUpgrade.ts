@@ -36,7 +36,10 @@
  * bounded (`recordWithin`) and a failure, or running out of time, is logged
  * and the socket opens all the same. The socket is already the object's by
  * then, and `Welcome` already sent: the machine only reads it a moment
- * later.
+ * later. When it is the first machine the environment was ever listened to
+ * from (the directory had none), whoever runs the service is told
+ * (`MachineLinked`, docs/notices.md): which environment, never which
+ * machine. The notices queue never fails and gives up after a second.
  *
  * Every refusal is the JSON form of an error's Schema, as the API's own
  * are (`Refusal.ts`): 400 for an address that names no environment, 401,
@@ -51,10 +54,12 @@ import {
   PrincipalHeader,
 } from "@durablehooks/environment/PrincipalHeader";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { Notices } from "@durablehooks/notices/application/Notices";
+import { MachineLinked } from "@durablehooks/notices/domain/Notice";
 import { Access, Forbidden } from "@durablehooks/tenancy/application/Access";
 import { Environments } from "@durablehooks/tenancy/application/Environments";
 import { RuntimeContext } from "alchemy";
-import { Duration, Effect, Exit, Option, Schema } from "effect";
+import { DateTime, Duration, Effect, Exit, Option, Schema } from "effect";
 import { HttpRouter, HttpServerRequest } from "effect/http";
 import * as Principals from "./Principals.ts";
 import { refusal } from "./Refusal.ts";
@@ -109,6 +114,7 @@ export const layer = <Stub extends EnvironmentClient.EnvironmentStub>(
       const principal = yield* Principals.make(principals);
       const access = yield* Access;
       const environments = yield* Environments;
+      const notices = yield* Notices;
       yield* router.add(
         "GET",
         path,
@@ -170,6 +176,13 @@ export const layer = <Stub extends EnvironmentClient.EnvironmentStub>(
               yield* Effect.logWarning(
                 "the directory could not record the listening machine",
                 recorded.cause,
+              );
+            } else if (recorded.value) {
+              yield* notices.send(
+                new MachineLinked({
+                  environmentId: environmentId.value,
+                  at: yield* DateTime.now,
+                }),
               );
             }
           }

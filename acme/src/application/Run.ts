@@ -19,16 +19,26 @@
  * notes it beside them for the report. A run asked only for those, that
  * could send none, sends nothing and says why, as any run that could send
  * nothing does; it is never judged wrong, as nothing of them was sent.
+ *
+ * A run reaches the service as a tick does, and ingest only through a run,
+ * so what it heard back is kept as a tick's is (`Heard.ts`,
+ * `Telling.keep`), whatever came of it: the next tick folds it in and
+ * tells. A run does not tell Slack itself, so it answers as soon as it has
+ * sent. A run that made no call to a part (it was refused for a scenario
+ * it does not have, or its routing was confirmed from what it kept) says
+ * nothing of that part.
  */
 import { type DateTime, Effect, Schema } from "effect";
 import { listed } from "../domain/Check.ts";
 import * as Readiness from "../domain/Readiness.ts";
 import { Scenarios } from "../scenarios/Scenarios.ts";
 import * as Budget from "./Budget.ts";
+import * as Heard from "./Heard.ts";
 import { Ledger } from "./Ledger.ts";
 import * as Sender from "./Sender.ts";
 import { Settings } from "./Settings.ts";
 import { type RoutingState, Target } from "./Target.ts";
+import * as Telling from "./Telling.ts";
 
 /** A run named scenarios Acme does not have: nothing was sent. */
 export class UnknownScenario extends Schema.TaggedError<UnknownScenario>()(
@@ -52,11 +62,8 @@ export interface RunResult {
   readonly fetches: number;
 }
 
-/**
- * Sends one event of each scenario named, at `now`: of every scenario when
- * none is named. A name given twice is sent once.
- */
-export const fire = Effect.fn("Run.fire")(function* (
+/** The run's sending, every call to the service heard. */
+const sendAsked = Effect.fn("Run.send")(function* (
   names: ReadonlyArray<string> | undefined,
   now: DateTime.Utc,
 ) {
@@ -159,4 +166,22 @@ export const fire = Effect.fn("Run.fire")(function* (
     fetches: yield* budget.spent,
   };
   return result;
+});
+
+/**
+ * Sends one event of each scenario named, at `now`: of every scenario when
+ * none is named. A name given twice is sent once. What the service
+ * answered is kept, however the run ended.
+ */
+export const fire = Effect.fn("Run.fire")(function* (
+  names: ReadonlyArray<string> | undefined,
+  now: DateTime.Utc,
+) {
+  const heard = yield* Heard.make;
+  return yield* sendAsked(names, now).pipe(
+    Effect.provideService(Heard.Hearing, heard),
+    Effect.ensuring(
+      Effect.flatMap(heard.statuses, (statuses) => Telling.keep(now, statuses)),
+    ),
+  );
 });

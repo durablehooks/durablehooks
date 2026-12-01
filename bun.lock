@@ -16,6 +16,8 @@
         "@durablehooks/ingest": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/meter": "workspace:*",
+        "@durablehooks/notices-queue": "workspace:*",
+        "@durablehooks/notifier": "workspace:*",
         "@durablehooks/routing": "workspace:*",
         "@durablehooks/secrets-store": "workspace:*",
         "@durablehooks/signatures": "workspace:*",
@@ -58,6 +60,7 @@
         "@alchemy.run/cloudflare": "catalog:",
         "@alchemy.run/drizzle": "catalog:",
         "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/notices": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "@durablehooks/usage": "workspace:*",
         "@effect/sql-d1": "catalog:",
@@ -101,6 +104,20 @@
         "@types/bun": "catalog:",
       },
     },
+    "adapters/notices-queue": {
+      "name": "@durablehooks/notices-queue",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alchemy.run/cloudflare": "catalog:",
+        "@durablehooks/notices": "workspace:*",
+        "alchemy": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "adapters/secrets-store": {
       "name": "@durablehooks/secrets-store",
       "version": "0.0.0",
@@ -110,6 +127,18 @@
         "@durablehooks/signatures": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "alchemy": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
+    "adapters/slack": {
+      "name": "@durablehooks/slack",
+      "version": "0.0.0",
+      "dependencies": {
+        "@durablehooks/notices": "workspace:*",
         "effect": "catalog:",
       },
       "devDependencies": {
@@ -149,7 +178,10 @@
         "@durablehooks/email": "workspace:*",
         "@durablehooks/environment": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/notices": "workspace:*",
+        "@durablehooks/notices-queue": "workspace:*",
         "@durablehooks/secrets-store": "workspace:*",
+        "@durablehooks/slack": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "@durablehooks/usage": "workspace:*",
         "alchemy": "catalog:",
@@ -174,6 +206,8 @@
         "@durablehooks/email": "workspace:*",
         "@durablehooks/environment": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/notices": "workspace:*",
+        "@durablehooks/notices-queue": "workspace:*",
         "@durablehooks/routing": "workspace:*",
         "@durablehooks/secrets-store": "workspace:*",
         "@durablehooks/signatures": "workspace:*",
@@ -221,6 +255,7 @@
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/environment": "workspace:*",
         "@durablehooks/http": "workspace:*",
+        "@durablehooks/notices-queue": "workspace:*",
         "alchemy": "catalog:",
         "effect": "catalog:",
       },
@@ -238,6 +273,8 @@
         "@durablehooks/api": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/notices": "workspace:*",
+        "@durablehooks/notices-queue": "workspace:*",
         "@durablehooks/routing": "workspace:*",
         "@durablehooks/secrets-store": "workspace:*",
         "@durablehooks/signatures": "workspace:*",
@@ -264,6 +301,7 @@
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/environment": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/notices-queue": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "alchemy": "catalog:",
         "effect": "catalog:",
@@ -282,6 +320,30 @@
         "@durablehooks/d1": "workspace:*",
         "@durablehooks/environment": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/notices-queue": "workspace:*",
+        "@durablehooks/usage": "workspace:*",
+        "alchemy": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@cloudflare/workers-types": "catalog:",
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
+    "apps/notifier": {
+      "name": "@durablehooks/notifier",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alchemy.run/cloudflare": "catalog:",
+        "@durablehooks/api": "workspace:*",
+        "@durablehooks/d1": "workspace:*",
+        "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/notices": "workspace:*",
+        "@durablehooks/notices-queue": "workspace:*",
+        "@durablehooks/secrets-store": "workspace:*",
+        "@durablehooks/slack": "workspace:*",
+        "@durablehooks/tenancy": "workspace:*",
         "@durablehooks/usage": "workspace:*",
         "alchemy": "catalog:",
         "effect": "catalog:",
@@ -303,6 +365,7 @@
         "@durablehooks/docs-kit": "workspace:*",
         "@durablehooks/fixtures": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/notices-queue": "workspace:*",
         "@durablehooks/routing": "workspace:*",
         "@durablehooks/signatures": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
@@ -333,6 +396,7 @@
         "@alchemy.run/github": "catalog:",
         "@durablehooks/secrets-store": "workspace:*",
         "@durablehooks/signatures": "workspace:*",
+        "@durablehooks/slack": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "alchemy": "catalog:",
         "effect": "catalog:",
@@ -344,6 +408,18 @@
     },
     "contexts/delivery": {
       "name": "@durablehooks/delivery",
+      "version": "0.0.0",
+      "dependencies": {
+        "@durablehooks/kernel": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
+    "contexts/notices": {
+      "name": "@durablehooks/notices",
       "version": "0.0.0",
       "dependencies": {
         "@durablehooks/kernel": "workspace:*",
@@ -424,6 +500,10 @@
         "@durablehooks/tenancy": "workspace:*",
         "@durablehooks/usage": "workspace:*",
         "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
       },
     },
     "packages/docs-kit": {
@@ -607,11 +687,19 @@
 
     "@durablehooks/meter": ["@durablehooks/meter@workspace:apps/meter"],
 
+    "@durablehooks/notices": ["@durablehooks/notices@workspace:contexts/notices"],
+
+    "@durablehooks/notices-queue": ["@durablehooks/notices-queue@workspace:adapters/notices-queue"],
+
+    "@durablehooks/notifier": ["@durablehooks/notifier@workspace:apps/notifier"],
+
     "@durablehooks/routing": ["@durablehooks/routing@workspace:contexts/routing"],
 
     "@durablehooks/secrets-store": ["@durablehooks/secrets-store@workspace:adapters/secrets-store"],
 
     "@durablehooks/signatures": ["@durablehooks/signatures@workspace:contexts/signatures"],
+
+    "@durablehooks/slack": ["@durablehooks/slack@workspace:adapters/slack"],
 
     "@durablehooks/sqlite": ["@durablehooks/sqlite@workspace:adapters/sqlite"],
 

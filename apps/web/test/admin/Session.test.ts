@@ -222,6 +222,7 @@ describe("ControlPlane", () => {
           ["Operators", "/operators"],
           ["Log", "/log"],
           ["Canary", "/canary"],
+          ["Settings", "/settings"],
         ] as const) {
           s.expect(HtmlLocator.role("link", { name })).toHaveAttribute(
             "href",
@@ -288,6 +289,15 @@ describe("ControlPlane", () => {
             children: [{ _tag: "Child", key: path, props: { route } }],
           });
         }
+
+        // Settings is a tab of its own, and its screen is given the time.
+        const settings = yield* open(AdminRoute.Settings());
+        settings
+          .expect(HtmlLocator.role("link", { name: "Settings" }))
+          .toHaveAttribute("aria-current", "page");
+        expect(settings.get(Locator.tag("main"))).toMatchObject({
+          children: [{ _tag: "Child", key: "/settings", props: { now } }],
+        });
       }),
   );
 

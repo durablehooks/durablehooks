@@ -15,6 +15,7 @@
     "@durablehooks/d1": "workspace:*",
     "@durablehooks/environment": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
+    "@durablehooks/notices-queue": "workspace:*",
     "@durablehooks/usage": "workspace:*",
     "alchemy": "catalog:",
     "effect": "catalog:"

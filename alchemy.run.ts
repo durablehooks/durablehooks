@@ -17,11 +17,39 @@
  * `AdminOrigin.ts`, `IngestOrigin.ts`). Clients ask the API where ingest
  * is; nobody else is told. On a deployment that sends mail the admin
  * Worker is given the web Worker's address too (`DashboardOrigin.ts`), for
- * the link in the mail an operator's sign-up invitation sends.
+ * the link in the mail an operator's sign-up invitation sends. The
+ * notifier is given the admin Worker's, so a notice of what an operator
+ * did links to the control plane (`apps/notifier/src/ControlPlane.ts`).
  *
  * Usage leaves each environment's object on a queue, as reports; the meter
  * Worker writes them to the ledger and tells each object what it holds
  * (docs/usage.md). It and the dispatcher consume queues and serve nothing.
+ *
+ * Notices for whoever runs the service (a sign-up, a new workspace, an
+ * environment's first webhook, what an operator did) go on the notices
+ * queue, which the API Worker, the admin Worker and the environment object
+ * send to; the notifier Worker
+ * takes them off and posts them to Slack (docs/notices.md), as a Slack
+ * app, to the channels operators chose in the control plane. CI puts each
+ * deploy's start and end there too, over Cloudflare's API; on `prod` the
+ * queue has a fixed name for that (`NoticeQueueResource.ts`). The app's
+ * bot token, `DURABLEHOOKS_SLACK_BOT_TOKEN`, read from the environment the
+ * stack is deployed from (and, for the tests' stand-in alone,
+ * `DURABLEHOOKS_SLACK_API_URL`), is given to the notifier, which posts
+ * with it, and to the admin Worker, which lists the channels operators
+ * choose from; no token is no Slack. On cron triggers of its
+ * own it also checks the service and posts a daily digest: it binds the
+ * ledger, the operators' list and the canary's two settings for that, as
+ * the admin Worker does. It, too, serves nothing; its address is in the
+ * outputs only because, under `alchemy dev` and the tests, the local
+ * runtime runs a cron trigger by hand there.
+ *
+ * The notifier is also the Tail Worker of every other Worker: Cloudflare
+ * hands it each of their invocations' traces, and it tells of the errors
+ * in them. It is made first, and given to the others through `ErrorTail`
+ * (`adapters/notices-queue`), which each Worker's props read; it is never
+ * its own. It is given each Worker's script name, by what that Worker is
+ * (`apps/notifier/src/WorkerNames.ts`), so an alert names the Worker.
  *
  * The admin Worker is the control plane, for whoever runs the hosted
  * service, on an origin of its own. It binds the API Worker for sign-in,
@@ -73,6 +101,10 @@ import * as SecretsKeySecret from "@durablehooks/secrets-store/SecretsKeySecret"
 import * as SecretsKeyring from "@durablehooks/secrets-store/SecretsKeyring";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import MeterWorker from "@durablehooks/meter/MeterWorker";
+import { ErrorTail } from "@durablehooks/notices-queue/ErrorTail";
+import * as NotifierControlPlane from "@durablehooks/notifier/ControlPlane";
+import NotifierWorker from "@durablehooks/notifier/NotifierWorker";
+import * as NotifierWorkerNames from "@durablehooks/notifier/WorkerNames";
 import EnvironmentHostLive, {
   EnvironmentHost,
 } from "@durablehooks/environment/EnvironmentHost";
@@ -117,11 +149,13 @@ export default Alchemy.Stack(
         `${SecretsKeyring.setting} is for a local stack only: a deployed stage binds the keyring in adapters/secrets-store/src/SecretsKeyring.ts. Unset it to deploy.`,
       );
     }
-    yield* EnvironmentHost;
+    // Made before every other Worker, which names it as its Tail Worker.
+    const { consumer: notifier } = yield* ErrorTail;
+    const environmentHost = yield* EnvironmentHost;
     const ingest = yield* IngestWorker;
     const api = yield* ApiWorker;
-    yield* DispatcherWorker;
-    yield* MeterWorker;
+    const dispatcher = yield* DispatcherWorker;
+    const meter = yield* MeterWorker;
     // A web module that does not build stops the stack from starting.
     // With a PostHog project's token, the dashboard's script sends its
     // product analytics (`apps/web/src/Analytics.ts`); the web Worker reads
@@ -140,12 +174,28 @@ export default Alchemy.Stack(
     yield* IngestOrigin.bind(api, ingest.url.as<string>());
     // Only with mail: the link in an operator's sign-up invitation.
     yield* DashboardOrigin.bind(admin, web.url.as<string>());
+    yield* NotifierControlPlane.bind(notifier, admin.url.as<string>());
+    yield* NotifierWorkerNames.bind(notifier, {
+      ingest: ingest.workerName,
+      api: api.workerName,
+      web: web.workerName,
+      admin: admin.workerName,
+      dispatcher: dispatcher.workerName,
+      meter: meter.workerName,
+      environment: environmentHost.workerName,
+    });
 
     return {
       ingestUrl: ingest.url.as<string>(),
       apiUrl: api.url.as<string>(),
       webUrl: web.url.as<string>(),
       adminUrl: admin.url.as<string>(),
+      notifierUrl: notifier.url.as<string>(),
     };
-  }).pipe(Effect.provide(ApiWorkerLive), Effect.provide(EnvironmentHostLive)),
+  }).pipe(
+    Effect.provide(ApiWorkerLive),
+    Effect.provide(EnvironmentHostLive),
+    // Outermost, so the Workers above are given it as they are made.
+    Effect.provide(ErrorTail.layer(NotifierWorker)),
+  ),
 );

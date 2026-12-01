@@ -70,6 +70,8 @@ import {
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { Notices } from "@durablehooks/notices/application/Notices";
+import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
 import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import {
   Access,
@@ -83,6 +85,7 @@ import { Invitations } from "@durablehooks/tenancy/application/Invitations";
 import { Mailer } from "@durablehooks/tenancy/application/Mailer";
 import { MailOff } from "@durablehooks/tenancy/application/SignUpAllowlist";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
+import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import type { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
 import { RuntimeContext, Stage } from "alchemy";
 import {
@@ -177,8 +180,10 @@ export class ApiWorker extends Cloudflare.Worker<
 >()("Api") {}
 
 export default ApiWorker.make(
-  Effect.map(named, (named) => ({
+  Effect.map(Effect.all([named, ErrorTail.props]), ([named, tail]) => ({
     main: import.meta.url,
+    // Its traces go to the notifier, which tells of the errors in them.
+    ...tail,
     dev: { port: devPort },
     ...named,
     domain,
@@ -201,6 +206,9 @@ export default ApiWorker.make(
         : null;
     const auth = yield* Auth;
     const db = yield* ControlDatabaseResource.bind;
+    // The notices queue, bound once: Better Auth's hooks and the relay's
+    // upgrade both send on it.
+    const notices = yield* Notices;
 
     // Workspaces are the sign-in system's organizations: it creates them,
     // and membership is read from its tables.
@@ -823,14 +831,16 @@ export default ApiWorker.make(
         ]),
         Layer.provide(AuthenticationLive),
         Layer.provide(Tenancy),
+        Layer.provide(Layer.succeed(Notices, notices)),
         Layer.provide([HttpPlatform.layer, Etag.layer]),
         HttpRouter.toHttpEffect,
       ),
     };
   }).pipe(
-    Effect.provide(Auth.layer),
+    Effect.provide(Auth.layer.pipe(Layer.provideMerge(QueuedNotices.layer))),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
     Effect.provide(Cloudflare.SecretsStore.ReadSecretBinding),
+    Effect.provide(Cloudflare.Queues.WriteQueueBinding),
     Effect.provide(Cloudflare.Email.SendBinding),
   ),
 );

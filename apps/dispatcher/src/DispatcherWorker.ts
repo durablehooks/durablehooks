@@ -22,6 +22,7 @@ import { Environment } from "@durablehooks/environment/Environment";
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import * as HttpSender from "@durablehooks/http/HttpSender";
+import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import { Effect, Stream } from "effect";
 import { FetchHttpClient } from "effect/http";
 import * as Dispatch from "./Dispatch.ts";
@@ -31,7 +32,8 @@ const maxConcurrentSends = 6;
 
 export default class DispatcherWorker extends Cloudflare.Worker<DispatcherWorker>()(
   "Dispatcher",
-  { main: import.meta.url },
+  // Its traces go to the notifier, which tells of the errors in them.
+  Effect.map(ErrorTail.props, (tail) => ({ main: import.meta.url, ...tail })),
   Effect.gen(function* () {
     const environments = yield* Environment.from(EnvironmentHost);
     const queue = yield* DeliveryDispatch;
