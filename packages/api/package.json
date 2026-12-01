@@ -17,5 +17,9 @@
     "@durablehooks/tenancy": "workspace:*",
     "@durablehooks/usage": "workspace:*",
     "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
   }
 }

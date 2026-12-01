@@ -14,7 +14,7 @@ import {
   HttpClientResponse,
 } from "effect/http";
 import { TestClock } from "effect/testing";
-import * as Canary from "../src/Canary.ts";
+import * as Canary from "../src/CanaryClient.ts";
 
 const token = "canary-token-for-tests-only";
 const origin = "https://canary.example.test";

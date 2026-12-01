@@ -16,7 +16,8 @@
  * The environment object's console is captured from before the deploy
  * (`objectLog`), so a test can see what the object said: that an instance
  * started, which is how an eviction is told apart from a socket that was
- * merely quiet.
+ * merely quiet. The notifier's is too (`notifierLog`), so a test can see
+ * which of its scheduled checks ran.
  */
 import { afterAll as restoreAfterFile } from "bun:test";
 import * as Cloudflare from "@alchemy.run/cloudflare";
@@ -36,6 +37,9 @@ import * as StageFiles from "../support/StageFiles.ts";
 
 /** The logical id of the Worker that hosts the environment objects. */
 const objectHost = "EnvironmentHost";
+
+/** The notifier's logical id: a test reads what its scheduled jobs logged. */
+const notifier = "Notifier";
 
 /**
  * The file's test API, and the stack: its addresses (ingest, the API, the
@@ -78,8 +82,9 @@ export const make = (
   const stack = beforeAll(
     Effect.gen(function* () {
       const objectLog = yield* captureResourceLog(objectHost);
+      const notifierLog = yield* captureResourceLog(notifier);
       const urls = yield* deploy(Durablehooks);
-      return { ...urls, objectLog };
+      return { ...urls, objectLog, notifierLog };
     }),
   );
   afterAll(destroy(Durablehooks));

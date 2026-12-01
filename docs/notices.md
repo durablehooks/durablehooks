@@ -11,8 +11,11 @@ notifier Worker, the Slack adapter, and the first two kinds, `SignedUp`
 and `WorkspaceCreated`. And each deploy of `prod` posts its outcome.
 Slice 2: an environment's milestones, `FirstRequest`, `FirstDelivery` and
 `MachineLinked`. Slice 3: the operator audit, `OperatorActed` and
-`OperatorSignedIn`. Checked by the unit tests beside each package and by
-`test/integration/notices.test.ts`, against a stand-in for Slack.
+`OperatorSignedIn`. Slice 4: the notifier's scheduled jobs, the daily
+`Digest` and the checks' `Finding`s and `Recovered`, with their
+cool-downs in `notice_cooldowns`. Checked by the unit tests beside each
+package and by `test/integration/notices.test.ts`, against a stand-in for
+Slack (and one for the canary).
 
 ## Shape
 
@@ -29,6 +32,11 @@ A notice is data, not text. `contexts/notices` holds:
   (dropped).
 - `application/Announcer.ts`: the notifier's use case: look up, word,
   post.
+- `domain/Found.ts`, `domain/Checks.ts`, `domain/Cooldown.ts` and
+  `application/Alerting.ts`: what the scheduled checks find, the rules
+  and thresholds they find it by, when a finding is said, and the use
+  case that says it ("The checks", below), behind
+  `application/CooldownRepository.ts`.
 
 Producers never call Slack. They put the notice on the notices queue
 (`adapters/notices-queue`), and the notifier Worker (`apps/notifier`)
@@ -65,9 +73,9 @@ JSON form (`Schema.toCodecJson(Notice)`).
 Two channels:
 
 - `growth`: sign-ups, new workspaces, an environment's milestones, what
-  operators did, and later a daily digest. Read when convenient.
-- `alerts`: later, checks that found something wrong and errors. Read
-  now.
+  operators did, and the daily digest. Read when convenient.
+- `alerts`: the scheduled checks' findings, and when one is over; later,
+  errors. Read now.
 
 Two settings, read by the notifier and nowhere else, both secrets:
 
@@ -105,15 +113,18 @@ channel or make a link.
 
 ## Every kind
 
-| Kind               | Sent by                                                                                | When                                                                | Channel | Repeats  |
-| ------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------- | -------- |
-| `SignedUp`         | The API Worker, from Better Auth's `user.create.after` (`apps/api/src/Auth.ts`)        | An account is made                                                  | growth  | Each one |
-| `WorkspaceCreated` | The API Worker, from the organization plugin's `afterCreateOrganization`               | A workspace is made, from the dashboard, `dh` or the API            | growth  | Each one |
-| `FirstRequest`     | The environment's object, after `receive` (`apps/environment/src/Milestones.ts`)       | An environment stores its first webhook ever                        | growth  | Never    |
-| `FirstDelivery`    | The environment's object, after an attempt is recorded                                 | An environment's first delivery is delivered                        | growth  | Never    |
-| `MachineLinked`    | The API Worker, from the relay's upgrade (`apps/api/src/RelayUpgrade.ts`)              | An environment is listened to from a machine, the first time        | growth  | Never    |
-| `OperatorActed`    | The admin Worker, as the operator log's listener (`apps/admin/src/OperatorNotices.ts`) | An operator's action in the log has ended                           | growth  | Each one |
-| `OperatorSignedIn` | The admin Worker, as the operator log's listener                                       | A sign-in to the control plane with an operator's address has ended | growth  | Each one |
+| Kind               | Sent by                                                                                  | When                                                                | Channel | Repeats               |
+| ------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------- | ------- | --------------------- |
+| `SignedUp`         | The API Worker, from Better Auth's `user.create.after` (`apps/api/src/Auth.ts`)          | An account is made                                                  | growth  | Each one              |
+| `WorkspaceCreated` | The API Worker, from the organization plugin's `afterCreateOrganization`                 | A workspace is made, from the dashboard, `dh` or the API            | growth  | Each one              |
+| `FirstRequest`     | The environment's object, after `receive` (`apps/environment/src/Milestones.ts`)         | An environment stores its first webhook ever                        | growth  | Never                 |
+| `FirstDelivery`    | The environment's object, after an attempt is recorded                                   | An environment's first delivery is delivered                        | growth  | Never                 |
+| `MachineLinked`    | The API Worker, from the relay's upgrade (`apps/api/src/RelayUpgrade.ts`)                | An environment is listened to from a machine, the first time        | growth  | Never                 |
+| `OperatorActed`    | The admin Worker, as the operator log's listener (`apps/admin/src/OperatorNotices.ts`)   | An operator's action in the log has ended                           | growth  | Each one              |
+| `OperatorSignedIn` | The admin Worker, as the operator log's listener                                         | A sign-in to the control plane with an operator's address has ended | growth  | Each one              |
+| `Digest`           | The notifier, on its daily cron trigger, through the queue (`apps/notifier/src/Jobs.ts`) | 08:10 UTC, for the 24 hours to 08:00                                | growth  | Daily                 |
+| `Finding`          | The notifier, on its five-minute and hourly cron triggers, posted directly               | A check finds something, new or still true after its cool-down      | alerts  | Per check's cool-down |
+| `Recovered`        | The notifier, as `Finding`                                                               | A check of a state no longer finds it                               | alerts  | Each one              |
 
 ### `SignedUp`
 
@@ -289,6 +300,172 @@ reaches the log (`apps/admin/src/SignIn.ts`), so a tenant cannot fill
 the channel. A failed one is a wrong password for an operator's address,
 or a sign-in system that could not be reached.
 
+## The notifier's scheduled jobs
+
+The notifier runs three jobs on cron triggers of its own (UTC), each an
+Effect of its own in `apps/notifier/src/Jobs.ts`, so the tests run them
+by hand: the integration file through the local runtime's route for a
+cron trigger (`/cdn-cgi/handler/scheduled`), the unit tests with a
+`TestClock`.
+
+| Job                | Cron          | What it does                                                                            |
+| ------------------ | ------------- | --------------------------------------------------------------------------------------- |
+| `everyFiveMinutes` | `*/5 * * * *` | The operators' list and the canary                                                      |
+| `hourly`           | `10 * * * *`  | Sign-up bursts, volume and failure spikes, storage, reports not recorded, stuck actions |
+| `daily`            | `10 8 * * *`  | The digest                                                                              |
+
+The hourly checks and the digest run ten minutes past the hour and count
+whole hours before it: the ledger is at most five minutes behind the
+environments, so by then it has the whole of the hour just ended.
+
+What they read, they read directly, with no operator behind them: the
+control plane's use cases each take an `Operator` so that none runs
+without one, and none is made up for a cron trigger. So a job reads the
+directory through tenancy's repositories, the usage ledger through
+`UsageReads`, the operator log through its repository, the operators'
+list through `OperatorList` (the same secret the admin and API Workers
+bind, read-only), and the canary through the admin Worker's own client
+(`@durablehooks/api/CanaryClient`), with the same two settings,
+`DURABLEHOOKS_CANARY_URL` and `DURABLEHOOKS_CANARY_TOKEN`. Only counts,
+identifiers and names come out of any of them.
+
+A job never fails. A check whose read failed is logged as an error and
+left out of its run, and the others go on; a job that fails as a whole
+is logged and ends. (Alchemy's cron source would swallow a failure
+anyway, so each job logs its own.)
+
+### The digest
+
+`Digest`, to growth, once a day: the 24 hours to 08:00 UTC against the
+24 before.
+
+- From the directory: sign-ups and workspaces made (counted since each
+  window's start less since its end), and people, workspaces and
+  environments in all.
+- From the ledger: workspaces active (any of their environments counted
+  anything), webhooks received, deliveries delivered and failed, the
+  share of settled deliveries that failed, attempts (the dispatcher's and
+  machines'), and the five busiest workspaces by webhooks received, named
+  from the directory.
+
+Each figure is given against the day before as the control plane's
+Overview gives one: `+8.1% on the day before`, `none the day before`,
+`the same as the day before`; never a percentage of nothing, and no
+share of failures when nothing settled. A day with nothing in it says so
+in one line.
+
+It goes through the notices queue, like any producer's notice, and comes
+back to the notifier there, so that Slack being down at 08:10 costs it a
+retry, not the day's digest.
+
+```text
+Daily digest for the 24 hours to 2026-12-01 08:00 UTC
+• Sign-ups: 3 (+50.0% on the day before)
+• New workspaces: 1 (none the day before)
+• Active workspaces: 4 (the same as the day before)
+• Webhooks received: 1,204 (-12.0% on the day before)
+• Delivered: 1,100 (-15.4% on the day before)
+• Failed: 20 (none the day before), 1.8% of those settled failed
+• Attempts: 1,180 (-12.6% on the day before)
+Busiest workspaces
+1. Acme: 800 webhooks
+2. workspace `org_2`: 300 webhooks
+3. the environments with no workspace: 104 webhooks
+In all: 42 people, 17 workspaces, 30 environments · usage from the ledger, a few minutes behind the environments
+```
+
+Its notification is its first line: "Daily digest for the 24 hours to
+2026-12-01 08:00 UTC: 3 sign-ups, 1 new workspace, 1,204 webhooks
+received". A quiet day:
+
+> Daily digest: no activity in the 24 hours to 2026-12-01 08:00 UTC
+
+### The checks
+
+Each check is a read and a rule; the rules and their thresholds are in
+`contexts/notices/src/domain/Checks.ts`, each a named number with why it
+is that number, set to say little rather than much. What a check found is
+a `Found` (`domain/Found.ts`), carried to alerts by a `Finding`.
+
+| Check                  | Found                    | Runs        | Finds                                                                                                     | Cool-down | Says it is over |
+| ---------------------- | ------------------------ | ----------- | --------------------------------------------------------------------------------------------------------- | --------- | --------------- |
+| `sign-up-burst`        | `SignUpBurst`            | hourly      | 5 or more accounts made in the hour with addresses at one domain                                          | 6 hours   | No              |
+| `volume-spike`         | `VolumeSpike`            | hourly      | A workspace (of the 25 busiest) that received at least 1,000 webhooks in the hour, and 5× the hour before | 6 hours   | No              |
+| `failure-spike`        | `FailureSpike`           | hourly      | A workspace (of the 25 with the most attempts) whose attempts failed at 50% or more, of at least 100      | 6 hours   | No              |
+| `storage`              | `StorageNearLimit`       | hourly      | An environment (of the 20 largest) whose newest size reading is 80% or more of the 10 GB an object holds  | 24 hours  | No              |
+| `reports-not-recorded` | `ReportsNotRecorded`     | hourly      | Usage reports the ledger could not record in the hour (its dead letters): how many, and why               | 6 hours   | No              |
+| `stuck-action`         | `OperatorActionStuck`    | hourly      | An operator's action still `started` more than 10 minutes after it began, within the last 24 hours        | 24 hours  | No              |
+| `operators`            | `OperatorListUnreadable` | five-minute | The operators' list cannot be read: nobody can use the control plane                                      | 1 hour    | Yes             |
+| `canary`               | `CanaryDown`             | five-minute | The canary has not sent or checked for five minutes, or cannot be read                                    | 1 hour    | Yes             |
+
+- **Failed attempts.** The ledger counts attempts and deliveries
+  delivered, not failed attempts: an attempt failed when it did not
+  deliver, so failed attempts are every attempt (the dispatcher's and
+  machines') less the deliveries delivered, which each one attempt
+  delivers, counted in the same hour.
+- **The canary's rule** is the control plane's own (`mayHaveStopped` in
+  `@durablehooks/api/Canary`, shared with the Canary screen). A canary
+  that cannot be read is `unreachable`, `refused` or `unreadable`, with
+  the sentence the control plane shows; never its token or its answer. A
+  deployment with no canary has no canary check. This is the canary
+  itself stopping; what it finds wrong with the service is the canary's
+  own to say.
+- **Stuck actions** are left to the Log after a day: nothing ends a
+  `started` row later, so each is said once (its cool-down is as long as
+  the window it is looked for in).
+- **Privacy.** A burst names a domain and a count, never an address; a
+  report not recorded names why, never the message it carried; the
+  operators' list is never quoted.
+
+> Sign-up burst: 7 sign-ups from example.com in the hour to 2026-12-01 10:00 UTC
+
+> Volume spike: Acme received 5,400 webhooks in the hour to 2026-12-01 10:00 UTC, 12.0× the hour before (450)
+
+> Failing deliveries in Acme: 250 of 400 attempts failed (62.5%) in the hour to 2026-12-01 10:00 UTC
+
+> Storage near the limit: production in Acme holds 8.4 GB, 84.1% of the 10 GB an environment may hold
+> still so, first said 2026-11-29 10:10 UTC · environment `env_…` · slug `k3v8q2p4m7x9` · workspace `org_1` · size read 2026-12-01 10:00 UTC · checked 2026-12-01 10:10 UTC
+
+> Usage reports not recorded: 3 in the hour to 2026-12-01 10:00 UTC, from 2 environments
+> • the queue gave up on it: 2
+> • does not decode: 1
+
+> Operator action left unfinished: Delete an environment, by op@example.com, began 2026-12-01 09:41 UTC and the Log still says it started; whether it took effect is not known
+
+> The operators' list cannot be read: nobody can use the control plane until it can
+
+> The canary may have stopped: it last sent an event 12 minutes ago and last checked one 11 minutes ago
+
+> The canary refuses this deployment's token
+
+> The canary is reporting again (it was first said 50 minutes before)
+
+### Not saying it twice
+
+What has been said of each finding is kept in the control database, in
+`notice_cooldowns` (`adapters/d1/src/CooldownRepositoryD1.ts`), one row
+per finding's key (`storage:<environmentId>`, `canary`): when it was
+first said and when last. The rules are pure, in
+`domain/Cooldown.ts`:
+
+- A finding with no row is said at once.
+- One still true is said again only once its check's cool-down has
+  passed since it was last said, and then says since when.
+- For the two checks of a state (the operators' list, the canary), a run
+  of the check that no longer finds it says it is over (`Recovered`) and
+  removes the row, so the next time it is new.
+- Any other row no longer found is removed quietly, once its cool-down
+  has passed: a spike that comes and goes and comes back within six hours
+  is said once.
+- A check that could not run decides nothing: its rows stay as they are,
+  and nothing is called over because it could not be looked at.
+
+A finding is posted directly (`Alerting`), not through the queue, and its
+row is written only once it was posted: one Slack could not take now is
+said by the next run of its check, at most an hour later. Each finding is
+settled on its own. A canary first silent and then unreadable is one key,
+`canary`: the canary down, said again only after its cool-down.
+
 ## The deploy's own line
 
 The last step of `.github/workflows/deploy.yml` posts one line to
@@ -320,3 +497,10 @@ deploy that failed may have no notifier to go through.
    does for Better Auth's hooks and the relay's upgrade.
 4. A row in the table above, and a case in
    `test/integration/notices.test.ts`.
+
+A new check is a `Found` in `domain/Found.ts` (with its `Check` name, its
+case in `checkOf` and `keyOf`), its rule and thresholds in
+`domain/Checks.ts`, its cool-down (and whether it says it is over) in
+`domain/Cooldown.ts`, its words in `Wording.ts`, its read in
+`apps/notifier/src/Checks.ts`, and a line in the job that runs it
+(`Jobs.ts`).

@@ -27,19 +27,33 @@
  * the operator typed for the log follows, quoted and cut short, and a
  * link to the thing's history in the Log where the notifier knows where
  * the control plane is.
+ *
+ * A finding of the scheduled checks (alerts) says what was found and where
+ * in its first line, with the numbers that made it one, and, when it is
+ * said again after its cool-down, since when it has been true. One that is
+ * over says so, and for how long it was not. The daily digest (growth)
+ * gives each figure against the day before, as the control plane's
+ * Overview does: never a percentage of nothing, and the share that failed
+ * only of deliveries that settled. A day with nothing in it says "no
+ * activity" rather than a list of zeros.
  */
 import { DateTime } from "effect";
 import type { EnvironmentFacts, Facts } from "./Facts.ts";
+import type { CanaryDown, Check, Found } from "./Found.ts";
 import type {
   ActionOutcome,
   ActionTarget,
   Admission,
+  Digest,
+  Figure,
+  Finding,
   FirstDelivery,
   FirstRequest,
   MachineLinked,
   Notice,
   OperatorActed,
   OperatorSignedIn,
+  Recovered,
   Sender,
   SignedUp,
   WorkspaceCreated,
@@ -416,6 +430,346 @@ const operatorSignedIn = (
     ),
   );
 
+/** A count as a person reads it: `1,204`. */
+const grouped = new Intl.NumberFormat("en-US");
+export const number = (value: number): string => grouped.format(value);
+
+/** `1 sign-up`, `3 sign-ups`, with the count grouped. */
+const counted = (n: number, unit: string, units = `${unit}s`): string =>
+  `${number(n)} ${n === 1 ? unit : units}`;
+
+/**
+ * A share as a percentage, `2.4%`, as the control plane writes one: never
+ * rounded up to 100, so a failure always shows.
+ */
+export const percent = (part: number, whole: number): string => {
+  if (whole === 0) return "0%";
+  if (part === whole) return "100%";
+  return `${Math.min(99.9, (part / whole) * 100).toFixed(1)}%`;
+};
+
+/**
+ * A size in bytes, in the largest unit of 1000 that fits, as the control
+ * plane writes one: `8.4 GB`.
+ */
+export const storage = (value: number): string => {
+  const units = ["B", "KB", "MB", "GB", "TB"] as const;
+  let scaled = value;
+  let unit = 0;
+  while (scaled >= 1000 && unit < units.length - 1) {
+    scaled /= 1000;
+    unit += 1;
+  }
+  const shown =
+    unit === 0 || scaled >= 100 || Number.isInteger(Number(scaled.toFixed(1)))
+      ? String(Math.round(scaled))
+      : scaled.toFixed(1);
+  return `${shown} ${units[unit]}`;
+};
+
+/**
+ * How a count moved against the one before it, in words, as the control
+ * plane's Overview says it: `+8.1% on the day before`, `none the day
+ * before`, never a percentage of nothing.
+ */
+export const comparedWith = (figure: Figure, before: string): string => {
+  if (figure.now === figure.before) {
+    return figure.now === 0 ? `none ${before} either` : `the same as ${before}`;
+  }
+  if (figure.before === 0) {
+    return `none ${before}`;
+  }
+  const delta = ((figure.now - figure.before) / figure.before) * 100;
+  return `${delta >= 0 ? "+" : "-"}${Math.abs(delta).toFixed(1)}% on ${before}`;
+};
+
+/** How long from one moment to another, in the largest whole unit: `40 minutes`. */
+export const between = (from: DateTime.Utc, to: DateTime.Utc): string => {
+  const minutes = Math.max(
+    0,
+    Math.floor(
+      (DateTime.toEpochMillis(to) - DateTime.toEpochMillis(from)) / 60_000,
+    ),
+  );
+  if (minutes < 1) return "under a minute";
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  return hours < 1
+    ? count(minutes, "minute")
+    : days < 2
+      ? count(hours, "hour")
+      : count(days, "day");
+};
+
+/** The text of a reason someone else wrote, cut short and escaped. */
+const cut = (text: string, length: number): string => {
+  const trimmed = text.trim().replaceAll(/\s+/g, " ");
+  return escape(
+    trimmed.length > length
+      ? `${trimmed.slice(0, length - 1).trimEnd()}…`
+      : trimmed,
+  );
+};
+
+/** A workspace a finding names: its name, or what the ledger knows it by. */
+const workspaceWords = (found: {
+  readonly workspaceId: string | null;
+  readonly workspaceName: string | null;
+}): string =>
+  found.workspaceName !== null
+    ? escape(found.workspaceName)
+    : found.workspaceId === null
+      ? "the environments with no workspace"
+      : `workspace ${code(found.workspaceId)}`;
+
+const workspaceDetail = (workspaceId: string | null): ReadonlyArray<string> =>
+  workspaceId === null ? [] : [`workspace ${code(workspaceId)}`];
+
+/** "the hour to 2026-12-01 10:00 UTC". */
+const hourTo = (until: DateTime.Utc): string => `the hour to ${when(until)}`;
+
+/** The canary's last sending and checking, as one sentence. */
+const canaryQuiet = (found: CanaryDown, at: DateTime.Utc): string => {
+  const sent =
+    found.lastSentAt === null
+      ? "it has never sent an event"
+      : `it last sent an event ${between(found.lastSentAt, at)} ago`;
+  const checked =
+    found.lastCheckedAt === null
+      ? "has never checked one"
+      : `last checked one ${between(found.lastCheckedAt, at)} ago`;
+  return `${sent} and ${checked}`;
+};
+
+/** How a canary that could not be read failed, in a few words. */
+export const canaryStateWords: Record<CanaryDown["state"], string> = {
+  silent: "may have stopped",
+  unreachable: "cannot be reached",
+  refused: "refuses this deployment's token",
+  unreadable: "answers in a way this deployment cannot read",
+};
+
+/** What a finding says: its first line, more lines, and the details. */
+interface Said {
+  readonly line: string;
+  readonly more: ReadonlyArray<string>;
+  readonly details: ReadonlyArray<string>;
+}
+
+/** The longest reason a dead letter is quoted with. */
+export const letterReasonLength = 200;
+
+const foundWords = (found: Found, at: DateTime.Utc, facts: Facts): Said => {
+  switch (found._tag) {
+    case "SignUpBurst":
+      return {
+        line: `Sign-up burst: ${counted(found.count, "sign-up")} from ${escape(found.domain)} in ${hourTo(found.until)}`,
+        more: [],
+        details: [`from ${when(found.from)}`],
+      };
+    case "VolumeSpike": {
+      const against =
+        found.previousRequests === 0
+          ? "up from none the hour before"
+          : `${(found.requests / found.previousRequests).toFixed(1)}× the hour before (${number(found.previousRequests)})`;
+      return {
+        line: `Volume spike: ${workspaceWords(found)} received ${counted(found.requests, "webhook")} in ${hourTo(found.until)}, ${against}`,
+        more: [],
+        details: workspaceDetail(found.workspaceId),
+      };
+    }
+    case "FailureSpike":
+      return {
+        line: `Failing deliveries in ${workspaceWords(found)}: ${number(found.failedAttempts)} of ${counted(found.attempts, "attempt")} failed (${percent(found.failedAttempts, found.attempts)}) in ${hourTo(found.until)}`,
+        more: [],
+        details: workspaceDetail(found.workspaceId),
+      };
+    case "StorageNearLimit": {
+      const which = found.local
+        ? "a member's local environment"
+        : found.name === null
+          ? `environment ${code(found.environmentId)}`
+          : escape(found.name);
+      const where =
+        found.workspaceName === null && found.workspaceId === null
+          ? ""
+          : ` in ${workspaceWords(found)}`;
+      return {
+        line: `Storage near the limit: ${which}${where} holds ${storage(found.bytes)}, ${percent(found.bytes, found.limitBytes)} of the ${storage(found.limitBytes)} an environment may hold`,
+        more: [],
+        details: [
+          `environment ${code(found.environmentId)}`,
+          ...(found.slug === null ? [] : [`slug ${code(found.slug)}`]),
+          ...workspaceDetail(found.workspaceId),
+          `size read ${when(found.readAt)}`,
+        ],
+      };
+    }
+    case "ReportsNotRecorded":
+      return {
+        line: `Usage reports not recorded: ${found.more ? "at least " : ""}${number(found.count)} in ${hourTo(found.until)}, from ${counted(found.environments, "environment")}`,
+        more: [
+          found.reasons
+            .map(
+              (each) =>
+                `• ${cut(each.reason, letterReasonLength)}: ${number(each.count)}`,
+            )
+            .join("\n"),
+        ],
+        details: [
+          "the ledger, and the control plane's usage, fall behind until they are; the environments send them again",
+        ],
+      };
+    case "OperatorActionStuck":
+      return {
+        line: `Operator action left unfinished: ${actionText(found.action)}, by ${escape(found.operatorEmail)}, began ${when(found.startedAt)} and the Log still says it started; whether it took effect is not known`,
+        more: [],
+        details: [
+          `log entry ${code(found.entryId)}`,
+          ...(facts.logUrl === undefined
+            ? []
+            : [link(facts.logUrl, "Their actions in the control plane")]),
+        ],
+      };
+    case "OperatorListUnreadable":
+      return {
+        line: "The operators' list cannot be read: nobody can use the control plane until it can",
+        more: [],
+        details: [
+          "it is the DURABLEHOOKS_OPERATORS secret, in the account's Secrets Store",
+        ],
+      };
+    case "CanaryDown":
+      return found.state === "silent"
+        ? {
+            line: `The canary may have stopped: ${canaryQuiet(found, at)}`,
+            more: [],
+            details: [
+              "until it sends again, it says nothing about the service",
+            ],
+          }
+        : {
+            line: `The canary ${canaryStateWords[found.state]}`,
+            more:
+              found.message === null ? [] : [cut(found.message, reasonLength)],
+            details: [
+              "until it can be read, it says nothing about the service",
+            ],
+          };
+  }
+};
+
+const finding = (notice: Finding, facts: Facts): SlackMessage => {
+  const said = foundWords(notice.found, notice.at, facts);
+  const still =
+    notice.since === null ? [] : [`still so, first said ${when(notice.since)}`];
+  return new SlackMessage({
+    text: said.line,
+    blocks: [
+      new Section({ text: said.line }),
+      ...said.more
+        .filter((text) => text !== "")
+        .map((text) => new Section({ text })),
+      new Context({
+        elements: [
+          [...still, ...said.details, `checked ${when(notice.at)}`].join(" · "),
+        ],
+      }),
+    ],
+  });
+};
+
+/** What is over, when a check's state clears. */
+export const recoveredWords: Record<Check, string> = {
+  operators: "The operators' list can be read again",
+  canary: "The canary is reporting again",
+  "sign-up-burst": "Over: the sign-up burst",
+  "volume-spike": "Over: the volume spike",
+  "failure-spike": "Over: the failing deliveries",
+  storage: "Over: the storage near the limit",
+  "reports-not-recorded": "Over: the usage reports not recorded",
+  "stuck-action": "Over: the operator action left unfinished",
+};
+
+const recovered = (notice: Recovered): SlackMessage =>
+  message(
+    `${recoveredWords[notice.check]} (it was first said ${between(notice.since, notice.at)} before)`,
+    [`first said ${when(notice.since)}`, `checked ${when(notice.at)}`],
+  );
+
+/** Whether nothing at all happened in a digest's day. */
+export const noActivity = (digest: Digest): boolean =>
+  [
+    digest.signUps,
+    digest.workspacesCreated,
+    digest.activeWorkspaces,
+    digest.requests,
+    digest.delivered,
+    digest.failed,
+    digest.attempts,
+  ].every((figure) => figure.now === 0);
+
+/** The day before, as each figure is compared with it. */
+const dayBefore = "the day before";
+
+/** A line of the digest: what, how many, and against the day before. */
+const figureLine = (label: string, figure: Figure): string =>
+  `• ${label}: ${number(figure.now)} (${comparedWith(figure, dayBefore)})`;
+
+/** The share of settled deliveries that failed, or nothing when none settled. */
+const failedShare = (digest: Digest): string => {
+  const settled = digest.delivered.now + digest.failed.now;
+  return settled === 0
+    ? ""
+    : `, ${percent(digest.failed.now, settled)} of those settled failed`;
+};
+
+const digest = (notice: Digest): SlackMessage => {
+  const day = `the 24 hours to ${when(notice.until)}`;
+  const inAll = `In all: ${counted(notice.people, "person", "people")}, ${counted(notice.workspaces, "workspace")}, ${counted(notice.environments, "environment")}`;
+  const details = [
+    inAll,
+    "usage from the ledger, a few minutes behind the environments",
+  ];
+  if (noActivity(notice)) {
+    const line = `Daily digest: no activity in ${day}`;
+    return message(line, details);
+  }
+  const line = `Daily digest for ${day}: ${counted(notice.signUps.now, "sign-up")}, ${counted(notice.workspacesCreated.now, "new workspace")}, ${counted(notice.requests.now, "webhook")} received`;
+  const figures = [
+    figureLine("Sign-ups", notice.signUps),
+    figureLine("New workspaces", notice.workspacesCreated),
+    figureLine("Active workspaces", notice.activeWorkspaces),
+    figureLine("Webhooks received", notice.requests),
+    `${figureLine("Delivered", notice.delivered)}`,
+    `${figureLine("Failed", notice.failed)}${failedShare(notice)}`,
+    figureLine("Attempts", notice.attempts),
+  ].join("\n");
+  const busiest =
+    notice.busiest.length === 0
+      ? []
+      : [
+          new Section({
+            text: [
+              "*Busiest workspaces*",
+              ...notice.busiest.map(
+                (each, index) =>
+                  `${index + 1}. ${workspaceWords({ workspaceId: each.workspaceId, workspaceName: each.name })}: ${counted(each.requests, "webhook")}`,
+              ),
+            ].join("\n"),
+          }),
+        ];
+  return new SlackMessage({
+    text: line,
+    blocks: [
+      new Section({ text: `*Daily digest* for ${day}` }),
+      new Section({ text: figures }),
+      ...busiest,
+      new Context({ elements: [details.join(" · ")] }),
+    ],
+  });
+};
+
 /** The message a notice is posted as. */
 export const messageOf = (notice: Notice, facts: Facts): SlackMessage => {
   switch (notice._tag) {
@@ -433,5 +787,11 @@ export const messageOf = (notice: Notice, facts: Facts): SlackMessage => {
       return operatorActed(notice, facts);
     case "OperatorSignedIn":
       return operatorSignedIn(notice, facts);
+    case "Finding":
+      return finding(notice, facts);
+    case "Recovered":
+      return recovered(notice);
+    case "Digest":
+      return digest(notice);
   }
 };

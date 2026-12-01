@@ -1,14 +1,21 @@
 /**
- * The canary, as the admin Worker reads it: where it is, with what token,
- * and what each way of failing to read it is called in the control plane's
- * contract (`CanaryGroup` in `AdminApi.ts`).
+ * The canary, as the service's own Workers read it: where it is, with what
+ * token, and what each way of failing to read it is called in the control
+ * plane's contract (`CanaryGroup` in `AdminApi.ts`).
  *
  * A canary is a customer of the hosted service that knows what it sent
- * (`@durablehooks/api/Canary`). It is deployed on its own, in another
- * account, so the browser never reaches it: the admin Worker asks it,
- * server-side, each time an operator opens a Canary screen, and passes on
- * what it says. The control plane's content security policy stays as it is,
- * and the report stays behind operators' sign-in.
+ * (`Canary.ts`). It is deployed on its own, in another account, so the
+ * browser never reaches it: the admin Worker asks it, server-side, each
+ * time an operator opens a Canary screen, and passes on what it says. The
+ * control plane's content security policy stays as it is, and the report
+ * stays behind operators' sign-in. The notifier Worker asks it every five
+ * minutes too, to say in Slack when the canary itself has stopped
+ * (docs/notices.md).
+ *
+ * It is here, beside the contract it is a client of, because two Workers
+ * read it and apps do not import each other; and not in an adapter, which
+ * may not import an API contract. It is a client like any other: it
+ * imports only `effect` and this package, never anything of a server.
  *
  * - **Settings.** Two, both optional, read in the Worker's outer Effect so
  *   Alchemy binds them: `DURABLEHOOKS_CANARY_URL`, the canary's origin, and
@@ -39,12 +46,12 @@ import {
   type CanaryEventPage,
   type CanaryEvent,
   type CanaryVerdict,
-} from "@durablehooks/api/Canary";
+} from "./Canary.ts";
 import {
   CanaryNotConfigured,
   CanaryReading,
   CanaryUnreadable,
-} from "@durablehooks/api/AdminApi";
+} from "./AdminApi.ts";
 import {
   Config,
   Context,
@@ -220,7 +227,7 @@ const statusOf = (status: number): CanaryUnreadable =>
           message: `The canary answered with status ${status}, which this control plane does not expect. The two are deployed apart: deploy the one that is behind.`,
         });
 
-/** The canary, read for the control plane. */
+/** The canary, read for the control plane and the notifier. */
 export class Canary extends Context.Service<
   Canary,
   {
@@ -238,7 +245,7 @@ export class Canary extends Context.Service<
       CanaryEventNotFound | CanaryNotConfigured | CanaryUnreadable
     >;
   }
->()("@durablehooks/admin/Canary") {
+>()("@durablehooks/api/CanaryClient") {
   /**
    * Reads the canary these settings name, through the `HttpClient` given:
    * the platform's `fetch` in the Worker, a fake in the tests.

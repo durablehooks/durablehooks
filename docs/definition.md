@@ -200,13 +200,27 @@ edge).
   growth channel (sign-ups, new workspaces, an environment's milestones:
   its first webhook, first delivery and first machine; what operators
   did and who signed in to the control plane, told by the operator log's
-  listener once each has ended; later a daily digest) or the alerts
-  channel (later: checks
-  that found something wrong, errors). Producers never call Slack, so a
-  request never waits on it and objects still make no outgoing calls;
-  only the notifier holds a webhook. A notice carries identifiers, names,
-  counts and times, never a tenant's data. Each deploy of `prod` also
-  posts one line, its outcome, to the same channel.
+  listener once each has ended; a daily digest) or the alerts channel
+  (checks that found something wrong; later, errors). Producers never
+  call Slack, so a request never waits on it and objects still make no
+  outgoing calls; only the notifier holds a webhook. A notice carries
+  identifiers, names, counts and times, never a tenant's data. Each
+  deploy of `prod` also posts one line, its outcome, to the same channel.
+
+- The notifier also checks the service on cron triggers of its own:
+  every five minutes, whether the operators' list can be read and the
+  canary is up (by the control plane's own rule); every hour, a burst of
+  sign-ups from one domain, a workspace's webhooks or failed attempts
+  spiking, an environment near the 10 GB an object holds, usage reports
+  the ledger could not record, and operators' actions left `started`;
+  and once a day, at 08:10 UTC, a digest of the 24 hours to 08:00 against
+  the day before. A check reads the directory and the ledger directly,
+  with no operator behind it, and says only counts, identifiers and
+  names. A finding still true is said again only after its check's
+  cool-down, kept in the control database (`notice_cooldowns`), and the
+  operators' list and the canary say when they are back. The thresholds
+  are first guesses, set to say little rather than much
+  (docs/notices.md, "The checks").
 
 ## Milestones
 
@@ -296,6 +310,12 @@ Each ends in something that runs.
   session could not be deleted, and its session list and revoke endpoints
   answer a failed statement with 500. Retries make each of these rare; none
   is ours to fix without changing Better Auth.
+- **The notifier's checks look only so far.** The spikes are looked for
+  among the 25 workspaces with the most webhooks or attempts in the hour,
+  storage among the 20 largest environments, stuck actions among the 50
+  newest still `started`: enough while the service is small, not once
+  many tenants are busy at once. A stuck action is said once and left to
+  the Log, since nothing ends a `started` row later.
 - **The control database has no change log,** unlike an environment's. D1
   cannot hold a transaction open, so a change and its log row would need a
   batch.

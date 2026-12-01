@@ -22,6 +22,16 @@
  * once it has ended, with how it ended (a refused action never reads as
  * done), the reason the operator gave, escaped, and a link to the thing's
  * history in the control plane's Log.
+ *
+ * And the notifier's scheduled jobs, run by hand through the local
+ * runtime's route for a cron trigger, as Cloudflare would run them: the
+ * canary going quiet is posted to the alerts channel (and only once while
+ * it stays quiet), its return too, and the daily digest to the growth
+ * channel. A stand-in canary of this file's own answers with a report
+ * whose last sending and checking the test sets. The hourly checks need
+ * hours of usage to find anything, so here they are only seen to run,
+ * every one of them, against the stack's own databases; what they find is
+ * tested on its own (`apps/notifier/test/Jobs.test.ts`).
  */
 import { afterAll, expect } from "bun:test";
 import * as Test from "@alchemy.run/test/Bun";
@@ -68,11 +78,55 @@ afterAll(() => destination.stop(true));
 const growthPath = "/services/T000/B000/growth";
 const alertsPath = "/services/T000/B111/alerts";
 
+const canaryToken = "canary-token-for-the-notices-tests";
+
+/**
+ * When the stand-in canary says it last sent and checked: now, unless a
+ * test says otherwise, so the five-minute job, which the local runtime
+ * also runs on its own, finds nothing until a test wants it to.
+ */
+const canaryHeard: { quietSince: Date | null } = { quietSince: null };
+
+const canary = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch: (request) => {
+    if (request.headers.get("authorization") !== `Bearer ${canaryToken}`) {
+      return Response.json(
+        { _tag: "CanaryUnauthorized", message: "Who are you?" },
+        { status: 401 },
+      );
+    }
+    if (new URL(request.url).pathname !== "/report") {
+      return new Response("Not Found", { status: 404 });
+    }
+    const now = new Date();
+    const heard = (canaryHeard.quietSince ?? now).toISOString();
+    return Response.json({
+      generatedAt: now.toISOString(),
+      target: { api: "https://api.example.test", environmentId: "env_1" },
+      from: new Date(now.getTime() - 86_400_000).toISOString(),
+      until: now.toISOString(),
+      lastSentAt: heard,
+      lastCheckedAt: heard,
+      sent: 0,
+      right: 0,
+      open: 0,
+      wrong: 0,
+      firstAttemptMillis: null,
+      repeats: 0,
+      scenarios: [],
+    });
+  },
+});
+afterAll(() => canary.stop(true));
+
 const { test, stack } = Stack.make({
   slack: {
     url: `http://127.0.0.1:${slack.port}${growthPath}`,
     alertsUrl: `http://127.0.0.1:${slack.port}${alertsPath}`,
   },
+  canary: { url: `http://127.0.0.1:${canary.port}`, token: canaryToken },
 });
 const { timeout } = Stack;
 
@@ -459,6 +513,99 @@ test(
         expect(post.body).not.toContain(part.split("=")[1] ?? part);
       }
     }
+  }),
+  timeout,
+);
+
+/**
+ * Runs one of the notifier's cron triggers now, through the local
+ * runtime's route for it (`/cdn-cgi/handler/scheduled`), as Cloudflare
+ * runs it on its schedule. The expressions are the notifier's own
+ * (`apps/notifier/src/Jobs.ts`): the route runs only a handler whose
+ * expression it names exactly.
+ */
+const runCron = (cron: string) =>
+  Effect.gen(function* () {
+    const { notifierUrl } = yield* stack;
+    const response = yield* HttpClient.get(
+      `${notifierUrl}/cdn-cgi/handler/scheduled?${new URLSearchParams({ cron })}`,
+    );
+    expect(response.status).toBe(200);
+  });
+
+const everyFiveMinutes = "*/5 * * * *";
+const hourly = "10 * * * *";
+const daily = "10 8 * * *";
+
+test(
+  "the canary going quiet is posted to the alerts channel once, and its return after",
+  Effect.gen(function* () {
+    canaryHeard.quietSince = new Date(Date.now() - 20 * 60_000);
+    yield* runCron(everyFiveMinutes);
+    yield* postedWith("The canary may have stopped");
+    // Still quiet: within its cool-down, it is not said again.
+    yield* runCron(everyFiveMinutes);
+
+    canaryHeard.quietSince = null;
+    yield* runCron(everyFiveMinutes);
+    yield* postedWith("The canary is reporting again");
+
+    const quiet = postsAbout("The canary may have stopped");
+    expect(quiet).toHaveLength(1);
+    expect(quiet[0]?.path).toBe(alertsPath);
+    expect(JSON.parse(quiet[0]?.body ?? "{}").text).toBe(
+      "The canary may have stopped: it last sent an event 20 minutes ago and last checked one 20 minutes ago",
+    );
+    const back = postsAbout("The canary is reporting again");
+    expect(back.map((post) => post.path)).toEqual([alertsPath]);
+    for (const post of [...quiet, ...back]) {
+      expect(post.body).not.toContain(canaryToken);
+      expect(post.body).not.toContain(String(canary.port));
+    }
+  }),
+  timeout,
+);
+
+test(
+  "the daily digest is posted to the growth channel, with what there is in all",
+  Effect.gen(function* () {
+    yield* runCron(daily);
+    yield* postedWith("Daily digest");
+
+    const [digest] = postsAbout("Daily digest");
+    expect(digest?.path).toBe(growthPath);
+    // Everything this file made, it made in this hour, after the day the
+    // digest covers: there are people and workspaces in all.
+    const details = blocksOf(digest?.body ?? "{}").at(-1)?.elements?.[0]?.text;
+    expect(details).toMatch(
+      /^In all: \d+ people, \d+ workspaces?, \d+ environments?/,
+    );
+    expect(digest?.body).not.toContain(password);
+  }),
+  timeout,
+);
+
+test(
+  "every hourly check reads what it needs from the stack's own databases",
+  Effect.gen(function* () {
+    const { notifierLog } = yield* stack;
+    yield* runCron(hourly);
+    const ran = yield* Effect.suspend(() =>
+      Effect.map(notifierLog, (log) =>
+        log.includes("the hourly checks ran") ? log : undefined,
+      ),
+    ).pipe(
+      Effect.flatMap((log) =>
+        log === undefined
+          ? Effect.fail("the hourly checks have not run")
+          : Effect.succeed(log),
+      ),
+      Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 120 }),
+    );
+    expect(ran).toContain(
+      "durablehooks.notice.checks: sign-up-burst,volume-spike,failure-spike,storage,reports-not-recorded,stuck-action",
+    );
+    expect(ran).not.toContain("could not run");
   }),
   timeout,
 );

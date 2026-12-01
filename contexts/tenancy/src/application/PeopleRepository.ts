@@ -51,6 +51,22 @@ export class PeopleRepository extends Context.Service<
     >;
 
     /**
+     * How many accounts were made from `from` up to `until` with an
+     * address at each domain (what follows the address's first `@`, in
+     * lower case), for each domain with at least `atLeast` of them, most
+     * first. Counts by domain only, never an address: for the notifier's
+     * check for a burst of sign-ups. One statement.
+     */
+    readonly signUpsByDomain: (query: {
+      readonly from: DateTime.Utc;
+      readonly until: DateTime.Utc;
+      readonly atLeast: number;
+    }) => Effect.Effect<
+      ReadonlyArray<{ readonly domain: string; readonly count: number }>,
+      PersistenceError
+    >;
+
+    /**
      * The people whose address is one of `emails`, compared in lower case.
      * `emails` are given in lower case. In no particular order.
      */

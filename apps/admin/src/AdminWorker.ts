@@ -60,8 +60,10 @@
  * - **The canary.** If the deployment has one (`DURABLEHOOKS_CANARY_URL`
  *   and `DURABLEHOOKS_CANARY_TOKEN`), operators are shown its report:
  *   this Worker asks the canary each time, with its token and nothing of
- *   the operator's request, and passes on what it says (`Canary.ts`). The
- *   browser never reaches the canary. Reads, so nothing is logged.
+ *   the operator's request, and passes on what it says
+ *   (`@durablehooks/api/CanaryClient`, which the notifier reads it with
+ *   too). The browser never reaches the canary. Reads, so nothing is
+ *   logged.
  * - **Its app.** The control plane's single-page app, built from
  *   `apps/web/src/admin` into `apps/web/dist-admin`, is this Worker's static
  *   assets, served before it runs: `/assets/admin.js` and
@@ -166,7 +168,7 @@ import {
 } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import * as AdminShell from "./AdminShell.ts";
-import * as Canary from "./Canary.ts";
+import * as Canary from "@durablehooks/api/CanaryClient";
 import * as OperatorNotices from "./OperatorNotices.ts";
 import * as OperatorView from "./OperatorView.ts";
 import * as SameOrigin from "./SameOrigin.ts";

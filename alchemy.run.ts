@@ -30,8 +30,12 @@
  * takes them off and posts them to Slack (docs/notices.md). It is the one
  * Worker given the Slack settings, `DURABLEHOOKS_SLACK_WEBHOOK_URL` and
  * `DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL`, read from the environment the
- * stack is deployed from; neither set is no Slack. It, too, serves
- * nothing.
+ * stack is deployed from; neither set is no Slack. On cron triggers of its
+ * own it also checks the service and posts a daily digest: it binds the
+ * ledger, the operators' list and the canary's two settings for that, as
+ * the admin Worker does. It, too, serves nothing; its address is in the
+ * outputs only because, under `alchemy dev` and the tests, the local
+ * runtime runs a cron trigger by hand there.
  *
  * The admin Worker is the control plane, for whoever runs the hosted
  * service, on an origin of its own. It binds the API Worker for sign-in,
@@ -131,6 +135,7 @@ export default Alchemy.Stack(
       apiUrl: api.url.as<string>(),
       webUrl: web.url.as<string>(),
       adminUrl: admin.url.as<string>(),
+      notifierUrl: notifier.url.as<string>(),
     };
   }).pipe(Effect.provide(ApiWorkerLive), Effect.provide(EnvironmentHostLive)),
 );

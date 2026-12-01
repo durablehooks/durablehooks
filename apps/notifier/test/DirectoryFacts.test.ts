@@ -116,6 +116,7 @@ const directory = (
             : down("PeopleRepository.find"),
         list: () => Effect.die("not asked"),
         count: () => Effect.die("not asked"),
+        signUpsByDomain: () => Effect.die("not asked"),
         findByEmails: () => Effect.die("not asked"),
         workspacesOf: () => Effect.die("not asked"),
         sessionsOf: () => Effect.die("not asked"),

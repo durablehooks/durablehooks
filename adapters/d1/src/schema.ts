@@ -152,10 +152,30 @@ export const disabledAccounts = sqliteTable("disabled_accounts", {
   disabledByEmail: text("disabled_by_email").notNull(),
 });
 
+/**
+ * What the notifier has said of each thing its scheduled checks found, so
+ * a finding still true is said again only after its cool-down, and one
+ * that is over is said to be (docs/notices.md, "Not saying it twice"). One
+ * row per finding's key (`storage:<environmentId>`, `canary`), written only
+ * by the notifier. A row goes when its finding is over or forgotten, so
+ * the table stays small.
+ */
+export const noticeCooldowns = sqliteTable("notice_cooldowns", {
+  /** The finding's key: what it is about. */
+  key: text("key").primaryKey(),
+  /** The check that found it, such as `storage`. */
+  checkName: text("check_name").notNull(),
+  /** When it was first said, in milliseconds since the Unix epoch. */
+  firstAt: integer("first_at").notNull(),
+  /** When it was last said. */
+  lastAt: integer("last_at").notNull(),
+});
+
 export const relations = defineRelations({
   environments,
   apiKeys,
   operatorLog,
   signUpAllowlist,
   disabledAccounts,
+  noticeCooldowns,
 });

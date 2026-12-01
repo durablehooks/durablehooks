@@ -626,8 +626,13 @@ test(
 
     yield* post(first.slug, 3);
     yield* post(second.slug, 1);
-    const firstBurst = yield* eventually(usageOf(cookie, first.id), (usage) =>
-      same(usage.totals, delivered(3)),
+    // The ledger writes a report's hours before when it was reported, in
+    // statements of their own (D1 holds no transaction), so a read between
+    // them sees the totals and no report yet: wait for both.
+    const firstBurst = yield* eventually(
+      usageOf(cookie, first.id),
+      (usage) =>
+        same(usage.totals, delivered(3)) && usage.lastReportAt !== null,
     );
     const other = yield* eventually(usageOf(cookie, second.id), (usage) =>
       same(usage.totals, delivered(1)),

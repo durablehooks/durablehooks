@@ -25,6 +25,7 @@
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Schema } from "effect";
 import type { Channel } from "./Channel.ts";
+import { Check, Found } from "./Found.ts";
 
 /** A person's account, by the sign-in system's identifier. */
 export const AccountRef = Schema.NonEmptyString;
@@ -190,6 +191,83 @@ export class OperatorSignedIn extends Schema.TaggedClass<OperatorSignedIn>()(
   },
 ) {}
 
+/**
+ * One of the notifier's scheduled checks found something (`Found.ts`), and
+ * it is new, or still true once its cool-down has passed (`Cooldown.ts`).
+ * Made by the notifier itself, never by another Worker.
+ */
+export class Finding extends Schema.TaggedClass<Finding>()("Finding", {
+  found: Found,
+  /**
+   * When it was first said, if this says it again: it has been true at
+   * least since then. Null when it is new.
+   */
+  since: Schema.NullOr(Schema.DateTimeUtc),
+  /** When the check ran. */
+  at: Schema.DateTimeUtc,
+}) {}
+
+/**
+ * Something a check said is wrong is not any more: the operators' list can
+ * be read again, the canary is back. Only for the checks whose findings are
+ * states (`recovers` in `Cooldown.ts`).
+ */
+export class Recovered extends Schema.TaggedClass<Recovered>()("Recovered", {
+  check: Check,
+  /** The finding's key, as its cool-down was kept. */
+  key: Schema.NonEmptyString,
+  /** When it was first said. */
+  since: Schema.DateTimeUtc,
+  at: Schema.DateTimeUtc,
+}) {}
+
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+/**
+ * A count over the digest's day, and over the day before it, to say how
+ * it moved.
+ */
+export const Figure = Schema.Struct({ now: Count, before: Count });
+export type Figure = typeof Figure.Type;
+
+/** One of the day's busiest workspaces, by webhooks received. */
+export const BusyWorkspace = Schema.Struct({
+  /** Null for the environments the ledger holds no workspace for. */
+  workspaceId: Schema.NullOr(Schema.NonEmptyString),
+  /** Its name, or null when the directory does not have it. */
+  name: Schema.NullOr(Schema.String),
+  requests: Count,
+});
+export type BusyWorkspace = typeof BusyWorkspace.Type;
+
+/**
+ * The daily digest: the 24 hours to `until` against the 24 before, from
+ * the directory (sign-ups, workspaces made, what there is in all) and the
+ * usage ledger (what was received, delivered and attempted, and by whom).
+ * Made by the notifier once a day.
+ */
+export class Digest extends Schema.TaggedClass<Digest>()("Digest", {
+  from: Schema.DateTimeUtc,
+  until: Schema.DateTimeUtc,
+  signUps: Figure,
+  workspacesCreated: Figure,
+  /** Workspaces any of whose environments counted anything. */
+  activeWorkspaces: Figure,
+  /** Webhooks received and stored. */
+  requests: Figure,
+  delivered: Figure,
+  failed: Figure,
+  /** Every attempt, the dispatcher's and machines' (`dh listen`). */
+  attempts: Figure,
+  /** The busiest five, most first; only those that received any. */
+  busiest: Schema.Array(BusyWorkspace),
+  /** What there is in all, now. */
+  people: Count,
+  workspaces: Count,
+  environments: Count,
+  at: Schema.DateTimeUtc,
+}) {}
+
 export const Notice = Schema.Union([
   SignedUp,
   WorkspaceCreated,
@@ -198,6 +276,9 @@ export const Notice = Schema.Union([
   MachineLinked,
   OperatorActed,
   OperatorSignedIn,
+  Finding,
+  Recovered,
+  Digest,
 ]);
 export type Notice = typeof Notice.Type;
 
@@ -211,6 +292,10 @@ export const channelOf = (notice: Notice): Channel => {
     case "MachineLinked":
     case "OperatorActed":
     case "OperatorSignedIn":
+    case "Digest":
       return "growth";
+    case "Finding":
+    case "Recovered":
+      return "alerts";
   }
 };

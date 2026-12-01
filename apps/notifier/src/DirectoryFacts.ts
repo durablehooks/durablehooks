@@ -28,6 +28,10 @@
  *   Each lookup that fails is logged and left out, so the link stays.
  * - A sign-in to the control plane (`OperatorSignedIn`): the link to that
  *   address's sign-ins in the Log.
+ * - An operator's action left unfinished (a `Finding` of the scheduled
+ *   checks): the link to that operator's actions of that kind in the Log.
+ *   The checks' other findings, and the digest, carry the names they need:
+ *   the notifier looked them up when it made them.
  * - Anything else: nothing.
  */
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -218,7 +222,26 @@ export const layer = (controlPlane: Option.Option<string>) =>
                 ),
               ),
             );
+          case "Finding": {
+            // An operator's action left unfinished links to their actions
+            // of that kind in the Log; the other findings name what they
+            // are about themselves.
+            const { found } = notice;
+            return found._tag === "OperatorActionStuck"
+              ? new Facts(
+                  logUrl((origin) =>
+                    ControlPlane.operatorUrl(
+                      origin,
+                      found.operatorEmail,
+                      found.action,
+                    ),
+                  ),
+                )
+              : Facts.none;
+          }
           case "SignedUp":
+          case "Recovered":
+          case "Digest":
             return Facts.none;
         }
       });

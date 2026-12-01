@@ -12,12 +12,15 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
+    "@durablehooks/api": "workspace:*",
     "@durablehooks/d1": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/notices": "workspace:*",
     "@durablehooks/notices-queue": "workspace:*",
+    "@durablehooks/secrets-store": "workspace:*",
     "@durablehooks/slack": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
+    "@durablehooks/usage": "workspace:*",
     "alchemy": "catalog:",
     "effect": "catalog:"
   },

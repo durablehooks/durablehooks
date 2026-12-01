@@ -50,7 +50,9 @@ are quicker still.
   workspace; an environment's first webhook, first delivery and first
   machine; an operator's sign-ins and actions in the control plane; the
   queue, the notifier, what reaches a stand-in for Slack, and that
-  nothing private does).
+  nothing private does; the notifier's cron triggers, run by hand: the
+  canary going quiet and coming back, against a stand-in canary, the
+  daily digest, and every hourly check reading the stack's databases).
 - `acme/`: `bun test acme`, which runs the whole loop against a model of
   the service. To see it against the real thing, run it beside a local
   stack (`acme/README.md`); never deploy it to check it.
@@ -136,7 +138,12 @@ apps/          thin deployables: wiring only, no business rules
                  to Slack; the only Worker that reads the Slack settings
                  (`Messages.ts` decides ack or retry, `NotifierWorker.ts`
                  wires); where the control plane is, for its links, as
-                 the stack binds it (`ControlPlane.ts`), docs/notices.md
+                 the stack binds it (`ControlPlane.ts`); and its cron
+                 triggers (`Jobs.ts`: every five minutes, hourly, the
+                 daily digest), whose checks read the directory, the
+                 ledger, the operator log, the operators' list and the
+                 canary with no operator behind them (`Checks.ts`),
+                 docs/notices.md
   admin/         Worker: the control plane, for whoever runs the hosted
                  service, on its own origin: the admin API, operators'
                  sign-in, the operator log, the narrowing of an
@@ -144,7 +151,8 @@ apps/          thin deployables: wiring only, no business rules
                  (`OperatorView.ts`) and of the usage ledger
                  (`UsageView.ts`), a deleted environment's last usage
                  recorded in the ledger, the canary's report, read from
-                 where it is deployed (`Canary.ts`), the operator log's
+                 where it is deployed (`packages/api`'s
+                 `CanaryClient.ts`), the operator log's
                  listener, which tells each ended action and sign-in as a
                  notice (`OperatorNotices.ts`), and the control
                  plane's app: its built files and its one document
@@ -178,11 +186,16 @@ contexts/      bounded contexts: pure domain and use cases
   notices/       what the service tells whoever runs it, as data: the
                  `Notice` union (`SignedUp`, `WorkspaceCreated`,
                  `FirstRequest`, `FirstDelivery`, `MachineLinked`,
-                 `OperatorActed`, `OperatorSignedIn`), each
-                 kind's channel (`growth` or `alerts`) and its wording
-                 (`Wording.ts`); the ports `Notices` (producers send,
-                 never failing) and `Slack` (the notifier posts), and the
-                 notifier's use case, `Announcer`, docs/notices.md
+                 `OperatorActed`, `OperatorSignedIn`, `Digest`,
+                 `Finding`, `Recovered`), each kind's channel (`growth`
+                 or `alerts`) and its wording (`Wording.ts`); the ports
+                 `Notices` (producers send, never failing) and `Slack`
+                 (the notifier posts), and the notifier's use case,
+                 `Announcer`. The scheduled checks: what each finds
+                 (`Found.ts`), their rules and thresholds (`Checks.ts`),
+                 when a finding is said again or is over (`Cooldown.ts`),
+                 and `Alerting`, which says it, behind
+                 `CooldownRepository`, docs/notices.md
 adapters/      implementations of the contexts' ports
   sqlite/        Drizzle on SQLite: Durable Object storage, or a file;
                  the delivery, routing and usage contexts' ports. The
@@ -191,7 +204,8 @@ adapters/      implementations of the contexts' ports
                  Whether a request or a delivery is an environment's
                  first, for its milestones (`Firsts.ts`)
   d1/            Drizzle on D1: the control database (directory, keys,
-                 the operator log, sign-up and disabled accounts), and
+                 the operator log, sign-up and disabled accounts, and the
+                 notifier's `notice_cooldowns`, `CooldownRepositoryD1.ts`), and
                  the Usage database, the ledger (`usageSchema.ts`,
                  `usage-migrations/`, `UsageDatabaseResource.ts`,
                  `LedgerRepositoryD1.ts`); usage's `Owners` port on the
@@ -213,9 +227,13 @@ packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
   api/           the HttpApi contract, the control plane's own contract
                  (`AdminApi.ts`), the relay's wire protocol
-                 (`Relay.ts`) and presence (`Presence.ts`), and the
+                 (`Relay.ts`) and presence (`Presence.ts`), the
                  canary's report and the API a canary serves it through
-                 (`Canary.ts`)
+                 (`Canary.ts`, with `mayHaveStopped`, the rule the
+                 control plane and the notifier both say it by), and the
+                 client the admin and notifier Workers read a canary with
+                 (`CanaryClient.ts`: its two settings, bounded calls, its
+                 failures in the admin contract's words)
   testing/       it.effect for bun:test
   docs-kit/      docs from Markdown on Effect UI: compiled to a manifest at
                  build time, rendered with replaceable views. Knows nothing
@@ -671,7 +689,7 @@ tests set. The API, ingest and admin Workers all read that switch.
   write claimed it, and never again once it may have reached the service.
   Its report
   (`CanaryApi`) is behind a bearer token of its own. The admin Worker
-  reads that report server-side (`apps/admin/src/Canary.ts`), with a
+  reads that report server-side (`packages/api/src/CanaryClient.ts`), with a
   client derived from `CanaryApi`, sending the token and nothing of the
   operator's request, each call bounded to 10 seconds, and serves it to
   operators as `CanaryGroup`; the browser never reaches the canary, so the
@@ -682,7 +700,11 @@ tests set. The API, ingest and admin Workers all read that switch.
   `127.0.0.1`, since the token goes with every request). Neither is no canary:
   `{ report: null }`, and `CanaryNotConfigured` for its events. A canary
   that cannot be read is `CanaryUnreadable` (502: `unreachable`,
-  `refused` or `unreadable`), which says nothing about the service.
+  `refused` or `unreadable`), which says nothing about the service. The
+  notifier reads the same report with the same client and settings every
+  five minutes, and says in the alerts channel when the canary has
+  stopped (by `mayHaveStopped`, the Canary screen's own rule) or cannot
+  be read (docs/notices.md, "The checks").
 - **Who may sign up, and who may sign in.** Better Auth asks
   `SignInPolicy` (`contexts/tenancy`) from two hooks in
   `apps/api/src/Auth.ts`. Sign-up: an address on
@@ -1231,6 +1253,15 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   channel's credential: it is read as `Redacted`, the HTTP client's own
   span (which would record it) is off for those requests, and no error,
   log or check's message repeats it.
+- **The notifier's cron triggers run on their own under `alchemy dev`
+  and the tests.** The local runtime starts a timer for each expression,
+  so its five-minute job may run in the middle of any integration file. A
+  test of what a job says runs the job itself, through the runtime's
+  route for it (`/cdn-cgi/handler/scheduled?cron=...` on `notifierUrl`),
+  and waits for the post: it never counts on its run being the only one.
+  No job has an operator behind it: a check reads repositories and
+  `UsageReads`, never a control plane use case, and never makes up an
+  `Operator` to get past one.
 - **`HttpApi.middleware` covers only groups added before it.** Add new
   groups above `.middleware(Authentication)` in `packages/api/src/Api.ts`,
   or they are served without it.

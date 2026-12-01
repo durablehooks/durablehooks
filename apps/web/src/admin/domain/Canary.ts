@@ -14,32 +14,16 @@ import type {
   CanaryVerdict,
 } from "@durablehooks/api/Canary";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { DateTime, Duration, Schema } from "effect";
+import { DateTime, Schema } from "effect";
 import * as Format from "#lib/format";
 import type { CanaryListVerdict } from "../routes.ts";
 
 /**
- * How long the canary may go without sending or checking before its
- * report is doubted. It sends every minute or so, so five is several
- * missed in a row.
+ * Whether the canary may have stopped, and the rule behind it: the
+ * report's own module holds it (`@durablehooks/api/Canary`), since the
+ * notifier says the same thing to Slack.
  */
-export const quietLimit = Duration.minutes(5);
-
-/**
- * Whether a moment the canary reports is too long ago to trust the
- * report: more than `quietLimit` before `now`, or never.
- */
-export const isQuiet = (now: DateTime.Utc, at: DateTime.Utc | null): boolean =>
-  at === null ||
-  DateTime.toEpochMillis(now) - DateTime.toEpochMillis(at) >
-    Duration.toMillis(quietLimit);
-
-/** Whether the canary may have stopped: it has not sent, or not checked, lately. */
-export const mayHaveStopped = (
-  now: DateTime.Utc,
-  report: Pick<CanaryReport, "lastSentAt" | "lastCheckedAt">,
-): boolean =>
-  isQuiet(now, report.lastSentAt) || isQuiet(now, report.lastCheckedAt);
+export { isQuiet, mayHaveStopped, quietLimit } from "@durablehooks/api/Canary";
 
 /** How many scenarios have any event wrong, of how many. */
 export const scenariosWrong = (

@@ -1,6 +1,7 @@
 /**
  * The notifier Worker: it takes notices off their queue, looks up what each
- * needs to read well, words it and posts it to Slack (docs/notices.md).
+ * needs to read well, words it and posts it to Slack; and on a schedule it
+ * checks the service and says what it found (docs/notices.md).
  *
  * A queue consumer, as the dispatcher and the meter are, and the only
  * Worker that reads the Slack settings (`DURABLEHOOKS_SLACK_WEBHOOK_URL`
@@ -9,36 +10,78 @@
  * webhook. With neither set it posts nothing, logs what it would have
  * posted, and acknowledges each notice.
  *
- * It binds the control database for its lookups, through tenancy's ports
- * (`DirectoryFacts.ts`): a creator's workspaces, an environment and its
- * workspace, a person's address, an API key's environment. Reads only.
- * And the stack gives it the control plane's address (`ControlPlane.ts`),
- * so a notice of what an operator did links to it.
+ * It binds the control database, through tenancy's ports, for its
+ * lookups (`DirectoryFacts.ts`: a creator's workspaces, an environment
+ * and its workspace, a person's address, an API key's environment) and its
+ * checks (accounts made by domain, how many there are, the operator log),
+ * and for one table of its own, `notice_cooldowns`, what it has said of
+ * each thing its checks found. And the stack gives it the control plane's
+ * address (`ControlPlane.ts`), so a notice of what an operator did links
+ * to it.
+ *
+ * Its scheduled jobs (`Jobs.ts`, cron triggers in UTC) read more:
+ *
+ * - the Usage database, the ledger, through `UsageReads` (docs/usage.md),
+ *   for the digest and the spikes, storage and reports not recorded;
+ * - the operators' list, `DURABLEHOOKS_OPERATORS`, bound read-only as the
+ *   admin and API Workers bind it (`adapters/secrets-store`), to say when
+ *   it cannot be read;
+ * - the canary, with `DURABLEHOOKS_CANARY_URL` and
+ *   `DURABLEHOOKS_CANARY_TOKEN`, as the admin Worker reads it
+ *   (`@durablehooks/api/CanaryClient`), to say when it has stopped. Neither
+ *   set is no canary, and nothing to say about one.
+ *
+ * Findings are posted from the job itself; the digest goes on the notices
+ * queue, which this Worker also sends to, and comes back to it there.
  *
  * Batches of up to ten, gathered for at most five seconds: notices are
  * few, and a few seconds late is still news. They are posted one at a
  * time, since Slack takes about one message a second on a webhook. What
  * becomes of each message, and how often one is tried again, is decided
- * in `Messages.ts`; this file joins it to the queue, Slack and the
- * directory. It serves nothing: no address reaches it.
+ * in `Messages.ts`; this file joins it to the queue, Slack, the databases
+ * and the schedule. It serves nothing: no address reaches it but, under
+ * `alchemy dev` and the tests, the local runtime's route that runs a cron
+ * trigger by hand.
+ *
+ * Everything is built here, once per isolate. Nothing kept between runs
+ * holds work in flight (AGENTS.md, "A request never waits on work another
+ * request started"): the operators' list keeps only a list it finished
+ * reading.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as CanaryClient from "@durablehooks/api/CanaryClient";
+import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
-import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
+import * as CooldownRepositoryD1 from "@durablehooks/d1/CooldownRepositoryD1";
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
+import * as LedgerRepositoryD1 from "@durablehooks/d1/LedgerRepositoryD1";
+import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepositoryD1";
 import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
+import { UsageDatabase } from "@durablehooks/d1/UsageDatabase";
+import * as UsageDatabaseResource from "@durablehooks/d1/UsageDatabaseResource";
 import * as WorkspaceDirectoryRepositoryD1 from "@durablehooks/d1/WorkspaceDirectoryRepositoryD1";
 import * as WorkspaceRepositoryD1 from "@durablehooks/d1/WorkspaceRepositoryD1";
+import { Alerting } from "@durablehooks/notices/application/Alerting";
 import { Announcer } from "@durablehooks/notices/application/Announcer";
+import { Notices } from "@durablehooks/notices/application/Notices";
 import { NoticeQueue } from "@durablehooks/notices-queue/NoticeQueueResource";
+import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
+import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
 import * as SlackSettings from "@durablehooks/slack/SlackSettings";
 import * as SlackWebhooks from "@durablehooks/slack/SlackWebhooks";
+import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
+import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
+import { OperatorLogRepository } from "@durablehooks/tenancy/application/OperatorLogRepository";
+import { PeopleRepository } from "@durablehooks/tenancy/application/PeopleRepository";
+import { WorkspaceDirectoryRepository } from "@durablehooks/tenancy/application/WorkspaceDirectoryRepository";
+import { UsageReads } from "@durablehooks/usage/application/UsageReads";
 import { Effect, Layer, Stream } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import * as ControlPlane from "./ControlPlane.ts";
 import * as DirectoryFacts from "./DirectoryFacts.ts";
+import * as Jobs from "./Jobs.ts";
 import * as Messages from "./Messages.ts";
 
 /** How the queue is consumed: see this file's comment and `Messages.ts`. */
@@ -56,47 +99,75 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
     // Read here, where Alchemy binds them; a value that will not do stops
     // the stack when it is planned.
     const slack = yield* SlackSettings.settings;
+    const canary = yield* CanaryClient.settings;
     const control = yield* ControlDatabaseResource.bind;
+    const usage = yield* UsageDatabaseResource.bind;
+    const operators = yield* OperatorListSecret.bind;
+    // The digest is sent to the queue this Worker takes notices off.
+    const notices = yield* QueuedNotices.bind;
     // Where the control plane is, bound by the stack: none while it is
     // planned, and then notices link to nothing.
     const controlPlane = yield* ControlPlane.adminOrigin;
 
-    // Built here, once per isolate.
-    const announcer = yield* Effect.gen(function* () {
-      return yield* Announcer;
-    }).pipe(
+    // The directory, read only, and the notifier's own table. It never
+    // makes a workspace, so it is given no way to.
+    const directory = Layer.mergeAll(
+      WorkspaceRepositoryD1.layer({
+        create: () => Effect.fail("the notifier does not make workspaces"),
+      }),
+      EnvironmentRepositoryD1.layer,
+      WorkspaceDirectoryRepositoryD1.layer,
+      PeopleRepositoryD1.layer,
+      ApiKeyRepositoryD1.layer,
+      OperatorLogRepositoryD1.layer,
+      CooldownRepositoryD1.layer,
+    ).pipe(
+      Layer.provide(Layer.succeed(ControlDatabase, control)),
+      Layer.provide(SecureRandom.layerWebCrypto),
+    );
+
+    const announcer = Announcer.layer.pipe(
+      Layer.provide(
+        SlackWebhooks.layer(slack).pipe(Layer.provide(FetchHttpClient.layer)),
+      ),
+      Layer.provide(DirectoryFacts.layer(controlPlane)),
+    );
+
+    const services = yield* Effect.context<
+      | Announcer
+      | Alerting
+      | Notices
+      | UsageReads
+      | OperatorList
+      | CanaryClient.Canary
+      | PeopleRepository
+      | WorkspaceDirectoryRepository
+      | EnvironmentRepository
+      | OperatorLogRepository
+    >().pipe(
       Effect.provide(
-        Announcer.layer.pipe(
-          Layer.provide(
-            SlackWebhooks.layer(slack).pipe(
-              Layer.provide(FetchHttpClient.layer),
-            ),
+        Layer.mergeAll(
+          announcer,
+          Alerting.layer.pipe(Layer.provide(announcer)),
+          UsageReads.layer.pipe(
+            Layer.provide(LedgerRepositoryD1.layer),
+            Layer.provide(Layer.succeed(UsageDatabase, usage)),
           ),
-          Layer.provide(
-            DirectoryFacts.layer(controlPlane).pipe(
-              // The notifier only reads the directory: it never makes a
-              // workspace, so it is given no way to.
-              Layer.provide(
-                Layer.mergeAll(
-                  WorkspaceRepositoryD1.layer({
-                    create: () =>
-                      Effect.fail("the notifier does not make workspaces"),
-                  }),
-                  EnvironmentRepositoryD1.layer,
-                  WorkspaceDirectoryRepositoryD1.layer,
-                  PeopleRepositoryD1.layer,
-                  ApiKeyRepositoryD1.layer,
-                ),
-              ),
-              Layer.provide(Layer.succeed(ControlDatabase, control)),
-              Layer.provide(SecureRandom.layerWebCrypto),
-            ),
+          Layer.succeed(Notices, notices),
+          Layer.succeed(OperatorList, operators),
+          CanaryClient.Canary.layer(canary).pipe(
+            Layer.provide(FetchHttpClient.layer),
           ),
-        ),
+        ).pipe(Layer.provideMerge(directory)),
       ),
     );
 
-    const handle = Messages.make({ announce: announcer.announce });
+    const handle = Messages.make({
+      announce: (notice) =>
+        Effect.flatMap(Announcer, (announcer) =>
+          announcer.announce(notice),
+        ).pipe(Effect.provideContext(services)),
+    });
 
     yield* Cloudflare.Queues.consumeQueueMessages(
       queue,
@@ -104,9 +175,23 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
       (messages) => messages.pipe(Stream.runForEach(handle)),
     );
 
+    // Each job logs its own failures: the event source would swallow them.
+    yield* Cloudflare.Workers.cron(Jobs.schedules.everyFiveMinutes, () =>
+      Jobs.everyFiveMinutes.pipe(Effect.provideContext(services)),
+    );
+    yield* Cloudflare.Workers.cron(Jobs.schedules.hourly, () =>
+      Jobs.hourly.pipe(Effect.provideContext(services)),
+    );
+    yield* Cloudflare.Workers.cron(Jobs.schedules.daily, () =>
+      Jobs.daily.pipe(Effect.provideContext(services)),
+    );
+
     return {};
   }).pipe(
     Effect.provide(Cloudflare.Queues.EventSourceLive),
+    Effect.provide(Cloudflare.Workers.CronEventSourceLive),
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
+    Effect.provide(Cloudflare.SecretsStore.ReadSecretBinding),
+    Effect.provide(Cloudflare.Queues.WriteQueueBinding),
   ),
 ) {}
