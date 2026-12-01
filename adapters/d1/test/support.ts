@@ -17,6 +17,8 @@ import {
   EnvironmentStoreUnavailable,
 } from "@durablehooks/tenancy/application/EnvironmentStore";
 import { Find } from "@durablehooks/tenancy/application/Find";
+import { InvitationMails } from "@durablehooks/tenancy/application/InvitationMails";
+import { Mailer, MailNotSent } from "@durablehooks/tenancy/application/Mailer";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
 import { OperatorLogRepository } from "@durablehooks/tenancy/application/OperatorLogRepository";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
@@ -28,6 +30,7 @@ import { SecretsKeyRotation } from "@durablehooks/tenancy/application/SecretsKey
 import { TenantDirectory } from "@durablehooks/tenancy/application/TenantDirectory";
 import { WorkspaceRepository } from "@durablehooks/tenancy/application/WorkspaceRepository";
 import { Workspaces } from "@durablehooks/tenancy/application/Workspaces";
+import type { AccountMail } from "@durablehooks/tenancy/domain/AccountMail";
 import type {
   KeyInUse,
   NotAskedReason,
@@ -49,6 +52,8 @@ import { Digest, SecureRandom } from "effect/crypto";
 import * as ApiKeyRepositoryD1 from "../src/ApiKeyRepositoryD1.ts";
 import { ControlDatabase } from "../src/ControlDatabase.ts";
 import * as EnvironmentRepositoryD1 from "../src/EnvironmentRepositoryD1.ts";
+import * as InvitationMailRepositoryD1 from "../src/InvitationMailRepositoryD1.ts";
+import * as InvitedAddressesD1 from "../src/InvitedAddressesD1.ts";
 import * as OperatorLogRepositoryD1 from "../src/OperatorLogRepositoryD1.ts";
 import * as PeopleRepositoryD1 from "../src/PeopleRepositoryD1.ts";
 import * as SignUpAllowlistRepositoryD1 from "../src/SignUpAllowlistRepositoryD1.ts";
@@ -67,6 +72,7 @@ const authTables = [
   `create table "session" ("id" text not null primary key, "expiresAt" date not null, "token" text not null unique, "createdAt" date not null, "updatedAt" date not null, "ipAddress" text, "userAgent" text, "userId" text not null references "user" ("id") on delete cascade, "activeOrganizationId" text)`,
   `create table "organization" ("id" text not null primary key, "name" text not null, "slug" text not null unique, "logo" text, "createdAt" date not null, "metadata" text)`,
   `create table "member" ("id" text not null primary key, "organizationId" text not null references "organization" ("id") on delete cascade, "userId" text not null references "user" ("id") on delete cascade, "role" text not null, "createdAt" date not null)`,
+  `create table "invitation" ("id" text not null primary key, "organizationId" text not null references "organization" ("id") on delete cascade, "email" text not null, "role" text, "status" text not null, "expiresAt" date not null, "createdAt" date not null, "inviterId" text not null references "user" ("id") on delete cascade)`,
 ];
 
 /** A fresh control database with our migrations applied, and nothing in it. */
@@ -109,9 +115,26 @@ export const signInSystem = {
     readonly email: string;
     readonly name?: string;
     readonly at: number;
+    readonly confirmed?: boolean;
   }) =>
     run(
-      sql`insert into "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") values (${input.id}, ${input.name ?? input.id}, ${input.email}, 0, ${stored(input.at)}, ${stored(input.at)})`,
+      sql`insert into "user" ("id", "name", "email", "emailVerified", "createdAt", "updatedAt") values (${input.id}, ${input.name ?? input.id}, ${input.email}, ${input.confirmed === true ? 1 : 0}, ${stored(input.at)}, ${stored(input.at)})`,
+    ),
+  /** Confirms an account's address, as entering its code does. */
+  confirm: (userId: string) =>
+    run(sql`update "user" set "emailVerified" = 1 where "id" = ${userId}`),
+  invitation: (input: {
+    readonly id: string;
+    readonly organizationId: string;
+    readonly email: string;
+    readonly role: string;
+    readonly inviterId: string;
+    readonly at: number;
+    readonly expiresAt: number;
+    readonly status?: string;
+  }) =>
+    run(
+      sql`insert into "invitation" ("id", "organizationId", "email", "role", "status", "expiresAt", "createdAt", "inviterId") values (${input.id}, ${input.organizationId}, ${input.email}, ${input.role}, ${input.status ?? "pending"}, ${stored(input.expiresAt)}, ${stored(input.at)}, ${input.inviterId})`,
     ),
   session: (input: {
     readonly id: string;
@@ -185,6 +208,15 @@ const WorkspacesInMemory = Layer.effect(
             (entry) =>
               entry.owner === userId && entry.workspace.id === workspaceId,
           ),
+        ),
+      roleOf: (userId, workspaceId) =>
+        Effect.map(Ref.get(all), (existing) =>
+          existing.some(
+            (entry) =>
+              entry.owner === userId && entry.workspace.id === workspaceId,
+          )
+            ? Option.some("owner")
+            : Option.none(),
         ),
     });
   }),
@@ -388,8 +420,10 @@ const EnvironmentStoreTest = Layer.effect(
  * real repositories and the real operator log, on one database, with the
  * operators a list says.
  */
-export const controlPlaneLayerWith = (
+export const controlPlaneLayerWith = <R = never>(
   operatorList: Layer.Layer<OperatorList>,
+  /** What sends invitation mail, if the deployment sends mail. */
+  mail: Layer.Layer<never, never, ControlDatabase | R> = Layer.empty,
 ) =>
   Layer.mergeAll(
     SignUpAllowlist.layer(configuredAllowlist),
@@ -409,13 +443,57 @@ export const controlPlaneLayerWith = (
         OperatorLogRepositoryD1.layer,
         EnvironmentRepositoryD1.layer,
         ApiKeyRepositoryD1.layer,
+        InvitedAddressesD1.layer,
         EnvironmentStoreTest,
+        mail,
       ),
     ),
     Layer.provideMerge(TestStore.layer),
     Layer.provideMerge(TestDatabaseWithSignIn),
     Layer.provide(SecureRandom.layerWebCrypto),
   );
+
+/** A mailer that records each mail, and refuses while it is told to. */
+export class Outbox extends Context.Service<
+  Outbox,
+  {
+    readonly sent: Ref.Ref<ReadonlyArray<AccountMail>>;
+    readonly refusing: Ref.Ref<boolean>;
+  }
+>()("@durablehooks/d1/test/Outbox") {
+  static readonly layer = Layer.effect(
+    Outbox,
+    Effect.all({
+      sent: Ref.make<ReadonlyArray<AccountMail>>([]),
+      refusing: Ref.make(false),
+    }),
+  );
+
+  /** The `Mailer`, into this outbox. */
+  static readonly mailer = Layer.effect(
+    Mailer,
+    Effect.gen(function* () {
+      const { sent, refusing } = yield* Outbox;
+      return Mailer.of({
+        send: (mail) =>
+          Effect.gen(function* () {
+            if (yield* Ref.get(refusing)) {
+              return yield* new MailNotSent({ reason: "the sender refused" });
+            }
+            yield* Ref.update(sent, (mails) => [...mails, mail]);
+          }),
+      });
+    }),
+  );
+}
+
+/** Where the links in invitations lead, in these tests. */
+export const dashboard = "https://www.example.test";
+
+/** Invitation mail, into the `Outbox`, counted in the test's database. */
+export const invitationMailLayer = InvitationMails.layer(dashboard).pipe(
+  Layer.provide([InvitationMailRepositoryD1.layer, Outbox.mailer]),
+);
 
 /** The control plane, with the operators in `operatorsList`. */
 export const controlPlaneLayer = controlPlaneLayerWith(

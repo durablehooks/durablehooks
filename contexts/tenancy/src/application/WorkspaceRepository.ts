@@ -4,7 +4,7 @@
  * stores nothing about them itself.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { Context, type Effect } from "effect";
+import { Context, type Effect, type Option } from "effect";
 import type { Member } from "../domain/Member.ts";
 import type { UserId } from "../domain/UserId.ts";
 import type {
@@ -37,5 +37,14 @@ export class WorkspaceRepository extends Context.Service<
       userId: UserId,
       workspaceId: WorkspaceId,
     ) => Effect.Effect<boolean, PersistenceError>;
+
+    /**
+     * A person's role in a workspace, as the sign-in system stores it, or
+     * `None` if they are not a member.
+     */
+    readonly roleOf: (
+      userId: UserId,
+      workspaceId: WorkspaceId,
+    ) => Effect.Effect<Option.Option<string>, PersistenceError>;
   }
 >()("@durablehooks/tenancy/application/WorkspaceRepository") {}

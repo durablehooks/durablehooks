@@ -77,8 +77,16 @@ export const Outcome = Schema.Literals([
 ]);
 export type Outcome = typeof Outcome.Type;
 
-/** The action every sign-in to the control plane is recorded as. */
+/** The action a sign-in to the control plane with a password is recorded as. */
 export const signIn = ActionName.make("operator.sign-in");
+
+/** The action a sign-in to the control plane with a passkey is recorded as. */
+export const passkeySignIn = ActionName.make("operator.passkey-sign-in");
+
+/** How an operator signed in, and the action each way is recorded as. */
+export type SignInWay = "password" | "passkey";
+export const signInAction = (way: SignInWay): ActionName =>
+  way === "passkey" ? passkeySignIn : signIn;
 
 export class OperatorAction extends Schema.Class<OperatorAction>(
   "@durablehooks/tenancy/OperatorAction",

@@ -12,9 +12,8 @@
  * with sign-in off there is nothing to sign in to (README: the local stack
  * runs with sign-in off, and commands work without it).
  *
- * "Sign-in has no email. Addresses are not verified and a password cannot
- * be reset" (docs/definition.md, "Known gaps"): asking for a reset is an
- * expected failure.
+ * Resetting a forgotten password, which the stack's mail makes possible,
+ * is `sign-in-page.test.ts`'s, in Chrome.
  */
 import { expect } from "bun:test";
 import { existsSync } from "node:fs";
@@ -23,7 +22,7 @@ import { Effect, Schema } from "effect";
 import * as Browser from "../../support/Browser.ts";
 import * as Dh from "../../support/Dh.ts";
 import * as Http from "../../support/Http.ts";
-import { gap, journey } from "../../support/Journey.ts";
+import { journey } from "../../support/Journey.ts";
 import { HostedStack, OpenStack } from "../../support/LocalStack.ts";
 import * as Owner from "../../support/Owner.ts";
 
@@ -195,25 +194,4 @@ journey(
     expect(result.stderr).not.toContain("/device?user_code=");
     expect(existsSync(join(dh.configDir, "credentials.json"))).toBe(false);
   }),
-);
-
-journey(
-  "a person who has forgotten their password can ask for a reset",
-  Effect.gen(function* () {
-    const hosted = yield* HostedStack;
-    const { email } = yield* owner;
-    const asked = yield* Http.send(
-      "POST",
-      `${hosted.apiUrl}/api/auth/request-password-reset`,
-      {
-        headers: { origin: hosted.apiUrl },
-        json: { email, redirectTo: "/device" },
-      },
-    );
-    yield* gap(() => expect(asked.status).toBe(200));
-  }),
-  {
-    failing:
-      "known gap: it answers 400 `Reset password isn't enabled` (RESET_PASSWORD_DISABLED)",
-  },
 );

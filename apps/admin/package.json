@@ -16,6 +16,7 @@
     "@durablehooks/api-worker": "workspace:*",
     "@durablehooks/d1": "workspace:*",
     "@durablehooks/delivery": "workspace:*",
+    "@durablehooks/email": "workspace:*",
     "@durablehooks/environment": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/secrets-store": "workspace:*",

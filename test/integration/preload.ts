@@ -21,6 +21,12 @@
  * remembered, and when the run ends, what those names own is removed, if it
  * was not there when the run began. Nothing that existed before the run is
  * touched: `.alchemy/local` also holds the owner's own dev stage.
+ *
+ * Mail is the exception to finding things by name: the local mail
+ * simulator writes every message to one folder, whatever the stage, with
+ * nothing in a file to say which stage wrote it (`StageFiles.mails`). So
+ * every mail file written while the run lasted is removed when it ends,
+ * with the folders it made; mail that was there before is kept.
  */
 import { afterAll, beforeEach } from "bun:test";
 import { rmSync } from "node:fs";
@@ -62,6 +68,7 @@ for (const name of [
 
 const stage = defaultStage();
 const before = Effect.runSync(StageFiles.listing);
+const mailsBefore = StageFiles.mails();
 const seen = StageFiles.noNames();
 
 beforeEach(() => {
@@ -74,6 +81,13 @@ afterAll(() => {
     (path) => now.has(path) && !before.has(path),
   );
   for (const path of added) {
+    rmSync(path, { recursive: true, force: true });
+  }
+  // Deepest first, so a folder is removed after the files in it.
+  const mailed = [...StageFiles.mails()]
+    .filter((path) => !mailsBefore.has(path))
+    .sort((a, b) => b.length - a.length);
+  for (const path of mailed) {
     rmSync(path, { recursive: true, force: true });
   }
 });

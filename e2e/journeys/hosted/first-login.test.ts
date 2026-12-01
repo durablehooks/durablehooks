@@ -3,7 +3,8 @@
  *
  * As documented (README, "Against a deployed stack"; docs/definition.md,
  * "First login"): `dh login` prints an address with a code, the person
- * creates their account on that page and approves, and the first login
+ * creates their account on that page, enters the code mailed to
+ * their address, and approves, and the first login
  * creates a workspace, Personal, with an environment, production, and
  * selects it. After that, commands need no flags. It says where to send
  * webhooks, host and all (docs/definition.md, "Worker addresses").
@@ -44,10 +45,15 @@ journey(
     );
     expect(printed).toBe(`${hosted.apiUrl}/device?user_code=${userCode}`);
 
-    // The person creates their account there, and approves the code.
+    // The person creates their account there, confirms their address with
+    // the code mailed to it, which signs them in, and approves the code.
     const browser = yield* Browser.make(hosted.apiUrl);
-    const signedUp = yield* browser.signUp({ name: "Owner", email, password });
-    expect(signedUp.status).toBe(200);
+    const confirmed = yield* Browser.signUpConfirmed(browser, {
+      name: "Owner",
+      email,
+      password,
+    });
+    expect(confirmed.status).toBe(200);
     const claimed = yield* browser.claim(userCode);
     expect(claimed).toMatchObject({
       status: 200,

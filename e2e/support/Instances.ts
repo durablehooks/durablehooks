@@ -19,7 +19,7 @@
  * must not reuse each other's accounts. So it is started with a pool of
  * addresses, and runs take them in order through a counter kept beside the
  * file (`accounts`), under a lock, so concurrent workers and consecutive
- * runs never hand out the same one. The pool is `poolSize` addresses; most
+ * runs never hand out the same one. The pool is `poolSize` addresses, each carrying the stage's name; most
  * hosted journeys share one account per worker and make environments
  * instead (`Owner.ts`), so a run takes a handful. When the pool runs out,
  * restart `e2e:up`: a new stage has a new database and a fresh pool.
@@ -57,8 +57,12 @@ const accountsFile = join(Repository.ledger, "accounts.json");
 /** How many addresses the hosted stack of a set of instances allows. */
 export const poolSize = 2000;
 
-export const address = (n: number) =>
-  `person-${String(n + 1).padStart(4, "0")}@example.com`;
+/**
+ * The `n`th address of a hosted stage's pool, which carries the stage's
+ * name, so the mail to it is the stage's alone (`LocalStack.addressFor`).
+ */
+export const address = (stage: string, n: number) =>
+  LocalStack.addressFor(stage, `person-${String(n + 1).padStart(4, "0")}`);
 
 const StackRecord = Schema.Struct({
   stage: Schema.String,
@@ -202,7 +206,8 @@ export const start = Effect.gen(function* () {
   // Claimed first, so released last: after the stacks have stopped.
   yield* Effect.acquireRelease(claim(runner), () => Effect.sync(removeOwn));
   const acme = yield* Layer.buildWithScope(Acme.local, scope);
-  const pool = Array.from({ length: poolSize }, (_, n) => address(n));
+  const pool = (stage: string) =>
+    Array.from({ length: poolSize }, (_, n) => address(stage, n));
   const [open, hosted] = yield* Effect.all(
     [
       LocalStack.start({ signIn: false }),

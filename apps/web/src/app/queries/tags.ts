@@ -24,3 +24,16 @@ export const RoutingTag = Query.Tag("routing");
  * removed changes them, and so does a held request checked again.
  */
 export const VerificationTag = Query.Tag("verification");
+/**
+ * Invitations to a workspace: those it has pending, and the one a person
+ * was sent. Inviting, sending again, revoking, accepting and declining
+ * change them.
+ */
+export const InvitationsTag = Query.Tag("invitations");
+/** The signed-in person's own passkeys. */
+export const PasskeysTag = Query.Tag("passkeys");
+/**
+ * How the deployment signs people in. It changes only with a deploy, so
+ * only a screen that could not read it asks again.
+ */
+export const SignInMethodsTag = Query.Tag("sign-in-methods");

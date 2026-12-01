@@ -1,7 +1,9 @@
 /**
  * An owner of a hosted account, for the hosted journeys that are not about
  * signing in: a new allowlisted address, an account made through the
- * sign-in system's own endpoint, and what a first login leaves (the
+ * sign-in system's own endpoints (signed up, then confirmed with the code
+ * mailed to the address, which gives the session), and what a first login
+ * leaves (the
  * workspace Personal with its environment production), made through the
  * API.
  *
@@ -119,8 +121,12 @@ export const signUp: Effect.Effect<Owner, never, WorldServices> = Effect.gen(
     const hosted = yield* HostedStack;
     const email = yield* (yield* Accounts).next;
     const browser = yield* Browser.make(hosted.apiUrl);
-    const signedUp = yield* browser.signUp({ name: "Owner", email, password });
-    const { token } = yield* decode(Token, signedUp.status, signedUp.body);
+    const confirmed = yield* Browser.signUpConfirmed(browser, {
+      name: "Owner",
+      email,
+      password,
+    });
+    const { token } = yield* decode(Token, confirmed.status, confirmed.body);
     const api = (
       method: "GET" | "POST" | "PUT" | "DELETE",
       path: string,

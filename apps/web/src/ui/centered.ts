@@ -65,3 +65,22 @@ export const CenteredNote = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
 /** The classes of a button that reads as a link in the column's running text. */
 export const textLink =
   "cursor-pointer text-muted-foreground underline underline-offset-2 transition-colors duration-150 hover:text-foreground";
+
+/**
+ * A rule across the column with a word in its middle, such as "or",
+ * between two ways of doing one thing.
+ */
+export const CenteredDivider = <Msg>(
+  h: Html.H<Msg>,
+  word: string,
+  options: ClassOption = {},
+) =>
+  h.div
+    .class(
+      cn(
+        "my-4 flex items-center gap-3 text-xs text-faint-foreground",
+        "before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border",
+        options.class,
+      ),
+    )
+    .children(word);

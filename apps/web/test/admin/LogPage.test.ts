@@ -73,6 +73,8 @@ describe("Actions", () => {
             "operator.sign-in",
             "sign-up.allow",
             "sign-up.disallow",
+            "sign-up.invite",
+            "sign-up.invite-again",
             "person.end-sessions",
             "person.disable",
             "person.enable",
@@ -88,6 +90,14 @@ describe("Actions", () => {
           "sign-up.allow": { text: "Allow an address to sign up", known: true },
           "sign-up.disallow": {
             text: "Stop an address signing up",
+            known: true,
+          },
+          "sign-up.invite": {
+            text: "Mail an address that it may sign up",
+            known: true,
+          },
+          "sign-up.invite-again": {
+            text: "Mail an address again that it may sign up",
             known: true,
           },
           "person.end-sessions": {

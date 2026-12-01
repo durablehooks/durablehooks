@@ -1,6 +1,7 @@
 /**
  * Every 503 the API Worker answers says when to try again, whichever route
- * answered it, and nothing else is touched.
+ * answered it, and so does a limit's 429, with the wait Better Auth gave;
+ * nothing else is touched.
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { ServiceUnavailable } from "@durablehooks/api/Api";
@@ -27,6 +28,14 @@ const app = HttpRouter.toWebHandler(
       HttpServerResponse.empty({
         status: 503,
         headers: { "retry-after": "30" },
+      }),
+    ),
+    HttpRouter.add(
+      "GET",
+      "/limited",
+      HttpServerResponse.empty({
+        status: 429,
+        headers: { "x-retry-after": "42" },
       }),
     ),
     HttpRouter.add("GET", "/up", HttpServerResponse.text("ok")),
@@ -66,6 +75,12 @@ describe("RetryAfter", () => {
   test("a 503 that already says when is left to say it", async () => {
     const response = await get("/says");
     expect(response.headers.get("retry-after")).toBe("30");
+  });
+
+  test("a limit's 429 says the wait Better Auth gave, as Retry-After", async () => {
+    const response = await get("/limited");
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("42");
   });
 
   test("anything else is not told to try again", async () => {

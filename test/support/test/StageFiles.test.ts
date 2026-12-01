@@ -199,3 +199,27 @@ describe("unclaimedSince", () => {
     expect(StageFiles.unclaimedSince(Date.now() + 60_000, root)).toEqual([]);
   });
 });
+
+describe("mails", () => {
+  test("lists the mail folder and everything in it, and nothing else", () => {
+    file("local/email/text/one.txt", "a code");
+    file("local/email/html/one.html", "<p>a code</p>");
+    folder("local/cache/durablehooks-api-mine1");
+
+    const found = [...StageFiles.mails(root)]
+      .map((path) => path.slice(root.length + 1))
+      .sort();
+
+    expect(found).toEqual([
+      "local/email",
+      "local/email/html",
+      "local/email/html/one.html",
+      "local/email/text",
+      "local/email/text/one.txt",
+    ]);
+  });
+
+  test("is empty while nothing has been mailed", () => {
+    expect(StageFiles.mails(root).size).toBe(0);
+  });
+});

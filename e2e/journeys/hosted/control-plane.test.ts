@@ -3,7 +3,9 @@
  * ordinary account cannot sign in there, and is told exactly what a wrong
  * password is told, so the door does not say who is an operator. The
  * operator signs in, is shown the control plane, which opens on the
- * Overview of every tenant, finds their own sign-in in the operator log, lets a new address sign up, which can then make an
+ * Overview of every tenant, finds their own sign-in in the operator log,
+ * lets a new address sign up, which is mailed a link that opens the
+ * dashboard's sign-up with the address filled in and can then make an
  * account on the public site, and signs out.
  *
  * The documented promises: the control plane is its own Worker on its own
@@ -15,11 +17,12 @@
  * a few minutes behind at most, which the stacks here make a second
  * (docs/usage.md, "What reads it").
  *
- * The hosted stack's operator is `operator@example.test`
+ * The hosted stack's operator is `operator+<stage>@example.test`
  * (`support/LocalStack.ts`), on no sign-up list: an operator's address may
  * always sign up (docs/definition.md, "Sign-up"). An operator is an
- * ordinary account, so it is made the way any account is, once: on a stack
- * that outlives runs it is already there.
+ * ordinary account, so it is made the way any account is, once, its
+ * address confirmed with the code mailed to it: on a stack that outlives
+ * runs it is already there.
  *
  * The second journey is what an operator does about a tenant: they open
  * the Overview, and see the tenant's webhook counted on its workspace's
@@ -48,6 +51,15 @@
  * version, which the log keeps with the reason (docs/signatures.md, "The
  * secrets key's life").
  *
+ * The last two are passkeys (docs/definition.md, "Passkeys"): the operator
+ * adds one in the dashboard's Settings, signs out there, and signs in to
+ * the control plane with the passkey alone, which the log records as a
+ * passkey's sign-in; a tenant's passkey, made the same way, is answered as
+ * any passkey that did not work, and leaves no session on the control
+ * plane. Locally a cookie reaches every port of `localhost`, so each signs
+ * out of the dashboard before opening the control plane, and each is one
+ * Chrome throughout, since its passkey is that browser's.
+ *
  * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
  * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
@@ -59,32 +71,54 @@ import * as Chrome from "../../support/Chrome.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import * as Http from "../../support/Http.ts";
 import {
+  addPasskey,
   fontOrigins,
   inChrome,
   press,
+  signInToDashboard,
+  signOut,
   submit,
 } from "../../support/InChrome.ts";
 import {
   attemptsUntilFailed,
   HostedStack,
-  operatorAddress,
+  addressFor,
+  operatorAddress as operatorOf,
 } from "../../support/LocalStack.ts";
+import * as Mailbox from "../../support/Mailbox.ts";
 import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
 
 const owner = Owner.once();
 
-/** The operator's account, made unless a run before this one made it. */
+/**
+ * The operator's account, made unless a run before this one made it, and
+ * its address confirmed with the code mailed to it, as any account's is.
+ * Made once for the file: its journeys run at once, and one code confirms
+ * the address.
+ */
 const operatorAccount = Effect.gen(function* () {
   const hosted = yield* HostedStack;
-  const made = yield* (yield* Browser.make(hosted.apiUrl)).signUp({
+  const email = operatorOf(hosted.name);
+  const browser = yield* Browser.make(hosted.apiUrl);
+  const made = yield* browser.signUp({
     name: "Operator",
-    email: operatorAddress,
+    email,
     password: Owner.password,
   });
-  // 422 is the sign-in system's "that account already exists".
-  expect([200, 422]).toContain(made.status);
-});
+  // A sign-up answers the same whether or not the account was there.
+  expect(made.status).toBe(200);
+  const signedIn = yield* browser.signIn({ email, password: Owner.password });
+  if (signedIn.status !== 200) {
+    // Not confirmed yet: the sign-up, or this sign-in, mailed the code.
+    const confirmed = yield* browser.confirmEmail({
+      email,
+      code: yield* Mailbox.code(email, "confirm"),
+      password: Owner.password,
+    });
+    expect(confirmed.status).toBe(200);
+  }
+}).pipe(Effect.cached, Effect.runSync);
 
 /** Signs the operator in to the control plane, on a page of its own. */
 const operatorPage = (chromePath: string) =>
@@ -94,7 +128,10 @@ const operatorPage = (chromePath: string) =>
     const page = yield* Chrome.launch(chromePath);
     yield* page.navigate(`${hosted.adminUrl}/`);
     yield* page.says("Sign in to the control plane");
-    yield* submit(page, { email: operatorAddress, password: Owner.password });
+    yield* submit(page, {
+      email: operatorOf(hosted.name),
+      password: Owner.password,
+    });
     yield* page.says("Every tenant at once", "30 seconds");
     return page;
   });
@@ -187,7 +224,7 @@ inChrome(
       const asTenant = yield* tryToSignIn(page, tenant.email, Owner.password);
       const wrongPassword = yield* tryToSignIn(
         page,
-        operatorAddress,
+        operatorOf(hosted.name),
         "not the password",
       );
       expect(asTenant).toBe(wrongPassword);
@@ -196,7 +233,10 @@ inChrome(
       // The operator signs in, and is shown the control plane.
       yield* page.navigate(`${hosted.adminUrl}/`);
       yield* page.says("Sign in to the control plane");
-      yield* submit(page, { email: operatorAddress, password: Owner.password });
+      yield* submit(page, {
+        email: operatorOf(hosted.name),
+        password: Owner.password,
+      });
       // It opens on the Overview, at the root, with the tabs beside it.
       yield* page.says("Every tenant at once", "30 seconds");
       yield* page.says("Control plane");
@@ -207,10 +247,16 @@ inChrome(
       // The log has that sign-in, which succeeded.
       yield* page.click('a[href="/log"]');
       yield* page.says("Everything done in the control plane");
-      yield* logRow(page, "Sign in", operatorAddress, "Succeeded");
+      yield* logRow(page, "Sign in", operatorOf(hosted.name), "Succeeded");
 
       // An address nobody has allowed cannot make an account...
-      const invited = `invited-${yield* Names.word(8)}@example.test`;
+      // The stage's own address, so the mail its sign-up sends is the
+      // stage's, and is removed with it.
+      const invited = addressFor(
+        hosted.name,
+        `invited-${yield* Names.word(8)}`,
+        "example.test",
+      );
       const site = yield* Browser.make(hosted.webUrl);
       const account = {
         name: "Invited",
@@ -228,12 +274,38 @@ inChrome(
         "[data-slot=allow-form]",
       );
       yield* page.says(`${invited} can now create an account.`);
-      yield* page.says(`Added by ${operatorAddress}`);
+      // This stack sends mail, so the address is mailed a link to sign up,
+      // and the screen says it went.
+      yield* page.says("A mail with a link to sign up was sent to it.");
+      yield* page.says(`Added by ${operatorOf(hosted.name)}`);
+      yield* page.says("Send the mail again");
+
+      // The mail's link opens the dashboard's sign-up with the address
+      // filled in, in a browser of its own: locally a cookie reaches every
+      // port, and the operator's would sign this one in.
+      const link = yield* Mailbox.link(invited, "sign-up");
+      expect(link).toBe(
+        `${hosted.webUrl}/app/sign-up?email=${encodeURIComponent(invited)}`,
+      );
+      const signUpPage = yield* Chrome.launch(chromePath);
+      yield* signUpPage.navigate(link);
+      yield* signUpPage.says("Create your account");
+      expect(
+        yield* signUpPage.evaluate(
+          `(() => { const input = document.querySelector("form input[name=email]"); return input.readOnly && input.value; })()`,
+        ),
+      ).toBe(invited);
       expect((yield* site.signUp(account)).status).toBe(200);
 
-      // Which the log records, with the reason given.
+      // Which the log records, with the reason given; beside it, the mail
+      // this stack sent the address.
       yield* page.click('a[href="/log"]');
-      const allowed = yield* logRow(page, invited);
+      yield* logRow(page, invited, "Mail an address that it may sign up");
+      const allowed = yield* logRow(
+        page,
+        invited,
+        "Allow an address to sign up",
+      );
       expect(allowed).toContain("Allow an address to sign up");
       expect(allowed).toContain("Starting on Monday");
 
@@ -553,7 +625,7 @@ inChrome(
       yield* answer(page, "Card declined three times");
       yield* page.shows("[data-slot=suspended-banner]");
       yield* page.says(
-        `By ${operatorAddress}: Card declined three times`,
+        `By ${operatorOf(hosted.name)}: Card declined three times`,
         "30 seconds",
       );
       const history = yield* page.shows("[data-slot=history]", "30 seconds");
@@ -655,4 +727,86 @@ inChrome(
         "Checking the rotation",
       );
     }),
+);
+
+inChrome(
+  "an operator who added a passkey in the dashboard signs in to the control plane with it alone",
+  (chromePath) =>
+    Effect.gen(function* () {
+      const hosted = yield* HostedStack;
+      const email = operatorOf(hosted.name);
+      yield* operatorAccount;
+      const page = yield* Chrome.launch(chromePath);
+      yield* page.addAuthenticator;
+
+      // An operator adds their passkey where anyone does: the dashboard.
+      const environment = yield* signInToDashboard(page, hosted.webUrl, {
+        email,
+        password: Owner.password,
+      });
+      yield* addPasskey(
+        page,
+        hosted.webUrl,
+        environment,
+        `Operator key ${yield* Names.word(6)}`,
+      );
+      yield* signOut(page);
+      yield* page.says("Sign in to Durablehooks");
+
+      // On the control plane, the passkey alone signs them in.
+      yield* page.navigate(`${hosted.adminUrl}/`);
+      yield* page.says("Sign in to the control plane");
+      yield* page.says("Sign in with a passkey");
+      yield* press(page, "Sign in with a passkey");
+      yield* page.says("Every tenant at once", "30 seconds");
+
+      // The log says how they came in.
+      yield* page.click('a[href="/log"]');
+      yield* page.says("Everything done in the control plane");
+      yield* logRow(page, "Sign in with a passkey", email, "Succeeded");
+    }),
+  { timeout: 120_000 },
+);
+
+inChrome(
+  "a tenant's passkey does not get into the control plane, and is told only that it did not work",
+  (chromePath) =>
+    Effect.gen(function* () {
+      const hosted = yield* HostedStack;
+      // A tenant of its own, whose only passkey is this browser's.
+      const tenant = yield* Owner.signUp;
+      const page = yield* Chrome.launch(chromePath);
+      const authenticator = yield* page.addAuthenticator;
+
+      const environment = yield* signInToDashboard(page, hosted.webUrl, {
+        email: tenant.email,
+        password: Owner.password,
+      });
+      yield* addPasskey(
+        page,
+        hosted.webUrl,
+        environment,
+        `Tenant key ${yield* Names.word(6)}`,
+      );
+      expect(yield* authenticator.passkeys).toBe(1);
+      yield* signOut(page);
+      yield* page.says("Sign in to Durablehooks");
+
+      yield* page.navigate(`${hosted.adminUrl}/`);
+      yield* page.says("Sign in to the control plane");
+      yield* page.says("Sign in with a passkey");
+      yield* press(page, "Sign in with a passkey");
+      expect(yield* page.shows("[role=alert]", "30 seconds")).toBe(
+        "That passkey did not work. Try again, or sign in with your password.",
+      );
+
+      // No session was left on the control plane: opened again, it asks to
+      // sign in, not to sign out of an account that is not an operator's.
+      yield* page.navigate(`${hosted.adminUrl}/`);
+      yield* page.says("Sign in to the control plane");
+      expect(yield* page.evaluate("document.body.innerText")).not.toContain(
+        "This account is not an operator",
+      );
+    }),
+  { timeout: 120_000 },
 );

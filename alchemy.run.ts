@@ -15,7 +15,9 @@
  * given the web Worker's address, the admin Worker's and the ingest
  * Worker's, from the `url` Alchemy reports for each (`WebOrigin.ts`,
  * `AdminOrigin.ts`, `IngestOrigin.ts`). Clients ask the API where ingest
- * is; nobody else is told.
+ * is; nobody else is told. On a deployment that sends mail the admin
+ * Worker is given the web Worker's address too (`DashboardOrigin.ts`), for
+ * the link in the mail an operator's sign-up invitation sends.
  *
  * Usage leaves each environment's object on a queue, as reports; the meter
  * Worker writes them to the ledger and tells each object what it holds
@@ -59,6 +61,7 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import AdminWorker from "@durablehooks/admin/AdminWorker";
+import * as DashboardOrigin from "@durablehooks/admin/DashboardOrigin";
 import * as AdminOrigin from "@durablehooks/api-worker/AdminOrigin";
 import ApiWorkerLive, { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
 import * as IngestOrigin from "@durablehooks/api-worker/IngestOrigin";
@@ -130,6 +133,8 @@ export default Alchemy.Stack(
     yield* WebOrigin.bind(api, web.url.as<string>());
     yield* AdminOrigin.bind(api, admin.url.as<string>());
     yield* IngestOrigin.bind(api, ingest.url.as<string>());
+    // Only with mail: the link in an operator's sign-up invitation.
+    yield* DashboardOrigin.bind(admin, web.url.as<string>());
 
     return {
       ingestUrl: ingest.url.as<string>(),

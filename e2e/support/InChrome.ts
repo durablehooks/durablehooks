@@ -7,8 +7,10 @@
  */
 import { test } from "bun:test";
 import { Effect, type Scope } from "effect";
+import { eventually } from "./Eventually.ts";
 import * as Chrome from "./Chrome.ts";
 import { journey, type WorldServices } from "./Journey.ts";
+import * as Mailbox from "./Mailbox.ts";
 
 const chrome = Chrome.find();
 
@@ -18,6 +20,7 @@ export const inChrome = (
   effect: (
     path: string,
   ) => Effect.Effect<void, unknown, WorldServices | Scope.Scope>,
+  options: { readonly timeout?: number } = {},
 ) => {
   if (chrome._tag === "Missing" && Chrome.required()) {
     test(name, () => {
@@ -30,7 +33,10 @@ export const inChrome = (
     chrome._tag === "Missing"
       ? Effect.die(new Error(chrome.reason))
       : effect(chrome.path),
-    { skip: chrome._tag === "Missing" ? chrome.reason : undefined },
+    {
+      skip: chrome._tag === "Missing" ? chrome.reason : undefined,
+      ...(options.timeout === undefined ? {} : { timeout: options.timeout }),
+    },
   );
 };
 
@@ -73,3 +79,64 @@ export const fontOrigins = [
   "https://fonts.googleapis.com",
   "https://fonts.gstatic.com",
 ];
+
+/**
+ * On "Check your email", after signing up or signing in to an account
+ * whose address is not confirmed: reads the code from the newest mail to
+ * the address and enters it, as a person does.
+ */
+export const confirmOnPage = (page: Chrome.Page, email: string) =>
+  Effect.gen(function* () {
+    yield* page.says("Check your email");
+    yield* page.says(email);
+    const code = yield* Mailbox.code(email, "confirm");
+    yield* submit(page, { code });
+  });
+
+/**
+ * Signs in to the dashboard with a password, on its own sign-in page, and
+ * waits for the environment the dashboard opens on: its identifier, read
+ * from the address.
+ */
+export const signInToDashboard = (
+  page: Chrome.Page,
+  webUrl: string,
+  account: { readonly email: string; readonly password: string },
+) =>
+  Effect.gen(function* () {
+    yield* page.navigate(`${webUrl}/app/sign-in`);
+    yield* page.says("Sign in to Durablehooks");
+    yield* submit(page, account);
+    return yield* openedEnvironment(page);
+  });
+
+/** The environment the dashboard has opened on, once it has. */
+export const openedEnvironment = (page: Chrome.Page) =>
+  eventually(
+    Effect.flatMap(page.address, (address) => {
+      const environment = /^\/app\/env\/([^/?]+)/.exec(address)?.[1];
+      return environment === undefined
+        ? Effect.fail(new Error(`the address is ${address}`))
+        : Effect.succeed(environment);
+    }),
+    { what: "the dashboard to open an environment", within: "30 seconds" },
+  );
+
+/**
+ * Adds a passkey in Settings, by name, as a person does: the page's
+ * authenticator makes it (`Chrome.Page.addAuthenticator`).
+ */
+export const addPasskey = (
+  page: Chrome.Page,
+  webUrl: string,
+  environment: string,
+  name: string,
+) =>
+  Effect.gen(function* () {
+    yield* page.navigate(
+      `${webUrl}/app/env/${environment}/settings?section=passkeys`,
+    );
+    yield* page.says("Yours alone, in every workspace you are in.");
+    yield* submit(page, { name }, "[data-slot=new-passkey-form]");
+    yield* page.says(`"${name}" was added.`, "30 seconds");
+  });

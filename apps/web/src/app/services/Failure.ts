@@ -75,11 +75,17 @@ const refusalOf = (error: unknown) =>
 const reasonOf = (error: unknown): FailureReason => {
   if (refusalOf(error) !== undefined) return "refused";
   if (Predicate.isTagged(error, "Unauthorized")) return "signed-out";
-  if (Predicate.isTagged(error, "Forbidden")) return "forbidden";
+  if (
+    Predicate.isTagged(error, "Forbidden") ||
+    Predicate.isTagged(error, "AddressNotConfirmed")
+  ) {
+    return "forbidden";
+  }
   if (
     Predicate.isTagged(error, "RequestNotFound") ||
     Predicate.isTagged(error, "DeliveryNotFound") ||
-    Predicate.isTagged(error, "ApiKeyNotFound")
+    Predicate.isTagged(error, "ApiKeyNotFound") ||
+    Predicate.isTagged(error, "InvitationNotFound")
   ) {
     return "not-found";
   }
