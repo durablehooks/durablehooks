@@ -213,8 +213,13 @@ export const SignInPageNoDeps = Html.component({
       ? h.queries.methods.value.mail
       : undefined;
     const asked = stepAt(route) ?? model.step;
-    // A step only mail can carry is not offered where none is sent.
-    const step = mail === false && needsMail(asked) ? start : asked;
+    // A step only mail can carry waits to know whether mail is sent, and is
+    // not offered where none is, nor where that could not be read: then the
+    // form, as with mail off.
+    if (needsMail(asked) && AsyncResult.isInitial(h.queries.methods)) {
+      return Loading(h);
+    }
+    const step = mail !== true && needsMail(asked) ? start : asked;
     const fixedEmail = mail === true ? fixedEmailOf(route) : undefined;
     const invited = mail === true && route._tag === "Invitation";
     const passkeys =

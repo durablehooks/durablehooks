@@ -64,6 +64,7 @@ import {
   stepAt,
 } from "../../src/app/pages/signin/SignInPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
+import { Failure } from "../../src/app/services/Failure.ts";
 import { SignIn, SignInRefused } from "../../src/app/services/SignIn.ts";
 import { environmentId } from "./fixtures.ts";
 
@@ -202,6 +203,44 @@ describe("SignInPage", () => {
         expect(Scene.children(other.view, ResetPasswordPage)).toEqual([]);
       }
     }),
+  );
+
+  it.effect(
+    "on a step only mail can carry, waits for the answer, and shows the form if it could not be read",
+    () =>
+      Effect.gen(function* () {
+        for (const route of [
+          AppRoute.ConfirmEmail({ search: { email } }),
+          AppRoute.ForgotPassword(),
+          AppRoute.ResetPassword({ search: { email } }),
+        ]) {
+          const pending = yield* open(route);
+          pending.keepPending("methods");
+          pending.expect(Locator.attr("data-slot", "loading")).toExist();
+          expect(Scene.children(pending.view, SignInForm)).toEqual([]);
+          expect(Scene.children(pending.view, ConfirmEmailPage)).toEqual([]);
+          expect(Scene.children(pending.view, ForgotPasswordPage)).toEqual([]);
+          expect(Scene.children(pending.view, ResetPasswordPage)).toEqual([]);
+
+          const failed = yield* open(route);
+          failed.loadFailed(
+            "methods",
+            new Failure({
+              reason: "unreachable",
+              message: "Nothing answered.",
+            }),
+          );
+          expect(Scene.children(failed.view, SignInForm)[0]?.props).toEqual({
+            mode: "sign-in",
+            mail: false,
+            passwordChanged: false,
+            passkeys: false,
+          });
+          expect(Scene.children(failed.view, ConfirmEmailPage)).toEqual([]);
+          expect(Scene.children(failed.view, ForgotPasswordPage)).toEqual([]);
+          expect(Scene.children(failed.view, ResetPasswordPage)).toEqual([]);
+        }
+      }),
   );
 
   it.effect(

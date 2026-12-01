@@ -308,7 +308,8 @@ else (`/device?user_code=...`, an environment's page) the address is left
 alone and the step is the way in's Model, so once signed in the person is
 where they were going. `Fields.ts` is what the steps draw alike (the code's
 field, the alert and status lines). With mail off it is the form alone,
-as it was before mail. A passkey is a part of the form: where
+as it was before mail, and so it is when `GetSignInMethods` could not be
+read; a step only mail carries shows Loading until it is answered. A passkey is a part of the form: where
 `GET /v1/sign-in` says `passkeys` and the browser can use one
 (`GetPasskeySupport`, asked only then), signing in (not sign-up, not a
 code's step) offers "Sign in with a passkey" below the password, which
