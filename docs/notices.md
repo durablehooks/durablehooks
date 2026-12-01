@@ -212,9 +212,19 @@ one, how the address was let sign up, and when. How it was let in is
 `SignInPolicy.admission` (`contexts/tenancy`), asked by the `before` hook
 that decides whether it may, and left on the request's context for the
 `after` hook: `listed` (the deployment's sign-up list), `added` (an
-operator added it) or `operator` (an operator's own). The notice is sent
+operator added it, whether or not it was also mailed that it may sign
+up), `invited` (a member invited it to a workspace, and the invitation
+is still pending) or `operator` (an operator's own). The notice is sent
 in the background: Better Auth's `runInBackground`, which Alchemy keeps
-the request alive for with `waitUntil` after the answer has gone.
+the request alive for with `waitUntil` after the answer has gone. On a
+deployment that sends mail, Better Auth is given no handler for
+background work, so that a code's mail is sent before the answer; there
+the notice is waited for too, bounded to a second.
+
+Every account is made by signing up with an address and a password, so
+each is announced once, whatever let it in. With mail, that is when the
+account is made, before its address is confirmed by its code; a code, an
+invitation accepted and a passkey never make an account.
 
 > New sign-up: ada@example.com (Ada Lovelace), added by an operator
 > account `usr_…` · 2026-11-30 12:04 UTC
@@ -334,7 +344,9 @@ identifier, and the label the log kept, such as a deleted environment's
 slug), the reason the operator typed for the log, how it ended
 (`succeeded`, `failed` or `interrupted`), whether that end was written,
 and when it started. A sign-in carries the address, the account it
-signed in to (none when refused), how it ended and when.
+signed in to (none when refused), whether it was with the password
+(`operator.sign-in` in the log) or a passkey (`operator.passkey-sign-in`),
+how it ended and when.
 
 **What the notifier adds** (`DirectoryFacts.ts`): what the target is now,
 as the directory has it: an environment's name and its workspace's (as
@@ -346,7 +358,8 @@ a run of the canary (`canary.run`) the scenarios it asked for, or "every
 scenario". And
 a link to the control plane's Log narrowed to the target's history
 (`/log?targetKind=...&targetId=...`), or, for a sign-in, to that
-address's sign-ins (`/log?operator=...&action=operator.sign-in`). The
+address's sign-ins that way (`/log?operator=...&action=operator.sign-in`,
+or `operator.passkey-sign-in`). The
 notifier knows the control plane's address because the stack binds the
 admin Worker's `url` into it (`apps/notifier/src/ControlPlane.ts`, as the
 API Worker is given it); a notifier given none, as while the stack is
@@ -377,6 +390,8 @@ into the service, if only into the canary's own environment.
 > account `usr_…` · log entry `opa_…` · 2026-11-30 12:04 UTC · Their sign-ins in the control plane
 
 > Failed sign-in to the control plane: operator@example.com
+
+> Operator signed in to the control plane with a passkey: operator@example.com
 
 > Operator action succeeded: Run the canary (every scenario), by operator@example.com
 

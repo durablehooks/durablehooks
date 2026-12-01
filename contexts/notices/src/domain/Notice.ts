@@ -39,9 +39,15 @@ export type WorkspaceRef = typeof WorkspaceRef.Type;
 /**
  * Why an address was let sign up, as the sign-in policy found it: on the
  * deployment's own list (`listed`), added by an operator in the control
- * plane (`added`), or an operator's own (`operator`).
+ * plane (`added`), invited to a workspace by a member (`invited`), or an
+ * operator's own (`operator`).
  */
-export const Admission = Schema.Literals(["listed", "added", "operator"]);
+export const Admission = Schema.Literals([
+  "listed",
+  "added",
+  "invited",
+  "operator",
+]);
 export type Admission = typeof Admission.Type;
 
 /** A new account. */
@@ -177,7 +183,9 @@ export class OperatorActed extends Schema.TaggedClass<OperatorActed>()(
  * Someone signed in to the control plane with an operator's address, or
  * tried to: the log records only operators' addresses, so a refusal is a
  * wrong password for one (`failed`). Sent by the admin Worker once the
- * log's row was ended.
+ * log's row was ended. `way` is how: with the password
+ * (`operator.sign-in` in the log) or with a passkey
+ * (`operator.passkey-sign-in`).
  */
 export class OperatorSignedIn extends Schema.TaggedClass<OperatorSignedIn>()(
   "OperatorSignedIn",
@@ -186,6 +194,7 @@ export class OperatorSignedIn extends Schema.TaggedClass<OperatorSignedIn>()(
     email: Schema.String,
     /** The account signed in to, or null when it was refused. */
     operatorId: Schema.NullOr(AccountRef),
+    way: Schema.Literals(["password", "passkey"]),
     outcome: ActionOutcome,
     recorded: Schema.Boolean,
     at: Schema.DateTimeUtc,

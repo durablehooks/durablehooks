@@ -153,6 +153,71 @@ export const disabledAccounts = sqliteTable("disabled_accounts", {
 });
 
 /**
+ * When each address was last sent a code and how many it was sent in the
+ * hour being counted, so that none is sent more than one a minute or five
+ * an hour however it is asked for (`AccountMails`). Never the code: the
+ * sign-in system keeps that, encrypted, in its own `verification` table.
+ */
+export const codeMails = sqliteTable("code_mails", {
+  /** In lower case, as addresses are compared. */
+  address: text("address").primaryKey(),
+  /** When the last one was sent, in milliseconds since the Unix epoch. */
+  sentAt: integer("sent_at").notNull(),
+  /** When the hour being counted began, in the same unit. */
+  hourStartedAt: integer("hour_started_at").notNull(),
+  /** How many were sent since then. */
+  hourCount: integer("hour_count").notNull(),
+});
+
+/**
+ * How many times a code was tried for each address in the hour being
+ * counted, so that none is guessed at more than fifteen times an hour
+ * however many codes it is sent (`CodeTries`). Counted for any address,
+ * whether or not an account has it. Never the code tried.
+ */
+export const codeTries = sqliteTable("code_tries", {
+  /** In lower case, as addresses are compared. */
+  address: text("address").primaryKey(),
+  /** When the hour being counted began, in milliseconds since the epoch. */
+  hourStartedAt: integer("hour_started_at").notNull(),
+  /** How many tries were counted since then, refused ones included. */
+  hourCount: integer("hour_count").notNull(),
+});
+
+/**
+ * How many invitations each address was mailed in the hour being counted,
+ * so that none is mailed more than three an hour, from however many
+ * workspaces and operators (`InvitationMails`). The same shape as
+ * `code_mails`, and counted apart from it, so an invitation never holds
+ * back the code that follows it.
+ */
+export const invitationMails = sqliteTable("invitation_mails", {
+  /** In lower case, as addresses are compared. */
+  address: text("address").primaryKey(),
+  /** When the last one was mailed, in milliseconds since the Unix epoch. */
+  sentAt: integer("sent_at").notNull(),
+  /** When the hour being counted began, in the same unit. */
+  hourStartedAt: integer("hour_started_at").notNull(),
+  /** How many were mailed since then. */
+  hourCount: integer("hour_count").notNull(),
+});
+
+/**
+ * How often one client asked for something limited per client address in
+ * the window being counted (`ClientLimits`), such as inviting someone to a
+ * workspace. The key names the thing and the address. Never anything else
+ * of the request.
+ */
+export const clientCounts = sqliteTable("client_counts", {
+  /** What is counted and for whom, such as `invite:203.0.113.7`. */
+  key: text("key").primaryKey(),
+  /** When the window being counted began, in milliseconds since the epoch. */
+  windowStartedAt: integer("window_started_at").notNull(),
+  /** How many were asked for since then. */
+  count: integer("count").notNull(),
+});
+
+/**
  * What the notifier has said of each thing its scheduled checks found, so
  * a finding still true is said again only after its cool-down, and one
  * that is over is said to be (docs/notices.md, "Not saying it twice"). One
@@ -216,6 +281,10 @@ export const relations = defineRelations({
   operatorLog,
   signUpAllowlist,
   disabledAccounts,
+  codeMails,
+  codeTries,
+  invitationMails,
+  clientCounts,
   noticeCooldowns,
   noticeThreads,
 });

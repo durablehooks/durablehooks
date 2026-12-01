@@ -91,6 +91,7 @@ const code = (text: string): string => `\`${escape(text)}\``;
 export const admissionWords: Record<Admission, string> = {
   listed: "on the deployment's sign-up list",
   added: "added by an operator",
+  invited: "invited to a workspace",
   operator: "an operator's address",
 };
 
@@ -261,8 +262,11 @@ const machineLinked = (notice: MachineLinked, facts: Facts): SlackMessage =>
  */
 export const actionWords: Readonly<Record<string, string>> = {
   "operator.sign-in": "Sign in",
+  "operator.passkey-sign-in": "Sign in with a passkey",
   "sign-up.allow": "Allow an address to sign up",
   "sign-up.disallow": "Stop an address signing up",
+  "sign-up.invite": "Mail an address that it may sign up",
+  "sign-up.invite-again": "Mail an address again that it may sign up",
   "person.end-sessions": "End a person's sessions",
   "person.disable": "Disable an account",
   "person.enable": "Enable an account",
@@ -443,7 +447,7 @@ const operatorSignedIn = (
   facts: Facts,
 ): SlackMessage =>
   message(
-    `${signInWords[notice.outcome]}: ${escape(notice.email)}`,
+    `${signInWords[notice.outcome]}${notice.way === "passkey" ? " with a passkey" : ""}: ${escape(notice.email)}`,
     operatorDetails(
       notice,
       notice.operatorId === null ? [] : [`account ${code(notice.operatorId)}`],

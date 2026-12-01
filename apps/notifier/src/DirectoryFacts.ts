@@ -218,7 +218,10 @@ export const layer = (controlPlane: Option.Option<string>) =>
                 ControlPlane.operatorUrl(
                   origin,
                   notice.email,
-                  "operator.sign-in",
+                  // The action the log recorded this way of signing in as.
+                  notice.way === "passkey"
+                    ? "operator.passkey-sign-in"
+                    : "operator.sign-in",
                 ),
               ),
             );

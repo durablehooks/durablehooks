@@ -31,6 +31,7 @@ import { type Down, Outcome, Take, UpFrame } from "@durablehooks/api/Relay";
 import { principalHeader } from "@durablehooks/environment/PrincipalHeader";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { InvitationId } from "@durablehooks/tenancy/domain/Invitation";
 import { local as localEnvironment } from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Effect, Redacted, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
@@ -142,6 +143,80 @@ test(
       "Unauthorized",
       "Unauthorized",
     ]);
+  }),
+  timeout,
+);
+
+test(
+  "how to sign in is read with no credential: this stack sends no mail, and offers passkeys on localhost",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    yield* Test.getWhenReady(`${apiUrl}/api/auth/ok`);
+
+    const methods = yield* (yield* apiAs(apiUrl)).signIn.methods();
+
+    // Served on `localhost`, so passkeys are bound to it (`RelyingParty`).
+    expect({ ...methods }).toEqual({ mail: false, passkeys: true });
+  }),
+  timeout,
+);
+
+test(
+  "with no mail there are no invitations, by the API or by the sign-in system's own paths",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const token = yield* ownerToken;
+    const owner = yield* apiAs(apiUrl, token);
+    const client = yield* HttpClient.HttpClient;
+    const workspace = yield* owner.workspaces.create({
+      payload: { name: "Invites nobody" },
+    });
+    const tagOf = <A, E extends { readonly _tag: string }>(
+      call: Effect.Effect<A, E>,
+    ) =>
+      call.pipe(
+        Effect.map(() => "ok"),
+        Effect.catch((error) => Effect.succeed(error._tag)),
+      );
+    const invitationId = InvitationId.make("AnyInvitationAtAll");
+
+    const answers = yield* Effect.all([
+      tagOf(
+        owner.invitations.invite({
+          params: { workspaceId: workspace.id },
+          payload: { email: "someone@example.com", role: "member" },
+        }),
+      ),
+      tagOf(
+        owner.invitations.pending({ params: { workspaceId: workspace.id } }),
+      ),
+      tagOf(owner.invitations.read({ params: { invitationId } })),
+      tagOf(owner.invitations.accept({ params: { invitationId } })),
+    ]);
+    const sideDoor = yield* client.execute(
+      HttpClientRequest.post(
+        `${apiUrl}/api/auth/organization/invite-member`,
+      ).pipe(
+        HttpClientRequest.setHeaders({
+          origin: apiUrl,
+          authorization: `Bearer ${token}`,
+        }),
+        HttpClientRequest.bodyJsonUnsafe({
+          email: "someone@example.com",
+          role: "member",
+          organizationId: workspace.id,
+        }),
+      ),
+    );
+    const listDoor = yield* client.execute(
+      HttpClientRequest.get(
+        `${apiUrl}/api/auth/organization/list-invitations?organizationId=${workspace.id}`,
+      ).pipe(HttpClientRequest.bearerToken(token)),
+    );
+
+    expect(answers).toEqual(["MailOff", "MailOff", "MailOff", "MailOff"]);
+    expect(sideDoor.status).toBe(404);
+    expect(listDoor.status).toBe(404);
   }),
   timeout,
 );

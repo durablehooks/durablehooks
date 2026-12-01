@@ -34,7 +34,16 @@ are quicker still.
   `alchemy.run.ts`: the integration file for that path.
   `receive.test.ts` is in through ingest and read back; `deliver.test.ts`
   is routing, the queue, the dispatcher and attempts; `hosted.test.ts` is
-  sign-in, workspaces, keys, slugs, local environments and `dh login`; `admin.test.ts` is the
+  sign-in, workspaces, keys, slugs, local environments and `dh login`;
+  `accounts-mail.test.ts` is account mail on a stack that sends it (codes
+  that confirm an address, resets, one code a minute) and the limits on
+  signing in; `invitations.test.ts` is invitations on such a stack (a
+  teammate invited, signing up, accepting; who learns nothing from an
+  invitation's identifier; the limits; an operator's mail to an address
+  let in); `passkeys.test.ts` is passkeys on a stack on `localhost`
+  (adding one and signing in with it, through a software authenticator,
+  `Authenticator.ts`; what is refused; the limits; an operator's passkey
+  on the control plane, and anyone else's); `admin.test.ts` is the
   control plane's door (operators, their sign-in, the log), and
   `admin-tenants.test.ts` its work across tenants (sign-up, people, the
   directory, and what an operator is never shown). `admin.test.ts` also
@@ -118,7 +127,9 @@ apps/          thin deployables: wiring only, no business rules
   ingest/        Worker: the public endpoint senders post to
   api/           Worker: serves the management API contract, sign-in, and the
                  relay's upgrade, with the origins a session cookie may act
-                 from (`TrustedOrigins.ts`)
+                 from (`TrustedOrigins.ts`); whether passkeys are offered
+                 and what they are bound to (`RelyingParty.ts`), and the
+                 passkey plugin's options and rules (`Passkeys.ts`)
   environment/   the environment Durable Object, the Worker that hosts it,
                  the dispatch queue, the usage queue and its dead letters
                  (`UsageReportQueueResource.ts`), the environment's
@@ -180,8 +191,15 @@ contexts/      bounded contexts: pure domain and use cases
                  socket is the listener, and whether it is online)
   routing/       which destinations a source's webhooks go to
   tenancy/       workspaces, environments, API keys, who may reach what,
-                 who may sign up and sign in, and the operators, their
-                 use cases across tenants and their log, which tells its
+                 who may sign up and sign in, the mail an account is sent
+                 (`AccountMail`, worded by `RenderedMail`, sent through the
+                 `Mailer` port, one code a minute and five an hour to
+                 an address by `AccountMails`, fifteen tries at a code
+                 an hour for an address by `CodeTries`), invitations into a
+                 workspace (`Invitations`, the roles in `WorkspaceRole`,
+                 three invitation mails an hour to an address by
+                 `InvitationMails`), and the operators, their use cases
+                 across tenants and their log, which tells its
                  listener each action once it has ended
                  (`OperatorLogListener.ts`)
   usage/         what an environment counts by the hour (its meters) and
@@ -221,11 +239,16 @@ adapters/      implementations of the contexts' ports
                  Whether a request or a delivery is an environment's
                  first, for its milestones (`Firsts.ts`)
   d1/            Drizzle on D1: the control database (directory, keys,
-                 the operator log, sign-up and disabled accounts, and the
-                 notifier's `notice_cooldowns`: the checks' rows,
-                 `CooldownRepositoryD1.ts`, and the errors' rows,
-                 `ErrorCooldownsD1.ts`; and its `notice_threads`, the
-                 threads it keeps in Slack, `ThreadsD1.ts`), and
+                 the operator log, sign-up and disabled accounts, when
+                 each address was last sent a code or an invitation, the
+                 tries at each address's codes, the counts per client
+                 address, and the notifier's `notice_cooldowns`: the
+                 checks' rows, `CooldownRepositoryD1.ts`, and the errors'
+                 rows, `ErrorCooldownsD1.ts`; and its `notice_threads`, the
+                 threads it keeps in Slack, `ThreadsD1.ts`), invitations
+                 read from Better Auth's table and written through its
+                 server API (`InvitationRepositoryD1.ts`,
+                 `InvitedAddressesD1.ts`), and
                  the Usage database, the ledger (`usageSchema.ts`,
                  `usage-migrations/`, `UsageDatabaseResource.ts`,
                  `LedgerRepositoryD1.ts`); usage's `Owners` port on the
@@ -248,9 +271,14 @@ adapters/      implementations of the contexts' ports
                  (`chat.postMessage`, `chat.update`), and which answers
                  are tried again (`SlackApi.ts`); the app's manifest is
                  `docs/slack-app.yaml`
+  email/         account mail: tenancy's `Mailer` on a Cloudflare Email
+                 Sending binding (`AccountMailer.ts`), made only when
+                 `DURABLEHOOKS_MAIL_FROM` names a sender (`MailFrom.ts`),
+                 on the API Worker and the admin Worker
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
-  api/           the HttpApi contract, the control plane's own contract
+  api/           the HttpApi contract (and `SignInGroup`, the one group
+                 outside `Authentication`), the control plane's own contract
                  (`AdminApi.ts`), the relay's wire protocol
                  (`Relay.ts`) and presence (`Presence.ts`), the
                  canary's report and runs, and the API a canary serves
@@ -332,9 +360,9 @@ DevTools.ts  the switch for Effect UI's devtools, in development only
 
 Inside the dashboard (`src/app`): `pages/` has one component per screen, in
 folders that follow the address; `queries/` the reads, one `Query` each;
-`services/` the three things it talks to (the API client, the sign-in
-system's endpoints, and `Watcher`, the environment's socket that says what
-changed); `domain/` pure helpers (`WatchRules.ts` is what the socket's
+`services/` the things it talks to (the API client, the sign-in
+system's endpoints, `Watcher`, the environment's socket that says what
+changed, and `WebAuthn`, the browser's passkey sheet); `domain/` pure helpers (`WatchRules.ts` is what the socket's
 frames and closes lead to, and every timing of how fresh the screens are
 kept; `Local.ts` is whose a local environment is, how its machine stands,
 and every command the Overview prints to connect one); `components/` what
@@ -342,6 +370,75 @@ screens share that knows about webhooks (a delivery's status, a list's
 filter, `ConnectMachine.ts`'s steps);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
+
+The way in (`pages/signin/`) is what `App.ts` shows anyone signed out, at
+any address. `SignInPage.ts` asks how the deployment signs people in
+(`GetSignInMethods`, `GET /v1/sign-in`) and shows one step at a time
+(`domain/WayIn.ts`): the form (`SignInForm.ts`), and with mail on the code
+that confirms an address (`confirm/`), asking for a reset
+(`forgot-password/`) and the code with a new password (`reset-password/`).
+Each step is a component of its own with its own Commands, and asks the
+way in for the next step (`RequestedStep`); the way in decides where that
+is. On its own addresses (`/`, `/sign-in`, `/sign-up`, `/sign-in/*`) each
+step has an address, the address a code went to in its search; anywhere
+else (`/device?user_code=...`, an environment's page) the address is left
+alone and the step is the way in's Model, so once signed in the person is
+where they were going. `Fields.ts` is what the steps draw alike (the code's
+field, the alert and status lines). With mail off it is the form alone,
+as it was before mail, and so it is when `GetSignInMethods` could not be
+read; a step only mail carries shows Loading until it is answered. The
+code's step sends the password the account is to have: the way in
+carries the one just typed (signing up, or signing in unconfirmed) in
+its Model as `Redacted` (`carried`, for that address only; a Model with
+a `Redacted` is never restored), and where it has none (a reload, a link)
+the step asks for it, saying the account will have it. A passkey is a part of the form: where
+`GET /v1/sign-in` says `passkeys` and the browser can use one
+(`GetPasskeySupport`, asked only then), signing in (not sign-up, not a
+code's step) offers "Sign in with a passkey" below the password, which
+runs `SignInWithPasskey`: the challenge, the browser's sheet
+(`services/WebAuthn.ts`, on `@simplewebauthn/browser`) and the answer
+sent back, in one Command, so what the browser answers is never a
+message, a Model or a prop. Its failures are worded in `WayIn.ts`
+(`passkeySheetEnded`, `passkeyRefusal`); a sheet closed, timed out or
+with nothing for this site are one gentle line, since a browser tells a
+page none of them apart. Two links name an address, and with mail
+the form shows it filled in and read-only (`fixedEmail`, from
+`fixedEmailOf`), with "Use a different address", which goes to the way
+in's own form and leaves the link behind: an invitation's
+(`/invitations/<id>?email=`, where the form starts on making an account
+and says only that they were invited) and the sign-up an operator mailed
+(`/sign-up?email=`).
+
+Invitations (only with mail): Settings' Members (`SettingsPage.ts`) reads
+the viewer's role off `ListMembers` (`domain/Invitations.ts`, `roleOf`)
+and, for an owner or an admin, draws `InvitationsSection.ts` around the
+members' table (its `members` slot): the form that invites with a role
+they may give (a native `select`, read on submit), what each answer
+means, and the pending list with Send again and Revoke (asked first).
+`App.ts` shows anyone signed in at `/invitations/<id>`
+`pages/invitations/InvitationPage.ts`: Accept (to the workspace's first
+environment) and Decline, each ended state in words, and for any other
+account "There is no invitation here for this account" with Sign out,
+which leaves the address as it is so the way in shows at the same link.
+With mail off it is the page that is not there.
+
+Passkeys in Settings: where the deployment offers them, the side list of
+`SettingsPage.ts` has "Your account", apart from the environment's and the
+workspace's sections, with Passkeys (`?section=passkeys`,
+`PasskeysSection.ts`): the person's own passkeys (`ListPasskeys`, tagged
+`PasskeysTag`; name, when added, and "Can sync" or "One device only" from
+the plugin's `deviceType`, never `backedUp`, which it does not keep up to
+date), "Add a passkey" with an optional name (empty, it is named for the
+browser and system, `domain/Passkey.ts`, `deviceName`), Rename, and Remove
+after a question that says the password still works. Adding runs the
+options, the browser's sheet and the passkey made in one Command
+(`AddPasskey`). A session over a day old is refused one
+(`SESSION_NOT_FRESH`): the section says "Sign in again to add a passkey"
+and signs out, which leaves the address, so the way in returns the person
+here. A browser that cannot make one is not offered to, and not told why.
+Only an answer of `GetSignInMethods` that says off hides Passkeys and the
+invitations; a read that failed is one line beside the sections with Try
+again (`ReadMethodsAgain`, which invalidates `SignInMethodsTag`).
 
 Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
@@ -365,7 +462,12 @@ query), on a screen (`pages/find/FindPage.ts`) that reads the address's
 text the same way before asking, and goes straight to one thing found,
 replacing itself in the history, or lists several by kind. `services/`
 holds the admin contract's client,
-the three sign-in endpoints the admin origin passes on, and `Failure`;
+the sign-in endpoints the admin origin passes on (a passkey's two among
+them, whose refusals it reads as `PasskeyRefused`), `WebAuthn` (the
+browser's sheet, signing in only), and `Failure`. The way in
+(`pages/signin/SignInPage.ts`) offers "Sign in with a passkey" where
+`GET /v1/operator-sign-in` says so and the browser can, and says of a
+tenant's passkey exactly what it says of one that did not verify;
 `components/` holds `Problem` (a list that could not be read, with a
 retry where nothing answered), `ReasonDialog` (the question before a
 change: what will and will not happen, the reason the log keeps, and for
@@ -539,12 +641,16 @@ delivery is handed out.
 Sign-in is on unless `DURABLEHOOKS_AUTH=false`, which `bun run dev` and most
 tests set. The API, ingest and admin Workers all read that switch.
 
-- **The API.** Every endpoint is behind the `Authentication` middleware in
-  `packages/api`, which gives the handler a `Principal`: `Anyone` (sign-in
+- **The API.** Every endpoint but one is behind the `Authentication`
+  middleware in `packages/api`, which gives the handler a `Principal`:
+  `Anyone` (sign-in
   off), `SignedInUser` (a Better Auth session, as a cookie or a bearer
   token) or `KeyHolder` (an API key, `dh_...`). A handler that touches an
   environment goes through `Access.toEnvironment` first. The rules are in
-  `contexts/tenancy/src/application/Access.ts` and nowhere else.
+  `contexts/tenancy/src/application/Access.ts` and nowhere else. The one
+  is `GET /v1/sign-in` (`SignInGroup`, added after the middleware), which
+  says how this deployment signs people in (`{ mail, passkeys }`) to a
+  screen shown before anyone has.
 - **Signing in.** Better Auth's own endpoints (`/api/auth/*`) and `/device`
   are outside `Authentication`: they are how a caller gets credentials.
   `dh login` is OAuth device authorization (RFC 8628) through Better Auth's
@@ -554,6 +660,127 @@ tests set. The API, ingest and admin Workers all read that switch.
   API's `/device`, which only sends the browser on to the dashboard's
   screen (`apps/web/src/app/pages/device/DevicePage.ts`). The client id
   and both paths are in `packages/api/src/DeviceAuthorization.ts`.
+- **Passkeys.** Beside the password, never instead of it, through
+  `@better-auth/passkey` (`apps/api/src/Passkeys.ts`). Whether a
+  deployment has them, and what they are bound to, is one rule
+  (`RelyingParty.decide`): `DURABLEHOOKS_DOMAIN` set and both origins under
+  it over `https`, the domain; both origins on `localhost`, `localhost`;
+  anything else (`workers.dev`, `127.0.0.1`), none, and then the plugin is
+  not loaded and its paths are not served. A ceremony is checked against
+  exactly the web and admin origins the stack bound. A person signed in on
+  the dashboard adds one (`GET /api/auth/passkey/generate-register-options`,
+  then `POST /api/auth/passkey/verify-registration`), lists, renames and
+  removes theirs (`list-user-passkeys`, `update-passkey`, `delete-passkey`,
+  each the caller's own only); anyone signs in with one
+  (`generate-authenticate-options`, then `verify-authentication`). A
+  passkey is discoverable and verifies its person. Adding one needs a
+  session made within the day (Better Auth's `freshAge`) and refuses an
+  `Authorization` header, so `dh`'s token cannot become a passkey; with
+  mail, adding and using one needs a confirmed address. A passkey's session
+  goes through `session.create.before` like every other, so a disabled
+  account gets none. Each path but listing is limited per client address.
+  `GET /v1/sign-in` says `passkeys`.
+- **Mail, and the limits on signing in.** A deployment that sets
+  `DURABLEHOOKS_MAIL_FROM` sends account mail through Cloudflare Email
+  Sending (`adapters/email`); unset, the API Worker has no `send_email`
+  binding and accounts work as they did before there was mail (so turning
+  mail off lets an account that never confirmed sign in with its password:
+  `docs/definition.md`, Known gaps). With mail,
+  `apps/api/src/Auth.ts` turns on Better Auth's `emailOTP` plugin and
+  `requireEmailVerification`: sign-up sends a six-digit code and gives no
+  session; entering it (`/api/auth/email-otp/verify-email`, with
+  `password` beside `email` and `otp`) confirms the address and signs in,
+  and the account's password becomes the one given with the code: whoever
+  proves the mailbox chooses it, since a sign-up over an existing
+  unconfirmed account leaves its credential alone. A missing or
+  out-of-length password is a 400 (`PASSWORD_REQUIRED`,
+  `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`) before the code is looked
+  at or a try taken; the `before` hook keeps it, `Redacted`, in request
+  state, and `beforeEmailVerification` sets it (ending the account's
+  sessions if it differs) before the address is marked confirmed, so a
+  password that cannot be set leaves the address unconfirmed; signing in unconfirmed is a 403
+  (`EMAIL_NOT_VERIFIED`) that sends a code; a reset is
+  `/email-otp/request-password-reset` then `/email-otp/reset-password`,
+  which ends every session. A code lasts 10 minutes, is void after 3
+  wrong tries, is stored encrypted and is the same code while it lasts, so
+  asking again never voids one already sent. Every code mail goes through
+  `AccountMails`, which sends an address at most one a minute and five an
+  hour (the `code_mails` table); held, the answer is unchanged and nothing
+  is sent. The mail's hour does not bound guessing, since Better Auth
+  stores a new code with new tries when the last is used up whether or
+  not its mail goes: `CodeTries` does. Every served path that checks a
+  code (`verify-email`, `check-verification-otp`, `reset-password`) first
+  takes one of the address's 15 tries an hour (`codeTriesAnHour`, the
+  `code_tries` table, counted for any address, with an account or not),
+  in a `before` hook in `Auth.ts`; past them it is a 429
+  `TOO_MANY_CODE_TRIES` with `Retry-After`, before the code is looked at.
+  Better Auth's paths for signing in by code alone, changing an address
+  and links instead of codes are not served (`notServed`). Whatever the
+  setting, a password sign-in and a sign-up, with mail every code path,
+  and with passkeys every passkey path but listing, are limited per
+  `cf-connecting-ip` in Better Auth's `rateLimit` table (429 with
+  `Retry-After`); every other path is never counted, so reading a session
+  writes nothing. The dashboard offers the code, its
+  sending again and a reset only where `GET /v1/sign-in` says `mail`
+  (`pages/signin/`); a code and a password are `Schema.Redacted` from the
+  moment the form is read, and the address may be in the address bar.
+  It offers passkeys only where `GET /v1/sign-in` says `passkeys` and the
+  browser can use one.
+- **Invitations.** Only with mail; the dashboard's screens are in
+  "Inside the dashboard". A member whose role lets them
+  (`WorkspaceRole`: an owner or an admin; this deployment has the
+  organization plugin's three default roles and no others) invites an
+  address with a role no higher than their own, at
+  `POST /v1/workspaces/<id>/invitations`; lists, sends again and revokes
+  beside it. The person invited reads, accepts and declines at
+  `/v1/invitations/<id>`. These are the API's own endpoints
+  (`InvitationsGroup`, `Invitations`), which decide with `Access`
+  (`toInvite`, `toManageInvitations`) and then call the organization
+  plugin's server API as the person asking: `ApiWorker.ts` passes it the
+  request's own headers (`asCaller`), so the plugin's checks run a second
+  time, as that person. The plugin's own invitation endpoints are served
+  on no deployment (`invitationPaths` in `Auth.ts`). An invitation lasts 7
+  days; inviting an address again revokes its pending one and makes
+  another; sending again keeps the identifier and gives it 7 days. One rule
+  holds for all three: only someone who may give a pending invitation's
+  role may replace, send again or revoke it. To anyone else it is not
+  listed, and sending it again or revoking it is `InvitationNotFound`;
+  inviting its address is `Forbidden` before anything is written
+  (`Access.toInvite`, given the roles of what it would replace, from
+  `InvitationRepository.pendingFor`), and the dashboard draws no Send
+  again or Revoke on such a row. Replacing revokes exactly the invitations
+  it checked, by identifier, through the plugin as the caller, and then
+  asks for the new one; the plugin replaces nothing itself
+  (`cancelPendingInvitationsOnReInvite: false`) and refuses while another
+  is pending, so one made between the read and the write stands and the
+  invite is `InvitedMeanwhile` (409). An invitation's role never changes
+  once made, which is what makes revoking by identifier sound. Sending
+  again is the one write to an invitation that does not go through the
+  plugin, which resends only by address (and with nothing pending makes a
+  new one): `InvitationRepositoryD1.sendAgain` gives the row checked a new
+  expiry in one conditional statement, only while its identifier,
+  workspace, `pending` status and role still match; no row written is
+  `InvitationNotFound`, with nothing changed or mailed. Nothing else about
+  an invitation is written directly. An address `EmailAddress` takes and
+  the plugin refuses (`INVALID_EMAIL`, such as two dots in a row) is
+  `AddressNotInvitable` (400, `field: "email"`), not a store failure;
+  `EmailAddress` stays as loose as it is, since the operators' sign-up
+  list shares it. Only
+  the account with the invited address, confirmed, may read or answer
+  one: anyone else is answered `InvitationNotFound` exactly as for an
+  identifier that never was, and an unconfirmed account
+  `AddressNotConfirmed` whatever it asks, so an identifier is safe to
+  guess at. The mail (`WorkspaceInvitation`) has one link,
+  `<web origin>/app/invitations/<id>?email=<address>`, from the web origin
+  the stack bound (`WebOrigin.ts`). An address is mailed at most three
+  invitations an hour, from anyone (`InvitationMails`, the
+  `invitation_mails` table, counted apart from codes so an invitation
+  never holds back the code that follows); a held one is `InvitedRecently`
+  before anything changes. One client address sends at most ten a minute
+  (`ClientLimits`, the `client_counts` table), since the sign-in system's
+  limits cover only its own paths. With mail off every invitation
+  endpoint answers 404 `MailOff`. An address with a pending invitation
+  may sign up (`InvitedAddresses`).
 - **The dashboard.** A browser never calls the API Worker's address. It
   calls the web Worker's, which passes `/v1` and `/api/auth` on over a
   service binding (`apps/web/src/worker/Forwarded.ts`), so the session cookie
@@ -637,9 +864,16 @@ tests set. The API, ingest and admin Workers all read that switch.
   screen (`pages/operators/OperatorsPage.ts`, `GET /v1/operators`,
   `People.operators`) shows the list as the Worker reads it, read-only,
   each address beside its account; it is never changed from there. Operators sign in on the admin origin, so its cookie is
-  its own: it passes exactly sign-in, sign-out and the session on to the
-  API Worker (`apps/admin/src/SignIn.ts`), answers a sign-in for any other
-  address as a wrong password without passing it on, and resolves the
+  its own: it passes exactly sign-in, sign-out, the session and the two
+  calls of a passkey sign-in on to the API Worker (`apps/admin/src/SignIn.ts`),
+  answers a sign-in for any other address as a wrong password without
+  passing it on, reads a passkey sign-in's answer before passing it on
+  (an account that is not an operator's has the session it made ended,
+  gets no cookie, and is answered as a passkey that could not be
+  verified; an operator's is logged as `operator.passkey-sign-in` before
+  the cookie is handed over), says with no credential whether passkeys
+  are offered (`GET /v1/operator-sign-in`, `OperatorSignInGroup`, from the
+  API Worker's own `GET /v1/sign-in`), and resolves the
   caller by asking the API Worker for the session the `Cookie` header
   carries, never an `Authorization` header, so `dh`'s bearer token does not
   work there. A request that changes something must carry its own origin
@@ -771,30 +1005,49 @@ tests set. The API, ingest and admin Workers all read that switch.
   `SignInPolicy` (`contexts/tenancy`) from two hooks in
   `apps/api/src/Auth.ts`. Sign-up: an address on
   `DURABLEHOOKS_SIGNUP_ALLOWLIST` (optional; the hosted service does not
-  set it), one an operator added (`sign_up_allowlist`), or an operator's
-  own, which is how the first operator gets in. A new session: any account
+  set it), one an operator added (`sign_up_allowlist`), one with a pending
+  invitation to a workspace (only with mail), or an operator's
+  own, which is how the first operator gets in. With mail, an operator
+  adding an address also mails it a link to the dashboard's sign-up
+  (`SignUpInvitation`, `<web origin>/app/sign-up?email=<address>`; the
+  admin Worker is bound the sender and, by the stack, the web origin,
+  `DashboardOrigin.ts`), logged as `sign-up.invite` inside the
+  `sign-up.allow`; a mail that did not go leaves the address added, says
+  so in the answer (`mail`) and fails that row of the log. The operator
+  can send it again (`POST /v1/sign-up/addresses/invite`,
+  `sign-up.invite-again`), within the same three an hour. The control
+  plane's Sign-up asks `GET /v1/sign-up/mail` (`SignUpMailing`) whether
+  mail is sent, says whether an address's mail went, and offers "Send the
+  mail again" only then. With mail, a sign-up is
+  also asked in a `before` hook, so one that may not is a 403 rather than
+  Better Auth's answer for an address that has an account (the next note
+  of the traps). A new session: any account
   an operator has not disabled (`disabled_accounts`). Disabling writes that
   row, then deletes the account's sessions; with no session cached in a
   cookie, nothing else is checked per request. A database or an operators'
   list that cannot answer is a 503 from the hook, never a yes. A new
   account and a new workspace are announced (docs/notices.md): `Auth.ts`
-  sends `SignedUp`, with which of the three let the address in
-  (`SignInPolicy.admission`), from `user.create.after`, in the background,
+  sends `SignedUp`, with which of the four let the address in
+  (`SignInPolicy.admission`: `listed`, `added`, `invited` or `operator`),
+  from `user.create.after`, in the background (with mail, waited for, as
+  Better Auth's other background work is there),
   and `WorkspaceCreated` from the organization plugin's
   `afterCreateOrganization`, on the notices queue. Neither can fail or
   hold up what it announces.
 - **The control database** is one D1 database. Better Auth owns its tables
   (users, sessions, organizations, members, device codes) and migrates them
-  when the stack deploys. Ours (`environments`, `api_keys`, `operator_log`,
-  `sign_up_allowlist`, `disabled_accounts`) are in `adapters/d1`;
+  when the stack deploys, among them `verification` (codes, encrypted)
+  and `rateLimit` (the limits' counts). Ours (`environments`, `api_keys`,
+  `operator_log`, `sign_up_allowlist`, `disabled_accounts`, `code_mails`,
+  `code_tries`, `invitation_mails`, `client_counts`) are in `adapters/d1`;
   `environments` also keeps the machine each was last listened to from
   (`machine_name`, `machine_connected_at`) and the member it is local to
   (`local_to`). A
   workspace is a Better Auth organization: it is created through Better
   Auth, and membership is read from its `member` table. The admin Worker
   binds it too, for the operator log and its use cases, and reads Better
-  Auth's `user`, `session`, `organization` and `member` tables through
-  `authTables.ts`; it deletes `session` rows to sign a person out, and
+  Auth's `user`, `session`, `organization`, `member` and `invitation`
+  tables through `authTables.ts`; it deletes `session` rows to sign a person out, and
   never reads a session's token.
 
 ### Dependency rules
@@ -1025,6 +1278,15 @@ site and the dashboard, and the linter holds every file to them.
   run's world, and writes its expectations from the documentation, with its
   own small schemas. Never a bare sleep: wait with `eventually`, Acme's
   long poll, or a process's next line.
+- The hosted end-to-end stack sends account mail, as the hosted service
+  does: signing up there takes the code from the mail
+  (`e2e/support/Mailbox.ts` reads what the local simulator writes under
+  `.alchemy/local/email/`). A journey that is not about signing up makes
+  its owner with `Browser.signUpConfirmed` (`Owner.ts` does), one in Chrome
+  enters the code with `confirmOnPage`. Every address a hosted stage lets
+  sign up carries the stage's name (`LocalStack.addressFor`), which is how
+  its mail is told apart and removed with it: make a new address that
+  way.
 
 ## Recipes
 
@@ -1347,7 +1609,55 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   wrong at warning or below, never `logError`.
 - **`HttpApi.middleware` covers only groups added before it.** Add new
   groups above `.middleware(Authentication)` in `packages/api/src/Api.ts`,
-  or they are served without it.
+  or they are served without it. The one group below it, `SignInGroup`,
+  is there on purpose, and `packages/api/test/Api.test.ts` names it as the
+  only endpoint anyone may call.
+- **Better Auth swallows whatever a mail callback throws.** It calls
+  `sendVerificationOTP` through `runInBackgroundOrAwait`, which logs and
+  drops a failure, and Alchemy's `BetterAuth` hands that work to the end of
+  the request unless told otherwise. So with mail on, `Auth.ts` gives Better
+  Auth no background handler (it then waits for the mail), the callback
+  marks the request in Better Auth's request state (`mailFailed`) when the
+  mail could not be sent, and the `after` hook turns the mark into a 503
+  (`MAIL_NOT_SENT`) on signing up and signing in (`mailPaths`). Asking for
+  a code again or for a reset answers the same for an address with no
+  account, which is sent nothing, so there a mail that could not be sent
+  is only logged: a 503 would say the address has an account. Throwing
+  from the callback does nothing.
+- **With addresses to confirm, Better Auth turns a refused sign-up into a
+  success.** `requireEmailVerification` makes sign-up answer an address
+  that has an account as if it were new, and it answers a 403 from the
+  `user.create.before` hook the same way, so "Sign-up is closed" would
+  become a 200 with no session and no mail. `Auth.ts` asks the policy in a
+  `before` hook first.
+- **The local simulator gives every request `cf-connecting-ip:
+127.0.0.1`.** Its entry Worker sets it when a request has none, so every
+  request a local stack or a test makes has one. The limits count no
+  loopback address for that reason; a test that means to be limited sends
+  the header itself, with an address such as `203.0.113.7`.
+- **Local mail is a file, and a test moves the clock in the database.**
+  Under `alchemy dev` and the tests, a sent mail's text is written to
+  `.alchemy/local/email/text/` (`test/integration/Mailbox.ts` reads it,
+  `preload.ts` removes what a run wrote). The stack runs on the real
+  clock, so `accounts-mail.test.ts` expires a code, or ages an address's
+  last code mail, by writing to the stage's control database file with
+  `bun:sqlite` (`invitations.test.ts` expires an invitation the same way).
+  Every mail names its address in its first line, with a space on either
+  side: that is how a test finds a stage's mail, so a new kind must too.
+- **Better Auth's `disabledPaths` closes its router, not its server API.**
+  The organization plugin's invitation paths are disabled on every
+  deployment, and the API Worker still calls `auth.api.createInvitation`
+  and the rest. Its rate limits count only requests through the router,
+  so an endpoint of ours that calls the server API is limited by us
+  (`ClientLimits`). Its other organization paths (a member's role,
+  removing a member, leaving, deleting a workspace) are still served by
+  its own rules: see `docs/definition.md`, Known gaps.
+- **An invitation is written as the person whose request it is.** The
+  sign-in system's invitation calls need a session, so `ApiWorker.ts`
+  gives `InvitationRepositoryD1` functions that read the request being
+  answered from the fiber (`asCaller`) and pass its headers on. Called
+  anywhere but in a handler they die: never call `Invitations`' writes
+  from a queue, an alarm or a test of the Worker without a request.
 - **Better Auth's tables are never in our migrations.** Its migrate step
   creates them when the stack deploys, from the options in
   `apps/api/src/Auth.ts`, and runs again whenever a plugin or field changes
@@ -1388,6 +1698,14 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   head is put together with one. Without it the site renders with no
   title, description or language, and nothing fails: an integration test
   checks for them.
+- **A passkey's relying party ID is for good.** Every passkey is bound to
+  the ID it was made for, and voided by any change to it: a different
+  `DURABLEHOOKS_DOMAIN`, or the dashboard or control plane served outside
+  it. Decide it only in `RelyingParty.ts`, and never give an ID to an
+  address that will move (`workers.dev`). The plugin's table is migrated
+  even where passkeys are off: Better Auth's migration is planned from the
+  options built while the stack is planned, when the origins are unknown
+  (`Planning`), so the plugin is loaded then for its table alone.
 - **Better Auth rate-limits `GET /api/auth/device`** to five calls per code
   lifetime when it runs in production. The dashboard asks once per code
   (`ReviewCode`, never stale); do not poll it.
@@ -1436,6 +1754,17 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   Auth compares it with the `Origin` header and sets its cookie for the
   host it sees. Change that and sign-in from the dashboard fails with
   "Invalid origin".
+- **What a browser's passkey sheet answers stays in one Command.** It is
+  not a password, but it signs in for a few minutes, so it goes from the
+  browser service (`services/WebAuthn.ts`, in each app) straight into the
+  request inside the Command that asked for the challenge
+  (`SignInWithPasskey`, `AddPasskey`), and never into a message, a Model or
+  a prop, where the devtools would show it. A test gives the service a
+  stand-in; only the journeys see a real sheet, in Chrome with a virtual
+  authenticator (`Chrome.Page.addAuthenticator`), which belongs to that one
+  Chrome: a journey that needs a passkey is one browser throughout, and
+  signs out of the dashboard before it opens the control plane, since
+  locally its cookie reaches every port.
 - **A form in the dashboard is not controlled.** Its fields are read from
   the `submit` event's `entries`, so a scene test cannot type into one:
   test what a submission does with a `Story` and the form's message.
@@ -1666,6 +1995,21 @@ bun alchemy dev --stage dev_<name>`.
   there.
 - **The integration layer removes what its stage left** in `.alchemy/`
   when it ends (`test/integration/preload.ts`), and only what it created.
+- **A second code to one address within a minute is not sent, and nothing
+  says so.** Signing up and then asking for a reset at once leaves the
+  reset's mail unsent, and the sign-up's code is no use to it: a code
+  that confirms an address is refused where a reset's is asked for
+  (`/email-otp/reset-password`), so the reset waits a minute and asks
+  again. "Send the code again"
+  on the way in therefore never promises a mail (`WayIn.sentAgain`), and a
+  journey that needs a second mail within the minute asks again until it
+  comes, as the page tells a person to (`hosted/sign-in-page`).
+- **The way in never moves an address it does not own.** A person signed
+  out at `/device?user_code=...` who signs up is asked for the code on the
+  same address, so `dh login`'s approval follows. A step pushed onto the
+  history there would lose where they were going: add a step to
+  `SignInPage.ts`'s `stepAt` and `addressOf`, never a `Router.push` of
+  your own from a step.
 
 ## Vendored repositories
 

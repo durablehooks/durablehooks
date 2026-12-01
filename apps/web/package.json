@@ -33,6 +33,7 @@
     "@durablehooks/usage": "workspace:*",
     "@effect/ui": "catalog:",
     "@effect/ui-kit": "catalog:",
+    "@simplewebauthn/browser": "catalog:",
     "alchemy": "catalog:",
     "effect": "catalog:",
     "tailwind-merge": "3.7.1"

@@ -222,6 +222,7 @@ const factsFor = (
               create: () => Effect.die("not asked"),
               membersOf: () => Effect.die("not asked"),
               isMember: () => Effect.die("not asked"),
+              roleOf: () => Effect.die("not asked"),
             }),
           ),
         ),
@@ -417,6 +418,7 @@ describe("DirectoryFacts", () => {
           entryId: "opa_2",
           email: "operator@example.com",
           operatorId: null,
+          way: "password",
           outcome: "failed",
           recorded: true,
           at,
@@ -429,6 +431,19 @@ describe("DirectoryFacts", () => {
           }),
         );
         expect(yield* factsFor([], signedIn)).toEqual(Facts.none);
+        // With a passkey: the log records it as an action of its own.
+        expect(
+          yield* factsFor(
+            [],
+            new OperatorSignedIn({ ...signedIn, way: "passkey" }),
+            "there",
+            { controlPlane },
+          ),
+        ).toEqual(
+          new Facts({
+            logUrl: `${controlPlane}/log?operator=operator%40example.com&action=operator.passkey-sign-in`,
+          }),
+        );
       }),
     );
   });

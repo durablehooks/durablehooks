@@ -1,11 +1,19 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "a9539f8d-314d-4a3e-a778-f70172604287",
-  "prevIds": ["b629c89b-1cb1-441d-9c76-88cce4416d4d"],
+  "id": "183dad38-1959-4ff1-8d1e-c748c3779385",
+  "prevIds": ["f650105b-f73c-4df1-8d06-694085b58f13"],
   "ddl": [
     {
       "name": "api_keys",
+      "entityType": "tables"
+    },
+    {
+      "name": "client_counts",
+      "entityType": "tables"
+    },
+    {
+      "name": "code_mails",
       "entityType": "tables"
     },
     {
@@ -17,7 +25,7 @@
       "entityType": "tables"
     },
     {
-      "name": "notice_cooldowns",
+      "name": "invitation_mails",
       "entityType": "tables"
     },
     {
@@ -103,6 +111,76 @@
       "name": "revoked_at",
       "type": "integer",
       "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "client_counts",
+      "name": "key",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "client_counts",
+      "name": "window_started_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "client_counts",
+      "name": "count",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "code_mails",
+      "name": "address",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "code_mails",
+      "name": "sent_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "code_mails",
+      "name": "hour_started_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "code_mails",
+      "name": "hour_count",
+      "type": "integer",
+      "notNull": true,
       "autoincrement": false,
       "default": null,
       "generated": null,
@@ -239,8 +317,8 @@
       "entityType": "columns"
     },
     {
-      "table": "notice_cooldowns",
-      "name": "key",
+      "table": "invitation_mails",
+      "name": "address",
       "type": "text",
       "notNull": false,
       "autoincrement": false,
@@ -249,18 +327,8 @@
       "entityType": "columns"
     },
     {
-      "table": "notice_cooldowns",
-      "name": "check_name",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_cooldowns",
-      "name": "first_at",
+      "table": "invitation_mails",
+      "name": "sent_at",
       "type": "integer",
       "notNull": true,
       "autoincrement": false,
@@ -269,8 +337,8 @@
       "entityType": "columns"
     },
     {
-      "table": "notice_cooldowns",
-      "name": "last_at",
+      "table": "invitation_mails",
+      "name": "hour_started_at",
       "type": "integer",
       "notNull": true,
       "autoincrement": false,
@@ -279,30 +347,10 @@
       "entityType": "columns"
     },
     {
-      "table": "notice_cooldowns",
-      "name": "pending",
+      "table": "invitation_mails",
+      "name": "hour_count",
       "type": "integer",
       "notNull": true,
-      "autoincrement": false,
-      "default": "0",
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_cooldowns",
-      "name": "seen_at",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_cooldowns",
-      "name": "detail",
-      "type": "text",
-      "notNull": false,
       "autoincrement": false,
       "default": null,
       "generated": null,
@@ -576,6 +624,20 @@
       "entityType": "pks"
     },
     {
+      "table": "client_counts",
+      "name": "client_counts_pk",
+      "columns": ["key"],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "table": "code_mails",
+      "name": "code_mails_pk",
+      "columns": ["address"],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
       "table": "disabled_accounts",
       "name": "disabled_accounts_pk",
       "columns": ["user_id"],
@@ -590,9 +652,9 @@
       "entityType": "pks"
     },
     {
-      "table": "notice_cooldowns",
-      "name": "notice_cooldowns_pk",
-      "columns": ["key"],
+      "table": "invitation_mails",
+      "name": "invitation_mails_pk",
+      "columns": ["address"],
       "nameExplicit": false,
       "entityType": "pks"
     },

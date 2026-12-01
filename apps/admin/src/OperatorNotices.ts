@@ -10,8 +10,9 @@
  * what, the reason the operator typed for the log, how it ended, and
  * whether that end was written. Nothing else of the request goes with it,
  * and the row holds nothing of a tenant's webhooks. A sign-in is told
- * apart by its action's name (`OperatorAction.signIn`); every other action
- * is `OperatorActed`, so one added later is told with no change here.
+ * apart by its action's name (`OperatorAction.signIn` with the password,
+ * `passkeySignIn` with a passkey); every other action is `OperatorActed`,
+ * so one added later is told with no change here.
  *
  * Sending never fails and is bounded (`QueuedNotices`), and the log logs
  * and drops anything its listener does wrong, so an operator's action is
@@ -40,11 +41,16 @@ export const noticeOf = (ended: EndedAction): Notice | null => {
   if (outcome === "started") {
     return null;
   }
-  if (action.action === OperatorAction.signIn) {
+  if (
+    action.action === OperatorAction.signIn ||
+    action.action === OperatorAction.passkeySignIn
+  ) {
     return new OperatorSignedIn({
       entryId: action.id,
       email: action.operatorEmail,
       operatorId: action.operatorUserId,
+      way:
+        action.action === OperatorAction.passkeySignIn ? "passkey" : "password",
       outcome,
       recorded,
       at: action.at,

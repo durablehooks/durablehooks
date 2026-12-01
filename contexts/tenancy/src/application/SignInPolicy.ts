@@ -4,12 +4,17 @@
  *
  * An address may sign up if the deployment's sign-up list allows it
  * (`SignupPolicy`, from `DURABLEHOOKS_SIGNUP_ALLOWLIST`, which may be
- * empty), an operator added it, or it is an operator's own (`Operators`).
- * The last is how the first operator gets in: their address is on the
- * operators' list, so they need no other list and nobody to add them.
+ * empty), an operator added it, a member invited it to a workspace and the
+ * invitation is still pending (`InvitedAddresses`, only on a deployment
+ * that sends mail), or it is an operator's own (`Operators`). The last is
+ * how the first operator gets in: their address is on the operators' list,
+ * so they need no other list and nobody to add them. An invitation is how
+ * a teammate gets in: once it is accepted, declined, revoked or past its
+ * time, it lets nobody else sign up.
  *
  * The configured list is asked first, since it costs nothing, then the
- * database, then the operators' list. So a list of operators that cannot be
+ * database (the operators' additions, then invitations), then the
+ * operators' list. So a list of operators that cannot be
  * read keeps out only addresses nothing else allows. An account may be
  * signed in unless an operator disabled it.
  *
@@ -23,11 +28,12 @@
  * report as unavailable, never as yes.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
-import { Context, Effect, Layer, Option } from "effect";
+import { Context, DateTime, Effect, Layer, Option } from "effect";
 import { normalizeAddress } from "../domain/Operator.ts";
 import type { SignUpAdmission } from "../domain/SignUpAdmission.ts";
 import type { SignupPolicy } from "../domain/SignupPolicy.ts";
 import type { UserId } from "../domain/UserId.ts";
+import { InvitedAddresses } from "./InvitedAddresses.ts";
 import { Operators } from "./Operators.ts";
 import { PeopleRepository } from "./PeopleRepository.ts";
 import { SignUpAllowlistRepository } from "./SignUpAllowlistRepository.ts";
@@ -62,14 +68,19 @@ export class SignInPolicy extends Context.Service<
         const allowlist = yield* SignUpAllowlistRepository;
         const people = yield* PeopleRepository;
         const operators = yield* Operators;
+        const invited = yield* InvitedAddresses;
         const admission = Effect.fn("SignInPolicy.admission")(function* (
           email: string,
         ): Effect.fn.Return<Option.Option<SignUpAdmission>, PersistenceError> {
           if (configured.allows(email)) {
             return Option.some("listed");
           }
-          if (Option.isSome(yield* allowlist.find(normalizeAddress(email)))) {
+          const address = normalizeAddress(email);
+          if (Option.isSome(yield* allowlist.find(address))) {
             return Option.some("added");
+          }
+          if (yield* invited.isInvited(address, yield* DateTime.now)) {
+            return Option.some("invited");
           }
           return (yield* operators.isOperator(email))
             ? Option.some("operator")

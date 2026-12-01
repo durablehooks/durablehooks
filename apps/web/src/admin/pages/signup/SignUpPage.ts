@@ -10,6 +10,14 @@
  * An operator's own address may sign up as well, whatever this screen
  * lists; the operators' list is kept in Cloudflare, and shown on the
  * Operators screen.
+ *
+ * On a deployment that sends mail (`GetSignUpMailing`), an address an
+ * operator adds is mailed a link to the dashboard's sign-up, and the
+ * screen says whether that mail went: sent, held back (the address had
+ * its mails for the hour), failed, or none due (it had been added
+ * before). Each address an operator added can be mailed again, after the
+ * question every change asks. Where no mail is sent, the screen is as it
+ * always was.
  */
 import {
   type AllowedAddress,
@@ -17,7 +25,7 @@ import {
 } from "@durablehooks/tenancy/domain/AllowedAddress";
 import { Command, Component, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { Effect, Layer, Schema } from "effect";
+import { Effect, Layer, Predicate, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
@@ -43,25 +51,101 @@ import {
   ReasonDialog,
   reasonOf,
 } from "../../components/ReasonDialog.ts";
+import { GetSignUpMailing } from "../../queries/GetSignUpMailing.ts";
 import { ListAllowedAddresses } from "../../queries/ListAllowedAddresses.ts";
 import { AllowlistTag, LogTag } from "../../queries/tags.ts";
 import { AdminClient } from "../../services/AdminClient.ts";
 import * as Failure from "../../services/Failure.ts";
+
+/**
+ * Whether the mail to an address just allowed went: `null` when none was
+ * due, because no mail is sent here or the address had been added before.
+ */
+const AllowMail = Schema.NullOr(Schema.Literals(["sent", "held", "failed"]));
+type AllowMail = typeof AllowMail.Type;
 
 export const SignUpPageMessage = UiSchema.TaggedEnum({
   SubmittedAllowForm: {
     email: Schema.String,
     reason: Schema.optional(Schema.String),
   },
-  SucceededAllowAddress: { email: Schema.String },
+  SucceededAllowAddress: { email: Schema.String, mail: AllowMail },
   FailedAllowAddress: { message: Schema.String },
   ClickedRemove: { email: Schema.String },
   CancelledRemove: {},
   SubmittedRemoveForm: { reason: Schema.optional(Schema.String) },
   SucceededDisallowAddress: { email: Schema.String },
   FailedDisallowAddress: { message: Schema.String },
+  ClickedMailAgain: { email: Schema.String },
+  CancelledMailAgain: {},
+  SubmittedMailAgainForm: { reason: Schema.optional(Schema.String) },
+  SucceededInviteAgain: { email: Schema.String },
+  FailedInviteAgain: { message: Schema.String },
   ClickedDismissNotice: {},
 });
+
+/**
+ * What adding an address says. Where mail is sent, it says whether the
+ * mail with a link to sign up went; where it is not, it says what it
+ * always said.
+ */
+export const allowedNotice = (
+  email: string,
+  mail: AllowMail,
+  mailing: boolean,
+): { readonly tone: "success" | "warning"; readonly text: string } => {
+  const allowed = `${email} can now create an account.`;
+  switch (mail) {
+    case "sent":
+      return {
+        tone: "success",
+        text: `${allowed} A mail with a link to sign up was sent to it.`,
+      };
+    case "held":
+      return {
+        tone: "warning",
+        text: `${allowed} No mail was sent: the address was already mailed three times this hour. Send it again later.`,
+      };
+    case "failed":
+      return {
+        tone: "warning",
+        text: `${allowed} The mail with a link to sign up could not be sent: send it again in a moment.`,
+      };
+    case null:
+      return {
+        tone: "success",
+        text: mailing
+          ? `${allowed} It had been added before, so no mail was sent: send it again from the list if it is wanted.`
+          : allowed,
+      };
+  }
+};
+
+/**
+ * Why the mail was not sent again, in words an operator can act on. The
+ * contract's errors for it are not the control plane's usual ones, so each
+ * is said here.
+ */
+export const mailAgainRefusal = (error: unknown): string => {
+  if (Predicate.isTagged(error, "MailOff")) {
+    return "This deployment sends no mail, so there is nothing to send.";
+  }
+  if (
+    Predicate.isTagged(error, "MailNotSent") &&
+    Predicate.hasProperty(error, "reason") &&
+    typeof error.reason === "string"
+  ) {
+    return `The mail could not be sent (${error.reason}). Try again in a moment.`;
+  }
+  if (
+    Predicate.isTagged(error, "InvitedRecently") &&
+    Predicate.hasProperty(error, "message") &&
+    typeof error.message === "string"
+  ) {
+    return error.message;
+  }
+  return Failure.from(error).message;
+};
 
 const isEmail = Schema.is(EmailAddress);
 
@@ -80,7 +164,10 @@ export class AllowAddress extends Command.Service<AllowAddress>()(
         api.signUp.allow({ payload: { email, reason } }).pipe(
           Effect.match({
             onSuccess: (allowed) =>
-              SignUpPageMessage.SucceededAllowAddress({ email: allowed.email }),
+              SignUpPageMessage.SucceededAllowAddress({
+                email: allowed.email,
+                mail: allowed.mail,
+              }),
             onFailure: (error) =>
               SignUpPageMessage.FailedAllowAddress({
                 message: Failure.from(error).message,
@@ -117,9 +204,34 @@ export class DisallowAddress extends Command.Service<DisallowAddress>()(
   ).pipe(Layer.provide(AdminClient.layer));
 }
 
+export class InviteAgain extends Command.Service<InviteAgain>()(
+  "signUp/InviteAgain",
+  {
+    args: { email: EmailAddress, reason: Schema.optional(Schema.String) },
+    success: SignUpPageMessage,
+    invalidates: () => [LogTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* AdminClient;
+      return ({ email, reason }) =>
+        api.signUp.inviteAgain({ payload: { email, reason } }).pipe(
+          Effect.match({
+            onSuccess: () => SignUpPageMessage.SucceededInviteAgain({ email }),
+            onFailure: (error) =>
+              SignUpPageMessage.FailedInviteAgain({
+                message: mailAgainRefusal(error),
+              }),
+          }),
+        );
+    }),
+  ).pipe(Layer.provide(AdminClient.layer));
+}
+
 /** What the screen last did, said once above the list. */
 const Notice = Schema.Struct({
-  tone: Schema.Literals(["success", "default"]),
+  tone: Schema.Literals(["success", "warning", "default"]),
   text: Schema.String,
 });
 
@@ -136,11 +248,15 @@ export const SignUpPageNoDeps = Html.component({
     /** The address the operator has asked to remove, until they answer. */
     removing: Schema.NullOr(Schema.String),
     removeError: Schema.NullOr(Schema.String),
+    /** The address the operator has asked to mail again, until they answer. */
+    mailing: Schema.NullOr(Schema.String),
+    mailError: Schema.NullOr(Schema.String),
     notice: Schema.NullOr(Notice),
   }),
   message: SignUpPageMessage,
   queries: {
     addresses: { query: ListAllowedAddresses, args: () => ({}) },
+    mailing: { query: GetSignUpMailing, args: () => ({}) },
   },
 }).make({
   init: () => ({
@@ -148,6 +264,8 @@ export const SignUpPageNoDeps = Html.component({
     allowError: null,
     removing: null,
     removeError: null,
+    mailing: null,
+    mailError: null,
     notice: null,
   }),
   update: {
@@ -171,14 +289,16 @@ export const SignUpPageNoDeps = Html.component({
         }),
       );
     },
-    SucceededAllowAddress: ($, { email }) =>
+    SucceededAllowAddress: ($, { email, mail }) =>
       $.evolve({
         allowed: (n) => n + 1,
         allowError: null,
-        notice: {
-          tone: "success",
-          text: `${email} can now create an account.`,
-        },
+        notice: allowedNotice(
+          email,
+          mail,
+          AsyncResult.isSuccess($.queries.mailing) &&
+            $.queries.mailing.value.mail,
+        ),
       }),
     FailedAllowAddress: ($, { message }) => $.evolve({ allowError: message }),
     ClickedRemove: ($, { email }) =>
@@ -203,11 +323,35 @@ export const SignUpPageNoDeps = Html.component({
     // The question stays open, with what went wrong under the field.
     FailedDisallowAddress: ($, { message }) =>
       $.evolve({ removeError: message }),
+    ClickedMailAgain: ($, { email }) =>
+      $.evolve({ mailing: email, mailError: null }),
+    CancelledMailAgain: ($) => $.evolve({ mailing: null, mailError: null }),
+    SubmittedMailAgainForm: ($, { reason }) => {
+      const email = $.model.mailing;
+      return email === null || !isEmail(email)
+        ? $.model
+        : $.evolve({ mailError: null }).run(
+            InviteAgain.make({ email, reason }),
+          );
+    },
+    SucceededInviteAgain: ($, { email }) =>
+      $.evolve({
+        mailing: null,
+        notice: {
+          tone: "success",
+          text: `The mail with a link to sign up was sent to ${email} again.`,
+        },
+      }),
+    // The question stays open, with what went wrong under the field.
+    FailedInviteAgain: ($, { message }) => $.evolve({ mailError: message }),
     ClickedDismissNotice: ($) => $.evolve({ notice: null }),
   },
   head: () => [Head.title("Sign-up")],
   view: (h, model) => {
     const { now } = h.props;
+    // Mail can be sent again only where mail is sent at all.
+    const mailing =
+      AsyncResult.isSuccess(h.queries.mailing) && h.queries.mailing.value.mail;
 
     const row = (address: AllowedAddress) => {
       // Only an operator's addition can be taken back here; an address the
@@ -242,15 +386,36 @@ export const SignUpPageNoDeps = Html.component({
           ),
           TableCell(h, { align: "end", class: cn("w-0 py-1.5") }).children(
             removable
-              ? Button(h, {
-                  variant: "outline",
-                  size: "sm",
-                  onPress: SignUpPageMessage.ClickedRemove({
-                    email: address.email,
-                  }),
-                })
-                  .attr("aria-label", `Remove ${address.email}`)
-                  .children("Remove")
+              ? h.div
+                  .class(
+                    cn(
+                      "flex justify-end gap-1.5 max-sm:flex-col max-sm:items-end",
+                    ),
+                  )
+                  .children(
+                    mailing &&
+                      Button(h, {
+                        variant: "outline",
+                        size: "sm",
+                        onPress: SignUpPageMessage.ClickedMailAgain({
+                          email: address.email,
+                        }),
+                      })
+                        .attr(
+                          "aria-label",
+                          `Send the mail to ${address.email} again`,
+                        )
+                        .children("Send the mail again"),
+                    Button(h, {
+                      variant: "outline",
+                      size: "sm",
+                      onPress: SignUpPageMessage.ClickedRemove({
+                        email: address.email,
+                      }),
+                    })
+                      .attr("aria-label", `Remove ${address.email}`)
+                      .children("Remove"),
+                  )
               : h.span
                   .class(cn("text-xs text-faint-foreground"))
                   .attr(
@@ -365,6 +530,20 @@ export const SignUpPageNoDeps = Html.component({
         onSubmit: (reason) => SignUpPageMessage.SubmittedRemoveForm({ reason }),
         onCancel: SignUpPageMessage.CancelledRemove(),
       }),
+      ReasonDialog(h, {
+        key: "mail-again",
+        open: model.mailing !== null,
+        title: `Mail ${model.mailing ?? "this address"} again?`,
+        description:
+          "It is sent the link to sign up on the dashboard again, as when it was added. At most three such mails go to one address in an hour.",
+        confirm: "Send the mail",
+        reason: "optional",
+        busy: h.isRunning(InviteAgain),
+        error: model.mailError,
+        onSubmit: (reason) =>
+          SignUpPageMessage.SubmittedMailAgainForm({ reason }),
+        onCancel: SignUpPageMessage.CancelledMailAgain(),
+      }),
     );
   },
 });
@@ -372,7 +551,9 @@ export const SignUpPageNoDeps = Html.component({
 export const SignUpPage = SignUpPageNoDeps.pipe(
   Component.provide([
     ListAllowedAddresses.layer,
+    GetSignUpMailing.layer,
     AllowAddress.layer,
     DisallowAddress.layer,
+    InviteAgain.layer,
   ]),
 );

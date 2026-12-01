@@ -13,6 +13,13 @@
  * page is saved in the run directory first. The connection is Bun's own
  * `WebSocket`, held as a scoped resource: `effect/socket` reconnects a
  * dropped socket, and a DevTools session must not be silently replaced.
+ *
+ * A page can be given a virtual authenticator (`addAuthenticator`): a
+ * passkey device of the protocol's own, built into the browser, that makes
+ * and uses discoverable passkeys verifying their person, and says yes to
+ * every sheet at once, as a person touching a fingerprint reader would.
+ * It belongs to the page it was added to, and to this Chrome's profile:
+ * another `launch` is another browser, with no passkeys.
  */
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -80,6 +87,12 @@ export class ChromeError extends Schema.TaggedError<ChromeError>()(
   },
 ) {}
 
+/** A virtual authenticator a page was given: the passkeys it holds. */
+export interface Authenticator {
+  /** How many passkeys it holds, for any site. */
+  readonly passkeys: Effect.Effect<number, ChromeError>;
+}
+
 /** A request the page made, from the DevTools `Network` domain. */
 export interface PageRequest {
   readonly method: string;
@@ -130,6 +143,11 @@ export interface Page {
   readonly requests: Effect.Effect<ReadonlyArray<PageRequest>>;
   /** Saves a screenshot in the run directory, and returns its path. */
   readonly screenshot: (name: string) => Effect.Effect<string, ChromeError>;
+  /**
+   * Gives the page a passkey device: a virtual authenticator, built in,
+   * that verifies its person and answers every sheet at once.
+   */
+  readonly addAuthenticator: Effect.Effect<Authenticator, ChromeError>;
 }
 
 const Target = Schema.Array(
@@ -498,6 +516,36 @@ export const launch = Effect.fn("Chrome.launch")(function* (
         }),
     ),
     screenshot,
+    addAuthenticator: Effect.gen(function* () {
+      yield* cdp.send("WebAuthn.enable");
+      const added = yield* cdp.send("WebAuthn.addVirtualAuthenticator", {
+        options: {
+          protocol: "ctap2",
+          transport: "internal",
+          hasResidentKey: true,
+          hasUserVerification: true,
+          isUserVerified: true,
+          automaticPresenceSimulation: true,
+        },
+      });
+      const authenticatorId = added["authenticatorId"];
+      if (typeof authenticatorId !== "string") {
+        return yield* new ChromeError({
+          message: "WebAuthn.addVirtualAuthenticator gave no authenticator.",
+        });
+      }
+      return {
+        passkeys: cdp
+          .send("WebAuthn.getCredentials", { authenticatorId })
+          .pipe(
+            Effect.map((result) =>
+              Array.isArray(result["credentials"])
+                ? result["credentials"].length
+                : 0,
+            ),
+          ),
+      };
+    }),
   };
   return page;
 });

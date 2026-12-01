@@ -1,5 +1,7 @@
 /**
- * Every endpoint of the API is behind `Authentication`.
+ * Every endpoint of the API is behind `Authentication`, but the one that
+ * says how this deployment signs people in, which is read before anyone
+ * has.
  *
  * `HttpApi.middleware` covers only the groups added before it, so a group
  * added below `.middleware(Authentication)` would be served to anyone,
@@ -31,11 +33,11 @@ describe("Api", () => {
     expect(names).toContain("relay.presence");
   });
 
-  test("puts every endpoint behind Authentication", () => {
+  test("puts every endpoint behind Authentication but how to sign in", () => {
     expect(
       endpoints()
         .filter((endpoint) => !endpoint.guarded)
         .map((endpoint) => endpoint.name),
-    ).toEqual([]);
+    ).toEqual(["signIn.methods"]);
   });
 });

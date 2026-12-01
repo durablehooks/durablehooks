@@ -43,11 +43,20 @@
  *   A list that cannot be read lets nobody in: the request is answered
  *   503.
  * - **Signing in.** Operators sign in with their ordinary account, here, so
- *   the session cookie is this origin's alone. Three of the sign-in
- *   system's endpoints are passed on to the API Worker under this Worker's
- *   own address, as the web Worker passes requests on (`SignIn.ts`); a
- *   sign-in for an address not on the list is answered as a wrong password
- *   and never passed on. Each operator's sign-in is in the operator log.
+ *   the session cookie is this origin's alone, with their password or, on
+ *   a deployment that offers them, a passkey they added in the dashboard.
+ *   A few of the sign-in system's endpoints are passed on to the API Worker
+ *   under this Worker's own address, as the web Worker passes requests on
+ *   (`SignIn.ts`); a sign-in for an address not on the list is answered as
+ *   a wrong password and never passed on. A passkey names no address
+ *   until it has signed in, so its answer is read here first: an account
+ *   that is not an operator's has the session just made ended, gets no
+ *   cookie, and is answered as a passkey that could not be verified. Each
+ *   operator's sign-in is in the operator log, by the way they came in,
+ *   written before the cookie is handed over. Whether a passkey is offered
+ *   the sign-in screen reads with no credential (`/v1/operator-sign-in`),
+ *   from the API Worker's own answer (`/v1/sign-in`), so the rule is kept
+ *   in one place.
  * - **The operator audit.** Each action in the operator log, and each
  *   sign-in, is told to whoever runs the service once it has ended
  *   (docs/notices.md): the log's listener (`OperatorNotices.ts`) puts a
@@ -55,6 +64,13 @@
  *   fails or holds up the action.
  * - **Other sites.** A request that can change something must carry this
  *   Worker's own origin (`SameOrigin.ts`).
+ * - **Mail.** On a deployment that sends mail (`DURABLEHOOKS_MAIL_FROM`),
+ *   this Worker binds the sender as the API Worker does
+ *   (`AccountMailer`), and is given the dashboard's origin by the stack
+ *   (`DashboardOrigin.ts`): letting an address sign up mails it a link to
+ *   the dashboard's sign-up, and an operator can have that mail sent again
+ *   (`SignUpAllowlist`, `InvitationMails`). With no mail neither is bound
+ *   and nothing is sent.
  * - **Sign-in off.** With `DURABLEHOOKS_AUTH=false` there are no accounts,
  *   so there are no operators, and every request is refused.
  * - **The canary.** If the deployment has one (`DURABLEHOOKS_CANARY_URL`
@@ -87,18 +103,25 @@ import {
   EnvironmentUsageNotFound,
   OperatorAuthentication,
   OperatorEnvironment,
+  OperatorSignInMethods,
   overviewDeadLetters,
   overviewStorage,
   overviewWorkspaces,
+  SignUpMailing,
   WorkspaceUsageNotFound,
 } from "@durablehooks/api/AdminApi";
-import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
+import {
+  ServiceUnavailable,
+  SignInMethods,
+  Unauthorized,
+} from "@durablehooks/api/Api";
 import { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
 import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as TransientFailure from "@durablehooks/d1/TransientFailure";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
+import * as InvitationMailRepositoryD1 from "@durablehooks/d1/InvitationMailRepositoryD1";
 import * as LedgerRepositoryD1 from "@durablehooks/d1/LedgerRepositoryD1";
 import * as OwnersD1 from "@durablehooks/d1/OwnersD1";
 import { UsageDatabase } from "@durablehooks/d1/UsageDatabase";
@@ -107,6 +130,7 @@ import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepository
 import * as PeopleRepositoryD1 from "@durablehooks/d1/PeopleRepositoryD1";
 import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRepositoryD1";
 import * as WorkspaceDirectoryRepositoryD1 from "@durablehooks/d1/WorkspaceDirectoryRepositoryD1";
+import * as AccountMailer from "@durablehooks/email/AccountMailer";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
 import * as CachedOperatorList from "@durablehooks/secrets-store/CachedOperatorList";
 import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
@@ -120,6 +144,8 @@ import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
 import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
 import { Find } from "@durablehooks/tenancy/application/Find";
+import { InvitationMails } from "@durablehooks/tenancy/application/InvitationMails";
+import { Mailer } from "@durablehooks/tenancy/application/Mailer";
 import { OperatorLog } from "@durablehooks/tenancy/application/OperatorLog";
 import { EnvironmentStore } from "@durablehooks/tenancy/application/EnvironmentStore";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
@@ -156,6 +182,7 @@ import {
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import {
+  Cookies,
   Etag,
   FetchHttpClient,
   Headers,
@@ -172,6 +199,7 @@ import * as Canary from "@durablehooks/api/CanaryClient";
 import * as CanaryRun from "./CanaryRun.ts";
 import * as ErrorTail from "@durablehooks/notices-queue/ErrorTail";
 import * as OperatorNotices from "./OperatorNotices.ts";
+import * as DashboardOrigin from "./DashboardOrigin.ts";
 import * as OperatorView from "./OperatorView.ts";
 import * as SameOrigin from "./SameOrigin.ts";
 import * as SignIn from "./SignIn.ts";
@@ -295,6 +323,12 @@ const decodeSession = Schema.decodeUnknownOption(
 );
 const decodeSignedIn = Schema.decodeUnknownOption(
   Schema.fromJsonString(SignIn.SignedIn),
+);
+const decodePasskeySignedIn = Schema.decodeUnknownOption(
+  Schema.fromJsonString(SignIn.PasskeySignedIn),
+);
+const decodeSignInMethods = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.toCodecJson(SignInMethods)),
 );
 
 /** A refusal in the shape the API gives the same error. */
@@ -474,6 +508,21 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       }),
     );
 
+    // Mail to an address an operator lets sign up, if the deployment sends
+    // mail and the stack said where the dashboard is: bound here, where
+    // Alchemy binds what a Worker's outer Effect reads.
+    const mailer = yield* AccountMailer.bind;
+    const dashboard = yield* DashboardOrigin.dashboardOrigin;
+    const InvitationMailsLive: Layer.Layer<never, never, ControlDatabase> =
+      Option.isSome(mailer) && Option.isSome(dashboard)
+        ? InvitationMails.layer(dashboard.value).pipe(
+            Layer.provide([
+              InvitationMailRepositoryD1.layer,
+              Layer.succeed(Mailer, mailer.value),
+            ]),
+          )
+        : Layer.empty;
+
     // The control plane's use cases, all writing to the one operator log,
     // which tells the notices queue what each action came to.
     const { operatorLog, signUpAllowlist, people, directory, find } =
@@ -499,6 +548,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
             Layer.provide(Layer.succeed(Operators, operators)),
             Layer.provide(
               Layer.mergeAll(
+                InvitationMailsLive,
                 EnvironmentStoreLive,
                 OperatorLogRepositoryD1.layer,
                 SignUpAllowlistRepositoryD1.layer,
@@ -662,6 +712,15 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
 
     const signUp = HttpApiBuilder.group(AdminApi, "signUp", (handlers) =>
       handlers
+        .handle("mailing", () =>
+          asOperator(() =>
+            Effect.succeed(
+              new SignUpMailing({
+                mail: Option.isSome(mailer) && Option.isSome(dashboard),
+              }),
+            ),
+          ),
+        )
         .handle("list", () =>
           asOperator((operator) => signUpAllowlist.list(operator)),
         )
@@ -670,6 +729,11 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         )
         .handle("disallow", ({ payload }) =>
           asOperator((operator) => signUpAllowlist.disallow(operator, payload)),
+        )
+        .handle("inviteAgain", ({ payload }) =>
+          asOperator((operator) =>
+            signUpAllowlist.inviteAgain(operator, payload),
+          ),
         ),
     );
 
@@ -865,6 +929,41 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
               }),
             ),
           ),
+    );
+
+    /**
+     * How operators may sign in, for the screen shown before anyone has:
+     * the API Worker's own answer of whether passkeys are offered, asked
+     * each time. Nothing of the request goes with it.
+     */
+    const operatorSignIn = HttpApiBuilder.group(
+      AdminApi,
+      "operatorSignIn",
+      (handlers) =>
+        handlers.handle("methods", () =>
+          Effect.gen(function* () {
+            const response = yield* upstream("GET", "/v1/sign-in", {});
+            const text = yield* response.text;
+            const methods =
+              response.status === 200
+                ? decodeSignInMethods(text)
+                : Option.none<SignInMethods>();
+            if (Option.isNone(methods)) {
+              return yield* Effect.fail(
+                `the sign-in methods could not be read: ${response.status}`,
+              );
+            }
+            return new OperatorSignInMethods({
+              passkeys: methods.value.passkeys,
+            });
+          }).pipe(
+            Effect.provide(RuntimeContext.phantom),
+            Effect.tapError((error) =>
+              Effect.logError("how to sign in could not be read", error),
+            ),
+            Effect.mapError(() => unreachable),
+          ),
+        ),
     );
 
     // Reads of the canary are never in the operator log, as no read is. A
@@ -1102,6 +1201,109 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       return relay(response, answer);
     });
 
+    /**
+     * Ends the session a passkey sign-in just made, as signing out would:
+     * by the cookie the API Worker set for it, which never reaches the
+     * browser.
+     */
+    const endSession = (made: HttpClientResponse.HttpClientResponse) =>
+      Effect.gen(function* () {
+        const origin = yield* Option.match(self, {
+          onNone: () => Effect.fail(unreachable),
+          onSome: Effect.succeed,
+        });
+        const response = yield* upstream(
+          "POST",
+          `${SignIn.basePath}/sign-out`,
+          {
+            cookie: Cookies.toCookieHeader(made.cookies),
+            origin,
+            "content-type": "application/json",
+          },
+          new TextEncoder().encode("{}"),
+        );
+        if (response.status !== 200) {
+          return yield* Effect.fail(
+            `the session could not be ended: ${response.status}`,
+          );
+        }
+      });
+
+    /**
+     * A passkey sign-in: its challenge's answer, passed on, and the answer
+     * read before it goes back. An operator's is recorded and passed on;
+     * anyone else's session is ended, and they are answered as a passkey
+     * that could not be verified. On a deployment that offers no passkeys,
+     * the API Worker does not have the path, nor does this one.
+     */
+    const passkeySignInRoute = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const body = new Uint8Array(yield* request.arrayBuffer);
+      const response = yield* upstream(
+        "POST",
+        SignIn.passkeySignInPath,
+        passedOn(request),
+        body,
+      );
+      if (response.status === 404) {
+        return HttpServerResponse.empty({ status: 404 });
+      }
+      if (response.status !== 200) {
+        return relay(response, new Uint8Array(yield* response.arrayBuffer));
+      }
+      // From here a session exists: it reaches the browser only once the
+      // sign-in is in the log, and is ended if anything stops that,
+      // reading the answer included.
+      return yield* Effect.gen(function* () {
+        const answer = new Uint8Array(yield* response.arrayBuffer);
+        const signedIn = decodePasskeySignedIn(
+          new TextDecoder().decode(answer),
+        );
+        if (
+          Option.isNone(signedIn) ||
+          !(yield* operators.isOperator(signedIn.value.user.email))
+        ) {
+          yield* endSession(response);
+          return yield* HttpServerResponse.json(SignIn.passkeyRefused.body, {
+            status: SignIn.passkeyRefused.status,
+          });
+        }
+        const userId = UserId.make(signedIn.value.user.id);
+        yield* operatorLog.signIn(
+          signedIn.value.user.email,
+          Effect.succeed(userId),
+          Option.some,
+          "passkey",
+        );
+        return relay(response, answer);
+      }).pipe(
+        Effect.onError(() =>
+          endSession(response).pipe(
+            Effect.catch((error) =>
+              Effect.logError("a passkey's session could not be ended", error),
+            ),
+          ),
+        ),
+      );
+    });
+
+    /**
+     * Asking for a passkey's challenge, passed on as it is, or answered as
+     * any unknown path where the API Worker has none.
+     */
+    const passkeyChallengeRoute = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const response = yield* upstream(
+        "GET",
+        SignIn.passkeyChallengePath,
+        passedOn(request),
+      );
+      const answer = new Uint8Array(yield* response.arrayBuffer);
+      return response.status === 404
+        ? HttpServerResponse.empty({ status: 404 })
+        : relay(response, answer);
+    });
+
     /** Sign-out and reading the session, passed on as they are. */
     const passOn = (method: "GET" | "POST") =>
       Effect.gen(function* () {
@@ -1145,6 +1347,16 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         orUnavailable(passOn("POST")),
       ),
       HttpRouter.add("GET", SignIn.sessionPath, orUnavailable(passOn("GET"))),
+      HttpRouter.add(
+        "GET",
+        SignIn.passkeyChallengePath,
+        orUnavailable(passkeyChallengeRoute),
+      ),
+      HttpRouter.add(
+        "POST",
+        SignIn.passkeySignInPath,
+        orUnavailable(passkeySignInRoute),
+      ),
     );
 
     /**
@@ -1217,6 +1429,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           directoryGroup,
           usageGroup,
           canaryGroup,
+          operatorSignIn,
         ]),
         Layer.provide(AuthenticationLive),
         Layer.provide([HttpPlatform.layer, Etag.layer]),
@@ -1228,5 +1441,6 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
     Effect.provide(Cloudflare.D1.QueryDatabaseBinding),
     Effect.provide(Cloudflare.SecretsStore.ReadSecretBinding),
     Effect.provide(Cloudflare.Queues.WriteQueueBinding),
+    Effect.provide(Cloudflare.Email.SendBinding),
   ),
 ) {}

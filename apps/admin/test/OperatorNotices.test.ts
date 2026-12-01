@@ -16,6 +16,7 @@ import {
   ActionName,
   OperatorAction,
   OperatorActionId,
+  passkeySignIn,
   signIn,
 } from "@durablehooks/tenancy/domain/OperatorAction";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
@@ -110,7 +111,35 @@ describe("OperatorNotices", () => {
           entryId: "opa_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
           email: "operator@example.com",
           operatorId: null,
+          way: "password",
           outcome: "failed",
+          recorded: true,
+          at,
+        }),
+      );
+    }),
+  );
+
+  it.effect("a sign-in with a passkey is told as a sign-in, that way", () =>
+    Effect.sync(() => {
+      expect(
+        OperatorNotices.noticeOf({
+          action: row({
+            action: passkeySignIn,
+            operatorUserId: UserId.make("usr_9"),
+            target: null,
+            reason: null,
+            outcome: "succeeded",
+          }),
+          recorded: true,
+        }),
+      ).toEqual(
+        new OperatorSignedIn({
+          entryId: "opa_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+          email: "operator@example.com",
+          operatorId: "usr_9",
+          way: "passkey",
+          outcome: "succeeded",
           recorded: true,
           at,
         }),

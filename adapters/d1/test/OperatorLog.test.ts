@@ -15,6 +15,7 @@ import {
 import { Operator } from "@durablehooks/tenancy/domain/Operator";
 import {
   ActionName,
+  passkeySignIn,
   signIn,
 } from "@durablehooks/tenancy/domain/OperatorAction";
 import { UserId } from "@durablehooks/tenancy/domain/UserId";
@@ -184,6 +185,29 @@ describe("The operator log", () => {
         expect(succeeded).toMatchObject({
           action: signIn,
           operatorUserId: operator.userId,
+          outcome: "succeeded",
+        });
+      }).pipe(Effect.provide(operatorLogLayer())),
+  );
+
+  it.effect(
+    "a sign-in with a passkey is recorded as an action of its own",
+    () =>
+      Effect.gen(function* () {
+        const log = yield* OperatorLog;
+
+        yield* log.signIn(
+          operator.email,
+          Effect.succeed(200),
+          () => Option.some(operator.userId),
+          "passkey",
+        );
+        const [row] = yield* everything;
+
+        expect(row).toMatchObject({
+          action: passkeySignIn,
+          operatorUserId: operator.userId,
+          operatorEmail: operator.email,
           outcome: "succeeded",
         });
       }).pipe(Effect.provide(operatorLogLayer())),

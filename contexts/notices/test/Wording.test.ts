@@ -65,12 +65,13 @@ describe("a sign-up", () => {
 
   test("says each way in", () => {
     expect(
-      (["listed", "added", "operator", null] as const).map(
+      (["listed", "added", "invited", "operator", null] as const).map(
         (admission) => messageOf(signedUp({ admission }), Facts.none).text,
       ),
     ).toEqual([
       "New sign-up: ada@example.com (Ada Lovelace), on the deployment's sign-up list",
       "New sign-up: ada@example.com (Ada Lovelace), added by an operator",
+      "New sign-up: ada@example.com (Ada Lovelace), invited to a workspace",
       "New sign-up: ada@example.com (Ada Lovelace), an operator's address",
       "New sign-up: ada@example.com (Ada Lovelace)",
     ]);
@@ -444,12 +445,15 @@ describe("an operator's action", () => {
         "environment.delete",
         "environment.resume",
         "environment.suspend",
+        "operator.passkey-sign-in",
         "operator.sign-in",
         "person.disable",
         "person.enable",
         "person.end-sessions",
         "sign-up.allow",
         "sign-up.disallow",
+        "sign-up.invite",
+        "sign-up.invite-again",
       ].sort(),
     );
   });
@@ -506,6 +510,7 @@ describe("a sign-in to the control plane", () => {
       entryId: "opa_2",
       email: "operator@example.com",
       operatorId: "usr_9",
+      way: "password",
       outcome: "succeeded",
       recorded: true,
       at,
@@ -548,5 +553,11 @@ describe("a sign-in to the control plane", () => {
       "Failed sign-in to the control plane: operator@example.com",
       "Sign-in to the control plane interrupted (it may or may not have signed in): operator@example.com",
     ]);
+  });
+
+  test("says when it was with a passkey", () => {
+    expect(messageOf(signIn({ way: "passkey" }), Facts.none).text).toBe(
+      "Operator signed in to the control plane with a passkey: operator@example.com",
+    );
   });
 });

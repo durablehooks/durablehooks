@@ -1,11 +1,15 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "53c1d292-c565-4507-a477-adb23cec46a6",
-  "prevIds": ["a9539f8d-314d-4a3e-a778-f70172604287"],
+  "id": "f650105b-f73c-4df1-8d06-694085b58f13",
+  "prevIds": ["6e6f1ff8-68f7-4738-9b9b-ec8792c82cb3"],
   "ddl": [
     {
       "name": "api_keys",
+      "entityType": "tables"
+    },
+    {
+      "name": "code_mails",
       "entityType": "tables"
     },
     {
@@ -14,14 +18,6 @@
     },
     {
       "name": "environments",
-      "entityType": "tables"
-    },
-    {
-      "name": "notice_cooldowns",
-      "entityType": "tables"
-    },
-    {
-      "name": "notice_threads",
       "entityType": "tables"
     },
     {
@@ -107,6 +103,46 @@
       "name": "revoked_at",
       "type": "integer",
       "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "code_mails",
+      "name": "address",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "code_mails",
+      "name": "sent_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "code_mails",
+      "name": "hour_started_at",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "code_mails",
+      "name": "hour_count",
+      "type": "integer",
+      "notNull": true,
       "autoincrement": false,
       "default": null,
       "generated": null,
@@ -237,136 +273,6 @@
       "name": "local_to",
       "type": "text",
       "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_cooldowns",
-      "name": "key",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_cooldowns",
-      "name": "check_name",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_cooldowns",
-      "name": "first_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_cooldowns",
-      "name": "last_at",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_cooldowns",
-      "name": "pending",
-      "type": "integer",
-      "notNull": true,
-      "autoincrement": false,
-      "default": "0",
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_cooldowns",
-      "name": "seen_at",
-      "type": "integer",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_cooldowns",
-      "name": "detail",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_threads",
-      "name": "key",
-      "type": "text",
-      "notNull": false,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_threads",
-      "name": "channel",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_threads",
-      "name": "ts",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_threads",
-      "name": "message",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": null,
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_threads",
-      "name": "notes",
-      "type": "text",
-      "notNull": true,
-      "autoincrement": false,
-      "default": "'[]'",
-      "generated": null,
-      "entityType": "columns"
-    },
-    {
-      "table": "notice_threads",
-      "name": "opened_at",
-      "type": "integer",
-      "notNull": true,
       "autoincrement": false,
       "default": null,
       "generated": null,
@@ -611,38 +517,6 @@
       "entityType": "indexes"
     },
     {
-      "table": "notice_threads",
-      "name": "notice_threads_message",
-      "columns": [
-        {
-          "value": "channel",
-          "isExpression": false
-        },
-        {
-          "value": "ts",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
-      "table": "notice_threads",
-      "name": "notice_threads_opened_at",
-      "columns": [
-        {
-          "value": "opened_at",
-          "isExpression": false
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "origin": "manual",
-      "entityType": "indexes"
-    },
-    {
       "table": "operator_log",
       "name": "operator_log_target",
       "columns": [
@@ -672,6 +546,13 @@
       "entityType": "pks"
     },
     {
+      "table": "code_mails",
+      "name": "code_mails_pk",
+      "columns": ["address"],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
       "table": "disabled_accounts",
       "name": "disabled_accounts_pk",
       "columns": ["user_id"],
@@ -682,20 +563,6 @@
       "table": "environments",
       "name": "environments_pk",
       "columns": ["id"],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "notice_cooldowns",
-      "name": "notice_cooldowns_pk",
-      "columns": ["key"],
-      "nameExplicit": false,
-      "entityType": "pks"
-    },
-    {
-      "table": "notice_threads",
-      "name": "notice_threads_pk",
-      "columns": ["key"],
       "nameExplicit": false,
       "entityType": "pks"
     },

@@ -68,6 +68,7 @@ const notices: ReadonlyArray<Notice> = [
     entryId: "opa_3",
     email: "operator@example.com",
     operatorId: null,
+    way: "password",
     outcome: "failed",
     recorded: true,
     at,

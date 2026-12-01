@@ -1,3 +1,13 @@
+CREATE TABLE `notice_cooldowns` (
+	`key` text PRIMARY KEY,
+	`check_name` text NOT NULL,
+	`first_at` integer NOT NULL,
+	`last_at` integer NOT NULL,
+	`pending` integer DEFAULT 0 NOT NULL,
+	`seen_at` integer,
+	`detail` text
+);
+--> statement-breakpoint
 CREATE TABLE `notice_threads` (
 	`key` text PRIMARY KEY,
 	`channel` text NOT NULL,
