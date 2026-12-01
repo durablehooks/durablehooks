@@ -33,12 +33,20 @@
  * `startWithinMillis` after its moment had passed, or the budget ran out,
  * before the call to ingest) is deleted by the tick at once, so a later
  * tick's catch-up may keep and send it as new.
+ *
+ * A scenario whose source the service verifies (`signed`) is sent only
+ * while that is set up (`Readiness`), and is signed with its source's own
+ * secret; a `forged` one has its body changed after it is signed. Its
+ * events are left out before anything is kept, so a minute in which it
+ * could not be set up leaves nothing to judge.
  */
 import { Clock, DateTime, Effect, Redacted, Schema } from "effect";
 import * as EventIds from "../domain/EventIds.ts";
 import { deadlineOf, type Plan } from "../domain/Plan.ts";
+import type { Readiness } from "../domain/Readiness.ts";
 import { planOf } from "../domain/Scenario.ts";
 import * as Schedule from "../domain/Schedule.ts";
+import * as Signing from "../domain/Signing.ts";
 import * as Webhook from "../domain/Webhook.ts";
 import { Scenarios } from "../scenarios/Scenarios.ts";
 import type { Budget } from "./Budget.ts";
@@ -83,11 +91,16 @@ export const forgettable = (
  */
 const sendAgain = (ingested: Ingested) => ingested.status === 503;
 
-/** Sends what is due by `now`, within the budget. Says how many were sent. */
+/**
+ * Sends what is due by `now`, within the budget: the scenarios whose
+ * sources verify only when `readiness` says they can be. Says how many
+ * were sent.
+ */
 export const send = Effect.fn("Sender.send")(function* (
   now: DateTime.Utc,
   base: string,
   budget: Budget,
+  readiness: Readiness,
 ) {
   const ledger = yield* Ledger;
   const service = yield* Service;
@@ -99,10 +112,16 @@ export const send = Effect.fn("Sender.send")(function* (
     { length: catchUpMinutes + 1 },
     (_, back) => minute - catchUpMinutes + back,
   ).flatMap((at) =>
-    Schedule.dueIn(at, scenarios, settings.volume).map((item) => ({
-      ...item,
-      id: EventIds.make(at, item.scenario.name, item.n),
-    })),
+    Schedule.dueIn(at, scenarios, settings.volume)
+      // Worked out with every scenario, so each keeps its minutes.
+      .filter(
+        (item) =>
+          item.scenario.signed === undefined || readiness._tag === "Ready",
+      )
+      .map((item) => ({
+        ...item,
+        id: EventIds.make(at, item.scenario.name, item.n),
+      })),
   );
   if (due.length === 0) {
     return 0;
@@ -140,6 +159,7 @@ export const send = Effect.fn("Sender.send")(function* (
   const prepared = yield* Effect.forEach(todo, (item) =>
     Effect.gen(function* () {
       const kind = item.scenario.body(item.index);
+      const { signed } = item.scenario;
       const webhook = yield* Webhook.build({
         kind,
         provider: item.scenario.provider,
@@ -147,6 +167,15 @@ export const send = Effect.fn("Sender.send")(function* (
         scenario: item.scenario.name,
         sentAt: now,
         secret,
+        ...(signed === undefined
+          ? {}
+          : {
+              providerSecret: yield* Signing.sourceSecret(
+                secret,
+                item.scenario.source,
+              ),
+              forged: signed === "forged",
+            }),
       });
       const plan: Plan = planOf(item.scenario, {
         body: kind,

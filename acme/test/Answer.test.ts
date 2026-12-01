@@ -23,6 +23,7 @@ import { timeout } from "../src/scenarios/Timeout.ts";
 import {
   at,
   Crypto,
+  NoDestinationSecrets,
   nth,
   settingsLayer,
   signingSecret,
@@ -112,7 +113,12 @@ describe("how long each event is given", () => {
   });
 });
 
-const world = Layer.mergeAll(TestLedger, settingsLayer(), Crypto);
+const world = Layer.mergeAll(
+  TestLedger,
+  settingsLayer(),
+  Crypto,
+  NoDestinationSecrets,
+);
 
 it.effect(
   "a receiver records an attempt for an event it knows, and answers by its plan",

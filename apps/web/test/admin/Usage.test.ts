@@ -17,6 +17,10 @@ describe("Usage", () => {
     expect(Usage.attempts({ attempts: 5, relay_attempts: 2 })).toBe(7);
     expect(Usage.relayAttempts(meters)).toBe(2);
     expect(Usage.settled(meters)).toBe(10);
+    // Held webhooks are counted apart from those received.
+    expect(Usage.held(meters)).toBe(0);
+    expect(Usage.held({ requests: 2, requests_rejected: 5 })).toBe(5);
+    expect(Usage.received({ requests: 2, requests_rejected: 5 })).toBe(2);
     expect(Usage.isEmpty({})).toBe(true);
     expect(Usage.isEmpty(meters)).toBe(false);
   });

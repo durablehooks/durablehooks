@@ -10,7 +10,8 @@ canary's contract (`packages/api/src/Canary.ts`).
 Every minute a cron tick:
 
 1. makes sure its environment's routing is what its scenarios need, through
-   the public API, and replaces it if not;
+   the public API, and replaces it if not, and that the sources the service
+   verifies are set up (below);
 2. **sends** the events due that minute to the environment's ingest
    address, signed as Stripe and GitHub sign;
 3. **checks** every open event that is due: what was expected (stored with
@@ -44,7 +45,61 @@ once, for a later tick to send as new.
 
 The scenarios are in `src/scenarios/`, one file each; adding coverage is
 adding a file and listing it in `Scenarios.ts`. At volume 1 Acme sends about
-12,000 events a day, and a tick makes at most 40 fetches to the service.
+12,400 events a day, and a tick makes at most 40 fetches to the service.
+
+## Signatures
+
+Two scenarios hold the service to what it promises of a source it
+verifies. Each has a source of its own that routing says verifies as Stripe
+(`sources: { verified: { verify: "stripe" } }`, in `enforce` mode); every
+other source does not verify, so its provider's signature still arrives as
+it was sent, which `intact` checks. Every delivery also carries the
+service's own `webhook-*` headers, whatever its source; the other scenarios
+pass them over.
+
+- **`verified`**, twelve an hour: a webhook signed as Stripe signs, with the
+  source's secret. Ingest answers 200; the receiver answers the first
+  attempt 500, so it is retried, and the second 200. Every attempt must
+  carry a `Stripe-Signature` made when that attempt was sent, which
+  Stripe's own check accepts with the source's secret (its five minutes
+  counted to when the attempt arrived), later than the attempt before it;
+  the service's own signature (`webhook-id`, `webhook-timestamp`,
+  `webhook-signature`, checked as the Standard Webhooks specification says
+  with the destination's signing secret), as fresh, under the same
+  `webhook-id` each time; and `x-durablehooks-verified: true`. The retry is
+  the point: a provider's signature forwarded as it was sent is too old for
+  the provider's check by the time a late retry arrives.
+- **`forged`**, six an hour: a webhook signed as Stripe signs, then its body
+  changed, as a forger who altered an amount would send it. Ingest must
+  answer 401, naming the request it held; nothing may arrive at the
+  receiver its source is connected to by the event's deadline; and the API
+  must have the request held (failed verification, `enforce`) with no
+  delivery. One that arrives is wrong, and says it was a forged webhook
+  delivered.
+
+**The secrets.** A verifying source's secret is Acme's own: `whsec_` and the
+hex of an HMAC of the source's name under the signing secret the stack
+keeps, so it is never a setting and every deploy derives the same. Acme
+sets it on the source (`PUT .../sources/<source>/secret`) when the API's
+list of secrets (`GET .../secrets`) shows another by its last four, and
+reads the destination's signing secret (`GET
+.../destinations/verified/secret`) to check the service's signature on what
+arrives; a receiver in an isolate that has not read it reads it itself,
+waiting a few seconds at most, and an attempt it could not check is said as
+Acme's failing, not the service's. Neither secret is written to the ledger
+or a log. A stack that lost its state, and so its signing secret, sets new
+ones; events in flight then are lost to the event token anyway.
+
+**A service that is behind.** Acme and the service are deployed apart. If
+the service refuses routing with `sources`, Acme applies the routing every
+other scenario needs without these two; if it keeps the routing and drops
+`sources`, or a secret's endpoint answers 404, the service does not verify
+sources yet. Either way, and when Acme could not finish setting them up
+(no answer, its fetches for the minute spent), the two are not sent, so
+nothing of them is judged and nothing is wrong, and the report's line for
+each starts with why: "Not sent: not yet available on this service, …" or
+"Not sent: Acme could not set up its verifying sources, which is Acme's
+failing, not the service's …". Every other scenario is sent as ever.
 
 ## Settings
 

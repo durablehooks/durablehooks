@@ -137,6 +137,11 @@ export interface EventsQuery {
 export interface Heartbeat {
   readonly lastSentAt: DateTime.Utc | null;
   readonly lastCheckedAt: DateTime.Utc | null;
+  /**
+   * Why a scenario is not being sent now, by its name, as the last tick
+   * that decided it said; a scenario being sent has none.
+   */
+  readonly notes: ReadonlyMap<string, string>;
 }
 
 export class Ledger extends Context.Service<
@@ -251,6 +256,15 @@ export class Ledger extends Context.Service<
     }) => Effect.Effect<number, LedgerError>;
     readonly beat: (
       which: "sent" | "checked",
+      at: DateTime.Utc,
+    ) => Effect.Effect<void, LedgerError>;
+    /**
+     * Says why these scenarios are not being sent now, or with `null` that
+     * they are, as of `at`: the report shows it beside each.
+     */
+    readonly note: (
+      scenarios: ReadonlyArray<string>,
+      text: string | null,
       at: DateTime.Utc,
     ) => Effect.Effect<void, LedgerError>;
     readonly heartbeat: Effect.Effect<Heartbeat, LedgerError>;

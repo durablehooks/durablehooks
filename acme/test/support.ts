@@ -14,6 +14,7 @@ import { Digest, Mac, SecureRandom } from "effect/crypto";
 import * as LedgerD1 from "../src/adapters/LedgerD1.ts";
 import { LedgerDatabase } from "../src/adapters/LedgerDatabase.ts";
 import { relations } from "../src/adapters/schema.ts";
+import { DestinationSecrets } from "../src/application/DestinationSecrets.ts";
 import { Settings, type SettingsShape } from "../src/application/Settings.ts";
 
 const migrationsFolder = new URL("../migrations", import.meta.url).pathname;
@@ -118,3 +119,14 @@ export const nth = <A>(items: ReadonlyArray<A>, index: number): A => {
   }
   return item;
 };
+
+/**
+ * For a test of no `verified` event: no destination's secret is ever
+ * asked for, and asking is a defect.
+ */
+export const NoDestinationSecrets = Layer.succeed(
+  DestinationSecrets,
+  DestinationSecrets.of({
+    get: () => Effect.die("no destination's secret is asked for here"),
+  }),
+);

@@ -9,6 +9,8 @@ import {
   OperatorEnvironment,
   OperatorEnvironmentUsage,
   OperatorPresence,
+  OperatorSource,
+  OperatorSources,
   OperatorStorage,
   OperatorStorageEntry,
   OperatorStorageReading,
@@ -274,6 +276,33 @@ export const operatorEnvironment = (
       heardAt: DateTime.makeUnsafe("2026-11-27T11:59:50Z"),
     }),
     ...overrides,
+  });
+
+/** A source that verifies as Stripe, with its secret, and nothing held. */
+export const operatorSource = (
+  overrides: Partial<ConstructorParameters<typeof OperatorSource>[0]> = {},
+) =>
+  new OperatorSource({
+    name: "stripe",
+    inRouting: true,
+    verify: {
+      scheme: "stripe",
+      title: "Stripe",
+      pattern: "hmac",
+      mode: "enforce",
+    },
+    secretSet: true,
+    counts: { received: 120, verified: 118, failed: 2, held: 2 },
+    heldNow: { count: 0, more: false },
+    ...overrides,
+  });
+
+/** An environment's sources, over the day before `now`. */
+export const operatorSources = (sources: ReadonlyArray<OperatorSource>) =>
+  new OperatorSources({
+    from: DateTime.makeUnsafe("2026-11-26T12:00:00Z"),
+    until: now,
+    sources,
   });
 
 /** A page of an environment's deliveries: one failed, one delivered. */

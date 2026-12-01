@@ -62,10 +62,15 @@ export const report = Effect.fn("Report.report")(function* (now: DateTime.Utc) {
     (_, index) => firstHour + index * hourMillis,
   );
 
-  const known = scenarios.map((scenario) => ({
-    name: scenario.name,
-    expects: scenario.expects,
-  }));
+  // A scenario not being sent now says why, before what it expects.
+  const known = scenarios.map((scenario) => {
+    const note = heartbeat.notes.get(scenario.name);
+    return {
+      name: scenario.name,
+      expects:
+        note === undefined ? scenario.expects : `${note} ${scenario.expects}`,
+    };
+  });
   // A scenario no longer sent still has events in the window.
   for (const count of window.counts) {
     if (!known.some((scenario) => scenario.name === count.scenario)) {

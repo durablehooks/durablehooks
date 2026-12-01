@@ -8,7 +8,7 @@ import { Effect, Layer, Option } from "effect";
 import * as Budget from "../src/application/Budget.ts";
 import { Service, ServiceError } from "../src/application/Service.ts";
 import { Target } from "../src/application/Target.ts";
-import { settingsLayer } from "./support.ts";
+import { Crypto, NoDestinationSecrets, settingsLayer } from "./support.ts";
 
 const unused = Effect.die("not asked for here");
 
@@ -25,6 +25,10 @@ const failingOrigin = Layer.succeed(
     address: Effect.succeed("acme-slug"),
     routing: unused,
     applyRouting: () => unused,
+    secrets: unused,
+    setSourceSecret: () => unused,
+    destinationSecret: () => unused,
+    request: () => unused,
     send: () => unused,
     deliveries: () => unused,
     replay: () => unused,
@@ -40,7 +44,14 @@ it.effect("a first lookup that fails costs one fetch, not two", () =>
   }).pipe(
     Effect.provide(
       Target.layer.pipe(
-        Layer.provide(Layer.mergeAll(failingOrigin, settingsLayer())),
+        Layer.provide(
+          Layer.mergeAll(
+            failingOrigin,
+            settingsLayer(),
+            NoDestinationSecrets,
+            Crypto,
+          ),
+        ),
       ),
     ),
   ),

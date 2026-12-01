@@ -30,7 +30,7 @@ describe("dueIn", () => {
   });
 
   test("about 13,000 events a day at volume 1, six of them steady a minute", () => {
-    expect(hourOf(minute).length * 24).toBe(12_000);
+    expect(hourOf(minute).length * 24).toBe(12_432);
     expect(
       Schedule.dueIn(minute, all, 1).filter(
         (due) => due.scenario.name === "steady",
@@ -39,7 +39,7 @@ describe("dueIn", () => {
   });
 
   test("scales with the volume, and never to none", () => {
-    expect(hourOf(minute, 2).length).toBe(1000);
+    expect(hourOf(minute, 2).length).toBe(1036);
     const once = hourOf(minute, 0.1).filter(
       (due) => due.scenario.name === "replay",
     );

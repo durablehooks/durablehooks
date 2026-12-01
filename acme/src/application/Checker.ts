@@ -27,6 +27,10 @@
  * stopped) is never asked
  * for again, and is judged on what arrived (`Check.ts`, the Replay step).
  *
+ * A `forged` event's request is read too (`GET .../requests/:id`): that
+ * the service holds it is what the check asks of the API. It costs one
+ * fetch more, once.
+ *
  * An event kept with no answer from ingest recorded and nothing arrived
  * for it (`Sender.ts`) stays open until its deadline, so a slow attempt
  * still finds it. Then it is deleted here, with nothing to judge it on and
@@ -123,8 +127,25 @@ export const run = Effect.fn("Checker.run")(function* (
       if (yield* budget.take) {
         // When the read starts: what arrived before it, it can account for.
         const readAt = yield* Clock.currentTimeMillis;
-        const read = yield* service.deliveries(requestId).pipe(
-          Effect.map((deliveries) => new Said({ readAt, deliveries })),
+        const forged = event.plan.signed === "forged";
+        const read = yield* Effect.all([
+          service.deliveries(requestId),
+          forged
+            ? Effect.flatMap(budget.take, (paid) =>
+                paid
+                  ? Effect.map(service.request(requestId), Option.some)
+                  : Effect.succeed(Option.none()),
+              )
+            : Effect.succeed(Option.none()),
+        ]).pipe(
+          Effect.map(
+            ([deliveries, request]) =>
+              new Said({
+                readAt,
+                deliveries,
+                ...(Option.isSome(request) ? { request: request.value } : {}),
+              }),
+          ),
           Effect.tapError((error) =>
             Effect.logWarning("could not read the API", error),
           ),

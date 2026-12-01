@@ -25,6 +25,15 @@ import { maxJitter } from "./RetryWaits.ts";
 export const Provider = Schema.Literals(["stripe", "github"]);
 export type Provider = typeof Provider.Type;
 
+/**
+ * How a scenario's source is verified by the service, as Stripe's, in
+ * `enforce` mode: `verified`, sent signed with the source's secret, and
+ * each attempt checked for a Stripe signature made fresh and for the
+ * service's own; `forged`, signed and then altered, so it must be held.
+ */
+export const Signed = Schema.Literals(["verified", "forged"]);
+export type Signed = typeof Signed.Type;
+
 /** What the body is: a small JSON event, about 512 KB of JSON, or bytes. */
 export const BodyKind = Schema.Literals(["json", "large", "binary"]);
 export type BodyKind = typeof BodyKind.Type;
@@ -91,6 +100,11 @@ export class Plan extends Schema.Class<Plan>("acme/Plan")({
   /** The service's API is read for it. */
   readApi: Schema.Boolean,
   limits: Limits,
+  /**
+   * Its source verifies (`Signed`). Absent for every scenario whose source
+   * does not, and on every plan written before any did.
+   */
+  signed: Schema.optionalKey(Signed),
 }) {}
 
 /** The plan as it is stored: JSON text. */

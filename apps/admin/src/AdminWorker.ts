@@ -8,7 +8,8 @@
  * itself, for the operator log and the control plane's use cases
  * (`SignUpAllowlist`, `People`, `TenantDirectory`, `Find`), and the
  * environment objects, to ask one for its counts, deliveries, routing (for
- * its destinations' hosts) and listener. What
+ * its destinations' hosts), sources (how each verifies, whether it has a
+ * secret, its verdicts) and listener. What
  * those answer is narrowed to what an operator may see (`OperatorView.ts`)
  * before it leaves here: never a webhook's body or headers. Through the same
  * binding it suspends, resumes and purges an environment's object, as
@@ -786,6 +787,31 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
                   status: query.status,
                 });
                 return OperatorView.deliveryPage(page);
+              }).pipe(
+                Effect.catchTag("EnvironmentGone", () =>
+                  Effect.fail(
+                    new EnvironmentNotFound({
+                      environmentId: params.environmentId,
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          )
+          .handle("environmentSources", ({ params }) =>
+            asOperator((operator) =>
+              Effect.gen(function* () {
+                // The directory first, as for the environment itself. Read
+                // apart from it, so the screen draws without this.
+                const record = yield* directory.getEnvironment(
+                  operator,
+                  params.environmentId,
+                );
+                const overview = yield* EnvironmentClient.make(
+                  objects,
+                  record.environment.id,
+                ).sources();
+                return OperatorView.sources(overview);
               }).pipe(
                 Effect.catchTag("EnvironmentGone", () =>
                   Effect.fail(

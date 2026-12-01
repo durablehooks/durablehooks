@@ -11,12 +11,29 @@
  * the isolate, so most ticks spend no fetch on either; a tick that cannot
  * confirm the routing sends nothing, as its events would be judged against
  * routing that may not be there.
+ *
+ * The scenarios whose sources the service verifies need more, and the
+ * service may not have it yet: Acme and the service are deployed apart.
+ * Routing names their sources in `sources`; one the service refuses is
+ * applied again without those scenarios (`Routing.unsigned`), so every
+ * other scenario's routing is in force whatever becomes of theirs, and one
+ * it keeps without `sources` is said as not yet available. Then each of
+ * their sources is given the secret Acme signs it with
+ * (`Signing.sourceSecret`), set only when the API lists another by its
+ * last four, and the destination's signing secret is read
+ * (`DestinationSecrets`). What came of it (`verifying`, a `Readiness`) is
+ * kept for ten minutes as the routing is; until it is `Ready`, those
+ * scenarios are not sent.
  */
-import { Clock, Context, Effect, Layer, Option, Ref } from "effect";
+import { Clock, Context, Effect, Layer, Option, Redacted, Ref } from "effect";
+import { Mac } from "effect/crypto";
+import * as Readiness from "../domain/Readiness.ts";
 import * as Routing from "../domain/Routing.ts";
+import * as Signing from "../domain/Signing.ts";
 import { Scenarios } from "../scenarios/Scenarios.ts";
 import type { Budget } from "./Budget.ts";
-import { Service } from "./Service.ts";
+import { DestinationSecrets } from "./DestinationSecrets.ts";
+import { Service, type ServiceError } from "./Service.ts";
 import { Settings } from "./Settings.ts";
 
 /** How long an answer about where to send, or the routing, is kept. */
@@ -31,7 +48,25 @@ export type RoutingState = "confirmed" | "unchanged" | "applied" | "unknown";
 interface Kept {
   readonly base: { readonly value: string; readonly at: number } | null;
   readonly routingAt: number | null;
+  /**
+   * Whether the routing in force verifies the scenarios' sources, as the
+   * last routing read or applied said; `null` until one has.
+   */
+  readonly sources: Readiness.Readiness | null;
+  /** When their secrets were last confirmed, all of them. */
+  readonly secretsAt: number | null;
 }
+
+/** A refusal: the service answered, and said no. */
+const refused = (error: ServiceError) =>
+  error.status !== null && error.status >= 400 && error.status < 500;
+
+/** An endpoint the service does not have: it is from before. */
+const missing = (error: ServiceError) => error.status === 404;
+
+const outOfFetches = Readiness.unready(
+  "its fetches for this minute ran out first",
+);
 
 export class Target extends Context.Service<
   Target,
@@ -40,6 +75,11 @@ export class Target extends Context.Service<
     readonly base: (budget: Budget) => Effect.Effect<Option.Option<string>>;
     /** Makes the routing in force the scenarios', if it can be. */
     readonly routing: (budget: Budget) => Effect.Effect<RoutingState>;
+    /**
+     * Readies what the scenarios whose sources verify need, after
+     * `routing`: whether they can be sent now.
+     */
+    readonly verifying: (budget: Budget) => Effect.Effect<Readiness.Readiness>;
   }
 >()("acme/application/Target") {
   static readonly layer = Layer.effect(
@@ -47,7 +87,14 @@ export class Target extends Context.Service<
     Effect.gen(function* () {
       const service = yield* Service;
       const settings = yield* Settings;
-      const kept = yield* Ref.make<Kept>({ base: null, routingAt: null });
+      const destinationSecrets = yield* DestinationSecrets;
+      const mac = yield* Mac.Mac;
+      const kept = yield* Ref.make<Kept>({
+        base: null,
+        routingAt: null,
+        sources: null,
+        secretsAt: null,
+      });
 
       const address = service.address.pipe(
         Effect.catch((error) =>
@@ -101,7 +148,9 @@ export class Target extends Context.Service<
         if (confirmedAt !== null && now - confirmedAt < keptMillis) {
           return "confirmed" as const;
         }
-        const wanted = Routing.desired(yield* Scenarios, settings.origin);
+        const scenarios = yield* Scenarios;
+        const wanted = Routing.desired(scenarios, settings.origin);
+        const signing = Routing.unsigned(scenarios).length !== scenarios.length;
         if (!(yield* budget.take)) {
           return "unknown" as const;
         }
@@ -111,22 +160,147 @@ export class Target extends Context.Service<
           return "unknown" as const;
         }
         let state: RoutingState = "unchanged";
+        let sources: Readiness.Readiness = Readiness.ready;
         if (!Routing.same(applied.value, wanted)) {
           if (!(yield* budget.take)) {
             return "unknown" as const;
           }
-          const put = yield* service.applyRouting(wanted).pipe(Effect.option);
-          if (Option.isNone(put)) {
+          const put = yield* service.applyRouting(wanted).pipe(Effect.result);
+          if (put._tag === "Success") {
+            if (signing && !Routing.keepsSources(put.success, wanted)) {
+              // A service from before sources verified: it kept the rest.
+              sources = Readiness.unavailable(
+                "it applied Acme's routing without its sources' `verify`",
+              );
+            }
+          } else if (signing && refused(put.failure)) {
+            // Refused, perhaps for `sources` alone: every other scenario's
+            // routing is applied without the verifying ones.
+            if (!(yield* budget.take)) {
+              return "unknown" as const;
+            }
+            const plain = Routing.desired(
+              Routing.unsigned(scenarios),
+              settings.origin,
+            );
+            const fallback = yield* service
+              .applyRouting(plain)
+              .pipe(Effect.option);
+            if (Option.isNone(fallback)) {
+              yield* Effect.logWarning("could not apply the routing");
+              return "unknown" as const;
+            }
+            sources = Readiness.unavailable(
+              `applying routing with sources that verify was answered ${put.failure.status}: ${put.failure.message}`,
+            );
+          } else {
             yield* Effect.logWarning("could not apply the routing");
             return "unknown" as const;
           }
           state = "applied";
         }
-        yield* Ref.update(kept, (current) => ({ ...current, routingAt: now }));
+        if (Readiness.noteOf(sources) !== null) {
+          yield* Effect.logWarning(
+            "the scenarios whose sources verify are not sent",
+            Readiness.noteOf(sources),
+          );
+        }
+        yield* Ref.update(kept, (current) => ({
+          ...current,
+          routingAt: now,
+          sources,
+          // Confirmed again below, with the routing as it is now.
+          secretsAt: sources._tag === "Ready" ? current.secretsAt : null,
+        }));
         return state;
       });
 
-      return Target.of({ base, routing });
+      /** What a call that failed comes to: the service's, or Acme's. */
+      const failed = (doing: string, error: ServiceError) =>
+        missing(error)
+          ? Readiness.unavailable(`${doing} was answered 404`)
+          : Readiness.unready(
+              `${doing} failed: ${error.message.replace(/[.\s]+$/, "")}`,
+            );
+
+      const verifying = Effect.fn("Target.verifying")(function* (
+        budget: Budget,
+      ) {
+        const signed = (yield* Scenarios).filter(
+          (scenario) => scenario.signed !== undefined,
+        );
+        if (signed.length === 0) {
+          return Readiness.ready;
+        }
+        const now = yield* Clock.currentTimeMillis;
+        const known = yield* Ref.get(kept);
+        if (known.sources === null) {
+          return Readiness.unready("the routing in force could not be read");
+        }
+        if (known.sources._tag !== "Ready") {
+          return known.sources;
+        }
+        if (known.secretsAt !== null && now - known.secretsAt < keptMillis) {
+          return Readiness.ready;
+        }
+        const signingSecret = Redacted.value(settings.signingSecret);
+        if (signingSecret === "") {
+          return Readiness.unready("Acme has no signing secret");
+        }
+        // The secrets the environment has, by their last four: a source's
+        // is set only when it is not already Acme's.
+        if (!(yield* budget.take)) {
+          return outOfFetches;
+        }
+        const listed = yield* service.secrets.pipe(Effect.result);
+        if (listed._tag === "Failure") {
+          return failed("listing the environment's secrets", listed.failure);
+        }
+        for (const source of new Set(signed.map((each) => each.source))) {
+          const secret = yield* Signing.sourceSecret(
+            signingSecret,
+            source,
+          ).pipe(Effect.provideService(Mac.Mac, mac));
+          const set = listed.success.some(
+            (entry) =>
+              entry.kind === "source" &&
+              entry.name === source &&
+              entry.lastFour === Signing.lastFour(secret),
+          );
+          if (set) {
+            continue;
+          }
+          if (!(yield* budget.take)) {
+            return outOfFetches;
+          }
+          const put = yield* service
+            .setSourceSecret(source, Redacted.make(secret))
+            .pipe(Effect.result);
+          if (put._tag === "Failure") {
+            return failed(`setting ${source}'s secret`, put.failure);
+          }
+        }
+        // Read now, so a receiver in this isolate need not, and so a
+        // service that cannot show it is known before anything is sent.
+        const receivers = signed
+          .filter((scenario) => scenario.signed === "verified")
+          .flatMap((scenario) => scenario.receivers.map((each) => each.name));
+        for (const receiver of new Set(receivers)) {
+          if (!(yield* budget.take)) {
+            return outOfFetches;
+          }
+          const read = yield* destinationSecrets
+            .get(receiver)
+            .pipe(Effect.result);
+          if (read._tag === "Failure") {
+            return failed(`reading ${receiver}'s signing secret`, read.failure);
+          }
+        }
+        yield* Ref.update(kept, (current) => ({ ...current, secretsAt: now }));
+        return Readiness.ready;
+      });
+
+      return Target.of({ base, routing, verifying });
     }),
   );
 }

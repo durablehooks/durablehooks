@@ -17,6 +17,7 @@ import {
   Plan,
   PlannedDestination,
   type Provider,
+  type Signed,
 } from "./Plan.ts";
 
 /** The service's timeout for a destination that does not set one. */
@@ -51,6 +52,12 @@ export interface Scenario {
    * (`ACME_STEADY_SAMPLE`). Every other scenario's events all are.
    */
   readonly sampled: boolean;
+  /**
+   * Its source verifies as Stripe's, in `enforce` mode, with a secret Acme
+   * sets (`Signed`). Absent: the source does not verify, and the
+   * provider's signature must arrive as it was sent.
+   */
+  readonly signed?: Signed;
 }
 
 /** The headers every event carries of the sender's own. */
@@ -115,4 +122,5 @@ export const planOf = (
     replay: scenario.replay,
     readApi: input.readApi,
     limits: input.limits ?? defaultLimits,
+    ...(scenario.signed === undefined ? {} : { signed: scenario.signed }),
   });

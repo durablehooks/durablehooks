@@ -3,7 +3,8 @@
  * act from. It reads, top to bottom, in the order a decision is made:
  * whose it is and whether it is suspended (and by whom, and why), with
  * the actions beside that; then what it has been doing over a window the
- * operator picks, step by step and by host; then what it has used over the
+ * operator picks, step by step and by host; then how each source's
+ * webhooks are verified, and what was held; then what it has used over the
  * last 30 days; then its deliveries, a page at a time and narrowed to a
  * state; then its API keys; then what operators did to it before.
  *
@@ -13,6 +14,14 @@
  * apart, and neither waits for the other. The ledger outlives the
  * environment, so a deleted one, which the directory no longer has, still
  * shows what it used here.
+ *
+ * Verification is a read of its own too (`GetEnvironmentSources`), so the
+ * screen draws without it: of each source, how it verifies and in which
+ * mode, whether a secret is set (never which), and the last day's
+ * verdicts. A source that verifies with no secret is marked, since every
+ * webhook from it fails. Of a delivery, the verdict on its request is not
+ * shown: the object's page of deliveries does not carry it, and a held
+ * webhook has no delivery to show it on.
  *
  * Whether it is suspended is the object's answer (`suspended`,
  * `suspendedAt`), which is what is enforced, never the directory's copy;
@@ -37,6 +46,8 @@ import type {
   OperatorDelivery,
   OperatorEnvironment,
   OperatorEnvironmentUsage,
+  OperatorSource,
+  OperatorSources,
 } from "@durablehooks/api/AdminApi";
 import type { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
@@ -105,11 +116,13 @@ import {
   UsageFigures,
 } from "../../components/Usage.ts";
 import * as Usage from "../../domain/Usage.ts";
+import * as Verification from "../../domain/Verification.ts";
 import {
   maxReasonLength,
   ReasonDialog,
 } from "../../components/ReasonDialog.ts";
 import { GetEnvironment } from "../../queries/GetEnvironment.ts";
+import { GetEnvironmentSources } from "../../queries/GetEnvironmentSources.ts";
 import { GetEnvironmentUsage } from "../../queries/GetEnvironmentUsage.ts";
 import { ListEnvironmentDeliveries } from "../../queries/ListEnvironmentDeliveries.ts";
 import { ListLog } from "../../queries/ListLog.ts";
@@ -376,6 +389,12 @@ export const EnvironmentPageNoDeps = Html.component({
       args: ({ props }) => ({
         environmentId: props.route.params.environmentId,
         window: usageWindow,
+      }),
+    },
+    sources: {
+      query: GetEnvironmentSources,
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
       }),
     },
     deliveries: {
@@ -854,6 +873,190 @@ export const EnvironmentPageNoDeps = Html.component({
               ),
             ),
       );
+
+    /** How a source verifies, and in which mode when it only reports. */
+    const verifiesAs = (source: OperatorSource) => {
+      const scheme = Verification.schemeOf(source);
+      return scheme === null
+        ? h.span.class(cn("text-muted-foreground")).children("Not verified")
+        : h.span.class(cn("inline-flex min-w-0 items-center gap-1.5")).children(
+            h.span.class(cn("truncate")).children(scheme),
+            source.verify?.mode === "report" &&
+              Badge(h, { variant: "warning" })
+                .attrs({
+                  title:
+                    "Report mode: what fails verification is delivered anyway.",
+                  "data-slot": "report-mode",
+                })
+                .children("Report"),
+          );
+    };
+
+    /** Whether it has a secret: the mark a source with none is given. */
+    const secretMark = (source: OperatorSource) => {
+      const state = Verification.secretState(source);
+      const words = Verification.secretWords[state];
+      return state === "unused"
+        ? h.span
+            .class(cn("text-muted-foreground"))
+            .attr("title", words.title)
+            .children("—")
+        : Status(h, {
+            class: cn(
+              state === "set"
+                ? undefined
+                : state === "missing-held"
+                  ? "font-medium text-destructive"
+                  : "font-medium",
+            ),
+          })
+            .attrs({ title: words.title, "data-secret": state })
+            .children(
+              Dot(h, {
+                tone:
+                  state === "set"
+                    ? "success"
+                    : state === "missing-held"
+                      ? "destructive"
+                      : "warning",
+              }),
+              words.label,
+            );
+    };
+
+    const sourceRow = (source: OperatorSource) =>
+      TableRow(h)
+        .key(source.name)
+        .children(
+          TableCell(h, { class: cn("py-2") }).children(
+            h.div.class(cn("min-w-0 leading-snug")).children(
+              h.div
+                .class(cn("truncate font-medium"))
+                .attr("title", source.name)
+                .children(source.name),
+              !source.inRouting &&
+                h.div
+                  .class(cn("truncate text-xs text-muted-foreground"))
+                  .children("Not in routing"),
+              // A phone has no room for how it verifies and its secret.
+              h.div
+                .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
+                .children(
+                  source.verify === null
+                    ? "Not verified"
+                    : `${Verification.schemeOf(source)}${source.verify.mode === "report" ? ", report" : ""} · ${Verification.secretWords[Verification.secretState(source)].label}`,
+                ),
+            ),
+          ),
+          TableCell(h, { hideBelow: "sm" }).children(verifiesAs(source)),
+          TableCell(h, { hideBelow: "sm" }).children(secretMark(source)),
+          TableCell(h, {
+            align: "end",
+            hideBelow: "md",
+            class: cn("text-muted-foreground"),
+          }).children(Format.count(source.counts.verified)),
+          TableCell(h, {
+            align: "end",
+            hideBelow: "md",
+            class: cn(
+              source.counts.failed > 0
+                ? "font-medium text-destructive"
+                : "text-muted-foreground",
+            ),
+          }).children(Format.count(source.counts.failed)),
+          TableCell(h, {
+            align: "end",
+            hideBelow: "md",
+            class: cn("text-muted-foreground"),
+          }).children(Format.count(source.counts.held)),
+          TableCell(h, {
+            align: "end",
+            class: cn(
+              source.heldNow.count > 0
+                ? "font-medium text-destructive"
+                : "text-muted-foreground",
+            ),
+          }).children(Verification.heldNowText(source.heldNow)),
+        );
+
+    const verificationContent = (overview: OperatorSources) => {
+      const holding = Verification.holdingEverything(overview.sources);
+      return overview.sources.length === 0
+        ? TableFrame(h).children(
+            State(h, {
+              title: "No sources",
+              text: "Its routing names none, and no webhook arrived in the last day.",
+            }),
+          )
+        : [
+            holding.length > 0 &&
+              Banner(h, {
+                variant: "destructive",
+                class: cn("mb-4 items-start"),
+              })
+                .attr("data-slot", "no-secret")
+                .children(
+                  Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
+                  h.span
+                    .class(cn("min-w-0 flex-1"))
+                    .children(
+                      holding.length === 1
+                        ? `${holding[0]?.name ?? "A source"} verifies with no secret: every webhook from it is held.`
+                        : `${Format.count(holding.length)} sources verify with no secret: every webhook from them is held.`,
+                    ),
+                ),
+            TableFrame(h).children(
+              Table(h).children(
+                TableHeader(h).children(
+                  h.tr.children(
+                    TableHead(h).children("Source"),
+                    TableHead(h, { hideBelow: "sm" }).children("Verifies as"),
+                    TableHead(h, { hideBelow: "sm" }).children("Secret"),
+                    TableHead(h, { align: "end", hideBelow: "md" }).children(
+                      "Verified",
+                    ),
+                    TableHead(h, { align: "end", hideBelow: "md" }).children(
+                      "Failed",
+                    ),
+                    TableHead(h, { align: "end", hideBelow: "md" })
+                      .attr("title", "Of those that failed, those held")
+                      .children("Held"),
+                    TableHead(h, { align: "end" })
+                      .attr(
+                        "title",
+                        "Held now, whenever they arrived: not delivered until checked again",
+                      )
+                      .children("Held now"),
+                  ),
+                ),
+                TableBody(h).children(overview.sources.map(sourceRow)),
+              ),
+            ),
+          ];
+    };
+
+    const verification = () =>
+      Section(h)
+        .attr("data-slot", "verification")
+        .children(
+          SectionHeader(h, {
+            title: "Verification",
+            description:
+              "How each source's webhooks are checked, and the verdicts over the last day. Whether a secret is set is shown, never the secret.",
+          }),
+          AsyncResult.match(h.queries.sources, {
+            onInitial: () => TableFrame(h).children(Loading(h)),
+            onFailure: (failed) =>
+              TableFrame(h).children(
+                Problem(
+                  h,
+                  failureOf(failed),
+                  EnvironmentPageMessage.ClickedRetry(),
+                ),
+              ),
+            onSuccess: ({ value }) => verificationContent(value),
+          }),
+        );
 
     const usageWords = Usage.wordsOf(usageWindow);
 
@@ -1381,6 +1584,7 @@ export const EnvironmentPageNoDeps = Html.component({
             .class(cn("grid gap-4 md:grid-cols-2"))
             .children(sources(activity), destinations(activity)),
         ),
+        verification(),
         usageSection(record.environment.name),
         deliveries(),
         keys(environment),
@@ -1470,6 +1674,7 @@ export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
   Component.provide([
     GetEnvironment.layer,
     GetEnvironmentUsage.layer,
+    GetEnvironmentSources.layer,
     ReadEnvironmentUsageAgain.layer,
     ListEnvironmentDeliveries.layer,
     ListLog.layer,

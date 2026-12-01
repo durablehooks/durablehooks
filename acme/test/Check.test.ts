@@ -11,18 +11,26 @@ import {
   Fixed,
   isSuccess,
 } from "../src/domain/Answer.ts";
-import { Arrival } from "../src/domain/Arrival.ts";
+import { Arrival, ArrivedSignatures } from "../src/domain/Arrival.ts";
 import { check, type CheckInput, type Sent } from "../src/domain/Check.ts";
 import { deadlineOf, type Plan } from "../src/domain/Plan.ts";
 import { documentedSeconds } from "../src/domain/RetryWaits.ts";
-import { Said, SaidAttempt, SaidDelivery } from "../src/domain/Said.ts";
+import {
+  Said,
+  SaidAttempt,
+  SaidDelivery,
+  SaidRequest,
+  SaidVerification,
+} from "../src/domain/Said.ts";
 import { planOf, type Scenario } from "../src/domain/Scenario.ts";
 import { all } from "../src/scenarios/Scenarios.ts";
 import { fanOut } from "../src/scenarios/FanOut.ts";
+import { forged } from "../src/scenarios/Forged.ts";
 import { replay } from "../src/scenarios/Replay.ts";
 import { retry } from "../src/scenarios/Retry.ts";
 import { steady } from "../src/scenarios/Steady.ts";
 import { timeout } from "../src/scenarios/Timeout.ts";
+import { verified } from "../src/scenarios/Verified.ts";
 import { at } from "./support.ts";
 
 const noon = at("2026-11-30T12:00:00Z");
@@ -88,6 +96,22 @@ const arrival = (
     ...overrides,
   });
 
+/** The signatures the service puts on an attempt of a verified webhook, made at `moment`. */
+const freshlySigned = (
+  receiver: string,
+  moment: DateTime.Utc,
+  overrides: Partial<ConstructorParameters<typeof ArrivedSignatures>[0]> = {},
+) =>
+  new ArrivedSignatures({
+    providerTimestamp: Math.floor(DateTime.toEpochMillis(moment) / 1000),
+    providerMatches: true,
+    webhookId: `dlv_${receiver}`,
+    webhookTimestamp: Math.floor(DateTime.toEpochMillis(moment) / 1000),
+    ours: "verifies",
+    verified: "true",
+    ...overrides,
+  });
+
 /** What the service would record of an arrival. */
 const recorded = (one: Arrival, timeoutSeconds: number) =>
   one.answeredDelaySeconds >= timeoutSeconds
@@ -118,7 +142,17 @@ const perfect = (plan: Plan, sentAt = noon) => {
     const mine: Array<Arrival> = [];
     for (;;) {
       const answer = answerFor(destination.answers, number, moment);
-      mine.push(arrival(destination.receiver, number, moment, answer));
+      mine.push(
+        arrival(
+          destination.receiver,
+          number,
+          moment,
+          answer,
+          plan.signed === "verified"
+            ? { signatures: freshlySigned(destination.receiver, moment) }
+            : {},
+        ),
+      );
       const held = Math.min(answer.delaySeconds, destination.timeoutSeconds);
       const succeeded =
         isSuccess(answer.status) &&
@@ -163,12 +197,41 @@ const perfect = (plan: Plan, sentAt = noon) => {
   };
 };
 
+/** What the API says of a forged webhook, held as it must be. */
+const heldSaid = (readAt = plus(noon, 30)) =>
+  new Said({
+    readAt: DateTime.toEpochMillis(readAt),
+    deliveries: [],
+    request: new SaidRequest({
+      verification: new SaidVerification({
+        status: "failed",
+        mode: "enforce",
+        reason: "NoMatch",
+      }),
+    }),
+  });
+
 const run = (
   plan: Plan,
   options: Partial<Omit<CheckInput, "event">> & {
     readonly event?: Partial<Sent>;
   } = {},
 ) => {
+  if (plan.signed === "forged") {
+    // Held as it must be: answered 401, nothing arrived, held by the API.
+    const event = sentOf(plan, noon, {
+      ingestStatus: 401,
+      ingestError: "The webhook's signature could not be verified.",
+      deliveryIds: null,
+      ...options.event,
+    });
+    return check({
+      event,
+      arrivals: options.arrivals ?? [],
+      said: options.said === undefined ? heldSaid() : options.said,
+      now: options.now ?? event.deadline,
+    });
+  }
   const world = perfect(plan);
   return check({
     event: sentOf(plan, noon, {
@@ -1091,5 +1154,167 @@ describe("replay", () => {
       },
     });
     expect(result.finding).toBe("Replay (replay): the replay was refused.");
+  });
+});
+
+describe("verified", () => {
+  const plan = planFor(verified);
+  const first = plus(noon, 2);
+  /** Attempt 1 refused, attempt 2 a wait later; each signed as `sign` says. */
+  const attempts = (
+    sign: (
+      attempt: number,
+      moment: DateTime.Utc,
+    ) => Partial<ConstructorParameters<typeof ArrivedSignatures>[0]>,
+  ) =>
+    [first, plus(first, 32)].map((moment, index) =>
+      arrival("verified", index + 1, moment, answer(index === 0 ? 500 : 200), {
+        signatures: freshlySigned("verified", moment, sign(index + 1, moment)),
+      }),
+    );
+  const seconds = (moment: DateTime.Utc) =>
+    Math.floor(DateTime.toEpochMillis(moment) / 1000);
+
+  test("a Stripe signature older than Stripe's check allows is wrong", () => {
+    const result = run(plan, {
+      arrivals: attempts((attempt, moment) =>
+        attempt === 2 ? { providerTimestamp: seconds(moment) - 301 } : {},
+      ),
+    });
+    expect(result.finding).toBe(
+      "Signed (verified): attempt 2: its Stripe-Signature is 301 s old, past the 300 s a receiver's check allows.",
+    );
+  });
+
+  test("a signature made well before its attempt arrived was not made fresh", () => {
+    const result = run(plan, {
+      arrivals: attempts((attempt, moment) =>
+        attempt === 2 ? { webhookTimestamp: seconds(moment) - 90 } : {},
+      ),
+    });
+    expect(result.finding).toBe(
+      "Signed (verified): attempt 2: its webhook-timestamp was made 90 s before it arrived, not when it was sent.",
+    );
+  });
+
+  test("a retry under another webhook-id is wrong", () => {
+    const result = run(plan, {
+      arrivals: attempts((attempt) =>
+        attempt === 2 ? { webhookId: "dlv_other" } : {},
+      ),
+    });
+    expect(result.finding).toBe(
+      "Signed (verified): attempt 2: its webhook-id is not the first attempt's.",
+    );
+  });
+
+  test("a Stripe signature that does not verify is wrong, and so is Intact", () => {
+    const result = run(plan, {
+      arrivals: attempts((attempt) =>
+        attempt === 1 ? { providerMatches: false } : {},
+      ).map((one, index) =>
+        index === 0 ? new Arrival({ ...one, signatureOk: false }) : one,
+      ),
+    });
+    expect(wrongSteps(result)).toEqual([
+      "Intact verified: attempt 1: the signature no longer verifies",
+      "Signed verified: attempt 1: its Stripe-Signature does not verify with the source's secret",
+    ]);
+  });
+
+  test("x-durablehooks-verified that is not true is wrong", () => {
+    const result = run(plan, {
+      arrivals: attempts(() => ({ verified: "false" })),
+    });
+    expect(result.finding).toBe(
+      "Signed (verified): attempt 1: x-durablehooks-verified is not true.",
+    );
+  });
+
+  test("ours not checked because Acme could not read the secret is Acme's, and not wrong", () => {
+    const result = run(plan, {
+      arrivals: attempts((attempt) =>
+        attempt === 2 ? { ours: "unchecked" } : {},
+      ),
+    });
+    expect(result.verdict).toBe("right");
+    const signed = result.steps.find((one) => one.name === "Signed");
+    expect(signed?.saw).toContain(
+      "Acme could not read the destination's signing secret when attempt 2 arrived",
+    );
+    expect(signed?.saw).toContain("Acme's failing, not the service's");
+  });
+});
+
+describe("forged", () => {
+  const plan = planFor(forged);
+  const deadline = deadlineOf(plan, noon);
+
+  test("held as it must be: right only once its deadline has passed with nothing delivered", () => {
+    const before = run(plan, { now: plus(noon, 120) });
+    expect(before.verdict).toBe("open");
+    expect(DateTime.toEpochMillis(before.wakeAt)).toBe(
+      DateTime.toEpochMillis(deadline),
+    );
+    expect(run(plan).verdict).toBe("right");
+  });
+
+  test("the API is read for the request it held, once ingest has named it", () => {
+    const result = run(plan, { said: null, now: plus(noon, 5) });
+    expect(result.needsApi).toBe(true);
+    expect(result.verdict).toBe("open");
+  });
+
+  test("an attempt that arrives is the worst thing, and said so", () => {
+    const result = run(plan, {
+      arrivals: [arrival("forged", 1, plus(noon, 2), answer(200))],
+    });
+    expect(result.verdict).toBe("wrong");
+    expect(result.finding).toBe(
+      "Not delivered: a forged webhook was delivered to forged, though its signature does not match its body.",
+    );
+  });
+
+  test("held in report mode, or given a delivery, by the API's account, is wrong", () => {
+    const reported = run(plan, {
+      said: new Said({
+        readAt: DateTime.toEpochMillis(plus(noon, 30)),
+        deliveries: [],
+        request: new SaidRequest({
+          verification: new SaidVerification({
+            status: "failed",
+            mode: "report",
+            reason: "NoMatch",
+          }),
+        }),
+      }),
+    });
+    expect(reported.finding).toBe(
+      "Held: the service says it failed in report mode, so it is delivered.",
+    );
+  });
+
+  test("a 401 that does not name the request it held is wrong", () => {
+    const result = run(plan, { event: { requestId: null } });
+    expect(result.finding).toBe(
+      "Held: ingest's 401 did not name the request it held.",
+    );
+  });
+
+  test("a status that is not 401 is wrong, and says which", () => {
+    const result = run(plan, {
+      event: { ingestStatus: 403, requestId: null },
+    });
+    expect(result.finding).toBe(
+      "Sent: ingest answered 403 to a forged webhook, not 401.",
+    );
+  });
+
+  test("an answer Acme did not record, with nothing arrived, is never wrong", () => {
+    const result = run(plan, {
+      event: { ingestStatus: null, requestId: null },
+      said: null,
+    });
+    expect(result.verdict).toBe("open");
   });
 });

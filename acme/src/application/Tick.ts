@@ -11,14 +11,21 @@
  * could not send in `sendFailed`: the cron logs it as an error, and
  * `POST /tick` answers 503 with the whole result. Sending that keeps
  * failing never stops the checking.
+ *
+ * Before sending, the scenarios whose sources the service verifies are
+ * readied (`Target.verifying`): only once they are are theirs sent, and
+ * what came of it is noted beside them for the report, every tick that
+ * decides it.
  */
 import { Effect, Option } from "effect";
+import * as Readiness from "../domain/Readiness.ts";
 import type { DateTime } from "effect";
 import * as Schedule from "../domain/Schedule.ts";
 import * as EventIds from "../domain/EventIds.ts";
 import * as Budget from "./Budget.ts";
 import * as Checker from "./Checker.ts";
 import { Ledger } from "./Ledger.ts";
+import { Scenarios } from "../scenarios/Scenarios.ts";
 import * as Sender from "./Sender.ts";
 import { Settings } from "./Settings.ts";
 import { type RoutingState, Target } from "./Target.ts";
@@ -38,6 +45,11 @@ export interface TickResult {
   readonly sent: number;
   /** Why sending stopped, if it did; `null` when it did not. */
   readonly sendFailed: string | null;
+  /**
+   * Why the scenarios whose sources verify were not sent, as the report
+   * says it; `null` when they were, or nothing was decided.
+   */
+  readonly notSent: string | null;
   readonly checked: number;
   readonly pruned: number;
   /** Fetches to the service the tick made. */
@@ -58,12 +70,33 @@ export const run = Effect.fn("Tick.run")(function* (now: DateTime.Utc) {
   const routing = yield* target.routing(sending);
   let sent = 0;
   let sendFailed: string | null = null;
+  let notSent: string | null = null;
   if (routing !== "unknown") {
     const base = yield* target.base(sending);
     if (Option.isSome(base)) {
-      const outcome = yield* Sender.send(now, base.value, sending).pipe(
-        Effect.result,
-      );
+      const readiness = yield* target.verifying(sending);
+      notSent = Readiness.noteOf(readiness);
+      const signed = (yield* Scenarios)
+        .filter((scenario) => scenario.signed !== undefined)
+        .map((scenario) => scenario.name);
+      // Only what the report says: a ledger that cannot keep it now keeps
+      // the last, and sending goes on.
+      yield* ledger
+        .note(signed, notSent, now)
+        .pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(
+              "could not note why a scenario is not sent",
+              error,
+            ),
+          ),
+        );
+      const outcome = yield* Sender.send(
+        now,
+        base.value,
+        sending,
+        readiness,
+      ).pipe(Effect.result);
       if (outcome._tag === "Success") {
         sent = outcome.success;
       } else {
@@ -90,6 +123,7 @@ export const run = Effect.fn("Tick.run")(function* (now: DateTime.Utc) {
     routing,
     sent,
     sendFailed,
+    notSent,
     checked,
     pruned,
     fetches: yield* budget.spent,

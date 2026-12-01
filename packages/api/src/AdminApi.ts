@@ -28,7 +28,9 @@
  * default. Of an environment's data an operator sees only what the
  * Schemas below list: identifiers, times, a source's name, a delivery's
  * status, how many attempts, the last attempt's response status, duration
- * and kind of failure, counts (by destination only by host), and of a
+ * and kind of failure, counts (by destination only by host), of a source
+ * how it verifies (the scheme's name and mode) and whether it has a secret,
+ * never the secret nor its last four, and of a
  * destination only the host of its URL, never its name. No
  * body, no header, no path or query of a URL (a chat webhook's URL carries
  * its secret in the path). The public API's types are not passed through:
@@ -284,6 +286,78 @@ export class OperatorEnvironment extends Schema.Class<OperatorEnvironment>(
   record: EnvironmentRecord,
   activity: OperatorActivity,
   presence: OperatorPresence,
+}) {}
+
+/**
+ * How a source verifies, as an operator may see it: the scheme's name and
+ * the mode, nothing of its settings. A source verified by a pattern written
+ * out in the config file (a custom `hmac`) is named by the pattern alone:
+ * its header's name and the rest are the tenant's configuration.
+ */
+export const OperatorSourceVerify = Schema.Struct({
+  /** A preset's name (`stripe`), or the pattern's (`hmac`) when none. */
+  scheme: Schema.String,
+  /** The provider's own name (`Stripe`), or `null` for a pattern. */
+  title: Schema.NullOr(Schema.String),
+  /** The pattern: `hmac`, `token` or `basic`, and any added later. */
+  pattern: Schema.String,
+  /** `enforce` holds what fails; `report` delivers it anyway. */
+  mode: Schema.Literals(["enforce", "report"]),
+});
+export type OperatorSourceVerify = typeof OperatorSourceVerify.Type;
+
+/** The verdicts on a source's webhooks over the counted span. */
+export const OperatorSourceCounts = Schema.Struct({
+  /** Every webhook stored from it, whatever its verdict. */
+  received: Schema.Int,
+  verified: Schema.Int,
+  /** Failed verification: held, or delivered anyway under `report`. */
+  failed: Schema.Int,
+  /** Of the failed, those held. */
+  held: Schema.Int,
+});
+
+/**
+ * One source of an environment and how its webhooks are verified, as an
+ * operator may see it: **whether** a secret is set, never the secret, nor
+ * its last four characters, nor who set it or when; never a check's steps,
+ * which name a secret's last four and what the headers looked like; and
+ * never the destinations routing sends it to, whose names are the tenant's.
+ */
+export class OperatorSource extends Schema.Class<OperatorSource>(
+  "@durablehooks/api/OperatorSource",
+)({
+  /** The source's name, as in its ingest address. */
+  name: Schema.String,
+  /**
+   * Whether routing names it. One it does not is here only because
+   * webhooks came from it in the span.
+   */
+  inRouting: Schema.Boolean,
+  /** How it verifies; `null` when it does not. */
+  verify: Schema.NullOr(OperatorSourceVerify),
+  /**
+   * Whether it has a secret. A source that verifies with none fails every
+   * webhook from it: under `enforce`, every one is held.
+   */
+  secretSet: Schema.Boolean,
+  counts: OperatorSourceCounts,
+  /**
+   * How many of its webhooks are held now, whenever they arrived, up to
+   * 100; `more` when there are more than that.
+   */
+  heldNow: Schema.Struct({ count: Schema.Int, more: Schema.Boolean }),
+}) {}
+
+/** An environment's sources and how each verifies, as an operator may see them. */
+export class OperatorSources extends Schema.Class<OperatorSources>(
+  "@durablehooks/api/OperatorSources",
+)({
+  /** The span `counts` cover: the last day, in whole hours. */
+  from: Schema.DateTimeUtc,
+  until: Schema.DateTimeUtc,
+  /** By name. */
+  sources: Schema.Array(OperatorSource),
 }) {}
 
 /**
@@ -872,6 +946,25 @@ export class DirectoryGroup extends HttpApiGroup.make("directory")
           "List an environment's deliveries, newest first, optionally only those in one state",
         description:
           "Of a destination only its URL's host; never a webhook's body or headers. `before` is the last delivery of the page before.",
+      }),
+    ),
+    HttpApiEndpoint.get(
+      "environmentSources",
+      "/directory/environments/:environmentId/sources",
+      {
+        params: { environmentId: EnvironmentId },
+        success: OperatorSources,
+        error: [
+          EnvironmentNotFound.pipe(HttpApiSchema.status(404)),
+          ...unavailable,
+        ],
+      },
+    ).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "List an environment's sources: how each verifies, in which mode, whether it has a secret, and its verdicts over the last day",
+        description:
+          "Whether a secret is set, never the secret nor its last four; never a check's steps, a header or a body; never a destination's name.",
       }),
     ),
     HttpApiEndpoint.post(

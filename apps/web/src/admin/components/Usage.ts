@@ -78,7 +78,10 @@ export const Moved = <M>(
 /**
  * The figures of a window: received, delivered, failed with the share
  * failed, and attempts, each against the window before but the share,
- * which says what it is a share of.
+ * which says what it is a share of. Webhooks held by verification are not
+ * among those received: where any were, the note under Received says how
+ * many, as the note under Attempts says those machines made, since a
+ * tenant whose webhooks are all being held receives nothing.
  */
 export const UsageFigures = <M>(
   h: Html.H<M>,
@@ -93,6 +96,7 @@ export const UsageFigures = <M>(
   const settled = Usage.settled(totals);
   const share = Usage.shareFailed(totals);
   const relay = Usage.relayAttempts(totals);
+  const held = Usage.held(totals);
   const figure = (
     label: string,
     read: (meters: Usage.Meters) => number,
@@ -113,7 +117,20 @@ export const UsageFigures = <M>(
   })
     .attr("data-slot", "usage-figures")
     .children(
-      figure("Received", Usage.received, "neutral"),
+      held === 0
+        ? figure("Received", Usage.received, "neutral")
+        : Stat(h, {
+            label: "Received",
+            value: Format.count(Usage.received(totals)),
+            note: h.span
+              .class(cn("text-destructive"))
+              .attrs({
+                "data-slot": "usage-held",
+                title:
+                  "Failed verification and held: stored, not delivered, and counted apart",
+              })
+              .children(`${Format.count(held)} more held`),
+          }),
       figure("Delivered", Usage.delivered, "neutral"),
       figure("Failed", Usage.failed, "bad"),
       Stat(h, {

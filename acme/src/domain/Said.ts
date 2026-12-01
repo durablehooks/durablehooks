@@ -26,10 +26,33 @@ export class SaidDelivery extends Schema.Class<SaidDelivery>(
   attempts: Schema.Array(SaidAttempt),
 }) {}
 
+/** How the service judged a request's signature, as the API says it. */
+export class SaidVerification extends Schema.Class<SaidVerification>(
+  "acme/SaidVerification",
+)({
+  /** `verified` or `failed`. */
+  status: Schema.String,
+  /** `enforce` (a failed one is held) or `report`. */
+  mode: Schema.String,
+  /** Why it failed, by its name (`NoMatch`); `null` when it did not. */
+  reason: Schema.NullOr(Schema.String),
+}) {}
+
+/** The request itself, as the API says it: only its verdict. */
+export class SaidRequest extends Schema.Class<SaidRequest>("acme/SaidRequest")({
+  /** `null` when its source did not verify it. */
+  verification: Schema.NullOr(SaidVerification),
+}) {}
+
 export class Said extends Schema.Class<Said>("acme/Said")({
   /** When it was read, in milliseconds since the epoch. */
   readAt: Schema.Int,
   deliveries: Schema.Array(SaidDelivery),
+  /**
+   * The request, read for an event whose source the service verifies;
+   * absent for any other, and on what was kept before it was read.
+   */
+  request: Schema.optionalKey(SaidRequest),
 }) {}
 
 /** As it is stored: JSON text. */

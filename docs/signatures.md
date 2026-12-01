@@ -749,10 +749,27 @@ holds no card details, secret or real person.
 
 ### Operators, usage, the canary
 
-- **Operators** see a request's verdict and reason, and of a source how
-  it verifies, in which mode and whether a secret is set: copied field by
-  field in `OperatorView.ts`. Never a secret, nor its last four. They can
-  set and reveal nothing.
+- **Operators** see, of a source, how it verifies, in which mode and
+  whether a secret is set, and its day's verdicts: copied field by field in
+  `OperatorView.ts`. Never a secret, nor its last four, nor who set it.
+  They can set, reveal, roll and check nothing, so the operator log gains
+  no action.
+  Built in slice 7: `GET /v1/directory/environments/:id/sources` answers
+  `OperatorSources` (`AdminApi.ts`): the day's span, and per source its
+  `name`, `inRouting`, `verify` (`scheme`, the preset's name or, for a
+  pattern written out in the config file, the pattern's alone; `title`,
+  the provider's name or `null`; `pattern`; `mode`) or `null`,
+  `secretSet`, `counts` (`received`, `verified`, `failed`, `held`) and
+  `heldNow`. Not a destination a source is sent to (its name is the
+  tenant's), not its last failure, never a check's steps. It is read from
+  the object's `sources` apart from the environment's own endpoint, so the
+  control plane's environment screen draws without it and says in its
+  **Verification** section when it could not be read. A source that
+  verifies with no secret is marked there ("No secret: all held" in
+  `enforce`, and a banner above the table). A delivery's request verdict is
+  not shown on the control plane's deliveries: the object's page of
+  deliveries does not carry it, and a held webhook has no delivery to show
+  it on; the control plane lists no requests.
 - **Counts.** The activity chart gains held webhooks. Usage gains the
   meter `requests_rejected`, counted in the transaction that stores one.
   Built in slice 3: `received` stays every webhook stored, and `held` is a
@@ -767,12 +784,25 @@ holds no card details, secret or real person.
   webhook is counted on `requests_rejected` and not on `requests` or
   `request_bytes`; one that failed under `report` counts as any other.
   All of these begin with the migration that added them, with no
-  backfill.
+  backfill. Built in slice 7: the control plane's usage figures (the
+  Overview, a workspace, an environment) say under **Received** how many
+  more were held (`requests_rejected`) wherever any were, since a tenant
+  whose webhooks are all being held receives nothing.
 - **The canary** gains two scenarios, written from the docs with its own
   code: a verified source whose delivery, and whose retry, arrive with a
   fresh provider signature and a valid one of ours; and a forged webhook,
   answered 401, of which nothing arrives. Its report is sentences, so the
   control plane does not change.
+  Built in slice 7 as `verified` and `forged` (`acme/README.md`,
+  "Signatures"), each with a source of its own that verifies as Stripe in
+  `enforce` mode, with a secret Acme derives from the signing secret its
+  stack keeps and sets through the API, and checks of its own: Stripe's as
+  Stripe's library makes it, and ours from the Standard Webhooks
+  specification, with the destination's secret it reads through the API.
+  Against a service that refuses `sources`, drops it, or has no secret
+  endpoints, the two are not sent and the report's line for each says why;
+  every other scenario's routing is still applied. Neither the canary
+  contract nor the control plane changed.
 
 ## How others do it
 
