@@ -110,7 +110,7 @@ describe("a flood of new errors", () => {
     // The text, which a screen reader reads in place of the blocks, names
     // each kind after the headline; the blocks keep the headline alone.
     expect(message.text).toBe(
-      "11 new errors at once, in api, ingest; the most frequent: api HTTP 503 (40 times); ingest HTTP 503 (12 times); and 9 more",
+      "11 new errors at once, in api, ingest; the most frequent: api HTTP 503 `a store was unavailable` (40 times); ingest HTTP 503 on `POST /in/k3v8/stripe` (12 times); and 9 more",
     );
     expect(message.blocks[0]).toEqual(
       new Section({
@@ -143,7 +143,26 @@ describe("two new errors in one Worker", () => {
       Facts.none,
     );
     expect(message.text).toBe(
-      "2 new errors at once, in api; the most frequent: api HTTP 503 (5 times); api TypeError (2 times)",
+      "2 new errors at once, in api; the most frequent: api HTTP 503 `a store was unavailable` (5 times); api TypeError `x is undefined` (2 times)",
+    );
+  });
+});
+
+describe("two new errors of one kind in one Worker", () => {
+  test("its text tells them apart by their messages", () => {
+    const message = messageOf(
+      new NewErrors({
+        groups: [
+          group("api", "exception", "TypeError: x is undefined", 3),
+          group("api", "exception", "RangeError: invalid date", 3),
+        ],
+        more: 0,
+        at,
+      }),
+      Facts.none,
+    );
+    expect(message.text).toBe(
+      "2 new errors at once, in api; the most frequent: api exception `TypeError: x is undefined` (3 times); api exception `RangeError: invalid date` (3 times)",
     );
   });
 });
@@ -224,6 +243,6 @@ describe("the channel", () => {
         new ErrorsSeen({ groups: [group("api", "HTTP 500", "boom", 2)], at }),
         Facts.none,
       ).text,
-    ).toBe("Errors seen in api: api HTTP 500 (2 times)");
+    ).toBe("Errors seen in api: api HTTP 500 `boom` (2 times)");
   });
 });

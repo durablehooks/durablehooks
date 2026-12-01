@@ -667,10 +667,12 @@ what a library writes.
 > …and 2 more
 
 Its text, which is its notification and what a screen reader reads in
-place of the list, names the first three in brief after that line:
-"12 new errors at once, in api, ingest; the most frequent: api HTTP 503
-(40 times); ingest HTTP 503 (12 times); dispatcher exception (3 times);
-and 9 more".
+place of the list, names the first three after that line, each with
+its message (or where, without one), so two of one kind in one Worker
+are told apart: "12 new errors at once, in api, ingest; the most
+frequent: api HTTP 503 `a store was unavailable` (40 times); ingest HTTP
+503 on `POST /in/k3v8q2p4m7x9/stripe` (12 times); dispatcher exception
+`TypeError: x is undefined` (3 times); and 9 more".
 
 > Still happening in the last hour: api HTTP 503 `PersistenceError: D1_ERROR` 214 times; ingest HTTP 503 on `POST /in/k3v8q2p4m7x9/stripe` 41 times; and 1 more
 

@@ -823,9 +823,10 @@ const inBrief = 3;
 
 /**
  * The errors in a few words each, for a message's `text`, which a screen
- * reader reads in place of the blocks: `api HTTP 503 (40 times); ingest
- * TypeError (2 times); and 9 more`. The list in the blocks has each one's
- * message.
+ * reader reads in place of the blocks: each one's Worker, kind and
+ * message (or where, without one) and how often, `api HTTP 503 `a store
+ * was unavailable` (40 times); and 9 more`, so two of one kind in one
+ * Worker are told apart.
  */
 const errorsInBrief = (
   groups: ReadonlyArray<ErrorGroup>,
@@ -835,7 +836,7 @@ const errorsInBrief = (
     .slice(0, inBrief)
     .map(
       (group) =>
-        `${escape(group.sample.worker)} ${escape(group.sample.kind)} (${counted(group.count, "time")})`,
+        `${escape(group.sample.worker)} ${escape(group.sample.kind)}${errorWhat(group)} (${counted(group.count, "time")})`,
     );
   const rest = groups.length - named.length + more;
   return `${named.join("; ")}${rest === 0 ? "" : `; and ${counted(rest, "more", "more")}`}`;
