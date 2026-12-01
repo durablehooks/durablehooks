@@ -10,7 +10,7 @@ import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetai
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestDetail } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
-import { Component } from "@effect/ui";
+import { Component, Query } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { DateTime, Effect } from "effect";
@@ -27,6 +27,8 @@ import {
   RequestPageMessage,
   RequestPageNoDeps,
 } from "../../src/app/pages/requests/RequestPage.ts";
+import { CountDeliveries } from "../../src/app/queries/CountDeliveries.ts";
+import { GetRequestDeliveries } from "../../src/app/queries/GetRequest.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import {
   activity,
@@ -65,6 +67,7 @@ describe("RequestPage", () => {
     now,
     ingest,
     local: false,
+    freshness: "polling" as const,
   };
 
   it.effect(
@@ -185,6 +188,7 @@ describe("RequestPage", () => {
         expect(story.pending[0]?.command.args).toEqual({
           environmentId,
           requestId: requestId(1),
+          pushed: false,
         });
         story.resolve(
           ReplayRequest,
@@ -225,6 +229,57 @@ describe("RequestPage", () => {
   );
 
   it.effect(
+    "a replay while polling reads this request's page and the lists, and one while Live reads nothing itself",
+    () =>
+      Effect.gen(function* () {
+        const own = (n: number) => ({ environmentId, requestId: requestId(n) });
+        const list = { environmentId, status: "failed", since: "all" } as const;
+
+        const polling = yield* Story.make(RequestPageNoDeps, props);
+        polling.loaded("request", received()).loaded("deliveries", []);
+        polling
+          .send(RequestPageMessage.ClickedReplayRequest())
+          .expectExact(ReplayRequest);
+        const asked = polling.pending[0]!.command;
+        expect(
+          Query.invalidatesEntry(asked, GetRequestDeliveries, own(1)),
+        ).toBe(true);
+        // Another request's page is not this one's business.
+        expect(
+          Query.invalidatesEntry(asked, GetRequestDeliveries, own(2)),
+        ).toBe(false);
+        expect(Query.invalidatesEntry(asked, CountDeliveries, list)).toBe(true);
+        polling.resolve(
+          ReplayRequest,
+          RequestPageMessage.SucceededReplayRequest({ replayed: 1 }),
+        );
+
+        // Live, the replay's rows are pushed and read through the page's
+        // watcher in turn: invalidating here would restart that read.
+        const live = yield* Story.make(RequestPageNoDeps, {
+          ...props,
+          freshness: "live",
+        });
+        live.loaded("request", received()).loaded("deliveries", []);
+        live
+          .send(RequestPageMessage.ClickedReplayRequest())
+          .expectExact(ReplayRequest);
+        const pushed = live.pending[0]!.command;
+        expect(pushed.args).toMatchObject({ pushed: true });
+        expect(
+          Query.invalidatesEntry(pushed, GetRequestDeliveries, own(1)),
+        ).toBe(false);
+        expect(Query.invalidatesEntry(pushed, CountDeliveries, list)).toBe(
+          false,
+        );
+        live.resolve(
+          ReplayRequest,
+          RequestPageMessage.SucceededReplayRequest({ replayed: 1 }),
+        );
+      }),
+  );
+
+  it.effect(
     "replays one delivery from its card, and only that card is busy or shows its failure",
     () =>
       Effect.gen(function* () {
@@ -250,6 +305,8 @@ describe("RequestPage", () => {
         s.click(toUserSync).expectExact(ReplayDelivery);
         expect(s.pending[0]?.command.args).toEqual({
           environmentId,
+          requestId: requestId(1),
+          pushed: false,
           deliveryId: deliveryId(1),
         });
         s.expect(toUserSync).toHaveAttribute("data-loading");
@@ -411,7 +468,17 @@ describe("DeliveriesPage", () => {
           environmentId,
           destination: "billing",
           since: "24h",
+          pushed: true,
         });
+        // Live, the replays are pushed and read through the page's watcher,
+        // one read at a time: the command itself restarts no read.
+        expect(
+          Query.invalidatesEntry(s.pending[0]!.command, CountDeliveries, {
+            environmentId,
+            status: "failed",
+            since: "all",
+          }),
+        ).toBe(false);
         s.expect(
           HtmlLocator.role("button", { name: "Replaying…" }),
         ).toHaveAttribute("data-loading");

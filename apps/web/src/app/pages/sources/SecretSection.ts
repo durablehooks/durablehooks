@@ -46,7 +46,7 @@ import { field } from "../../domain/Form.ts";
 import { defaultKeep, keepChoices, keepOf } from "../../domain/Rolling.ts";
 import * as SignatureCommands from "../../domain/SignatureCommands.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
-import { VerificationTag } from "../../queries/tags.ts";
+import { unlessPushed, VerificationTag } from "../../queries/tags.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
 
@@ -75,9 +75,11 @@ export class SetSourceSecret extends Command.Service<SetSourceSecret>()(
       source: Schema.String,
       secret: TypedSecret,
       keepPreviousSeconds: Schema.Int,
+      /** The page is Live: what this changes is pushed to it. */
+      pushed: Schema.Boolean,
     },
     success: SecretSectionMessage,
-    invalidates: () => [VerificationTag],
+    invalidates: ({ pushed }) => unlessPushed(pushed, [VerificationTag]),
   },
 ) {
   static readonly layer = this.toLayer(
@@ -110,9 +112,14 @@ export class SetSourceSecret extends Command.Service<SetSourceSecret>()(
 export class RemoveSourceSecret extends Command.Service<RemoveSourceSecret>()(
   "secrets/RemoveSourceSecret",
   {
-    args: { environmentId: EnvironmentId, source: Schema.String },
+    args: {
+      environmentId: EnvironmentId,
+      source: Schema.String,
+      /** The page is Live: what this changes is pushed to it. */
+      pushed: Schema.Boolean,
+    },
     success: SecretSectionMessage,
-    invalidates: () => [VerificationTag],
+    invalidates: ({ pushed }) => unlessPushed(pushed, [VerificationTag]),
   },
 ) {
   static readonly layer = this.toLayer(
@@ -166,6 +173,8 @@ export const SecretSectionNoDeps = Html.component({
     now: Schema.DateTimeUtc,
     /** Whether the stack runs with sign-in off: its commands say `--local`. */
     local: Schema.Boolean,
+    /** The page is Live: what a set or a remove changes is pushed to it. */
+    pushed: Schema.Boolean,
   }),
   model: Schema.Struct({
     /**
@@ -209,6 +218,7 @@ export const SecretSectionNoDeps = Html.component({
               source: $.props.source,
               secret,
               keepPreviousSeconds: keepSeconds,
+              pushed: $.props.pushed,
             }),
           );
     },
@@ -234,6 +244,7 @@ export const SecretSectionNoDeps = Html.component({
             RemoveSourceSecret.make({
               environmentId: $.props.environmentId,
               source: $.props.source,
+              pushed: $.props.pushed,
             }),
           ),
     CompletedRemoveSecret: ($, { message }) =>

@@ -2,6 +2,11 @@
  * The tags a write invalidates. A query carries the tag of what it reads,
  * and a command that changes that names the tag, so every screen showing it
  * reads it again.
+ *
+ * What an environment holds is also pushed: while its page is Live, a
+ * change is read through the page's watcher, one read at a time
+ * (`EnvironmentPage`'s `ReadAgain`), and a command there invalidates none
+ * of it (`unlessPushed`), since invalidating restarts a read in flight.
  */
 import { Query } from "@effect/ui";
 
@@ -12,10 +17,18 @@ export const PlacesTag = Query.Tag("places");
 /** An environment's API keys. */
 export const KeysTag = Query.Tag("keys");
 /**
- * Where an environment's deliveries stand: the lists, a request's own, and
- * the counts. A replay changes all of them.
+ * Where an environment's deliveries stand: the lists and the counts. A
+ * replay changes all of them. Not a request's own page, which most changes
+ * are not about (`RequestTag`).
  */
 export const DeliveriesTag = Query.Tag("deliveries");
+/**
+ * Every request's own deliveries (`GetRequestDeliveries`). A tag is a name,
+ * the same for every request, so one request's own is its entry
+ * (`GetRequest.ts`, `requestOwn`): a change about one request reads only
+ * its page, and this is for a change that cannot say which.
+ */
+export const RequestTag = Query.Tag("request");
 /** The routing an environment has applied. */
 export const RoutingTag = Query.Tag("routing");
 /**
@@ -37,3 +50,15 @@ export const PasskeysTag = Query.Tag("passkeys");
  * only a screen that could not read it asks again.
  */
 export const SignInMethodsTag = Query.Tag("sign-in-methods");
+
+/**
+ * What a command in an environment invalidates: nothing while what it
+ * changes is pushed to the page (`pushed`, from `WatchRules.pushes`), since
+ * the page reads the change it is pushed, and invalidating would restart
+ * that read in flight; `targets` otherwise, so the person sees their own
+ * change at once while the page polls.
+ */
+export const unlessPushed = (
+  pushed: boolean,
+  targets: ReadonlyArray<Query.Target>,
+): ReadonlyArray<Query.Target> => (pushed ? [] : targets);

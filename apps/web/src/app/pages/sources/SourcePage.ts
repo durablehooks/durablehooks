@@ -52,6 +52,7 @@ import { failureOf, Problem } from "../../components/Parts.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
 import * as SignatureCommands from "../../domain/SignatureCommands.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
+import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Verdict from "../../domain/Verdict.ts";
 import { GetSources } from "../../queries/GetSources.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
@@ -74,6 +75,8 @@ export const SourcePageNoDeps = Html.component({
     ingest: Schema.String,
     /** Whether the stack runs with sign-in off: its commands say `--local`. */
     local: Schema.Boolean,
+    /** How fresh the page is kept: while Live, a command's change is pushed. */
+    freshness: WatchRules.Freshness,
   }),
   model: Schema.Struct({}),
   message: Schema.Never,
@@ -101,6 +104,7 @@ export const SourcePageNoDeps = Html.component({
   head: ({ props }) => [Head.title(props.route.params.source)],
   view: (h) => {
     const { route, now, ingest, local } = h.props;
+    const pushed = WatchRules.pushes(h.props.freshness);
     const { environmentId, source: name } = route.params;
     const address = `${ingest}/${name}`;
     const target = { signIn: !local, environmentId };
@@ -299,6 +303,7 @@ export const SourcePageNoDeps = Html.component({
                   environmentId,
                   source: name,
                   held: SourceSetup.heldCount(source),
+                  pushed,
                 },
               }),
               source.heldNow.count > 0 &&
@@ -420,7 +425,7 @@ export const SourcePageNoDeps = Html.component({
               verify === null ? notVerifying() : setup(source),
               verify?.mode === "report" && reportMode(source),
               TestEventSection(h, {
-                props: { environmentId, source: name, verify, local },
+                props: { environmentId, source: name, verify, local, pushed },
               }),
               // A source that stopped verifying keeps what it held, and
               // the way to release it.
@@ -441,6 +446,7 @@ export const SourcePageNoDeps = Html.component({
                       secret: source.secret,
                       now,
                       local,
+                      pushed,
                     },
                   }),
               ),

@@ -348,6 +348,7 @@ describe("the environment menu", () => {
         viewer: signedIn,
         places: [{ workspace: workspace(), environments }],
         now,
+        held: false,
       }),
       (s) =>
         s.given(
@@ -463,6 +464,7 @@ describe("the bar's status", () => {
       viewer: signedIn,
       places: [{ workspace: workspace(), environments }],
       now,
+      held: false,
     });
   const status = HtmlLocator.role("status");
 
@@ -504,6 +506,7 @@ describe("the bar's status", () => {
         viewer: Viewer.Local(),
         places: [],
         now,
+        held: false,
       });
       s.loaded(
         "presence",
@@ -523,6 +526,7 @@ describe("picking it before it exists", () => {
         viewer: signedIn,
         places: [{ workspace: workspace(), environments: [production] }],
         now,
+        held: false,
       });
       story.keepPending("presence");
       story.send(EnvironmentBarMessage.PickedNewLocal()).expectExact(OpenLocal);
@@ -554,6 +558,7 @@ describe("picking it before it exists", () => {
         viewer: signedIn,
         places: [{ workspace: workspace(), environments: [production] }],
         now,
+        held: false,
       };
       const story = yield* Story.make(EnvironmentBarNoDeps, props);
       story.keepPending("presence");

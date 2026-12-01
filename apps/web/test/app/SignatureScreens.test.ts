@@ -10,7 +10,7 @@ import { describe, expect } from "bun:test";
 import { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
 import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
-import { Router } from "@effect/ui";
+import { Query, Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { DateTime, Effect, Redacted } from "effect";
@@ -54,6 +54,11 @@ import {
   TestEventSectionMessage,
   TestEventSectionNoDeps,
 } from "../../src/app/pages/sources/TestEventSection.ts";
+import {
+  GetRequest,
+  GetRequestDeliveries,
+} from "../../src/app/queries/GetRequest.ts";
+import { ListSecrets } from "../../src/app/queries/ListSecrets.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
 import {
@@ -174,6 +179,7 @@ describe("a request's Verification card", () => {
     now,
     ingest,
     local: true,
+    freshness: "polling" as const,
   };
   const open = () => HtmlScene.make(RequestPageNoDeps, props);
   const card = Locator.attr("data-slot", "verification");
@@ -362,6 +368,7 @@ describe("a request's Verification card", () => {
         expect(s.pending[0]?.command.args).toEqual({
           environmentId,
           requestId: requestId(1),
+          pushed: false,
         });
         s.resolve(
           CheckRequest,
@@ -441,6 +448,50 @@ describe("a request's Verification card", () => {
     }),
   );
 
+  it.effect(
+    "checking again while Live reads nothing itself, and while polling reads the verdict and this request's page",
+    () =>
+      Effect.gen(function* () {
+        const own = (n: number) => ({ environmentId, requestId: requestId(n) });
+        const checkAgain = (freshness: "live" | "polling") =>
+          Effect.gen(function* () {
+            const story = yield* Story.make(RequestPageNoDeps, {
+              ...props,
+              freshness,
+            });
+            story
+              .loaded("request", checkedRequest(verdict(failures.NoMatch)))
+              .loaded("deliveries", []);
+            story
+              .send(RequestPageMessage.ClickedCheckAgain())
+              .expectExact(CheckRequest);
+            const command = story.pending[0]!.command;
+            story.resolve(
+              CheckRequest,
+              RequestPageMessage.FailedCheckRequest({ message: "No." }),
+            );
+            return command;
+          });
+
+        // Live: the check's row is pushed, and read through the page's
+        // watcher; invalidating too would restart that read.
+        const live = yield* checkAgain("live");
+        expect(Query.invalidatesEntry(live, GetRequest, own(1))).toBe(false);
+        expect(Query.invalidatesEntry(live, GetRequestDeliveries, own(1))).toBe(
+          false,
+        );
+
+        const polling = yield* checkAgain("polling");
+        expect(Query.invalidatesEntry(polling, GetRequest, own(1))).toBe(true);
+        expect(
+          Query.invalidatesEntry(polling, GetRequestDeliveries, own(1)),
+        ).toBe(true);
+        expect(
+          Query.invalidatesEntry(polling, GetRequestDeliveries, own(2)),
+        ).toBe(false);
+      }),
+  );
+
   it.effect("a replay the API refuses as held is said plainly", () =>
     Effect.gen(function* () {
       const s = yield* open();
@@ -472,6 +523,7 @@ describe("a source's screen", () => {
       now,
       ingest,
       local,
+      freshness: "polling",
     });
   const failedPage = {
     items: [
@@ -648,6 +700,7 @@ describe("a source's secret", () => {
     secret: null,
     now,
     local: true,
+    pushed: false,
   };
   const summary = new SecretSummary({
     kind: "source",
@@ -691,6 +744,7 @@ describe("a source's secret", () => {
       const story = yield* Story.make(SecretSectionNoDeps, {
         ...props,
         secret: sourceSecret(),
+        pushed: false,
       });
       story
         .send(
@@ -751,6 +805,7 @@ describe("a source's secret", () => {
       const s = yield* HtmlScene.make(SecretSectionNoDeps, {
         ...props,
         secret: sourceSecret(),
+        pushed: false,
       });
       s.expect(Locator.text("Remove stripe's secret?")).toBeAbsent();
       s.click(HtmlLocator.role("button", { name: "Remove" })).expectNone();
@@ -773,6 +828,7 @@ describe("a source's secret", () => {
       const s = yield* HtmlScene.make(SecretSectionNoDeps, {
         ...props,
         secret: sourceSecret(),
+        pushed: false,
       });
       // A remove asked before the set began is not run while it runs.
       s.click(HtmlLocator.role("button", { name: "Remove" })).expectNone();
@@ -813,6 +869,7 @@ describe("sending a test event", () => {
     source: "stripe",
     verify: source("stripe", { verify: "stripe" }).verify,
     local: true,
+    pushed: false,
   };
 
   it.effect(
@@ -831,6 +888,7 @@ describe("sending a test event", () => {
         const github = yield* HtmlScene.make(TestEventSectionNoDeps, {
           ...props,
           verify: source("github", { verify: "github" }).verify,
+          pushed: false,
         });
         // GitHub signs no time: nothing to make stale.
         github.expect(HtmlLocator.role("radio")).toHaveCount(4);
@@ -838,6 +896,7 @@ describe("sending a test event", () => {
         const plain = yield* HtmlScene.make(TestEventSectionNoDeps, {
           ...props,
           verify: null,
+          pushed: false,
         });
         plain.expect(HtmlLocator.role("radio")).toBeAbsent();
         plain.expect(HtmlLocator.role("combobox")).toBeAbsent();
@@ -861,6 +920,7 @@ describe("sending a test event", () => {
           provider: "stripe",
           event: "invoice.paid",
           fault: null,
+          pushed: false,
         });
         s.resolve(
           SendTestEvent,
@@ -952,7 +1012,12 @@ describe("sending a test event", () => {
 });
 
 describe("checking a source's held requests again", () => {
-  const props = { environmentId, source: "stripe", held: "150" };
+  const props = {
+    environmentId,
+    source: "stripe",
+    held: "150",
+    pushed: false,
+  };
 
   it.effect(
     "goes batch after batch, one at a time, and says what all of them did",
@@ -965,6 +1030,7 @@ describe("checking a source's held requests again", () => {
         expect(story.pending[0]?.command.args).toEqual({
           environmentId,
           source: "stripe",
+          pushed: false,
         });
         story
           .resolve(
@@ -982,6 +1048,7 @@ describe("checking a source's held requests again", () => {
           environmentId,
           source: "stripe",
           before: requestId(5),
+          pushed: false,
         });
         expect(story.model.running).toBe(true);
         story.resolve(
@@ -1061,6 +1128,7 @@ describe("Connections, in three sections", () => {
       now,
       ingest,
       local: false,
+      freshness: "polling",
     });
 
   it.effect(
@@ -1197,6 +1265,7 @@ describe("a destination's signing secret", () => {
     }),
     now,
     lookup: "read" as const,
+    pushed: false,
   };
 
   it.effect(
@@ -1207,6 +1276,7 @@ describe("a destination's signing secret", () => {
           ...props,
           summary: null,
           lookup: "failed",
+          pushed: false,
         });
         s.expect(
           Locator.text("Made the first time a delivery is signed"),
@@ -1257,6 +1327,30 @@ describe("a destination's signing secret", () => {
   );
 
   it.effect(
+    "a roll while the page is Live reads nothing itself: its row is pushed, and read in turn",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(DestinationSecretNoDeps, {
+          ...props,
+          pushed: true,
+        });
+        story
+          .send(DestinationSecretMessage.ClickedRoll())
+          .send(DestinationSecretMessage.SubmittedRoll({ keepSeconds: 0 }))
+          .expectExact(RollDestinationSecret);
+        expect(
+          Query.invalidatesEntry(story.pending[0]!.command, ListSecrets, {
+            environmentId,
+          }),
+        ).toBe(false);
+        story.resolve(
+          RollDestinationSecret,
+          DestinationSecretMessage.FailedRollSecret({ message: "No." }),
+        );
+      }),
+  );
+
+  it.effect(
     "rolls it only once asked, and shows the new one with how long the old one lasts",
     () =>
       Effect.gen(function* () {
@@ -1274,7 +1368,14 @@ describe("a destination's signing secret", () => {
           environmentId,
           destination: "app",
           keepPreviousSeconds: 86_400,
+          pushed: false,
         });
+        // While the page polls, the roll reads the secrets again itself.
+        expect(
+          Query.invalidatesEntry(story.pending[0]!.command, ListSecrets, {
+            environmentId,
+          }),
+        ).toBe(true);
         const until = DateTime.makeUnsafe("2026-11-28T12:00:00Z");
         story.resolve(
           RollDestinationSecret,

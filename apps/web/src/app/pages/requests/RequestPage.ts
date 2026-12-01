@@ -60,8 +60,17 @@ import * as Curl from "../../domain/Curl.ts";
 import * as Format from "#lib/format";
 import * as DeliveryState from "../../domain/DeliveryState.ts";
 import * as Json from "../../domain/Json.ts";
-import { GetRequest, GetRequestDeliveries } from "../../queries/GetRequest.ts";
-import { DeliveriesTag, VerificationTag } from "../../queries/tags.ts";
+import {
+  GetRequest,
+  GetRequestDeliveries,
+  requestOwn,
+} from "../../queries/GetRequest.ts";
+import {
+  DeliveriesTag,
+  unlessPushed,
+  VerificationTag,
+} from "../../queries/tags.ts";
+import * as WatchRules from "../../domain/WatchRules.ts";
 import { AppRoute, href } from "../../routes.ts";
 import * as CheckAgain from "../../domain/CheckAgain.ts";
 import * as SignatureCommands from "../../domain/SignatureCommands.ts";
@@ -96,6 +105,19 @@ export const RequestPageMessage = UiSchema.TaggedEnum({
 const isPane = Schema.is(Pane);
 
 /**
+ * The arguments of a command on this page: the request, and whether what
+ * it changes is pushed to the page (`WatchRules.pushes`). While it is,
+ * the page reads the change it is pushed, in turn, and the command
+ * invalidates nothing; otherwise it reads the lists and this request's
+ * page again, so the person sees what they did at once.
+ */
+const onRequest = {
+  environmentId: EnvironmentId,
+  requestId: RequestId,
+  pushed: Schema.Boolean,
+};
+
+/**
  * Replays the request to wherever routing sends its source now: each
  * delivery it has to a destination routing names is attempted again, and
  * one it has none for is made.
@@ -103,27 +125,33 @@ const isPane = Schema.is(Pane);
 export class ReplayRequest extends Command.Service<ReplayRequest>()(
   "requests/ReplayRequest",
   {
-    args: { environmentId: EnvironmentId, requestId: RequestId },
+    args: onRequest,
     success: RequestPageMessage,
-    invalidates: () => [DeliveriesTag],
+    invalidates: ({ environmentId, requestId, pushed }) =>
+      unlessPushed(pushed, [
+        DeliveriesTag,
+        ...requestOwn(environmentId, [requestId]),
+      ]),
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return (params) =>
-        api.requests.replay({ params, payload: {} }).pipe(
-          Effect.match({
-            onSuccess: (replayed) =>
-              RequestPageMessage.SucceededReplayRequest({
-                replayed: replayed.length,
-              }),
-            onFailure: (error) =>
-              RequestPageMessage.FailedReplayRequest({
-                message: Failure.from(error).message,
-              }),
-          }),
-        );
+      return ({ environmentId, requestId }) =>
+        api.requests
+          .replay({ params: { environmentId, requestId }, payload: {} })
+          .pipe(
+            Effect.match({
+              onSuccess: (replayed) =>
+                RequestPageMessage.SucceededReplayRequest({
+                  replayed: replayed.length,
+                }),
+              onFailure: (error) =>
+                RequestPageMessage.FailedReplayRequest({
+                  message: Failure.from(error).message,
+                }),
+            }),
+          );
     }),
   ).pipe(Layer.provide(DashboardApi.layer));
 }
@@ -136,23 +164,27 @@ export class ReplayRequest extends Command.Service<ReplayRequest>()(
 export class ReplayDelivery extends Command.Service<ReplayDelivery>()(
   "deliveries/ReplayDelivery",
   {
-    args: { environmentId: EnvironmentId, deliveryId: DeliveryId },
+    args: { ...onRequest, deliveryId: DeliveryId },
     success: Schema.Union([RequestPageMessage, Component.Noop]),
     group: ["deliveryId"],
-    invalidates: () => [DeliveriesTag],
+    invalidates: ({ environmentId, requestId, pushed }) =>
+      unlessPushed(pushed, [
+        DeliveriesTag,
+        ...requestOwn(environmentId, [requestId]),
+      ]),
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return (params) =>
-        api.deliveries.replay({ params }).pipe(
+      return ({ environmentId, deliveryId }) =>
+        api.deliveries.replay({ params: { environmentId, deliveryId } }).pipe(
           Effect.match({
             // What it now is, the deliveries' read again shows.
             onSuccess: () => Component.noop,
             onFailure: (error) =>
               RequestPageMessage.FailedReplayDelivery({
-                deliveryId: params.deliveryId,
+                deliveryId,
                 message: Failure.from(error).message,
               }),
           }),
@@ -165,21 +197,27 @@ export class ReplayDelivery extends Command.Service<ReplayDelivery>()(
  * Checks a held request again, with what its source says now and its
  * timestamp read against when it arrived: delivered if it passes, or if
  * its source no longer holds what fails. One not held is left alone. Its
- * verdict and its deliveries change, so both are read again.
+ * verdict and its deliveries change, so both are read again, unless the
+ * change is pushed.
  */
 export class CheckRequest extends Command.Service<CheckRequest>()(
   "requests/CheckRequest",
   {
-    args: { environmentId: EnvironmentId, requestId: RequestId },
+    args: onRequest,
     success: RequestPageMessage,
-    invalidates: () => [VerificationTag, DeliveriesTag],
+    invalidates: ({ environmentId, requestId, pushed }) =>
+      unlessPushed(pushed, [
+        VerificationTag,
+        DeliveriesTag,
+        ...requestOwn(environmentId, [requestId]),
+      ]),
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* DashboardApi;
-      return (params) =>
-        api.requests.verify({ params }).pipe(
+      return ({ environmentId, requestId }) =>
+        api.requests.verify({ params: { environmentId, requestId } }).pipe(
           Effect.match({
             onSuccess: (check) =>
               RequestPageMessage.SucceededCheckRequest({ check }),
@@ -193,6 +231,21 @@ export class CheckRequest extends Command.Service<CheckRequest>()(
   ).pipe(Layer.provide(DashboardApi.layer));
 }
 
+/** A command's arguments, on the request shown. */
+const onThis = (props: {
+  readonly route: {
+    readonly params: {
+      readonly environmentId: EnvironmentId;
+      readonly requestId: RequestId;
+    };
+  };
+  readonly freshness: WatchRules.Freshness;
+}) => ({
+  environmentId: props.route.params.environmentId,
+  requestId: props.route.params.requestId,
+  pushed: WatchRules.pushes(props.freshness),
+});
+
 export const RequestPageNoDeps = Html.component({
   name: "RequestPage",
   props: Schema.Struct({
@@ -202,6 +255,8 @@ export const RequestPageNoDeps = Html.component({
     ingest: Schema.String,
     /** Whether the stack runs with sign-in off: its commands say `--local`. */
     local: Schema.Boolean,
+    /** How fresh the page is kept: while Live, what a command changes is pushed. */
+    freshness: WatchRules.Freshness,
   }),
   model: Schema.Struct({
     /** What the last check again did, until the page is left. */
@@ -239,23 +294,20 @@ export const RequestPageNoDeps = Html.component({
     ClickedPane: ($, { pane }) => $.evolve({ pane }),
     ClickedReplayRequest: ($) =>
       $.evolve({ replayError: null, replayedNowhere: false }).run(
-        ReplayRequest.make($.props.route.params),
+        ReplayRequest.make(onThis($.props)),
       ),
     SucceededReplayRequest: ($, { replayed }) =>
       $.evolve({ replayedNowhere: replayed === 0 }),
     FailedReplayRequest: ($, { message }) => $.evolve({ replayError: message }),
     ClickedReplayDelivery: ($, { deliveryId }) =>
       $.evolve({ deliveryError: null }).run(
-        ReplayDelivery.make({
-          environmentId: $.props.route.params.environmentId,
-          deliveryId,
-        }),
+        ReplayDelivery.make({ ...onThis($.props), deliveryId }),
       ),
     FailedReplayDelivery: ($, { deliveryId, message }) =>
       $.evolve({ deliveryError: { deliveryId, message } }),
     ClickedCheckAgain: ($) =>
       $.evolve({ checked: null, checkError: null }).run(
-        CheckRequest.make($.props.route.params),
+        CheckRequest.make(onThis($.props)),
       ),
     SucceededCheckRequest: ($, { check }) => $.evolve({ checked: check }),
     FailedCheckRequest: ($, { message }) => $.evolve({ checkError: message }),

@@ -230,6 +230,13 @@ export const EnvironmentBarNoDeps = Html.component({
      */
     places: Schema.Array(Place),
     now: Schema.DateTimeUtc,
+    /**
+     * The page holds what reads the environment until its watcher's
+     * stream has begun (`EnvironmentPage`), so presence is asked of
+     * nothing yet: asked before the stream, a machine connecting in
+     * between would be missed.
+     */
+    held: Schema.Boolean,
   }),
   model: Schema.Struct({
     menu: Schema.NullOr(BarMenu),
@@ -243,16 +250,18 @@ export const EnvironmentBarNoDeps = Html.component({
     presence: {
       queryMany: GetPresence,
       args: ({ props, model }) =>
-        Linked.asked(
-          props.environmentId,
-          props.viewer._tag === "SignedIn"
-            ? (find(props.places, props.environmentId)?.place.environments ??
-                [])
-            : [],
-          model.menu === "environments",
-        ).map((environmentId) => ({
-          environmentId: EnvironmentId.EnvironmentId.make(environmentId),
-        })),
+        props.held
+          ? []
+          : Linked.asked(
+              props.environmentId,
+              props.viewer._tag === "SignedIn"
+                ? (find(props.places, props.environmentId)?.place
+                    .environments ?? [])
+                : [],
+              model.menu === "environments",
+            ).map((environmentId) => ({
+              environmentId: EnvironmentId.EnvironmentId.make(environmentId),
+            })),
     },
     // Whose the other members' local environments are, by name: read only
     // when the workspace shown has one.

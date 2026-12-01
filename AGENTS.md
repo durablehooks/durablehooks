@@ -1945,12 +1945,23 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   reader hears "Failed40". Give the space as a child, not as CSS.
 - **A dashboard query does not poll on its own.** What happens in an
   environment is pushed (`services/Watcher.ts`): `EnvironmentPage` turns
-  it into `ReadAgain`, which invalidates `DeliveriesTag` or `RoutingTag`,
-  and while the socket is down the watcher asks every five seconds the
-  same way. A query of an environment's data carries the tag of what it
-  reads and `refetchInterval: WatchRules.safetyRead`, a minute, as a
-  safety net. Give it a five-second interval and it polls even while the
-  page says **Live**; give it no tag and nothing pushed ever reaches it.
+  it into `ReadAgain`, which invalidates `DeliveriesTag`, `RoutingTag` or
+  `VerificationTag`, and while the socket is down the watcher asks every
+  five seconds the same way. A query of an environment's data carries the
+  tag of what it reads and `refetchInterval: WatchRules.safetyRead`, a
+  minute, as a safety net. Give it a five-second interval and it polls
+  even while the page says **Live**; give it no tag and nothing pushed
+  ever reaches it. A request's own deliveries (`GetRequestDeliveries`)
+  are not under `DeliveriesTag`: a change names the request it is about,
+  and only that request's entry is read again (`requestOwn`, and
+  `RequestTag` for a change that cannot say whose, or a read about more
+  than `WatchRules.requestsNamedAtMost`). Nothing of an environment is read
+  before its watcher's stream has begun: `EnvironmentPage` holds its
+  screens, its count and the bar's presence until the watcher says
+  `Ready` (at most `WatchRules.holdMillis`), marks everything stale while
+  nothing shows it (`OpenScreens`), and then shows them, so each query is
+  read once and no row written in between is missed. A new query a
+  screen reads before that would need the first stream's gap read again.
   Only presence (`GetPresence`) polls, because it is not in the change log:
   `ListenerChanged` reads the shown environment's at once (`ReadAgain`
   with `presence`, which also reads the list of environments, where the
@@ -1979,7 +1990,13 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   `Command.afterRefetch`, and what is asked for meanwhile waits for
   `FinishedReading` (`WatchRules.ask`, `landed`). Do not run `ReadAgain`
   past that, and in a story end its wait with `loaded` on a query of the
-  page's own that it invalidated.
+  page's own that it invalidated. A command on a screen of an environment
+  goes round it the other way, by invalidating what it changed after the
+  watcher's read of the same change began: so such a command takes
+  `pushed` (`WatchRules.pushes` of the page's `freshness`) and
+  invalidates nothing while it is true (`unlessPushed` in
+  `queries/tags.ts`), since the change is pushed and read in turn. Give
+  a new one the same.
 - **"Live" is said only while the socket is up.** Screens draw it with
   `Freshness` (`components/Parts.ts`) from the `freshness` prop
   `EnvironmentPage` passes them, never with `Live` from `#ui/status`

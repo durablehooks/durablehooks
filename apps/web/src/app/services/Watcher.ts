@@ -5,11 +5,19 @@
  * kept. `EnvironmentPage` runs `watch` as a Subscription and turns what it
  * says into reads; nothing else opens a socket or polls.
  *
- * `watch` says three things:
+ * `watch` says four things:
  *
  * - `Freshness`: whether what happens is pushed (`live`), or the screens
  *   must ask (`polling`), or the page must be reloaded to be pushed to
  *   again (`reload`). Said once per change.
+ * - `Ready`: the screens may read. Said once per watch: when the first
+ *   stream begins, when the first connection ends without one, or after
+ *   `WatchRules.holdMillis`, whichever is first. The page holds its
+ *   screens until then and reads everything as it shows them, so the
+ *   first stream's gap is not read a second time: a stream that begins
+ *   before `Ready` asks for no read. One that begins after it (the
+ *   socket was slow, or failed first) reads everything, as any stream
+ *   with a gap behind it does, since the screens may have read before it.
  * - `Pushed`: rows arrived, and these must be read again. At most one a
  *   second: the first at once, then whatever came in that second at its
  *   end (`WatchRules.readEveryMillis`).
@@ -59,6 +67,7 @@ export type Signal =
       readonly _tag: "Freshness";
       readonly freshness: WatchRules.Freshness;
     }
+  | { readonly _tag: "Ready" }
   | { readonly _tag: "Pushed"; readonly reads: WatchRules.Reads }
   | { readonly _tag: "Polled"; readonly reads: WatchRules.Reads };
 
@@ -118,6 +127,12 @@ const watch = (
           };
         }),
         (off) => Effect.sync(off),
+      );
+
+      // `Ready`, said once: true when this call said it.
+      const ready = yield* Ref.make(false);
+      const sayReady = Effect.flatMap(Ref.getAndSet(ready, true), (was) =>
+        was ? Effect.succeed(false) : Effect.as(say({ _tag: "Ready" }), true),
       );
 
       const become = (next: WatchRules.Freshness) =>
@@ -222,6 +237,9 @@ const watch = (
                 watched = true;
                 yield* Deferred.succeed(pace, step.heartbeatSeconds);
                 yield* become("live");
+                // The screens were held for this stream, and read
+                // everything as they are shown: its gap is read then.
+                if (yield* sayReady) return;
                 return yield* owe("pushed", step.reads);
               case "Read":
                 return yield* owe("pushed", step.reads);
@@ -283,6 +301,8 @@ const watch = (
         let failures = 0;
         while (true) {
           const { watched, ending } = yield* connectOnce;
+          // Refused, or never opened: the screens are not held for it.
+          yield* sayReady;
           failures = WatchRules.failuresAfter(failures, watched);
           yield* Ref.update(cursor, (now) =>
             WatchRules.afterEnding(now, ending),
@@ -304,8 +324,15 @@ const watch = (
         }
       });
 
+      // A socket slower than this is not waited for.
+      const holding = Effect.andThen(
+        Effect.sleep(Duration.millis(WatchRules.holdMillis)),
+        sayReady,
+      );
+
       yield* Effect.forkScoped(reading);
       yield* Effect.forkScoped(polling);
+      yield* Effect.forkScoped(holding);
       yield* Effect.forkScoped(connecting);
     }),
   );
