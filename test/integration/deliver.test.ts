@@ -17,6 +17,12 @@
  * while one is rolled. A source verified as Stripe is delivered with a
  * Stripe signature made at the attempt, on its retry too; a GitHub one's
  * header as sent; one that failed in report mode as sent, and said to.
+ *
+ * Then the request's timeline read back (docs/timeline.md): a delivery
+ * retried until it failed and replayed, its stages and its lane step by
+ * step, who asked for the replay, and an attempt whole, with the headers
+ * its response carried and what was sent, our signature described by its
+ * secret's last four and never by its value.
  */
 import {
   afterAll as afterAllBun,
@@ -32,7 +38,9 @@ import {
   SourceName,
 } from "@durablehooks/routing/domain/Names";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { DateTime, Effect, Redacted, Schedule, Schema } from "effect";
+import { HttpClient } from "effect/http";
 import * as Stack from "./Stack.ts";
 
 // Sign-in off, as `bun run dev` runs it: any environment can be used.
@@ -80,6 +88,18 @@ beforeAllBun(() => {
       });
       if (url.pathname === "/broken") {
         return new Response("not today", { status: 500 });
+      }
+      // Fails until the test says it is fixed, saying so in its headers:
+      // a header of its own, and a cookie, whose value is never kept.
+      if (url.pathname.startsWith("/answers/")) {
+        const key = url.pathname.slice("/answers/".length);
+        const headers = {
+          "x-answered-by": "destination-7",
+          "set-cookie": "session=a-session-the-destination-keeps",
+        };
+        return fixed.has(key)
+          ? new Response("fixed", { headers })
+          : new Response("still broken", { status: 500, headers });
       }
       // Fails until the test says it is fixed.
       if (url.pathname.startsWith("/until-fixed/")) {
@@ -1039,6 +1059,207 @@ test(
     expect(arrived.headers["webhook-signature"]).toBe(theirs);
     expect(arrived.headers["webhook-id"]).toBeUndefined();
     expect(arrived.headers["webhook-timestamp"]).toBeUndefined();
+  }),
+  timeout,
+);
+
+/** An answer of the API as its JSON text, for what it must never carry. */
+const rawText = (url: string) =>
+  HttpClient.get(url).pipe(
+    Effect.flatMap((response) => response.text),
+    Effect.orDie,
+  );
+
+test(
+  "a request's timeline: retried until it failed, replayed by whoever asked, then delivered, and an attempt read whole",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/answers/timeline`,
+    }));
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const requestId = RequestId.make(received.id);
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    expect((yield* settled(deliveryId)).delivery.status).toBe("failed");
+
+    fixed.add("timeline");
+    yield* api.deliveries.replay({ params: { environmentId, deliveryId } });
+    expect((yield* settled(deliveryId)).delivery.status).toBe("delivered");
+
+    const timeline = yield* api.timeline.request({
+      params: { environmentId, requestId },
+    });
+    expect(timeline.request.id).toBe(requestId);
+    expect(timeline.request.source).toBe("stripe");
+    expect(timeline.stages.map((stage) => [stage._tag, stage.state])).toEqual([
+      ["Received", "done"],
+      ["Verify", "idle"],
+      ["Route", "done"],
+      ["Deliver", "done"],
+    ]);
+    expect(timeline.stages[1]).toMatchObject({ why: "notVerified" });
+    expect(timeline.stages[2]).toMatchObject({
+      destinations: [{ deliveryId, destination: "app", by: "arrival" }],
+    });
+    expect(timeline.stages[3]).toMatchObject({
+      delivered: 1,
+      failed: 0,
+      pending: 0,
+    });
+
+    const [lane] = timeline.lanes;
+    expect(timeline.lanes).toHaveLength(1);
+    expect(lane).toMatchObject({
+      deliveryId,
+      destination: "app",
+      via: "dispatch",
+      status: "delivered",
+      attempts: attemptsUntilFailed + 1,
+    });
+    // Three attempts a retry's wait apart, the end of them, the replay
+    // and who asked (sign-in is off: anyone), and the attempt it brought.
+    expect(lane?.steps.map((step) => step._tag)).toEqual([
+      "Attempt",
+      "Waited",
+      "Attempt",
+      "Waited",
+      "Attempt",
+      "Ended",
+      "Replayed",
+      "Attempt",
+    ]);
+    const steps = lane?.steps ?? [];
+    expect(
+      steps.flatMap((step) =>
+        step._tag === "Attempt" ? [[step.number, step.status]] : [],
+      ),
+    ).toEqual([
+      [1, 500],
+      [2, 500],
+      [3, 500],
+      [4, 200],
+    ]);
+    expect(
+      steps.flatMap((step) => (step._tag === "Waited" ? [step.reason] : [])),
+    ).toEqual(["retry", "retry"]);
+    expect(steps[5]).toMatchObject({
+      _tag: "Ended",
+      reason: "attempts",
+      attempts: attemptsUntilFailed,
+    });
+    expect(steps[6]).toMatchObject({ _tag: "Replayed", by: "anyone" });
+
+    // The last attempt whole: what came back, and what we sent.
+    const last = steps.at(-1);
+    if (last?._tag !== "Attempt") throw new Error("no attempt last");
+    const params = { environmentId, deliveryId, attemptId: last.attemptId };
+    const detail = yield* api.timeline.attempt({ params });
+    expect(detail.attempt.number).toBe(4);
+    expect(detail.attempt.outcome).toMatchObject({
+      _tag: "Responded",
+      status: 200,
+    });
+    const answered =
+      detail.attempt.outcome._tag === "Responded"
+        ? (detail.attempt.outcome.headers?.headers ?? [])
+        : [];
+    expect(answered).toContainEqual({
+      name: "x-answered-by",
+      value: "destination-7",
+    });
+    expect(answered).toContainEqual({ name: "set-cookie", value: null });
+
+    const secret = yield* revealed(api, environmentId);
+    expect(detail.sent?.added).toContainEqual({
+      _tag: "Shown",
+      name: "x-durablehooks-delivery-id",
+      value: deliveryId,
+    });
+    expect(detail.sent?.added).toContainEqual({
+      _tag: "Signature",
+      name: "webhook-signature",
+      signers: [
+        {
+          _tag: "Ours",
+          secrets: [{ lastFour: secret.slice(-4), standing: "current" }],
+        },
+      ],
+    });
+    expect(detail.sent?.forwarded).toEqual(
+      expect.arrayContaining(["content-type", "stripe-signature"]),
+    );
+    // Each attempt kept what it was sent with.
+    for (const step of steps) {
+      if (step._tag !== "Attempt") continue;
+      const each = yield* api.timeline.attempt({
+        params: { environmentId, deliveryId, attemptId: step.attemptId },
+      });
+      expect(each.sent).not.toBeNull();
+    }
+
+    // Never a signature's value, nor the cookie's, in either answer.
+    const texts = [
+      yield* rawText(
+        `${apiUrl}/v1/environments/${environmentId}/requests/${requestId}/timeline`,
+      ),
+      yield* rawText(
+        `${apiUrl}/v1/environments/${environmentId}/deliveries/${deliveryId}/attempts/${last.attemptId}`,
+      ),
+    ];
+    const signatures = arrivalsOf(deliveryId).flatMap((request) =>
+      signaturesIn(request.headers["webhook-signature"]),
+    );
+    expect(signatures).toHaveLength(attemptsUntilFailed + 1);
+    for (const text of texts) {
+      for (const signature of signatures) {
+        expect(text).not.toContain(signature.slice("v1,".length));
+      }
+      expect(text).not.toContain("a-session-the-destination-keeps");
+    }
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "a timeline of a request the environment does not have, and an attempt its delivery does not have, are 404",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/ok`,
+    }));
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    yield* settled(deliveryId);
+
+    const noRequest = yield* api.timeline
+      .request({
+        params: {
+          environmentId,
+          requestId: RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+        },
+      })
+      .pipe(Effect.flip);
+    const noAttempt = yield* api.timeline
+      .attempt({
+        params: {
+          environmentId,
+          deliveryId,
+          attemptId: AttemptId.make("att_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+        },
+      })
+      .pipe(Effect.flip);
+    const status = yield* HttpClient.get(
+      `${apiUrl}/v1/environments/${environmentId}/deliveries/${deliveryId}/attempts/att_01JDK3V8Q2Z5X7W9B4N6M0R1TC`,
+    ).pipe(
+      Effect.map((response) => response.status),
+      Effect.orDie,
+    );
+
+    expect(noRequest).toMatchObject({ _tag: "RequestNotFound" });
+    expect(noAttempt).toMatchObject({ _tag: "AttemptNotFound", deliveryId });
+    expect(status).toBe(404);
   }),
   timeout,
 );

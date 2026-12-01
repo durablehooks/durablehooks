@@ -26,6 +26,8 @@ import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Presence } from "@durablehooks/api/Presence";
 import { SourcesOverview } from "@durablehooks/api/Sources";
 import { Activity } from "@durablehooks/delivery/application/Activity";
+import { AttemptDetail } from "@durablehooks/delivery/application/AttemptDetail";
+import { AttemptNotFound } from "@durablehooks/delivery/application/AttemptNotFound";
 import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
 import {
@@ -60,6 +62,7 @@ import {
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
+import type { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import {
@@ -67,6 +70,7 @@ import {
   ReceivedRequest,
 } from "@durablehooks/delivery/domain/ReceivedRequest";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { RequestTimeline } from "@durablehooks/delivery/domain/RequestTimeline";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
@@ -144,6 +148,8 @@ export const RevealedSecretWire = Schema.toCodecJson(
   Schema.Struct({ secret: Schema.NonEmptyString, record: SecretRecord }),
 );
 export const CheckedAgainWire = Schema.toCodecJson(CheckedAgain);
+export const TimelineWire = Schema.toCodecJson(RequestTimeline);
+export const AttemptDetailWire = Schema.toCodecJson(AttemptDetail);
 export const CheckAgainQueryWire = Schema.toCodecJson(CheckAgainQuery);
 export const CheckedAgainBatchWire = Schema.toCodecJson(CheckedAgainBatch);
 /**
@@ -223,10 +229,13 @@ export interface EnvironmentRpc {
    * arrived: delivered if it passes or nothing holds it any more, still
    * held if it fails. One not held is answered as it is, with nothing
    * done. A secret that cannot be read fails the call, changing nothing.
+   * `by` is who asked, as a secret's setter is labelled, kept on the
+   * check's event for the request's timeline; `null` when not known.
    */
   readonly verifyRequest: (
     environmentId: EnvironmentId,
     id: RequestId,
+    by: string | null,
   ) => Call<
     typeof CheckedAgainWire,
     RequestNotFound | SecretsKeyUnavailable | SecretUnreadable
@@ -239,6 +248,7 @@ export interface EnvironmentRpc {
   readonly verifyRequests: (
     environmentId: EnvironmentId,
     query: (typeof CheckAgainQueryWire)["Encoded"],
+    by: string | null,
   ) => Call<
     typeof CheckedAgainBatchWire,
     SecretsKeyUnavailable | SecretUnreadable
@@ -299,6 +309,25 @@ export interface EnvironmentRpc {
   ) => Call<typeof DeliveryDetailWire, DeliveryNotFound>;
 
   /**
+   * A request's timeline (docs/timeline.md): its stages, and a lane per
+   * delivery, folded from what the environment keeps. Changes nothing,
+   * and never reads the request's body.
+   */
+  readonly requestTimeline: (
+    id: RequestId,
+  ) => Call<typeof TimelineWire, RequestNotFound>;
+
+  /**
+   * One attempt of a delivery, whole: its response's headers as far as
+   * they were kept, and what was sent beside the request's own headers,
+   * a signature described and never its value. Changes nothing.
+   */
+  readonly attempt: (
+    deliveryId: DeliveryId,
+    attemptId: AttemptId,
+  ) => Call<typeof AttemptDetailWire, AttemptNotFound>;
+
+  /**
    * The request to send for a delivery that is still pending, signed, or
    * `null` when there is nothing to send. `SigningUnavailable` when it
    * could not be signed: it was not claimed, and stays pending.
@@ -318,15 +347,19 @@ export interface EnvironmentRpc {
 
   /**
    * Replays a delivery by hand: another attempt at the same delivery,
-   * whatever its status. Answers it as it now is.
+   * whatever its status. Answers it as it now is. `by` is who asked, as a
+   * secret's setter is labelled, kept on the replay's event for the
+   * request's timeline; `null` when not known. So for every replay.
    */
   readonly replayDelivery: (
     id: DeliveryId,
+    by: string | null,
   ) => Call<typeof DeliveryWire, DeliveryNotFound>;
 
   /** Replays one batch of the failed deliveries a query names. */
   readonly replayDeliveries: (
     query: (typeof ReplayQueryWire)["Encoded"],
+    by: string | null,
   ) => Call<typeof ReplayedBatchWire>;
 
   /**
@@ -339,6 +372,7 @@ export interface EnvironmentRpc {
   readonly replayRequest: (
     id: RequestId,
     destination: string | null,
+    by: string | null,
   ) => Call<typeof DeliveriesWire, RequestNotFound | RequestHeld>;
 
   /**
@@ -518,6 +552,7 @@ export class Environment extends Cloudflare.DurableObject<
     EnvironmentGone,
     RequestNotFound,
     DeliveryNotFound,
+    AttemptNotFound,
     PersistenceError,
     SecretNotFound,
     TooManySecrets,

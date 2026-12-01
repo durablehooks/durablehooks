@@ -210,7 +210,18 @@ contexts/      bounded contexts: pure domain and use cases
                  (`domain/Verification.ts`), held when it failed under
                  `enforce`; checking a held one again (`Rechecks.ts`);
                  the `DeliverySigning` port a hand-out asks for its
-                 headers
+                 headers. A request's timeline (docs/timeline.md):
+                 `domain/RequestTimeline.ts` folds the request, its
+                 deliveries, their attempts and the change log's events
+                 into stages and lanes, every rule of what is said there;
+                 `Timelines` reads it, and one attempt whole
+                 (`AttemptDetail.ts`), on the repositories and the
+                 `DeliveryHistory` port (the log's events about a request
+                 and its deliveries). What a hand-out sent, a signature
+                 described and never its value, is `domain/SentHeaders.ts`,
+                 kept on the delivery with the claim and taken by its
+                 attempt; who asked for a replay or a check made again is
+                 `by` on its event, a label as a secret's setter is
   routing/       which destinations a source's webhooks go to, and what is
                  said of a source (`sources.<name>.verify`), kept as
                  written and never read
@@ -252,7 +263,10 @@ adapters/      implementations of the contexts' ports
                  `StatsRows.ts`, which counts verdicts too). A request's
                  verdict is in its row (`RequestRepositorySqlite.ts`), an
                  environment's secrets, encrypted, in `secrets`
-                 (`SecretRepositorySqlite.ts`)
+                 (`SecretRepositorySqlite.ts`). `DeliveryHistory` is the
+                 change log read by subject (`DeliveryHistorySqlite.ts`, on
+                 `ChangeLog.forSubjects`, a hundred identifiers a
+                 statement)
   d1/            Drizzle on D1: the control database (directory, keys,
                  the operator log, sign-up and disabled accounts, when
                  each address was last sent a code or an invitation, the
@@ -265,7 +279,9 @@ adapters/      implementations of the contexts' ports
                  `LedgerRepositoryD1.ts`); usage's `Owners` port on the
                  directory (`OwnersD1.ts`)
   http/          sends a delivery over HTTP and reports the outcome, for the
-                 dispatcher and `dh listen` alike
+                 dispatcher and `dh listen` alike, with the response's
+                 headers as an attempt keeps them (`set-cookie` by name
+                 only)
   secrets-store/ the account's Secrets Store secrets, each made in the
                  simulator locally and looked up when deployed
                  (`AccountSecret.ts`): the operators' list
@@ -294,7 +310,11 @@ packages/      shared primitives and contracts
                  overview (`Sources.ts`), routing whose `verify` the
                  registry refuses (`SourcesVerify.ts`), a request's
                  verdict typed (`Verdicts.ts`), checking again
-                 (`CheckAgain.ts`) and a test event (`TestEvents.ts`)
+                 (`CheckAgain.ts`) and a test event (`TestEvents.ts`). A
+                 request's timeline (`Timeline.ts`, `TimelineGroup` in
+                 `Api.ts`): the delivery context's, its verdicts' checks
+                 typed; an attempt whole is that context's `AttemptDetail`
+                 as it is
   testing/       it.effect for bun:test, and `CryptoAtOnce`, WebCrypto's
                  answers at once for a test that moves the clock
   fixtures/      test events as data, by provider and event, built with
@@ -707,6 +727,13 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     secret set, rolled or removed (`SecretSet`, `SecretRolled`,
     `SecretRemoved`, with the name and last four only) makes the
     dashboard read verification again, and `dh tail` print nothing.
+    The change log is customer data: a request's timeline reads what only
+    the log has (a check made again, a replay and who asked, a retarget, a
+    pause ended) from its rows about the request and its deliveries, so
+    those rows are kept exactly as long as the request, and any
+    retention, export or deletion of requests takes them with it; the log
+    is never pruned on a schedule of its own (docs/timeline.md, "Where it
+    comes from").
 12. Usage is counted in the transactions above (a request stored, an
     attempt recorded, a delivery settled) into the hour's row of
     `usage_hours`. After each call that can count, the object asks for
@@ -1640,7 +1667,9 @@ the address, as Twilio's) needs a pattern: code, one module.
    (every step and the verdict, never a failure for a bad request, the
    time read against `at`, which is the arrival), `sign` (`Option.none()`
    where a signature cannot be made again; otherwise a signature per key
-   where the scheme carries several), `goesStale` (whether what `sign`
+   where the scheme carries several), `signsWith` (which keys `sign`
+   signs with, which `sign` itself uses, so a hand-out names only the
+   secrets that signed), `goesStale` (whether what `sign`
    makes carries a time a receiver checks: only then is a provider's
    signature made fresh at hand-out), `toleranceSeconds` and `requires`
    (what `sign` reads and does not make, which a test event is given).

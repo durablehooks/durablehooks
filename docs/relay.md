@@ -205,6 +205,14 @@ not have is answered `Forgotten`, so the machine stops sending it.
 arrives, as that moment less the duration: a laptop's clock is not trusted
 to order attempts.
 
+A `Responded` outcome carries the response's headers (`headers`), as far
+as `HttpSender` keeps them (at most 50 and 8 KB, a `set-cookie` by name
+only), for the attempt's detail on the request's timeline
+(docs/timeline.md). The field is optional: a `dh listen` from before it
+sends none, its `Outcome` is read as ever, and its attempts say the
+headers were not recorded. The protocol only grows, so its version does
+not change for it.
+
 **Rejected: the object pushes.** It would pick a socket, claim the delivery
 for it and send the job. A laptop whose lid has closed keeps its socket
 open on the server for a while, so each delivery pushed into it is locked

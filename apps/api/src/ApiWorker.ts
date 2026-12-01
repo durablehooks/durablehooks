@@ -54,6 +54,7 @@ import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
 import { checkOf, checksOf } from "@durablehooks/api/CheckAgain";
 import { refusedVerify } from "@durablehooks/api/SourcesVerify";
 import { receivedOf } from "@durablehooks/api/TestEvents";
+import { timelineOf } from "@durablehooks/api/Timeline";
 import { detailOf, pageOf } from "@durablehooks/api/Verdicts";
 import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
 import * as ClientLimitsD1 from "@durablehooks/d1/ClientLimitsD1";
@@ -578,24 +579,34 @@ export default ApiWorker.make(
               ),
             )
             // Checking held requests again: the check is typed as a
-            // request's is (`CheckAgain.ts`).
+            // request's is (`CheckAgain.ts`). Who asked is kept for the
+            // request's timeline, labelled as a secret's setter is.
             .handle("verify", ({ params }) =>
-              onEnvironment(params, (object) =>
-                object
-                  .verifyRequest(params.requestId)
-                  .pipe(Effect.flatMap(checkOf)),
+              Effect.flatMap(caller, (who) =>
+                onEnvironment(params, (object) =>
+                  object
+                    .verifyRequest(params.requestId, setBy(who))
+                    .pipe(Effect.flatMap(checkOf)),
+                ),
               ),
             )
             .handle("verifyHeld", ({ params, payload }) =>
-              onEnvironment(params, (object) =>
-                object.verifyRequests(payload).pipe(Effect.flatMap(checksOf)),
+              Effect.flatMap(caller, (who) =>
+                onEnvironment(params, (object) =>
+                  object
+                    .verifyRequests(payload, setBy(who))
+                    .pipe(Effect.flatMap(checksOf)),
+                ),
               ),
             )
             .handle("replay", ({ params, payload }) =>
-              onEnvironment(params, (object) =>
-                object.replayRequest(
-                  params.requestId,
-                  payload.destination ?? null,
+              Effect.flatMap(caller, (who) =>
+                onEnvironment(params, (object) =>
+                  object.replayRequest(
+                    params.requestId,
+                    payload.destination ?? null,
+                    setBy(who),
+                  ),
                 ),
               ),
             )
@@ -624,12 +635,39 @@ export default ApiWorker.make(
             ),
           )
           .handle("replay", ({ params }) =>
-            onEnvironment(params, (object) =>
-              object.replayDelivery(params.deliveryId),
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object.replayDelivery(params.deliveryId, setBy(who)),
+              ),
             ),
           )
           .handle("replayMatching", ({ params, payload }) =>
-            onEnvironment(params, (object) => object.replayDeliveries(payload)),
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object.replayDeliveries(payload, setBy(who)),
+              ),
+            ),
+          );
+      }),
+    );
+
+    // A request's timeline, its verdicts' checks typed (`Timeline.ts`),
+    // and one attempt whole.
+    const timeline = HttpApiBuilder.group(Api, "timeline", (handlers) =>
+      Effect.gen(function* () {
+        const onEnvironment = yield* reach;
+        return handlers
+          .handle("request", ({ params }) =>
+            onEnvironment(params, (object) =>
+              object
+                .requestTimeline(params.requestId)
+                .pipe(Effect.flatMap(timelineOf)),
+            ),
+          )
+          .handle("attempt", ({ params }) =>
+            onEnvironment(params, (object) =>
+              object.attempt(params.deliveryId, params.attemptId),
+            ),
           );
       }),
     );
@@ -818,6 +856,7 @@ export default ApiWorker.make(
           keys,
           requests,
           deliveries,
+          timeline,
           activity,
           routing,
         ]),

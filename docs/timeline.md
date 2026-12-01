@@ -199,6 +199,13 @@ like every other:
   sent. Read when an attempt is chosen, so a lane of many attempts stays a
   small answer.
 
+Who asked for a replay or a check made again (`by`) is answered as it is
+kept: the label `SetBy.ts` gives a caller (a member's account identifier,
+an API key's `key_...`, or `anyone` with sign-in off), as a secret's
+`setBy` is. A client words it as it words `setBy`; to name a member, it
+matches the label with a `userId` of the workspace's members
+(`GET /v1/workspaces/:workspaceId/members`).
+
 Stages are a tagged union (`Received`, `Verify`, `Route`, `Deliver`), each
 with its state and, when idle, why. A lane's steps are a tagged union too
 (`Attempt`, `Waited` with `retry`, `machine` or `paused`, `Replayed`,

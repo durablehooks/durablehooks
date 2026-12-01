@@ -28,7 +28,8 @@ export class RequestVerification extends Verification.extend<RequestVerification
   "@durablehooks/api/RequestVerification",
 )({ check: Check }) {}
 
-const VerificationField = Schema.NullOr(RequestVerification).pipe(
+/** A verdict field, typed: `null` where absent, as from a server before. */
+export const VerificationField = Schema.NullOr(RequestVerification).pipe(
   Schema.withDecodingDefaultKey(Effect.succeed(null)),
   Schema.withConstructorDefault(Effect.succeed(null)),
 );
@@ -56,7 +57,7 @@ export type RequestListPage = typeof RequestListPage.Type;
  * environment's object from `Check`'s own Schema: one that does not read
  * is a defect.
  */
-const retype = <From extends Schema.Top, To extends Schema.Top>(
+export const retype = <From extends Schema.Top, To extends Schema.Top>(
   from: From,
   to: To,
 ) => {
