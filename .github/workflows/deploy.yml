@@ -124,6 +124,13 @@ jobs:
       # and the screens say so; one alone stops the deploy.
       DURABLEHOOKS_CANARY_URL: ${{ vars.DURABLEHOOKS_CANARY_URL }}
       DURABLEHOOKS_CANARY_TOKEN: ${{ secrets.DURABLEHOOKS_CANARY_TOKEN }}
+      # The dashboard's product analytics and errors, sent to PostHog
+      # through the web Worker (apps/web/src/Analytics.ts): the project's
+      # token, public by design (phc_...), and its ingest host if not the
+      # EU's. Unset (empty) sends nothing and the dashboard's script carries
+      # no PostHog. Read when the stack is built.
+      DURABLEHOOKS_POSTHOG_KEY: ${{ vars.DURABLEHOOKS_POSTHOG_KEY }}
+      DURABLEHOOKS_POSTHOG_HOST: ${{ vars.DURABLEHOOKS_POSTHOG_HOST }}
       # The address account mail is sent from (codes that confirm an
       # address, password resets), through Cloudflare Email Sending, whose
       # domain the account must have set up. Read when the stack is built

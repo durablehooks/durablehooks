@@ -4,18 +4,18 @@
  *
  * It provides what only a browser has, and nothing of the dashboard's own:
  * the address bar, `fetch` and `WebSocket`. Every screen provides the
- * queries, commands and services it uses itself.
+ * queries, commands and services it uses itself. And what a bundle was
+ * built with: the devtools, and product analytics (`services/Analytics.ts`),
+ * real only in a script built with a PostHog project's token.
  */
-import { Router } from "@effect/ui";
+import { MessageLog, Router } from "@effect/ui";
 import { BrowserHost, BrowserRouter } from "@effect/ui/html";
-import { DateTime, Effect, Layer } from "effect";
+import { Context, DateTime, Effect, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import * as Socket from "effect/socket/Socket";
 import { App } from "./App.ts";
-import { AppRoute } from "./routes.ts";
-
-/** The path the web Worker serves the dashboard under. */
-const base = "/app";
+import { Analytics } from "./services/Analytics.ts";
+import { AppRoute, base } from "./routes.ts";
 
 const root = document.getElementById("app");
 if (root === null) {
@@ -37,6 +37,47 @@ const DevTools =
       )
     : Layer.empty;
 
+/**
+ * Product analytics, in a bundle built with a PostHog project's token
+ * (`../Analytics.ts`), and none otherwise. The same trick as the
+ * devtools': `Build.ts` writes the token in as a constant, empty without
+ * one, and the minifier drops the branch with the SDK in it.
+ */
+const PostHog: Layer.Layer<Analytics> =
+  // Compared as written: the minifier folds the constant only here.
+  process.env.DURABLEHOOKS_POSTHOG_KEY !== ""
+    ? Layer.unwrap(
+        Effect.promise(() => import("./PostHogLayer.ts")).pipe(
+          Effect.map(({ layer }) =>
+            layer(process.env.DURABLEHOOKS_POSTHOG_KEY ?? ""),
+          ),
+        ),
+      )
+    : Analytics.none;
+
+/**
+ * The app's message log: the devtools record what every instance does,
+ * and analytics reads its Command runs and failures. Each sink is given
+ * every entry, as `MessageLog.fanout` does, and the other services both
+ * provide are kept, `Analytics` among them, which `fanout`'s type would
+ * lose.
+ */
+const Observed = Layer.effectContext(
+  Effect.gen(function* () {
+    const devtools = yield* Layer.build(DevTools);
+    const analytics = yield* Layer.build(PostHog);
+    return Context.merge(devtools, analytics).pipe(
+      Context.add(
+        MessageLog.MessageLog,
+        MessageLog.fanoutAll([
+          Context.get(devtools, MessageLog.MessageLog),
+          Context.get(analytics, MessageLog.MessageLog),
+        ]),
+      ),
+    );
+  }),
+);
+
 const Main = Layer.unwrap(
   Effect.gen(function* () {
     const { route } = yield* Router.props(AppRoute);
@@ -51,8 +92,8 @@ const Main = Layer.unwrap(
   Layer.provide(FetchHttpClient.layer),
   // The environment's watcher opens the browser's own sockets.
   Layer.provide(Socket.layerWebSocketConstructorGlobal),
-  // The app's message log: the devtools record what every instance does.
-  Layer.provide(DevTools),
+  // The message log's sinks, and analytics.
+  Layer.provide(Observed),
 );
 
 Layer.launch(Main).pipe(Effect.runFork);

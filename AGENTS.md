@@ -237,7 +237,9 @@ apps/          thin deployables: wiring only, no business rules
                  plane's app (served by `admin`, not here), the component
                  library they are all drawn with, and the Worker that
                  serves the site, the docs and the dashboard and passes
-                 `/v1` and `/api/auth` on to the API
+                 `/v1` and `/api/auth` on to the API, and the
+                 dashboard's product analytics on to PostHog when a
+                 project's token is set (`/ember`, `Analytics.ts`)
 contexts/      bounded contexts: pure domain and use cases
   delivery/      requests, deliveries and attempts, and the machine a
                  delivery `via: "listen"` goes to (`Listener.ts`: which
@@ -473,13 +475,18 @@ Build.ts   builds into two directories: the stylesheet, the dashboard's
            stylesheet into `dist-admin/`, for the admin Worker; and the
            docs' manifest into `generated/` (gitignored)
 DevTools.ts  the switch for Effect UI's devtools, in development only
+Analytics.ts the switch for the dashboard's product analytics and errors
+           (PostHog): the project's token and host, the path the web
+           Worker passes on, the Commands left out. Off unless
+           `DURABLEHOOKS_POSTHOG_KEY` is set
 ```
 
 Inside the dashboard (`src/app`): `pages/` has one component per screen, in
 folders that follow the address; `queries/` the reads, one `Query` each;
 `services/` the things it talks to (the API client, the sign-in
 system's endpoints, `Watcher`, the environment's socket that says what
-changed, and `WebAuthn`, the browser's passkey sheet); `domain/` pure helpers (`WatchRules.ts` is what the socket's
+changed, and `WebAuthn`, the browser's passkey sheet), and `Analytics`,
+product analytics (below); `domain/` pure helpers (`WatchRules.ts` is what the socket's
 frames and closes lead to, and every timing of how fresh the screens are
 kept; `Local.ts` is whose a local environment is, how its machine stands,
 and every command the Overview prints to connect one); `components/` what
@@ -487,6 +494,27 @@ screens share that knows about webhooks (a delivery's status, a list's
 filter, `ConnectMachine.ts`'s steps);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
+
+Product analytics and errors go to PostHog, from the dashboard only
+(never the site, the docs or the control plane). `App.ts` alone tells the
+`Analytics` service anything: each page shown (`RecordPage`, the route's
+name and pattern, never its search) and who is looking (`Identify`, the
+user id only; `Forget` on signing out; nothing with sign-in off). No
+page is told before who is looking is answered, since a browser keeps
+the last person identified: the first page goes with `Identify` or
+`Forget`, in the one Command, after it. Command
+runs and defects are not told by any screen: `PostHogLayer.ts` reads
+them from Effect UI's message log (`services/AnalyticsLog.ts`), beside
+the devtools, as a Command's name and the tag of the message it ended
+with, and a defect's type, scrubbed message and stack. What may be sent
+is in `domain/Analytics.ts`, and `sanitize` there is the SDK's
+`before_send`: no address keeps its query, an address of the
+dashboard's leaves as its route's pattern (`/app/env/:environmentId`),
+since a path holds identifiers and names a person chose (a source's, an
+invitation's), and the page's title, which the SDK adds and which may be
+either, is left out. `main.ts` loads `PostHogLayer.ts`, and with it
+`posthog-js/no-external`, only in a script built with a token; otherwise
+it provides `Analytics.none`, as the tests do.
 
 Of signatures (docs/signatures.md, "The dashboard"): a source has a screen
 of its own, `pages/sources/SourcePage.ts` (`/env/:id/sources/:source`,
@@ -1005,7 +1033,15 @@ tests set. The API, ingest and admin Workers all read that switch.
   watcher socket (`services/Watcher.ts`, docs/relay.md, section 1), on its
   own origin with the scheme made `ws`/`wss`: the browser sends the
   session cookie, the API Worker lets it in only from the dashboard's
-  `Origin`, and script holds no credential for it.
+  `Origin`, and script holds no credential for it. With a PostHog
+  project's token set, the web Worker also passes `POST /ember/e/` (and
+  `/ember/i/v0/e/`) on to PostHog's ingest host
+  (`apps/web/src/worker/AnalyticsProxy.ts`) with the body, its type and
+  nothing else: never the session cookie, `Authorization` or the caller's
+  address. A body is read no further than a megabyte, whatever length it
+  declared, and the answer is a status alone: PostHog's body and its type
+  are never served from the dashboard's origin. Without a token the path
+  is answered as any unknown path.
 - **The relay.** `dh listen` upgrades
   `/v1/environments/<id>/relay` on the API Worker, beside the `HttpApi`
   router, with the credential every command sends, as a bearer token. A
@@ -2049,7 +2085,24 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   the dashboard's policy also allows inline stylesheets, for their panel's
   frame, and connections to their server on `127.0.0.1:4774`. Only
   `alchemy dev` serves that policy: `alchemy.run.ts` refuses
-  `DURABLEHOOKS_DEVTOOLS` anywhere else.
+  `DURABLEHOOKS_DEVTOOLS` anywhere else. Product analytics changes nothing
+  of it: the PostHog SDK is bundled into the dashboard's own script (the
+  `no-external` build, which loads no code from anywhere), and sends to
+  `/ember` on the dashboard's own origin, which the web Worker passes on.
+  Never add PostHog's hosts to the policy, never take a part of the SDK
+  that loads a script (session replay, surveys, its exception
+  autocapture, remote configuration, feature flags), and never set an
+  option that turns one on.
+- **What the dashboard may send to PostHog is decided in one place**
+  (`apps/web/src/app/domain/Analytics.ts`). It shows webhook bodies and
+  headers, destinations' addresses and newly issued keys, and none of that
+  may leave: so nothing a person typed or was shown is sent, only names
+  the code chose (a route, a Command, a message's tag), a user id, and an
+  error's type, scrubbed message and stack. Never pass a Model, props,
+  Command arguments, a message's fields or a query's result to analytics,
+  never `capture` from a screen with properties of its own, and never turn
+  on autocapture or session replay. A new kind of event goes through
+  `AnalyticsLog.ts` or `App.ts`, with a test of what it sends.
 - **The linter reads classes only inside `cn(...)`.** A class passed
   straight to `.class("...")`, or handed to a component as text
   (`Card(h, { class: "mt-2" })`), would escape the design rules, so both

@@ -38,6 +38,7 @@
     "@simplewebauthn/browser": "catalog:",
     "alchemy": "catalog:",
     "effect": "catalog:",
+    "posthog-js": "1.455.4",
     "tailwind-merge": "3.7.1"
   },
   "devDependencies": {
