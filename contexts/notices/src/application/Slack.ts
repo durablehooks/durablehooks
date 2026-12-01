@@ -1,12 +1,16 @@
 /**
- * The port the notifier posts through: `post` a message to a channel, as
- * a new message or as a reply in a thread, and `update` one it posted.
+ * The port the notifier posts through: `post` a message to a Slack
+ * channel, by its ID, as a new message or as a reply in a thread, and
+ * `update` one it posted. Which channel a notice goes to is the operators'
+ * choice (`ChannelChoices`), which the announcer reads: this port knows
+ * only Slack.
  *
  * `post` answers where the message is (`SlackRef`), so a later notice can
  * reply under it or edit it. It answers `None` when the deployment has no
- * Slack: nothing was posted, and there is nothing to reply to. A reply
- * (`thread`) goes to the thread's own channel, whatever channel is named,
- * and `broadcast` shows it in the channel as well as in the thread.
+ * Slack app (no token): nothing was posted, and there is nothing to reply
+ * to. A reply (`thread`) goes to the thread's own channel, whatever
+ * channel is named, and `broadcast` shows it in the channel as well as in
+ * the thread.
  *
  * How a call can fail decides what becomes of the notice, so the two ways
  * are told apart here, and the adapter sorts each answer into one of them
@@ -23,7 +27,6 @@
  * answer said of itself.
  */
 import { Context, type Effect, type Option, Schema } from "effect";
-import type { Channel } from "../domain/Channel.ts";
 import type { SlackMessage } from "../domain/SlackMessage.ts";
 import type { SlackRef } from "../domain/SlackRef.ts";
 
@@ -61,19 +64,14 @@ export class Slack extends Context.Service<
   Slack,
   {
     readonly post: (
-      channel: Channel,
+      /** The Slack channel's ID, `C…`. */
+      channelId: string,
       message: SlackMessage,
       options?: PostOptions,
     ) => Effect.Effect<
       Option.Option<SlackRef>,
       SlackUnavailable | SlackRejected
     >;
-    /**
-     * The Slack channel ID a channel is posted to now, or `None` with no
-     * Slack: a thread kept in another (the setting changed since) is not
-     * replied in.
-     */
-    readonly channelId: (channel: Channel) => Option.Option<string>;
     /** Replaces a message the app posted; with no Slack, does nothing. */
     readonly update: (
       ref: SlackRef,

@@ -31,11 +31,14 @@
  * its status and its error code (or, when it gave none, the first
  * `reasonLength` characters of its answer).
  *
+ * The same caller (`makeCall`) reads the app's workspace for the control
+ * plane (`SlackWorkspaceApi.ts`), with the same rules.
+ *
  * With no settings (`None`), nothing is posted: each message is logged at
  * debug level, `post` succeeds with `None`, and `update` does nothing, so
  * the notifier acknowledges each notice. That is the case under
  * `alchemy dev`, in the tests that do not stand in for Slack, and on a
- * deployment without the settings.
+ * deployment without the token.
  */
 import {
   type PostOptions,
@@ -43,7 +46,6 @@ import {
   SlackRejected,
   SlackUnavailable,
 } from "@durablehooks/notices/application/Slack";
-import type { Channel } from "@durablehooks/notices/domain/Channel";
 import type {
   Block,
   SlackMessage,
@@ -51,7 +53,7 @@ import type {
 import { SlackRef } from "@durablehooks/notices/domain/SlackRef";
 import { Duration, Effect, Layer, Option, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
-import { channelFor, type Settings } from "./SlackSettings.ts";
+import type { Settings } from "./SlackSettings.ts";
 
 /** How long Slack has to answer one call, its answer read included. */
 export const timeout = Duration.seconds(10);
@@ -134,11 +136,11 @@ export const payloadOf = (message: SlackMessage) => ({
  * goes to its thread's channel, under the thread's first message.
  */
 export const postBody = (
-  channel: string,
+  channelId: string,
   message: SlackMessage,
   options: PostOptions = {},
 ) => ({
-  channel: options.thread?.channel ?? channel,
+  channel: options.thread?.channel ?? channelId,
   ...payloadOf(message),
   unfurl_links: false,
   unfurl_media: false,
@@ -161,16 +163,17 @@ export const updateBody = (ref: SlackRef, message: SlackMessage) => ({
   ...payloadOf(message),
 });
 
-/** Slack's answer to a call, as much of it as is read. */
+/** Slack's answer to any call: JSON, whatever else is in it. */
+const decodeJson = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Unknown),
+);
+
+/** Whether an answer says it went: `ok`, and Slack's code when it did not. */
 const Answer = Schema.Union([
-  Schema.Struct({
-    ok: Schema.Literal(true),
-    channel: Schema.optional(Schema.String),
-    ts: Schema.optional(Schema.String),
-  }),
+  Schema.Struct({ ok: Schema.Literal(true) }),
   Schema.Struct({ ok: Schema.Literal(false), error: Schema.String }),
 ]);
-const decodeAnswer = Schema.decodeUnknownOption(Schema.fromJsonString(Answer));
+const decodeAnswer = Schema.decodeUnknownOption(Answer);
 
 /** Where a posted message is, from a successful answer. */
 const decodeRef = Schema.decodeUnknownOption(SlackRef);
@@ -200,103 +203,114 @@ const timedOut = new SlackUnavailable({
   reason: `Slack did not answer within ${Duration.toSeconds(timeout)} seconds`,
 });
 
-/** Calls Slack's Web API with this token, through the `HttpClient` given. */
+/** What a call sends: JSON, as the methods that write take it, or a form. */
+export type CallBody =
+  | { readonly json: unknown }
+  | { readonly form: Readonly<Record<string, string>> };
+
+/**
+ * Calls one of Slack's methods with this token and answers what an
+ * `ok: true` answer held (its JSON, for the caller to decode), or how the
+ * call failed, as this file's comment says.
+ */
+export const makeCall =
+  (settings: Settings, client: HttpClient.HttpClient) =>
+  (
+    method: string,
+    body: CallBody,
+  ): Effect.Effect<unknown, SlackUnavailable | SlackRejected> =>
+    Effect.gen(function* () {
+      const base = HttpClientRequest.post(
+        new URL(method, settings.apiUrl).href,
+      ).pipe(HttpClientRequest.bearerToken(settings.token));
+      const request =
+        "json" in body
+          ? HttpClientRequest.bodyText(
+              base,
+              JSON.stringify(body.json),
+              "application/json; charset=utf-8",
+            )
+          : HttpClientRequest.bodyUrlParams(base, body.form);
+      const response = yield* client
+        .execute(request)
+        .pipe(Effect.mapError(() => noAnswer));
+      const { status } = response;
+      const retryAfterSeconds = retryAfterOf(response.headers["retry-after"]);
+      // An answer whose body cannot be read is sorted by its status, and
+      // a 2xx one is then not Slack's JSON.
+      const text = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
+      const json = decodeJson(text);
+      const answer = Option.flatMap(json, decodeAnswer);
+      const code = Option.flatMap(answer, (read) =>
+        read.ok ? Option.none() : Option.some(read.error),
+      );
+      if (status === 429 || status >= 500) {
+        return yield* new SlackUnavailable({
+          status,
+          retryAfterSeconds,
+          reason: Option.getOrElse(code, () =>
+            status === 429 ? "Slack asked to slow down" : "Slack failed",
+          ),
+        });
+      }
+      if (status < 200 || status >= 300) {
+        return yield* new SlackRejected({
+          status,
+          reason: Option.getOrElse(code, () => cut(text.trim(), reasonLength)),
+        });
+      }
+      if (Option.isNone(answer) || Option.isNone(json)) {
+        return yield* new SlackUnavailable({
+          status,
+          retryAfterSeconds,
+          reason: "Slack's answer was not its JSON",
+        });
+      }
+      const read = answer.value;
+      if (!read.ok) {
+        return yield* transientCodes.has(read.error)
+          ? new SlackUnavailable({
+              status,
+              retryAfterSeconds,
+              reason: read.error,
+            })
+          : new SlackRejected({ status, reason: read.error });
+      }
+      return json.value;
+    }).pipe(
+      // The client's own span would record the request.
+      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      Effect.timeoutOrElse({
+        duration: timeout,
+        orElse: () => Effect.fail(timedOut),
+      }),
+      Effect.tapError((error) =>
+        Effect.annotateCurrentSpan({
+          "durablehooks.slack.status": error.status ?? 0,
+          "durablehooks.slack.reason": error.reason,
+        }),
+      ),
+    );
+
+/** Posts and edits with this token, through the `HttpClient` given. */
 const posting = (settings: Settings) =>
   Effect.gen(function* () {
-    const client = yield* HttpClient.HttpClient;
-
-    /**
-     * Calls one method with this body and answers Slack's `ok: true`
-     * answer, or how the call failed.
-     */
-    const call = (method: string, body: unknown) =>
-      Effect.gen(function* () {
-        const request = HttpClientRequest.post(
-          new URL(method, settings.apiUrl).href,
-        ).pipe(
-          HttpClientRequest.bearerToken(settings.token),
-          HttpClientRequest.bodyText(
-            JSON.stringify(body),
-            "application/json; charset=utf-8",
-          ),
-        );
-        const response = yield* client
-          .execute(request)
-          .pipe(Effect.mapError(() => noAnswer));
-        const { status } = response;
-        const retryAfterSeconds = retryAfterOf(response.headers["retry-after"]);
-        // An answer whose body cannot be read is sorted by its status, and
-        // a 2xx one is then not Slack's JSON.
-        const text = yield* response.text.pipe(Effect.orElseSucceed(() => ""));
-        const answer = decodeAnswer(text);
-        const code = Option.flatMap(answer, (read) =>
-          read.ok ? Option.none() : Option.some(read.error),
-        );
-        if (status === 429 || status >= 500) {
-          return yield* new SlackUnavailable({
-            status,
-            retryAfterSeconds,
-            reason: Option.getOrElse(code, () =>
-              status === 429 ? "Slack asked to slow down" : "Slack failed",
-            ),
-          });
-        }
-        if (status < 200 || status >= 300) {
-          return yield* new SlackRejected({
-            status,
-            reason: Option.getOrElse(code, () =>
-              cut(text.trim(), reasonLength),
-            ),
-          });
-        }
-        if (Option.isNone(answer)) {
-          return yield* new SlackUnavailable({
-            status,
-            retryAfterSeconds,
-            reason: "Slack's answer was not its JSON",
-          });
-        }
-        const read = answer.value;
-        if (!read.ok) {
-          return yield* transientCodes.has(read.error)
-            ? new SlackUnavailable({
-                status,
-                retryAfterSeconds,
-                reason: read.error,
-              })
-            : new SlackRejected({ status, reason: read.error });
-        }
-        return read;
-      }).pipe(
-        // The client's own span would record the request.
-        Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
-        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
-        Effect.timeoutOrElse({
-          duration: timeout,
-          orElse: () => Effect.fail(timedOut),
-        }),
-        Effect.tapError((error) =>
-          Effect.annotateCurrentSpan({
-            "durablehooks.slack.status": error.status ?? 0,
-            "durablehooks.slack.reason": error.reason,
-          }),
-        ),
-      );
+    const call = makeCall(settings, yield* HttpClient.HttpClient);
 
     const post = Effect.fn("Slack.post")(function* (
-      channel: Channel,
+      channelId: string,
       message: SlackMessage,
       options?: PostOptions,
     ) {
       yield* Effect.annotateCurrentSpan({
-        "durablehooks.notice.channel": channel,
+        "durablehooks.slack.channel": channelId,
         "durablehooks.slack.reply": options?.thread !== undefined,
       });
-      const answer = yield* call(
-        "chat.postMessage",
-        postBody(channelFor(settings, channel), message, options),
-      );
-      const ref = decodeRef({ channel: answer.channel, ts: answer.ts });
+      const answer = yield* call("chat.postMessage", {
+        json: postBody(channelId, message, options),
+      });
+      const ref = decodeRef(answer);
       if (Option.isNone(ref)) {
         return yield* new SlackUnavailable({
           status: 200,
@@ -311,29 +325,24 @@ const posting = (settings: Settings) =>
       ref: SlackRef,
       message: SlackMessage,
     ) {
-      yield* call("chat.update", updateBody(ref, message));
+      yield* call("chat.update", { json: updateBody(ref, message) });
     });
 
-    return Slack.of({
-      post,
-      channelId: (channel) => Option.some(channelFor(settings, channel)),
-      update,
-    });
+    return Slack.of({ post, update });
   });
 
 /** Posts nothing, and says at debug level what it would have posted. */
 const disabled = Slack.of({
-  post: (channel, message) =>
+  post: (channelId, message) =>
     Effect.logDebug(
       "Slack is not set for this deployment; a notice was not posted",
     ).pipe(
       Effect.annotateLogs({
-        "durablehooks.notice.channel": channel,
+        "durablehooks.slack.channel": channelId,
         "durablehooks.notice.text": message.text,
       }),
       Effect.as(Option.none()),
     ),
-  channelId: () => Option.none(),
   update: () => Effect.void,
 });
 

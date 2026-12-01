@@ -275,6 +275,25 @@ export const noticeThreads = sqliteTable(
   ],
 );
 
+/**
+ * The Slack channels an operator chose for notices (`ChannelChoicesD1.ts`):
+ * one row, keyed `slack`, replaced whole by each choice. Each channel by
+ * its ID, with its name as it was when chosen; alerts' none when they go
+ * to the growth channel.
+ */
+export const noticeChannels = sqliteTable("notice_channels", {
+  /** Always `slack`: the one row. */
+  key: text("key").primaryKey(),
+  growthId: text("growth_id").notNull(),
+  growthName: text("growth_name").notNull(),
+  alertsId: text("alerts_id"),
+  alertsName: text("alerts_name"),
+  /** When it was chosen, in milliseconds since the Unix epoch. */
+  chosenAt: integer("chosen_at").notNull(),
+  /** The address of the operator who chose it. */
+  chosenBy: text("chosen_by").notNull(),
+});
+
 export const relations = defineRelations({
   environments,
   apiKeys,
@@ -287,4 +306,5 @@ export const relations = defineRelations({
   clientCounts,
   noticeCooldowns,
   noticeThreads,
+  noticeChannels,
 });

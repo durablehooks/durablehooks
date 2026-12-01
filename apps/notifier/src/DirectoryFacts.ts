@@ -248,6 +248,8 @@ export const layer = (controlPlane: Option.Option<string>) =>
           case "ErrorsSeen":
           case "NewErrors":
           case "ErrorsRolledUp":
+          case "DeployStarted":
+          case "DeployEnded":
             return Facts.none;
         }
       });

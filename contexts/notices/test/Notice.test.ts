@@ -8,6 +8,8 @@ import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { DateTime, Result, Schema } from "effect";
 import {
   channelOf,
+  DeployEnded,
+  DeployStarted,
   FirstDelivery,
   FirstRequest,
   MachineLinked,
@@ -73,6 +75,26 @@ const notices: ReadonlyArray<Notice> = [
     recorded: true,
     at,
   }),
+  new DeployStarted({
+    stage: "prod",
+    runId: "42",
+    runUrl: "https://github.com/durablehooks/durablehooks/actions/runs/42",
+    commit: "3f9c2a1",
+    subject: "Fix the pager",
+    actor: "ada",
+    at,
+  }),
+  new DeployEnded({
+    stage: "prod",
+    runId: "42",
+    runUrl: "https://github.com/durablehooks/durablehooks/actions/runs/42",
+    commit: "3f9c2a1",
+    subject: "Fix the pager",
+    actor: "ada",
+    outcome: "failed",
+    hint: "cloudflare-refused",
+    at,
+  }),
 ];
 
 const Json = Schema.toCodecJson(Notice);
@@ -106,11 +128,24 @@ test("a body that is not a notice does not decode", () => {
       recorded: true,
       at: "2026-11-30T12:04:31.250Z",
     },
+    // GitHub's own word for an outcome is not the notice's.
+    {
+      _tag: "DeployEnded",
+      stage: "prod",
+      runId: "42",
+      runUrl: "https://github.com/x/y/actions/runs/42",
+      commit: "3f9c2a1",
+      subject: "",
+      actor: "ada",
+      outcome: "success",
+      hint: null,
+      at: "2026-11-30T12:04:31.250Z",
+    },
   ]) {
     expect(Result.isFailure(Schema.decodeUnknownResult(Json)(body))).toBe(true);
   }
 });
 
-test("sign-ups, new workspaces, milestones and what operators did go to the growth channel", () => {
+test("sign-ups, new workspaces, milestones, what operators did and deploys go to the growth channel", () => {
   expect(new Set(notices.map(channelOf))).toEqual(new Set(["growth"]));
 });

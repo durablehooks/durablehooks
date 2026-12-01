@@ -43,6 +43,7 @@ const actions: Readonly<Record<string, string>> = {
   "environment.delete": "Delete an environment",
   "secrets-key.reseal": "Re-encrypt secrets under the sealing key",
   "canary.run": "Run the canary",
+  "slack.channels": "Choose the Slack channels",
 };
 
 /** Every action this app knows, by name, in the order a list offers them. */
@@ -68,6 +69,7 @@ const kinds: Readonly<Record<string, string>> = {
   environment: "Environment",
   workspace: "Workspace",
   canary: "Canary",
+  slack: "Slack",
 };
 
 /** What kind of thing a target is, as a word: the kind itself if unknown. */

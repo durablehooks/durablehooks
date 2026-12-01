@@ -62,9 +62,11 @@ are quicker still.
   reports, re-sending, settling, a purge's final reports, a held webhook
   on `requests_rejected`), on a stack of its own with a probe Worker in
   the meter's place.
-  `notices.test.ts` is notices through the stack (a sign-up and a new
+  `notices.test.ts` is notices through the stack (the Slack channels
+  chosen in the control plane, nothing posted before, one refused, and
+  chosen again; a sign-up and a new
   workspace; an environment's first webhook, first delivery and first
-  machine; an operator's sign-ins and actions in the control plane; the
+  machine; a deploy's two notices, put on the queue as CI puts them; an operator's sign-ins and actions in the control plane; the
   queue, the notifier, what reaches a stand-in for Slack, and that
   nothing private does; the notifier's cron triggers, run by hand: the
   canary going quiet and coming back, against a stand-in canary, the
@@ -185,9 +187,10 @@ apps/          thin deployables: wiring only, no business rules
                  wires)
   notifier/      Worker: takes notices off their queue, looks up what
                  each needs (`DirectoryFacts.ts`), words it and posts it
-                 to Slack; the only Worker that reads the Slack settings
-                 (`Messages.ts` decides ack or retry, `NotifierWorker.ts`
-                 wires); where the control plane is, for its links, as
+                 to Slack, to the channels operators chose (read from
+                 `notice_channels`, kept 30 seconds); the only Worker that
+                 posts with the Slack app's token (`Messages.ts` decides
+                 ack or retry, `NotifierWorker.ts` wires); where the control plane is, for its links, as
                  the stack binds it (`ControlPlane.ts`); and its cron
                  triggers (`Jobs.ts`: every five minutes, hourly, the
                  daily digest; the hourly also forgets threads 30 days
@@ -210,7 +213,11 @@ apps/          thin deployables: wiring only, no business rules
                  recorded in the operator log, `CanaryRun.ts`), the
                  secrets key's versions and the walk that re-encrypts
                  every environment (`SecretsKeyView.ts`, on the objects'
-                 `secretsKeys` and `resealSecrets`), the operator log's
+                 `secretsKeys` and `resealSecrets`), the Slack settings
+                 (`/v1/settings/slack`: the app's workspace and channels,
+                 asked of Slack with the app's token, and the channels
+                 operators choose, checked and logged,
+                 `SlackSettingsView.ts`), the operator log's
                  listener, which tells each ended action and sign-in as a
                  notice (`OperatorNotices.ts`), and the control plane's
                  app: its built files and its one document
@@ -279,11 +286,16 @@ contexts/      bounded contexts: pure domain and use cases
                  `Notice` union (`SignedUp`, `WorkspaceCreated`,
                  `FirstRequest`, `FirstDelivery`, `MachineLinked`,
                  `OperatorActed`, `OperatorSignedIn`, `Digest`,
-                 `Finding`, `Recovered`), each kind's channel (`growth`
+                 `Finding`, `Recovered`, `DeployStarted`,
+                 `DeployEnded`), each kind's channel (`growth`
                  or `alerts`) and its wording (`Wording.ts`); the ports
                  `Notices` (producers send, never failing) and `Slack`
-                 (the notifier posts), and the notifier's use case,
-                 `Announcer`. Which notices are threaded in Slack, and
+                 (the notifier posts, to a channel by its ID), and the
+                 notifier's use case, `Announcer`. The Slack channels
+                 operators chose and the rules a choice is checked by
+                 (`SlackChannels.ts`), kept behind `ChannelChoices`, and
+                 the control plane's view of the app's workspace and
+                 channels, behind `SlackWorkspace`. Which notices are threaded in Slack, and
                  how (`Threading.ts`: the thread each replies in, the
                  keys it is kept under, the line it adds to the
                  thread's first message), and the threads kept, behind
@@ -314,8 +326,11 @@ adapters/      implementations of the contexts' ports
                  tries at each address's codes, the counts per client
                  address, and the notifier's `notice_cooldowns`: the
                  checks' rows, `CooldownRepositoryD1.ts`, and the errors'
-                 rows, `ErrorCooldownsD1.ts`; and its `notice_threads`, the
-                 threads it keeps in Slack, `ThreadsD1.ts`), invitations
+                 rows, `ErrorCooldownsD1.ts`; its `notice_threads`, the
+                 threads it keeps in Slack, `ThreadsD1.ts`; and
+                 `notice_channels`, the Slack channels operators chose,
+                 `ChannelChoicesD1.ts`, which the notifier reads through
+                 `CachedChannelChoices.ts`), invitations
                  read from Better Auth's table and written through its
                  server API (`InvitationRepositoryD1.ts`,
                  `InvitedAddressesD1.ts`), and
@@ -339,17 +354,22 @@ adapters/      implementations of the contexts' ports
                  `Cipher` on them (`AeadCipher.ts`: AES-256-GCM, a key per
                  environment and version)
   notices-queue/ the notices queue every producer binds
-                 (`NoticeQueueResource.ts`) and the `Notices` port on it
+                 (`NoticeQueueResource.ts`, named `durablehooks-notices`
+                 on `prod`, which CI finds it by to tell each deploy:
+                 `.github/scripts/deploy-notice.sh`) and the `Notices`
+                 port on it
                  (`QueuedNotices.ts`: bounded, logs and drops a notice it
                  cannot send), and the notifier as every other Worker's
                  Tail Worker, which each Worker's props read
                  (`ErrorTail.ts`)
   slack/         the `Slack` port on a Slack app's Web API: the bot
-                 token and channel IDs and their checks
-                 (`SlackSettings.ts`), the post and the edit
-                 (`chat.postMessage`, `chat.update`), and which answers
-                 are tried again (`SlackApi.ts`); the app's manifest is
-                 `docs/slack-app.yaml`
+                 token and its check (`SlackSettings.ts`), the post and
+                 the edit (`chat.postMessage`, `chat.update`), and which
+                 answers are tried again (`SlackApi.ts`); and the
+                 `SlackWorkspace` port, for the control plane: the
+                 workspace and bot (`auth.test`) and the channels the app
+                 can see (`conversations.list`, `SlackWorkspaceApi.ts`);
+                 the app's manifest is `docs/slack-app.yaml`
   email/         account mail: tenancy's `Mailer` on a Cloudflare Email
                  Sending binding (`AccountMailer.ts`), made only when
                  `DURABLEHOOKS_MAIL_FROM` names a sender (`MailFrom.ts`),
@@ -390,8 +410,9 @@ bootstrap/     the bootstrap stack (`bootstrap.run.ts`, `bun run bootstrap`):
                prints the offline copy), CI's
                Cloudflare token and its permissions
                (`src/CiDeployToken.ts`), the GitHub environment CI
-               deploys from, and the Slack app's token and channels on
-               it (`src/SlackInputs.ts`). Beside it, Acme's own
+               deploys from, and the Slack app's token on it
+               (`src/SlackInputs.ts`; the channels are chosen in the
+               control plane). Beside it, Acme's own
                (`acme.run.ts`, `bun run bootstrap:acme`, run with the
                profile of Acme's account): the token Acme's CI deploys
                with (`src/AcmeCiToken.ts`), the report token, the `acme`
@@ -1219,6 +1240,27 @@ tests set. The API, ingest and admin Workers all read that switch.
   (`acme/src/application/Telling.ts`; docs/notices.md, "Acme's own"). It
   is outside the service, so it can say the service is down when the
   notifier cannot.
+- **Slack's channels.** Which Slack channels notices go to is chosen by an
+  operator in the control plane (`SettingsGroup` in
+  `packages/api/src/AdminApi.ts`, `GET` and `PUT /v1/settings/slack`),
+  never a setting of the stack: the bootstrap gives CI only the app's bot
+  token, `DURABLEHOOKS_SLACK_BOT_TOKEN`, which the stack binds to the
+  notifier (it posts) and the admin Worker (it lists, never posts). The
+  read asks Slack each time (`auth.test` for the workspace and bot,
+  `conversations.list` for the channels, through the `SlackWorkspace`
+  port, `adapters/slack/src/SlackWorkspaceApi.ts`) and is not logged. A
+  choice is checked against what Slack lists first, by the notices
+  context's rule (`check` in `contexts/notices/src/domain/SlackChannels.ts`:
+  a channel Slack does not list, or that the app is not in, is refused,
+  400, and nothing is recorded), then written to `notice_channels` inside
+  `OperatorLog.record`, as `slack.channels` with the reason the operator
+  gave and the target `slack`/`channels`, labelled with the names chosen
+  (`apps/admin/src/SlackSettingsView.ts`), so the operator audit posts it.
+  With no token, the read says `NotSet` and a choice is `SlackNotSet`
+  (409). The notifier reads the choice through a 30-second cache of
+  finished answers (`CachedChannelChoices.ts`), and reads it past the
+  cache for the notice of a choice, which therefore goes where it says.
+  Nothing is posted while nothing is chosen.
 - **Secrets.** An environment's secrets are a source's (the provider's,
   which its webhooks are checked with) and a destination's (ours, which
   every delivery to it is signed with). Whoever may reach the environment
@@ -1892,9 +1934,10 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   `canary: { url, token }` and sets the two settings from it, or removes
   them: the files share one process, and one file's settings would
   otherwise reach the next. Every other file's stack has no canary. Slack
-  is the same: `slack: { token, channel, alertsChannel?, apiUrl }`, a
-  stand-in for its Web API on this machine (`notices.test.ts`), and every
-  other file's notifier posts nothing.
+  is the same: `slack: { token, apiUrl }`, a stand-in for its Web API on
+  this machine (`notices.test.ts`, which chooses the channels as an
+  operator does, through the admin API), and every other file's notifier
+  posts nothing.
 - **A notice never fails, or holds up, what it announces.** A producer
   sends through `Notices`, which logs and drops what it cannot queue
   within a second. In a Better Auth hook, outside any fiber, hand the send
@@ -1904,13 +1947,18 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   plugin's are, waits for the bounded send. A notice carries no tenant's
   data (docs/notices.md, "Privacy"): never a webhook's body or headers, a
   key, a token, a destination's URL or name, or a query string.
-- **Only the notifier holds the Slack app's token.** It is the app's
+- **Only the notifier and the admin Worker hold the Slack app's token.**
+  The notifier posts with it; the admin Worker only asks Slack which
+  workspace the app is in and which channels it can see, for the
+  control plane's Settings, and never posts. CI does not hold it beyond
+  passing it to the deploy: a deploy's own line goes through the notices
+  queue. It is the app's
   credential: it is read as `Redacted`, sent only in the `Authorization`
   header, the HTTP client's own span (which would record the request) and
-  trace propagation are off for those requests, and no error, log or
-  check's message repeats it. Its API address can be changed only to
-  this machine, for the tests' stand-in. Acme keeps an incoming webhook
-  of its own and never this token.
+  trace propagation are off for those requests (`SlackApi.makeCall`, which
+  both use), and no error, log or check's message repeats it. Its API
+  address can be changed only to this machine, for the tests' stand-in.
+  Acme keeps an incoming webhook of its own and never this token.
 - **The notifier's cron triggers run on their own under `alchemy dev`
   and the tests.** The local runtime starts a timer for each expression,
   so its five-minute job may run in the middle of any integration file. A

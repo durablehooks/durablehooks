@@ -38,7 +38,10 @@ export const ciDeployPermissions = [
   // The dispatch queue, the usage queue and its dead-letter queue, the
   // notices queue, and their consumers (the usage queue's names its
   // dead-letter queue, a setting of the consumer), all through the Queues
-  // API, in the EU jurisdiction too.
+  // API, in the EU jurisdiction too. And each deploy's start and end, which
+  // `deploy.yml` puts on the notices queue for the notifier to post,
+  // finding the queue by its name: listing queues and sending a message
+  // are both within this group.
   "Queues Write",
   // Write, not Read, though nothing in the store is changed: a Worker with
   // a Secrets Store binding is refused from a token that can only read.

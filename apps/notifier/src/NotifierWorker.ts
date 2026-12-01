@@ -4,12 +4,15 @@
  * checks the service and says what it found (docs/notices.md).
  *
  * A queue consumer, as the dispatcher and the meter are, and the only
- * Worker that reads the Slack settings (`DURABLEHOOKS_SLACK_BOT_TOKEN`,
- * `DURABLEHOOKS_SLACK_CHANNEL` and `DURABLEHOOKS_SLACK_ALERTS_CHANNEL`,
- * `SlackSettings.ts`): it posts through the Slack app's Web API
- * (`SlackApi.ts`), and every other Worker sends notices to the queue and
- * holds no Slack token. With neither the token nor a channel set it posts
- * nothing, logs what it would have posted, and acknowledges each notice.
+ * Worker that posts to Slack: it holds the Slack app's token
+ * (`DURABLEHOOKS_SLACK_BOT_TOKEN`, `SlackSettings.ts`) and posts through
+ * its Web API (`SlackApi.ts`); every other Worker sends notices to the
+ * queue. (The admin Worker holds the token too, only to list the channels
+ * an operator chooses from.) Which channels it posts to, operators choose
+ * in the control plane: it reads their choice from the control database,
+ * `notice_channels`, kept 30 seconds (`CachedChannelChoices.ts`), so a
+ * change is used within half a minute. With no token, or no channels
+ * chosen, it posts nothing, logs it, and acknowledges each notice.
  *
  * It binds the control database, through tenancy's ports, for its
  * lookups (`DirectoryFacts.ts`: a creator's workspaces, an environment
@@ -54,6 +57,8 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as CanaryClient from "@durablehooks/api/CanaryClient";
 import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
+import * as CachedChannelChoices from "@durablehooks/d1/CachedChannelChoices";
+import * as ChannelChoicesD1 from "@durablehooks/d1/ChannelChoicesD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as CooldownRepositoryD1 from "@durablehooks/d1/CooldownRepositoryD1";
@@ -69,6 +74,7 @@ import * as WorkspaceDirectoryRepositoryD1 from "@durablehooks/d1/WorkspaceDirec
 import * as WorkspaceRepositoryD1 from "@durablehooks/d1/WorkspaceRepositoryD1";
 import { Alerting } from "@durablehooks/notices/application/Alerting";
 import { Announcer } from "@durablehooks/notices/application/Announcer";
+import { ChannelChoices } from "@durablehooks/notices/application/ChannelChoices";
 import { ErrorAlerts } from "@durablehooks/notices/application/ErrorAlerts";
 import { Notices } from "@durablehooks/notices/application/Notices";
 import type { Threads } from "@durablehooks/notices/application/Threads";
@@ -139,7 +145,20 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
       Layer.provide(SecureRandom.layerWebCrypto),
     );
 
+    // The operators' choice of channels, kept for the isolate's life: built
+    // here, once, so what it read is kept between invocations.
+    const choices = yield* Effect.gen(function* () {
+      return yield* CachedChannelChoices.make(yield* ChannelChoices);
+    }).pipe(
+      Effect.provide(
+        ChannelChoicesD1.layer.pipe(
+          Layer.provide(Layer.succeed(ControlDatabase, control)),
+        ),
+      ),
+    );
+
     const announcer = Announcer.layer.pipe(
+      Layer.provide(Layer.succeed(ChannelChoices, choices)),
       Layer.provide(
         SlackApi.layer(slack).pipe(Layer.provide(FetchHttpClient.layer)),
       ),

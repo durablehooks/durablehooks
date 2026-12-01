@@ -363,34 +363,35 @@ sent with every request.
 ### Slack
 
 The notifier Worker posts notices to Slack, as a Slack app: who signed
-up, each new workspace (docs/notices.md has every kind). The deploy also
-posts one message per run there, as the app: deploying, then edited to
-deployed, failed or not run, with the commit, who pushed it, and a link
-to the run. Three settings of the `production` environment, all passed by
-the deploy:
+up, each new workspace (docs/notices.md has every kind), and one message
+per deploy of `prod`: deploying, then edited to deployed, failed or not
+run, with the commit, who pushed it, and a link to the run. CI tells the
+notifier about the deploy through the notices queue; it holds no Slack
+token and names no channel.
 
-- `DURABLEHOOKS_SLACK_BOT_TOKEN`, a secret: the app's Bot User OAuth
-  Token, `xoxb-...`.
-- `DURABLEHOOKS_SLACK_CHANNEL`, a variable: the ID of the channel for
-  everything.
-- `DURABLEHOOKS_SLACK_ALERTS_CHANNEL`, a variable, optional: the ID of a
-  second channel, for alerts only.
+One setting, a secret of the `production` environment, passed by the
+deploy: `DURABLEHOOKS_SLACK_BOT_TOKEN`, the app's Bot User OAuth Token,
+`xoxb-...`. It is not set by hand: the bootstrap stack sets it, from the
+shell (below). It must be a bot token (`xoxb-`); the bootstrap and the
+deploy both stop on anything else. No token is no Slack: the notifier logs
+what it would have posted. Changing it needs a deploy of `prod`. Under
+`bun run dev` the same variable works.
 
-None is set by hand: the bootstrap stack sets them, from the shell
-(below). Neither the token nor a channel set is no Slack: the notifier
-logs what it would have posted, and the deploy tells nobody. The token
-must be a bot token (`xoxb-`), and each channel its ID (`C...`), not its
-name; the bootstrap and the deploy both stop on anything else. Changing
-any of them needs a deploy of `prod`. Under `bun run dev` the same
-variables work.
+Which channels notices go to is not a setting: an operator chooses them in
+the control plane, under Settings, from the channels the app can see, and
+changes them there, with no bootstrap and no deploy. Until they are
+chosen, nothing is posted.
 
 To make the app: in Slack, open api.slack.com/apps, Create New App, From
 a manifest, and paste [docs/slack-app.yaml](docs/slack-app.yaml), which
-asks for one scope, `chat:write`. Install it to the workspace, copy its
-Bot User OAuth Token, `/invite @Durablehooks` in each channel, and copy
-each channel's ID from the bottom of its details (docs/notices.md,
-"Making the app"). The token is the app's credential: keep it in the
-shell you run the bootstrap from, and nowhere else.
+asks for three scopes: `chat:write` to post, and `channels:read` and
+`groups:read` so the control plane can list the channels. Install it to
+the workspace, copy its Bot User OAuth Token, `/invite @Durablehooks` in
+each channel it should post to, run the bootstrap with the token, deploy,
+and choose the channels (docs/notices.md, "Making the app"). An app made
+before it had the read scopes must be reinstalled from the manifest. The
+token is the app's credential: keep it in the shell you run the bootstrap
+from, and nowhere else.
 
 ### The bootstrap stack
 
@@ -401,8 +402,8 @@ secrets are encrypted with, `DURABLEHOOKS_SECRETS_KEY`; CI's Cloudflare
 token, an account API token named `durablehooks-ci-deploy`; the
 repository's `production` environment, from which only `main` may deploy,
 with the secrets `CLOUDFLARE_API_TOKEN` (that token) and
-`CLOUDFLARE_ACCOUNT_ID`; and the Slack app's token and channels on that
-environment, when it is given them. Its state
+`CLOUDFLARE_ACCOUNT_ID`; and the Slack app's token on that environment,
+when it is given it. Its state
 is in Cloudflare's state store, beside `prod`'s, so any laptop signed in
 to the account can run it.
 
@@ -412,13 +413,11 @@ default one is someone's own account, and the stage, `prod`, the only one
 it has. Both need the operators in the shell, as `DURABLEHOOKS_OPERATORS`:
 it is read from there and from no file. Unset, empty, or with an entry
 that is not an address, the run stops before anything is planned, so a
-run can never empty the list. The Slack settings are optional, read from
-the shell the same way, as `DURABLEHOOKS_SLACK_BOT_TOKEN`,
-`DURABLEHOOKS_SLACK_CHANNEL` and `DURABLEHOOKS_SLACK_ALERTS_CHANNEL`:
-each one given is set on `production` (the token as a secret, the
-channels as variables), and each one left out is removed from it, so give
-them on every run that should keep Slack on. The run's output says whether Slack
-is set. Alchemy prefers `CLOUDFLARE_API_TOKEN` and
+run can never empty the list. The Slack app's token is optional, read
+from the shell the same way, as `DURABLEHOOKS_SLACK_BOT_TOKEN`: given, it
+is set on `production` as a secret; left out, it is removed from it, so
+give it on every run that should keep Slack on. The run's output says
+whether Slack is set. Alchemy prefers `CLOUDFLARE_API_TOKEN` and
 `GITHUB_TOKEN` in the shell to the profile, so leave them unset unless
 they are meant.
 
@@ -433,11 +432,11 @@ stays the same, and the deploy after the merge has what it needs. CI
 cannot use the OAuth sign-in a laptop does: there is no browser, and with
 `CI` set Alchemy reads `CLOUDFLARE_API_TOKEN` instead.
 
-Every resource of the bootstrap but the three Slack settings, and a key
-of a `retiring` line of the keyring, is protected: a plan that would
-delete or replace one, `alchemy destroy` included, stops before anything
-is applied. The Slack settings are removed when they are left out, which
-is what leaving them out asks for.
+Every resource of the bootstrap but the Slack app's token, and a key of a
+`retiring` line of the keyring, is protected: a plan that would delete or
+replace one, `alchemy destroy` included, stops before anything is
+applied. The token is removed when it is left out, which is what leaving
+it out asks for.
 The secrets key is also never adopted, even with `--adopt`: a run that
 finds a `DURABLEHOOKS_SECRETS_KEY` it did not make (its state lost, or the
 key made by hand) stops rather than write a new key over it. Its only
@@ -469,11 +468,10 @@ back, so that state is not to be deleted.
    ```
 
 3. Run the bootstrap, with the operators' addresses, and the Slack
-   app's token and channel if notices should be posted (see "Slack"
-   above):
+   app's token if notices should be posted (see "Slack" above):
 
    ```bash
-   DURABLEHOOKS_SLACK_BOT_TOKEN=xoxb-... DURABLEHOOKS_SLACK_CHANNEL=C... \
+   DURABLEHOOKS_SLACK_BOT_TOKEN=xoxb-... \
    DURABLEHOOKS_OPERATORS=you@example.com,them@example.com bun run bootstrap
    ```
 

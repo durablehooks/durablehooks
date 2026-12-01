@@ -181,6 +181,7 @@
         "@durablehooks/notices": "workspace:*",
         "@durablehooks/notices-queue": "workspace:*",
         "@durablehooks/secrets-store": "workspace:*",
+        "@durablehooks/slack": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "@durablehooks/usage": "workspace:*",
         "alchemy": "catalog:",

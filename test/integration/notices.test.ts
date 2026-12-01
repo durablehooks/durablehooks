@@ -3,8 +3,16 @@
  * queue when someone signs up or makes a workspace, and the notifier takes
  * it off, words it and posts it to Slack as the Slack app, here a small
  * server of this file's own standing in for Slack's Web API
- * (`chat.postMessage`, `chat.update`) on a free port, which checks the
+ * (`chat.postMessage`, `chat.update`, and for the control plane
+ * `auth.test` and `conversations.list`) on a free port, which checks the
  * app's bot token and answers each post with where it is.
+ *
+ * Nothing is posted until an operator chooses the channels, in the
+ * control plane (`/v1/settings/slack`), from those the app can see: one it
+ * is not in, or that Slack does not list, is refused. The choice is in
+ * the operator log, and its notice is the first posted, to the growth
+ * channel it chose. A choice changed later is used within the notifier's
+ * half a minute, and its own notice at once.
  *
  * What is checked is what reaches the channel: each post's words, that it
  * went to the channel ID for its channel (alerts have one of their own
@@ -45,6 +53,11 @@
  * the operator's cookie. A destination answering 503 before it is not an
  * error of ours, and is posted as nothing.
  *
+ * And a deploy's two notices, put on the queue as CI puts them (the JSON
+ * `.github/scripts/deploy-notice.sh` prints, handed to the notifier's
+ * queue handler through the local runtime's route for it): one message,
+ * edited to how the deploy ended, with the end as a reply under it.
+ *
  * And threads: a sign-up starts one, and the workspace its person makes
  * and that workspace's first webhook reply in it, while its first message
  * is edited to list them; the canary going quiet starts one, and its
@@ -53,6 +66,8 @@
  * thread of the post that said the error was new.
  */
 import { afterAll, expect } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as Test from "@alchemy.run/test/Bun";
 import { Api } from "@durablehooks/api/Api";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
@@ -61,19 +76,48 @@ import { SecureRandom } from "effect/crypto";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as RelaySocket from "./RelaySocket.ts";
+import * as StageFiles from "../support/StageFiles.ts";
 import * as Stack from "./Stack.ts";
 
 process.env["DURABLEHOOKS_AUTH"] = "true";
 Stack.setting(
   "DURABLEHOOKS_SIGNUP_ALLOWLIST",
-  "ada@example.test, babbage@example.test, hopper@example.test, noether@example.test",
+  "ada@example.test, babbage@example.test, hopper@example.test, noether@example.test, lovelace@example.test",
 );
-Stack.setting("DURABLEHOOKS_OPERATORS", "operator@example.test");
+Stack.setting(
+  "DURABLEHOOKS_OPERATORS",
+  "operator@example.test, chooser@example.test",
+);
 
 /** The app's bot token, which the stand-in takes and no other. */
 const slackToken = "xoxb-0000-0000-notices-tests-token";
 const growthChannel = "C0GROWTH01";
-const alertsChannel = "C0ALERTS01";
+const alertsChannel = "G0ALERTS01";
+/** A channel the app is in, chosen in place of the growth channel later. */
+const launchesChannel = "C0LAUNCH01";
+/** A channel the app can see and is not in. */
+const outsideChannel = "C0OUTSIDE1";
+
+/**
+ * The channels the app can see, as `conversations.list` answers them, in
+ * two pages: an archived one is never listed, as Slack leaves it out when
+ * asked.
+ */
+const channelPages = [
+  [
+    { id: growthChannel, name: "growth", is_private: false, is_member: true },
+    { id: outsideChannel, name: "random", is_private: false, is_member: false },
+  ],
+  [
+    { id: alertsChannel, name: "alerts", is_private: true, is_member: true },
+    {
+      id: launchesChannel,
+      name: "launches",
+      is_private: false,
+      is_member: true,
+    },
+  ],
+];
 
 /** A call the stand-in for Slack's Web API took, in order. */
 interface Posted {
@@ -102,10 +146,30 @@ const slack = Bun.serve({
     if (request.headers.get("authorization") !== `Bearer ${slackToken}`) {
       return Response.json({ ok: false, error: "invalid_auth" });
     }
+    const body = await request.text();
+    if (method === "auth.test") {
+      return Response.json({
+        ok: true,
+        url: "https://engines.slack.com/",
+        team: "Analytical Engines",
+        user: "durablehooks",
+        team_id: "T0ENGINES1",
+        user_id: "U0BOT00001",
+        bot_id: "B0BOT00001",
+      });
+    }
+    if (method === "conversations.list") {
+      const form = new URLSearchParams(body);
+      const page = form.get("cursor") === "page-2" ? 1 : 0;
+      return Response.json({
+        ok: true,
+        channels: channelPages[page],
+        response_metadata: { next_cursor: page === 0 ? "page-2" : "" },
+      });
+    }
     if (method !== "chat.postMessage" && method !== "chat.update") {
       return Response.json({ ok: false, error: "unknown_method" });
     }
-    const body = await request.text();
     messages += 1;
     const call = JSON.parse(body) as {
       channel: string;
@@ -202,8 +266,6 @@ afterAll(() => canary.stop(true));
 const { test, stack } = Stack.make({
   slack: {
     token: slackToken,
-    channel: growthChannel,
-    alertsChannel,
     apiUrl: `http://127.0.0.1:${slack.port}/api/`,
   },
   canary: { url: `http://127.0.0.1:${canary.port}`, token: canaryToken },
@@ -290,6 +352,248 @@ const editedWith = (ts: string, text: string) =>
       post.threadTs === ts &&
       post.body.includes(text),
   );
+
+/** A post's blocks, as Slack was sent them. */
+const blocksOf = (body: string) =>
+  (
+    JSON.parse(body) as {
+      blocks: ReadonlyArray<{
+        type: string;
+        text?: { text: string };
+        elements?: ReadonlyArray<{ text: string }>;
+      }>;
+    }
+  ).blocks;
+
+/** A request to the admin origin, as a browser sends it from that origin. */
+const toAdmin = (
+  path: string,
+  init: {
+    readonly cookie?: string;
+    readonly json?: object;
+    readonly method?: string;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const { adminUrl } = yield* stack;
+    return yield* Effect.promise(async () => {
+      const headers = new Headers({ origin: adminUrl });
+      if (init.cookie !== undefined) {
+        headers.set("cookie", init.cookie);
+      }
+      if (init.json !== undefined) {
+        headers.set("content-type", "application/json");
+      }
+      const response = await fetch(`${adminUrl}${path}`, {
+        method: init.method ?? (init.json === undefined ? "GET" : "POST"),
+        headers,
+        ...(init.json === undefined ? {} : { body: JSON.stringify(init.json) }),
+      });
+      return {
+        status: response.status,
+        text: await response.text(),
+        cookie: response.headers
+          .getSetCookie()
+          .map((cookie) => cookie.split(";")[0])
+          .join("; "),
+      };
+    });
+  });
+
+/** Signs in to the control plane as an operator: the session's cookie. */
+const operatorSignedIn = (email: string) =>
+  Effect.gen(function* () {
+    const { apiUrl, adminUrl } = yield* stack;
+    yield* Test.getWhenReady(`${apiUrl}/api/auth/ok`);
+    // The operator may have signed up already, in an earlier test.
+    yield* auth(apiUrl, "/sign-up/email", {
+      name: "Operator",
+      email,
+      password,
+    });
+    yield* Test.getWhenReady(`${adminUrl}/v1/operator`);
+    const signedIn = yield* toAdmin("/api/auth/sign-in/email", {
+      json: { email, password },
+    });
+    expect(signedIn.status).toBe(200);
+    return signedIn.cookie;
+  });
+
+/** Chooses the channels in the control plane, as an operator does. */
+const choose = (
+  cookie: string,
+  choice: { readonly growth: string; readonly alerts: string | null },
+  reason = "where notices go",
+) =>
+  toAdmin("/v1/settings/slack", {
+    cookie,
+    method: "PUT",
+    json: { ...choice, reason },
+  });
+
+/** Waits for the notifier to say it posted nothing, as often as `times`. */
+const notPosted = (times: number) =>
+  Effect.gen(function* () {
+    const { notifierLog } = yield* stack;
+    return yield* Effect.suspend(() =>
+      Effect.map(
+        notifierLog,
+        (log) => log.split("no Slack channels are chosen").length - 1 >= times,
+      ),
+    ).pipe(
+      Effect.flatMap((said) =>
+        said ? Effect.void : Effect.fail("the notifier has not said it yet"),
+      ),
+      Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 120 }),
+    );
+  });
+
+const SlackSettings = Schema.Struct({
+  app: Schema.Unknown,
+  channels: Schema.Struct({
+    _tag: Schema.String,
+    complete: Schema.optional(Schema.Boolean),
+    channels: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          name: Schema.String,
+          private: Schema.Boolean,
+          member: Schema.Boolean,
+        }),
+      ),
+    ),
+  }),
+  choice: Schema.NullOr(
+    Schema.Struct({
+      growth: Schema.Struct({ id: Schema.String, name: Schema.String }),
+      alerts: Schema.NullOr(
+        Schema.Struct({ id: Schema.String, name: Schema.String }),
+      ),
+      chosenBy: Schema.String,
+    }),
+  ),
+});
+const decodeSettings = Schema.decodeUnknownSync(
+  Schema.fromJsonString(SlackSettings),
+);
+
+test(
+  "nothing is posted until an operator chooses the channels, from those the app is in; the choice is logged, and its notice is the first posted",
+  Effect.gen(function* () {
+    // An operator's sign-up, with no channels chosen: not posted.
+    yield* auth((yield* stack).apiUrl, "/sign-up/email", {
+      name: "Chooser",
+      email: "chooser@example.test",
+      password,
+    });
+    yield* notPosted(1);
+    expect(posted).toEqual([]);
+
+    const cookie = yield* operatorSignedIn("chooser@example.test");
+    const before = decodeSettings(
+      (yield* toAdmin("/v1/settings/slack", { cookie })).text,
+    );
+    expect(before.app).toEqual({
+      _tag: "Connected",
+      team: "Analytical Engines",
+      teamId: "T0ENGINES1",
+      url: "https://engines.slack.com/",
+      bot: "durablehooks",
+      botId: "B0BOT00001",
+    });
+    expect(before.channels._tag).toBe("Listed");
+    expect(before.channels.complete).toBe(true);
+    expect(
+      before.channels.channels?.map((each) => [
+        each.name,
+        each.private,
+        each.member,
+      ]),
+    ).toEqual([
+      ["alerts", true, true],
+      ["growth", false, true],
+      ["launches", false, true],
+      ["random", false, false],
+    ]);
+    expect(before.choice).toBeNull();
+
+    // A channel the app is not in, or that Slack does not list: refused,
+    // and nothing recorded.
+    const outside = yield* choose(cookie, {
+      growth: outsideChannel,
+      alerts: null,
+    });
+    expect(outside.status).toBe(400);
+    expect(JSON.parse(outside.text)).toMatchObject({
+      _tag: "SlackChannelRefused",
+      refusals: [
+        {
+          channel: "growth",
+          id: outsideChannel,
+          reason: "not-a-member",
+          name: "random",
+        },
+      ],
+    });
+    expect(outside.text).toContain("invite the app to #random first");
+    const missing = yield* choose(cookie, {
+      growth: growthChannel,
+      alerts: "C0MISSING1",
+    });
+    expect(missing.status).toBe(400);
+    expect(JSON.parse(missing.text)).toMatchObject({
+      refusals: [{ channel: "alerts", reason: "not-found" }],
+    });
+
+    const chosen = yield* choose(
+      cookie,
+      { growth: growthChannel, alerts: alertsChannel },
+      "set up <!channel> notices",
+    );
+    expect(chosen.status).toBe(200);
+    expect(JSON.parse(chosen.text)).toMatchObject({
+      growth: { id: growthChannel, name: "growth" },
+      alerts: { id: alertsChannel, name: "alerts" },
+      chosenBy: "chooser@example.test",
+    });
+    const after = decodeSettings(
+      (yield* toAdmin("/v1/settings/slack", { cookie })).text,
+    );
+    expect(after.choice?.growth.id).toBe(growthChannel);
+
+    // In the operator log, and posted to the growth channel it chose.
+    const logged = JSON.parse(
+      (yield* toAdmin("/v1/log?action=slack.channels", { cookie })).text,
+    ) as {
+      items: ReadonlyArray<{
+        outcome: string;
+        target: { kind: string; id: string; label: string };
+      }>;
+    };
+    expect(logged.items.map((item) => [item.outcome, item.target])).toEqual([
+      [
+        "succeeded",
+        { kind: "slack", id: "channels", label: "#growth, alerts to #alerts" },
+      ],
+    ]);
+    yield* postedWith("Choose the Slack channels");
+    const [audit] = postsAbout("Choose the Slack channels");
+    expect([audit?.channel, audit?.text]).toEqual([
+      growthChannel,
+      "Operator action succeeded: Choose the Slack channels (#growth, alerts to #alerts), by chooser@example.test",
+    ]);
+    expect(blocksOf(audit?.body ?? "{}")[1]?.text?.text).toBe(
+      ">set up &lt;!channel&gt; notices",
+    );
+    // The sign-up from before the choice was never posted.
+    expect(postsAbout("New sign-up: chooser@example.test")).toEqual([]);
+    for (const post of posted) {
+      expect(post.body).not.toContain(slackToken);
+    }
+  }),
+  timeout,
+);
 
 test(
   "a sign-up is posted to the growth channel with how it was let in, and a refused one is not",
@@ -583,49 +887,6 @@ test(
   }),
   timeout,
 );
-
-/** A request to the admin origin, as a browser sends it from that origin. */
-const toAdmin = (
-  path: string,
-  init: { readonly cookie?: string; readonly json?: object } = {},
-) =>
-  Effect.gen(function* () {
-    const { adminUrl } = yield* stack;
-    return yield* Effect.promise(async () => {
-      const headers = new Headers({ origin: adminUrl });
-      if (init.cookie !== undefined) {
-        headers.set("cookie", init.cookie);
-      }
-      if (init.json !== undefined) {
-        headers.set("content-type", "application/json");
-      }
-      const response = await fetch(`${adminUrl}${path}`, {
-        method: init.json === undefined ? "GET" : "POST",
-        headers,
-        ...(init.json === undefined ? {} : { body: JSON.stringify(init.json) }),
-      });
-      return {
-        status: response.status,
-        text: await response.text(),
-        cookie: response.headers
-          .getSetCookie()
-          .map((cookie) => cookie.split(";")[0])
-          .join("; "),
-      };
-    });
-  });
-
-/** A post's blocks, as Slack was sent them. */
-const blocksOf = (body: string) =>
-  (
-    JSON.parse(body) as {
-      blocks: ReadonlyArray<{
-        type: string;
-        text?: { text: string };
-        elements?: ReadonlyArray<{ text: string }>;
-      }>;
-    }
-  ).blocks;
 
 test(
   "an operator's sign-ins and actions are posted once they have ended, with how each ended, the reason, and a link to its history",
@@ -976,6 +1237,157 @@ test(
         expect(post.body).not.toContain(part.split("=")[1] ?? part);
       }
     }
+  }),
+  { timeout: 180_000 },
+);
+
+/**
+ * The notices queue's name in this stage, from Alchemy's state: random,
+ * as on every stage but `prod`.
+ */
+const noticeQueueName = () => {
+  const directory = join(
+    StageFiles.alchemy,
+    "state",
+    "Durablehooks",
+    Test.defaultStage(),
+  );
+  const names = readdirSync(directory)
+    .filter((file) => file.endsWith(".json"))
+    .flatMap((file) => {
+      const state = JSON.parse(readFileSync(join(directory, file), "utf8")) as {
+        attr?: { queueName?: unknown };
+      };
+      const name = state.attr?.queueName;
+      return typeof name === "string" && name.includes("noticeseu")
+        ? [name]
+        : [];
+    });
+  if (names.length !== 1) {
+    throw new Error(`not one notices queue in the state: ${names.join(", ")}`);
+  }
+  return names[0] as string;
+};
+
+/** What CI's script prints for a deploy's notice, with these values. */
+const deployNotice = (kind: "started" | "ended", outcome = "") => {
+  const ran = Bun.spawnSync(
+    [
+      "bash",
+      new URL("../../.github/scripts/deploy-notice.sh", import.meta.url)
+        .pathname,
+      kind,
+    ],
+    {
+      env: {
+        PATH: process.env["PATH"] ?? "",
+        STAGE: "prod",
+        SHA: "3f9c2a17b0e4d5c6a7b8c9d0e1f2a3b4c5d6e7f8",
+        SUBJECT: "Fix the pager <!here>",
+        ACTOR: "ada",
+        RUN_ID: "12345678901",
+        RUN_URL:
+          "https://github.com/durablehooks/durablehooks/actions/runs/12345678901",
+        AT: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
+        OUTCOME: outcome,
+        HINT: "",
+      },
+    },
+  );
+  expect(ran.exitCode).toBe(0);
+  return JSON.parse(ran.stdout.toString()) as unknown;
+};
+
+/**
+ * Hands the notifier's queue handler one message with this body, as the
+ * queue would: the local runtime's route for a queue event
+ * (`/cdn-cgi/handler/queue`), with the stage's notices queue named.
+ */
+const handOver = (body: unknown) =>
+  Effect.gen(function* () {
+    const { notifierUrl } = yield* stack;
+    const response = yield* HttpClient.execute(
+      HttpClientRequest.post(`${notifierUrl}/cdn-cgi/handler/queue`).pipe(
+        HttpClientRequest.bodyJsonUnsafe({
+          queue: noticeQueueName(),
+          messages: [
+            {
+              id: `deploy-${Math.random().toString(36).slice(2)}`,
+              timestamp: Date.now(),
+              attempts: 1,
+              body,
+            },
+          ],
+        }),
+      ),
+    );
+    expect(response.status).toBe(200);
+  });
+
+test(
+  "a deploy, told as CI tells it, is one message in the growth channel, edited to how it ended, with the end replying under it",
+  Effect.gen(function* () {
+    yield* handOver(deployNotice("started"));
+    const [first] = yield* callsWhere(
+      "the deploy's start",
+      (post) =>
+        post.method === "chat.postMessage" &&
+        post.text.startsWith("Deploying prod"),
+    );
+    if (first === undefined) return yield* Effect.die("nothing posted");
+    expect([first.channel, first.threadTs, first.text]).toEqual([
+      growthChannel,
+      undefined,
+      "Deploying prod: `3f9c2a1` Fix the pager &lt;!here&gt;, pushed by ada",
+    ]);
+
+    yield* handOver(deployNotice("ended", "success"));
+    const [reply] = yield* callsWhere(
+      "the deploy's end",
+      (post) =>
+        post.method === "chat.postMessage" &&
+        post.text.startsWith("prod deployed"),
+    );
+    expect([reply?.channel, reply?.threadTs, reply?.broadcast]).toEqual([
+      growthChannel,
+      first.ts,
+      false,
+    ]);
+    const [edit] = yield* editedWith(first.ts, "Deployed at ");
+    expect(edit?.text).toBe(first.text);
+    // One message for the deploy in the channel.
+    expect(
+      messagesAbout("Deploying prod").filter(
+        (post) => post.threadTs === undefined,
+      ),
+    ).toHaveLength(1);
+  }),
+  timeout,
+);
+
+test(
+  "channels chosen again are used within half a minute, and the change's own notice goes to them at once",
+  Effect.gen(function* () {
+    const cookie = yield* operatorSignedIn("chooser@example.test");
+    const chosen = yield* choose(cookie, {
+      growth: launchesChannel,
+      alerts: null,
+    });
+    expect(chosen.status).toBe(200);
+
+    const [audit] = yield* callsWhere("the change's notice", (post) =>
+      post.text.includes("Choose the Slack channels (#launches"),
+    );
+    expect(audit?.channel).toBe(launchesChannel);
+
+    // A sign-up after it goes to the new channel, once the notifier has
+    // read the choice again: within its 30 seconds.
+    yield* signUp("lovelace@example.test", "Ada Lovelace");
+    const [signedUp] = yield* callsWhere(
+      "the sign-up after the change",
+      (post) => post.text.startsWith("New sign-up: lovelace@example.test"),
+    ).pipe(Effect.retry({ schedule: Schedule.spaced("1 second"), times: 45 }));
+    expect(signedUp?.channel).toBe(launchesChannel);
   }),
   { timeout: 180_000 },
 );

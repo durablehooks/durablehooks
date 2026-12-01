@@ -9,6 +9,11 @@
  * starts one, says itself again there, broadcast, and its end closes it.
  * Everything after the post is passed over when it fails: the notice was
  * posted, and is not posted again.
+ *
+ * And the channels: each notice goes to the channel the operators chose
+ * for its kind; with none chosen nothing is posted; a choice that cannot
+ * be read fails, so the notice is tried again; and the notice that a
+ * choice was made reads it as it is now.
  */
 import { describe, expect } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -16,6 +21,7 @@ import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { it } from "@durablehooks/testing/it";
 import { DateTime, Effect, Exit, Layer, Option, Ref } from "effect";
 import { Announcer } from "../src/application/Announcer.ts";
+import { ChannelChoices } from "../src/application/ChannelChoices.ts";
 import { NoticeFacts } from "../src/application/NoticeFacts.ts";
 import {
   type PostOptions,
@@ -23,17 +29,18 @@ import {
   SlackRejected,
   SlackUnavailable,
 } from "../src/application/Slack.ts";
-import type { Channel } from "../src/domain/Channel.ts";
 import { EnvironmentFacts, Facts } from "../src/domain/Facts.ts";
 import { CanaryDown } from "../src/domain/Found.ts";
 import {
   Finding,
   FirstRequest,
   type Notice,
+  OperatorActed,
   Recovered,
   SignedUp,
   WorkspaceCreated,
 } from "../src/domain/Notice.ts";
+import { ChannelChoice, ChosenChannel } from "../src/domain/SlackChannels.ts";
 import type { SlackMessage } from "../src/domain/SlackMessage.ts";
 import { SlackRef } from "../src/domain/SlackRef.ts";
 import { withNotes } from "../src/domain/Wording.ts";
@@ -95,9 +102,22 @@ const canaryBack = new Recovered({
   at: DateTime.add(at, { minutes: 50 }),
 });
 
+/** The channels chosen, alerts apart. */
+const chosen = (growth = "C0GROWTH01", alerts: string | null = "C0ALERTS01") =>
+  new ChannelChoice({
+    growth: new ChosenChannel({ id: growth, name: "growth" }),
+    alerts:
+      alerts === null
+        ? null
+        : new ChosenChannel({ id: alerts, name: "alerts" }),
+    at,
+    by: "operator@example.com",
+  });
+
 /** A call to the fake Slack. */
 interface Post {
-  readonly channel: Channel;
+  /** The Slack channel's ID it was posted to. */
+  readonly channel: string;
   readonly message: SlackMessage;
   readonly options: PostOptions | undefined;
   /** Where it was posted, as the fake answered. */
@@ -118,6 +138,14 @@ const setup = Effect.fnUntraced(function* (
     readonly facts?: Effect.Effect<Facts, PersistenceError>;
   } = {},
 ) {
+  // The choice as the database has it now, and as the notifier last kept
+  // it: a test may change either, as an operator's choice would.
+  const choice = yield* Ref.make<
+    Effect.Effect<Option.Option<ChannelChoice>, PersistenceError>
+  >(Effect.succeed(Option.some(chosen())));
+  const kept = yield* Ref.make<Option.Option<Option.Option<ChannelChoice>>>(
+    Option.none(),
+  );
   const threads = yield* MemoryThreads.make;
   const posted = yield* Ref.make<ReadonlyArray<Post>>([]);
   const updated = yield* Ref.make<
@@ -127,12 +155,17 @@ const setup = Effect.fnUntraced(function* (
     options.facts ?? Effect.succeed(Facts.none),
   );
 
-  // The channel IDs the settings name; a test may change one, as a new
-  // setting would.
-  const where: Record<Channel, string> = {
-    growth: "C0GROWTH01",
-    alerts: "C0ALERTS01",
-  };
+  const readNow = Effect.flatten(Ref.get(choice));
+  const choices = ChannelChoices.of({
+    read: Effect.flatMap(Ref.get(kept), (cached) =>
+      Option.match(cached, {
+        onNone: () => readNow,
+        onSome: Effect.succeed,
+      }),
+    ),
+    readNow,
+    choose: () => Effect.void,
+  });
   const slack = Slack.of({
     post: (channel, message, postOptions) =>
       Effect.gen(function* () {
@@ -140,7 +173,7 @@ const setup = Effect.fnUntraced(function* (
           Effect.map(Ref.get(posted), (all) =>
             Option.some(
               new SlackRef({
-                channel: postOptions?.thread?.channel ?? where[channel],
+                channel: postOptions?.thread?.channel ?? channel,
                 ts: `1764504271.${String(all.length + 1).padStart(6, "0")}`,
               }),
             ),
@@ -153,7 +186,6 @@ const setup = Effect.fnUntraced(function* (
         }
         return answer;
       }),
-    channelId: (channel) => Option.some(where[channel]),
     update: (ref, message) =>
       Ref.update(updated, (all) => [...all, { ref, message }]).pipe(
         Effect.andThen(options.update ?? Effect.void),
@@ -171,6 +203,7 @@ const setup = Effect.fnUntraced(function* (
       ),
     ),
     Layer.provide(threads.layer),
+    Layer.provide(Layer.succeed(ChannelChoices, choices)),
   );
   const announcer = yield* Effect.provide(
     Effect.gen(function* () {
@@ -179,7 +212,7 @@ const setup = Effect.fnUntraced(function* (
     layer,
   );
   const announce = (each: Notice) => Effect.exit(announcer.announce(each));
-  return { announce, posted, updated, threads, facts, where };
+  return { announce, posted, updated, threads, facts, choice, kept };
 });
 
 const keysOf = (rows: ReadonlyMap<string, MemoryThreads.Row>) =>
@@ -200,7 +233,7 @@ describe("Announcer.announce", () => {
         ]),
       ).toEqual([
         [
-          "growth",
+          "C0GROWTH01",
           "New workspace: Analytical Engines, made by ada@example.com, their first",
         ],
       ]);
@@ -251,6 +284,89 @@ describe("Announcer.announce", () => {
     }),
   );
 
+  it.effect(
+    "posts nothing, keeps nothing and succeeds while no channels are chosen",
+    () =>
+      Effect.gen(function* () {
+        const { announce, posted, threads, choice } = yield* setup();
+        yield* Ref.set(choice, Effect.succeed(Option.none()));
+
+        expect(yield* announce(signedUp)).toEqual(Exit.void);
+        expect(yield* Ref.get(posted)).toEqual([]);
+        expect((yield* Ref.get(threads.rows)).size).toBe(0);
+      }),
+  );
+
+  it.effect("fails when the choice cannot be read, so it is tried again", () =>
+    Effect.gen(function* () {
+      const unreadable = new PersistenceError({
+        operation: "ChannelChoices.read",
+        cause: "the database is down",
+      });
+      const { announce, posted, choice } = yield* setup();
+      yield* Ref.set(choice, Effect.fail(unreadable));
+
+      const exit = yield* announce(signedUp);
+      expect(Exit.findErrorOption(exit)).toEqual(Option.some(unreadable));
+      expect(yield* Ref.get(posted)).toEqual([]);
+    }),
+  );
+
+  it.effect(
+    "alerts go to the growth channel when they have none of their own",
+    () =>
+      Effect.gen(function* () {
+        const { announce, posted, choice } = yield* setup();
+        yield* Ref.set(
+          choice,
+          Effect.succeed(Option.some(chosen("C0GROWTH01", null))),
+        );
+
+        yield* announce(canaryDown(null));
+        expect((yield* Ref.get(posted)).map((post) => post.channel)).toEqual([
+          "C0GROWTH01",
+        ]);
+      }),
+  );
+
+  it.effect(
+    "the notice that channels were chosen goes where the choice says now, not where it was kept",
+    () =>
+      Effect.gen(function* () {
+        const { announce, posted, choice, kept } = yield* setup();
+        // Kept from before anyone chose; chosen since.
+        yield* Ref.set(kept, Option.some(Option.none()));
+        yield* Ref.set(
+          choice,
+          Effect.succeed(Option.some(chosen("C0GROWTH02"))),
+        );
+        const choosing = new OperatorActed({
+          entryId: "opa_1",
+          operatorEmail: "operator@example.com",
+          action: "slack.channels",
+          target: { kind: "slack", id: "channels", label: "#growth" },
+          reason: "set up",
+          outcome: "succeeded",
+          recorded: true,
+          at,
+        });
+
+        expect(yield* announce(signedUp)).toEqual(Exit.void);
+        expect(yield* announce(choosing)).toEqual(Exit.void);
+        expect(
+          (yield* Ref.get(posted)).map((post) => [
+            post.channel,
+            post.message.text,
+          ]),
+        ).toEqual([
+          [
+            "C0GROWTH02",
+            "Operator action succeeded: Choose the Slack channels (#growth), by operator@example.com",
+          ],
+        ]);
+      }),
+  );
+
   it.effect("fails when Slack cannot take it now, so it is tried again", () =>
     Effect.gen(function* () {
       const unavailable = new SlackUnavailable({
@@ -285,7 +401,7 @@ describe("a person's thread", () => {
 
         expect(yield* announce(notice)).toEqual(Exit.void);
         const workspace = (yield* Ref.get(posted))[1];
-        expect(workspace?.channel).toBe("growth");
+        expect(workspace?.channel).toBe("C0GROWTH01");
         expect(workspace?.options).toEqual({
           thread: first.ref,
           broadcast: false,
@@ -367,9 +483,12 @@ describe("a person's thread", () => {
     "a thread kept in a channel the settings no longer name is not replied in: the notice starts its own",
     () =>
       Effect.gen(function* () {
-        const { announce, posted, updated, threads, where } = yield* setup();
+        const { announce, posted, updated, threads, choice } = yield* setup();
         expect(yield* announce(signedUp)).toEqual(Exit.void);
-        where.growth = "C0GROWTH02";
+        yield* Ref.set(
+          choice,
+          Effect.succeed(Option.some(chosen("C0GROWTH02"))),
+        );
 
         expect(yield* announce(notice)).toEqual(Exit.void);
         const workspace = (yield* Ref.get(posted))[1];
@@ -394,7 +513,7 @@ describe("a finding's thread", () => {
         yield* announce(canaryDown(null));
         const [first] = yield* Ref.get(posted);
         if (first === undefined) return yield* Effect.die("nothing posted");
-        expect(first.channel).toBe("alerts");
+        expect(first.channel).toBe("C0ALERTS01");
         expect(first.options).toEqual({});
 
         yield* announce(canaryDown(at));

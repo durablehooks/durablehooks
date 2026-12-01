@@ -413,6 +413,15 @@ describe("an operator's action", () => {
         Facts.none,
       ],
       ["canary.run", { kind: "canary", id: "retry" }, Facts.none],
+      [
+        "slack.channels",
+        {
+          kind: "slack",
+          id: "channels",
+          label: "#growth, alerts to #<alerts>",
+        },
+        Facts.none,
+      ],
       ["thing.poke", { kind: "thing", id: "t_1" }, Facts.none],
       ["sign-up.disallow", null, Facts.none],
     ];
@@ -432,6 +441,7 @@ describe("an operator's action", () => {
       "Operator action succeeded: `workspace.rename` (Acme), by operator@example.com",
       "Operator action succeeded: Run the canary (every scenario), by operator@example.com",
       "Operator action succeeded: Run the canary (scenarios `retry`), by operator@example.com",
+      "Operator action succeeded: Choose the Slack channels (#growth, alerts to #&lt;alerts&gt;), by operator@example.com",
       "Operator action succeeded: `thing.poke` (thing `t_1`), by operator@example.com",
       "Operator action succeeded: Stop an address signing up, by operator@example.com",
     ]);
@@ -455,6 +465,7 @@ describe("an operator's action", () => {
         "sign-up.disallow",
         "sign-up.invite",
         "sign-up.invite-again",
+        "slack.channels",
       ].sort(),
     );
   });

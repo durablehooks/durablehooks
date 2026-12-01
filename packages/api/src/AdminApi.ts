@@ -28,6 +28,10 @@
  * (`SecretsKeyGroup`), the versions the environment Worker runs with, each
  * by its fingerprint, never a key, and re-encrypting every environment's
  * secrets under the sealing one, which is a change, so it is logged.
+ * And of the Slack app notices are posted as (`SettingsGroup`), which
+ * workspace it is in and the channels it can see, asked of Slack each
+ * time, and which channels notices go to, which an operator chooses
+ * there, logged.
  *
  * **Never a tenant's webhooks.** This is the owner's decision, not a
  * default. Of an environment's data an operator sees only what the
@@ -1431,6 +1435,197 @@ export class SecretsKeyGroup extends HttpApiGroup.make("secretsKey")
     }),
   ) {}
 
+/** A Slack channel's ID: `C…`, or `G…` for an old private channel. */
+export const OperatorSlackChannelId = Schema.String.check(
+  Schema.isPattern(/^[CG][A-Z0-9]{8,}$/, {
+    message: "Expected a Slack channel's ID, such as C0123456789",
+  }),
+);
+
+/**
+ * Why Slack could not be asked: it did not answer, or failed
+ * (`unreachable`: asking again later may work), or refused (`refused`: the
+ * token is revoked or wrong, or the app lacks a scope, such as
+ * `missing_scope` from an app installed before it had the read scopes,
+ * which reinstalling it puts right). `code` is Slack's own error code, or
+ * what happened in words; never the token.
+ */
+export const OperatorSlackProblem = Schema.Struct({
+  kind: Schema.Literals(["unreachable", "refused"]),
+  code: Schema.String,
+});
+
+/**
+ * The Slack app as the admin Worker found it just now: no token on this
+ * deployment (`NotSet`: run the bootstrap with the bot token), the
+ * workspace and bot its token is (`Connected`, from Slack's `auth.test`),
+ * or why Slack could not say (`Failed`).
+ */
+export const OperatorSlackApp = Schema.Union([
+  Schema.TaggedStruct("NotSet", {}),
+  Schema.TaggedStruct("Connected", {
+    /** The workspace's name. */
+    team: Schema.String,
+    teamId: Schema.String,
+    /** The workspace's address, if Slack gave it. */
+    url: Schema.NullOr(Schema.String),
+    /** The bot user's name. */
+    bot: Schema.String,
+    botId: Schema.NullOr(Schema.String),
+  }),
+  Schema.TaggedStruct("Failed", { problem: OperatorSlackProblem }),
+]);
+
+/** A channel the app can see. */
+export class OperatorSlackChannel extends Schema.Class<OperatorSlackChannel>(
+  "@durablehooks/api/OperatorSlackChannel",
+)({
+  id: Schema.String,
+  /** Its name, without `#`. */
+  name: Schema.String,
+  private: Schema.Boolean,
+  /** Whether the app is in it: only then can it be chosen. */
+  member: Schema.Boolean,
+}) {}
+
+/**
+ * The channels the app can see, public and private, not archived, by
+ * name (`Listed`; `complete` is false when there were more than the
+ * thousand read), why they could not be listed (`Failed`), or none asked
+ * for, with no token (`NotAsked`).
+ */
+export const OperatorSlackChannels = Schema.Union([
+  Schema.TaggedStruct("Listed", {
+    channels: Schema.Array(OperatorSlackChannel),
+    complete: Schema.Boolean,
+  }),
+  Schema.TaggedStruct("Failed", { problem: OperatorSlackProblem }),
+  Schema.TaggedStruct("NotAsked", {}),
+]);
+
+/** A channel as it was chosen: its ID and its name then. */
+export const OperatorChosenChannel = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+});
+
+/** The channels notices go to, and who chose them when. */
+export class OperatorSlackChoice extends Schema.Class<OperatorSlackChoice>(
+  "@durablehooks/api/OperatorSlackChoice",
+)({
+  /** Sign-ups, workspaces and their first steps, operators' actions, the digest, deploys. */
+  growth: OperatorChosenChannel,
+  /** Checks that found something, and errors; null: the growth channel. */
+  alerts: Schema.NullOr(OperatorChosenChannel),
+  chosenAt: Schema.DateTimeUtc,
+  /** The address of the operator who chose them. */
+  chosenBy: Schema.String,
+}) {}
+
+/**
+ * Slack, as the Settings screen shows it: the app, the channels it can
+ * see, and the choice, `null` until one is made: nothing is posted until
+ * then.
+ */
+export class OperatorSlackSettings extends Schema.Class<OperatorSlackSettings>(
+  "@durablehooks/api/OperatorSlackSettings",
+)({
+  app: OperatorSlackApp,
+  channels: OperatorSlackChannels,
+  choice: Schema.NullOr(OperatorSlackChoice),
+}) {}
+
+/** What an operator chooses: a channel for each, alerts' optional. */
+export const OperatorSlackChoiceRequest = Schema.Struct({
+  growth: OperatorSlackChannelId,
+  /** Null for alerts to go to the growth channel. */
+  alerts: Schema.NullOr(OperatorSlackChannelId),
+  reason: Reason,
+});
+
+/** The deployment has no Slack app's token: nothing can be chosen. */
+export class SlackNotSet extends Schema.TaggedError<SlackNotSet>()(
+  "SlackNotSet",
+  { message: Schema.String },
+  { httpApiStatus: 409 },
+) {}
+
+/** Slack could not be asked for the channels, so none was chosen. */
+export class SlackUnreachable extends Schema.TaggedError<SlackUnreachable>()(
+  "SlackUnreachable",
+  {
+    problem: OperatorSlackProblem,
+    message: Schema.String,
+  },
+  { httpApiStatus: 502 },
+) {}
+
+/**
+ * A channel asked for cannot be chosen, and nothing was: Slack does not
+ * list it (it does not exist, is archived, or is private without the app
+ * in it: `not-found`), or the app is not in it (`not-a-member`: invite the
+ * app there first). `message` says each in a sentence.
+ */
+export class SlackChannelRefused extends Schema.TaggedError<SlackChannelRefused>()(
+  "SlackChannelRefused",
+  {
+    refusals: Schema.Array(
+      Schema.Struct({
+        channel: Schema.Literals(["growth", "alerts"]),
+        id: Schema.String,
+        reason: Schema.Literals(["not-found", "not-a-member"]),
+        /** Its name, when Slack listed it. */
+        name: Schema.NullOr(Schema.String),
+      }),
+    ),
+    message: Schema.String,
+  },
+  { httpApiStatus: 400 },
+) {}
+
+/**
+ * The deployment's settings an operator changes here. Under
+ * `/v1/settings`, which no public path is.
+ */
+export class SettingsGroup extends HttpApiGroup.make("settings")
+  .add(
+    HttpApiEndpoint.get("slack", "/settings/slack", {
+      success: OperatorSlackSettings,
+      error: unavailable,
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "Show the Slack app notices are posted as, the channels it can see, and the channels chosen",
+        description:
+          "Slack is asked each time, with the app's token, which never leaves the Worker. A Slack that cannot be asked is said in `app` and `channels`, not refused. `choice` is null until channels are chosen: nothing is posted to Slack until then. Not logged.",
+      }),
+    ),
+    HttpApiEndpoint.put("chooseSlack", "/settings/slack", {
+      payload: OperatorSlackChoiceRequest,
+      success: OperatorSlackChoice,
+      error: [
+        SlackNotSet,
+        SlackUnreachable,
+        SlackChannelRefused,
+        ...unavailable,
+      ],
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary: "Choose the Slack channels notices are posted to",
+        description:
+          "Slack is asked for the channels again first: one it does not list, or that the app is not in, is refused (400) and nothing is recorded. Then recorded in the operator log as `slack.channels`, and the notifier posts to them within 30 seconds. The notice of this change is the first posted to the new growth channel.",
+      }),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Settings",
+      description:
+        "The deployment's own settings that operators change here: where notices go in Slack.",
+    }),
+  ) {}
+
 /**
  * How operators may sign in to the control plane: whether a passkey can,
  * as the API Worker says of the deployment (`SignInMethods`). Mail is not
@@ -1474,6 +1669,7 @@ export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(UsageGroup)
   .add(CanaryGroup)
   .add(SecretsKeyGroup)
+  .add(SettingsGroup)
   .middleware(OperatorAuthentication)
   .add(OperatorSignInGroup)
   .annotateMerge(

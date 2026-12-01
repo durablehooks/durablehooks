@@ -1,8 +1,19 @@
 /**
  * The notifier's use case: a notice off the queue, posted to its channel.
- * It looks up what the notice needs (`NoticeFacts`), words it
+ * It reads which Slack channel that is (`ChannelChoices`, the operators'
+ * choice), looks up what the notice needs (`NoticeFacts`), words it
  * (`Wording.ts`), finds the thread it replies in (`Threading.ts`,
  * `Threads`) and posts it (`Slack`).
+ *
+ * - Nobody has chosen channels yet: nothing is posted, and the notice is
+ *   logged and dropped, as with no Slack. Notices are not kept for a
+ *   choice made later. The log line is at info level, so whoever reads the
+ *   Worker's logs sees why nothing reaches Slack.
+ * - The choice cannot be read: the notice fails, as the database may be
+ *   back soon, and the queue tries it again.
+ * - The notice that an operator chose channels reads the choice as it is
+ *   now, never as the notifier kept it, so it is posted where the new
+ *   choice says: that post is the confirmation the choice works.
  *
  * - A lookup that fails is logged, and the notice is worded without it:
  *   a notice that reads a little less well is worth more than none. A
@@ -21,11 +32,14 @@
  * an edit not made leaves the first message as it was. With no Slack,
  * nothing was posted, and nothing is kept.
  */
+import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Clock, Context, DateTime, Effect, Layer, Option } from "effect";
 import { Facts } from "../domain/Facts.ts";
 import { channelOf, type Notice } from "../domain/Notice.ts";
+import { channelIdOf, chooseAction } from "../domain/SlackChannels.ts";
 import { threadingOf } from "../domain/Threading.ts";
 import { messageOf, withNotes } from "../domain/Wording.ts";
+import { ChannelChoices } from "./ChannelChoices.ts";
 import { NoticeFacts } from "./NoticeFacts.ts";
 import { Slack, type SlackUnavailable } from "./Slack.ts";
 import { type Thread, Threads } from "./Threads.ts";
@@ -35,7 +49,7 @@ export class Announcer extends Context.Service<
   {
     readonly announce: (
       notice: Notice,
-    ) => Effect.Effect<void, SlackUnavailable>;
+    ) => Effect.Effect<void, SlackUnavailable | PersistenceError>;
   }
 >()("@durablehooks/notices/application/Announcer") {
   static readonly layer = Layer.effect(
@@ -44,6 +58,7 @@ export class Announcer extends Context.Service<
       const slack = yield* Slack;
       const lookups = yield* NoticeFacts;
       const threads = yield* Threads;
+      const choices = yield* ChannelChoices;
 
       /** A step after the post: its failure is logged, and passed over. */
       const passOver =
@@ -68,6 +83,18 @@ export class Announcer extends Context.Service<
           "durablehooks.notice.kind": notice._tag,
           "durablehooks.notice.channel": channel,
         });
+        const chosen = yield* notice._tag === "OperatorActed" &&
+        notice.action === chooseAction
+          ? choices.readNow
+          : choices.read;
+        if (Option.isNone(chosen)) {
+          yield* Effect.logInfo(
+            "no Slack channels are chosen (Settings, in the control plane); a notice was not posted",
+          ).pipe(Effect.annotateLogs("durablehooks.notice.kind", notice._tag));
+          return;
+        }
+        // Where this notice goes now.
+        const here = channelIdOf(chosen.value, channel);
         const facts = yield* lookups
           .factsFor(notice)
           .pipe(
@@ -79,19 +106,15 @@ export class Announcer extends Context.Service<
             ),
           );
         const threading = threadingOf(notice, facts);
-        // A thread kept in another channel than this notice's now (its
-        // setting changed since) is not replied in: the notice starts its
-        // own, where the settings send it.
-        const here = slack.channelId(channel);
+        // A thread kept in another channel than this notice's now (an
+        // operator chose another since) is not replied in: the notice
+        // starts its own, where the choice sends it.
         const thread: Option.Option<Thread> =
           threading.replyTo === null
             ? Option.none()
             : yield* threads.find(threading.replyTo).pipe(
                 Effect.map(
-                  Option.filter(
-                    (found) =>
-                      Option.isSome(here) && found.ref.channel === here.value,
-                  ),
+                  Option.filter((found) => found.ref.channel === here),
                 ),
                 Effect.catchCause((cause) =>
                   Effect.logWarning(
@@ -108,7 +131,7 @@ export class Announcer extends Context.Service<
         const message = messageOf(notice, facts);
         const posted = yield* slack
           .post(
-            channel,
+            here,
             message,
             Option.match(thread, {
               onNone: () => ({}),
@@ -121,7 +144,7 @@ export class Announcer extends Context.Service<
           .pipe(
             Effect.catchTag("SlackRejected", (rejected) =>
               Effect.logError(
-                "Slack refused a notice for good; it is dropped. Check the deployment's bot token, that the app is in the channel (/invite it), and the channel IDs.",
+                "Slack refused a notice for good; it is dropped. Check the deployment's bot token, that the app is in the channel (/invite it), and the channels chosen in the control plane.",
               ).pipe(
                 Effect.annotateLogs({
                   "durablehooks.notice.kind": notice._tag,

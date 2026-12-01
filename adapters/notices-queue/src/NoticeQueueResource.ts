@@ -20,17 +20,32 @@
  * It has no dead-letter queue: a notice that runs out of retries is logged
  * by the notifier and dropped (`apps/notifier/src/Messages.ts`). A notice
  * is worth a few tries over an hour, not keeping.
+ *
+ * CI sends to it too, from outside the stack: each deploy's start and end
+ * (`DeployStarted`, `DeployEnded`), over Cloudflare's API
+ * (`.github/workflows/deploy.yml`), which addresses a queue by its ID. CI
+ * finds the ID by the queue's name, so on `prod` the name is fixed
+ * (`prodName`) rather than Alchemy's, which ends in a random suffix. Every
+ * other stage keeps Alchemy's own, so two stages never share a queue.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { Notice } from "@durablehooks/notices/domain/Notice";
-import { Schema } from "effect";
+import { Stage } from "alchemy";
+import { Effect, Option, Schema } from "effect";
 
 /** The same jurisdiction as the stack's other queues and its databases. */
-const jurisdiction = "eu";
+const jurisdiction = "eu" as const;
 
-export const NoticeQueue = Cloudflare.Queues.Queue("NoticesEu", {
-  jurisdiction,
-});
+/** The queue's name on `prod`, which `deploy.yml` finds it by. */
+export const prodName = "durablehooks-notices";
+
+export const NoticeQueue = Cloudflare.Queues.Queue(
+  "NoticesEu",
+  Effect.map(Effect.serviceOption(Stage), (stage) => ({
+    jurisdiction,
+    ...(Option.contains(stage, "prod") ? { name: prodName } : {}),
+  })),
+);
 
 /** A notice as a message carries it: its JSON form. */
 export const NoticeMessage = Schema.toCodecJson(Notice);

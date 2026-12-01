@@ -35,15 +35,14 @@
  *   GitHub, and nobody sees it.
  * - The GitHub environment `production`, which only `main` may deploy
  *   from, and its secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
- * - The Slack app CI deploys with: its bot token, the secret
- *   `DURABLEHOOKS_SLACK_BOT_TOKEN`, and the IDs of its channels, the
- *   variables `DURABLEHOOKS_SLACK_CHANNEL` and, optionally,
- *   `DURABLEHOOKS_SLACK_ALERTS_CHANNEL`, on `production`, from the
- *   variables of the same names in the shell (`SlackInputs`), checked
- *   first. All are optional: one given is set, one not given is removed, so
- *   the run says the whole of it, and running the bootstrap without them
- *   turns Slack off at the next deploy. They are not protected (below),
- *   since removing them is what leaving them out asks.
+ * - The Slack app's bot token CI deploys with, the secret
+ *   `DURABLEHOOKS_SLACK_BOT_TOKEN` on `production`, from the variable of
+ *   the same name in the shell (`SlackInputs`), checked first. Optional:
+ *   given, it is set; not given, it is removed, so the run says the whole
+ *   of it, and running the bootstrap without it turns Slack off at the
+ *   next deploy. It is not protected (below), since removing it is what
+ *   leaving it out asks. Which channels notices go to is not here:
+ *   operators choose them in the control plane.
  *
  * Its state is in Cloudflare's state store, as `prod`'s is, so it is not
  * tied to one laptop: `bun alchemy state bootstrap --backend cloudflare` is
@@ -109,7 +108,7 @@ const repository = { owner: "durablehooks", repository: "durablehooks" };
 const usage = `${secretName}=you@example.com,them@example.com bun run bootstrap`;
 
 /** How to run it with Slack. */
-const usageWithSlack = `${SlackInputs.tokenName}=xoxb-... ${SlackInputs.channelName}=C... ${usage}`;
+const usageWithSlack = `${SlackInputs.tokenName}=xoxb-... ${usage}`;
 
 /** The workspace root, where Bun looks for `.env` files. */
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -176,28 +175,20 @@ const operators = Effect.gen(function* () {
 });
 
 /**
- * The Slack app's token and channels, from the shell and never from a
- * file, as the list is, and checked (`SlackInputs`). None is no Slack.
+ * The Slack app's token, from the shell and never from a file, as the
+ * list is, and checked (`SlackInputs`). None is no Slack.
  */
 const slack = Effect.gen(function* () {
-  for (const name of [
-    SlackInputs.tokenName,
-    SlackInputs.channelName,
-    SlackInputs.alertsChannelName,
-  ]) {
-    yield* notFromAFile(name, usageWithSlack);
-  }
+  yield* notFromAFile(SlackInputs.tokenName, usageWithSlack);
   const decoded = SlackInputs.decode({
     token: yield* fromShell(SlackInputs.tokenName),
-    channel: yield* fromShell(SlackInputs.channelName),
-    alertsChannel: yield* fromShell(SlackInputs.alertsChannelName),
   });
   if (Result.isFailure(decoded)) {
     return yield* Effect.die(
       new Error(
         [
           decoded.failure,
-          "Give the app's bot token and the channel's ID, or leave all three unset for no Slack, and run the bootstrap again:",
+          "Give the app's bot token, or leave it unset for no Slack, and run the bootstrap again:",
           `  ${usageWithSlack}`,
           "Nothing was changed.",
         ].join("\n"),
@@ -290,8 +281,10 @@ export default Alchemy.Stack(
     });
 
     // Set when given, and removed when not: a resource left out of a run is
-    // deleted, which is why these three are not protected. The token is a
-    // secret; the channels' IDs are not, and are variables.
+    // deleted, which is why it is not protected. The channels are not
+    // here: operators choose them in the control plane. The two variables
+    // that once named them are gone from this stack, so a run deletes them
+    // if an earlier one made them.
     if (Option.isSome(app.token)) {
       yield* GitHub.Secret("SlackBotToken", {
         ...repository,
@@ -300,28 +293,12 @@ export default Alchemy.Stack(
         value: app.token.value,
       }).pipe(Alchemy.RemovalPolicy.destroy());
     }
-    const slackVariables = [
-      ["SlackChannel", SlackInputs.channelName, app.channel],
-      ["SlackAlertsChannel", SlackInputs.alertsChannelName, app.alertsChannel],
-    ] as const;
-    for (const [id, name, value] of slackVariables) {
-      if (Option.isSome(value)) {
-        yield* GitHub.Variable(id, {
-          ...repository,
-          environment: production,
-          name,
-          value: value.value,
-        }).pipe(Alchemy.RemovalPolicy.destroy());
-      }
-    }
 
     return {
       ciToken: token.name,
       environment: production.htmlUrl,
       slack: Option.isSome(app.token)
-        ? Option.isSome(app.alertsChannel)
-          ? "set, with alerts apart"
-          : "set"
+        ? "set: choose its channels in the control plane, under Settings"
         : "not set: notices are not posted",
     };
   }).pipe(Alchemy.RemovalPolicy.protect()),

@@ -88,6 +88,15 @@
  *   `resealSecrets` on the objects). Only versions, fingerprints, counts
  *   and identifiers cross, copied into the admin contract by
  *   `SecretsKeyView.ts`; each page is in the operator log.
+ * - **Slack.** On a deployment with the Slack app's token
+ *   (`DURABLEHOOKS_SLACK_BOT_TOKEN`), operators are shown which workspace
+ *   and bot it is and the channels it can see, asked of Slack each time
+ *   (`SlackWorkspaceApi`), and choose the channels notices are posted to.
+ *   The choice is checked against what Slack lists, then written to the
+ *   control database (`notice_channels`) inside the operator log
+ *   (`SlackSettingsView.ts`); the notifier reads it from there. This Worker
+ *   never posts: the token is here only to list, and goes nowhere but
+ *   Slack's `Authorization` header.
  * - **Its app.** The control plane's single-page app, built from
  *   `apps/web/src/admin` into `apps/web/dist-admin`, is this Worker's static
  *   assets, served before it runs: `/assets/admin.js` and
@@ -112,6 +121,10 @@ import {
   OperatorAuthentication,
   OperatorEnvironment,
   OperatorSignInMethods,
+  OperatorSlackSettings,
+  SlackChannelRefused,
+  SlackNotSet,
+  SlackUnreachable,
   overviewDeadLetters,
   overviewStorage,
   overviewWorkspaces,
@@ -125,6 +138,7 @@ import {
 } from "@durablehooks/api/Api";
 import { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
 import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
+import * as ChannelChoicesD1 from "@durablehooks/d1/ChannelChoicesD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as TransientFailure from "@durablehooks/d1/TransientFailure";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
@@ -140,6 +154,15 @@ import * as SignUpAllowlistRepositoryD1 from "@durablehooks/d1/SignUpAllowlistRe
 import * as WorkspaceDirectoryRepositoryD1 from "@durablehooks/d1/WorkspaceDirectoryRepositoryD1";
 import * as AccountMailer from "@durablehooks/email/AccountMailer";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
+import { ChannelChoices } from "@durablehooks/notices/application/ChannelChoices";
+import { SlackWorkspace } from "@durablehooks/notices/application/SlackWorkspace";
+import {
+  ChannelChoice,
+  check as checkChoice,
+  refusalWords,
+} from "@durablehooks/notices/domain/SlackChannels";
+import * as SlackSettings from "@durablehooks/slack/SlackSettings";
+import * as SlackWorkspaceApi from "@durablehooks/slack/SlackWorkspaceApi";
 import * as CachedOperatorList from "@durablehooks/secrets-store/CachedOperatorList";
 import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
 import {
@@ -193,6 +216,7 @@ import {
   Layer,
   Option,
   Predicate,
+  Result,
   Schema,
 } from "effect";
 import { SecureRandom } from "effect/crypto";
@@ -218,6 +242,7 @@ import * as DashboardOrigin from "./DashboardOrigin.ts";
 import * as OperatorView from "./OperatorView.ts";
 import * as SameOrigin from "./SameOrigin.ts";
 import * as SecretsKeyView from "./SecretsKeyView.ts";
+import * as SlackSettingsView from "./SlackSettingsView.ts";
 import * as SignIn from "./SignIn.ts";
 import * as UsageView from "./UsageView.ts";
 
@@ -433,6 +458,31 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       ),
     );
     const usage = yield* UsageDatabaseResource.bind;
+    // The Slack app's token, read here, where Alchemy binds it: only to ask
+    // Slack which channels the app can see. None is no Slack.
+    const slackWorkspace = yield* Option.match(yield* SlackSettings.settings, {
+      onNone: () => Effect.succeedNone,
+      onSome: (settings) =>
+        Effect.gen(function* () {
+          return Option.some(yield* SlackWorkspace);
+        }).pipe(
+          Effect.provide(
+            SlackWorkspaceApi.layer(settings).pipe(
+              Layer.provide(FetchHttpClient.layer),
+            ),
+          ),
+        ),
+    });
+    // The channels chosen, read and written as they are now: no cache here.
+    const channelChoices = yield* Effect.gen(function* () {
+      return yield* ChannelChoices;
+    }).pipe(
+      Effect.provide(
+        ChannelChoicesD1.layer.pipe(
+          Layer.provide(Layer.succeed(ControlDatabase, db)),
+        ),
+      ),
+    );
 
     // The ledger and its reads, and the directory's rows, built here once
     // per isolate. The ledger asks the directory for a workspace only for
@@ -1112,6 +1162,103 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           ),
     );
 
+    // Slack: a read of the app, its channels and the choice (not logged),
+    // and a choice, checked against what Slack lists, then logged.
+    const settingsGroup = HttpApiBuilder.group(
+      AdminApi,
+      "settings",
+      (handlers) =>
+        handlers
+          .handle("slack", () =>
+            asOperator(() =>
+              Effect.gen(function* () {
+                const chosen = Option.getOrNull(
+                  Option.map(
+                    yield* channelChoices.read,
+                    SlackSettingsView.choice,
+                  ),
+                );
+                if (Option.isNone(slackWorkspace)) {
+                  return new OperatorSlackSettings({
+                    app: { _tag: "NotSet" },
+                    channels: { _tag: "NotAsked" },
+                    choice: chosen,
+                  });
+                }
+                const [identity, listing] = yield* Effect.all(
+                  [
+                    Effect.result(slackWorkspace.value.identity),
+                    Effect.result(slackWorkspace.value.channels),
+                  ],
+                  { concurrency: 2 },
+                );
+                return new OperatorSlackSettings({
+                  app: Result.isSuccess(identity)
+                    ? SlackSettingsView.connected(identity.success)
+                    : {
+                        _tag: "Failed",
+                        problem: SlackSettingsView.problemOf(identity.failure),
+                      },
+                  channels: Result.isSuccess(listing)
+                    ? SlackSettingsView.listed(listing.success)
+                    : {
+                        _tag: "Failed",
+                        problem: SlackSettingsView.problemOf(listing.failure),
+                      },
+                  choice: chosen,
+                });
+              }),
+            ),
+          )
+          .handle("chooseSlack", ({ payload }) =>
+            asOperator((operator) =>
+              Effect.gen(function* () {
+                if (Option.isNone(slackWorkspace)) {
+                  return yield* new SlackNotSet({
+                    message:
+                      "This deployment has no Slack app's token. Run the bootstrap with DURABLEHOOKS_SLACK_BOT_TOKEN, then deploy.",
+                  });
+                }
+                const listing = yield* slackWorkspace.value.channels.pipe(
+                  Effect.mapError((error) => {
+                    const problem = SlackSettingsView.problemOf(error);
+                    return new SlackUnreachable({
+                      problem,
+                      message: SlackSettingsView.problemWords(problem),
+                    });
+                  }),
+                );
+                const checked = checkChoice(listing, {
+                  growth: payload.growth,
+                  alerts: payload.alerts,
+                });
+                if (checked._tag === "Refused") {
+                  return yield* new SlackChannelRefused({
+                    refusals: checked.refusals,
+                    message: checked.refusals.map(refusalWords).join(" "),
+                  });
+                }
+                const chosen = new ChannelChoice({
+                  growth: checked.growth,
+                  alerts: checked.alerts,
+                  at: yield* DateTime.now,
+                  by: operator.email,
+                });
+                yield* operatorLog.record(
+                  {
+                    operator,
+                    action: SlackSettingsView.choiceAction,
+                    target: SlackSettingsView.choiceTarget(chosen),
+                    reason: payload.reason,
+                  },
+                  channelChoices.choose(chosen),
+                );
+                return SlackSettingsView.choice(chosen);
+              }),
+            ),
+          ),
+    );
+
     /** The window a usage read covers, and its range now. */
     const usageRange = (window: UsageWindow.UsageWindow | undefined) =>
       Effect.map(DateTime.now, (now) => {
@@ -1552,6 +1699,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           usageGroup,
           canaryGroup,
           secretsKeyGroup,
+          settingsGroup,
           operatorSignIn,
         ]),
         Layer.provide(AuthenticationLive),

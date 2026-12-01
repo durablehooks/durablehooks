@@ -22,6 +22,8 @@ import {
   StorageNearLimit,
 } from "../src/domain/Found.ts";
 import {
+  DeployEnded,
+  DeployStarted,
   Digest,
   ErrorsRolledUp,
   Finding,
@@ -313,5 +315,42 @@ describe("withNotes", () => {
       new Context({ elements: ["2 earlier notes…"] }),
       ...notes.slice(2).map((note) => new Context({ elements: [note] })),
     ]);
+  });
+});
+
+describe("a deploy's thread", () => {
+  const deploy = {
+    stage: "prod",
+    runId: "42",
+    runUrl: "https://github.com/durablehooks/durablehooks/actions/runs/42",
+    commit: "3f9c2a1",
+    subject: "Fix the pager",
+    actor: "ada",
+    at,
+  };
+
+  test("its start starts it; its end replies, notes the outcome and closes it, shown in the channel unless it succeeded", () => {
+    expect(threadingOf(new DeployStarted(deploy), Facts.none)).toEqual({
+      ...alone,
+      anchors: ["deploy:42"],
+    });
+    for (const [outcome, broadcast, note] of [
+      ["succeeded", false, "Deployed at 2026-12-01 10:10 UTC"],
+      ["failed", true, "Failed to deploy at 2026-12-01 10:10 UTC"],
+      ["skipped", true, "Not deployed at 2026-12-01 10:10 UTC"],
+    ] as const) {
+      expect(
+        threadingOf(
+          new DeployEnded({ ...deploy, outcome, hint: null }),
+          Facts.none,
+        ),
+      ).toEqual({
+        ...alone,
+        replyTo: "deploy:42",
+        broadcast,
+        note,
+        closes: true,
+      });
+    }
   });
 });

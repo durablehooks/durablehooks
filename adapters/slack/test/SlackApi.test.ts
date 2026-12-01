@@ -1,8 +1,7 @@
 /**
  * The Slack adapter against a server on this machine standing in for
  * Slack's Web API: what it sends to `chat.postMessage` and `chat.update`,
- * with the bot token as a bearer token and to which channel each notice
- * goes; a reply in a thread and a broadcast one; where a posted message
+ * with the bot token as a bearer token and to the channel named; a reply in a thread and a broadcast one; where a posted message
  * is, from Slack's answer; and how each answer is sorted, into done, try
  * again (`SlackUnavailable`) or dropped (`SlackRejected`), with the token
  * in no failure. And with no settings, nothing is posted at all.
@@ -14,7 +13,6 @@ import {
   SlackRejected,
   SlackUnavailable,
 } from "@durablehooks/notices/application/Slack";
-import type { Channel } from "@durablehooks/notices/domain/Channel";
 import { Facts } from "@durablehooks/notices/domain/Facts";
 import { SignedUp } from "@durablehooks/notices/domain/Notice";
 import {
@@ -106,8 +104,6 @@ const settings = (
   Option.some({
     token: Redacted.make(token),
     apiUrl: new URL(`http://127.0.0.1:${server.port}/api/`),
-    growth,
-    alerts,
     ...values,
   });
 
@@ -165,14 +161,14 @@ const using = <A, E>(
 const post = (
   given: Option.Option<SlackSettings.Settings>,
   options: {
-    readonly channel?: Channel;
+    readonly channel?: string;
     readonly post?: PostOptions;
     readonly answering?: (seen: Seen) => Response;
   } = {},
 ) =>
   using(
     given,
-    (slack) => slack.post(options.channel ?? "growth", message, options.post),
+    (slack) => slack.post(options.channel ?? growth, message, options.post),
     options.answering,
   );
 
@@ -222,11 +218,11 @@ describe("SlackApi", () => {
       }),
   );
 
-  it.live("posts each channel to its own Slack channel", () =>
+  it.live("posts to the Slack channel it is given", () =>
     Effect.gen(function* () {
-      yield* post(settings(), { channel: "growth" });
+      yield* post(settings(), { channel: growth });
       const toGrowth = seen.map((call) => call.body["channel"]);
-      yield* post(settings(), { channel: "alerts" });
+      yield* post(settings(), { channel: alerts });
       const toAlerts = seen.map((call) => call.body["channel"]);
 
       expect([toGrowth, toAlerts]).toEqual([[growth], [alerts]]);
@@ -243,12 +239,12 @@ describe("SlackApi", () => {
         });
 
         const reply = yield* post(settings(), {
-          channel: "growth",
+          channel: growth,
           post: { thread },
         });
         const quiet = seen[0]?.body;
         yield* post(settings(), {
-          channel: "growth",
+          channel: growth,
           post: { thread, broadcast: true },
         });
         const loud = seen[0]?.body;
@@ -459,7 +455,7 @@ describe("SlackApi", () => {
     Effect.gen(function* () {
       const fiber = yield* Effect.gen(function* () {
         const slack = yield* Slack;
-        return yield* Effect.result(slack.post("growth", message));
+        return yield* Effect.result(slack.post(growth, message));
       }).pipe(
         Effect.provide(SlackApi.layer(settings())),
         Effect.provide(neverAnswers),

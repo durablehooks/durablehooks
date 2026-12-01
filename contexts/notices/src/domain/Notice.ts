@@ -320,6 +320,67 @@ export class ErrorsRolledUp extends Schema.TaggedClass<ErrorsRolledUp>()(
   },
 ) {}
 
+/**
+ * The commit a deploy is of, and its run: what CI knows of it. The subject
+ * (the commit message's first line) and who pushed it are text a person
+ * chose, escaped like any name when worded.
+ */
+const deployFields = {
+  /** The stage deployed: `prod`. */
+  stage: Schema.NonEmptyString,
+  /** The workflow run's ID, which a deploy's two notices share. */
+  runId: Schema.NonEmptyString,
+  /** The run's page on GitHub. */
+  runUrl: Schema.NonEmptyString,
+  /** The commit's short SHA. */
+  commit: Schema.NonEmptyString,
+  /** The first line of its message. */
+  subject: Schema.String,
+  /** Who pushed it, by their GitHub login. */
+  actor: Schema.String,
+  at: Schema.DateTimeUtc,
+};
+
+/**
+ * A deploy has started. Sent by CI (`.github/workflows/deploy.yml`) to the
+ * notices queue over Cloudflare's API, in this JSON form, so CI needs
+ * neither Slack's token nor a channel: the notifier holds both.
+ */
+export class DeployStarted extends Schema.TaggedClass<DeployStarted>()(
+  "DeployStarted",
+  deployFields,
+) {}
+
+/**
+ * How a deploy ended: deployed (`succeeded`), the deploy itself failed
+ * (`failed`), or it never ran, since an earlier step failed or the run was
+ * cancelled (`skipped`).
+ */
+export const DeployOutcome = Schema.Literals([
+  "succeeded",
+  "failed",
+  "skipped",
+]);
+export type DeployOutcome = typeof DeployOutcome.Type;
+
+/**
+ * What a failed deploy's output suggests: Cloudflare refused part of it
+ * (a 403, an authentication error), so CI's token may lack a permission
+ * the stack now needs.
+ */
+export const DeployHint = Schema.Literals(["cloudflare-refused"]);
+export type DeployHint = typeof DeployHint.Type;
+
+/** A deploy has ended. Sent by CI, as `DeployStarted` is. */
+export class DeployEnded extends Schema.TaggedClass<DeployEnded>()(
+  "DeployEnded",
+  {
+    ...deployFields,
+    outcome: DeployOutcome,
+    hint: Schema.NullOr(DeployHint),
+  },
+) {}
+
 export const Notice = Schema.Union([
   SignedUp,
   WorkspaceCreated,
@@ -334,6 +395,8 @@ export const Notice = Schema.Union([
   ErrorsSeen,
   NewErrors,
   ErrorsRolledUp,
+  DeployStarted,
+  DeployEnded,
 ]);
 export type Notice = typeof Notice.Type;
 
@@ -348,6 +411,8 @@ export const channelOf = (notice: Notice): Channel => {
     case "OperatorActed":
     case "OperatorSignedIn":
     case "Digest":
+    case "DeployStarted":
+    case "DeployEnded":
       return "growth";
     case "Finding":
     case "Recovered":

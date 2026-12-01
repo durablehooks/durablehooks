@@ -1,13 +1,24 @@
-# The Slack app the notifier posts notices as (docs/notices.md, "Settings").
-# In Slack: api.slack.com/apps, Create New App, From a manifest, pick the
-# workspace, and paste this file. Then install it to the workspace, copy
-# its Bot User OAuth Token (xoxb-...), and invite it to each channel it
-# posts to (/invite @Durablehooks).
+# The Slack app the notifier posts notices as (docs/notices.md, "Making the
+# app"). In Slack: api.slack.com/apps, Create New App, From a manifest, pick
+# the workspace, and paste this file. Then install it to the workspace, copy
+# its Bot User OAuth Token (xoxb-...), invite it to each channel it posts to
+# (/invite @Durablehooks), and choose those channels in the control plane,
+# under Settings.
 #
-# It has one scope, chat:write: it posts messages, and edits only its own.
-# It reads nothing, receives no events and offers no buttons, so it has no
-# address Slack calls, and it goes only where it is invited. Acme, the
-# canary, does not use it: it keeps an incoming webhook of its own.
+# Three scopes:
+#   chat:write     it posts messages, and edits only its own.
+#   channels:read  the control plane lists the public channels it can see,
+#                  and whether it is in each, to choose from
+#                  (conversations.list).
+#   groups:read    the same for private channels, which it sees only once
+#                  invited.
+# It reads no messages, receives no events and offers no buttons, so it has
+# no address Slack calls, and it posts only where it is invited. An app
+# installed with fewer scopes must be reinstalled after this file changes:
+# in the app's settings, OAuth & Permissions, Reinstall to Workspace; if
+# Slack shows another Bot User OAuth Token after, run the bootstrap with it.
+# Acme, the canary, does not use it: it keeps an
+# incoming webhook of its own.
 display_information:
   name: Durablehooks
   description: Tells whoever runs Durablehooks who signed up, what operators did, and what broke.
@@ -19,6 +30,8 @@ oauth_config:
   scopes:
     bot:
       - chat:write
+      - channels:read
+      - groups:read
 settings:
   org_deploy_enabled: false
   socket_mode_enabled: false

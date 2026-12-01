@@ -18,9 +18,11 @@ Tail Worker of every other Worker (`ErrorsSeen`, `NewErrors`,
 `ErrorsRolledUp`). Slice 6: what Acme, the canary, says itself ("Acme's
 own", below). Slice 7: a Slack app in place of incoming webhooks, whose
 port can reply in a thread and edit a message. Slice 8: threads, kept in
-`notice_threads` ("Threads", below). Checked by the unit tests beside each
-package and by `test/integration/notices.test.ts`, against a stand-in for
-Slack (and one for the canary).
+`notice_threads` ("Threads", below). Slice 9: the channels chosen in the
+control plane, kept in `notice_channels`, and each deploy's line told
+through the notifier (`DeployStarted`, `DeployEnded`). Checked by the unit
+tests beside each package and by `test/integration/notices.test.ts`,
+against a stand-in for Slack (and one for the canary).
 
 ## Shape
 
@@ -32,9 +34,15 @@ A notice is data, not text. `contexts/notices` holds:
   of what the notifier looked up for it (`Facts`).
 - `application/Notices.ts`: the port producers send through. It never
   fails.
-- `application/Slack.ts`: the port the notifier posts through, and its
-  two failures: `SlackUnavailable` (tried again) and `SlackRejected`
-  (dropped).
+- `application/Slack.ts`: the port the notifier posts through, to a
+  Slack channel by its ID, and its two failures: `SlackUnavailable`
+  (tried again) and `SlackRejected` (dropped).
+- `domain/SlackChannels.ts`, `application/ChannelChoices.ts` and
+  `application/SlackWorkspace.ts`: the channels operators chose, where
+  each notice goes under that choice and which channels may be chosen;
+  the port to the choice kept; and the port the control plane asks Slack
+  through for the app's workspace and channels ("Channels and settings",
+  below).
 - `application/Announcer.ts`: the notifier's use case: look up, word,
   find the thread, post, and keep the thread.
 - `domain/Threading.ts` and `application/Threads.ts`: which notices are
@@ -56,8 +64,9 @@ Producers never call Slack. They put the notice on the notices queue
 takes it off, looks up what it needs in the control database through
 tenancy's ports, words it and posts it (`adapters/slack`). So a request
 never waits on Slack, an environment's object still makes no outgoing
-calls, retries come from the queue, and only one Worker holds the Slack
-app's token.
+calls, retries come from the queue, and only one Worker posts with the
+Slack app's token (the admin Worker holds it too, only to list channels
+for the control plane).
 
 ## The queue
 
@@ -97,7 +106,7 @@ JSON form (`Schema.toCodecJson(Notice)`).
 Two channels:
 
 - `growth`: sign-ups, new workspaces, an environment's milestones, what
-  operators did, and the daily digest. Read when convenient.
+  operators did, the daily digest, and each deploy. Read when convenient.
 - `alerts`: the scheduled checks' findings, and when one is over; and
   the errors the other Workers have. Read now.
 
@@ -108,57 +117,95 @@ because Slack answers a post with where the message is (its channel and
 `ts`), which is what a reply in its thread, or an edit of it, needs; a
 webhook answers only `ok`.
 
-Three settings, read by the notifier and nowhere else, bound to it as
-secrets:
+**The token** is the one setting, and the only credential:
+`DURABLEHOOKS_SLACK_BOT_TOKEN`, the app's Bot User OAuth Token,
+`xoxb-...`. It changes only when the app is reinstalled. The bootstrap
+stack sets it as a secret of the GitHub environment `production` from the
+shell it runs in, or removes it when not given, and the deploy passes it
+to the stack (CONTRIBUTING.md, "Slack"), which binds it, as a secret, to
+two Workers:
 
-- `DURABLEHOOKS_SLACK_BOT_TOKEN`: the app's Bot User OAuth Token,
-  `xoxb-...`.
-- `DURABLEHOOKS_SLACK_CHANNEL`: the ID of the channel for everything
-  (`C...`, or `G...` for an old private channel).
-- `DURABLEHOOKS_SLACK_ALERTS_CHANNEL`: optional, the ID of the channel
-  alerts go to instead. Unset, they go to the first.
+- the notifier, which posts with it;
+- the admin Worker, which asks Slack which workspace and bot it is
+  (`auth.test`) and which channels it can see (`conversations.list`), so
+  operators choose from a list (`adapters/slack/src/SlackWorkspaceApi.ts`).
+  It never posts.
 
-Neither the token nor a channel set is no Slack: the notifier logs what it
-would have posted, at debug level, and acknowledges it. That is the case
-under `alchemy dev`, in every test that does not stand in for Slack, and
-on a deployment without the settings. The token without a channel, a
-channel without the token, and the alerts channel alone are refused. So
-are a user token (`xoxp-`) and an app-level token (`xapp-`), each with
-what to give instead, and a channel given by its name (`#growth`), with
-where to find its ID. A value that will not do stops the stack when it is
-planned, without repeating the token, which is the app's credential: it
-goes to Slack in the `Authorization` header and nowhere else, and the
-HTTP client's span and trace context are off for these requests. A fourth
-setting, `DURABLEHOOKS_SLACK_API_URL`, is only for the tests, which stand
-in for Slack's Web API on this machine: it may only be `localhost` or
-`127.0.0.1`, so the token is never sent anywhere but Slack.
+No token is no Slack: the notifier logs what it would have posted, at
+debug level, and acknowledges it, and the control plane says the app is
+not set. That is the case under `alchemy dev`, in every test that does not
+stand in for Slack, and on a deployment without the token. A user token
+(`xoxp-`) or an app-level token (`xapp-`) is refused, with what to give
+instead; a value that will not do stops the stack when it is planned,
+without repeating the token. It goes to Slack in the `Authorization` header
+and nowhere else, and the HTTP client's span and trace context are off for
+these requests. A second setting, `DURABLEHOOKS_SLACK_API_URL`, is only for
+the tests, which stand in for Slack's Web API on this machine: it may only
+be `localhost` or `127.0.0.1`, so the token is never sent anywhere but
+Slack.
 
-Deployed, the bootstrap stack sets the token as a secret of the GitHub
-environment `production` and the two channels as its variables (an ID is
-no credential), from the shell it runs in, or removes each one not given,
-and `deploy.yml` passes all three to the stack (CONTRIBUTING.md, "Slack").
+**The channels** are chosen by an operator in the control plane, under
+Settings, and changed there, with no bootstrap and no deploy. The admin
+API's `GET /v1/settings/slack` answers the app (which workspace and bot,
+or why Slack could not say: unreachable, or refused, as an app without the
+read scopes is with `missing_scope`), the channels it can see (public and
+private, not archived, by name, each with whether the app is in it; at
+most a thousand, five pages of 200, and it says when there were more), and
+the choice. `PUT /v1/settings/slack` takes the growth channel's ID, the
+alerts channel's or none (alerts then go to the growth channel), and a
+reason. It asks Slack for the channels again first, and refuses (400,
+saying which and why) one Slack does not list (it does not exist, is
+archived, or is private without the app in it) or one the app is not in:
+invite the app there first. Then it writes the choice inside the operator
+log, as `slack.channels`, so the operator audit tells it (below).
+
+The choice is the service's own setting, so it is kept in the control
+database, `notice_channels` (`adapters/d1/src/ChannelChoicesD1.ts`): one
+row, each channel by its ID (which stays the same when the channel is
+renamed) and its name when chosen, when it was chosen and by whom. The
+notifier reads it through a cache that keeps a finished answer for 30
+seconds (`CachedChannelChoices.ts`), so a change is used within half a
+minute. With nothing chosen, nothing is posted: the notifier logs, at
+info level, that no channels are chosen, and acknowledges the notice. A
+notice from before the choice is not kept for it. A choice that cannot be
+read fails the notice, which the queue tries again, as it does a Slack
+that cannot take it now: the database may be back soon. The notice that
+channels were chosen reads the choice as it is now, past the cache, so it
+is the first posted where the choice says: that post is the sign the new
+channels work.
 
 ### Making the app
 
 The app is described by a manifest, checked in at
 [slack-app.yaml](slack-app.yaml): its name, Durablehooks, a bot user, and
-one scope, `chat:write`. Nothing else: it subscribes to no events and has
-no interactivity, so Slack never calls it and it has no address of its
-own.
+three scopes. Nothing else: it subscribes to no events and has no
+interactivity, so Slack never calls it and it has no address of its own.
+
+- `chat:write`: it posts, and edits its own messages.
+- `channels:read`: the control plane lists the public channels it can
+  see, and whether it is in each (`conversations.list`).
+- `groups:read`: the same for private channels, which it sees only once
+  invited.
+
+`auth.test`, which names the workspace and the bot, needs no scope.
 
 1. In Slack, open api.slack.com/apps, choose Create New App, then From a
    manifest, pick the workspace, and paste `docs/slack-app.yaml`.
 2. Install it to the workspace.
 3. Copy its Bot User OAuth Token, from OAuth & Permissions: that is
-   `DURABLEHOOKS_SLACK_BOT_TOKEN`.
-4. In each channel it posts to, `/invite @Durablehooks`.
-5. Copy each channel's ID: open the channel's details, and it is at the
-   bottom.
+   `DURABLEHOOKS_SLACK_BOT_TOKEN`. Run the bootstrap with it, and deploy.
+4. In each channel it should post to, `/invite @Durablehooks`.
+5. In the control plane, under Settings, choose the growth channel and,
+   if alerts should go elsewhere, the alerts channel.
 
-Only `chat:write`, because posting, and editing its own messages, is all
-the notifier does. The app reads nothing in the workspace, and goes only
-where it is invited: a token that leaks can post as Durablehooks in those
-channels, and nothing more.
+An app made from the manifest before it had the two read scopes lists no
+channels (Slack answers `missing_scope`, which the Settings screen says):
+paste the manifest again, and in OAuth & Permissions choose Reinstall to
+Workspace. If Slack shows another token after, run the bootstrap with it.
+
+The app reads no messages, and posts only where it is invited: a token
+that leaks can post as Durablehooks in those channels, and list the names
+of the channels it can see, and nothing more.
 
 Acme, the canary, keeps an incoming webhook of its own
 (`ACME_SLACK_WEBHOOK_URL`, "Acme's own", below), and never this app's
@@ -204,6 +251,8 @@ no bare address there is made a link either, and no link is unfurled
 | `ErrorsSeen`       | The notifier's `tail()` handler, through the queue (`apps/notifier/src/Tail.ts`)                  | Another Worker's invocation had an error; never posted as it is     | alerts  | Not posted            |
 | `NewErrors`        | The notifier's queue consumer, posted directly (`ErrorAlerts.seen`)                               | An error's signature is new, or silent for six hours before         | alerts  | Once per signature    |
 | `ErrorsRolledUp`   | The notifier, on its hourly cron trigger, posted directly (`ErrorAlerts.rollUp`)                  | Signatures already said kept happening                              | alerts  | Hourly, while they do |
+| `DeployStarted`    | CI, `.github/workflows/deploy.yml`, through the queue over Cloudflare's API                       | A deploy of `prod` starts                                           | growth  | Each one              |
+| `DeployEnded`      | CI, as `DeployStarted`                                                                            | A deploy of `prod` has ended, however it ended                      | growth  | Each one              |
 
 ### `SignedUp`
 
@@ -365,7 +414,8 @@ key's environment (`ApiKeyRepository.findById`), a workspace's name. A
 thing the directory no longer has (an environment just deleted) is named
 by the log's label or identifier. A sign-up address is its own name, and
 a run of the canary (`canary.run`) the scenarios it asked for, or "every
-scenario". Re-encrypting every environment's secrets under the sealing
+scenario", and a choice of Slack's channels (`slack.channels`) the names
+the log kept ("#growth, alerts to #alerts"). Re-encrypting every environment's secrets under the sealing
 key (`secrets-key.reseal`) names no target, and the log records it a
 page of the walk at a time, so a walk is told once per page, each with
 the same reason. And
@@ -758,6 +808,8 @@ thread's first message, and whether it closes the thread.
 | `Recovered`                                      | `finding:<key>`                                                   |                                          | Yes                  | "Over at 2026-12-01 10:10 UTC, after 50 minutes"                     | Yes    |
 | `NewErrors`                                      |                                                                   | `error:<signature>`, each error it lists |                      |                                                                      |        |
 | `ErrorsRolledUp`                                 | its `thread`                                                      |                                          | No                   |                                                                      |        |
+| `DeployStarted`                                  |                                                                   | `deploy:<runId>`                         |                      |                                                                      |        |
+| `DeployEnded`                                    | `deploy:<runId>`                                                  |                                          | Unless it succeeded  | "Deployed at 2026-12-01 12:04 UTC" (or "Failed to deploy at …")      | Yes    |
 | `Digest`, `OperatorActed`, `OperatorSignedIn`    |                                                                   |                                          |                      |                                                                      |        |
 
 So a person's sign-up is the first message of their thread. The workspace
@@ -803,9 +855,10 @@ method is one statement, a list of keys sent as one JSON value read with
 
 1. Finds the thread it replies in, if any. A lookup that fails is
    logged, and the notice is a message of its own. So is one whose
-   thread is in another channel than the settings name for it now (the
-   setting changed since): it is posted there instead, and the keys it is
-   kept under move to it, so nothing more goes to the channel left.
+   thread is in another channel than the operators' choice names for it
+   now (they chose another since): it is posted there instead, and the
+   keys it is kept under move to it, so nothing more goes to the channel
+   left.
 2. Posts it, as a reply when the thread was found. `SlackUnavailable`
    fails, as ever, so the queue tries again.
 3. Once posted: keeps its keys (on the thread it replied in, or on itself
@@ -838,6 +891,10 @@ forgets its key at once, and an error forgotten forgets its own.
   may miss the other's until the next note.
 - Slack takes about one message a second in a channel. A roll-up of errors
   in many threads is that many posts, made one after another.
+- A deploy that changes the notifier may have its `DeployStarted` taken
+  off the queue by the notifier it replaces, which does not know the kind,
+  logs it as not a notice and drops it. Its `DeployEnded` is then a
+  message of its own. Rare, and nothing is lost but the thread.
 
 ## Acme's own
 
@@ -907,27 +964,51 @@ model of the service and a stand-in for Slack.
 
 ## The deploy's own line
 
-`.github/workflows/deploy.yml` posts one message per deploy of `prod` to
-`DURABLEHOOKS_SLACK_CHANNEL`, as the Slack app, when the token and the
-channel are set, whatever happened. Before the deploy, "Tell Slack the
-deploy started" posts `Deploying prod`, with the short commit, its
-message's first line, who pushed it and a link to the run, and keeps
-where that message is (`channel`, `ts`) as its outputs. After it, "Tell
-Slack how it ended" edits that message (`chat.update`) to `prod
-deployed`, `prod failed to deploy`, or `prod was not deployed` (an
-earlier step failed, or the run was cancelled), or posts a new message if
-the first step left none. An edit notifies nobody, so when the deploy did
-not succeed the same line is also posted as a reply in the message's
-thread, shown in the channel too (`reply_broadcast`). When the deploy
-failed and its output shows Cloudflare refusing it (a 403, an
-authentication error), the line adds that CI's token may lack a
-permission and the bootstrap may need running
-(`bootstrap/src/CiDeployToken.ts`). The JSON is built with `jq` from
-environment variables, so a commit message cannot become a command; the
-token is sent in a header; Slack's `.ok` is read from its answer, since
-it refuses with a 200; and neither step ever fails the job. It does not
-go through the notifier: a deploy that failed may have no notifier to go
-through.
+Each deploy of `prod` is one message in the growth channel, posted as it
+starts and edited to how it ended. CI does not post it: it holds neither
+Slack's token nor a channel, so a channel changed in the control plane
+needs nothing from GitHub. `.github/workflows/deploy.yml` puts two notices
+on the notices queue, which the notifier posts like any other:
+
+- Before the deploy, "Tell the notifier the deploy started" puts
+  `DeployStarted`: the stage, the short commit, its message's first line,
+  who pushed it, and the run's ID and address. Posted as "Deploying prod:
+  3f9c2a1 Fix the pager, pushed by ada" (the commit set as code), with a
+  link to the run, it starts the thread `deploy:<runId>`.
+- After it, whatever happened, "Tell the notifier how it ended" puts
+  `DeployEnded`, the same and how it ended: `succeeded`, `failed`, or
+  `skipped` (an earlier step failed, or the run was cancelled). It replies
+  in the start's thread (`prod deployed: ...`, `prod failed to deploy:
+...`, `prod was not deployed: ...`), adds that to the start's message,
+  which is edited, and closes the thread. An edit notifies nobody, so a
+  deploy that did not succeed is shown in the channel too
+  (`reply_broadcast`). When the deploy failed and its output shows
+  Cloudflare refusing it (a 403, an authentication error), the notice
+  carries the hint `cloudflare-refused`, and the message says CI's token
+  may lack a permission and the bootstrap may need running
+  (`bootstrap/src/CiDeployToken.ts`).
+
+Each step finds the queue by its name with Cloudflare's API
+(`GET /accounts/<account>/queues`) and sends with
+`POST /accounts/<account>/queues/<queue_id>/messages`, the notice as the
+message's JSON body (`content_type: "json"`), with CI's own Cloudflare
+token, which may write to queues (`Queues Write`, already among its
+permissions). The queue's name on `prod` is fixed for this,
+`durablehooks-notices` (`NoticeQueueResource.ts`); every other stage keeps
+Alchemy's random one. The notice's JSON is built by
+`.github/scripts/deploy-notice.sh` with `jq`, from environment variables,
+so a commit message cannot become a command, in the form a notice has on
+the queue (`Schema.toCodecJson(Notice)`);
+`adapters/notices-queue/test/DeployNotice.test.ts` runs the script and
+decodes what it prints with the queue's own Schema. A queue not found (the
+first deploy makes it; the end's step looks again, and finds it then) or a
+send refused is said in the step's log, and neither step ever fails the
+job.
+
+A deploy that failed may leave no notifier to post its end: then the
+notices wait on the queue for the next notifier to be deployed. And a
+deploy that changes the notifier may lose its thread ("Known gaps",
+above).
 
 ## Adding a kind
 

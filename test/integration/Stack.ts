@@ -10,8 +10,10 @@
  * A file that reads a canary says where it is (`canary`), and every other
  * file is deployed with none: the files share one process, so the settings
  * one file set would otherwise reach the next. Slack is the same: a file
- * that stands in for its Web API says where, with the app's token and
- * channels (`slack`), and every other file's notifier posts nothing.
+ * that stands in for its Web API says where, with the app's token
+ * (`slack`), and every other file's notifier posts nothing. Which channels
+ * notices go to is not a setting: the file chooses them in the control
+ * plane, as an operator does.
  *
  * The environment object's console is captured from before the deploy
  * (`objectLog`), so a test can see what the object said: that an instance
@@ -53,14 +55,12 @@ export const make = (
     /** The canary the admin Worker reads: its origin and its token. */
     readonly canary?: { readonly url: string; readonly token: string };
     /**
-     * The Slack app the notifier posts as: its bot token, the IDs of the
-     * channel for everything and of alerts' if apart, and the stand-in for
-     * Slack's Web API it is sent to.
+     * The Slack app the notifier posts as, and the admin Worker lists the
+     * channels of: its bot token, and the stand-in for Slack's Web API it
+     * is sent to.
      */
     readonly slack?: {
       readonly token: string;
-      readonly channel: string;
-      readonly alertsChannel?: string;
       readonly apiUrl: string;
     };
   } = {},
@@ -72,8 +72,6 @@ export const make = (
   setting("DURABLEHOOKS_CANARY_URL", options.canary?.url);
   setting("DURABLEHOOKS_CANARY_TOKEN", options.canary?.token);
   setting("DURABLEHOOKS_SLACK_BOT_TOKEN", options.slack?.token);
-  setting("DURABLEHOOKS_SLACK_CHANNEL", options.slack?.channel);
-  setting("DURABLEHOOKS_SLACK_ALERTS_CHANNEL", options.slack?.alertsChannel);
   setting("DURABLEHOOKS_SLACK_API_URL", options.slack?.apiUrl);
   const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
     providers: Cloudflare.providers(),

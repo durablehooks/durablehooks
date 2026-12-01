@@ -1,64 +1,49 @@
 /**
- * The Slack app's settings the bootstrap gives CI, as it is told them:
- * three optional inputs, read from the shell that runs it
- * (docs/notices.md, "Settings").
+ * The Slack app's token the bootstrap gives CI, as it is told it: one
+ * optional input, read from the shell that runs it (docs/notices.md,
+ * "Channels and settings").
  *
  * - `DURABLEHOOKS_SLACK_BOT_TOKEN`: the app's Bot User OAuth Token,
  *   `xoxb-...`. It becomes a secret of the GitHub environment
- *   `production`.
- * - `DURABLEHOOKS_SLACK_CHANNEL`: the ID of the channel for every notice,
- *   and for the deploy's own line.
- * - `DURABLEHOOKS_SLACK_ALERTS_CHANNEL`: optional, the ID of the channel
- *   alerts go to instead.
+ *   `production`, which `deploy.yml` passes to the stack, and the stack
+ *   binds to the notifier and the admin Worker.
  *
- * The channels are not credentials, so they become variables of
- * `production`, as Acme's bootstrap sets `ACME_API_URL`. `deploy.yml`
- * passes all three to the stack. Each one not given is removed from
- * `production`, so a run of the bootstrap says the whole of what CI
- * deploys with, as it does for the operators' list: running it again
- * without them turns Slack off.
+ * Which channels notices go to is not given here: operators choose them in
+ * the control plane, and change them there, with no bootstrap and no
+ * deploy. The token is the only credential, and changes only when the app
+ * is reinstalled.
  *
- * They are checked here by the notifier's own rules (`problemOf`): the
- * token and the channel both or neither, the alerts channel never alone, a
- * bot token and not a user's or an app-level one, and channels by their
- * IDs. So a mistyped one stops the run with what is wrong, instead of
- * becoming a setting that stops every deploy. No message repeats the
- * token: it is the app's credential.
+ * Not given, it is removed from `production`, so a run of the bootstrap
+ * says the whole of what CI deploys with, as it does for the operators'
+ * list: running it again without it turns Slack off. It is checked here by
+ * the Workers' own rule (`tokenProblem`): a bot token, not a user's or an
+ * app-level one. So a mistyped one stops the run with what is wrong,
+ * instead of becoming a setting that stops every deploy. No message
+ * repeats the token: it is the app's credential.
  */
 import {
-  alertsChannelName,
-  channelName,
   given,
-  problemOf,
   tokenName,
+  tokenProblem,
 } from "@durablehooks/slack/SlackSettings";
 import { Option, Redacted, Result } from "effect";
 
-export { alertsChannelName, channelName, tokenName };
+export { tokenName };
 
 export interface SlackInputs {
   readonly token: Option.Option<Redacted.Redacted<string>>;
-  readonly channel: Option.Option<string>;
-  readonly alertsChannel: Option.Option<string>;
 }
 
-/** The inputs from the shell's values, or what is wrong with them. */
+/** The input from the shell's value, or what is wrong with it. */
 export const decode = (values: {
   readonly token: string | undefined;
-  readonly channel: string | undefined;
-  readonly alertsChannel: string | undefined;
 }): Result.Result<SlackInputs, string> => {
-  const inputs = {
-    token: given(Option.fromUndefinedOr(values.token)),
-    channel: given(Option.fromUndefinedOr(values.channel)),
-    alertsChannel: given(Option.fromUndefinedOr(values.alertsChannel)),
-  };
-  const problem = problemOf(inputs);
+  const token = given(Option.fromUndefinedOr(values.token));
+  const problem = Option.flatMap(token, (text) =>
+    tokenProblem(tokenName, text),
+  );
   if (Option.isSome(problem)) {
     return Result.fail(problem.value);
   }
-  return Result.succeed({
-    ...inputs,
-    token: Option.map(inputs.token, Redacted.make),
-  });
+  return Result.succeed({ token: Option.map(token, Redacted.make) });
 };

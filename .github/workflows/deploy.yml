@@ -124,16 +124,6 @@ jobs:
       # and the screens say so; one alone stops the deploy.
       DURABLEHOOKS_CANARY_URL: ${{ vars.DURABLEHOOKS_CANARY_URL }}
       DURABLEHOOKS_CANARY_TOKEN: ${{ secrets.DURABLEHOOKS_CANARY_TOKEN }}
-      # Slack, where the notifier Worker posts notices as a Slack app
-      # (docs/notices.md): the app's bot token, the ID of the channel for
-      # everything, and optionally the ID of one for alerts. The bootstrap
-      # stack sets the token as a secret and the channels as variables, or
-      # removes them. Read when the stack is built and bound to the notifier
-      # as secrets; unset (empty) is no Slack. The Slack steps below post
-      # this deploy to the first channel, when the token and it are set.
-      DURABLEHOOKS_SLACK_BOT_TOKEN: ${{ secrets.DURABLEHOOKS_SLACK_BOT_TOKEN }}
-      DURABLEHOOKS_SLACK_CHANNEL: ${{ vars.DURABLEHOOKS_SLACK_CHANNEL }}
-      DURABLEHOOKS_SLACK_ALERTS_CHANNEL: ${{ vars.DURABLEHOOKS_SLACK_ALERTS_CHANNEL }}
       # The address account mail is sent from (codes that confirm an
       # address, password resets), through Cloudflare Email Sending, whose
       # domain the account must have set up. Read when the stack is built
@@ -147,47 +137,53 @@ jobs:
       - uses: ./.github/actions/setup
       - name: Check the credentials are set
         run: bun alchemy provider check-env
-      # One message in the Slack channel per deploy, posted as it starts and
-      # edited to how it ended, by the step after the deploy. Its `channel`
-      # and `ts`, from Slack's answer, are this step's outputs. Every value
-      # reaches the script as a variable and the JSON is built by `jq`,
-      # never by putting `${{ }}` into the script, so a commit message
-      # cannot become a command. The token goes in a header, never in the
-      # address or a log line. Slack answers 200 with `ok: false` when it
-      # refuses, so `.ok` is read from its answer. It never fails the job.
-      - name: Tell Slack the deploy started
+      # One message in Slack per deploy, posted as it starts and edited to
+      # how it ended. CI does not post it: it tells the notifier, by putting
+      # a notice on the notices queue over Cloudflare's API with its own
+      # token (which may write to queues, bootstrap/src/CiDeployToken.ts),
+      # and the notifier, which holds Slack's token and knows the channel
+      # operators chose, posts it (docs/notices.md, "The deploy's own line").
+      # The queue is found by its name, fixed on `prod`
+      # (adapters/notices-queue/src/NoticeQueueResource.ts); its ID is this
+      # step's output. The notice's JSON is built by
+      # .github/scripts/deploy-notice.sh from variables, never by putting
+      # `${{ }}` into a script, so a commit message cannot become a command.
+      # A queue not found (the first deploy makes it) or a send refused is
+      # said here, and never fails the job.
+      - name: Tell the notifier the deploy started
         id: started
         continue-on-error: true
         shell: bash
         env:
+          QUEUE_NAME: durablehooks-notices
+          STAGE: prod
           SHA: ${{ github.sha }}
           ACTOR: ${{ github.actor }}
+          RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ -z "$DURABLEHOOKS_SLACK_BOT_TOKEN" ] || [ -z "$DURABLEHOOKS_SLACK_CHANNEL" ]; then
-            echo "Slack is not set; nothing to tell."
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/queues"
+          queues=$(curl --silent --show-error --max-time 10 \
+            --header "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "$api?per_page=500") || queues=""
+          queue=$(jq -r --arg name "$QUEUE_NAME" \
+            'first(.result[]? | select(.queue_name == $name) | .queue_id) // empty' \
+            <<<"$queues" 2>/dev/null || true)
+          if [ -z "$queue" ]; then
+            echo "The notices queue $QUEUE_NAME was not found (the first deploy makes it); the notifier is not told the deploy started."
             exit 0
           fi
-          subject=$(git log -1 --format=%s "$SHA" 2>/dev/null || echo "(commit message unavailable)")
-          answer=$(jq -n \
-            --arg channel "$DURABLEHOOKS_SLACK_CHANNEL" \
-            --arg sha "${SHA:0:7}" \
-            --arg subject "$subject" \
-            --arg actor "$ACTOR" \
-            --arg run "$RUN_URL" \
-            'def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
-             { channel: $channel,
-               text: "Deploying prod: `\($sha)` \($subject | esc), pushed by \($actor | esc). <\($run)|The run>.",
-               unfurl_links: false, unfurl_media: false }' |
+          echo "queue=$queue" >> "$GITHUB_OUTPUT"
+          SUBJECT=$(git log -1 --format=%s "$SHA" 2>/dev/null || echo "(commit message unavailable)") \
+            AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
+            .github/scripts/deploy-notice.sh started > "$RUNNER_TEMP/notice.json"
+          answer=$(jq -c '{ body: ., content_type: "json" }' "$RUNNER_TEMP/notice.json" |
             curl --silent --show-error --max-time 10 \
-              --header "content-type: application/json; charset=utf-8" \
-              --header "authorization: Bearer $DURABLEHOOKS_SLACK_BOT_TOKEN" \
-              --data @- https://slack.com/api/chat.postMessage) || answer=""
-          if [ "$(jq -r '.ok // false' <<<"$answer" 2>/dev/null)" = "true" ]; then
-            echo "channel=$(jq -r .channel <<<"$answer")" >> "$GITHUB_OUTPUT"
-            echo "ts=$(jq -r .ts <<<"$answer")" >> "$GITHUB_OUTPUT"
-          else
-            echo "Slack could not be told ($(jq -r '.error // "no answer"' <<<"$answer" 2>/dev/null || echo "no answer")); the deploy goes on."
+              --header "content-type: application/json" \
+              --header "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              --data @- "$api/$queue/messages") || answer=""
+          if [ "$(jq -r '.success // false' <<<"$answer" 2>/dev/null)" != "true" ]; then
+            echo "The notices queue did not take the notice ($(jq -c '.errors // "no answer"' <<<"$answer" 2>/dev/null || echo "no answer")); the deploy goes on."
           fi
       # No address is passed: the stack gives each Worker the ones it needs.
       # Its output is kept as well as shown, so the step after can tell a
@@ -196,82 +192,68 @@ jobs:
       - name: Deploy
         id: deploy
         shell: bash
+        env:
+          # The Slack app's bot token, which the bootstrap stack sets as a
+          # secret, or removes. Read when the stack is built and bound to
+          # the notifier, which posts with it, and the admin Worker, which
+          # lists the channels operators choose from; unset (empty) is no
+          # Slack. Given to this step alone: no other step needs it.
+          DURABLEHOOKS_SLACK_BOT_TOKEN: ${{ secrets.DURABLEHOOKS_SLACK_BOT_TOKEN }}
         run: |
           set -o pipefail
           bun alchemy deploy --stage prod --yes 2>&1 | tee "$RUNNER_TEMP/deploy.log"
-      # How it ended, whatever happened: deployed, failed or never run,
-      # which commit, who pushed it, and the run. The message the step
-      # before posted is edited to say it, or, if it left none, a new one is
-      # posted. An edit notifies nobody, so when the deploy did not succeed
-      # the same line is also posted as a reply in that message's thread,
-      # shown in the channel too. A failure Cloudflare refused (a 403, an
-      # authentication error) most likely means CI's token lacks a
-      # permission the stack now needs (bootstrap/src/CiDeployToken.ts), so
-      # the line says so. As the step before: values as variables, JSON by
-      # `jq`, the token in a header, `.ok` read, and it never fails the job.
-      - name: Tell Slack how it ended
+      # How it ended, whatever happened: deployed, failed or never run, as a
+      # notice on the same queue, which the notifier posts as a reply under
+      # the start's message, editing that message to the outcome (and shown
+      # in the channel when the deploy did not succeed). The queue is the
+      # step before's, or found now if it found none: the first deploy has
+      # just made it. A failure Cloudflare refused (a 403, an authentication
+      # error) most likely means CI's token lacks a permission the stack now
+      # needs (bootstrap/src/CiDeployToken.ts), so the notice carries that
+      # hint. As the step before: values as variables, JSON by the script,
+      # and it never fails the job.
+      - name: Tell the notifier how it ended
         if: ${{ always() }}
         continue-on-error: true
         shell: bash
         env:
+          QUEUE_NAME: durablehooks-notices
+          QUEUE: ${{ steps.started.outputs.queue }}
           OUTCOME: ${{ steps.deploy.outcome }}
+          STAGE: prod
           SHA: ${{ github.sha }}
           ACTOR: ${{ github.actor }}
+          RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          STARTED_CHANNEL: ${{ steps.started.outputs.channel }}
-          STARTED_TS: ${{ steps.started.outputs.ts }}
         run: |
-          if [ -z "$DURABLEHOOKS_SLACK_BOT_TOKEN" ] || [ -z "$DURABLEHOOKS_SLACK_CHANNEL" ]; then
-            echo "Slack is not set; nothing to tell."
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/queues"
+          queue="$QUEUE"
+          if [ -z "$queue" ]; then
+            queues=$(curl --silent --show-error --max-time 10 \
+              --header "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "$api?per_page=500") || queues=""
+            queue=$(jq -r --arg name "$QUEUE_NAME" \
+              'first(.result[]? | select(.queue_name == $name) | .queue_id) // empty' \
+              <<<"$queues" 2>/dev/null || true)
+          fi
+          if [ -z "$queue" ]; then
+            echo "The notices queue $QUEUE_NAME was not found; the notifier is not told how the deploy ended."
             exit 0
           fi
-          case "$OUTCOME" in
-            success) headline="prod deployed" ;;
-            failure) headline="prod failed to deploy" ;;
-            *) headline="prod was not deployed: an earlier step failed or the run was cancelled" ;;
-          esac
-          hint=""
+          HINT=""
           if [ "$OUTCOME" = "failure" ] && [ -f "$RUNNER_TEMP/deploy.log" ] &&
             grep -qiE '\b403\b|forbidden|authentication error' "$RUNNER_TEMP/deploy.log"; then
-            hint=" Cloudflare refused part of it: CI's token may lack a permission the stack now needs. Add it in bootstrap/src/CiDeployToken.ts and run the bootstrap (CONTRIBUTING.md)."
+            HINT=cloudflare-refused
           fi
-          subject=$(git log -1 --format=%s "$SHA" 2>/dev/null || echo "(commit message unavailable)")
-          text=$(jq -rn \
-            --arg headline "$headline" \
-            --arg sha "${SHA:0:7}" \
-            --arg subject "$subject" \
-            --arg actor "$ACTOR" \
-            --arg run "$RUN_URL" \
-            --arg hint "$hint" \
-            'def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
-             "\($headline): `\($sha)` \($subject | esc), pushed by \($actor | esc). <\($run)|The run>.\($hint)"')
-          # Calls one of Slack's methods with the JSON on stdin; succeeds
-          # only when Slack answered `ok: true`.
-          slack() {
-            local answer
-            answer=$(curl --silent --show-error --max-time 10 \
-              --header "content-type: application/json; charset=utf-8" \
-              --header "authorization: Bearer $DURABLEHOOKS_SLACK_BOT_TOKEN" \
-              --data @- "https://slack.com/api/$1") || answer=""
-            if [ "$(jq -r '.ok // false' <<<"$answer" 2>/dev/null)" = "true" ]; then
-              return 0
-            fi
-            echo "Slack's $1 failed ($(jq -r '.error // "no answer"' <<<"$answer" 2>/dev/null || echo "no answer")); the deploy's outcome stands."
-            return 1
-          }
-          edited=false
-          if [ -n "$STARTED_TS" ]; then
-            jq -n --arg channel "$STARTED_CHANNEL" --arg ts "$STARTED_TS" --arg text "$text" \
-              '{ channel: $channel, ts: $ts, text: $text }' |
-              slack chat.update && edited=true
-          fi
-          if [ "$edited" = false ]; then
-            jq -n --arg channel "$DURABLEHOOKS_SLACK_CHANNEL" --arg text "$text" \
-              '{ channel: $channel, text: $text, unfurl_links: false, unfurl_media: false }' |
-              slack chat.postMessage || true
-          elif [ "$OUTCOME" != "success" ]; then
-            jq -n --arg channel "$STARTED_CHANNEL" --arg ts "$STARTED_TS" --arg text "$text" \
-              '{ channel: $channel, thread_ts: $ts, reply_broadcast: true, text: $text,
-                 unfurl_links: false, unfurl_media: false }' |
-              slack chat.postMessage || true
+          HINT="$HINT" \
+            SUBJECT=$(git log -1 --format=%s "$SHA" 2>/dev/null || echo "(commit message unavailable)") \
+            AT=$(date -u +%Y-%m-%dT%H:%M:%SZ) \
+            .github/scripts/deploy-notice.sh ended > "$RUNNER_TEMP/notice.json"
+          answer=$(jq -c '{ body: ., content_type: "json" }' "$RUNNER_TEMP/notice.json" |
+            curl --silent --show-error --max-time 10 \
+              --header "content-type: application/json" \
+              --header "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              --data @- "$api/$queue/messages") || answer=""
+          if [ "$(jq -r '.success // false' <<<"$answer" 2>/dev/null)" != "true" ]; then
+            echo "The notices queue did not take the notice ($(jq -c '.errors // "no answer"' <<<"$answer" 2>/dev/null || echo "no answer")); the deploy's outcome stands."
           fi

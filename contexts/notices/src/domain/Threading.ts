@@ -19,6 +19,10 @@
  *   meanwhile) starts a thread of its own.
  * - A new error starts a thread, and the hourly roll-up replies in it
  *   (`ErrorsRolledUp.thread`).
+ * - A deploy's start starts a thread, and its end replies there, says how
+ *   it ended on the first message, and closes it: the channel shows one
+ *   message per deploy, edited to its outcome. A deploy that did not
+ *   succeed is shown in the channel too, since an edit notifies nobody.
  * - The digest and what operators did are messages of their own.
  *
  * A key whose thread is not known (not yet recorded, forgotten after 30
@@ -56,6 +60,9 @@ export const findingKey = (key: string): string => `finding:${key}`;
 
 /** An error's thread, by its signature. */
 export const errorKey = (signature: string): string => `error:${signature}`;
+
+/** A deploy's thread, by its workflow run's ID. */
+export const deployKey = (runId: string): string => `deploy:${runId}`;
 
 /**
  * How long a thread is kept. After that, a notice for it is a message of
@@ -119,6 +126,16 @@ export const threadingOf = (notice: Notice, facts: Facts): Threading => {
       };
     case "ErrorsRolledUp":
       return { ...alone, replyTo: notice.thread ?? null };
+    case "DeployStarted":
+      return { ...alone, anchors: [deployKey(notice.runId)] };
+    case "DeployEnded":
+      return {
+        ...alone,
+        replyTo: deployKey(notice.runId),
+        broadcast: notice.outcome !== "succeeded",
+        note: noteOf(notice, facts),
+        closes: true,
+      };
     case "OperatorActed":
     case "OperatorSignedIn":
     case "Digest":

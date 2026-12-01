@@ -44,6 +44,12 @@
  * and what kept happening is one message an hour, most first; in the
  * error's own thread, only how many more times.
  *
+ * A deploy (growth) says which commit, its message's first line, who
+ * pushed it and a link to the run: "Deploying prod: `abc1234` Fix the
+ * pager, pushed by ada"; its end says how it ended in the same words, and
+ * when Cloudflare refused part of it, that CI's token may lack a
+ * permission.
+ *
  * A notice that replies in a thread may add a line to the thread's first
  * message (`noteOf`), which is then edited to show them (`withNotes`), so
  * the channel shows how far a customer got, or that a finding is over,
@@ -57,6 +63,9 @@ import type {
   ActionOutcome,
   ActionTarget,
   Admission,
+  DeployEnded,
+  DeployOutcome,
+  DeployStarted,
   Digest,
   ErrorsRolledUp,
   ErrorsSeen,
@@ -276,6 +285,7 @@ export const actionWords: Readonly<Record<string, string>> = {
   "environment.delete": "Delete an environment",
   "secrets-key.reseal": "Re-encrypt secrets under the sealing key",
   "canary.run": "Run the canary",
+  "slack.channels": "Choose the Slack channels",
 };
 
 /** An action, in words, or its dotted name as code when it is not known. */
@@ -350,6 +360,11 @@ const targetWords = (target: ActionTarget, facts: Facts): string => {
       return target.id === "*"
         ? "every scenario"
         : `scenarios ${code(target.id)}`;
+    case "slack":
+      // The channels chosen, by the names the log kept.
+      return target.label === undefined
+        ? "Slack's channels"
+        : escape(target.label);
     default:
       return `${escape(target.kind)} ${code(named)}`;
   }
@@ -384,6 +399,7 @@ const targetDetails = (
       return [`account ${code(target.id)}`];
     case "sign-up-address":
     case "canary":
+    case "slack":
       return [];
     default:
       return [`${escape(target.kind)} ${code(target.id)}`];
@@ -945,6 +961,54 @@ const errorsSeen = (notice: ErrorsSeen): SlackMessage => {
   );
 };
 
+/** How a deploy ended, as its line opens. */
+export const deployWords: Record<DeployOutcome, string> = {
+  succeeded: "deployed",
+  failed: "failed to deploy",
+  skipped: "was not deployed: an earlier step failed or the run was cancelled",
+};
+
+/** What a failed deploy's hint says. */
+const cloudflareRefused =
+  "Cloudflare refused part of it: CI's token may lack a permission the stack now needs. Add it in bootstrap/src/CiDeployToken.ts and run the bootstrap (CONTRIBUTING.md).";
+
+/** A deploy's commit and who pushed it, as its line ends. */
+const deployCommit = (notice: DeployStarted | DeployEnded): string =>
+  `${code(notice.commit)} ${escape(notice.subject)}, pushed by ${escape(notice.actor)}`;
+
+const deployStarted = (notice: DeployStarted): SlackMessage =>
+  message(`Deploying ${escape(notice.stage)}: ${deployCommit(notice)}`, [
+    link(notice.runUrl, "The run"),
+    when(notice.at),
+  ]);
+
+const deployEnded = (notice: DeployEnded): SlackMessage => {
+  const line = `${escape(notice.stage)} ${deployWords[notice.outcome]}: ${deployCommit(notice)}`;
+  const hint =
+    notice.hint === "cloudflare-refused"
+      ? [new Section({ text: cloudflareRefused })]
+      : [];
+  return new SlackMessage({
+    text: line,
+    blocks: [
+      new Section({ text: line }),
+      ...hint,
+      new Context({
+        elements: [
+          [link(notice.runUrl, "The run"), when(notice.at)].join(" · "),
+        ],
+      }),
+    ],
+  });
+};
+
+/** What a deploy's end adds to its first message. */
+export const deployNotes: Record<DeployOutcome, string> = {
+  succeeded: "Deployed",
+  failed: "Failed to deploy",
+  skipped: "Not deployed",
+};
+
 /**
  * The line a notice adds to the first message of the thread it replies
  * in (`Threading.ts`), or null when it adds none: a person's thread lists
@@ -963,6 +1027,8 @@ export const noteOf = (notice: Notice, facts: Facts): string | null => {
       return `First machine linked to ${environmentWords(notice.environmentId, facts.environment)}`;
     case "Recovered":
       return `Over at ${when(notice.at)}, after ${between(notice.since, notice.at)}`;
+    case "DeployEnded":
+      return `${deployNotes[notice.outcome]} at ${when(notice.at)}`;
     case "SignedUp":
     case "OperatorActed":
     case "OperatorSignedIn":
@@ -971,6 +1037,7 @@ export const noteOf = (notice: Notice, facts: Facts): string | null => {
     case "ErrorsSeen":
     case "NewErrors":
     case "ErrorsRolledUp":
+    case "DeployStarted":
       return null;
   }
 };
@@ -1035,5 +1102,9 @@ export const messageOf = (notice: Notice, facts: Facts): SlackMessage => {
       return newErrors(notice);
     case "ErrorsRolledUp":
       return errorsRolledUp(notice);
+    case "DeployStarted":
+      return deployStarted(notice);
+    case "DeployEnded":
+      return deployEnded(notice);
   }
 };
