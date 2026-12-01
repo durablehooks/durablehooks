@@ -40,7 +40,7 @@ journey(
 
     const sent = yield* dh.run("send", "stripe", "--json");
     expect(sent.code).toBe(0);
-    expect(sent.stderr).toBe(`Sent to ${address}/stripe.\n`);
+    expect(sent.stderr).toBe(`→ ${address}/stripe\n`);
     const answer = yield* Schema.decodeUnknownEffect(
       Schema.fromJsonString(Accepted.Accepted),
     )(sent.stdout);

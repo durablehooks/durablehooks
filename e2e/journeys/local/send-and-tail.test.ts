@@ -85,7 +85,7 @@ const Settling = Schema.Struct({
 const tailing = (dh: Dh.Dh, ...flags: ReadonlyArray<string>) =>
   Effect.gen(function* () {
     const tail = yield* dh.start("tail", ...flags);
-    yield* tail.line(/^Watching .+ Press Ctrl-C to stop\.$/, "15 seconds");
+    yield* tail.line(/^Watching .+ Ctrl-C to stop\.$/, "15 seconds");
     return tail;
   });
 
@@ -97,12 +97,11 @@ journey(
 
     const sent = yield* dh.run("send", "stripe", "-H", "X-Tag: tried");
     expect(sent.code).toBe(0);
-    expect(sent.stderr).toBe(
-      `Sent to ${open.ingestUrl}/in/${environment}/stripe.\n`,
-    );
+    expect(sent.stderr).toBe(`→ ${open.ingestUrl}/in/${environment}/stripe\n`);
     const [, requestId = ""] =
-      /^Received as (req_\w+), with 1 delivery:$/m.exec(sent.stdout) ?? [];
-    const [, deliveryId = ""] = /^ {2}(dlv_\w+)$/m.exec(sent.stdout) ?? [];
+      /^Received {4}(req_\w+)$/m.exec(sent.stdout) ?? [];
+    const [, deliveryId = ""] =
+      /^Deliveries {2}(dlv_\w+)$/m.exec(sent.stdout) ?? [];
     expect(requestId).not.toBe("");
     expect(deliveryId).not.toBe("");
 

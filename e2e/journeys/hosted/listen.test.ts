@@ -59,7 +59,7 @@ journey(
         const process = yield* dh.start("listen", "--name", machine);
         const [said] = yield* process.line(/^Listening to .*$/, "30 seconds");
         expect(said).toBe(
-          `Listening to ${place.name} (${place.id}), at ${hosted.apiUrl}, as ${machine}. Press Ctrl-C to stop.`,
+          `Listening to ${place.name} (${place.id}) at ${hosted.apiUrl} as ${machine}. Ctrl-C to stop.`,
         );
         expect((yield* dh.json(Presence, "listener")).listening).toEqual({
           machine,

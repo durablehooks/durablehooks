@@ -85,7 +85,7 @@ inChrome(
       yield* page.says("The CLI is signed in");
       expect(yield* login.finished).toBe(0);
       expect(yield* login.outputOf("stdout")).toContain(
-        `Signed in to ${hosted.apiUrl} as ${email}.`,
+        `Logged in to ${hosted.apiUrl} as ${email}`,
       );
 
       // Their passkey is listed in Settings, by its name.

@@ -127,26 +127,25 @@ export default defineConfig({
 
 ```
 $ dh apply
-In acme-prod, at https://api.durablehooks.dev.
-Routing version 4, applied 2026-12-01T12:00:00.000Z
+→ acme-prod (env_01J...) at https://api.durablehooks.dev
+Routing v4, applied 2026-12-01T12:00:00.000Z
 
 https://in.durablehooks.dev/in/k3x9/stripe
   -> app (http://localhost:3000/webhooks, via dh listen)
 
 Sources
   stripe  verifies as stripe
-  github  verifies as github, in report mode: what fails is delivered anyway
-stripe verifies as stripe and has no secret: every webhook from it will be held.
-  dh secrets set stripe
-github verifies as github in report mode and has no secret: every webhook from it will fail verification, and be delivered anyway.
-  dh secrets set github
+  github  verifies as github, report mode
+Warning: github has no secret; its webhooks will fail verification (report mode). Set one: dh secrets set github
+Warning: stripe has no secret; its webhooks will be held. Set one: dh secrets set stripe
 
 $ dh secrets set stripe
 Stripe signing secret (whsec_...): ········
-Set. stripe now verifies with the secret ending 9f2c.
+→ acme-prod (env_01J...) at https://api.durablehooks.dev
+Set stripe's secret, ending 9f2c
 ```
 
-The warnings are on stderr. The secret is prompted for without echo, or
+The warnings, one line each, are on stderr. The secret is prompted for without echo, or
 read with `--from-env NAME` or from standard input (`-`). It is never an
 argument, so it is never in a shell's history. `dh secrets set` takes a
 secret for a source routing does not verify, and says on stderr what to
@@ -156,8 +155,8 @@ add to the config file.
 
 ```
 $ dh trigger stripe payment_intent.succeeded
-Received as req_01J..., verified (stripe), with 1 delivery:
-  dlv_01J...
+Received    req_01J...  verified (stripe)
+Deliveries  dlv_01J...
 
 $ dh trigger stripe --list
 payment_intent.succeeded       A payment of $20.00 succeeded
@@ -165,11 +164,11 @@ checkout.session.completed     A Checkout session was paid for and completed
 ...
 
 $ dh trigger stripe invoice.paid --fault stale
-Received as req_01J..., held, not delivered:
-  x  Signed 10 minutes before it arrived; 5 minutes allowed.
-     Stripe signs every attempt when it sends it, so a webhook sent again from a
-     saved copy carries its old time.
-It was sent with --fault stale, so this is the failure that was asked for.
+Received    req_01J...  held
+Reason      Signed 10 minutes before it arrived; 5 minutes allowed.
+            Stripe signs every attempt when it sends it, so a webhook sent again
+            from a saved copy carries its old time.
+Fault       stale (as asked)
 ```
 
 The reason is said in the words, and with the hint, that `dh send` uses
@@ -191,18 +190,18 @@ failure looks like and what alerting does with it.
 
 ```
 $ dh listen
-Listening to acme-dev, at https://api.durablehooks.dev, as kais-mbp. Press Ctrl-C to stop.
+Listening to acme-dev (env_01J...) at https://api.durablehooks.dev as kais-mbp. Ctrl-C to stop.
   app  http://localhost:3000/webhooks
        Signing secret: whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw   (webhook-signature, Standard Webhooks)
-       stripe is verified: deliveries carry a fresh Stripe-Signature for your Stripe secret.
+       stripe: deliveries carry a fresh Stripe-Signature for your Stripe secret
 dlv_01J...  delivered     41ms  http://localhost:3000/webhooks  200  text/plain  verified
 ```
 
 Each delivery's line ends with `verified` or `failed verification` when
 its source verified it, read from the job's own `x-durablehooks-verified`,
 so no call is made. The secret is printed whole, on stderr, read through
-the reveal endpoint; under `--json` it is not printed, and the line says
-to run `dh secrets reveal --destination app`, as it does when the reveal
+the reveal endpoint; under `--json` it is not printed, and the line names
+`dh secrets reveal --destination app` instead, as it does when the reveal
 is refused or fails. Listening never waits on either: they are read in
 a fiber of their own once the first connection is up, and printed when
 they have been, so connecting and every delivery go on meanwhile. A source that
@@ -218,11 +217,12 @@ any Standard Webhooks library.
 
 ```
 $ dh send stripe -d @event.json -H "stripe-signature: t=1,v1=abc"
-Sent to https://in.durablehooks.dev/in/k3x9/stripe.
-Ingest answered 401: held as req_01J...
-  x  No signature matched the secret ending 9f2c.
-     Each Stripe endpoint has its own secret, test mode and live mode differ,
-     and `stripe listen` signs with a secret of its own.
+→ https://in.durablehooks.dev/in/k3x9/stripe
+Held        req_01J... (401)
+Reason      No signature matched the secret ending 9f2c.
+            Each Stripe endpoint has its own secret, test mode and live mode
+            differ, and `stripe listen` signs with a secret of its own.
+Fix the secret, then check again: dh requests verify req_01J...
 
 $ dh verify --as stripe --secret-env STRIPE_WEBHOOK_SECRET \
     -H "stripe-signature: t=...,v1=..." -d @event.json --at 2026-12-01T12:00:00Z
@@ -235,7 +235,8 @@ secret is fixed:
 
 ```
 $ dh requests verify --failed --source stripe
-Checked 50 again: 50 verified and delivered.
+→ acme-prod (env_01J...) at https://api.durablehooks.dev
+Checked 50 again: 50 verified and delivered
 ```
 
 `dh requests verify <id>` checks one and says what came of it (verified

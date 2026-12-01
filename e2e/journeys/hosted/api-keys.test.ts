@@ -72,10 +72,8 @@ journey(
     expect(created.code).toBe(0);
     const secret = /^\s+(dh_\S+)$/m.exec(created.stdout)?.[1] ?? "";
     expect(secret).toMatch(/^dh_/);
-    expect(created.stdout).toContain(
-      "This is the only time the secret is shown.",
-    );
-    expect(created.stderr).toContain(`In ${place.name} (${place.id})`);
+    expect(created.stdout).toContain("Copy it now: it is not shown again.");
+    expect(created.stderr).toContain(`→ ${place.name} (${place.id})`);
 
     const listed = yield* dh.run("-e", place.id, "keys", "list");
     const listedJson = yield* dh.run("-e", place.id, "keys", "list", "--json");
@@ -248,7 +246,7 @@ journey(
       issued.key.id,
     );
     expect(revoked.code).toBe(0);
-    expect(revoked.stdout).toContain(`Revoked ci (${issued.key.id}).`);
+    expect(revoked.stdout).toContain(`Revoked ci (${issued.key.id})`);
 
     const refused = yield* program.run("requests", "list");
     expect(refused.code).toBe(1);

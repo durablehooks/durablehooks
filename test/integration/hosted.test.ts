@@ -783,10 +783,10 @@ test(
     expect(approved.status).toBe(200);
     expect(loggedIn.code).toBe(0);
     expect(loggedIn.stdout).toContain(
-      `Signed in to ${apiUrl} as newcomer@example.com.`,
+      `Logged in to ${apiUrl} as newcomer@example.com`,
     );
     expect(loggedIn.stdout).toContain(
-      "Created the workspace Personal and its environment production.",
+      "Created workspace Personal and environment production.",
     );
 
     // The session it was given is stored, and the API takes it: the

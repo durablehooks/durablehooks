@@ -126,7 +126,7 @@ journey(
     expect(replayed.stdout).toContain("pending");
     expect(replayed.stdout).toContain("app");
     // Where it acted is on stderr, so stdout is only the result.
-    expect(replayed.stderr).toContain("In ");
+    expect(replayed.stderr).toContain("→ ");
     expect(replayed.stderr).not.toContain(id);
 
     const delivered = yield* until(id, "delivered");
@@ -203,8 +203,8 @@ journey(
       "1h",
     );
     expect(replayed.code).toBe(0);
-    expect(replayed.stdout.trim()).toBe("Replayed 2 failed deliveries.");
-    expect(replayed.stderr).toContain("In ");
+    expect(replayed.stdout.trim()).toBe("Replayed 2 failed deliveries");
+    expect(replayed.stderr).toContain("→ ");
     yield* until(first, "delivered");
     yield* until(second, "delivered");
 
@@ -242,7 +242,7 @@ journey(
     const replayed = yield* dh.run("requests", "replay", sent.id);
     expect(replayed.code).toBe(0);
     expect(replayed.stdout).toContain("app");
-    expect(replayed.stderr).toContain("In ");
+    expect(replayed.stderr).toContain("→ ");
     const [created = ""] = /dlv_\w+/.exec(replayed.stdout) ?? [];
 
     yield* until(created, "delivered");

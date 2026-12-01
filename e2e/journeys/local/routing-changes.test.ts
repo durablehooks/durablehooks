@@ -108,12 +108,12 @@ journey(
     const applied = yield* dh.run("apply");
     expect(applied.code).toBe(0);
     expect(applied.stdout).toContain(
-      "No connections. Received webhooks are stored and sent nowhere.",
+      "No connections: webhooks are stored, not delivered.",
     );
     const now = yield* dh.json(Routing, "routing");
     expect(now.version).toBe(2);
     expect(now.definition.connections).toEqual([]);
-    expect((yield* dh.run("routing")).stdout).toContain("No connections.");
+    expect((yield* dh.run("routing")).stdout).toContain("No connections:");
 
     const after = yield* send("stripe");
     expect(after.deliveries).toEqual([]);

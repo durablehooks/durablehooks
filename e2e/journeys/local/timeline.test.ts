@@ -135,10 +135,11 @@ inChrome(
       );
       expect(sent.code).toBe(0);
       const [, requestId = ""] =
-        /^Received as (req_\w+), verified \(stripe\), with 2 deliveries:$/m.exec(
-          sent.stdout,
-        ) ?? [];
+        /^Received {4}(req_\w+) {2}verified \(stripe\)$/m.exec(sent.stdout) ??
+        [];
       expect(requestId).not.toBe("");
+      // Two deliveries: one beside `Deliveries`, one beneath it.
+      expect(sent.stdout).toMatch(/^Deliveries {2}dlv_\w+\n {12}dlv_\w+$/m);
 
       // The billing app was sent it twice, the app once.
       const toBilling = yield* acme.received(billing, {

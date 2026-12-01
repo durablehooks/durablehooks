@@ -48,7 +48,7 @@ journey(
       const used = yield* dh.run("use", word);
       expect({ word, code: used.code }).toEqual({ word, code: 0 });
       expect(used.stdout).toContain(
-        `Commands now act on ${chosen.name}, at ${hosted.apiUrl}.`,
+        `Using ${chosen.name} (${chosen.id}) at ${hosted.apiUrl}`,
       );
       const who = yield* dh.json(WhoAmI, "whoami");
       expect(who).toEqual({
@@ -58,8 +58,8 @@ journey(
       });
     }
     const said = yield* dh.run("whoami");
-    expect(said.stdout).toContain(`Signed in as ${email}`);
-    expect(said.stdout).toContain(`API          ${hosted.apiUrl}`);
+    expect(said.stdout).toContain(`Logged in as ${email}`);
+    expect(said.stdout).toContain(`api          ${hosted.apiUrl}`);
     expect(said.stdout).toContain(`environment  ${chosen.name} (${chosen.id})`);
     expect((yield* dh.run("use", production.id)).code).toBe(0);
   }),
@@ -78,7 +78,7 @@ journey(
     const used = yield* dh.run("use", "twin");
     expect(used.code).toBe(1);
     expect(used.stderr).toContain(
-      "Several environments are called twin. Name one by its identifier:",
+      "Several environments are called twin. Pick one by ID:",
     );
     for (const twin of twins) {
       expect(used.stderr).toContain(twin.id);
@@ -106,12 +106,8 @@ journey(
 
     const toLocal = yield* dh.run("use", "local");
     expect(toLocal.code).toBe(0);
-    expect(toLocal.stdout).toContain(
-      `Commands now go to the local stack, at ${open.apiUrl}.`,
-    );
-    expect(toLocal.stdout).toContain(
-      `Your session for ${hosted.apiUrl} is kept`,
-    );
+    expect(toLocal.stdout).toContain(`Using the local stack (${open.apiUrl})`);
+    expect(toLocal.stdout).toContain(`Session kept for ${hosted.apiUrl}`);
     expect(yield* dh.json(WhoAmI, "whoami")).toMatchObject({
       principal: { _tag: "Anyone" },
       apiUrl: open.apiUrl,
@@ -134,7 +130,7 @@ journey(
     const { environment, cli } = yield* owner;
     const dh = yield* cli();
     const place = yield* environment("changed");
-    const where = `In ${place.name} (${place.id}), at ${hosted.apiUrl}.\n`;
+    const where = `→ ${place.name} (${place.id}) at ${hosted.apiUrl}\n`;
     yield* dh.write(
       "durablehooks.config.ts",
       `export default ${JSON.stringify({
@@ -177,10 +173,8 @@ journey(
 
     const out = yield* leaving.dh.run("logout");
     expect(out.code).toBe(0);
-    expect(out.stdout).toContain(`Signed out of ${hosted.apiUrl}.`);
-    expect(out.stdout).toContain(
-      `Commands now go to the local stack, at ${open.apiUrl}.`,
-    );
+    expect(out.stdout).toContain(`Logged out of ${hosted.apiUrl}`);
+    expect(out.stdout).toContain(`Using the local stack (${open.apiUrl})`);
     const stale = yield* Http.send("GET", `${hosted.apiUrl}/v1/whoami`, {
       token,
     });
@@ -190,12 +184,10 @@ journey(
     const back = yield* leaving.dh.run("use", "production");
     expect(back.code).toBe(1);
     // The address is forgotten with the session: it has to be given again.
-    expect(back.stderr).toContain(
-      "Which API? Give its address once, as --api-url",
-    );
+    expect(back.stderr).toContain("Which API? Pass --api-url");
     const named = yield* leaving.dh.run("--api-url", hosted.apiUrl, "whoami");
     expect(named.code).toBe(1);
-    expect(named.stderr).toContain("Sign in with `dh login`");
+    expect(named.stderr).toContain("Log in (dh login)");
   }),
 );
 

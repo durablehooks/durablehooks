@@ -141,12 +141,12 @@ journey(
         const process = yield* dh.start("listen", "--local", "--name", machine);
         const [said] = yield* process.line(/^Listening to .*$/, "30 seconds");
         expect(said).toBe(
-          `Listening to ${environment}, at ${open.apiUrl}, as ${machine}. Press Ctrl-C to stop.`,
+          `Listening to ${environment} at ${open.apiUrl} as ${machine}. Ctrl-C to stop.`,
         );
         // Nothing is routed to it, and it says so once it is listening:
         // the hint is read after it connects, so it never delays that.
         yield* process.line(
-          /^No destination in this environment's routing goes via dh listen, so nothing will be sent here\.$/,
+          /^Warning: no destination has via: "listen"; nothing will be sent here\. /,
           "30 seconds",
         );
         const shown = yield* dh.json(Presence, "listener");
@@ -171,7 +171,7 @@ journey(
     );
     expect(after.listening).toBeNull();
     const told = yield* dh.run("listener");
-    expect(told.stdout).toContain("Nobody is listening to this environment.");
+    expect(told.stdout).toContain("No machine is listening.");
   }),
   { timeout: 60_000 },
 );
@@ -300,7 +300,7 @@ journey(
     const url = `http://0.0.0.0:${port}/hooks/${receiver}`;
     const { dh, acme, post, delivery } = yield* listenedTo(url);
     const reason =
-      "dh listen sends only to this machine, and 0.0.0.0 is not it. Start dh listen with --allow-host 0.0.0.0 to send there.";
+      "Not sent: 0.0.0.0 is not this machine. Restart dh listen with --allow-host 0.0.0.0 to allow it.";
 
     const refused = yield* Effect.scoped(
       Effect.gen(function* () {

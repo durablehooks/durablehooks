@@ -96,7 +96,7 @@ inChrome(
       );
       expect(sent.code).toBe(1);
       const [, heldId = ""] =
-        /^Ingest answered 401: held as (req_\w+)$/m.exec(sent.stderr) ?? [];
+        /^Held {8}(req_\w+) \(401\)$/m.exec(sent.stderr) ?? [];
       expect(heldId).not.toBe("");
 
       const dashboard = `${open.webUrl}/app/env/${environment}`;

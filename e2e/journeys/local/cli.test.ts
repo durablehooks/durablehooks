@@ -55,10 +55,8 @@ journey(
 
     const who = yield* dh.run("whoami");
     expect(who.code).toBe(0);
-    expect(who.stdout).toContain(
-      "Sign-in is off on this stack: every request may do everything.",
-    );
-    expect(who.stdout).toContain(`${open.apiUrl} (the local stack)`);
+    expect(who.stdout).toContain("Sign-in off: every request is allowed");
+    expect(who.stdout).toContain(`${open.apiUrl} (local stack)`);
     expect(who.stdout).toMatch(/environment\s+local/);
 
     // A webhook sent to `/in/local` is there for a plain command.
@@ -133,7 +131,7 @@ journey(
     expect(result.code).toBe(1);
     expect(result.stdout).toBe("");
     expect(result.stderr).toBe(
-      `Nothing answered at http://localhost:${port}.\nStart the local stack with \`bun run dev\`, or name a running one with --api-url.\n`,
+      `Nothing answered at http://localhost:${port}.\nStart the local stack (bun run dev), or pass --api-url.\n`,
     );
   }),
 );
@@ -155,7 +153,7 @@ journey(
     const applied = yield* dh.run("apply", "--json");
     expect(applied.code).toBe(0);
     expect(isJson(applied.stdout)).toBe(true);
-    expect(applied.stderr).toBe(`In ${environment}, at ${open.apiUrl}.\n`);
+    expect(applied.stderr).toBe(`→ ${environment} at ${open.apiUrl}\n`);
 
     for (const args of [
       ["routing"],

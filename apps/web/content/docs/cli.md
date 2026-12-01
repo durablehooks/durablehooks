@@ -6,7 +6,8 @@ description: dh, the command-line client of Durablehooks. Every command, and the
 `dh` does what the dashboard does, from a terminal or a CI job. Its output
 keeps to two rules: standard output is only the result, so `--json` prints
 exactly what the API answered, and a command that changes something says on
-standard error where it acted.
+standard error where it acted, as one line (`→ staging (env_01...) at
+https://api...`). `dh <command> --help` describes each command and flag.
 
 How to install `dh` is not covered here yet.
 
@@ -94,9 +95,10 @@ With no `-d`, the body is a small JSON test event. The body is sent as
 `application/json` unless a `-H` sets `content-type`. `dh` asks the API
 where its ingest is, so there is no address to give.
 
-For a source that verifies, it says the verdict (`Received as req_...,
-verified (stripe), with 1 delivery:`), or that ingest answered `401` and
-held it, with why and the command that checks it again; a held webhook
+It prints the request and its deliveries as rows (`Received    req_...
+verified (stripe)`, then `Deliveries  dlv_...`). For a source that
+verifies, that is the verdict; a webhook ingest held (`401`) is printed
+as `Held`, with the reason and the command that checks it again, and
 exits with 1. To send one signed with the source's own secret, use
 [`dh trigger`](#verifying-signatures).
 
@@ -265,7 +267,7 @@ asked for.
 source has now, and delivers each that passes. With an id it checks one
 and says what came of it; with `--failed` (and `--source` to narrow it),
 every held one, a hundred at a time, and then one line such as
-`Checked 50 again: 50 verified and delivered.` Either exits with 1 while
+`Checked 50 again: 50 verified and delivered`. Either exits with 1 while
 anything it checked is still held.
 
 `dh verify` runs the service's check on your machine, with no account and
