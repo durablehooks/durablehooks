@@ -105,6 +105,16 @@ export class RequestReceived extends Schema.TaggedClass<RequestReceived>()(
 }
 
 /**
+ * Who asked for something done by hand (a replay, a check made again): a
+ * label of the caller, as the API Worker makes one for whoever sets a
+ * secret (a person's account, an API key, or `anyone` with sign-in off).
+ * A label only, which nothing checks. Missing from events recorded before
+ * it was kept, and from those whose caller gave none: the timeline then
+ * says only when.
+ */
+const ByField = Schema.optionalKey(Schema.String);
+
+/**
  * A held request was checked again, against what its source says now
  * (docs/signatures.md, "Checking again"): it passed and was given its
  * deliveries (`verified`), its source no longer holds what fails and it
@@ -125,6 +135,7 @@ export class RequestCheckedAgain extends Schema.TaggedClass<RequestCheckedAgain>
     verification: Schema.NullOr(Verification),
     /** How many deliveries this check gave it: none while it is held. */
     deliveries: Schema.Int,
+    by: ByField,
   },
 ) {
   static of(
@@ -133,6 +144,7 @@ export class RequestCheckedAgain extends Schema.TaggedClass<RequestCheckedAgain>
     outcome: CheckOutcome,
     deliveries: number,
     occurredAt: DateTime.Utc,
+    by?: string,
   ): RequestCheckedAgain {
     return new RequestCheckedAgain({
       requestId: request.id,
@@ -142,6 +154,7 @@ export class RequestCheckedAgain extends Schema.TaggedClass<RequestCheckedAgain>
       outcome,
       verification,
       deliveries,
+      ...(by === undefined ? {} : { by }),
     });
   }
 }
@@ -321,12 +334,14 @@ export class DeliveryReplayed extends Schema.TaggedClass<DeliveryReplayed>()(
     previousStatus: DeliveryStatus,
     /** When it is due a check, should it still be pending then. */
     nextDueAt: Schema.NullOr(Schema.DateTimeUtc),
+    by: ByField,
   },
 ) {
   static of(
     before: Delivery,
     after: Delivery,
     occurredAt: DateTime.Utc,
+    by?: string,
   ): DeliveryReplayed {
     return new DeliveryReplayed({
       deliveryId: after.id,
@@ -334,6 +349,7 @@ export class DeliveryReplayed extends Schema.TaggedClass<DeliveryReplayed>()(
       occurredAt,
       previousStatus: before.status,
       nextDueAt: after.dueAt,
+      ...(by === undefined ? {} : { by }),
     });
   }
 }

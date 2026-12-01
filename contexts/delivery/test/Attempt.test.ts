@@ -7,6 +7,9 @@ import { DateTime, Schema } from "effect";
 import {
   Attempt,
   type AttemptOutcome,
+  keptHeaders,
+  maxResponseHeaderChars,
+  maxResponseHeaders,
   Responded,
   responseStatus,
   succeeded,
@@ -87,5 +90,59 @@ describe("Attempt", () => {
     expect(
       Schema.decodeUnknownSync(Json)(Schema.encodeSync(Json)(outcome)),
     ).toEqual(outcome);
+  });
+});
+
+describe("what an attempt keeps of a response's headers", () => {
+  test("each, in order, by its name in lower case", () => {
+    expect(
+      keptHeaders([
+        ["Content-Type", "application/json"],
+        ["retry-after", "120"],
+      ]),
+    ).toEqual({
+      headers: [
+        { name: "content-type", value: "application/json" },
+        { name: "retry-after", value: "120" },
+      ],
+      cut: false,
+    });
+  });
+
+  test("a cookie it sets by name only", () => {
+    expect(keptHeaders([["Set-Cookie", "session=secret"]])).toEqual({
+      headers: [{ name: "set-cookie", value: null }],
+      cut: false,
+    });
+  });
+
+  test("at most fifty, and says so when there were more", () => {
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, index) => [`x-${index}`, "v"] as const);
+    expect(keptHeaders(many(maxResponseHeaders))).toMatchObject({
+      cut: false,
+    });
+    const kept = keptHeaders(many(maxResponseHeaders + 1));
+    expect(kept.headers).toHaveLength(maxResponseHeaders);
+    expect(kept.cut).toBe(true);
+  });
+
+  test("8 KB of names and values in all, the last value cut to fit", () => {
+    const big = "x".repeat(5000);
+    const kept = keptHeaders([
+      ["first", big],
+      ["second", big],
+      ["third", "never reached"],
+    ]);
+    expect(kept.cut).toBe(true);
+    expect(kept.headers.map((header) => header.name)).toEqual([
+      "first",
+      "second",
+    ]);
+    const size = kept.headers.reduce(
+      (sum, header) => sum + header.name.length + (header.value?.length ?? 0),
+      0,
+    );
+    expect(size).toBe(maxResponseHeaderChars);
   });
 });

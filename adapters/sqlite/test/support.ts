@@ -36,6 +36,7 @@ import {
 } from "@durablehooks/delivery/application/Requests";
 import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import { Sweep } from "@durablehooks/delivery/application/Sweep";
+import { Timelines } from "@durablehooks/delivery/application/Timelines";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
 import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
 import type { Headers } from "@durablehooks/delivery/domain/ReceivedRequest";
@@ -81,6 +82,7 @@ import { SourceName } from "@durablehooks/routing/domain/Names";
 import { CryptoAtOnce } from "@durablehooks/testing/CryptoAtOnce";
 import * as BunDatabase from "../src/BunDatabase.ts";
 import * as SecretRepositorySqlite from "../src/SecretRepositorySqlite.ts";
+import * as DeliveryHistorySqlite from "../src/DeliveryHistorySqlite.ts";
 import * as DeliveryRepositorySqlite from "../src/DeliveryRepositorySqlite.ts";
 import * as MeterRepositorySqlite from "../src/MeterRepositorySqlite.ts";
 import * as PauseRepositorySqlite from "../src/PauseRepositorySqlite.ts";
@@ -258,7 +260,16 @@ const DeliverySigningTest = Layer.effect(
               message: "The secrets key could not be read.",
             });
           }
-          return yield* Ref.get(signing.headers);
+          // Each shown as it is: a stand-in signs nothing.
+          const headers = yield* Ref.get(signing.headers);
+          return {
+            headers,
+            added: Object.entries(headers).map(([name, value]) => ({
+              _tag: "Shown" as const,
+              name,
+              value,
+            })),
+          };
         }),
     });
   }),
@@ -358,6 +369,7 @@ const StorageSizeTest = Layer.effect(
 );
 
 const Repositories = Layer.mergeAll(
+  DeliveryHistorySqlite.layer,
   RequestRepositorySqlite.layer,
   DeliveryRepositorySqlite.layer,
   RoutingRepositorySqlite.layer,
@@ -382,6 +394,7 @@ export const testLayerWith = (
     Replays.layer,
     Rechecks.layer,
     Pauses.layer,
+    Timelines.layer,
     Routing.layer,
     ActivityOverview.layer,
     Metering.layer,
@@ -550,7 +563,7 @@ const DeliverySigningJoin = Layer.effect(
                   },
             at,
           });
-          return made.headers;
+          return { headers: made.headers, added: made.added };
         }).pipe(
           Effect.mapError(
             (error) =>
@@ -578,6 +591,7 @@ export const SignedTestLayer = Layer.mergeAll(
   Replays.layer,
   Rechecks.layer,
   Pauses.layer,
+  Timelines.layer,
 ).pipe(
   Layer.provideMerge(DeliverySigningJoin),
   Layer.provideMerge(Signing.layer),

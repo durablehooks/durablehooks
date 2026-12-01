@@ -876,7 +876,7 @@ export default Environment.make(
                         },
                   at,
                 });
-                return made.headers;
+                return { headers: made.headers, added: made.added };
               }).pipe(
                 Effect.tapError((error) =>
                   Effect.logError("could not sign a delivery", error),

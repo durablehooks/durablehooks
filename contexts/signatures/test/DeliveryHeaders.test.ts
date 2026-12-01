@@ -600,3 +600,245 @@ describe("DeliveryHeaders", () => {
       }),
   );
 });
+
+/**
+ * What was added, described for a person (docs/timeline.md, "An
+ * attempt's detail"): one entry per header set, in order, and never a
+ * signature's value, nor any part of one.
+ */
+describe("what a delivery's headers say of themselves", () => {
+  const lastFourOf = (secret: string) => secret.slice(-4);
+  const destination = {
+    _tag: "Ours",
+    secrets: [{ lastFour: lastFourOf(destinationSecret), standing: "current" }],
+  } as const;
+
+  /** Each header described once, in order, and no signature kept. */
+  const describedWhole = (made: DeliveryHeaders.DeliveryHeaders) => {
+    expect(made.added.map((header) => header.name)).toEqual(
+      Object.keys(made.headers),
+    );
+    const kept = JSON.stringify(made.added);
+    for (const header of made.added) {
+      if (header._tag !== "Signature") continue;
+      const value = made.headers[header.name] ?? "";
+      for (const part of value.split(/[ ,=]/).filter((p) => p.length > 12)) {
+        expect(kept).not.toContain(part);
+      }
+    }
+  };
+
+  it.effect("not checked: ours, with the destination's secret", () =>
+    Effect.gen(function* () {
+      const made = yield* run(make({ headers: {} }));
+      describedWhole(made);
+      expect(made.added).toEqual([
+        { _tag: "Shown", name: "webhook-id", value: deliveryId },
+        { _tag: "Shown", name: "webhook-timestamp", value: String(now) },
+        {
+          _tag: "Signature",
+          name: "webhook-signature",
+          signers: [destination],
+        },
+      ]);
+    }),
+  );
+
+  it.effect("a destination's secret rolled: both, the current first", () =>
+    Effect.gen(function* () {
+      const made = yield* run(
+        make({
+          headers: {},
+          destination: [destinationSecret, previousDestinationSecret],
+        }),
+      );
+      describedWhole(made);
+      expect(made.added.at(-1)).toEqual({
+        _tag: "Signature",
+        name: "webhook-signature",
+        signers: [
+          {
+            _tag: "Ours",
+            secrets: [
+              { lastFour: lastFourOf(destinationSecret), standing: "current" },
+              {
+                lastFour: lastFourOf(previousDestinationSecret),
+                standing: "previous",
+              },
+            ],
+          },
+        ],
+      });
+    }),
+  );
+
+  it.effect(
+    "verified as Stripe: its header made fresh, with the source's secret",
+    () =>
+      Effect.gen(function* () {
+        const made = yield* run(
+          make({
+            headers: { "stripe-signature": `t=${sent},v1=${stripeV1(sent)}` },
+            verdict: verified("stripe"),
+            scheme: schemeOf("stripe"),
+            sourceSecrets: [stripeSecret],
+          }),
+        );
+        describedWhole(made);
+        expect(made.added[0]).toEqual({
+          _tag: "Signature",
+          name: "stripe-signature",
+          signers: [
+            {
+              _tag: "Fresh",
+              scheme: "stripe",
+              secrets: [
+                { lastFour: lastFourOf(stripeSecret), standing: "current" },
+              ],
+            },
+          ],
+        });
+        expect(made.added.at(-1)).toEqual({
+          _tag: "Shown",
+          name: DeliveryHeaders.verifiedHeader,
+          value: "true",
+        });
+      }),
+  );
+
+  it.effect(
+    "verified as Svix: its id and time shown, its signature described",
+    () =>
+      Effect.gen(function* () {
+        const made = yield* run(
+          make({
+            headers: {
+              "svix-id": "msg_p5jXN8AQM9LWM0D4loKWxJek",
+              "svix-timestamp": String(sent),
+              "svix-signature": "v1,abc",
+            },
+            verdict: verified("svix"),
+            scheme: schemeOf("svix"),
+            sourceSecrets: [senderSecret],
+          }),
+        );
+        describedWhole(made);
+        expect(made.added.slice(0, 3)).toEqual([
+          { _tag: "Shown", name: "svix-timestamp", value: String(now) },
+          {
+            _tag: "Shown",
+            name: "svix-id",
+            value: "msg_p5jXN8AQM9LWM0D4loKWxJek",
+          },
+          {
+            _tag: "Signature",
+            name: "svix-signature",
+            signers: [
+              {
+                _tag: "Fresh",
+                scheme: "svix",
+                secrets: [
+                  { lastFour: lastFourOf(senderSecret), standing: "current" },
+                ],
+              },
+            ],
+          },
+        ]);
+      }),
+  );
+
+  it.effect(
+    "verified as standard-webhooks: the source's made fresh, and ours beside it",
+    () =>
+      Effect.gen(function* () {
+        const senderId = "msg_2KWPBgLlAfxdpx2AI54pPJ85f4W";
+        const made = yield* run(
+          make({
+            headers: {
+              "webhook-id": senderId,
+              "webhook-timestamp": String(sent),
+              "webhook-signature": standardSignature(
+                senderSecret,
+                senderId,
+                sent,
+              ),
+            },
+            verdict: verified("standard-webhooks"),
+            scheme: schemeOf("standard-webhooks"),
+            sourceSecrets: [senderSecret],
+          }),
+        );
+        describedWhole(made);
+        // In the order the provider's `sign` wrote them, ours over them.
+        expect(made.added).toEqual([
+          { _tag: "Shown", name: "webhook-timestamp", value: String(now) },
+          { _tag: "Shown", name: "webhook-id", value: senderId },
+          {
+            _tag: "Signature",
+            name: "webhook-signature",
+            signers: [
+              {
+                _tag: "Fresh",
+                scheme: "standard-webhooks",
+                secrets: [
+                  { lastFour: lastFourOf(senderSecret), standing: "current" },
+                ],
+              },
+              destination,
+            ],
+          },
+          {
+            _tag: "Shown",
+            name: DeliveryHeaders.verifiedHeader,
+            value: "true",
+          },
+        ]);
+      }),
+  );
+
+  it.effect("not checked, carrying webhook-*: the sender's, then ours", () =>
+    Effect.gen(function* () {
+      const senderId = "msg_from_sender";
+      const made = yield* run(
+        make({
+          headers: {
+            "webhook-id": senderId,
+            "webhook-timestamp": String(sent),
+            "webhook-signature": standardSignature(
+              senderSecret,
+              senderId,
+              sent,
+            ),
+          },
+        }),
+      );
+      describedWhole(made);
+      expect(made.added.at(-1)).toEqual({
+        _tag: "Signature",
+        name: "webhook-signature",
+        signers: [{ _tag: "Senders" }, destination],
+      });
+    }),
+  );
+
+  it.effect(
+    "carrying webhook-* that are not a whole set: nothing of ours to say",
+    () =>
+      Effect.gen(function* () {
+        const made = yield* run(
+          make({
+            headers: { "webhook-signature": "v1,abc" },
+            verdict: failed("stripe"),
+          }),
+        );
+        describedWhole(made);
+        expect(made.added).toEqual([
+          {
+            _tag: "Shown",
+            name: DeliveryHeaders.verifiedHeader,
+            value: "false",
+          },
+        ]);
+      }),
+  );
+});

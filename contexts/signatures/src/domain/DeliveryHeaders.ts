@@ -41,9 +41,22 @@
  *
  * A body is signed as it is, never copied here; a scheme's `sign` joins
  * what it signs into one buffer, once per scheme, not once per key.
+ *
+ * **What was added, described** (`added`), for a person reading an
+ * attempt (docs/timeline.md, "An attempt's detail"): every header set,
+ * in the order set, with its value, except a signature, which says who
+ * made it and with which secrets' last four, and never carries its
+ * value. It is made here, beside the headers, so nothing reads a
+ * signature back to leave it out. Of what a provider's `sign` made, only
+ * what is plainly no signature is shown: a value the request carried as
+ * it is (an id), or the hand-out's time in unix seconds. Anything else it
+ * made is described, so a scheme that writes something new is never
+ * shown by mistake. The delivery context keeps this as data, in a shape
+ * of its own (`SentHeaders.ts`) that this one matches.
  */
 import { type Array as Arr, DateTime, Effect, Option, Result } from "effect";
 import type { Key } from "./Key.ts";
+import type { Standing } from "./KeyLabel.ts";
 import * as OurSignature from "./OurSignature.ts";
 import type { Scheme } from "./Scheme.ts";
 import type { Headers, SignedRequest } from "./SignedRequest.ts";
@@ -159,11 +172,50 @@ export const sendersOwn = (
   };
 };
 
-/** The headers to set, and whether a provider's signature was made fresh. */
+/** A secret a signature was made with, as a person knows it. */
+export interface SecretLabel {
+  readonly lastFour: string;
+  readonly standing: Standing;
+}
+
+/**
+ * Who made a signature a header carries: ours, with the destination's
+ * secrets; a provider's made fresh, with the source's; or the sender's
+ * own, carried as it sent it beside ours.
+ */
+export type Signer =
+  | { readonly _tag: "Ours"; readonly secrets: ReadonlyArray<SecretLabel> }
+  | {
+      readonly _tag: "Fresh";
+      readonly scheme: string;
+      readonly secrets: ReadonlyArray<SecretLabel>;
+    }
+  | { readonly _tag: "Senders" };
+
+/** A header set, as a person is shown it: its value, or who signed it. */
+export type Added =
+  | { readonly _tag: "Shown"; readonly name: string; readonly value: string }
+  | {
+      readonly _tag: "Signature";
+      readonly name: string;
+      readonly signers: Arr.NonEmptyReadonlyArray<Signer>;
+    };
+
+/**
+ * The headers to set, whether a provider's signature was made fresh, and
+ * what was set, described (`Added`), one for each header, in order.
+ */
 export interface DeliveryHeaders {
   readonly headers: Headers;
   readonly fresh: boolean;
+  readonly added: ReadonlyArray<Added>;
 }
+
+const labelsOf = (keys: ReadonlyArray<Key>): ReadonlyArray<SecretLabel> =>
+  keys.map((key) => ({
+    lastFour: key.label.lastFour,
+    standing: key.label.standing,
+  }));
 
 /**
  * The headers a delivery carries for signatures, to set over the ones it
@@ -207,7 +259,8 @@ export const make = Effect.fn("DeliveryHeaders.make")(function* (input: {
   const headers: Record<string, string> = { ...provider };
   // A sender's `webhook-*` that are not a whole Standard Webhooks set go
   // as they were sent, and ours is not added (the module's comment).
-  if (own !== undefined || !carriesAny(carried)) {
+  const oursAdded = own !== undefined || !carriesAny(carried);
+  if (oursAdded) {
     Object.assign(
       headers,
       yield* OurSignature.sign({
@@ -223,8 +276,55 @@ export const make = Effect.fn("DeliveryHeaders.make")(function* (input: {
   if (verified !== undefined) {
     headers[verifiedHeader] = verified;
   }
+  const fresh: Signer | undefined = Option.match(input.fresh, {
+    onNone: () => undefined,
+    onSome: ({ scheme, keys }) => ({
+      _tag: "Fresh",
+      scheme: scheme.name,
+      secrets: labelsOf(keys),
+    }),
+  });
+  const seconds = String(Math.floor(DateTime.toEpochMillis(input.at) / 1000));
+  const describe = (name: string, value: string): Added => {
+    if (oursAdded && name === OurSignature.signatureHeader) {
+      const ourSigner: Signer = {
+        _tag: "Ours",
+        secrets: labelsOf(input.ours),
+      };
+      // Beside ours, the one the request carried: made fresh just now if
+      // the provider's was, else the sender's own.
+      const beside: Signer =
+        provider[OurSignature.signatureHeader] !== undefined &&
+        fresh !== undefined
+          ? fresh
+          : { _tag: "Senders" };
+      return {
+        _tag: "Signature",
+        name,
+        signers: own === undefined ? [ourSigner] : [beside, ourSigner],
+      };
+    }
+    // Ours' id and time, and the verdict, are ours to show. Of what a
+    // provider's `sign` made, only what is plainly no signature is.
+    const providers =
+      provider[name] !== undefined &&
+      !(oursAdded && name === OurSignature.idHeader) &&
+      !(oursAdded && name === OurSignature.timestampHeader);
+    if (
+      providers &&
+      fresh !== undefined &&
+      value !== input.request.headers[name] &&
+      value !== seconds
+    ) {
+      return { _tag: "Signature", name, signers: [fresh] };
+    }
+    return { _tag: "Shown", name, value };
+  };
   return {
     headers,
     fresh: Object.keys(provider).length > 0,
+    added: Object.entries(headers).map(([name, value]) =>
+      describe(name, value),
+    ),
   } satisfies DeliveryHeaders;
 });

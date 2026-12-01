@@ -22,12 +22,80 @@ export const ResponseStatus = Schema.Int.check(
   Schema.isBetween({ minimum: 100, maximum: 599 }),
 );
 
+/** The most response headers an attempt keeps. */
+export const maxResponseHeaders = 50;
+
+/** The most an attempt keeps of its response's header names and values. */
+export const maxResponseHeaderChars = 8192;
+
+/**
+ * Headers whose value is never kept, only that the response carried one:
+ * a cookie the destination sets is its own business, and may be a session.
+ */
+const withheld = new Set(["set-cookie"]);
+
+/**
+ * A response header as an attempt keeps it: its name in lower case, and
+ * its value, or `null` for one whose value is not kept (`set-cookie`).
+ */
+export const ResponseHeader = Schema.Struct({
+  name: Schema.String,
+  value: Schema.NullOr(Schema.String),
+});
+export type ResponseHeader = typeof ResponseHeader.Type;
+
+/**
+ * The headers of a response, as far as an attempt keeps them: at most
+ * `maxResponseHeaders`, and `maxResponseHeaderChars` of names and values
+ * in all, the last value kept cut to fit. `cut` says something was left
+ * out or cut short. A destination chooses what it answers with, and the
+ * attempt is written in one row, so what is kept is bounded.
+ */
+export const ResponseHeaders = Schema.Struct({
+  headers: Schema.Array(ResponseHeader),
+  cut: Schema.Boolean,
+});
+export type ResponseHeaders = typeof ResponseHeaders.Type;
+
+/** What an attempt keeps of a response's headers, in the order given. */
+export const keptHeaders = (
+  entries: Iterable<readonly [string, string]>,
+): ResponseHeaders => {
+  const headers: Array<ResponseHeader> = [];
+  let room = maxResponseHeaderChars;
+  let cut = false;
+  for (const [given, text] of entries) {
+    const name = given.toLowerCase();
+    const value = withheld.has(name) ? null : text;
+    if (headers.length === maxResponseHeaders || name.length > room) {
+      cut = true;
+      break;
+    }
+    room -= name.length;
+    if (value !== null && value.length > room) {
+      headers.push({ name, value: value.slice(0, room) });
+      cut = true;
+      break;
+    }
+    room -= value?.length ?? 0;
+    headers.push({ name, value });
+  }
+  return { headers, cut };
+};
+
 /** The destination answered. Any status counts, including errors. */
 export class Responded extends Schema.TaggedClass<Responded>()("Responded", {
   status: ResponseStatus,
   contentType: Schema.NullOr(Schema.String),
   /** The first bytes of the response body, up to the excerpt limit. */
   bodyExcerpt: Schema.Uint8Array,
+  /**
+   * The response's headers, as far as they are kept. Absent where they
+   * were not: an attempt recorded before they were, one reported by a
+   * `dh listen` from before, and an attempt read in a list, which leaves
+   * them out to stay small (`DeliveryRepository.attempt` reads them).
+   */
+  headers: Schema.optionalKey(ResponseHeaders),
 }) {}
 
 /** No answer could be had: refused, unresolvable, or cut off. */

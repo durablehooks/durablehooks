@@ -1716,7 +1716,7 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
 - **A statement on a Durable Object's SQLite binds at most 100 values.**
   Past that workerd refuses it (`too many SQL variables`), and Bun's SQLite
   would not: a multi-row insert binds a value per column of every row (a
-  delivery's is 19), an `IN (...)` list one per item. Write many rows with
+  delivery's is 20), an `IN (...)` list one per item. Write many rows with
   `BoundParameters.insertAll` (`adapters/sqlite/src/BoundParameters.ts`),
   inside the transaction you hold, and split a list with
   `BoundParameters.chunks`. `BunDatabase` refuses past the same limit, so

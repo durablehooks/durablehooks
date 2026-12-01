@@ -10,6 +10,7 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { it } from "@durablehooks/testing/it";
 import {
   maxResponseExcerptBytes,
+  maxResponseHeaders,
   succeeded,
   TimedOut,
 } from "@durablehooks/delivery/domain/Attempt";
@@ -61,6 +62,20 @@ beforeAll(() => {
           return new Response("no thanks", { status: 500 });
         case "/large":
           return new Response("x".repeat(maxResponseExcerptBytes * 3));
+        case "/cookie":
+          return new Response("ok", {
+            headers: {
+              "x-request-id": "9f1c2a7e",
+              "set-cookie": "session=secret; HttpOnly",
+            },
+          });
+        case "/many": {
+          const headers = new Headers();
+          for (let i = 0; i < maxResponseHeaders + 10; i++) {
+            headers.set(`x-many-${String(i).padStart(2, "0")}`, "v");
+          }
+          return new Response("ok", { headers });
+        }
         default:
           return new Response('{"ok":true}', {
             headers: { "content-type": "application/json" },
@@ -198,6 +213,38 @@ describe("HttpSender", () => {
         sent.outcome._tag === "Responded" &&
           sent.outcome.bodyExcerpt.byteLength,
       ).toBe(maxResponseExcerptBytes);
+    }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.live(
+    "keeps the response's headers, and a cookie it sets by name only",
+    () =>
+      Effect.gen(function* () {
+        const sent = yield* HttpSender.send(job("/cookie"));
+
+        const kept =
+          sent.outcome._tag === "Responded" ? sent.outcome.headers : undefined;
+        expect(kept?.cut).toBe(false);
+        expect(kept?.headers).toContainEqual({
+          name: "x-request-id",
+          value: "9f1c2a7e",
+        });
+        expect(kept?.headers).toContainEqual({
+          name: "set-cookie",
+          value: null,
+        });
+        expect(JSON.stringify(kept)).not.toContain("secret");
+      }).pipe(Effect.provide(FetchHttpClient.layer)),
+  );
+
+  it.live("keeps at most fifty of a response's headers", () =>
+    Effect.gen(function* () {
+      const sent = yield* HttpSender.send(job("/many"));
+
+      const kept =
+        sent.outcome._tag === "Responded" ? sent.outcome.headers : undefined;
+      expect(kept?.headers).toHaveLength(maxResponseHeaders);
+      expect(kept?.cut).toBe(true);
     }).pipe(Effect.provide(FetchHttpClient.layer)),
   );
 
