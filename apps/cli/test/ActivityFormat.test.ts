@@ -3,7 +3,9 @@ import { Activity } from "@durablehooks/delivery/application/Activity";
 import { DateTime } from "effect";
 import * as ActivityFormat from "../src/ActivityFormat.ts";
 
-const activity = (overrides: Partial<Activity> = {}) =>
+const activity = (
+  overrides: Partial<ConstructorParameters<typeof Activity>[0]> = {},
+) =>
   new Activity({
     window: "24h",
     from: DateTime.makeUnsafe("2026-11-27T12:00:00Z"),

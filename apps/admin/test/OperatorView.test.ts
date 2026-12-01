@@ -75,7 +75,7 @@ describe("OperatorView", () => {
   });
 
   const activityWith = (
-    destinations: Activity["destinations"],
+    destinations: ConstructorParameters<typeof Activity>[0]["destinations"],
     steps: Activity["steps"] = [],
   ) =>
     new Activity({

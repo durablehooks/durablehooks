@@ -685,49 +685,64 @@ describe("OverviewPage", () => {
       freshness: "live",
       local: null,
     }).pipe(
-      Effect.tap((s) => Effect.sync(() => s.loaded("sources", sources()))),
+      Effect.tap((s) =>
+        Effect.sync(() =>
+          s.loaded("sources", sources()).loaded("routing", routing()),
+        ),
+      ),
     );
 
   it.effect(
-    "shows each destination's retried attempts beside its failures, and counts them under Failed",
+    "a destination whose deliveries are retrying is never healthy: retrying after a success, failing after a failure",
     () =>
       Effect.gen(function* () {
         const s = yield* open();
+        const answered = (status: number) => ({
+          at: DateTime.makeUnsafe("2026-11-27T11:55:00Z"),
+          durationMillis: 40,
+          outcome: "Responded" as const,
+          status,
+        });
         s.loaded(
           "activity",
           activity({
+            failed: 0,
             retried: 14,
+            pending: 14,
             destinations: [
               {
                 destination: "user-sync",
                 delivered: 1075,
-                failed: 37,
+                failed: 0,
                 retried: 9,
+                retrying: 9,
+                nextAttemptAt: DateTime.makeUnsafe("2026-11-27T12:04:00Z"),
+                lastAttempt: answered(200),
               },
               {
                 destination: "crm-import",
                 delivered: 0,
                 failed: 0,
                 retried: 5,
-              },
-              {
-                destination: "billing-api",
-                delivered: 8000,
-                failed: 0,
-                retried: 0,
+                retrying: 5,
+                nextAttemptAt: DateTime.makeUnsafe("2026-11-27T12:30:00Z"),
+                lastAttempt: answered(500),
               },
             ],
           }),
-        ).loaded("failed", { items: [], next: null });
+        );
 
-        s.expect(
-          Locator.text("across 1 destination · 14 attempts retried"),
-        ).toExist();
-        s.expect(Locator.text("9 retried")).toExist();
-        s.expect(Locator.text("37 failed")).toExist();
-        s.expect(Locator.text("5 retried")).toExist();
-        // Nothing has settled there yet: it is being retried.
-        s.expect(Locator.text("Retrying")).toExist();
+        s.expect(Locator.attr("data-destination", "user-sync")).toHaveText(
+          /Retrying.*Next try in 4 min/,
+        );
+        s.expect(Locator.attr("data-destination", "crm-import")).toHaveText(
+          /Failing.*500.*Next try in 30 min.*0 of 5/,
+        );
+        // Only the failing one is a banner; the Failed tile says both wait.
+        s.expect(Locator.attr("data-slot", "destination-alert")).toHaveText(
+          /crm-import is failing/,
+        );
+        s.expect(Locator.text("14 retrying")).toExist();
         s.expect(
           HtmlLocator.role("link", { name: "crm-import" }),
         ).toHaveAttribute(
@@ -738,14 +753,11 @@ describe("OverviewPage", () => {
   );
 
   it.effect(
-    "with nothing failed yet, the Failed tile says what is being retried",
+    "with nothing failed or waiting, the Failed tile says what was retried",
     () =>
       Effect.gen(function* () {
         const s = yield* open();
-        s.loaded("activity", activity({ failed: 0, retried: 1 })).loaded(
-          "failed",
-          { items: [], next: null },
-        );
+        s.loaded("activity", activity({ failed: 0, retried: 1 }));
 
         s.expect(Locator.text("1 attempt retried")).toExist();
       }),

@@ -5,14 +5,20 @@
  * the last day (`verdicts`).
  *
  * It reads a bounded number of small rows whatever the environment's
- * traffic, so it is safe to ask for often.
+ * traffic, so it is safe to ask for often. Beside the counts, how each
+ * destination stands now: its deliveries retrying, read among the
+ * `retryingReadCap` pending soonest due, and its last attempt, two small
+ * reads per destination (`DeliveryRepository.lastAttemptTo`).
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Context, DateTime, Duration, Effect, Layer, Option } from "effect";
 import * as Stats from "../domain/Stats.ts";
+import { responseStatus } from "../domain/Attempt.ts";
 import {
   Activity,
   type ActivityStep,
+  type DestinationActivity,
+  retryingReadCap,
   type SourceActivity,
 } from "./Activity.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
@@ -83,6 +89,8 @@ export class ActivityOverview extends Context.Service<
         const byDestination = yield* stats.settledByDestination(range);
         const durations = yield* stats.durations(range);
         const pending = yield* deliveries.pendingCount;
+        const retrying =
+          yield* deliveries.retryingByDestination(retryingReadCap);
 
         const settledAt = new Map(
           settled.map((row) => [DateTime.toEpochMillis(row.at), row]),
@@ -132,6 +140,55 @@ export class ActivityOverview extends Context.Service<
           });
         }
 
+        // Every destination with something in the window, and every one
+        // with deliveries retrying now: a destination that is down shows
+        // whatever the window, as long as anything waits on it.
+        const byName = new Map<string, DestinationActivity>();
+        const destinationNamed = (destination: string): DestinationActivity =>
+          byName.get(destination) ?? {
+            destination,
+            delivered: 0,
+            failed: 0,
+            retried: 0,
+            retrying: 0,
+            nextAttemptAt: null,
+            lastAttempt: null,
+          };
+        for (const row of byDestination) {
+          byName.set(row.destination, {
+            ...destinationNamed(row.destination),
+            delivered: row.delivered,
+            failed: row.failed,
+            retried: row.retried,
+          });
+        }
+        for (const row of retrying.destinations) {
+          byName.set(row.destination, {
+            ...destinationNamed(row.destination),
+            retrying: row.retrying,
+            nextAttemptAt: row.nextAttemptAt,
+          });
+        }
+        const destinations = yield* Effect.forEach(
+          [...byName.values()],
+          (destination) =>
+            Effect.map(
+              deliveries.lastAttemptTo(destination.destination),
+              (last): DestinationActivity => ({
+                ...destination,
+                lastAttempt: Option.match(last, {
+                  onNone: () => null,
+                  onSome: (attempt) => ({
+                    at: attempt.startedAt,
+                    durationMillis: attempt.durationMillis,
+                    outcome: attempt.outcome._tag,
+                    status: responseStatus(attempt.outcome),
+                  }),
+                }),
+              }),
+            ),
+        );
+
         const sum = (counts: ReadonlyArray<number>): number =>
           counts.reduce((total, count) => total + count, 0);
         const median = Stats.percentile(durations, 0.5);
@@ -155,12 +212,16 @@ export class ActivityOverview extends Context.Service<
           sources: [...sources.values()].sort(
             (a, b) => b.received - a.received,
           ),
-          // A destination whose attempts are being retried is failing too,
-          // a day before its deliveries run out of retries and count as
+          // A destination whose deliveries are being retried is failing
+          // too, a day before they run out of retries and count as
           // failed: it comes before the ones with nothing wrong.
-          destinations: [...byDestination].sort(
-            (a, b) => b.failed - a.failed || b.retried - a.retried,
+          destinations: destinations.sort(
+            (a, b) =>
+              b.failed - a.failed ||
+              b.retrying - a.retrying ||
+              b.retried - a.retried,
           ),
+          retryingMore: retrying.more,
         });
       });
 

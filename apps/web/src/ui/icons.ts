@@ -134,6 +134,19 @@ const lucide = (size: number) => ({
   "stroke-width": "2",
 });
 
+/** A warning: something needs a person. */
+export const TriangleAlert = <M>(h: Html.H<M>, size = 17) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr(
+        "d",
+        "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3",
+      ),
+      h.path.attr("d", "M12 9v4"),
+      h.path.attr("d", "M12 17h.01"),
+    );
+
 /** Two paths out of one: a source sent on to several destinations. */
 export const Split = <M>(h: Html.H<M>, size = 17) =>
   h.svg

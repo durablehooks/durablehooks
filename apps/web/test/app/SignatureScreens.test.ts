@@ -1701,7 +1701,9 @@ describe("the Overview, where sources verify", () => {
       ingest,
       freshness: "live",
       local: null,
-    });
+    }).pipe(
+      Effect.tap((s) => Effect.sync(() => s.loaded("routing", routing()))),
+    );
 
   it.effect(
     "a figure for held webhooks, and a banner for a source with no secret",
@@ -1718,9 +1720,7 @@ describe("the Overview, where sources verify", () => {
             }),
             source("github", { verify: "github" }),
           ),
-        )
-          .loaded("activity", activity({ held: 5 }))
-          .loaded("failed", { items: [], next: null });
+        ).loaded("activity", activity({ held: 5 }));
         s.expect(
           Locator.inside(
             Locator.attr("data-slot", "stat"),
@@ -1732,8 +1732,15 @@ describe("the Overview, where sources verify", () => {
           /github verifies and has no secret: every webhook from it is held\./,
         );
         s.expect(
-          HtmlLocator.role("link", { name: "Set its secret" }),
+          Locator.inside(
+            Locator.attr("data-slot", "source-alert"),
+            HtmlLocator.role("link", { name: "Set its secret" }),
+          ),
         ).toHaveAttribute("href", `/env/${environmentId}/sources/github`);
+        // The Sources table says it too, beside github.
+        s.expect(Locator.attr("data-source", "github")).toHaveText(
+          /No secret · Set its secret/,
+        );
       }),
   );
 
@@ -1752,9 +1759,7 @@ describe("the Overview, where sources verify", () => {
               heldNow: { count: 1, more: false },
             }),
           ),
-        )
-          .loaded("activity", activity({ held: 0 }))
-          .loaded("failed", { items: [], next: null });
+        ).loaded("activity", activity({ held: 0 }));
         s.expect(Locator.text("1 held now, to check again")).toExist();
         s.expect(Locator.text("Nothing failed verification")).toBeAbsent();
         // Verification since turned off: the backlog still shows.
@@ -1764,8 +1769,7 @@ describe("the Overview, where sources verify", () => {
             "sources",
             sources(source("stripe", { heldNow: { count: 2, more: false } })),
           )
-          .loaded("activity", activity({ held: 0 }))
-          .loaded("failed", { items: [], next: null });
+          .loaded("activity", activity({ held: 0 }));
         off.expect(Locator.text("2 held now, to check again")).toExist();
         // None held, now or in the window: said as that, not as a pass.
         const none = yield* open();
@@ -1776,8 +1780,7 @@ describe("the Overview, where sources verify", () => {
               source("stripe", { verify: "stripe", secret: sourceSecret() }),
             ),
           )
-          .loaded("activity", activity({ held: 0 }))
-          .loaded("failed", { items: [], next: null });
+          .loaded("activity", activity({ held: 0 }));
         none.expect(Locator.text("No webhooks held in this window")).toExist();
       }),
   );
@@ -1792,24 +1795,22 @@ describe("the Overview, where sources verify", () => {
           sources(
             source("stripe", { verify: "stripe", secret: sourceSecret() }),
           ),
-        )
-          .loaded(
-            "activity",
-            activity({
-              held: 4,
-              sources: [
-                {
-                  source: "stripe",
-                  received: 4,
-                  held: 4,
-                  delivered: 0,
-                  failed: 0,
-                  retried: 0,
-                },
-              ],
-            }),
-          )
-          .loaded("failed", { items: [], next: null });
+        ).loaded(
+          "activity",
+          activity({
+            held: 4,
+            sources: [
+              {
+                source: "stripe",
+                received: 4,
+                held: 4,
+                delivered: 0,
+                failed: 0,
+                retried: 0,
+              },
+            ],
+          }),
+        );
         s.expect(Locator.text("Not routed")).toBeAbsent();
         s.expect(Locator.text("4 held")).toExist();
       }),
@@ -1818,9 +1819,10 @@ describe("the Overview, where sources verify", () => {
   it.effect("no figure for held webhooks where nothing verifies", () =>
     Effect.gen(function* () {
       const s = yield* open();
-      s.loaded("sources", sources(source("stripe")))
-        .loaded("activity", activity())
-        .loaded("failed", { items: [], next: null });
+      s.loaded("sources", sources(source("stripe"))).loaded(
+        "activity",
+        activity(),
+      );
       s.expect(Locator.text("Held")).toBeAbsent();
       s.expect(Locator.attr("data-slot", "source-alert")).toBeAbsent();
     }),

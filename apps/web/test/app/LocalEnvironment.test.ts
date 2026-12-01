@@ -695,7 +695,7 @@ describe("the Overview of a local environment", () => {
   it.effect("waits for presence before it says anything of the machine", () =>
     Effect.gen(function* () {
       const s = yield* open(hosted);
-      s.loaded("activity", empty).loaded("failed", { items: [], next: null });
+      s.loaded("activity", empty);
       s.expect(Locator.attr("data-slot", "loading")).toExist();
       s.expect(steps).toBeAbsent();
       s.keepPending("presence").keepPending("routing");
@@ -708,7 +708,6 @@ describe("the Overview of a local environment", () => {
       Effect.gen(function* () {
         const s = yield* open(hosted);
         s.loaded("activity", empty)
-          .loaded("failed", { items: [], next: null })
           .loaded("presence", presence(null))
           .loaded("routing", routing({ destinations: {}, connections: [] }));
 
@@ -741,7 +740,6 @@ describe("the Overview of a local environment", () => {
     Effect.gen(function* () {
       const s = yield* open(hosted);
       s.loaded("activity", empty)
-        .loaded("failed", { items: [], next: null })
         .loaded("presence", presence(null))
         .loaded("routing", viaListen);
 
@@ -764,7 +762,6 @@ describe("the Overview of a local environment", () => {
       Effect.gen(function* () {
         const s = yield* open(hosted);
         s.loaded("activity", activity())
-          .loaded("failed", { items: [], next: null })
           .loaded("presence", presence(null))
           .loaded("routing", viaListen);
         s.expect(steps).toExist();
@@ -781,7 +778,6 @@ describe("the Overview of a local environment", () => {
           machine: mine({ machine }).machine,
         });
         s.loaded("activity", activity())
-          .loaded("failed", { items: [], next: null })
           .loaded("presence", presence(null))
           .loaded("routing", viaListen);
         s.expect(Locator.text("Your machine is not connected")).toExist();
@@ -801,7 +797,6 @@ describe("the Overview of a local environment", () => {
     Effect.gen(function* () {
       const s = yield* open(hosted);
       s.loaded("activity", empty)
-        .loaded("failed", { items: [], next: null })
         .loaded("presence", presence({ machine: "desk", online: true }))
         .loaded("routing", viaListen);
       s.expect(steps).toBeAbsent();
@@ -818,7 +813,6 @@ describe("the Overview of a local environment", () => {
           EnvironmentId.local,
         );
         s.loaded("activity", empty)
-          .loaded("failed", { items: [], next: null })
           .loaded("presence", presence(null))
           .loaded("routing", routing({ destinations: {}, connections: [] }));
         s.expect(Locator.text("Send through dh listen")).toExist();
@@ -847,7 +841,6 @@ describe("the Overview of a local environment", () => {
         );
         open1
           .loaded("activity", empty)
-          .loaded("failed", { items: [], next: null })
           .loaded("presence", presence(null))
           .loaded("routing", direct);
         open1.expect(Locator.text("Send through dh listen")).toBeAbsent();
@@ -862,7 +855,6 @@ describe("the Overview of a local environment", () => {
         });
         open2
           .loaded("activity", activity())
-          .loaded("failed", { items: [], next: null })
           .loaded("presence", presence(null))
           .loaded("routing", direct);
         open2
@@ -877,10 +869,7 @@ describe("the Overview of a local environment", () => {
           { signIn: false, slug: "local", machine: null, api: null },
           EnvironmentId.local,
         );
-        open3
-          .loaded("activity", empty)
-          .loaded("failed", { items: [], next: null })
-          .loaded("presence", presence(null));
+        open3.loaded("activity", empty).loaded("presence", presence(null));
         open3.expect(Locator.text("Send through dh listen")).toBeAbsent();
         open3.expect(steps).toBeAbsent();
         open3.expect(Locator.text("Send your first webhook")).toBeAbsent();

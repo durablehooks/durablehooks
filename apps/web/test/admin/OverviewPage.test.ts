@@ -6,13 +6,14 @@
 import { describe, expect } from "bun:test";
 import {
   OperatorDeadLetters,
+  OperatorDirectorySizes,
   OperatorStorage,
 } from "@durablehooks/api/AdminApi";
 import { it } from "@durablehooks/testing/it";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { Component } from "@effect/ui";
-import { Effect } from "effect";
+import { DateTime, Effect } from "effect";
 import {
   OverviewPageMessage,
   OverviewPageNoDeps,
@@ -33,12 +34,23 @@ import {
   usageOverview,
   workspaceId,
 } from "./fixtures.ts";
+import { allRight, reading, report } from "./canary.ts";
 
+/** The Overview, with a deployment that has no canary unless told. */
 const open = (window?: "24h" | "7d" | "30d") =>
   HtmlScene.make(OverviewPageNoDeps, {
     route: AdminRoute.Overview({
       search: window === undefined ? {} : { window },
     }),
+    now,
+  }).pipe(
+    Effect.tap((s) => Effect.sync(() => s.loaded("canary", reading(null)))),
+  );
+
+/** The same, its canary's report still to come. */
+const openAlone = () =>
+  HtmlScene.make(OverviewPageNoDeps, {
+    route: AdminRoute.Overview({ search: {} }),
     now,
   });
 
@@ -148,8 +160,9 @@ describe("OverviewPage", () => {
         s.expect(
           HtmlLocator.role("link", { name: "Deleted workspace" }),
         ).toBeAbsent();
-        // Globex: 100 of 300 settled failed.
-        s.expect(Locator.text("33.3%")).toHaveCount(2);
+        // Globex: 100 of 300 settled failed: twice here, and once in what
+        // leads the page.
+        s.expect(Locator.text("33.3%")).toHaveCount(3);
       }),
   );
 
@@ -161,7 +174,7 @@ describe("OverviewPage", () => {
         s.loaded("overview", usageOverview());
 
         s.expect(
-          Locator.text("against the 10 GB one environment may hold"),
+          Locator.text("The largest, against the 10 GB one may hold."),
         ).toExist();
         s.expect(Locator.text("8.6 GB of 10 GB")).toExist();
         s.expect(Locator.text("86.0%")).toExist();
@@ -201,11 +214,12 @@ describe("OverviewPage", () => {
         some
           .expect(letters)
           .toHaveText(
-            /3 usage reports could not be recorded\. Each environment sends its hours again/,
+            /3 reports failed, not usage lost: environments send their hours again/,
           );
+        // What leads says so too, and links here.
         some
-          .expect(letters)
-          .toHaveText(/A count of failed reports, not of missing usage/);
+          .expect(HtmlLocator.role("link", { name: "See them" }))
+          .toHaveAttribute("href", "#reports-not-recorded");
         some.expect(letters).toHaveText(/3h ago/);
         some.expect(letters).toHaveText(/no such table usage_hourly/);
       }),
@@ -327,10 +341,84 @@ describe("OverviewPage", () => {
         now,
       });
       story.keepPending("overview");
+      story.keepPending("canary");
       story
         .send(OverviewPageMessage.ClickedRetry())
         .expectExact(ReadUsageAgain);
       story.resolve(ReadUsageAgain, Component.noop);
     }),
+  );
+  it.effect(
+    "leads with what needs an operator, most first, each linking to what deals with it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openAlone();
+        s.loaded(
+          "canary",
+          reading(
+            report({ lastCheckedAt: DateTime.add(now, { minutes: -20 }) }),
+          ),
+        ).loaded(
+          "overview",
+          usageOverview({
+            deadLetters: new OperatorDeadLetters({
+              total: 2,
+              recent: [deadLetter],
+            }),
+          }),
+        );
+
+        const list = Locator.attr("data-slot", "attention-list");
+        s.expect(list).toHaveText(
+          /The canary may have stopped.*1 of 2 scenarios wrong.*Globex: 33\.3% of deliveries failed.*2 usage reports could not be recorded.*1 environment is suspended/,
+        );
+        s.expect(list).toHaveText(/last checked 20m ago/);
+        s.expect(
+          HtmlLocator.role("link", { name: "See what is wrong" }),
+        ).toHaveAttribute("href", "/canary?verdict=wrong");
+        s.expect(
+          HtmlLocator.role("link", { name: "Open the workspace" }),
+        ).toHaveAttribute("href", `/workspaces/${globexId}?window=24h`);
+        s.expect(
+          HtmlLocator.role("link", { name: "See who suspended them" }),
+        ).toHaveAttribute("href", "/log?action=environment.suspend");
+        s.expect(Locator.attr("data-slot", "all-well")).toBeAbsent();
+      }),
+  );
+
+  it.effect("says once, quietly, when nothing needs an operator", () =>
+    Effect.gen(function* () {
+      const s = yield* openAlone();
+      s.loaded("canary", reading(allRight())).loaded(
+        "overview",
+        usageOverview({
+          failing: [],
+          directory: new OperatorDirectorySizes({
+            ...usageOverview().directory,
+            suspendedEnvironments: 0,
+          }),
+        }),
+      );
+      s.expect(Locator.attr("data-slot", "attention-list")).toBeAbsent();
+      s.expect(Locator.attr("data-slot", "all-well")).toHaveText(
+        "Nothing needs attention.",
+      );
+    }),
+  );
+
+  it.effect(
+    "a canary that cannot be read is said, and the usage still leads with its own",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* openAlone();
+        s.loadFailed(
+          "canary",
+          new Failure({ reason: "unreachable", message: "No answer." }),
+        ).keepPending("overview");
+        s.expect(Locator.attr("data-slot", "attention-list")).toHaveText(
+          /The canary could not be read/,
+        );
+        s.expect(Locator.text("Loading…")).toExist();
+      }),
   );
 });

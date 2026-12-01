@@ -68,6 +68,35 @@ export class DeliveryRepository extends Context.Service<
     readonly pendingCount: Effect.Effect<number, PersistenceError>;
 
     /**
+     * Of the `limit` pending deliveries soonest due, those with attempts
+     * behind them (retrying), by destination: how many, and the earliest
+     * `readyAt` among them. `more` when there were more pending than
+     * `limit`, so a count may be short. Reads no more than `limit` rows
+     * however many are pending.
+     */
+    readonly retryingByDestination: (limit: number) => Effect.Effect<
+      {
+        readonly destinations: ReadonlyArray<{
+          readonly destination: string;
+          readonly retrying: number;
+          readonly nextAttemptAt: DateTime.Utc;
+        }>;
+        readonly more: boolean;
+      },
+      PersistenceError
+    >;
+
+    /**
+     * The last attempt of the newest delivery to `destination` that has
+     * had one, whenever it was. `None` if none of its deliveries has been
+     * tried. Reads its deliveries newest first, past only those not yet
+     * tried, and then that one delivery's attempts.
+     */
+    readonly lastAttemptTo: (
+      destination: string,
+    ) => Effect.Effect<Option.Option<Attempt>, PersistenceError>;
+
+    /**
      * Pending deliveries whose `dueAt` has passed, the longest overdue
      * first, and no more than `limit` of them.
      */

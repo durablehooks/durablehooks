@@ -7,6 +7,7 @@ import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { Requests } from "@durablehooks/delivery/application/Requests";
 import { describe, expect } from "bun:test";
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
+import { DeliveryRepository } from "@durablehooks/delivery/application/DeliveryRepository";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
@@ -131,10 +132,39 @@ describe("Activity on SQLite", () => {
           retried: 0,
         },
       ]);
+      // billing's newest delivery is not tried yet (clerk's): its last
+      // answer is the newest one that was, the 500 that failed.
       expect(day.destinations).toEqual([
-        { destination: "billing", delivered: 1, failed: 1, retried: 0 },
-        { destination: "audit", delivered: 1, failed: 0, retried: 0 },
+        {
+          destination: "billing",
+          delivered: 1,
+          failed: 1,
+          retried: 0,
+          retrying: 0,
+          nextAttemptAt: null,
+          lastAttempt: {
+            at: DateTime.makeUnsafe(noon),
+            durationMillis: 140,
+            outcome: "Responded",
+            status: 500,
+          },
+        },
+        {
+          destination: "audit",
+          delivered: 1,
+          failed: 0,
+          retried: 0,
+          retrying: 0,
+          nextAttemptAt: null,
+          lastAttempt: {
+            at: DateTime.makeUnsafe(noon),
+            durationMillis: 130,
+            outcome: "Responded",
+            status: 204,
+          },
+        },
       ]);
+      expect(day.retryingMore).toBe(false);
       // All three attempts took between 100 and 150 ms.
       expect(day.responseMillis?.median).toBeGreaterThan(100);
       expect(day.responseMillis?.p95).toBeLessThanOrEqual(150);
@@ -173,7 +203,20 @@ describe("Activity on SQLite", () => {
           },
         ]);
         expect(day.destinations).toEqual([
-          { destination: "billing", delivered: 1, failed: 0, retried: 2 },
+          {
+            destination: "billing",
+            delivered: 1,
+            failed: 0,
+            retried: 2,
+            retrying: 0,
+            nextAttemptAt: null,
+            lastAttempt: {
+              at: DateTime.makeUnsafe(noon + 4 * 60_000),
+              durationMillis: 2000,
+              outcome: "Responded",
+              status: 200,
+            },
+          },
         ]);
         expect(day.steps.find((step) => step.retried > 0)).toMatchObject({
           retried: 2,
@@ -213,15 +256,18 @@ describe("Activity on SQLite", () => {
         const day = yield* activity.over("24h");
 
         expect(
-          day.destinations.map(({ destination, failed, retried }) => ({
-            destination,
-            failed,
-            retried,
-          })),
+          day.destinations.map(
+            ({ destination, failed, retried, retrying }) => ({
+              destination,
+              failed,
+              retried,
+              retrying,
+            }),
+          ),
         ).toEqual([
-          { destination: "crm", failed: 1, retried: 2 },
-          { destination: "billing", failed: 0, retried: 1 },
-          { destination: "audit", failed: 0, retried: 0 },
+          { destination: "crm", failed: 1, retried: 2, retrying: 0 },
+          { destination: "billing", failed: 0, retried: 1, retrying: 1 },
+          { destination: "audit", failed: 0, retried: 0, retrying: 0 },
         ]);
       }).pipe(
         Effect.provide(
@@ -323,5 +369,86 @@ describe("Activity on SQLite", () => {
         },
       ]);
     }).pipe(Effect.provide(TestLayer)),
+  );
+  it.effect(
+    "a destination that is down says how many deliveries are retrying, when the next attempt is, and what it last answered, whatever the window",
+    () =>
+      Effect.gen(function* () {
+        const activity = yield* ActivityOverview;
+        yield* TestClock.setTime(noon);
+        const first = yield* receive("stripe", billing, audit);
+        yield* settle(first.deliveries[0], 503, 15);
+        yield* settle(first.deliveries[1], 200, 10);
+        yield* TestClock.adjust("10 minutes");
+        const second = yield* receive("stripe", billing);
+        yield* settle(second.deliveries[0], 503, 25);
+
+        const now = yield* activity.over("1h");
+        const billingNow = now.destinations.find(
+          (each) => each.destination === "billing",
+        );
+        expect(billingNow).toMatchObject({
+          retrying: 2,
+          retried: 2,
+          lastAttempt: {
+            at: DateTime.makeUnsafe(noon + 10 * 60_000),
+            durationMillis: 25,
+            outcome: "Responded",
+            status: 503,
+          },
+        });
+        // The first waits from noon, the second from ten minutes after:
+        // the first is tried again first, three hours on and jittered.
+        const next = billingNow?.nextAttemptAt;
+        expect(next).not.toBeNull();
+        expect(
+          next === null || next === undefined
+            ? 0
+            : DateTime.toEpochMillis(next) - noon,
+        ).toBeGreaterThanOrEqual(3 * 3_600_000);
+        // Retrying first: it comes before audit, which is fine.
+        expect(now.destinations.map((each) => each.destination)).toEqual([
+          "billing",
+          "audit",
+        ]);
+
+        // Two hours on, nothing of billing is in the last hour's counts,
+        // and it is still listed, still retrying.
+        yield* TestClock.adjust("2 hours");
+        const later = yield* activity.over("1h");
+        expect(later.destinations).toEqual([
+          expect.objectContaining({
+            destination: "billing",
+            delivered: 0,
+            failed: 0,
+            retried: 0,
+            retrying: 2,
+          }),
+        ]);
+      }).pipe(Effect.provide(testLayerWith([Duration.hours(3)]))),
+  );
+
+  it.effect(
+    "counts retrying among only the pending deliveries it was asked to read, and says there were more",
+    () =>
+      Effect.gen(function* () {
+        const repository = yield* DeliveryRepository;
+        yield* TestClock.setTime(noon);
+        const first = yield* receive("stripe", billing);
+        yield* settle(first.deliveries[0], 503, 15);
+        yield* receive("stripe", billing);
+        yield* receive("stripe", billing);
+
+        const all = yield* repository.retryingByDestination(10);
+        expect(all.more).toBe(false);
+        expect(all.destinations).toEqual([
+          expect.objectContaining({ destination: "billing", retrying: 1 }),
+        ]);
+        // The two not yet tried are due now, before the retry: read only
+        // them, and nothing retrying is counted, with more to read.
+        const two = yield* repository.retryingByDestination(2);
+        expect(two.more).toBe(true);
+        expect(two.destinations).toEqual([]);
+      }).pipe(Effect.provide(testLayerWith([Duration.hours(3)]))),
   );
 });

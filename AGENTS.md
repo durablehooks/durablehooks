@@ -507,7 +507,9 @@ changed, and `WebAuthn`, the browser's passkey sheet), and `Analytics`,
 product analytics (below); `domain/` pure helpers (`WatchRules.ts` is what the socket's
 frames and closes lead to, and every timing of how fresh the screens are
 kept; `Local.ts` is whose a local environment is, how its machine stands,
-and every command the Overview prints to connect one); `components/` what
+and every command the Overview prints to connect one;
+`DestinationHealth.ts` how a destination stands on the Overview, below);
+`components/` what
 screens share that knows about webhooks (a delivery's status,
 `ConnectMachine.ts`'s steps, and `EnvironmentShell.ts`, the
 frame around an environment's screens);
@@ -531,6 +533,26 @@ the content's width (`Page`'s `width: "full"`); Settings keeps a readable
 width (`"readable"`). `Page` with no width is the centred column, for a
 screen with the window to itself; no screen uses it today (the way in is
 drawn with `#ui/centered`).
+
+The Overview (`pages/overview/OverviewPage.ts`) says what is wrong
+first: a banner (`#ui/attention`, `AttentionBanner`, which an issue will
+be one more action of) for each destination that needs a person, by
+`domain/DestinationHealth.ts`'s rule: **Failing** (deliveries retrying,
+its last attempt not a success), then **Failed** (deliveries failed in
+the window); more than two are one banner. Each says what it last
+answered, how many wait and when the next attempt is, and links to the
+Deliveries list narrowed to it and `pending` or `failed`. A source with no
+secret, or failing every check, has its banner between the two. Delivered
+is a share of everything settled in the window and everything pending now,
+never 100% while something waits; Failed says how many are retrying. The
+chart's series are the counts' (delivered, failed by slot): they cannot
+say what is retrying per slot, so it draws none. Destinations and Sources
+are health tables: a destination's state, last answer, next try and
+delivered of its total; a source's count, its verification (Not
+verified · Set up, Verified, Held N, No secret, Not in routing) and its
+share delivered. What a destination waits on comes from the activity's
+`retrying`, `nextAttemptAt` and `lastAttempt` (docs/definition.md,
+"Counts"); routing is read for each destination's host.
 
 Requests and Deliveries open a row's request in a panel beside the list
 (`#ui/split`), so a person reads one and stays where they were. The panel
@@ -685,7 +707,15 @@ the find. Below `md` the sidebar folds as the dashboard's does
 (`navOpenAt`, closed at the next address). Lists, the Overview and detail
 screens run the full width (`Page`'s `"full"`); Sign-up, Secrets key and
 Settings keep a readable one. It opens on
-`pages/overview/OverviewPage.ts` at `/`: every tenant's usage over a
+`pages/overview/OverviewPage.ts` at `/`: first what needs an operator
+(`domain/Attention.ts`: the canary stopped, by `mayHaveStopped`, or with
+scenarios wrong; workspaces among the most failing with at least 10
+failed and 5% of what settled; a canary that cannot be read; reports not
+recorded; environments suspended), each an `AttentionBanner` linking to
+the screen that deals with it, or "Nothing needs attention." once both
+reads have answered and nothing does. It reads the canary's report
+(`GetCanary`) for that alone, apart from usage. Then every tenant's usage
+over a
 window in the address (figures against the window before, a chart, the
 directory's sizes, the busiest and most failing workspaces, storage,
 reports not recorded), from the ledger, a few minutes behind. Usage is

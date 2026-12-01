@@ -30,6 +30,8 @@ import {
   now,
   requestId,
   routing,
+  source,
+  sourceSecret,
   sources,
 } from "./fixtures.ts";
 import { chip, chipLabels, choicesOf } from "../ui/chips.ts";
@@ -47,21 +49,61 @@ describe("OverviewPage", () => {
       freshness: "live",
       local: null,
     }).pipe(
-      Effect.tap((s) => Effect.sync(() => s.loaded("sources", sources()))),
+      Effect.tap((s) =>
+        Effect.sync(() =>
+          s.loaded("sources", sources()).loaded("routing", routing()),
+        ),
+      ),
     );
+
+  const at = (iso: string) => DateTime.makeUnsafe(iso);
+
+  /** billing answers every attempt 503; app is fine. */
+  const billingDown = activity({
+    delivered: 18,
+    failed: 0,
+    retried: 12,
+    pending: 12,
+    destinations: [
+      {
+        destination: "billing",
+        delivered: 0,
+        failed: 0,
+        retried: 12,
+        retrying: 12,
+        nextAttemptAt: at("2026-11-27T12:02:00Z"),
+        lastAttempt: {
+          at: at("2026-11-27T11:58:00Z"),
+          durationMillis: 12,
+          outcome: "Responded",
+          status: 503,
+        },
+      },
+      {
+        destination: "app",
+        delivered: 18,
+        failed: 0,
+        retried: 0,
+        lastAttempt: {
+          at: at("2026-11-27T11:59:00Z"),
+          durationMillis: 2,
+          outcome: "Responded",
+          status: 200,
+        },
+      },
+    ],
+  });
 
   it.effect("sums up the window: received, delivered, failed, response", () =>
     Effect.gen(function* () {
       const s = yield* open();
-      s.loaded("activity", activity()).loaded("failed", {
-        items: [delivery(1)],
-        next: null,
-      });
+      s.loaded("activity", activity());
 
       s.expect(Locator.text("12,482")).toExist();
       s.expect(Locator.text("+8.1% on the day before")).toExist();
+      // The three pending now are in the whole: never 100% while some wait.
       s.expect(Locator.text("99.7%")).toExist();
-      s.expect(Locator.text("13,904 of 13,944 deliveries")).toExist();
+      s.expect(Locator.text("13,904 of 13,947 · 3 pending")).toExist();
       s.expect(Locator.text("across 2 destinations")).toExist();
       s.expect(Locator.text("142 ms")).toExist();
       s.expect(Locator.text("p95 611 ms")).toExist();
@@ -73,10 +115,7 @@ describe("OverviewPage", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* open();
-        s.loaded("activity", activity()).loaded("failed", {
-          items: [],
-          next: null,
-        });
+        s.loaded("activity", activity());
 
         const bars = HtmlLocator.role("listitem");
         s.expect(bars).toHaveCount(2);
@@ -88,35 +127,210 @@ describe("OverviewPage", () => {
       }),
   );
 
-  it.effect("lists what failed, and each source's share delivered", () =>
+  it.effect(
+    "a destination answering every attempt 503 leads the page, and the figures count what waits on it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("activity", billingDown);
+
+        const banner = Locator.attr("data-slot", "destination-alert");
+        s.expect(banner).toHaveCount(1);
+        s.expect(
+          Locator.inside(banner, Locator.text("billing is failing")),
+        ).toExist();
+        s.expect(banner).toHaveText(
+          /Its last attempt, 2m ago, was answered 503 Service Unavailable\. 12 deliveries are waiting to be tried again; the next attempt is in 2 min\./,
+        );
+        s.expect(
+          HtmlLocator.role("link", { name: "View 12 deliveries" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/deliveries?status=pending&destination=billing`,
+        );
+        // Never "all delivered" while twelve wait.
+        s.expect(Locator.text("60.0%")).toExist();
+        s.expect(Locator.text("18 of 30 · 12 retrying")).toExist();
+        s.expect(Locator.text("12 retrying")).toExist();
+        s.expect(Locator.text("Nothing failed")).toBeAbsent();
+        s.expect(Locator.text("Every delivery was accepted.")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "Destinations is a health table: each one's state, last answer, next try and share delivered, the failing first",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("activity", billingDown);
+
+        const rows = Locator.inside(
+          Locator.attr("data-slot", "destinations"),
+          Locator.attr("data-destination"),
+        );
+        s.expect(rows).toHaveCount(2);
+        // The failing one first, though the activity listed it first too.
+        s.expect(Locator.attr("data-slot", "destinations")).toHaveText(
+          /billing.*app/,
+        );
+        const billing = Locator.attr("data-destination", "billing");
+        const app = Locator.attr("data-destination", "app");
+        s.expect(billing).toHaveText(/Failing/);
+        s.expect(billing).toHaveText(/api\.acme\.test\/hooks/);
+        s.expect(billing).toHaveText(/503/);
+        s.expect(billing).toHaveText(/Next try in 2 min/);
+        s.expect(billing).toHaveText(/0 of 12/);
+        s.expect(app).toHaveText(/Healthy/);
+        s.expect(app).toHaveText(/200/);
+        s.expect(app).toHaveText(/2 ms · 1m ago/);
+        s.expect(app).toHaveText(/18 of 18/);
+        s.expect(HtmlLocator.role("link", { name: "billing" })).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/deliveries?destination=billing`,
+        );
+      }),
+  );
+
+  it.effect(
+    "deliveries that ran out of retries are a banner of their own, after a failing destination",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded(
+          "activity",
+          activity({
+            failed: 3,
+            pending: 0,
+            destinations: [
+              {
+                destination: "audit",
+                delivered: 40,
+                failed: 3,
+                retried: 9,
+                lastAttempt: {
+                  at: at("2026-11-27T11:30:00Z"),
+                  durationMillis: 5000,
+                  outcome: "TimedOut",
+                  status: null,
+                },
+              },
+              ...billingDown.destinations,
+            ],
+          }),
+        );
+
+        const banners = Locator.attr("data-slot", "destination-alert");
+        s.expect(banners).toHaveCount(2);
+        // The failing destination first, though the activity lists audit
+        // first: it failed more.
+        s.expect(Locator.attr("data-slot", "attention-list")).toHaveText(
+          /billing is failing.*Deliveries to audit failed/,
+        );
+        s.expect(Locator.attr("data-slot", "attention-list")).toHaveText(
+          /Deliveries to audit failed3 failed in the last day and will not be tried again\. Its last attempt, 30m ago, timed out after 5\.0 s\./,
+        );
+        s.expect(
+          HtmlLocator.role("link", { name: "View 3 failed" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/deliveries?status=failed&destination=audit`,
+        );
+        s.expect(Locator.attr("data-destination", "audit")).toHaveText(
+          /Failed/,
+        );
+      }),
+  );
+
+  it.effect("more than two destinations needing a person are one banner", () =>
     Effect.gen(function* () {
       const s = yield* open();
-      s.loaded("activity", activity()).loaded("failed", {
-        items: [
-          delivery(1),
-          delivery(2, {
-            destination: "crm-import",
-            lastOutcome: "TimedOut",
-            lastDurationMillis: 30_000,
-            responseStatus: null,
-          }),
-        ],
-        next: null,
+      const down = (destination: string) => ({
+        ...billingDown.destinations[0]!,
+        destination,
       });
+      s.loaded(
+        "activity",
+        activity({
+          destinations: [down("billing"), down("crm"), down("audit")],
+        }),
+      );
 
-      s.expect(Locator.text("Internal Server Error")).toExist();
-      s.expect(Locator.text("Timed out after 30.0 s")).toExist();
-      s.expect(Locator.text("6m ago")).toHaveCount(2);
+      const banners = Locator.attr("data-slot", "destination-alert");
+      s.expect(banners).toHaveCount(1);
+      s.expect(banners).toHaveText(/3 destinations need attention/);
+      s.expect(banners).toHaveText(/billing, crm and audit are failing/);
       s.expect(
-        Locator.attr("href", `/env/${environmentId}/requests/${requestId(1)}`),
-      ).toHaveText("user-sync");
-      s.expect(Locator.text("96.7%")).toExist();
-      s.expect(Locator.text("Not routed")).toExist();
-      s.expect(HtmlLocator.role("link", { name: "stripe" })).toHaveAttribute(
+        HtmlLocator.role("link", { name: "View 36 deliveries" }),
+      ).toHaveAttribute(
         "href",
-        `/env/${environmentId}/requests?source=stripe`,
+        `/env/${environmentId}/deliveries?status=pending`,
       );
     }),
+  );
+
+  it.effect("with every destination healthy, nothing leads the page", () =>
+    Effect.gen(function* () {
+      const s = yield* open();
+      s.loaded(
+        "activity",
+        activity({
+          failed: 0,
+          pending: 0,
+          destinations: [billingDown.destinations[1]!],
+        }),
+      );
+
+      s.expect(Locator.attr("data-slot", "attention-list")).toBeAbsent();
+      s.expect(Locator.text("100%")).toExist();
+      s.expect(Locator.text("Nothing failed")).toExist();
+      s.expect(Locator.attr("data-destination", "app")).toHaveText(/Healthy/);
+    }),
+  );
+
+  it.effect(
+    "Sources says how each stands with verification, and links to what puts it right",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(OverviewPageNoDeps, {
+          route: AppRoute.Overview({ params }),
+          now,
+          ingest,
+          freshness: "live",
+          local: null,
+        });
+        s.loaded("routing", routing())
+          .loaded(
+            "sources",
+            sources(
+              source("stripe"),
+              source("github", { verify: "github", secret: sourceSecret() }),
+              source("linear", { inRouting: false, destinations: [] }),
+            ),
+          )
+          .loaded("activity", activity());
+
+        const table = Locator.attr("data-slot", "sources");
+        const row = (name: string) => Locator.attr("data-source", name);
+        s.expect(Locator.inside(table, Locator.text("Not verified"))).toExist();
+        s.expect(HtmlLocator.role("link", { name: "Set up" })).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/sources/stripe`,
+        );
+        s.expect(Locator.inside(table, Locator.text("Verified"))).toExist();
+        s.expect(
+          Locator.inside(table, Locator.text("Not in routing")),
+        ).toExist();
+        // Counted in the window: received and how much was delivered.
+        s.expect(row("stripe")).toHaveText(/8,214/);
+        s.expect(row("stripe")).toHaveText(/9,000 of 9,000/);
+        s.expect(row("clerk")).toHaveText(/1,075 of 1,112/);
+        // Routing names github, which sent nothing in the window.
+        s.expect(row("github")).toHaveText(/—/);
+        s.expect(HtmlLocator.role("link", { name: "stripe" })).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests?source=stripe`,
+        );
+      }),
   );
 
   it.effect("shows a new environment how to send its first webhook", () =>
@@ -135,13 +349,13 @@ describe("OverviewPage", () => {
           sources: [],
           destinations: [],
         }),
-      ).loaded("failed", { items: [], next: null });
+      );
 
       s.expect(Locator.text("Send your first webhook")).toExist();
       s.expect(Locator.tag("pre")).toHaveText(
         /curl -X POST https:\/\/in\.acme\.test\/in\/k3v8q2x9\/hello/,
       );
-      s.expect(Locator.text("Nothing failed")).toHaveCount(2);
+      s.expect(Locator.text("Nothing failed")).toHaveCount(1);
     }),
   );
 });

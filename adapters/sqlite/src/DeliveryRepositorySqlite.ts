@@ -93,6 +93,15 @@ const decodeCounts = Schema.decodeUnknownEffect(
   ),
 );
 const decodeCount = Schema.decodeUnknownEffect(Schema.Int);
+const decodeRetrying = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      destination: Schema.String,
+      retrying: Schema.Int,
+      nextAttemptAt: Schema.DateTimeUtcFromMillis,
+    }),
+  ),
+);
 const encodeEvent = Schema.encodeEffect(Schema.toCodecJson(DeliveryEvent));
 
 const millisOrNull = (time: DateTime.Utc | null): number | null =>
@@ -260,6 +269,67 @@ export const nextDueStatement = sql`
 `;
 
 /**
+ * The statements behind `retryingByDestination`, exported so a test can
+ * read their plans.
+ *
+ * Both walk `deliveries_pending_due_at`, named with `INDEXED BY` for the
+ * reason `dueQuery` gives, the soonest due first, and stop at their limit:
+ * `retryingStatement` groups the first `limit` pending deliveries' rows by
+ * destination, keeping those with attempts behind them, and
+ * `pendingBeyondStatement` says whether there is one more, reading the
+ * index alone.
+ */
+export const retryingStatement = (limit: number) => sql`
+  SELECT destination, count(*) AS retrying,
+    min(coalesce(ready_at, created_at)) AS nextAttemptAt
+  FROM (
+    SELECT destination, ready_at, created_at, attempt_count
+    FROM deliveries INDEXED BY deliveries_pending_due_at
+    WHERE status = 'pending'
+    ORDER BY due_at
+    LIMIT ${limit}
+  )
+  WHERE attempt_count > 0
+  GROUP BY destination
+`;
+
+export const pendingBeyondStatement = (limit: number) => sql`
+  SELECT count(*) AS count FROM (
+    SELECT 1 FROM deliveries INDEXED BY deliveries_pending_due_at
+    WHERE status = 'pending'
+    LIMIT ${limit + 1}
+  )
+`;
+
+/**
+ * The query behind `lastAttemptTo`, exported so a test can read its
+ * plan: the destination's deliveries newest first on
+ * `deliveries_destination_id`, named so the planner never prefers an index
+ * that begins with `status`, past those not yet tried, to the first that
+ * was; then its attempts on `attempts_delivery_id`, the last one.
+ */
+export const lastAttemptQuery = (
+  db: Database["Service"],
+  destination: string,
+) =>
+  db
+    .select()
+    .from(attempts)
+    .where(
+      eq(
+        attempts.deliveryId,
+        sql`(
+          SELECT id FROM deliveries INDEXED BY deliveries_destination_id
+          WHERE destination = ${destination} AND attempt_count > 0
+          ORDER BY id DESC
+          LIMIT 1
+        )`,
+      ),
+    )
+    .orderBy(desc(attempts.number))
+    .limit(1);
+
+/**
  * The query behind `count`, exported so a test can read its plan.
  *
  * It counts the rows of a subquery that stops at `limit`, so it reads no
@@ -424,6 +494,33 @@ export const layer = Layer.effect(
     }).pipe(
       failAs("DeliveryRepository.pendingCount"),
       Effect.withSpan("DeliveryRepository.pendingCount"),
+    );
+
+    const retryingByDestination = Effect.fn(
+      "DeliveryRepository.retryingByDestination",
+    )(function* (limit: number) {
+      const rows = yield* db.all<Record<string, unknown>>(
+        retryingStatement(limit),
+      );
+      const pending = yield* db.all<{ count: number }>(
+        pendingBeyondStatement(limit),
+      );
+      const destinations = yield* decodeRetrying(rows);
+      return {
+        destinations,
+        more: (yield* decodeCount(pending[0]?.count ?? 0)) > limit,
+      };
+    }, failAs("DeliveryRepository.retryingByDestination"));
+
+    const lastAttemptTo = Effect.fn("DeliveryRepository.lastAttemptTo")(
+      function* (destination: string) {
+        const rows = yield* lastAttemptQuery(db, destination);
+        const [row] = yield* decodeAttemptRows(rows);
+        return row === undefined
+          ? Option.none<Attempt>()
+          : Option.some(new Attempt(row));
+      },
+      failAs("DeliveryRepository.lastAttemptTo"),
     );
 
     const due = Effect.fn("DeliveryRepository.due")(function* (query: {
@@ -638,6 +735,8 @@ export const layer = Layer.effect(
       count: countIn,
       countsByRequest,
       pendingCount,
+      retryingByDestination,
+      lastAttemptTo,
       due,
       oldestForMachine,
       pendingForMachine,

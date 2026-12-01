@@ -74,26 +74,40 @@ deliveries' ids (`dlv_…`), such as one your app logged from
 
 ## The Overview
 
-**Overview** counts what the environment received and delivered over the
-last hour, 24 hours or 7 days (**1h**, **24h**, **7d**):
+**Overview** leads with what needs you. A destination that is failing (its
+deliveries are being retried and its last attempt did not succeed) has a
+banner, **billing is failing**, that says what it last answered (such as
+`503 Service Unavailable`, a timeout, or that it could not connect), how
+many deliveries are waiting to be tried again and when the next attempt
+is, with **View 12 deliveries**. Deliveries that ran out of retries have a
+banner of their own, with **View 3 failed**. A source that verifies with
+no secret, or from which everything failed verification in the last day,
+has one too, which leads to its screen.
+
+Then it counts what the environment received and delivered over the last
+hour, 24 hours or 7 days (**1h**, **24h**, **7d**):
 
 - **Requests received**, against the window before.
-- **Delivered**: the share of settled deliveries that were delivered.
-- **Failed**, and across how many destinations.
+- **Delivered**: the share delivered of every delivery in the window and
+  every one still pending, such as `18 of 30 · 12 retrying`, so it never
+  says everything was delivered while some wait.
+- **Failed**, across how many destinations, and how many are retrying.
 - **Median response**: how quickly your app answered, with the 95th
   percentile.
 
 Where a source verifies, **Held** counts the webhooks held in the window,
 and how many are held now, waiting to be checked again, however long ago
-they arrived. A source that verifies with no secret, or from
-which everything failed verification in the last day, has a banner above
-the figures that leads to its screen.
+they arrived.
 
-Below are a chart of deliveries over the window, **Needs attention** with
-the destinations whose deliveries failed (and **View all failed**), and
-**Sources** with how each source's deliveries went; a source whose
-webhooks were all held says how many, and one no connection names is
-**Not routed**.
+Below are a chart of deliveries over the window and two tables.
+**Destinations** says how each stands: **Failing**, **Failed** (deliveries
+ran out of retries in the window), **Retrying** (deliveries wait, and it
+answers again), **Healthy**, or **No deliveries**; what it last answered
+and when it is next tried; and how many were delivered, such as `0 of 12`.
+**Sources** says what each sent, how it stands with verification (**Not
+verified** with **Set up**, **Verified**, **Held** and how many, **No
+secret**, or **Not in routing** for a source routing does not name), and
+how many of its deliveries were delivered.
 
 ## From the terminal
 
