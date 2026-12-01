@@ -10,7 +10,9 @@ import { AsyncResult } from "effect/reactivity";
 import {
   isNewPage,
   pageOf,
+  patternOfPath,
   sanitize,
+  scrubAddress,
   scrubPath,
   scrubText,
 } from "../../src/app/domain/Analytics.ts";
@@ -79,7 +81,59 @@ describe("scrubbing", () => {
   });
 });
 
+describe("an address of the dashboard's", () => {
+  test("leaves as its route's pattern, absolute or a path alone", () => {
+    expect(
+      scrubAddress(
+        `https://dash.test/app/env/${environmentId}/sources/stripe-prod`,
+      ),
+    ).toBe("https://dash.test/app/env/:environmentId/sources/:source");
+    expect(scrubAddress("/app/invitations/inv_8fK2xQ0vZ1?email=a@b.test")).toBe(
+      "/app/invitations/:invitationId",
+    );
+    expect(scrubAddress("https://dash.test/app?x=1")).toBe(
+      "https://dash.test/app",
+    );
+    expect(scrubAddress("/app/sign-in/confirm")).toBe("/app/sign-in/confirm");
+  });
+
+  test("names nothing of a path no route has", () => {
+    expect(scrubAddress("https://dash.test/app/whatever/was/typed")).toBe(
+      "https://dash.test/app/*",
+    );
+    expect(patternOfPath("/app/env/not-an-id/requests")).toBe("/app/*");
+  });
+
+  test("leaves any other address its path, and other text alone", () => {
+    expect(scrubAddress("https://elsewhere.test/a/b?token=secret#x")).toBe(
+      "https://elsewhere.test/a/b",
+    );
+    expect(scrubAddress("/env/:environmentId")).toBe("/env/:environmentId");
+    expect(scrubAddress("/App/DevicePage[]")).toBe("/App/DevicePage[]");
+    expect(scrubAddress("SucceededIssueKey")).toBe("SucceededIssueKey");
+  });
+});
+
 describe("every event, last", () => {
+  test("leaves no identifier or name of a path in what the SDK adds", () => {
+    const event = sanitize({
+      event: "$pageview",
+      properties: {
+        $current_url: `https://dash.test/app/env/${environmentId}/sources/stripe-prod`,
+        $pathname: `/app/env/${environmentId}/sources/stripe-prod`,
+        $prev_pageview_pathname: "/app/invitations/inv_8fK2xQ0vZ1",
+        route_pattern: "/env/:environmentId/sources/:source",
+      },
+    });
+
+    expect(event.properties).toEqual({
+      $current_url: "https://dash.test/app/env/:environmentId/sources/:source",
+      $pathname: "/app/env/:environmentId/sources/:source",
+      $prev_pageview_pathname: "/app/invitations/:invitationId",
+      route_pattern: "/env/:environmentId/sources/:source",
+    });
+  });
+
   test("leaves no query or fragment in any address it carries", () => {
     const event = sanitize({
       event: "$pageview",
@@ -306,5 +360,21 @@ describe("the message log, read", () => {
         }),
       ),
     ).toEqual([]);
+  });
+});
+
+describe("an address, where the router has set the routes' base", () => {
+  test("is read under that base, as a browser's is", () => {
+    const before = AppRoute.base();
+    AppRoute.setBase("/app");
+    try {
+      expect(patternOfPath(`/app/env/${environmentId}/requests`)).toBe(
+        "/app/env/:environmentId/requests",
+      );
+      expect(patternOfPath("/app")).toBe("/app");
+      expect(patternOfPath("/app/whatever/was/typed")).toBe("/app/*");
+    } finally {
+      AppRoute.setBase(before);
+    }
   });
 });

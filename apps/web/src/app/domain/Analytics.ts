@@ -7,7 +7,9 @@
  * sent that is not one of these, each built from names the code chose:
  *
  * - A page: the route's name and pattern (`/env/:environmentId/requests`),
- *   never its search. The `/device` screen's search holds a code.
+ *   never its search, and never the path itself. The `/device` screen's
+ *   search holds a code, an invitation's path its identifier, and a
+ *   source's path the name a person gave it.
  * - A person: their user id, never their address or name.
  * - A Command run: its name and the tag of the message it ended with,
  *   never its arguments or the message's fields.
@@ -16,10 +18,11 @@
  *   arguments or a query's result.
  *
  * And `sanitize` is what every event goes through last, whatever PostHog
- * added on its own: no address in it keeps a query or a fragment.
+ * added on its own: no address in it keeps a query or a fragment, and an
+ * address of the dashboard's is its route's pattern.
  */
-import { Schema } from "effect";
-import { AppRoute } from "../routes.ts";
+import { Option, Schema } from "effect";
+import { AppRoute, base } from "../routes.ts";
 
 /** A page view: which screen, by name and by its address's pattern. */
 export const Page = Schema.Struct({
@@ -63,10 +66,50 @@ export const scrubText = (text: string): string => {
     : scrubbed;
 };
 
-/** An absolute address without its query and fragment. */
+/** An address without its query and fragment. */
 export const scrubUrl = (url: string): string => {
   const cut = url.search(/[?#]/);
   return cut === -1 ? url : url.slice(0, cut);
+};
+
+/** Whether a path is one of the dashboard's. */
+const isDashboard = (path: string): boolean =>
+  path === base || path.startsWith(`${base}/`);
+
+/**
+ * A path of the dashboard's as its route's pattern:
+ * `/app/env/env_1/sources/stripe` is `/app/env/:environmentId/sources/:source`,
+ * and one no route names is `/app/*`. What fills a pattern is an
+ * identifier or a name a person chose, and neither is sent.
+ */
+export const patternOfPath = (path: string): string => {
+  const rest = path.slice(base.length);
+  // The routes read an address under the base the router gave them:
+  // `/app` in a browser, and none where no router runs, as in a test.
+  const under = `${AppRoute.base()}${rest}`;
+  const tag = Option.match(AppRoute.parse(under === "" ? "/" : under), {
+    onNone: () => "NotFound" as const,
+    onSome: (route) => route._tag,
+  });
+  const pattern = AppRoute.routes[tag].path;
+  return pattern === "/" ? base : `${base}${pattern}`;
+};
+
+/**
+ * An address as it may leave: without its query and fragment, and, where
+ * it is one of the dashboard's, with its path as the route's pattern.
+ * Absolute, or a path alone; any other text is returned as it is.
+ */
+export const scrubAddress = (value: string): string => {
+  if (/^https?:\/\//i.test(value)) {
+    const cut = scrubUrl(value);
+    const path = cut.replace(/^https?:\/\/[^/]*/i, "");
+    return isDashboard(path)
+      ? `${cut.slice(0, cut.length - path.length)}${patternOfPath(path)}`
+      : cut;
+  }
+  const path = scrubUrl(value);
+  return isDashboard(path) ? patternOfPath(path) : value;
 };
 
 /**
@@ -92,8 +135,6 @@ export interface Event {
   readonly $set_once?: Record<string, unknown> | undefined;
 }
 
-const isAbsolute = (value: string) => /^https?:\/\//i.test(value);
-
 const scrubValues = (
   properties: Record<string, unknown> | undefined,
 ): Record<string, unknown> | undefined => {
@@ -102,8 +143,7 @@ const scrubValues = (
   }
   const scrubbed: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(properties)) {
-    scrubbed[name] =
-      typeof value === "string" && isAbsolute(value) ? scrubUrl(value) : value;
+    scrubbed[name] = typeof value === "string" ? scrubAddress(value) : value;
   }
   return scrubbed;
 };
@@ -128,7 +168,8 @@ const scrubExceptions = (list: unknown): unknown =>
 
 /**
  * Every event as it may leave: each property that is an address loses its
- * query and fragment, at the top and in what is set on the person, and an
+ * query and fragment, and its path too where it is the dashboard's
+ * (`scrubAddress`), at the top and in what is set on the person, and an
  * exception's messages are scrubbed (`scrubText`). The SDK calls it last,
  * on everything it sends.
  */

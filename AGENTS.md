@@ -406,7 +406,10 @@ them from Effect UI's message log (`services/AnalyticsLog.ts`), beside
 the devtools, as a Command's name and the tag of the message it ended
 with, and a defect's type, scrubbed message and stack. What may be sent
 is in `domain/Analytics.ts`, and `sanitize` there is the SDK's
-`before_send`. `main.ts` loads `PostHogLayer.ts`, and with it
+`before_send`: no address keeps its query, and an address of the
+dashboard's leaves as its route's pattern (`/app/env/:environmentId`),
+since a path holds identifiers and names a person chose (a source's, an
+invitation's). `main.ts` loads `PostHogLayer.ts`, and with it
 `posthog-js/no-external`, only in a script built with a token; otherwise
 it provides `Analytics.none`, as the tests do.
 

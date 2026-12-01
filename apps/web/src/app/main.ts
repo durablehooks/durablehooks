@@ -15,10 +15,7 @@ import { FetchHttpClient } from "effect/http";
 import * as Socket from "effect/socket/Socket";
 import { App } from "./App.ts";
 import { Analytics } from "./services/Analytics.ts";
-import { AppRoute } from "./routes.ts";
-
-/** The path the web Worker serves the dashboard under. */
-const base = "/app";
+import { AppRoute, base } from "./routes.ts";
 
 const root = document.getElementById("app");
 if (root === null) {
