@@ -57,8 +57,11 @@ const Password = Schema.Redacted(Schema.String);
 export const SignInFormEvents = UiSchema.TaggedEnum({
   /** The person switched between signing in and making an account. */
   RequestedMode: { mode: Mode },
-  /** The way in should move on: to a code, or to a forgotten password. */
-  RequestedStep: { step: Step },
+  /**
+   * The way in should move on: to a code, or to a forgotten password. To
+   * a code, with the password just typed, which the code's step sends.
+   */
+  RequestedStep: { step: Step, password: Schema.optional(Password) },
   /** The person wants another address than the one the link named. */
   RequestedOtherAddress: {},
 });
@@ -71,7 +74,7 @@ export const SignInFormMessage = UiSchema.TaggedEnum({
   },
   FailedSignIn: { message: Schema.String },
   /** The address is not confirmed yet, and a code went to it. */
-  SucceededSendCode: { email: Schema.String },
+  SucceededSendCode: { email: Schema.String, password: Password },
   ClickedSwitchMode: { mode: Mode },
   ClickedForgotPassword: {},
   ClickedOtherAddress: {},
@@ -107,8 +110,8 @@ export class SubmitCredentials extends Command.Service<SubmitCredentials>()(
   static readonly layerNoDeps = this.toLayer(
     Effect.gen(function* () {
       const signIn = yield* SignIn;
-      const codeSent = (email: string) =>
-        SignInFormMessage.SucceededSendCode({ email });
+      const codeSent = (email: string, password: Redacted.Redacted<string>) =>
+        SignInFormMessage.SucceededSendCode({ email, password });
       return ({ mode, name, email, password }) =>
         (mode === "sign-in"
           ? signIn.signIn({ email, password }).pipe(Effect.as(Component.noop))
@@ -116,7 +119,9 @@ export class SubmitCredentials extends Command.Service<SubmitCredentials>()(
               .signUp({ name, email, password })
               .pipe(
                 Effect.map((signedUp) =>
-                  signedUp === "confirm" ? codeSent(email) : Component.noop,
+                  signedUp === "confirm"
+                    ? codeSent(email, password)
+                    : Component.noop,
                 ),
               )
         ).pipe(
@@ -127,7 +132,7 @@ export class SubmitCredentials extends Command.Service<SubmitCredentials>()(
             // either way, the next step is to enter it.
             onFailure: (error) =>
               error.code === "EMAIL_NOT_VERIFIED"
-                ? codeSent(email)
+                ? codeSent(email, password)
                 : SignInFormMessage.FailedSignIn({
                     message: refusal(mode, error),
                   }),
@@ -219,8 +224,13 @@ export const SignInFormNoDeps = Html.component({
         SubmitCredentials.make({ mode: $.props.mode, ...credentials }),
       ),
     FailedSignIn: ($, { message }) => $.evolve({ error: message }),
-    SucceededSendCode: ($, { email }) =>
-      $.emit(SignInFormEvents.RequestedStep({ step: Step.Confirm({ email }) })),
+    SucceededSendCode: ($, { email, password }) =>
+      $.emit(
+        SignInFormEvents.RequestedStep({
+          step: Step.Confirm({ email }),
+          password,
+        }),
+      ),
     ClickedSwitchMode: ($, { mode }) =>
       $.evolve({ error: null, passkeyError: null }).emit(
         SignInFormEvents.RequestedMode({ mode }),

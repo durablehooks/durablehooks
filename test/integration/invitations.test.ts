@@ -133,6 +133,7 @@ const confirmed = (email: string) =>
     const verified = yield* auth(apiUrl, "/email-otp/verify-email", {
       email,
       otp: Mailbox.newest(email, "verification").code,
+      password,
     });
     expect(verified.status).toBe(200);
     return Schema.decodeUnknownSync(Signed)(verified.body).token;
@@ -488,6 +489,7 @@ test(
     const verified = yield* auth(apiUrl, "/email-otp/verify-email", {
       email: lim,
       otp: code,
+      password,
     });
 
     expect(third.invitation.id).toBe(second.invitation.id);

@@ -33,8 +33,14 @@
  * confirmed before its account gets a session: signing up sends a code of
  * six digits and answers with no session, and signing in to an account
  * whose address is not confirmed is refused and sends a code (which is how
- * accounts made before there was mail are confirmed). Entering the code
- * confirms the address and signs the person in. A forgotten password is
+ * accounts made before there was mail are confirmed). Entering the code,
+ * with the password the account is to have, confirms the address and
+ * signs the person in, and that password becomes the account's before the
+ * address is marked confirmed (`beforeEmailVerification`): the password
+ * that counts is the one given by whoever proves the mailbox. A sign-up
+ * over an unconfirmed account leaves its credential alone, so a sign-up
+ * someone else made for the address first keeps nothing of theirs once
+ * the owner confirms it. A forgotten password is
  * reset with a code sent to the address, and resetting ends every session
  * the account had. A code works for 10 minutes and is void after 3 wrong
  * tries; asking again while it works sends the same code, good for 10
@@ -379,6 +385,25 @@ const invitationPaths = [
  */
 const mailFailed = defineRequestState(() => ({ failed: false }));
 
+/**
+ * The password given with a code that confirms an address, kept for the
+ * request between the `before` hook, which reads it from the body, and
+ * `beforeEmailVerification`, which sets it as the account's before the
+ * address is marked confirmed. Redacted, and never logged.
+ */
+const confirming = defineRequestState(() => ({
+  password: undefined as Redacted.Redacted<string> | undefined,
+}));
+
+/** The password a code's body gives, if it gives one as text. */
+const decodePassword = Schema.decodeUnknownOption(
+  Schema.Struct({ password: Schema.String }),
+);
+
+/** A refusal of the password given with a code, before the code is seen. */
+const passwordRefused = (code: string, message: string) =>
+  new APIError("BAD_REQUEST", { code, message });
+
 /** The address a sign-up, or a code entered, is for, if its body gives one. */
 const decodeAddress = Schema.decodeUnknownOption(
   Schema.Struct({ email: Schema.String }),
@@ -432,6 +457,51 @@ const withMail = (
     }
   };
 
+  /**
+   * Makes `password` the account's own, as a reset does. One that differs
+   * from the stored one ends the account's sessions first: they were made
+   * with a password the mailbox's owner may never have chosen. A store
+   * that cannot answer is a 503.
+   */
+  const setPassword = async (
+    context: NonNullable<
+      ReturnType<typeof tryGetCurrentAuthEndpointContext>
+    >["context"],
+    userId: string,
+    password: string,
+  ) => {
+    try {
+      const credential =
+        await context.internalAdapter.findCredentialAccount(userId);
+      const same =
+        typeof credential?.password === "string" &&
+        (await context.password.verify({
+          hash: credential.password,
+          password,
+        }));
+      if (same) {
+        return;
+      }
+      const hash = await context.password.hash(password);
+      await context.internalAdapter.deleteUserSessions(userId);
+      if (credential === null || credential === undefined) {
+        await context.internalAdapter.createAccount({
+          userId,
+          providerId: "credential",
+          accountId: userId,
+          password: hash,
+        });
+      } else {
+        await context.internalAdapter.updatePassword(userId, hash);
+      }
+    } catch (error) {
+      if (error instanceof APIError) {
+        throw error;
+      }
+      throw unavailable("the password could not be set");
+    }
+  };
+
   /** Sends a code Better Auth made, and marks the request if it could not. */
   const deliver = async (data: {
     readonly email: string;
@@ -479,6 +549,25 @@ const withMail = (
       sendOnSignIn: true,
       // Entering the code is what signs a new account in.
       autoSignInAfterVerification: true,
+      // Called once the code has verified and before the address is marked
+      // confirmed: the account's password becomes the one given with the
+      // code, by whoever proved the mailbox, never one a sign-up for
+      // someone else's address chose. Anything that stops it stops the
+      // confirming too, and no session is made.
+      beforeEmailVerification: async (user: User) => {
+        const given = (await confirming.get()).password;
+        if (given === undefined) {
+          throw passwordRefused(
+            "PASSWORD_REQUIRED",
+            "Enter the password the account is to have with the code.",
+          );
+        }
+        const endpoint = tryGetCurrentAuthEndpointContext();
+        if (endpoint === undefined) {
+          throw unavailable("no sign-in context while confirming an address");
+        }
+        await setPassword(endpoint.context, user.id, Redacted.value(given));
+      },
     },
     plugins: [
       emailOTP({
@@ -510,8 +599,39 @@ const withMail = (
       before: async (ctx: {
         readonly path?: string;
         readonly body?: unknown;
+        readonly context: {
+          readonly password: {
+            readonly config: {
+              readonly minPasswordLength: number;
+              readonly maxPasswordLength: number;
+            };
+          };
+        };
       }) => {
         if (ctx.path !== undefined && codePaths.has(ctx.path)) {
+          // A code that confirms an address comes with the password the
+          // account is to have: checked before the code is looked at or a
+          // try taken, alike for any address.
+          if (ctx.path === "/email-otp/verify-email") {
+            const given = decodePassword(ctx.body);
+            const { minPasswordLength, maxPasswordLength } =
+              ctx.context.password.config;
+            if (Option.isNone(given)) {
+              throw passwordRefused(
+                "PASSWORD_REQUIRED",
+                "Enter the password the account is to have with the code.",
+              );
+            }
+            if (given.value.password.length < minPasswordLength) {
+              throw passwordRefused("PASSWORD_TOO_SHORT", "Password too short");
+            }
+            if (given.value.password.length > maxPasswordLength) {
+              throw passwordRefused("PASSWORD_TOO_LONG", "Password too long");
+            }
+            (await confirming.get()).password = Redacted.make(
+              given.value.password,
+            );
+          }
           const body = decodeAddress(ctx.body);
           if (Option.isSome(body)) {
             if (body.value.email.length > longestAddress) {

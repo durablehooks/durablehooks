@@ -13,7 +13,7 @@
 import { describe, expect, test } from "bun:test";
 import { SignInMethods } from "@durablehooks/api/Api";
 import { it } from "@durablehooks/testing/it";
-import { Router } from "@effect/ui";
+import { Component, Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Scene, Story } from "@effect/ui/testing";
 import { Effect, Layer, Option, Redacted } from "effect";
@@ -260,9 +260,10 @@ describe("SignInPage", () => {
           AppRoute.ConfirmEmail({ search: { email } }),
         );
         confirm.loaded("methods", mailOn);
+        // Reached by its address, the step has no password: it asks.
         expect(
           Scene.children(confirm.view, ConfirmEmailPage)[0]?.props,
-        ).toEqual({ email });
+        ).toEqual({ email, password: null });
 
         const reset = yield* open(
           AppRoute.ResetPassword({ search: { email } }),
@@ -338,11 +339,16 @@ describe("SignInPage", () => {
         expect(s.model).toEqual({
           mode: "sign-up",
           step: Step.Confirm({ email }),
+          carried: null,
         });
 
         // Back to the form, it is the one they left.
         s.send(SignInPageMessage.RequestedStep({ step: start })).expectNone();
-        expect(s.model).toEqual({ mode: "sign-up", step: start });
+        expect(s.model).toEqual({
+          mode: "sign-up",
+          step: start,
+          carried: null,
+        });
       }),
   );
 
@@ -357,12 +363,18 @@ describe("SignInPage", () => {
         reason: "Sign in to approve the code from your terminal.",
       });
 
+      const typed = Redacted.make("correct-horse");
       s.childEmit(
         SignInForm,
-        SignInFormEvents.RequestedStep({ step: Step.Confirm({ email }) }),
+        SignInFormEvents.RequestedStep({
+          step: Step.Confirm({ email }),
+          password: typed,
+        }),
       ).expectNone();
+      // The password just typed goes to the code's step, redacted.
       expect(Scene.children(s.view, ConfirmEmailPage)[0]?.props).toEqual({
         email,
+        password: typed,
       });
     }),
   );
@@ -420,10 +432,16 @@ describe("SignInForm", () => {
       story
         .resolve(
           SubmitCredentials,
-          SignInFormMessage.SucceededSendCode({ email }),
+          SignInFormMessage.SucceededSendCode({
+            email,
+            password: credentials.password,
+          }),
         )
         .emitted(
-          SignInFormEvents.RequestedStep({ step: Step.Confirm({ email }) }),
+          SignInFormEvents.RequestedStep({
+            step: Step.Confirm({ email }),
+            password: credentials.password,
+          }),
         );
     }),
   );
@@ -492,9 +510,68 @@ describe("SignInForm", () => {
 });
 
 describe("ConfirmEmailPage", () => {
+  const typed = Redacted.make("correct-horse");
+
+  it.effect(
+    "without a password from the way in, asks for the one the account will have, and sends it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ConfirmEmailPageNoDeps, {
+          email,
+          password: null,
+        });
+        s.expect(HtmlLocator.label("Your account's password")).toHaveAttribute(
+          "type",
+          "password",
+        );
+        s.expect(
+          Locator.text(
+            "Whoever confirms the address chooses its password. If you already chose one, enter it again.",
+          ),
+        ).toExist();
+
+        const story = yield* Story.make(ConfirmEmailPageNoDeps, {
+          email,
+          password: null,
+        });
+        const chosen = Redacted.make("chosen at the code");
+        story
+          .send(
+            ConfirmEmailPageMessage.SubmittedCode({
+              code: Redacted.make("123456"),
+              password: chosen,
+            }),
+          )
+          .expectExact(ConfirmEmail);
+        expect(
+          (story.pending[0]?.command.args as { readonly password: unknown })
+            .password,
+        ).toBe(chosen);
+        story.resolve(ConfirmEmail, Component.noop);
+      }),
+  );
+
+  it.effect("with a password from the way in, asks for none", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ConfirmEmailPageNoDeps, {
+        email,
+        password: typed,
+      });
+      s.expect(HtmlLocator.label("Your account's password")).toBeAbsent();
+      s.expect(
+        Locator.text(
+          ". Enter it to confirm your address and sign in with the password you just entered.",
+        ),
+      ).toExist();
+    }),
+  );
+
   it.effect("says where the code went, and takes it on the number pad", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ConfirmEmailPageNoDeps, { email });
+      const s = yield* HtmlScene.make(ConfirmEmailPageNoDeps, {
+        email,
+        password: typed,
+      });
       s.expect(
         HtmlLocator.role("heading", { name: "Check your email" }),
       ).toExist();
@@ -507,7 +584,10 @@ describe("ConfirmEmailPage", () => {
 
   it.effect("sends the code redacted, and says what a refusal means", () =>
     Effect.gen(function* () {
-      const story = yield* Story.make(ConfirmEmailPageNoDeps, { email });
+      const story = yield* Story.make(ConfirmEmailPageNoDeps, {
+        email,
+        password: typed,
+      });
       story
         .send(
           ConfirmEmailPageMessage.SubmittedCode({
@@ -518,9 +598,12 @@ describe("ConfirmEmailPage", () => {
       const args = story.pending[0]?.command.args as {
         readonly email: string;
         readonly code: unknown;
+        readonly password: unknown;
       };
       expect(args.email).toBe(email);
       expect(Redacted.isRedacted(args.code)).toBe(true);
+      // The password the way in carried, as it was given.
+      expect(args.password).toBe(typed);
       const wrong = codeRefusal(refused(400, "INVALID_OTP"));
       story.resolve(
         ConfirmEmail,
@@ -534,7 +617,10 @@ describe("ConfirmEmailPage", () => {
     "asks for the code again, and says where it went without promising it",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ConfirmEmailPageNoDeps, { email });
+        const s = yield* HtmlScene.make(ConfirmEmailPageNoDeps, {
+          email,
+          password: typed,
+        });
         s.click(
           HtmlLocator.role("button", { name: "Send the code again" }),
         ).expectExact(SendConfirmation);
@@ -551,7 +637,10 @@ describe("ConfirmEmailPage", () => {
     "shows a refusal, and a code voided by three wrong tries says to send another",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(ConfirmEmailPageNoDeps, { email });
+        const s = yield* HtmlScene.make(ConfirmEmailPageNoDeps, {
+          email,
+          password: typed,
+        });
         s.submit(HtmlLocator.label("Code")).expectExact(ConfirmEmail);
         s.resolve(
           ConfirmEmail,
@@ -570,7 +659,10 @@ describe("ConfirmEmailPage", () => {
 
   it.effect("goes back to use a different address", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ConfirmEmailPageNoDeps, { email });
+      const s = yield* HtmlScene.make(ConfirmEmailPageNoDeps, {
+        email,
+        password: typed,
+      });
       s.click(HtmlLocator.role("button", { name: "Use a different one" }));
       s.emitted(
         ConfirmEmailPageEvents.RequestedStep({
@@ -752,7 +844,7 @@ describe("the way in's Commands", () => {
               ),
             ),
           ),
-        ).toEqual(SignInFormMessage.SucceededSendCode({ email }));
+        ).toEqual(SignInFormMessage.SucceededSendCode({ email, password }));
 
         expect(
           yield* submit("sign-in").pipe(
@@ -767,7 +859,7 @@ describe("the way in's Commands", () => {
               ),
             ),
           ),
-        ).toEqual(SignInFormMessage.SucceededSendCode({ email }));
+        ).toEqual(SignInFormMessage.SucceededSendCode({ email, password }));
       }),
   );
 
@@ -816,8 +908,8 @@ describe("the way in's Commands", () => {
       ).pipe(
         Layer.provide(
           signIn({
-            confirmEmail: ({ code }) => {
-              seen.push(Redacted.value(code));
+            confirmEmail: ({ code, password }) => {
+              seen.push(Redacted.value(code), Redacted.value(password));
               return Effect.fail(refused(400, "OTP_EXPIRED"));
             },
             sendConfirmation: () => Effect.void,
@@ -831,7 +923,7 @@ describe("the way in's Commands", () => {
       );
       const code = Redacted.make("123456");
       const results = yield* Effect.all([
-        ConfirmEmail.make({ email, code }).effect,
+        ConfirmEmail.make({ email, code, password }).effect,
         SendConfirmation.make({ email }).effect,
         RequestReset.make({ email }).effect,
         ResetPassword.make({ email, code, password }).effect,
@@ -847,7 +939,12 @@ describe("the way in's Commands", () => {
         ResetPasswordPageMessage.SucceededResetPassword(),
         ResetPasswordPageMessage.SucceededSendReset(),
       ]);
-      expect(seen).toEqual(["123456", "123456", "correct-horse"]);
+      expect(seen).toEqual([
+        "123456",
+        "correct-horse",
+        "123456",
+        "correct-horse",
+      ]);
     }),
   );
   it.effect(
@@ -871,7 +968,7 @@ describe("the way in's Commands", () => {
         expect(message).toMatch(/Try again in 10 minutes/);
         expect(
           yield* Effect.all([
-            ConfirmEmail.make({ email, code }).effect,
+            ConfirmEmail.make({ email, code, password }).effect,
             ResetPassword.make({ email, code, password }).effect,
           ]).pipe(Effect.provide(layer)),
         ).toEqual([

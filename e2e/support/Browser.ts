@@ -32,10 +32,15 @@ export interface Browser {
     readonly password: string;
   }) => Effect.Effect<Answer>;
   /**
-   * Enters the code mailed to an address, which confirms it and signs the
-   * person in, as the page's "Check your email" does.
+   * Enters the code mailed to an address with the password the account is
+   * to have, which confirms it and signs the person in, as the page's
+   * "Check your email" does.
    */
-  readonly confirmEmail: (email: string, code: string) => Effect.Effect<Answer>;
+  readonly confirmEmail: (input: {
+    readonly email: string;
+    readonly code: string;
+    readonly password: string;
+  }) => Effect.Effect<Answer>;
   /** Asks for a code to set a new password. */
   readonly requestPasswordReset: (email: string) => Effect.Effect<Answer>;
   /** Sets a new password with the code mailed for it. */
@@ -111,8 +116,12 @@ export const make = (apiUrl: string) =>
     const browser: Browser = {
       signUp: (account) => post("/api/auth/sign-up/email", account),
       signIn: (account) => post("/api/auth/sign-in/email", account),
-      confirmEmail: (email, code) =>
-        post("/api/auth/email-otp/verify-email", { email, otp: code }),
+      confirmEmail: ({ email, code, password }) =>
+        post("/api/auth/email-otp/verify-email", {
+          email,
+          otp: code,
+          password,
+        }),
       requestPasswordReset: (email) =>
         post("/api/auth/email-otp/request-password-reset", { email }),
       resetPassword: ({ email, code, password }) =>
@@ -162,5 +171,9 @@ export const signUpConfirmed = (
     const code = yield* Mailbox.code(account.email, "confirm").pipe(
       Effect.orDie,
     );
-    return yield* browser.confirmEmail(account.email, code);
+    return yield* browser.confirmEmail({
+      email: account.email,
+      code,
+      password: account.password,
+    });
   });

@@ -33,10 +33,18 @@
  * that is known: drawn sooner, it would be replaced under the person's
  * hands, with whatever they had typed. An answer that cannot be read is
  * taken as no mail, and the form is the plain one.
+ *
+ * A code that confirms an address is sent with the password the account
+ * is to have (the one given with the code is the one that counts). The
+ * password just typed to sign up, or to sign in unconfirmed, is carried to
+ * the code's step in the Model, as `Redacted`, for that address only:
+ * never in the address, and never restored (a Model holding a `Redacted`
+ * is left out of history and hydration). Where the step has none, after a
+ * reload or from a link, it asks for the password itself.
  */
 import { Command, Component, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { Schema } from "effect";
+import { Redacted, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Mode, needsMail, Step, start } from "../../domain/WayIn.ts";
 import { GetPasskeySupport } from "../../queries/GetPasskeySupport.ts";
@@ -120,8 +128,14 @@ export const addressOf = (step: Step, mode: Mode): AppRoute => {
 export const SignInPageMessage = UiSchema.TaggedEnum({
   /** The form switched between signing in and making an account. */
   RequestedMode: { mode: Mode },
-  /** A step asked for the next one. */
-  RequestedStep: { step: Step },
+  /**
+   * A step asked for the next one: to a code, with the password just
+   * typed, if it was.
+   */
+  RequestedStep: {
+    step: Step,
+    password: Schema.optional(Schema.Redacted(Schema.String)),
+  },
   /** The form asked to use another address than the link's. */
   RequestedOtherAddress: {},
 });
@@ -157,6 +171,16 @@ export const SignInPageNoDeps = Html.component({
      * addresses the address says.
      */
     step: Step,
+    /**
+     * The password typed for the address a code just went to, for the
+     * code's step to send. Only ever `Redacted`, and only in memory.
+     */
+    carried: Schema.NullOr(
+      Schema.Struct({
+        email: Schema.String,
+        password: Schema.Redacted(Schema.String),
+      }),
+    ),
   }),
   message: SignInPageMessage,
   queries: {
@@ -178,20 +202,27 @@ export const SignInPageNoDeps = Html.component({
         ? "sign-up"
         : "sign-in",
     step: start,
+    carried: null,
   }),
   update: {
     RequestedMode: ($, { mode }) => $.evolve({ mode }),
-    RequestedStep: ($, { step }) => {
+    RequestedStep: ($, { step, password }) => {
       // A new password is used by signing in.
       const mode =
         step._tag === "Form" && step.passwordChanged ? "sign-in" : $.model.mode;
+      const carried =
+        step._tag === "Confirm" && password !== undefined
+          ? { email: step.email, password }
+          : step._tag === "Confirm" && $.model.carried?.email === step.email
+            ? $.model.carried
+            : null;
       if (!isWayIn($.props.route)) {
-        return $.evolve({ mode, step });
+        return $.evolve({ mode, step, carried });
       }
       const to = addressOf(step, mode);
       // The reset is over once the password is set: Back does not return
       // to a code that has been used.
-      return $.evolve({ mode }).run(
+      return $.evolve({ mode, carried }).run(
         (step._tag === "Form" && step.passwordChanged
           ? Router.replace(AppRoute, to)
           : Router.push(AppRoute, to)
@@ -201,7 +232,7 @@ export const SignInPageNoDeps = Html.component({
     // To the way in's own form, in the same mode: the link's address, and
     // the invitation with it, are left behind.
     RequestedOtherAddress: ($) =>
-      $.evolve({ step: start }).run(
+      $.evolve({ step: start, carried: null }).run(
         Router.push(AppRoute, addressOf(start, $.model.mode)).pipe(
           Command.asNoop,
         ),
@@ -229,8 +260,16 @@ export const SignInPageNoDeps = Html.component({
       h.queries.passkeySupport.value.supported;
     const shownReason = invited ? invitedReason : reason;
     const onEmit = {
-      RequestedStep: ({ step }: { readonly step: Step }) =>
-        SignInPageMessage.RequestedStep({ step }),
+      RequestedStep: ({
+        step,
+        password,
+      }: {
+        readonly step: Step;
+        readonly password?: Redacted.Redacted<string> | undefined;
+      }) =>
+        SignInPageMessage.RequestedStep(
+          password === undefined ? { step } : { step, password },
+        ),
     };
 
     switch (step._tag) {
@@ -263,7 +302,13 @@ export const SignInPageNoDeps = Html.component({
         return ConfirmEmailPage(h, {
           // A new address starts the step over.
           key: step.email,
-          props: { email: step.email },
+          props: {
+            email: step.email,
+            password:
+              model.carried?.email === step.email
+                ? model.carried.password
+                : null,
+          },
           onEmit,
         });
       case "ForgotPassword":

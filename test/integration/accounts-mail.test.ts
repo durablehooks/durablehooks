@@ -10,8 +10,10 @@
  * hour for an address, across every code it was sent and from any number
  * of client addresses; a reset by code changes the password and
  * ends every session, and asking for one says the same for an address
- * with no account. Signing in is limited per client address, which a
- * test says by sending `cf-connecting-ip` itself.
+ * with no account. The password an address's account ends up with is the
+ * one given with its code, by whoever proves the mailbox, never one a
+ * sign-up for someone else's address chose. Signing in is limited per
+ * client address, which a test says by sending `cf-connecting-ip` itself.
  *
  * Two things here cannot wait as long as they take: a code works for 10
  * minutes, and an address is sent one a minute. The stack runs on the real
@@ -43,6 +45,8 @@ const people = {
   confirms: address("confirms"),
   guesses: address("guesses"),
   tries: address("tries"),
+  taken: address("taken"),
+  chooses: address("chooses"),
   waits: address("waits"),
   resends: address("resends"),
   resets: address("resets"),
@@ -94,8 +98,9 @@ const signIn = (
   secret = password,
   headers: Record<string, string> = {},
 ) => auth("/sign-in/email", { email, password: secret }, headers);
-const verify = (email: string, otp: string) =>
-  auth("/email-otp/verify-email", { email, otp });
+/** Enters the code mailed to `email`, with the password it is to have. */
+const verify = (email: string, otp: string, secret = password) =>
+  auth("/email-otp/verify-email", { email, otp, password: secret });
 
 const Signed = Schema.Struct({ token: Schema.String });
 const tokenOf = (body: unknown) => Schema.decodeUnknownSync(Signed)(body).token;
@@ -216,6 +221,71 @@ test(
 );
 
 test(
+  "the password an account has is the one given with its code, not one a sign-up for someone else's address chose",
+  Effect.gen(function* () {
+    const email = people.taken;
+    const mine = "the mailbox owner's own password";
+
+    // Someone else signs up first, with the address and a password of theirs.
+    yield* signUp(email);
+    // The mailbox's owner signs up too, answered as any sign-up is.
+    const again = yield* auth("/sign-up/email", {
+      name: email,
+      email,
+      password: mine,
+    });
+    const confirmed = yield* verify(email, Mailbox.newest(email).code, mine);
+
+    expect([again.status, again.body?.["token"]]).toEqual([200, null]);
+    expect(confirmed.status).toBe(200);
+    // The first sign-up's password no longer signs in; the owner's does.
+    expect((yield* signIn(email)).status).toBe(401);
+    expect((yield* signIn(email, mine)).status).toBe(200);
+  }),
+  timeout,
+);
+
+test(
+  "a code is entered with the password the account is to have, refused alike without one",
+  Effect.gen(function* () {
+    const email = people.chooses;
+    const nobody = address("nobody-chooses");
+    yield* signUp(email);
+    const { code } = Mailbox.newest(email);
+
+    const without = yield* auth("/email-otp/verify-email", {
+      email,
+      otp: code,
+    });
+    const withoutNobody = yield* auth("/email-otp/verify-email", {
+      email: nobody,
+      otp: code,
+    });
+    const short = yield* verify(email, code, "short");
+    const chosen = "another password, chosen at the code";
+    const confirmed = yield* verify(email, code, chosen);
+
+    expect([without.status, without.body?.["code"]]).toEqual([
+      400,
+      "PASSWORD_REQUIRED",
+    ]);
+    expect([withoutNobody.status, withoutNobody.text]).toEqual([
+      without.status,
+      without.text,
+    ]);
+    expect([short.status, short.body?.["code"]]).toEqual([
+      400,
+      "PASSWORD_TOO_SHORT",
+    ]);
+    // Neither took one of the code's tries: the code still works.
+    expect(confirmed.status).toBe(200);
+    expect((yield* signIn(email)).status).toBe(401);
+    expect((yield* signIn(email, chosen)).status).toBe(200);
+  }),
+  timeout,
+);
+
+test(
   "a sign-up for an address that may not sign up is refused, and mailed nothing",
   Effect.gen(function* () {
     const refused = yield* signUp(people.refused);
@@ -265,7 +335,7 @@ test(
     let client = 10;
     const from = () => ({ "cf-connecting-ip": `198.51.100.${client++}` });
     const tryCode = (who: string, otp: string) =>
-      auth("/email-otp/verify-email", { email: who, otp }, from());
+      auth("/email-otp/verify-email", { email: who, otp, password }, from());
     const askAgain = () =>
       auth(
         "/email-otp/send-verification-otp",

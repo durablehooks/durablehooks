@@ -11,9 +11,16 @@
  * never promises a new mail: the screen says where it would go, and to
  * wait a minute.
  *
- * The code is read from the form when it is sent, as `Redacted`, and never
- * kept. The address is not a secret: it is a prop, so the screen can say
- * where the code went.
+ * The code is sent with the password the account is to have: whoever
+ * proves the mailbox chooses it, so a sign-up someone else made for the
+ * address keeps nothing of theirs. The way in hands this step the password
+ * just typed (`password`, `Redacted`); after a reload, or from a link, the
+ * step has none and asks for it, saying it is the one the account will
+ * have.
+ *
+ * The code and a typed password are read from the form when it is sent,
+ * as `Redacted`, and never kept. The address is not a secret: it is a
+ * prop, so the screen can say where the code went.
  */
 import { Command, Component, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
@@ -31,7 +38,15 @@ import { field } from "../../../domain/Form.ts";
 import { codeRefusal, sentAgain, Step } from "../../../domain/WayIn.ts";
 import { SessionTag } from "../../../queries/tags.ts";
 import { SignIn } from "../../../services/SignIn.ts";
-import { CodeField, digits, Done, Problem, TextButton } from "../Fields.ts";
+import {
+  CodeField,
+  digits,
+  Done,
+  Field,
+  Problem,
+  TextButton,
+} from "../Fields.ts";
+import { Hint } from "#ui/label";
 
 const Code = Schema.Redacted(Schema.String);
 
@@ -41,7 +56,8 @@ export const ConfirmEmailPageEvents = UiSchema.TaggedEnum({
 });
 
 export const ConfirmEmailPageMessage = UiSchema.TaggedEnum({
-  SubmittedCode: { code: Code },
+  /** The code, and the password if the step asked for one. */
+  SubmittedCode: { code: Code, password: Schema.optional(Code) },
   FailedConfirmEmail: { message: Schema.String },
   ClickedSendAgain: {},
   SucceededSendConfirmation: {},
@@ -55,7 +71,7 @@ export const ConfirmEmailPageMessage = UiSchema.TaggedEnum({
 export class ConfirmEmail extends Command.Service<ConfirmEmail>()(
   "session/ConfirmEmail",
   {
-    args: { email: Schema.String, code: Code },
+    args: { email: Schema.String, code: Code, password: Code },
     success: Schema.Union([ConfirmEmailPageMessage, Component.Noop]),
     invalidates: () => [SessionTag],
   },
@@ -64,8 +80,8 @@ export class ConfirmEmail extends Command.Service<ConfirmEmail>()(
   static readonly layerNoDeps = this.toLayer(
     Effect.gen(function* () {
       const signIn = yield* SignIn;
-      return ({ email, code }) =>
-        signIn.confirmEmail({ email, code }).pipe(
+      return ({ email, code, password }) =>
+        signIn.confirmEmail({ email, code, password }).pipe(
           Effect.match({
             onSuccess: () => Component.noop,
             onFailure: (error) =>
@@ -114,6 +130,11 @@ export const ConfirmEmailPageNoDeps = Html.component({
   props: Schema.Struct({
     /** Where the code went. */
     email: Schema.String,
+    /**
+     * The password just typed for this address, which the code is sent
+     * with; `null` when the step must ask for it.
+     */
+    password: Schema.NullOr(Code),
   }),
   model: Schema.Struct({
     error: Schema.NullOr(Schema.String),
@@ -126,10 +147,14 @@ export const ConfirmEmailPageNoDeps = Html.component({
 }).make({
   init: () => ({ error: null, sentAgain: false }),
   update: {
-    SubmittedCode: ($, { code }) =>
-      $.evolve({ error: null, sentAgain: false }).run(
-        ConfirmEmail.make({ email: $.props.email, code }),
-      ),
+    SubmittedCode: ($, { code, password }) => {
+      const given = password ?? $.props.password;
+      return given === null
+        ? $.evolve({ error: "Enter the password your account will have." })
+        : $.evolve({ error: null, sentAgain: false }).run(
+            ConfirmEmail.make({ email: $.props.email, code, password: given }),
+          );
+    },
     FailedConfirmEmail: ($, { message }) => $.evolve({ error: message }),
     ClickedSendAgain: ($) =>
       $.evolve({ error: null, sentAgain: false }).run(
@@ -146,7 +171,8 @@ export const ConfirmEmailPageNoDeps = Html.component({
   },
   head: () => [Head.title("Check your email")],
   view: (h, model) => {
-    const { email } = h.props;
+    const { email, password } = h.props;
+    const asks = password === null;
     const confirming = h.isRunning(ConfirmEmail);
     const sending = h.isRunning(SendConfirmation);
 
@@ -158,18 +184,33 @@ export const ConfirmEmailPageNoDeps = Html.component({
         h.strong
           .class(cn("font-medium break-all text-foreground"))
           .children(email),
-        ". Enter it to confirm your address and sign in.",
+        asks
+          ? ". Enter it, and the password your account will have, to confirm your address and sign in."
+          : ". Enter it to confirm your address and sign in with the password you just entered.",
       ),
       h.form
         .class(cn("flex flex-col gap-3 text-left"))
         .on("submit", ({ entries }) =>
           ConfirmEmailPageMessage.SubmittedCode({
-            // Redacted the moment it is read.
+            // Redacted the moment they are read.
             code: Redacted.make(digits(field(entries, "code"))),
+            ...(asks
+              ? { password: Redacted.make(field(entries, "password")) }
+              : {}),
           }),
         )
         .children(
           CodeField(h),
+          asks &&
+            Field(h, "password", "Your account's password", {
+              type: "password",
+              autocomplete: "new-password",
+              minlength: "8",
+            }),
+          asks &&
+            Hint(h).children(
+              "Whoever confirms the address chooses its password. If you already chose one, enter it again.",
+            ),
           model.error !== null && Problem(h, model.error),
           model.sentAgain && Done(h, sentAgain(email)),
           Button(h, {

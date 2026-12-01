@@ -309,7 +309,12 @@ alone and the step is the way in's Model, so once signed in the person is
 where they were going. `Fields.ts` is what the steps draw alike (the code's
 field, the alert and status lines). With mail off it is the form alone,
 as it was before mail, and so it is when `GetSignInMethods` could not be
-read; a step only mail carries shows Loading until it is answered. A passkey is a part of the form: where
+read; a step only mail carries shows Loading until it is answered. The
+code's step sends the password the account is to have: the way in
+carries the one just typed (signing up, or signing in unconfirmed) in
+its Model as `Redacted` (`carried`, for that address only; a Model with
+a `Redacted` is never restored), and where it has none (a reload, a link)
+the step asks for it, saying the account will have it. A passkey is a part of the form: where
 `GET /v1/sign-in` says `passkeys` and the browser can use one
 (`GetPasskeySupport`, asked only then), signing in (not sign-up, not a
 code's step) offers "Sign in with a passkey" below the password, which
@@ -602,8 +607,17 @@ tests set. The API, ingest and admin Workers all read that switch.
   `docs/definition.md`, Known gaps). With mail,
   `apps/api/src/Auth.ts` turns on Better Auth's `emailOTP` plugin and
   `requireEmailVerification`: sign-up sends a six-digit code and gives no
-  session; entering it (`/api/auth/email-otp/verify-email`) confirms the
-  address and signs in; signing in unconfirmed is a 403
+  session; entering it (`/api/auth/email-otp/verify-email`, with
+  `password` beside `email` and `otp`) confirms the address and signs in,
+  and the account's password becomes the one given with the code: whoever
+  proves the mailbox chooses it, since a sign-up over an existing
+  unconfirmed account leaves its credential alone. A missing or
+  out-of-length password is a 400 (`PASSWORD_REQUIRED`,
+  `PASSWORD_TOO_SHORT`, `PASSWORD_TOO_LONG`) before the code is looked
+  at or a try taken; the `before` hook keeps it, `Redacted`, in request
+  state, and `beforeEmailVerification` sets it (ending the account's
+  sessions if it differs) before the address is marked confirmed, so a
+  password that cannot be set leaves the address unconfirmed; signing in unconfirmed is a 403
   (`EMAIL_NOT_VERIFIED`) that sends a code; a reset is
   `/email-otp/request-password-reset` then `/email-otp/reset-password`,
   which ends every session. A code lasts 10 minutes, is void after 3

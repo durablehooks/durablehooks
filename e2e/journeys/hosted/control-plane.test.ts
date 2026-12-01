@@ -103,10 +103,11 @@ const operatorAccount = Effect.gen(function* () {
   const signedIn = yield* browser.signIn({ email, password: Owner.password });
   if (signedIn.status !== 200) {
     // Not confirmed yet: the sign-up, or this sign-in, mailed the code.
-    const confirmed = yield* browser.confirmEmail(
+    const confirmed = yield* browser.confirmEmail({
       email,
-      yield* Mailbox.code(email, "confirm"),
-    );
+      code: yield* Mailbox.code(email, "confirm"),
+      password: Owner.password,
+    });
     expect(confirmed.status).toBe(200);
   }
 }).pipe(Effect.cached, Effect.runSync);

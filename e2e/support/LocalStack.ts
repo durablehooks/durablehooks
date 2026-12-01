@@ -433,6 +433,7 @@ const startOnce = (options: Options) =>
           HttpClientRequest.bodyJsonUnsafe({
             email: canaryEmail,
             otp: yield* Mailbox.code(canaryEmail, "confirm"),
+            password,
           }),
         ),
       );

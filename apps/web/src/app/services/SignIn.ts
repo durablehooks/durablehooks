@@ -129,6 +129,8 @@ export class SignIn extends Context.Service<
     readonly confirmEmail: (input: {
       readonly email: string;
       readonly code: Redacted.Redacted;
+      /** The password the account is to have from now on. */
+      readonly password: Redacted.Redacted;
     }) => Effect.Effect<void, SignInRefused>;
     /**
      * Asks for the code that confirms an address to be mailed again. It
@@ -266,10 +268,14 @@ export class SignIn extends Context.Service<
               typeof token === "string" ? "signed-in" : "confirm",
             ),
           ),
-        confirmEmail: ({ email, code }) =>
+        confirmEmail: ({ email, code, password }) =>
           post(
             "/email-otp/verify-email",
-            { email, otp: Redacted.value(code) },
+            {
+              email,
+              otp: Redacted.value(code),
+              password: Redacted.value(password),
+            },
             Schema.Unknown,
           ).pipe(Effect.asVoid),
         sendConfirmation: (email) =>
