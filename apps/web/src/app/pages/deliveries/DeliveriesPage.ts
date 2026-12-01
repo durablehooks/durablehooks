@@ -97,6 +97,8 @@ export const DeliveriesPageMessage = UiSchema.TaggedEnum({
   ClickedRow: { deliveryId: DeliveryId, requestId: RequestId },
   /** Esc, or the panel's close. */
   ClosedRequest: {},
+  /** The panel asked for another request to be opened in its place. */
+  OpenedRequest: { requestId: RequestId },
   /** J and K. */
   PressedNext: {},
   PressedPrevious: {},
@@ -335,6 +337,17 @@ export const DeliveriesPageNoDeps = Html.component({
       ),
     EnteredList: ($) => ($.model.keys ? $.model : $.evolve({ keys: true })),
     LeftList: ($) => ($.model.keys ? $.evolve({ keys: false }) : $.model),
+    // A request the panel made (Edit and send) opens in its place, as a
+    // step of history: Back returns to the one it was made from.
+    OpenedRequest: ($, { requestId }) =>
+      $.run(
+        Router.patchSearch(
+          AppRoute,
+          $.props.route,
+          { request: requestId },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
     ClosedRequest: ($) => {
       const open = $.props.route.search.request;
       const row = Selection.selected(
@@ -822,7 +835,12 @@ export const DeliveriesPageNoDeps = Html.component({
                 layout: "panel",
                 workspaceId: h.props.workspaceId,
               },
-              onEmit: { Closed: () => DeliveriesPageMessage.ClosedRequest() },
+              onEmit: {
+                Closed: () => DeliveriesPageMessage.ClosedRequest(),
+                // Edit and send made a request: it opens here in its place.
+                Opened: ({ requestId }) =>
+                  DeliveriesPageMessage.OpenedRequest({ requestId }),
+              },
             }),
           ),
       );

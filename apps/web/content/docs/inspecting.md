@@ -145,6 +145,9 @@ its source is connected now: see [Deliveries](/docs/deliveries#replay).
 **Copy as cURL** copies a `curl` command that sends the same request to
 your ingest address again, as a new request: a way to send it once more
 while you work on your app.
+**Edit and send** sends its body and headers, changed as you like, as a
+new test event from the same source: see
+[Deliveries](/docs/deliveries#edit-and-send).
 
 ### The pipeline
 

@@ -90,6 +90,8 @@ export const RequestsPageMessage = UiSchema.TaggedEnum({
   ClickedRow: { requestId: RequestId },
   /** Esc, or the panel's close. */
   ClosedRequest: {},
+  /** The panel asked for another request to be opened in its place. */
+  OpenedRequest: { requestId: RequestId },
   /** J and K. */
   PressedNext: {},
   PressedPrevious: {},
@@ -290,6 +292,17 @@ export const RequestsPageNoDeps = Html.component({
             history:
               $.props.route.search.request === undefined ? "push" : "replace",
           },
+        ).pipe(Command.asNoop),
+      ),
+    // A request the panel made (Edit and send) opens in its place, as a
+    // step of history: Back returns to the one it was made from.
+    OpenedRequest: ($, { requestId }) =>
+      $.evolve({ cursor: requestId }).run(
+        Router.patchSearch(
+          AppRoute,
+          $.props.route,
+          { request: requestId },
+          { history: "push" },
         ).pipe(Command.asNoop),
       ),
     ClosedRequest: ($) => {
@@ -796,7 +809,12 @@ export const RequestsPageNoDeps = Html.component({
                 layout: "panel",
                 workspaceId: h.props.workspaceId,
               },
-              onEmit: { Closed: () => RequestsPageMessage.ClosedRequest() },
+              onEmit: {
+                Closed: () => RequestsPageMessage.ClosedRequest(),
+                // Edit and send made a request: it opens here in its place.
+                Opened: ({ requestId }) =>
+                  RequestsPageMessage.OpenedRequest({ requestId }),
+              },
             }),
           ),
       );

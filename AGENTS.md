@@ -743,6 +743,21 @@ command to copy. Reads of a source's state, a request's verdict and the
 secrets (`GetSources`, `ListSecrets`) carry `VerificationTag`, which a
 secret's or a check's row in the change log invalidates.
 
+**Edit and send**, beside Replay on a request's page and in the panel,
+is `pages/requests/EditAndSend.ts`: a dialog with the stored body (text,
+up to 256 KiB, `domain/EditAndSend.ts`) and the headers the receiver
+reads, as `name: value` lines, prefilled, leaving out what the source's
+scheme makes (every header its check reads, routing's scheme now and the
+one the request was checked as), ours and those of one hop. Its Command,
+`SendEdited`, sends what the form held on submit to the test-event
+endpoint, so the server signs it and it is received as a test: no new
+server capability, and not a replay. The body goes from the submit
+message into the Command, never into the Model (whether it is open, and
+the last error). Once sent, `RequestPage` opens the new request: its page
+(`Router.push`), or, in the panel, `Opened`, which the Requests and
+Deliveries lists turn into `?request=`. A body it cannot edit offers
+Replay (`ReplayInstead`), never for a held request.
+
 A request's page is led by its timeline (docs/timeline.md):
 `pages/requests/RequestPage.ts` draws the pipeline and the timeline's card
 (`components/Timeline.ts`), then what is chosen on it: a stage's detail
@@ -1058,8 +1073,9 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    fails again stays held. The write applies only over a request still
    held, so two checks at once give one set of deliveries, announced as a
    replay's are.
-8. A test event (`dh trigger`, **Send test event**) is a body the caller
-   built (a fixture of `packages/fixtures`, or a sample) that the object
+8. A test event (`dh trigger`, **Send test event**, a request's **Edit
+   and send**) is a body the caller built (a fixture of
+   `packages/fixtures`, a sample, or a stored request's, edited) that the object
    signs with the source's own secrets as its scheme signs, optionally
    with a fault (`TestEvents`), then receives through `receiveIncoming`,
    the path a webhook from ingest takes, marked `test`. A source that does

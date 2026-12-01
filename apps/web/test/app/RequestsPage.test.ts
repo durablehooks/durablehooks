@@ -641,5 +641,24 @@ describe("RequestsPage", () => {
           s.resolve(HtmlCommand.Focus, { found: true });
         }),
     );
+
+    it.effect(
+      "a request the panel made (Edit and send) opens in its place, a step of history",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open({ request: requestId(2) });
+          s.loaded("routing", routing).loaded("page", rows);
+          s.childEmit(
+            RequestPage,
+            requestId(2),
+            RequestPageEvents.Opened({ requestId: requestId(7) }),
+          ).expectExact(Router.PatchSearch);
+          expect(s.pending[0]?.command.args).toMatchObject({
+            patch: { request: requestId(7) },
+            history: "push",
+          });
+          s.resolve(Router.PatchSearch, "navigated");
+        }),
+    );
   });
 });
