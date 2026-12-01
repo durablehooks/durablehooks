@@ -355,6 +355,11 @@ Each ends in something that runs.
   guessing at a stranger's address can lock that address out of
   confirming or resetting for the rest of the hour, which is the price of
   the bound.
+- **Anyone can use up an address's tries.** The fifteen are counted for
+  the address, not for whoever asks, so sixteen wrong codes from anyone
+  hold off its owner's confirmation or reset until the hour is over. This
+  is no new power: three wrong tries already voided a code, and asking
+  for another is held to one a minute.
 - **An operator whose address is not confirmed cannot sign in to the
   control plane.** The admin origin passes on only sign-in, sign-out, the
   session and a passkey's sign-in, never the code's endpoints, so the code
@@ -459,10 +464,11 @@ Each ends in something that runs.
   that reading returns, so a session used only through the admin API ends
   30 days after sign-in in the browser, however often it is used. A page
   that asks `/api/auth/get-session` itself is given the new cookie.
-- **Sign-in is limited per client address only.** The limits (see
-  "Sign-in limits") hold across isolates, but nothing limits attempts at
-  one account from many addresses, beyond the 3 tries a code allows and the
-  one code a minute and five an hour an address is sent. The API sends no CORS headers and
+- **A password is limited per client address only.** The limits (see
+  "Sign-in limits") hold across isolates, but nothing limits password
+  attempts at one account from many client addresses. Codes are bounded
+  per address as well: fifteen tries an hour at an address's codes, from
+  however many client addresses (above). The API sends no CORS headers and
   needs none: the dashboard calls it through its own origin.
 - **The dashboard is told, not shown.** A change makes a screen read its
   lists again, at most once a second, rather than drawing the row it was
