@@ -186,7 +186,7 @@ inChrome(
       yield* page.navigate(`${dashboard}/connections`);
       // Each destination is named by its address, in its row.
       yield* page.says(acme.hook(receiver));
-      yield* page.says("durablehooks.config.ts");
+      yield* page.says("Version 1");
 
       // The dashboard asked nobody but its own origin for anything, apart
       // from the font its policy allows.
