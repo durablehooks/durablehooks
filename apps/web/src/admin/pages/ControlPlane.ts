@@ -1,20 +1,26 @@
 /**
- * Everything an operator sees once signed in: the bar across the top that
- * says this is the control plane and whose session it is, the way out, the
- * tabs, and under them the screen the address names.
+ * Everything an operator sees once signed in, in the frame the dashboard
+ * is drawn in (`#ui/sidebar`): the sidebar down the left that says this is
+ * the control plane, its screens, and whose session it is with the way out
+ * at its foot; beside it the strip with the find, and under that the screen
+ * the address names.
  *
- * The bar is the dashboard's, with "Control plane" set beside the mark in
- * the solid badge and the operator's address where the dashboard has a
- * workspace, so that nobody mistakes one for the other: this one acts
- * across every tenant.
+ * The sidebar is the dashboard's, with "Control plane" set beside the mark
+ * in the solid badge where the dashboard has its workspace and environment,
+ * and the operator's address where the dashboard has an account, so that
+ * nobody mistakes one for the other: this one acts across every tenant.
+ * Below `md` it folds into a bar across the top, as the dashboard's does:
+ * the mark and the badge stay, and the rest opens under the bar's menu
+ * button for the address it was opened at (`navOpenAt`), so following any
+ * link closes it.
  *
- * In the bar is the find: whatever an operator pastes (an identifier, a
+ * In the strip is the find: whatever an operator pastes (an identifier, a
  * slug, an ingest URL, a key's hint, a fragment of an address) opens the
  * Find screen for it. What is pasted can be an API key's secret, so it is
  * read from the form as `Redacted`, never kept, and read with the same
  * function the server reads it with (`FindQuery.read`) before it goes
  * anywhere: a secret goes nowhere, not into the address and not to the
- * API, and the bar says so. The field is emptied each time.
+ * API, and the strip says so. The field is emptied each time.
  */
 import * as FindQuery from "@durablehooks/tenancy/domain/FindQuery";
 import { Operator } from "@durablehooks/tenancy/domain/Operator";
@@ -27,11 +33,23 @@ import { Button, buttonVariants } from "#ui/button";
 import * as Icons from "#ui/icons";
 import { InputGroup, InputIcon } from "#ui/input";
 import { MarkIcon, markVariants } from "#ui/logo";
-import { TabNav, TabNavLink } from "#ui/nav";
 import { Page } from "#ui/page";
+import {
+  Shell,
+  ShellMain,
+  ShellStrip,
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarHeader,
+  SidebarItem,
+  SidebarNav,
+  SidebarSection,
+  SidebarToggle,
+} from "#ui/sidebar";
 import { State } from "#ui/state";
 import { SessionTag } from "../queries/tags.ts";
-import { AdminRoute, href, ScreenRoute, tabOf } from "../routes.ts";
+import { AdminRoute, href, ScreenRoute, sidebarItemOf } from "../routes.ts";
 import { SignIn } from "../services/SignIn.ts";
 import { CanaryEventPage } from "./canary/CanaryEventPage.ts";
 import { CanaryPage } from "./canary/CanaryPage.ts";
@@ -54,9 +72,11 @@ export const ControlPlaneMessage = UiSchema.TaggedEnum({
   /** What was pasted into the find: it can be a secret, so it is redacted. */
   SubmittedFind: { text: Schema.Redacted(Schema.String) },
   ClickedDismissFindRefusal: {},
+  /** Pressed the folded sidebar's menu button, on a narrow window. */
+  ClickedSidebarToggle: {},
 });
 
-/** What the bar says when what was pasted holds an API key's secret. */
+/** What the strip says when what was pasted holds an API key's secret. */
 export const secretRefused =
   "That looks like an API key. Nothing was looked up. Paste the key's hint (its first nine characters) or its identifier instead.";
 
@@ -78,18 +98,76 @@ export class SignOut extends Command.Service<SignOut>()("session/SignOut", {
   ).pipe(Layer.provide(SignIn.layer));
 }
 
-/** The tabs, in the order an operator works down them. */
-export const tabs = [
-  ["Overview", "Overview"],
-  ["Workspaces", "Workspaces"],
-  ["People", "People"],
-  ["SignUp", "Sign-up"],
-  ["Operators", "Operators"],
-  ["SecretsKey", "Secrets key"],
-  ["Log", "Log"],
-  ["Canary", "Canary"],
-  ["Settings", "Settings"],
-] as const;
+/** A screen the sidebar lists: one of the lists, or a screen of its own. */
+type Screen = NonNullable<ReturnType<typeof sidebarItemOf>>;
+
+/**
+ * The sidebar's screens, in groups, in the order an operator works down
+ * them: the Overview; the tenants, and who may become one; the service
+ * itself. Settings is at the foot, as it is in the dashboard.
+ */
+export const sections: ReadonlyArray<{
+  readonly heading?: string;
+  readonly screens: ReadonlyArray<readonly [Screen, string]>;
+}> = [
+  { screens: [["Overview", "Overview"]] },
+  {
+    heading: "Directory",
+    screens: [
+      ["Workspaces", "Workspaces"],
+      ["People", "People"],
+      ["SignUp", "Sign-up"],
+    ],
+  },
+  {
+    heading: "Service",
+    screens: [
+      ["Canary", "Canary"],
+      ["Log", "Log"],
+      ["SecretsKey", "Secrets key"],
+      ["Operators", "Operators"],
+    ],
+  },
+];
+
+/** Each screen's icon in the sidebar. */
+const iconOf = <Msg>(h: Html.H<Msg>, screen: Screen) => {
+  switch (screen) {
+    case "Overview":
+      return Icons.LayoutDashboard(h);
+    case "Workspaces":
+      return Icons.Building(h, 16);
+    case "People":
+      return Icons.Users(h, 16);
+    case "SignUp":
+      return Icons.UserPlus(h);
+    case "Canary":
+      return Icons.Bird(h);
+    case "Log":
+      return Icons.History(h, 16);
+    case "SecretsKey":
+      return Icons.KeyRound(h);
+    case "Operators":
+      return Icons.ShieldUser(h);
+    case "Settings":
+      return Icons.SlidersHorizontal(h);
+  }
+};
+
+/** Where a screen of the sidebar opens: a list with nothing narrowed. */
+const screenHref = (screen: Screen): string =>
+  href(
+    screen === "Overview" ||
+      screen === "Workspaces" ||
+      screen === "People" ||
+      screen === "Log" ||
+      screen === "Canary"
+      ? AdminRoute[screen]({ search: {} })
+      : AdminRoute[screen](),
+  );
+
+/** The element the folded sidebar's button opens. */
+const contentId = "control-plane-sidebar";
 
 export const ControlPlaneNoDeps = Html.component({
   name: "ControlPlane",
@@ -104,11 +182,21 @@ export const ControlPlaneNoDeps = Html.component({
     findRefused: Schema.Boolean,
     /** How many times the find was sent: a new field each time, empty. */
     finds: Schema.Int,
+    /**
+     * Where the folded sidebar was opened, on a narrow window: open while
+     * that is the address shown, so moving to another screen closes it.
+     */
+    navOpenAt: Schema.NullOr(Schema.String),
   }),
   message: ControlPlaneMessage,
   restore: false,
 }).make({
-  init: () => ({ signOutFailed: false, findRefused: false, finds: 0 }),
+  init: () => ({
+    signOutFailed: false,
+    findRefused: false,
+    finds: 0,
+    navOpenAt: null,
+  }),
   update: {
     ClickedSignOut: ($) =>
       $.evolve({ signOutFailed: false }).run(SignOut.make()),
@@ -129,6 +217,10 @@ export const ControlPlaneNoDeps = Html.component({
       );
     },
     ClickedDismissFindRefusal: ($) => $.evolve({ findRefused: false }),
+    ClickedSidebarToggle: ($) => {
+      const path = AdminRoute.printPath($.props.route);
+      return $.evolve({ navOpenAt: $.model.navOpenAt === path ? null : path });
+    },
   },
   view: (h, model) => {
     const { route, operator, now } = h.props;
@@ -139,7 +231,7 @@ export const ControlPlaneNoDeps = Html.component({
       .key(`find:${model.finds}`)
       .attrs({ role: "search", "aria-label": "Find" })
       .attr("data-slot", "find-form")
-      .class(cn("flex min-w-0 flex-1 justify-center"))
+      .class(cn("w-full max-w-md min-w-0"))
       .on("submit", ({ entries }) =>
         ControlPlaneMessage.SubmittedFind({
           text: Redacted.make(
@@ -148,12 +240,12 @@ export const ControlPlaneNoDeps = Html.component({
         }),
       )
       .children(
-        InputGroup(h, { class: cn("h-8 max-w-100 min-w-0") }).children(
+        InputGroup(h, { class: cn("h-8 min-w-0 shadow-none") }).children(
           InputIcon(h).children(Icons.Search(h)),
           h.input
             .class(
               cn(
-                "min-w-0 flex-1 px-2 text-sm outline-none placeholder:text-faint-foreground",
+                "min-w-0 flex-1 px-2 outline-none placeholder:text-faint-foreground",
               ),
             )
             .attrs({
@@ -172,57 +264,93 @@ export const ControlPlaneNoDeps = Html.component({
         h.button.class(cn("sr-only")).attr("type", "submit").children("Find"),
       );
 
-    const bar = h.div
-      .class(cn("flex h-13 items-center gap-2.5 px-5 max-sm:gap-2 max-sm:px-4"))
-      .children(
-        h.a
-          .class(markVariants())
-          .attrs({
-            href: href(AdminRoute.Overview({ search: {} })),
-            "aria-label": "Durablehooks control plane",
-          })
-          .children(MarkIcon(h)),
-        h.span
-          .class(cn("font-semibold tracking-tight max-sm:hidden"))
-          .children("Durablehooks"),
-        Badge(h, { variant: "solid" }).children("Control plane"),
-        find,
-        h.span
-          .class(cn("truncate text-muted-foreground max-sm:hidden"))
-          .attr("data-slot", "operator")
-          .attr("title", "Signed in as this operator")
-          .children(operator.email),
-        Button(h, {
-          variant: "outline",
-          size: "sm",
-          loading: signingOut,
-          onPress: ControlPlaneMessage.ClickedSignOut(),
-        }).children(signingOut ? "Signing out…" : "Sign out"),
-      );
+    // A workspace, an environment or a person keeps its list current.
+    const current = sidebarItemOf(route);
+    const item = (screen: Screen, label: string) =>
+      SidebarItem(h, {
+        href: screenHref(screen),
+        label,
+        current: current === screen,
+        icon: iconOf(h, screen),
+      }).key(screen);
 
-    const nav = TabNav(h, { label: "Control plane" }).children(
-      tabs.map(([tag, label]) =>
-        TabNavLink(h, {
-          href: href(
-            tag === "Overview" ||
-              tag === "Workspaces" ||
-              tag === "People" ||
-              tag === "Log" ||
-              tag === "Canary"
-              ? AdminRoute[tag]({ search: {} })
-              : AdminRoute[tag](),
+    const open =
+      model.navOpenAt !== null &&
+      model.navOpenAt === AdminRoute.printPath(route);
+
+    const sidebar = Sidebar(h).children(
+      SidebarHeader(h).children(
+        h.div
+          .class(cn("flex min-w-0 items-center gap-2.5 max-sm:gap-2"))
+          .children(
+            h.a
+              .class(markVariants({ class: cn("md:ml-1") }))
+              .attrs({
+                href: href(AdminRoute.Overview({ search: {} })),
+                "aria-label": "Durablehooks control plane",
+              })
+              .children(MarkIcon(h)),
+            // From `md` up the name is over the badge, beside the mark;
+            // folded, they are a row, and a phone keeps only the badge.
+            h.div
+              .class(
+                cn(
+                  "flex min-w-0 flex-1 flex-col items-start gap-1 max-md:flex-row max-md:items-center max-md:gap-2",
+                ),
+              )
+              .children(
+                h.span
+                  .class(cn("font-semibold tracking-tight max-sm:hidden"))
+                  .children("Durablehooks"),
+                Badge(h, { variant: "solid" }).children("Control plane"),
+              ),
+            SidebarToggle(h, {
+              open,
+              controls: contentId,
+              onPress: ControlPlaneMessage.ClickedSidebarToggle(),
+            }),
           ),
-          // A workspace, an environment or a person keeps its list's tab.
-          current: tabOf(route) === tag,
-        })
-          .key(tag)
-          .children(label),
+      ),
+      SidebarContent(h, { id: contentId, open }).children(
+        SidebarNav(h, { label: "Control plane", class: cn("flex-1") }).children(
+          sections.map(({ heading, screens }) =>
+            SidebarSection(h, { heading })
+              .key(heading ?? "start")
+              .children(screens.map(([screen, label]) => item(screen, label))),
+          ),
+          SidebarFooter(h).children(item("Settings", "Settings")),
+        ),
+        h.div.class(cn("flex flex-col gap-2 px-2")).children(
+          h.div
+            .class(cn("min-w-0"))
+            .children(
+              h.div
+                .class(cn("text-2xs text-faint-foreground"))
+                .children("Signed in as"),
+              h.div
+                .class(cn("truncate"))
+                .attr("data-slot", "operator")
+                .attr("title", operator.email)
+                .children(operator.email),
+            ),
+          Button(h, {
+            variant: "outline",
+            size: "sm",
+            loading: signingOut,
+            onPress: ControlPlaneMessage.ClickedSignOut(),
+          }).children(signingOut ? "Signing out…" : "Sign out"),
+          model.signOutFailed &&
+            h.p
+              .class(cn("text-xs text-destructive"))
+              .attr("role", "alert")
+              .children("Signing out did not work. Try again."),
+        ),
       ),
     );
 
     const screen = () => {
-      // Keyed by the address without its search, so another tab is a fresh
-      // screen and a new page of a list updates the one that is there.
+      // Keyed by the address without its search, so another screen is a
+      // fresh one and a new page of a list updates the one that is there.
       const key = AdminRoute.printPath(route);
       switch (route._tag) {
         case "Overview":
@@ -254,7 +382,7 @@ export const ControlPlaneNoDeps = Html.component({
         case "Find":
           return FindPage(h, { key, props: { route } });
         case "NotFound":
-          return Page(h).children(
+          return Page(h, { width: "full" }).children(
             State(h, {
               title: "Page not found",
               text: "There is nothing at this address in the control plane.",
@@ -267,17 +395,16 @@ export const ControlPlaneNoDeps = Html.component({
       }
     };
 
-    return h.div.class(cn("min-h-screen bg-background")).children(
-      h.header.children(
-        bar,
+    return Shell(h).children(
+      sidebar,
+      ShellMain(h).children(
+        ShellStrip(h).children(find),
         model.findRefused &&
           h.div
-            .class(
-              cn("flex items-start justify-center gap-2 px-5 pb-2 max-sm:px-4"),
-            )
+            .class(cn("flex items-start gap-2 px-8 pt-2 max-md:px-4"))
             .children(
               h.p
-                .class(cn("max-w-100 text-xs text-destructive"))
+                .class(cn("max-w-md text-xs text-destructive"))
                 .attrs({ id: "find-refused", role: "alert" })
                 .attr("data-slot", "find-refused")
                 .children(secretRefused),
@@ -287,14 +414,8 @@ export const ControlPlaneNoDeps = Html.component({
                 onPress: ControlPlaneMessage.ClickedDismissFindRefusal(),
               }).children("Dismiss"),
             ),
-        model.signOutFailed &&
-          h.p
-            .class(cn("px-5 pb-2 text-right text-xs text-destructive"))
-            .attr("role", "alert")
-            .children("Signing out did not work. Try again."),
-        nav,
+        h.main.children(screen()),
       ),
-      h.main.children(screen()),
     );
   },
 });

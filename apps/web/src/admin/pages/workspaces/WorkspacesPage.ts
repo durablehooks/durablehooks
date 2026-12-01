@@ -300,7 +300,7 @@ export const WorkspacesPageNoDeps = Html.component({
         }),
       );
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Workspaces",
         description: busiest

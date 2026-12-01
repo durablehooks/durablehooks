@@ -1,12 +1,12 @@
 /**
- * What was pasted into the bar's find, and what it names. One thing found
+ * What was pasted into the find, and what it names. One thing found
  * is opened at once, in place of this screen in the history, so Back
  * returns to where the operator was; several are listed by kind, each a
  * link; none says so, and what can be pasted.
  *
  * The text is in the address (`q`), and is read with the same function the
  * server reads it with (`FindQuery.read`) before anything is asked: text
- * holding an API key's secret, which the bar never sends here but a link
+ * holding an API key's secret, which the find never sends here but a link
  * made by hand could, is refused and asked of nobody.
  */
 import type {
@@ -79,7 +79,7 @@ const routeOf = (hit: FindHit): AdminRoute => {
 
 /**
  * The text to ask about, or `null` when nothing should be asked: only what
- * the address's text was read as, as the bar sends it, so an address made
+ * the address's text was read as, as the find sends it, so an address made
  * by hand with a whole ingest URL in it sends the API no more of it.
  */
 const askable = (q: string | undefined): string | null =>
@@ -286,7 +286,7 @@ export const FindPageNoDeps = Html.component({
       });
     };
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Find",
         description:

@@ -1,5 +1,6 @@
 /**
- * The find: the field in the bar, and the screen it opens. The field is
+ * The find: the field in the strip over the screens, and the screen it
+ * opens. The field is
  * sent what an operator would paste; the screen is given what the API
  * would have answered. A whole API key is refused before anything is
  * asked, and never reaches the address.
@@ -57,7 +58,7 @@ const personHit = new PersonHit({
 
 const workspaceHit = new WorkspaceHit({ workspaceId, name: "Acme" });
 
-describe("The bar's find", () => {
+describe("The strip's find", () => {
   const bar = () =>
     HtmlScene.make(ControlPlaneNoDeps, {
       route: AdminRoute.Log({ search: {} }),
@@ -110,6 +111,7 @@ describe("The bar's find", () => {
           signOutFailed: false,
           findRefused: true,
           finds: 1,
+          navOpenAt: null,
         });
         expect(JSON.stringify(story.model)).not.toContain("dh_");
 
@@ -146,6 +148,14 @@ describe("The bar's find", () => {
         "aria-describedby",
         "find-refused",
       );
+      // Under the strip, beside the screen, where the field is: not in the
+      // sidebar, which a narrow window folds away.
+      s.expect(
+        Locator.inside(
+          Locator.tag("aside"),
+          Locator.attr("data-slot", "find-refused"),
+        ),
+      ).toHaveCount(0);
     }),
   );
 

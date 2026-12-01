@@ -441,7 +441,7 @@ export const SettingsPageNoDeps = Html.component({
         );
     };
 
-    return Page(h).children(
+    return Page(h, { width: "readable" }).children(
       PageHeader(h, {
         title: "Settings",
         description:

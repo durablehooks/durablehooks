@@ -148,7 +148,7 @@ export const OperatorsPageNoDeps = Html.component({
         );
     };
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Operators",
         description:

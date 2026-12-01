@@ -121,7 +121,7 @@ export const PeoplePageNoDeps = Html.component({
             .children(Format.ago(now, person.createdAt)),
         );
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "People",
         description:

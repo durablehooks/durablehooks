@@ -212,16 +212,19 @@ describe("ControlPlane", () => {
         s.expect(Locator.attr("data-slot", "operator")).toHaveText(
           "operator@example.test",
         );
+        s.expect(HtmlLocator.role("button", { name: "Sign out" })).toExist();
         const nav = HtmlLocator.role("navigation", { name: "Control plane" });
         s.expect(nav).toExist();
+        // The screens, in the sidebar's groups, Settings at its foot.
         for (const [name, address] of [
           ["Overview", "/"],
           ["Workspaces", "/workspaces"],
           ["People", "/people"],
           ["Sign-up", "/sign-up"],
-          ["Operators", "/operators"],
-          ["Log", "/log"],
           ["Canary", "/canary"],
+          ["Log", "/log"],
+          ["Secrets key", "/secrets-key"],
+          ["Operators", "/operators"],
           ["Settings", "/settings"],
         ] as const) {
           s.expect(HtmlLocator.role("link", { name })).toHaveAttribute(
@@ -229,19 +232,30 @@ describe("ControlPlane", () => {
             address,
           );
         }
+        for (const heading of ["Directory", "Service"]) {
+          s.expect(HtmlLocator.role("heading", { name: heading })).toExist();
+        }
         s.expect(HtmlLocator.role("link", { name: "Log" })).toHaveAttribute(
           "aria-current",
           "page",
         );
         s.expect(Locator.attr("aria-current", "page")).toHaveCount(1);
+        // The find is in the strip over the screen, not in the sidebar.
+        s.expect(
+          Locator.inside(
+            Locator.tag("aside"),
+            Locator.attr("data-slot", "find-form"),
+          ),
+        ).toHaveCount(0);
+        s.expect(Locator.attr("data-slot", "find-form")).toExist();
       }),
   );
 
   it.effect(
-    "keeps a list's tab current on the screens it opens, and shows them",
+    "keeps a list current in the sidebar on the screens it opens, and shows them",
     () =>
       Effect.gen(function* () {
-        for (const [route, tab, path] of [
+        for (const [route, screen, path] of [
           [
             AdminRoute.Workspace({
               params: { workspaceId: WorkspaceId.make("wsp_acme") },
@@ -279,7 +293,7 @@ describe("ControlPlane", () => {
           ],
         ] as const) {
           const s = yield* open(route);
-          s.expect(HtmlLocator.role("link", { name: tab })).toHaveAttribute(
+          s.expect(HtmlLocator.role("link", { name: screen })).toHaveAttribute(
             "aria-current",
             "page",
           );
@@ -290,7 +304,8 @@ describe("ControlPlane", () => {
           });
         }
 
-        // Settings is a tab of its own, and its screen is given the time.
+        // Settings, at the sidebar's foot, is current on its own screen,
+        // which is given the time.
         const settings = yield* open(AdminRoute.Settings());
         settings
           .expect(HtmlLocator.role("link", { name: "Settings" }))
@@ -298,10 +313,41 @@ describe("ControlPlane", () => {
         expect(settings.get(Locator.tag("main"))).toMatchObject({
           children: [{ _tag: "Child", key: "/settings", props: { now } }],
         });
+
+        // What was found can be anything: nothing is current.
+        const found = yield* open(AdminRoute.Find({ search: { q: "acme" } }));
+        found.expect(Locator.attr("aria-current", "page")).toHaveCount(0);
       }),
   );
 
-  it.effect("signs out from the bar, and says so if it did not work", () =>
+  it.effect(
+    "folds the sidebar on a narrow window, open only at the address it was opened at",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(ControlPlaneNoDeps, {
+          route: AdminRoute.Log({ search: {} }),
+          operator,
+          now,
+        });
+        story.send(ControlPlaneMessage.ClickedSidebarToggle());
+        expect(story.model.navOpenAt).toBe("/log");
+        story.send(ControlPlaneMessage.ClickedSidebarToggle());
+        expect(story.model.navOpenAt).toBe(null);
+
+        // The button says what it opens and whether it is open.
+        const s = yield* open(AdminRoute.Log({ search: {} }));
+        const toggle = HtmlLocator.role("button", { name: "Menu" });
+        s.expect(toggle).toHaveAttribute("aria-expanded", "false");
+        s.expect(toggle).toHaveAttribute(
+          "aria-controls",
+          "control-plane-sidebar",
+        );
+        s.click(toggle);
+        s.expect(toggle).toHaveAttribute("aria-expanded", "true");
+      }),
+  );
+
+  it.effect("signs out from the sidebar, and says so if it did not work", () =>
     Effect.gen(function* () {
       const story = yield* Story.make(ControlPlaneNoDeps, {
         route: AdminRoute.Log({ search: {} }),

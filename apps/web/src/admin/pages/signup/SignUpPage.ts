@@ -427,7 +427,7 @@ export const SignUpPageNoDeps = Html.component({
         );
     };
 
-    return Page(h).children(
+    return Page(h, { width: "readable" }).children(
       PageHeader(h, {
         title: "Sign-up",
         description:

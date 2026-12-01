@@ -471,7 +471,7 @@ export const SecretsKeyPageNoDeps = Html.component({
     const version =
       sealing === null ? "the sealing version" : `version ${sealing}`;
 
-    return Page(h).children(
+    return Page(h, { width: "readable" }).children(
       PageHeader(h, {
         title: "Secrets key",
         description:

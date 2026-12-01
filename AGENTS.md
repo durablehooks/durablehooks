@@ -526,8 +526,9 @@ Below `md` the sidebar folds into a bar across the top: the mark, the
 switchers and the machine's status stay, and the rest opens under its
 menu button, closing at the next address. Screens beside the sidebar run
 the content's width (`Page`'s `width: "full"`); Settings keeps a readable
-width (`"readable"`). `Page` with no width is the centred column, which
-the control plane still uses.
+width (`"readable"`). `Page` with no width is the centred column, for a
+screen with the window to itself; no screen uses it today (the way in is
+drawn with `#ui/centered`).
 
 Product analytics and errors go to PostHog, from the dashboard only
 (never the site, the docs or the control plane). `App.ts` alone tells the
@@ -642,8 +643,17 @@ again (`ReadMethodsAgain`, which invalidates `SignInMethodsTag`).
 Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
 the way in, the way out for an account that is not an operator's, or
-`pages/ControlPlane.ts`: the layout (the bar with its find, the tabs,
-sign-out) and the screen the address names. It opens on
+`pages/ControlPlane.ts`: the layout, on the dashboard's `#ui/sidebar`,
+and the screen the address names. The sidebar has the mark with
+"Control plane" in the solid badge at its top, so it is never taken for
+a tenant's dashboard, then the screens in groups (`sections`: Overview;
+Directory, which is Workspaces, People and Sign-up; Service, which is
+Canary, Log, Secrets key and Operators), Settings at its foot, and under
+it the operator's address and Sign out. The strip over the content holds
+the find. Below `md` the sidebar folds as the dashboard's does
+(`navOpenAt`, closed at the next address). Lists, the Overview and detail
+screens run the full width (`Page`'s `"full"`); Sign-up, Secrets key and
+Settings keep a readable one. It opens on
 `pages/overview/OverviewPage.ts` at `/`: every tenant's usage over a
 window in the address (figures against the window before, a chart, the
 directory's sizes, the busiest and most failing workspaces, storage,
@@ -652,7 +662,7 @@ always a read of its own beside the directory's
 (`queries/GetUsageOverview.ts`, `ListWorkspacesUsage`, `RankWorkspaces`,
 `GetWorkspaceUsage`, `GetEnvironmentUsage`, tagged `UsageTag`, read again
 each minute), so a screen draws from the directory and gains its numbers,
-and says so in one line when they cannot be read. The bar's find reads
+and says so in one line when they cannot be read. The strip's find reads
 what was pasted as `Schema.Redacted`, reads it with `FindQuery.read` (the
 server's own reading), refuses an API key's secret where it was typed, and
 opens anything else at `/find?q=` with only what it was read as
@@ -685,8 +695,8 @@ operator log in words, each action named and never claimed as done, and
 where its target's screen is; `domain/People.ts` "last active", said no
 more precisely than it is known. A list's detail screens are under its
 folder (`workspaces/WorkspacePage.ts`, `people/PersonPage.ts`), an
-environment is `environments/EnvironmentPage.ts`, and `tabOf` in
-`routes.ts` keeps the list's tab current on them. An environment's
+environment is `environments/EnvironmentPage.ts`, and `sidebarItemOf` in
+`routes.ts` keeps the list's item current in the sidebar on them. An environment's
 deliveries are a query of their own (`ListEnvironmentDeliveries`), a page
 at a time and narrowed to a state in the address; the Log's filters
 (operator, action, outcome, target) are in its address too, and paging
@@ -697,8 +707,8 @@ draws without it. What the control plane shares with the dashboard is in the
 component library: `#ui/chart` (with `chartCeiling`), `#ui/trend` (a
 figure's move, an arrow only when it moved), `#ui/gauge` (a share of a
 limit), and `Format.storage`.
-`pages/secrets-key/SecretsKeyPage.ts` is the secrets key's screen (tab
-**Secrets key**, `/secrets-key`): under **Keys in use**, each version the
+`pages/secrets-key/SecretsKeyPage.ts` is the secrets key's screen
+(**Secrets key** in the sidebar, `/secrets-key`): under **Keys in use**, each version the
 environment Worker binds, whether it seals or only reads, and its
 fingerprint, read through one environment (`GetSecretsKeys`, tagged
 `SecretsKeyTag`), with a line saying to compare it with what `bun run
@@ -1743,9 +1753,10 @@ As "Add a dashboard screen", in `apps/web/src/admin`:
    what was typed to confirm one; the thing itself stays in the query's
    result. A detail screen of something operators act on shows its
    `History`, which links to the Log narrowed to it (`historyHref`).
-4. Draw it from `pages/ControlPlane.ts`, in the screen switch and, if it
-   has one, in `tabs`; a screen opened from a list goes under that tab in
-   `tabOf`.
+4. Draw it from `pages/ControlPlane.ts`, in the screen switch and, if the
+   sidebar links to it, in a group of `sections` (with its icon in
+   `iconOf`); a screen opened from a list goes under that list's item in
+   `sidebarItemOf`.
 5. Test it in `apps/web/test/admin`, and add its action names to
    `domain/Actions.ts` if it makes new ones.
 

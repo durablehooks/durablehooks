@@ -1608,7 +1608,7 @@ export const EnvironmentPageNoDeps = Html.component({
       ];
     };
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       AsyncResult.match(h.queries.environment, {
         onInitial: () => [crumbs(null, "Environment"), Loading(h)],
         onFailure: (failed) => {

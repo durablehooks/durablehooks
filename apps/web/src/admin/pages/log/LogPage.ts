@@ -260,7 +260,7 @@ export const LogPageNoDeps = Html.component({
         .key(label)
         .children(label);
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Log",
         description:

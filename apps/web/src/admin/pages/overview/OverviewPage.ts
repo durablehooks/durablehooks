@@ -304,7 +304,7 @@ export const OverviewPageNoDeps = Html.component({
             deadLetters(overview),
           ];
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Overview",
         description:

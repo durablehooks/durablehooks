@@ -341,7 +341,7 @@ Cloudflare account by `.github/workflows/acme.yml` when `acme/` changes,
 so it reaches the service only as a customer can. `acme/README.md` says
 how to run it against a local stack and how to set it up, once.
 
-The control plane's Canary tab shows its report. The admin Worker reads it
+The control plane's Canary screen shows its report. The admin Worker reads it
 from where Acme is deployed, with two settings of the `production`
 environment, passed by the deploy:
 
@@ -361,7 +361,7 @@ each of its deploys' outcomes (docs/notices.md, "Acme's own"). Given, it
 is set on `acme`; left out, it is removed, so give it on every run that
 should keep Acme's Slack on.
 
-Both or neither: one alone stops the deploy, and with neither the tab says
+Both or neither: one alone stops the deploy, and with neither the screen says
 the deployment has no canary. Changing either needs a deploy of `prod`,
 unlike the operators' list. Neither touches the service's own bootstrap
 stack or CI's token. Under `bun run dev` the same two variables work. Plain `http` is

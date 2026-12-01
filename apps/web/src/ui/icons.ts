@@ -438,3 +438,53 @@ export const Menu = <M>(h: Html.H<M>, size = 18) =>
 /** A cross on Lucide's grid, the size of `Menu`: this closes what it opened. */
 export const X = <M>(h: Html.H<M>, size = 18) =>
   h.svg.attrs(lucide(size)).children(h.path.attr("d", "M18 6 6 18M6 6l12 12"));
+
+// The control plane's screens.
+
+/** Someone added: who may create an account. */
+export const UserPlus = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr("d", "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"),
+      h.circle.attrs({ cx: "9", cy: "7", r: "4" }),
+      h.path.attr("d", "M19 8v6M22 11h-6"),
+    );
+
+/** A person behind a shield: who may act across tenants. */
+export const ShieldUser = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr(
+        "d",
+        "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z",
+      ),
+      h.path.attr("d", "M6.376 18.91a6 6 0 0 1 11.249.003"),
+      h.circle.attrs({ cx: "12", cy: "11", r: "4" }),
+    );
+
+/** A key. */
+export const KeyRound = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr(
+        "d",
+        "M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z",
+      ),
+      h.circle.attrs({ cx: "16.5", cy: "7.5", r: ".5", fill: "currentColor" }),
+    );
+
+/** A bird: the canary. */
+export const Bird = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr("d", "M16 7h.01"),
+      h.path.attr("d", "M3.4 18H12a8 8 0 0 0 8-8V7a4 4 0 0 0-7.28-2.3L2 20"),
+      h.path.attr("d", "m20 7 2 .5-2 .5"),
+      h.path.attr("d", "M10 18v3"),
+      h.path.attr("d", "M14 17.75V21"),
+      h.path.attr("d", "M7 18a6 6 0 0 0 3.84-10.61"),
+    );

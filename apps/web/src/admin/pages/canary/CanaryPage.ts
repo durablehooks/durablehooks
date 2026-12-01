@@ -713,7 +713,7 @@ export const CanaryPageNoDeps = Html.component({
         ),
       );
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Canary",
         description:

@@ -361,7 +361,7 @@ export const CanaryEventPageNoDeps = Html.component({
         .attr("href", list)
         .children("Open the canary");
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       report === null
         ? [crumbs(), NoCanary(h)]
         : AsyncResult.match(h.queries.event, {
