@@ -9,23 +9,27 @@
  *   and a line for each connection (`#ui/route-map`, `domain/RoutingMap.ts`),
  *   said in words for a screen reader alone. A destination no source is
  *   connected to says so as its badge.
- *   A source says what it sent in the last day and how it stands with
- *   verification, with what puts it right (`SourceSetup.standing`); a
- *   destination how it stands (`domain/DestinationHealth.ts`, the
- *   Overview's rule and words, read off the day's activity) and what it
- *   last answered. A route to a destination that needs a person is drawn
- *   red and dashed. A few sources webhooks came from that routing does not
- *   name are drawn after the rest, faint, with **Add to config**.
- * - **Sources**, incoming: a table, one source a row: its provider's mark,
- *   the address to give the provider, its standing and its secret (the
- *   provider's, which its webhooks are checked with), the day's count and
- *   how many are held, and what puts it right. Each leads to its own
- *   screen.
- * - **Destinations**, outgoing: a table, one destination a row: its
- *   address, its health and last answer, and its signing secret (ours,
- *   which your app checks a delivery with: `DestinationSecret`, reveal it,
- *   roll it); and below them, folded, how to verify a delivery in code,
- *   with what a delivery carries (`VerifyInCode`).
+ *   A source says what it sent in the last day; a destination how it
+ *   stands (`domain/DestinationHealth.ts`, the Overview's rule and words,
+ *   read off the day's activity), how much was delivered and what it last
+ *   answered. A route to a destination that needs a person is drawn red
+ *   and dashed. A few sources webhooks came from that routing does not
+ *   name are drawn after the rest, faint. The map is the day's numbers and
+ *   the routes; it offers nothing to do, which the tables below do.
+ * - **Sources**: a table, one source a row: its provider's mark, the
+ *   address to give the provider, its standing and its secret (the
+ *   provider's, which its webhooks are checked with), and what puts it
+ *   right (`SourceSetup.standing`). Each leads to its own screen.
+ * - **Destinations**: a table, one destination a row: its address under
+ *   its name, with how it is reached when not as usual (through a
+ *   machine, a timeout of its own), and its signing secret (ours, which your app checks a
+ *   delivery with: `DestinationSecret`, reveal it, roll it); and below
+ *   them, folded, how to verify a delivery in code, with what a delivery
+ *   carries (`VerifyInCode`).
+ *
+ * Each fact once: the day's counts and each destination's health are the
+ * map's, which sources go where are its lines, and the tables say only
+ * what the map does not, beside what acts on it.
  *
  * The two kinds of secret are said apart on purpose: a source's is the
  * provider's, a destination's is Durablehooks'. Routing itself is
@@ -70,7 +74,6 @@ import {
   TableRow,
 } from "#ui/table";
 import { CopyButton } from "../../components/CopyButton.ts";
-import { HealthStatus, LastAnswer } from "../../components/Health.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
 import { SourceMark } from "../../components/Provider.ts";
 import * as DestinationHealth from "../../domain/DestinationHealth.ts";
@@ -312,14 +315,15 @@ export const ConnectionsPageNoDeps = Html.component({
           : Icons.Globe(h, glyphSize("sm")),
       );
 
-    /** A source routing names: what it sent, and how it stands. */
+    /**
+     * A source routing names, and what it sent: how it stands is its row
+     * in the table below, beside what puts it right.
+     */
     const sourceEnd = (
       row: RoutingMap.MapRow,
       overview: SourceOverview | undefined,
-    ) => {
-      const standing =
-        overview === undefined ? undefined : SourceSetup.standing(overview);
-      return RouteEnd(h)
+    ) =>
+      RouteEnd(h)
         .key(row.source)
         .attr("data-route", row.source)
         .children(
@@ -335,39 +339,10 @@ export const ConnectionsPageNoDeps = Html.component({
                 .class(cn("text-xs whitespace-nowrap text-muted-foreground"))
                 .children(`${Format.count(overview.counts.received)} received`),
           ),
-          h.div
-            .class(cn("mt-1 flex min-w-0 items-center gap-1.5 text-xs"))
-            .children(
-              overview !== undefined &&
-                standing !== undefined &&
-                Status(h, {
-                  class: cn(
-                    "min-w-0",
-                    standing.tone === "none" && "text-muted-foreground",
-                    standing.tone === "destructive" && "text-destructive",
-                  ),
-                }).children(
-                  Dot(h, { tone: standing.tone }),
-                  h.span.class(cn("truncate")).children(
-                    // Verified, it says how; otherwise what is wrong.
-                    standing.tone === "success"
-                      ? SourceSetup.mapCaption(overview.verify)
-                      : standing.label,
-                  ),
-                ),
-              overview !== undefined &&
-                standing?.fix !== null &&
-                standing?.fix !== undefined &&
-                h.span.class(cn("text-muted-foreground")).children("·"),
-              overview !== undefined &&
-                standing?.fix !== null &&
-                standing?.fix !== undefined &&
-                fixOf(overview, standing.fix, "short", []),
-              row.destinations.length === 0 &&
-                h.span
-                  .class(cn("whitespace-nowrap text-muted-foreground"))
-                  .children("· sent nowhere"),
-            ),
+          row.destinations.length === 0 &&
+            h.div
+              .class(cn("mt-1 text-xs text-muted-foreground"))
+              .children("Sent nowhere"),
           // Where it goes, in words, where the lines are not drawn.
           row.destinations.length > 0 &&
             h.div
@@ -378,13 +353,12 @@ export const ConnectionsPageNoDeps = Html.component({
                 `To ${row.destinations.map((each) => each.name).join(", ")}`,
               ),
         );
-    };
 
-    /** A source routing does not name, which sent webhooks all the same. */
-    const unroutedEnd = (
-      overview: SourceOverview,
-      destinations: ReadonlyArray<string>,
-    ) =>
+    /**
+     * A source routing does not name, which sent webhooks all the same:
+     * its row below offers **Add to config**.
+     */
+    const unroutedEnd = (overview: SourceOverview) =>
       RouteEnd(h, { look: "faint" })
         .key(`unrouted:${overview.name}`)
         .attr("data-unrouted", overview.name)
@@ -399,31 +373,27 @@ export const ConnectionsPageNoDeps = Html.component({
                   "truncate font-medium text-foreground no-underline hover:underline",
                 ),
               }).children(overview.name),
+              h.span.class(cn("flex-1")),
               h.span
                 .class(cn("text-xs whitespace-nowrap"))
-                .children("not in routing"),
+                .children(`${Format.count(overview.counts.received)} received`),
             ),
           h.div
-            .class(
-              cn(
-                "mt-1 flex items-center gap-1.5 text-xs text-muted-foreground",
-              ),
-            )
-            .children(
-              `${Format.count(overview.counts.received)} received`,
-              h.span.children("·"),
-              fixOf(overview, "route", "short", destinations),
-            ),
+            .class(cn("mt-1 text-xs text-muted-foreground"))
+            .children("Not in routing"),
         );
 
-    /** A destination: where it is, how it stands, what it last answered. */
+    /**
+     * A destination: how it stands, how much was delivered and what it
+     * last answered. Where it is, and that a machine sends it, are its
+     * row's below; its tile's mark is a terminal for a machine's.
+     */
     const destinationEnd = (
       applied: AppliedRouting,
       destination: RoutingMap.MapDestination,
       health: DestinationActivity | null,
       connected: boolean,
     ) => {
-      const url = applied.definition.destinations[destination.name]?.url ?? "";
       const state = stateOf(health);
       return RouteEnd(h, {
         look:
@@ -462,15 +432,9 @@ export const ConnectionsPageNoDeps = Html.component({
                   DestinationHealth.label(state),
                 ),
           ),
-          h.div
-            .class(cn("mt-1 truncate font-mono text-xs text-muted-foreground"))
-            .attr("title", url)
-            .children(
-              destination.listen ? `via dh listen · ${bare(url)}` : bare(url),
-            ),
           health !== null &&
             h.div
-              .class(cn("mt-0.5 truncate text-xs"))
+              .class(cn("mt-1 truncate text-xs"))
               .attr(
                 "title",
                 health.lastAttempt === null
@@ -487,7 +451,6 @@ export const ConnectionsPageNoDeps = Html.component({
     ) => {
       const rows = RoutingMap.mapOf(applied.definition);
       const destinations = RoutingMap.destinationsOf(applied.definition, rows);
-      const names = Object.keys(applied.definition.destinations);
       const unrouted = RoutingMap.unroutedOf(overview?.sources ?? []).flatMap(
         (name) => overview?.sources.find((each) => each.name === name) ?? [],
       );
@@ -538,7 +501,7 @@ export const ConnectionsPageNoDeps = Html.component({
                         ),
                       ),
                     ),
-                    unrouted.map((source) => unroutedEnd(source, names)),
+                    unrouted.map(unroutedEnd),
                   ),
                   RouteLines(h, {
                     start: starts,
@@ -615,7 +578,6 @@ export const ConnectionsPageNoDeps = Html.component({
     ) => {
       const address = `${ingest}/${source.name}`;
       const standing = SourceSetup.standing(source);
-      const { counts } = source;
       return TableRow(h, { link: true })
         .key(source.name)
         .attr("data-source", source.name)
@@ -671,40 +633,6 @@ export const ConnectionsPageNoDeps = Html.component({
                   .children(sourceSecret(source)),
             ),
           ),
-          TableCell(h, {
-            align: "end",
-            hideBelow: "sm",
-            class: cn("py-2"),
-          }).children(
-            h.div
-              .class(cn("leading-snug"))
-              .children(
-                h.div.children(Code(h).children(Format.count(counts.received))),
-                source.verify !== null &&
-                  h.div
-                    .class(
-                      cn("text-xs whitespace-nowrap text-muted-foreground"),
-                    )
-                    .children(
-                      `${Format.count(counts.verified)} verified`,
-                      counts.failed > 0 && [
-                        " · ",
-                        h.span
-                          .class(cn("text-destructive"))
-                          .children(`${Format.count(counts.failed)} failed`),
-                      ],
-                    ),
-              ),
-          ),
-          TableCell(h, { align: "end", hideBelow: "sm" })
-            .attr("data-slot", "held")
-            .children(
-              source.heldNow.count > 0
-                ? h.span
-                    .class(cn("font-medium text-destructive"))
-                    .children(SourceSetup.heldCount(source))
-                : h.span.class(cn("text-faint-foreground")).children("0"),
-            ),
           TableCell(h, { align: "end" }).children(
             standing.fix !== null &&
               fixOf(source, standing.fix, "whole", destinations),
@@ -716,11 +644,7 @@ export const ConnectionsPageNoDeps = Html.component({
     const unlistedSources = (count: number) =>
       `+${Format.count(count)} quieter ${count === 1 ? "source" : "sources"} in the last day`;
 
-    const incoming = Badge(h).children(Icons.ArrowDownLeft(h, 12), "Incoming");
-    const outgoing = Badge(h).children(Icons.ArrowUpRight(h, 12), "Outgoing");
-
-    const sourcesHeader = () =>
-      SectionHeader(h, { title: "Sources", beside: incoming });
+    const sourcesHeader = () => SectionHeader(h, { title: "Sources" });
 
     const sourcesSection = (
       overview: SourcesOverview,
@@ -739,12 +663,6 @@ export const ConnectionsPageNoDeps = Html.component({
                       TableHead(h).children("Source"),
                       TableHead(h, { hideBelow: "md" }).children("Address"),
                       TableHead(h).children("Verification"),
-                      TableHead(h, { align: "end", hideBelow: "sm" }).children(
-                        "Last day",
-                      ),
-                      TableHead(h, { align: "end", hideBelow: "sm" }).children(
-                        "Held",
-                      ),
                       TableHead(h).children(
                         h.span.class(cn("sr-only")).children("Actions"),
                       ),
@@ -774,17 +692,16 @@ export const ConnectionsPageNoDeps = Html.component({
     ) => {
       const destination = applied.definition.destinations[name];
       const listen = destination?.via === "listen";
-      const from = applied.definition.connections
-        .filter((connection) => connection.destination === name)
-        .map((connection) => connection.source as string);
       const summary =
         secrets?.find(
           (secret) => secret.kind === "destination" && secret.name === name,
         ) ?? null;
-      const health = healthOf(name);
-      const state = stateOf(health);
+      const state = stateOf(healthOf(name));
+      const url = destination?.url ?? "";
+      // Where it is, and how it is reached where that is not as usual:
+      // which sources go there is the map's lines, and its health the
+      // map's badge.
       const facts = [
-        from.length === 0 ? "from no source" : `from ${from.join(", ")}`,
         listen ? "via dh listen" : null,
         destination?.timeoutSeconds === undefined
           ? null
@@ -813,30 +730,13 @@ export const ConnectionsPageNoDeps = Html.component({
                 }).children(name),
                 h.div
                   .class(cn("truncate text-xs text-muted-foreground"))
-                  .children(facts.join(" · ")),
+                  .attr("title", url)
+                  .children(
+                    h.span.class(cn("font-mono")).children(url),
+                    facts.length > 0 && ` · ${facts.join(" · ")}`,
+                  ),
               ),
             ),
-          ),
-          TableCell(h, {
-            hideBelow: "md",
-            class: cn("max-w-64 font-mono text-xs text-muted-foreground"),
-          })
-            .attr("title", destination?.url ?? "")
-            .children(destination?.url ?? "?"),
-          TableCell(h, { hideBelow: "sm", class: cn("py-2") }).children(
-            health === null || state === null
-              ? h.span.class(cn("text-faint-foreground")).children("—")
-              : h.div
-                  .class(cn("leading-snug"))
-                  .children(
-                    HealthStatus(h, state),
-                    health.lastAttempt !== null &&
-                      h.div
-                        .class(
-                          cn("text-xs text-muted-foreground max-sm:hidden"),
-                        )
-                        .children(LastAnswer(h, health, now)),
-                  ),
           ),
           TableCell(h, {
             class: cn("w-0 max-w-none py-2 whitespace-normal"),
@@ -884,7 +784,6 @@ export const ConnectionsPageNoDeps = Html.component({
         .children(
           SectionHeader(h, {
             title: "Destinations",
-            beside: outgoing,
             actions: TextLink(h, {
               href: docsPage,
               class: cn("text-xs"),
@@ -897,9 +796,7 @@ export const ConnectionsPageNoDeps = Html.component({
                   TableHeader(h).children(
                     h.tr.children(
                       TableHead(h).children("Destination"),
-                      TableHead(h, { hideBelow: "md" }).children("Address"),
-                      TableHead(h, { hideBelow: "sm" }).children("Health"),
-                      TableHead(h).children("Durablehooks signing secret"),
+                      TableHead(h).children("Signing secret"),
                     ),
                   ),
                   TableBody(h).children(

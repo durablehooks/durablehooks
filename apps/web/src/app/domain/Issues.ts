@@ -74,11 +74,14 @@ export const stateTone = (state: IssueState): Tone => {
   }
 };
 
-/** The last failure, in a sentence's words: `Answered 503 Service Unavailable`. */
+/**
+ * The last failure, as a key/value row's value: `503 Service Unavailable`,
+ * `Timed out after 30.0 s`, `Could not connect: connection refused`.
+ */
 export const failureText = (failure: IssueFailure): string => {
   switch (failure._tag) {
     case "Responded":
-      return `Answered ${kindLabel(String(failure.status))}`;
+      return kindLabel(String(failure.status));
     case "TimedOut":
       return `Timed out after ${Format.duration(failure.afterMillis)}`;
     case "Unreachable":

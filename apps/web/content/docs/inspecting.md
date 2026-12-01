@@ -287,15 +287,15 @@ hour, 24 hours or 7 days (**1h**, **24h**, **7d**):
 
 - **Requests received**, against the window before.
 - **Delivered**: the share delivered of every delivery in the window and
-  every one still pending, such as `18 of 30 · 12 retrying`, so it never
-  says everything was delivered while some wait.
-- **Failed**, across how many destinations, and how many are retrying.
+  every one still pending, such as `18 of 30`, so it never says
+  everything was delivered while some wait.
+- **Failed**, and how many are retrying (`12 retrying`).
 - **Median response**: how quickly your app answered, with the 95th
   percentile.
 
 Where a source verifies, **Held** counts the webhooks held in the window,
-and under it how many are held now (`3 now`), however long ago they
-arrived.
+and under it how many are held now (`3 still held`), however long ago
+they arrived.
 
 Below are a chart of deliveries over the window and two tables.
 **Destinations** says how each stands: **Failing**, **Failed** (deliveries

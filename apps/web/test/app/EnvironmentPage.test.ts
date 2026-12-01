@@ -431,8 +431,15 @@ describe("EnvironmentShell", () => {
       });
       s.keepPending("presence");
 
-      s.expect(Locator.text("Sign-in off")).toExist();
-      s.expect(Locator.text("local")).toExist();
+      // That sign-in is off is said on hover, and in Settings.
+      s.expect(Locator.attr("data-slot", "stack-environment")).toHaveText(
+        "local",
+      );
+      s.expect(Locator.attr("data-slot", "stack-environment")).toHaveAttribute(
+        "title",
+        "Sign-in off",
+      );
+      s.expect(Locator.text("Sign-in off")).toBeAbsent();
       s.expect(HtmlLocator.role("button", { name: /Workspace/ })).toBeAbsent();
       s.expect(HtmlLocator.role("button", { name: /Account/ })).toBeAbsent();
     }),
@@ -1406,7 +1413,7 @@ describe("the environment menu", () => {
           { environmentId: EnvironmentId.local },
           presence(null),
         );
-        s.expect(Locator.text("Sign-in off")).toExist();
+        s.expect(Locator.attr("data-slot", "stack-environment")).toExist();
         s.expect(Locator.text("online")).toBeAbsent();
 
         s.loaded(

@@ -149,7 +149,7 @@ bytes, and fails the check.
 ## Where the secret is
 
 Open **Connections**. Each destination under **Destinations** has a
-**Durablehooks signing secret**, by its last four characters: ours, not a
+**Signing secret**, by its last four characters: ours, not a
 provider's. **Reveal** shows it, with a button to copy it, until
 you choose **Done**. It is made the first time it is needed, and it can
 always be read again. It belongs to the destination's name, so a

@@ -12,6 +12,8 @@
  * since it is what the person's press did. Each batch changes verdicts and
  * makes deliveries, so it invalidates both, and every request's own page,
  * unless the page is Live: then each change is pushed, and read there.
+ * The command that does the same from a terminal is in the screen's one
+ * `CLI` disclosure, not beside the button.
  */
 import { RequestCheck } from "@durablehooks/api/CheckAgain";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -24,7 +26,6 @@ import { Banner } from "#ui/banner";
 import { Button } from "#ui/button";
 import { Hint } from "#ui/label";
 import { InfoTip } from "#ui/tooltip";
-import { Copyable } from "../../components/Copyable.ts";
 import * as CheckAgain from "../../domain/CheckAgain.ts";
 import {
   DeliveriesTag,
@@ -95,8 +96,6 @@ export const CheckHeldSectionNoDeps = Html.component({
     held: Schema.String,
     /** The page is Live: what a check changes is pushed to it. */
     pushed: Schema.Boolean,
-    /** The command that does the same from the terminal, beside the button. */
-    command: Schema.optional(Schema.String),
   }),
   model: Schema.Struct({
     /** Batches are being asked for, one after another. */
@@ -144,7 +143,7 @@ export const CheckHeldSectionNoDeps = Html.component({
       $.set({ running: false, tally: $.model.tally, error: message }),
   },
   view: (h, model) => {
-    const { source, held, command } = h.props;
+    const { source, held } = h.props;
     const said =
       model.tally === null || model.running
         ? null
@@ -176,14 +175,6 @@ export const CheckHeldSectionNoDeps = Html.component({
               },
             }),
           ),
-        held !== "0" &&
-          command !== undefined &&
-          Copyable(h, {
-            key: "command",
-            text: command,
-            label: "Copy the command that checks them again",
-            class: cn("mt-3"),
-          }),
         said !== null &&
           Banner(h, {
             variant: said.tone === "default" ? "default" : said.tone,

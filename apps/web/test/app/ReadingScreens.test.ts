@@ -110,8 +110,9 @@ describe("OverviewPage", () => {
       s.expect(Locator.text("+8.1% on the day before")).toExist();
       // The three pending now are in the whole: never 100% while some wait.
       s.expect(Locator.text("99.7%")).toExist();
-      s.expect(Locator.text("13,904 of 13,947 · 3 pending")).toExist();
-      s.expect(Locator.text("across 2 destinations")).toExist();
+      s.expect(Locator.text("13,904 of 13,947")).toExist();
+      // A figure is a value and one line: no narration under it.
+      s.expect(Locator.text("across 2 destinations")).toBeAbsent();
       s.expect(Locator.text("142 ms")).toExist();
       s.expect(Locator.text("p95 611 ms")).toExist();
     }),
@@ -157,7 +158,7 @@ describe("OverviewPage", () => {
         );
         // Never "all delivered" while twelve wait.
         s.expect(Locator.text("60.0%")).toExist();
-        s.expect(Locator.text("18 of 30 · 12 retrying")).toExist();
+        s.expect(Locator.text("18 of 30")).toExist();
         s.expect(Locator.text("12 retrying")).toExist();
         s.expect(Locator.text("Nothing failed")).toBeAbsent();
         s.expect(Locator.text("Every delivery was accepted.")).toBeAbsent();
@@ -261,7 +262,10 @@ describe("OverviewPage", () => {
         const billing = Locator.attr("data-destination", "billing");
         const app = Locator.attr("data-destination", "app");
         s.expect(billing).toHaveText(/Failing/);
-        s.expect(billing).toHaveText(/api\.acme\.test\/hooks/);
+        // Where it goes is Connections': the glance names it, no more.
+        s.expect(
+          Locator.inside(billing, Locator.text("api.acme.test/hooks")),
+        ).toBeAbsent();
         s.expect(billing).toHaveText(/503/);
         s.expect(billing).toHaveText(/Next try in 2 min/);
         s.expect(billing).toHaveText(/0 of 12/);
@@ -367,7 +371,8 @@ describe("OverviewPage", () => {
 
       s.expect(Locator.attr("data-slot", "attention-list")).toBeAbsent();
       s.expect(Locator.text("100%")).toExist();
-      s.expect(Locator.text("Nothing failed")).toExist();
+      // Nothing failed is the 0 alone, with no line under it.
+      s.expect(Locator.text("Nothing failed")).toBeAbsent();
       s.expect(Locator.attr("data-destination", "app")).toHaveText(/Healthy/);
     }),
   );
@@ -463,9 +468,11 @@ describe("OverviewPage", () => {
           }),
         );
 
-        s.expect(
-          Locator.text("18 of 1,019 · 1,000+ retrying · 1,001 pending in all"),
-        ).toExist();
+        // Of the whole that waits, and how many retry, capped: never a
+        // difference that may count some retrying as pending.
+        s.expect(Locator.text("18 of 1,019")).toExist();
+        s.expect(Locator.text("1,000+ retrying")).toExist();
+        s.expect(Locator.text("19 pending")).toBeAbsent();
         s.expect(
           HtmlLocator.role("link", { name: "View pending deliveries" }),
         ).toHaveAttribute(
@@ -583,7 +590,7 @@ describe("OverviewPage", () => {
       s.expect(Locator.tag("pre")).toHaveText(
         /curl -X POST https:\/\/in\.acme\.test\/in\/k3v8q2x9\/hello/,
       );
-      s.expect(Locator.text("Nothing failed")).toHaveCount(1);
+      s.expect(Locator.text("Nothing failed")).toBeAbsent();
     }),
   );
 });

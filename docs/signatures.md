@@ -292,25 +292,26 @@ signatures until the old one ends.
 <arrival> -H ... -d @body.json`, and a link to the CLI's docs.
 - **Connections** leads with "Where webhooks go", a map of the last day
   (`domain/RoutingMap.ts`, drawn with `#ui/route-map`): each source
-  routing names (its provider's mark, what it received, how it stands with
-  verification and what puts it right, `SourceSetup.standing`), each
-  destination (its address, its health by the Overview's rule,
+  routing names (its provider's mark and what it received), each
+  destination (its health by the Overview's rule,
   `domain/DestinationHealth.ts`, delivered of what was owed and its last
   answer), and a line per connection, red and dashed to a destination
-  that needs a person; a few sources only seen, faint, with **Add to
-  config** (the line for `connections` and `dh apply`,
-  `domain/RoutingCommands.ts`). The head says where routing comes from
-  and the version applied. Then Sources, marked Incoming, and
-  Destinations, marked Outgoing, as tables, whose two kinds of secret are
-  said apart: a source's is its provider's ("Stripe signing secret ending
-  a2ed"), a destination's is ours ("Durablehooks signing secret"). A
-  source's row: its provider's mark, its ingest address, its standing and
-  report mode, its secret's state (last four; or with none, by its mode:
-  "No secret yet: every webhook is held", or "fails, and is delivered
-  anyway" under `report`, `SourceSetup.secretState`), received, verified
-  and failed over a day, how many are held now, and what puts it right. A
-  destination's row: which sources send it, its health and last answer,
-  its signing secret (**Reveal**, **Roll**). Sources only seen, past the
+  that needs a person; a few sources only seen, faint. The map offers
+  nothing to do: each fact is said once on the screen, and the tables
+  under it say only what it does not, beside what acts on it. The head
+  says where routing comes from and the version applied. Then Sources and
+  Destinations as tables, whose two kinds of secret are said apart: a
+  source's is its provider's ("Stripe signing secret ending a2ed"), a
+  destination's is ours (its column is "Signing secret", in the
+  Destinations table alone). A source's row: its provider's mark, its
+  ingest address, its standing (`SourceSetup.standing`, "Held 2" with how
+  many) and report mode, its secret's state (last four; or with none, by
+  its mode: "Every webhook held", or "fails, delivered anyway" under
+  `report`, `SourceSetup.secretState`), and what puts it right, **Add to
+  config** for one only seen (the line for `connections` and `dh apply`,
+  `domain/RoutingCommands.ts`). A destination's row: its address, how it
+  is reached when not as usual (`via dh listen`, a timeout of its own),
+  and its signing secret (**Reveal**, **Roll**). Sources only seen, past the
   fifty busiest, are said in one line under the table. "Verify in your
   code" is one card under the destinations, folded until it is opened,
   with Node.js, Python, Go and Ruby on the Standard Webhooks project's own
@@ -334,7 +335,12 @@ signatures until the old one ends.
   as `dh requests verify --failed` does. Report mode is a banner with the
   line that enforces. A source that does not verify is told what to add
   to the config file, offered a sample test event (unsigned, with no
-  fault), and no secret form unless one is set.
+  fault), and no secret form unless one is set. Each fact once: how many
+  are held is the head's standing and the button's count, how it verifies
+  its badges, and the facts beside the sections only the tolerance, where
+  it sends and the day's count. The `dh` commands for what its buttons do
+  (check again, trigger, set or roll the secret) are in one folded `CLI`
+  disclosure at the foot of the screen.
 - **Overview.** The **Held** figure shows where a source verifies or
   anything was held, in the window or now, with how many are held now
   (none held in the window is "No webhooks held in this window", never

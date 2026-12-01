@@ -44,8 +44,10 @@
  * watcher asks for the moment a machine connects or leaves.
  *
  * A stack with sign-in off has one environment and no accounts, so there
- * the bar names it and offers nothing to switch to, and says after it how
- * its machine stands: it is the local environment.
+ * the bar names it (sign-in off on hover) and offers nothing to switch
+ * to, and says after it how its machine stands once one has connected:
+ * it is the local environment, but the stack reaches localhost itself, so
+ * a machine never connected is no news on every screen.
  */
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -641,18 +643,22 @@ export const EnvironmentShellNoDeps = Html.component({
           ),
         )
         .children(
-          connection._tag !== "Unknown" && [
-            Dot(h, {
-              tone: connection._tag === "Online" ? "success" : "none",
-            }),
-            (connection._tag === "Online" || connection._tag === "Offline") &&
-              Badge(h, { class: cn("max-w-40 truncate max-sm:max-w-24") })
-                .attr("title", connection.machine)
-                .children(connection.machine),
-            h.span
-              .class(cn("truncate"))
-              .children(Local.connectionText(now, connection)),
-          ],
+          // On a stack with sign-in off, a machine that never connected
+          // is said nowhere: the stack reaches localhost itself, and most
+          // of its screens are used with no machine at all.
+          connection._tag !== "Unknown" &&
+            !(connection._tag === "Never" && viewer._tag !== "SignedIn") && [
+              Dot(h, {
+                tone: connection._tag === "Online" ? "success" : "none",
+              }),
+              (connection._tag === "Online" || connection._tag === "Offline") &&
+                Badge(h, { class: cn("max-w-40 truncate max-sm:max-w-24") })
+                  .attr("title", connection.machine)
+                  .children(connection.machine),
+              h.span
+                .class(cn("truncate"))
+                .children(Local.connectionText(now, connection)),
+            ],
         );
 
     const switchers = here !== undefined && [
@@ -922,14 +928,13 @@ export const EnvironmentShellNoDeps = Html.component({
           .children(MarkIcon(h)),
         ShellBarSlash(h, { class: cn("max-sm:hidden") }),
         switchers,
+        // The stack's one environment, by name; that sign-in is off is
+        // said on hover here, and in Settings' General.
         viewer._tag !== "SignedIn" &&
           h.span
             .class(cn("flex min-w-0 items-center gap-2 px-2 font-medium"))
-            .children(
-              Dot(h, { tone: "warning" }),
-              "local",
-              Badge(h).children("Sign-in off"),
-            ),
+            .attrs({ "data-slot": "stack-environment", title: "Sign-in off" })
+            .children(Dot(h, { tone: "warning" }), "local"),
         shownConnection !== undefined && connectionStatus(shownConnection),
         ShellBarSpacer(h),
         search,

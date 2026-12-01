@@ -48,11 +48,11 @@ stays up to date while it is open (**Live**).
 Click an issue to open it beside the list (**J**, **K**, **Enter** and
 **Esc** work as on [Requests](/docs/inspecting#a-request)). Its state is
 a badge (**Open**, **Acknowledged**, **Resolved**); beside one not yet resolved, ⓘ
-says what resolves it. Below are your app's last answer, how many
-attempts failed and deliveries were affected, when it was first and last
-seen, and who acknowledged it or what resolved it. **View deliveries** opens the destination's deliveries, and
-**Open the last failing request** opens the request whose attempt failed
-last, with its timeline.
+says what resolves it. Below are your app's last answer and when it came
+(click it to open the request whose attempt failed last, with its
+timeline), how many attempts failed and deliveries were affected, when
+it was first seen, and who acknowledged it or what resolved it. **View
+deliveries** opens the destination's deliveries.
 
 On the **Overview**, a destination that is failing leads the page; its
 banner has **Open issue** when the destination has an open issue.

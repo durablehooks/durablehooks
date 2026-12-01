@@ -57,7 +57,7 @@ describe("issues in words", () => {
         { _tag: "Unreachable", reason: "connection refused" } as const,
       ].map(Issues.failureText),
     ).toEqual([
-      "Answered 503 Service Unavailable",
+      "503 Service Unavailable",
       "Timed out after 30.0 s",
       "Could not connect: connection refused",
     ]);
@@ -221,9 +221,7 @@ describe("IssuesPage", () => {
         // Its state is a badge; when it resolves is the badge's tooltip.
         s.expect(Locator.attr("data-slot", "issue-state")).toHaveText("Open");
         s.expect(Locator.text("It is resolved when")).toBeAbsent();
-        s.expect(Locator.text("Answered 503 Service Unavailable")).toHaveCount(
-          1,
-        );
+        s.expect(Locator.text("Answered", { exact: false })).toBeAbsent();
         s.expect(HtmlLocator.role("button", { name: "Acknowledge" })).toExist();
         s.expect(HtmlLocator.role("button", { name: "Resolve" })).toExist();
         s.expect(
@@ -232,12 +230,16 @@ describe("IssuesPage", () => {
           "href",
           `/env/${environmentId}/deliveries?destination=billing`,
         );
-        s.expect(
-          HtmlLocator.role("link", { name: "Open the last failing request" }),
-        ).toHaveAttribute(
+        // The last response, and when, is the link to its request: no
+        // button of its own, and no "Last seen" row beside it.
+        s.expect(Locator.attr("data-slot", "issue-request")).toHaveText(
+          "503 Service Unavailable · 2m ago",
+        );
+        s.expect(Locator.attr("data-slot", "issue-request")).toHaveAttribute(
           "href",
           `/env/${environmentId}/requests?request=${requestId(1)}`,
         );
+        s.expect(Locator.text("Last seen")).toHaveCount(1);
       }),
   );
 

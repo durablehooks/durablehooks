@@ -42,7 +42,14 @@
  * that, and only for that environment: presence is read again the moment
  * the environment's watcher says the listener changed, so the steps give
  * way to the ordinary screen as soon as a machine connects. Routing it
- * reads for every environment, for where each destination goes.
+ * reads for that too.
+ *
+ * Each figure is a label, a value and at most one line under it: a
+ * comparison with the window before, or the one number that qualifies it
+ * (of how many, how many retrying, how many still held, the p95). Where a
+ * destination goes, and a source's address, are Connections': the tables
+ * here are a glance at health, each with the link to the screen that says
+ * the rest.
  */
 import type {
   Activity,
@@ -185,8 +192,8 @@ export const OverviewPageNoDeps = Html.component({
           ? undefined
           : { environmentId: props.route.params.environmentId },
     },
-    // Where each destination goes, for its row; and on the person's own
-    // local environment, whether routing sends anything through a machine.
+    // On the person's own local environment, whether routing sends
+    // anything through a machine.
     routing: {
       query: GetRouting,
       args: ({ props }) => ({
@@ -426,36 +433,22 @@ export const OverviewPageNoDeps = Html.component({
         : [AttentionList(h).key("attention").children(views)];
     };
 
+    /**
+     * The figures: each a label, a value and at most one line under it,
+     * a comparison or the one number that qualifies it (of how many,
+     * how many retrying, how many held now, the p95). A figure with
+     * nothing to compare says nothing under it rather than narrate.
+     */
     const tiles = (activity: Activity) => {
       const change = Format.change(activity.received, activity.receivedBefore);
-      const failing = activity.destinations.filter(
-        (destination) => destination.failed > 0,
-      ).length;
       const retrying = activity.destinations.reduce(
         (sum, destination) => sum + destination.retrying,
         0,
       );
-      const retryingWords =
-        retrying === 0
-          ? null
-          : `${Format.count(retrying)}${activity.retryingMore ? "+" : ""} retrying`;
-      // Owed an attempt now and not yet tried: pending, not retrying. Only
-      // when every pending delivery was read is the difference that;
-      // otherwise some of it may be retrying too, and only the whole that
-      // waits is known.
-      const pendingWords = activity.retryingMore
-        ? `${Format.count(activity.pending)} pending in all`
-        : activity.pending - retrying > 0
-          ? `${Format.count(activity.pending - retrying)} pending`
-          : null;
       // Every delivery the window settled, and every one pending now: one
       // waiting on a destination that is down is not delivered, and the
       // share says so.
       const whole = activity.delivered + activity.failed + activity.pending;
-      const retried =
-        activity.retried === 0
-          ? null
-          : `${Format.count(activity.retried)} ${activity.retried === 1 ? "attempt" : "attempts"} retried`;
       const heldNow = sourcesNow.reduce(
         (sum, source) => sum + source.heldNow.count,
         0,
@@ -469,36 +462,24 @@ export const OverviewPageNoDeps = Html.component({
         Stat(h, {
           label: "Requests received",
           value: Format.count(activity.received),
-          note:
-            change === null
-              ? `None in ${chosen.before}`
-              : `${change} on ${chosen.before}`,
+          note: change === null ? undefined : `${change} on ${chosen.before}`,
         }),
         Stat(h, {
           label: "Delivered",
           value: whole === 0 ? "—" : Format.percent(activity.delivered, whole),
           note:
             whole === 0
-              ? "No deliveries"
-              : [
-                  `${Format.count(activity.delivered)} of ${Format.count(whole)}`,
-                  retryingWords,
-                  pendingWords,
-                ]
-                  .filter((part) => typeof part === "string")
-                  .join(" · "),
+              ? undefined
+              : `${Format.count(activity.delivered)} of ${Format.count(whole)}`,
         }),
         Stat(h, {
           label: "Failed",
           value: Format.count(activity.failed),
+          // What waits on a retry now: the banners say where.
           note:
-            [
-              activity.failed > 0 &&
-                `across ${failing} ${failing === 1 ? "destination" : "destinations"}`,
-              retryingWords ?? retried,
-            ]
-              .filter((part) => typeof part === "string")
-              .join(" · ") || "Nothing failed",
+            retrying === 0
+              ? undefined
+              : `${Format.count(retrying)}${activity.retryingMore ? "+" : ""} retrying`,
         }),
         withHeld &&
           Stat(h, {
@@ -510,7 +491,7 @@ export const OverviewPageNoDeps = Html.component({
             note:
               heldNow > 0
                 ? `${Format.count(heldNow)}${sourcesNow.some((source) => source.heldNow.more) ? "+" : ""} still held`
-                : "None still held",
+                : undefined,
           }),
         Stat(h, {
           label: "Median response",
@@ -520,7 +501,7 @@ export const OverviewPageNoDeps = Html.component({
               : Format.duration(activity.responseMillis.median),
           note:
             activity.responseMillis === null
-              ? "No attempts made"
+              ? undefined
               : `p95 ${Format.duration(activity.responseMillis.p95)}`,
         }),
       );
@@ -781,29 +762,11 @@ export const OverviewPageNoDeps = Html.component({
         );
     };
 
-    /** Where a destination's deliveries go, from routing: its URL's host. */
-    const whereTo = (name: string): string | null => {
-      const routing = AsyncResult.isSuccess(h.queries.routing)
-        ? h.queries.routing.value.definition
-        : undefined;
-      const destination =
-        routing !== undefined && Object.hasOwn(routing.destinations, name)
-          ? routing.destinations[name]
-          : undefined;
-      if (destination === undefined) return null;
-      if (destination.via === "listen") return "Your machine";
-      try {
-        const url = new URL(destination.url);
-        return `${url.host}${url.pathname === "/" ? "" : url.pathname}`;
-      } catch {
-        return destination.url;
-      }
-    };
-
     /**
      * Each destination's health (`domain/DestinationHealth.ts`): how it
      * stands, what it last answered, when it is next tried, and how much of
-     * what was owed it was delivered. Most in need first.
+     * what was owed it was delivered. Most in need first. Where each goes
+     * is Connections': a glance here names it, no more.
      */
     const destinations = (activity: Activity) =>
       Card(h, { class: cn("overflow-hidden") })
@@ -840,7 +803,6 @@ export const OverviewPageNoDeps = Html.component({
                       destination,
                       activity.retryingMore,
                     );
-                    const where = whereTo(destination.destination);
                     const share = DestinationHealth.deliveredOf(destination);
                     return TableRow(h, {
                       link: true,
@@ -849,31 +811,22 @@ export const OverviewPageNoDeps = Html.component({
                       .key(destination.destination)
                       .attr("data-destination", destination.destination)
                       .children(
-                        // The name and address take what room the other
-                        // columns leave, and are cut there: a long URL
-                        // never pushes the table past its card.
+                        // The name takes what room the other columns leave,
+                        // and is cut there.
                         TableCell(h, {
                           class: cn("w-full max-w-0 py-2 max-md:max-w-0"),
                         }).children(
-                          h.div.class(cn("min-w-0 leading-snug")).children(
-                            RowLink(h, {
-                              href: href(
-                                AppRoute.Deliveries({
-                                  params: { environmentId },
-                                  search: {
-                                    destination: destination.destination,
-                                  },
-                                }),
-                              ),
-                              class: cn("block truncate font-medium"),
-                            }).children(destination.destination),
-                            where !== null &&
-                              h.div
-                                .class(
-                                  cn("truncate text-xs text-muted-foreground"),
-                                )
-                                .children(where),
-                          ),
+                          RowLink(h, {
+                            href: href(
+                              AppRoute.Deliveries({
+                                params: { environmentId },
+                                search: {
+                                  destination: destination.destination,
+                                },
+                              }),
+                            ),
+                            class: cn("block truncate font-medium"),
+                          }).children(destination.destination),
                         ),
                         TableCell(h).children(HealthStatus(h, state)),
                         TableCell(h, {

@@ -260,17 +260,6 @@ export const secretState = (source: SourceOverview): SecretState => {
   };
 };
 
-/**
- * How a source verifies, in the few words the map at the top of
- * Connections gives it: the mode only when it is not the usual one.
- */
-export const mapCaption = (verify: SourceVerify | null): string =>
-  verify === null
-    ? "Not verified"
-    : verify.mode === "report"
-      ? `${verifyWords(verify)}, report only`
-      : verifyWords(verify);
-
 // How it stands, in a word, and what puts it right.
 
 /**

@@ -559,23 +559,32 @@ describe("the bar's status", () => {
     }),
   );
 
-  it.effect("with sign-in off: the stack's environment is the local one", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(EnvironmentShellNoDeps, {
-        environmentId: EnvironmentId.local,
-        viewer: Viewer.Local(),
-        places: [],
-        now,
-        held: false,
-        path: "/env",
-      });
-      s.loaded(
-        "presence",
-        { environmentId: EnvironmentId.local },
-        presence(null),
-      );
-      s.expect(status).toHaveText("not connected");
-    }),
+  it.effect(
+    "with sign-in off: the stack's environment is the local one, and a machine never connected is no news",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(EnvironmentShellNoDeps, {
+          environmentId: EnvironmentId.local,
+          viewer: Viewer.Local(),
+          places: [],
+          now,
+          held: false,
+          path: "/env",
+        });
+        s.loaded(
+          "presence",
+          { environmentId: EnvironmentId.local },
+          presence(null),
+        );
+        s.expect(status).toHaveText("");
+        s.expect(Locator.text("not connected")).toBeAbsent();
+        s.loaded(
+          "presence",
+          { environmentId: EnvironmentId.local },
+          presence({ machine: "build-box", online: true }),
+        );
+        s.expect(status).toHaveText(/build-box\s*online/);
+      }),
   );
 });
 

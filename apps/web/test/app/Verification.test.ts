@@ -770,22 +770,6 @@ describe("a source's secret on Connections, the provider's", () => {
   ] as const)("%s", (_, overview, state) => {
     expect(SourceSetup.secretState(overview)).toMatchObject(state);
   });
-
-  test.each([
-    [
-      "verifies under enforce",
-      source("s", { verify: "stripe" }),
-      "Verifies as Stripe",
-    ],
-    [
-      "verifies under report",
-      source("s", { verify: "github", mode: "report" }),
-      "Verifies as GitHub, report only",
-    ],
-    ["does not verify", source("s"), "Not verified"],
-  ] as const)("the map says one that %s", (_, overview, caption) => {
-    expect(SourceSetup.mapCaption(overview.verify)).toBe(caption);
-  });
 });
 
 describe("where webhooks go, the map at the top of Connections", () => {

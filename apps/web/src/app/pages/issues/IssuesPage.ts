@@ -11,9 +11,9 @@
  * The head links to the alert settings ("Set up alerts" while nobody is
  * told, `components/AlertsLine.ts`). The panel is the issue's title, its
  * state as a badge (when a live one resolves is its tooltip), the actions,
- * a row each for what it counted, its last failure, and who acknowledged
- * or what resolved it, and links to its deliveries and to the last request
- * that failed. A person acknowledges an open issue (it stays grouped, and is
+ * a row each for what it counted, its last failure (a link to the
+ * request that failed, with when), and who acknowledged or what resolved
+ * it, and a link to its deliveries. A person acknowledges an open issue (it stays grouped, and is
  * still resolved on its own) or resolves a live one by hand, for good. Each
  * is a Command that invalidates nothing while the page is Live
  * (`unlessPushed`): the issue's change is pushed, and read in turn.
@@ -37,6 +37,7 @@ import { Filter } from "#ui/filter";
 import { FilterActions, FilterBar } from "#ui/filter-bar";
 import * as Icons from "#ui/icons";
 import { Hint } from "#ui/label";
+import { TextLink } from "#ui/link";
 import { Pager } from "#ui/listing";
 import { Page, PageHeader } from "#ui/page";
 import {
@@ -635,10 +636,25 @@ export const IssuesPageNoDeps = Html.component({
             .attr("role", "alert")
             .children(problem),
         Details(h, { class: cn("mt-5") }).children(
+          // What it last answered, and when: a link to the request whose
+          // attempt it was, in Requests' panel.
           Detail(h, {
             label: "Last response",
-            value: Issues.failureText(issue.last.failure),
-            title: Issues.failureText(issue.last.failure),
+            value: TextLink(h, {
+              href: href(
+                AppRoute.Requests({
+                  params: { environmentId },
+                  search: { request: issue.last.requestId },
+                }),
+              ),
+            })
+              .attrs({
+                "data-slot": "issue-request",
+                title: Format.moment(issue.lastSeenAt),
+              })
+              .children(
+                `${Issues.failureText(issue.last.failure)} · ${Format.ago(now, issue.lastSeenAt)}`,
+              ),
           }),
           Detail(h, {
             label: "Failed attempts",
@@ -653,11 +669,6 @@ export const IssuesPageNoDeps = Html.component({
             value: Format.ago(now, issue.firstSeenAt),
             title: Format.moment(issue.firstSeenAt),
           }),
-          Detail(h, {
-            label: "Last seen",
-            value: Format.ago(now, issue.lastSeenAt),
-            title: Format.moment(issue.lastSeenAt),
-          }),
           ...standing(issue),
         ),
         h.div.class(cn("mt-4 flex flex-wrap items-center gap-2")).children(
@@ -670,16 +681,6 @@ export const IssuesPageNoDeps = Html.component({
               }),
             ),
             "issue-deliveries",
-          ),
-          link(
-            "Open the last failing request",
-            href(
-              AppRoute.Requests({
-                params: { environmentId },
-                search: { request: issue.last.requestId },
-              }),
-            ),
-            "issue-request",
           ),
         ),
       ];

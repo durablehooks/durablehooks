@@ -10,13 +10,18 @@
  *   provider, the secret set, a webhook verified; each a title, and gone
  *   once all three are done. Its secret, set, rolled or removed here
  *   (`SecretSection`), with a banner above everything while it has none.
- *   **Send test event** (`TestEventSection`). What it holds, titled with
- *   the count, with **Check N again** (`CheckHeldSection`), and its last
- *   failures.
+ *   **Send test event** (`TestEventSection`). What it holds, with
+ *   **Check N again** (`CheckHeldSection`), and its last failures.
  * - In report mode: the lines that hold failures instead.
  * - For a source that does not verify: what to add to the config file,
  *   and the command that applies it. Verification is routing, and routing
  *   is the config file's: this screen never changes it.
+ *
+ * Each fact once: how many are held is the head's standing (and the
+ * button's count), how it verifies and in which mode its badges, so the
+ * facts beside the sections are only what the head does not say. The
+ * commands that do from `dh` what its buttons do are in one folded `CLI`
+ * disclosure at the foot of the screen (`components/CliCommands.ts`).
  *
  * Everything is read from the sources' overview, and the last failures
  * from the requests list narrowed to this source and failed. Neither is
@@ -51,6 +56,7 @@ import { TextLink } from "#ui/link";
 import { InfoTip } from "#ui/tooltip";
 import { allDone, Step, StepBody, Steps, StepTitle } from "#ui/steps";
 import { RowLink, Table, TableBody, TableCell, TableRow } from "#ui/table";
+import { CliCommands } from "../../components/CliCommands.ts";
 import { Copyable } from "../../components/Copyable.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
@@ -66,7 +72,7 @@ import { ListRequests } from "../../queries/ListRequests.ts";
 import { AppRoute, href } from "../../routes.ts";
 import { CheckHeldSection } from "./CheckHeldSection.ts";
 import { SecretSection } from "./SecretSection.ts";
-import { TestEventSection } from "./TestEventSection.ts";
+import { TestEventSection, triggerCommand } from "./TestEventSection.ts";
 
 const SourceRoute = AppRoute.subset(["Source"]);
 
@@ -141,23 +147,11 @@ export const SourcePageNoDeps = Html.component({
                   .key(step.id)
                   .attr("data-step", step.id)
                   .children(
-                    // A step is its title, and what it needs that is not
-                    // on the screen already: the address is under the
-                    // source's name, so only the secret's step has more.
+                    // A step is its title: what it needs is on the screen
+                    // already, the address under the source's name and the
+                    // secret's form, which the banner above links to.
                     StepBody(h).children(
                       StepTitle(h, { title: step.title, done: step.done }),
-                      step.id === "secret" &&
-                        !step.done &&
-                        h.a
-                          .class(
-                            buttonVariants({
-                              variant: "outline",
-                              size: "sm",
-                              class: cn("mt-2"),
-                            }),
-                          )
-                          .attr("href", "#secret")
-                          .children(`Set it below`),
                     ),
                   ),
               ),
@@ -240,7 +234,13 @@ export const SourcePageNoDeps = Html.component({
         );
     };
 
-    const failureRow = (item: RequestListEntry) => {
+    /**
+     * A row of the last failures: its mark only where it is not the
+     * card's own word (a held one among held ones says nothing more),
+     * whether it is a test, why, and when.
+     */
+    const failureRow = (heldCard: boolean) => (item: RequestListEntry) => {
+      const mark = Verdict.markOf(item.verification);
       const reason =
         item.verification === null
           ? undefined
@@ -257,7 +257,8 @@ export const SourcePageNoDeps = Html.component({
               ),
               class: cn("inline-flex items-center gap-1.5"),
             }).children(
-              VerdictMark(h, item.verification),
+              mark !== (heldCard ? "held" : "delivered") &&
+                VerdictMark(h, item.verification),
               item.test && TestMark(h),
             ),
           ),
@@ -282,20 +283,16 @@ export const SourcePageNoDeps = Html.component({
         );
     };
 
-    // What it holds, by count, when anything is held; otherwise its last
-    // failures, as report mode delivers them.
-    const held = (source: SourceOverview) =>
-      Card(h, { class: cn("overflow-hidden") })
+    // What it holds, when anything is held; otherwise its last failures,
+    // as report mode delivers them. How many are held is the head's
+    // standing and the button's, so the title carries no count.
+    const held = (source: SourceOverview) => {
+      const heldCard = source.heldNow.count > 0;
+      return Card(h, { class: cn("overflow-hidden") })
         .attrs({ id: "failures", "data-slot": "source-failures" })
         .children(
           CardHeader(h).children(
-            CardTitle(h).children(
-              source.heldNow.count > 0 ? "Held" : "Failed verification",
-            ),
-            source.heldNow.count > 0 &&
-              Badge(h, { variant: "destructive" }).children(
-                SourceSetup.heldCount(source),
-              ),
+            CardTitle(h).children(heldCard ? "Held" : "Failed verification"),
             h.span.class(cn("flex-1")),
             h.a
               .class(buttonVariants({ variant: "outline", size: "sm" }))
@@ -319,7 +316,6 @@ export const SourcePageNoDeps = Html.component({
                 source: name,
                 held: SourceSetup.heldCount(source),
                 pushed,
-                command: SignatureCommands.verifyHeld(target, name),
               },
             }),
           AsyncResult.match(h.queries.failures, {
@@ -329,20 +325,17 @@ export const SourcePageNoDeps = Html.component({
               page.items.length === 0
                 ? State(h, { title: "Nothing has failed" })
                 : Table(h).children(
-                    TableBody(h).children(page.items.map(failureRow)),
+                    TableBody(h).children(page.items.map(failureRow(heldCard))),
                   ),
           }),
         );
+    };
 
+    // What the head does not say: the tolerance, where it goes, and the
+    // day's count, with what failed beside it when anything did. How it
+    // verifies, its mode and what it holds are the head's badges.
     const facts = (source: SourceOverview) =>
       Details(h).children(
-        Detail(h, {
-          label: "Verifies",
-          value:
-            source.verify === null
-              ? "No"
-              : `${SourceSetup.verifyWords(source.verify).replace("Verifies ", "")}, ${source.verify.mode}`,
-        }),
         source.verify?.toleranceSeconds !== null &&
           source.verify?.toleranceSeconds !== undefined &&
           Detail(h, {
@@ -357,25 +350,47 @@ export const SourcePageNoDeps = Html.component({
               : source.destinations.join(", "),
         }),
         Detail(h, {
-          label: "Received, last day",
-          value: Format.count(source.counts.received),
+          label: "Last day",
+          value: [
+            `${Format.count(source.counts.received)} received`,
+            source.counts.failed > 0 &&
+              ` · ${Format.count(source.counts.failed)} failed verification`,
+          ],
         }),
-        source.verify !== null &&
-          Detail(h, {
-            label: "Verified, last day",
-            value: Format.count(source.counts.verified),
-          }),
-        source.verify !== null &&
-          Detail(h, {
-            label: "Failed, last day",
-            value: Format.count(source.counts.failed),
-          }),
-        (source.verify !== null || source.heldNow.count > 0) &&
-          Detail(h, {
-            label: "Held now",
-            value: SourceSetup.heldCount(source),
-          }),
       );
+
+    // The screen's one way to the terminal: what its buttons do, from dh.
+    const terminal = (source: SourceOverview) =>
+      CliCommands(h, {
+        commands: [
+          ...(source.heldNow.count > 0
+            ? [
+                {
+                  key: "verify-held",
+                  text: SignatureCommands.verifyHeld(target, name),
+                  label: "Copy the command that checks them again",
+                },
+              ]
+            : []),
+          {
+            key: "trigger",
+            text: triggerCommand(target, name, source.verify),
+            label: "Copy the command that sends a test event",
+          },
+          ...(source.verify !== null || source.secret !== null
+            ? [
+                {
+                  key: "set-secret",
+                  text:
+                    source.secret === null
+                      ? SignatureCommands.setSecret(target, name)
+                      : SignatureCommands.rollSecret(target, name),
+                  label: "Copy the command that sets the secret",
+                },
+              ]
+            : []),
+        ],
+      });
 
     // Steps not all done yet; once they are, the card goes.
     const setupOf = (source: SourceOverview) => {
@@ -475,13 +490,14 @@ export const SourcePageNoDeps = Html.component({
               verify?.mode === "report" && reportMode(source).key("report"),
               TestEventSection(h, {
                 key: "test-event",
-                props: { environmentId, source: name, verify, local, pushed },
+                props: { environmentId, source: name, verify, pushed },
               }),
               // A source that stopped verifying keeps what it held, and
               // the way to release it.
               !failuresFirst &&
                 (verify !== null || source.heldNow.count > 0) &&
                 held(source).key("failures"),
+              terminal(source),
             ),
             h.div
               .class(
@@ -497,7 +513,6 @@ export const SourcePageNoDeps = Html.component({
                       verify,
                       secret: source.secret,
                       now,
-                      local,
                       pushed,
                     },
                   }),

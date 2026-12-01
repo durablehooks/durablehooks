@@ -185,8 +185,9 @@ Apply the source with `mode: "report"`, and set its secret.
 
 ### Watch what fails
 
-**Connections** shows each source's verified and failed counts over the
-last day, under **Sources**, beside how many are held, and its screen **Verified, last day** and **Failed, last day**. On
+**Connections** shows what each source received over the last day, and
+its own screen how many of those failed (**Last day**, such as `9
+received · 3 failed verification`). On
 **Requests**, **Verification**: **Failed** lists what failed, each marked
 **Failed, delivered**.
 

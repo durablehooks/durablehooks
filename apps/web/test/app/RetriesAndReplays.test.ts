@@ -723,13 +723,16 @@ describe("OverviewPage", () => {
   );
 
   it.effect(
-    "with nothing failed or waiting, the Failed tile says what was retried",
+    "with nothing failed or waiting, the Failed tile is its 0 alone",
     () =>
       Effect.gen(function* () {
         const s = yield* open();
         s.loaded("activity", activity({ failed: 0, retried: 1 }));
 
-        s.expect(Locator.text("1 attempt retried")).toExist();
+        // Attempts retried and since delivered are no figure's line: what
+        // waits on a retry is ("N retrying"), and nothing does.
+        s.expect(Locator.text("1 attempt retried")).toBeAbsent();
+        s.expect(Locator.text("retrying", { exact: false })).toBeAbsent();
       }),
   );
 });

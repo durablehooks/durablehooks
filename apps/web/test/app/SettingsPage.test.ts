@@ -84,15 +84,20 @@ describe("SettingsPage", () => {
     }),
   );
 
-  it.effect("says the environment's address and where it belongs", () =>
-    Effect.gen(function* () {
-      const s = yield* open("general");
-      s.loaded("methods", new SignInMethods({ mail: false, passkeys: false }));
+  it.effect(
+    "says the environment's address, and not its workspace, which the bar names",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open("general");
+        s.loaded(
+          "methods",
+          new SignInMethods({ mail: false, passkeys: false }),
+        );
 
-      s.expect(Locator.text("production")).toExist();
-      s.expect(Locator.text(`${ingest}/<source>`)).toExist();
-      s.expect(Locator.text("Acme")).toExist();
-    }),
+        s.expect(Locator.text("production")).toExist();
+        s.expect(Locator.text(`${ingest}/<source>`)).toExist();
+        s.expect(Locator.text("Acme")).toBeAbsent();
+      }),
   );
 
   it.effect("on a stack with sign-in off, is the environment alone", () =>

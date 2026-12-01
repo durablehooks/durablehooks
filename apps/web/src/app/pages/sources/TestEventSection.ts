@@ -38,7 +38,6 @@ import { Code } from "#ui/code";
 import { inputVariants } from "#ui/input";
 import { Hint, Label } from "#ui/label";
 import { InfoTip } from "#ui/tooltip";
-import { Copyable } from "../../components/Copyable.ts";
 import {
   CheckSteps,
   Reason,
@@ -109,6 +108,26 @@ export const faultsFor = (
         (choice) =>
           choice.fault !== "stale" || verify.toleranceSeconds !== null,
       );
+
+/**
+ * The command that sends a test event from a terminal: the provider's
+ * first event, or the sample. The source's screen puts it in its one
+ * `CLI` disclosure, with the others, rather than under the form.
+ */
+export const triggerCommand = (
+  target: SignatureCommands.Target,
+  source: string,
+  verify: SourceVerify | null,
+): string => {
+  const provider = providerOf(verify);
+  return provider === undefined
+    ? SignatureCommands.trigger(target, source)
+    : SignatureCommands.trigger(
+        target,
+        source,
+        Fixtures.forProvider(provider)[0]?.event,
+      );
+};
 
 /** The provider whose events a source is offered: the preset it verifies as. */
 export const providerOf = (verify: SourceVerify | null): string | undefined => {
@@ -237,8 +256,6 @@ export const TestEventSectionNoDeps = Html.component({
     environmentId: EnvironmentId,
     source: Schema.String,
     verify: Schema.NullOr(SourceVerify),
-    /** Whether the stack runs with sign-in off: its commands say `--local`. */
-    local: Schema.Boolean,
     /** The page is Live: what a test event changes is pushed to it. */
     pushed: Schema.Boolean,
   }),
@@ -270,13 +287,12 @@ export const TestEventSectionNoDeps = Html.component({
     FailedSendTestEvent: ($, { message }) => $.evolve({ error: message }),
   },
   view: (h, model) => {
-    const { environmentId, source, verify, local } = h.props;
+    const { environmentId, verify } = h.props;
     const provider = providerOf(verify);
     const fixtures =
       provider === undefined ? [] : Fixtures.forProvider(provider);
     const faults = faultsFor(verify);
     const sending = h.isRunning(SendTestEvent);
-    const target = { signIn: !local, environmentId };
 
     const result = (sent: {
       readonly event: string;
@@ -428,15 +444,6 @@ export const TestEventSectionNoDeps = Html.component({
               .attr("role", "alert")
               .children(model.error),
           model.sent !== null && result(model.sent),
-          Copyable(h, {
-            key: "trigger",
-            text:
-              provider === undefined
-                ? SignatureCommands.trigger(target, source)
-                : SignatureCommands.trigger(target, source, fixtures[0]?.event),
-            label: "Copy the command that sends a test event",
-            class: cn("mt-5"),
-          }),
         ),
       );
   },

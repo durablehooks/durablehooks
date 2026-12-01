@@ -26,9 +26,11 @@ environments follow, each with its owner's name, then any environment
 someone has run `dh listen` against from their computer, with the
 machine's name. Each says **online** while `dh listen` is running there,
 **last connected** with when, or **not connected**. On an environment a
-machine listens to, the sidebar says the same under its name, on every
+machine listens to, the bar says the same beside its name, on every
 screen.
-With sign-in off, the stack's one environment is the local one.
+With sign-in off, the stack's one environment is the local one, named
+**local** in the bar; the bar says how its machine stands once one has
+connected.
 
 ## Making an environment
 

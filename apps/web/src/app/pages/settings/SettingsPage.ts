@@ -235,13 +235,12 @@ export const SettingsPageNoDeps = Html.component({
               props: { text: environmentId, label: "Copy the identifier" },
             }),
           }),
+          // Its workspace is not a row: the bar's switcher names it.
           place !== null &&
             Detail(h, {
               label: "Created",
               value: Format.day(place.environment.createdAt),
             }),
-          place !== null &&
-            Detail(h, { label: "Workspace", value: place.workspace.name }),
         ),
       );
 
