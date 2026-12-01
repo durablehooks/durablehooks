@@ -8,9 +8,23 @@
  *
  * A code and a password arrive as `Redacted` and are read only into the
  * body of the request that carries them.
+ *
+ * On a deployment that offers passkeys, the passkey plugin's endpoints are
+ * here too: the two calls of a passkey sign-in (a challenge, and the
+ * browser's answer to it), the two of adding one, and listing, renaming
+ * and removing the person's own. The browser's answer is passed straight
+ * from the browser service (`WebAuthn.ts`) into the body here, inside the
+ * Command that asked for it.
  */
 import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import { Passkey } from "../domain/Passkey.ts";
+import type {
+  Assertion,
+  Attestation,
+  CreationOptions,
+  RequestOptions,
+} from "./WebAuthn.ts";
 
 /** The person a session belongs to. */
 export const Person = Schema.Struct({
@@ -60,6 +74,15 @@ const Refusal = Schema.Struct({
   error: Schema.optional(Schema.String),
   error_description: Schema.optional(Schema.String),
 });
+
+/**
+ * A ceremony's options, kept whole and handed to the browser as they came:
+ * the browser checks them, and this checks only that there is a challenge.
+ */
+const Options = Schema.StructWithRest(
+  Schema.Struct({ challenge: Schema.String }),
+  [Schema.Record(Schema.String, Schema.Unknown)],
+);
 
 /** A code as the sign-in system holds it. */
 const DeviceCode = Schema.Struct({
@@ -142,6 +165,29 @@ export class SignIn extends Context.Service<
       userCode: string,
       decision: "approve" | "deny",
     ) => Effect.Effect<void, SignInRefused>;
+    /** Asks for a challenge to sign in with a passkey: lasts five minutes. */
+    readonly passkeyChallenge: Effect.Effect<RequestOptions, SignInRefused>;
+    /** Signs in with a passkey's answer to the challenge. */
+    readonly passkeySignIn: (
+      answer: Assertion,
+    ) => Effect.Effect<void, SignInRefused>;
+    /**
+     * Asks for the options to make a passkey with, for the account signed
+     * in. Refused (`SESSION_NOT_FRESH`) to a session over a day old.
+     */
+    readonly passkeyOptions: Effect.Effect<CreationOptions, SignInRefused>;
+    /** Adds the passkey the browser made, by `name`. */
+    readonly addPasskey: (input: {
+      readonly passkey: Attestation;
+      readonly name: string;
+    }) => Effect.Effect<void, SignInRefused>;
+    /** The signed-in person's own passkeys. */
+    readonly passkeys: Effect.Effect<ReadonlyArray<Passkey>, SignInRefused>;
+    readonly renamePasskey: (input: {
+      readonly id: string;
+      readonly name: string;
+    }) => Effect.Effect<void, SignInRefused>;
+    readonly removePasskey: (id: string) => Effect.Effect<void, SignInRefused>;
   }
 >()("@durablehooks/web/app/SignIn") {
   static readonly layer = Layer.effect(
@@ -258,6 +304,40 @@ export class SignIn extends Context.Service<
           ),
         decide: (userCode, decision) =>
           post(`/device/${decision}`, { userCode }, Schema.Unknown).pipe(
+            Effect.asVoid,
+          ),
+        // The options are passed to the browser as the sign-in system gave
+        // them, typed as the browser library takes them.
+        passkeyChallenge: send(
+          HttpClientRequest.get("/passkey/generate-authenticate-options"),
+          Options,
+        ).pipe(Effect.map((options) => options as unknown as RequestOptions)),
+        passkeySignIn: (answer) =>
+          post(
+            "/passkey/verify-authentication",
+            { response: answer },
+            Schema.Unknown,
+          ).pipe(Effect.asVoid),
+        passkeyOptions: send(
+          HttpClientRequest.get("/passkey/generate-register-options"),
+          Options,
+        ).pipe(Effect.map((options) => options as unknown as CreationOptions)),
+        addPasskey: ({ passkey, name }) =>
+          post(
+            "/passkey/verify-registration",
+            { response: passkey, name },
+            Schema.Unknown,
+          ).pipe(Effect.asVoid),
+        passkeys: send(
+          HttpClientRequest.get("/passkey/list-user-passkeys"),
+          Schema.Array(Passkey),
+        ),
+        renamePasskey: ({ id, name }) =>
+          post("/passkey/update-passkey", { id, name }, Schema.Unknown).pipe(
+            Effect.asVoid,
+          ),
+        removePasskey: (id) =>
+          post("/passkey/delete-passkey", { id }, Schema.Unknown).pipe(
             Effect.asVoid,
           ),
       });

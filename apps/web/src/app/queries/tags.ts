@@ -24,3 +24,5 @@ export const RoutingTag = Query.Tag("routing");
  * change them.
  */
 export const InvitationsTag = Query.Tag("invitations");
+/** The signed-in person's own passkeys. */
+export const PasskeysTag = Query.Tag("passkeys");

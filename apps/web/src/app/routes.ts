@@ -30,6 +30,8 @@ export const SettingsSection = Schema.Literals([
   "members",
   "keys",
   "environments",
+  /** The person's own passkeys, not the environment's or the workspace's. */
+  "passkeys",
 ]);
 export type SettingsSection = typeof SettingsSection.Type;
 

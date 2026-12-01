@@ -80,6 +80,7 @@ describe("SettingsPage", () => {
   it.effect("says the environment's address and where it belongs", () =>
     Effect.gen(function* () {
       const s = yield* open("general");
+      s.loaded("methods", new SignInMethods({ mail: false, passkeys: false }));
 
       s.expect(Locator.text("production")).toExist();
       s.expect(Locator.text(`${ingest}/<source>`)).toExist();

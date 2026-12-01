@@ -177,6 +177,7 @@ describe("SignInPage", () => {
         mode: "sign-in",
         mail: false,
         passwordChanged: false,
+        passkeys: false,
       });
 
       // A step only mail can carry is not offered, whatever the address.
@@ -205,6 +206,7 @@ describe("SignInPage", () => {
           mode: "sign-up",
           mail: true,
           passwordChanged: false,
+          passkeys: false,
         });
 
         const confirm = yield* open(
@@ -324,6 +326,7 @@ describe("SignInForm", () => {
     mode: "sign-in" as const,
     mail: false,
     passwordChanged: false,
+    passkeys: false,
   };
   const credentials = {
     name: "",
@@ -353,6 +356,7 @@ describe("SignInForm", () => {
 
         expect(story.model).toEqual({
           error: "That email and password did not work.",
+          passkeyError: null,
         });
       }),
   );
@@ -673,6 +677,13 @@ describe("the way in's Commands", () => {
         sendConfirmation: () => unused,
         requestPasswordReset: () => unused,
         resetPassword: () => unused,
+        passkeyChallenge: unused,
+        passkeySignIn: () => unused,
+        passkeyOptions: unused,
+        addPasskey: () => unused,
+        passkeys: unused,
+        renamePasskey: () => unused,
+        removePasskey: () => unused,
         ...answers,
       }),
     );

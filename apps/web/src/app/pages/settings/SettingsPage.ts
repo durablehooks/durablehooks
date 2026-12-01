@@ -13,6 +13,11 @@
  * invitations still pending under the members (`InvitationsSection.ts`).
  * Their role is read off the members' list, which names each member's.
  * Anyone else, and everyone where no mail is sent, sees the members alone.
+ *
+ * Apart from those, under "Your account", are the person's own passkeys
+ * (`PasskeysSection.ts`): theirs in every workspace, not this
+ * environment's. Only where the deployment offers passkeys, and so never
+ * with sign-in off.
  */
 import { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { Workspace } from "@durablehooks/tenancy/domain/Workspace";
@@ -48,6 +53,7 @@ import { AppRoute, href, type SettingsSection } from "../../routes.ts";
 import { EnvironmentsSection } from "./EnvironmentsSection.ts";
 import { InvitationsSection } from "./InvitationsSection.ts";
 import { KeysSection } from "./KeysSection.ts";
+import { PasskeysSection } from "./PasskeysSection.ts";
 
 const SettingsRoute = AppRoute.subset(["Settings"]);
 
@@ -60,6 +66,12 @@ const sections: ReadonlyArray<{
   { section: "keys", label: "API keys" },
   { section: "environments", label: "Environments" },
 ];
+
+/** The sections that are the person's own, in every workspace. */
+const accountSections: ReadonlyArray<{
+  readonly section: SettingsSection;
+  readonly label: string;
+}> = [{ section: "passkeys", label: "Passkeys" }];
 
 export const SettingsPageNoDeps = Html.component({
   name: "SettingsPage",
@@ -95,12 +107,12 @@ export const SettingsPageNoDeps = Html.component({
           ? { workspaceId: props.place.workspace.id }
           : undefined,
     },
+    // Whether mail invites, and whether passkeys are offered: asked by
+    // any screen of a signed-in person, since the side lists Passkeys
+    // only where they are.
     methods: {
       query: GetSignInMethods,
-      args: ({ props }) =>
-        props.place !== null && props.route.search.section === "members"
-          ? {}
-          : undefined,
+      args: ({ props }) => (props.place !== null ? {} : undefined),
     },
   },
 }).make({
@@ -110,7 +122,32 @@ export const SettingsPageNoDeps = Html.component({
   view: (h) => {
     const { route, now, ingest, place, viewerId } = h.props;
     const { environmentId } = route.params;
-    const section = place === null ? "general" : route.search.section;
+    const passkeys =
+      AsyncResult.isSuccess(h.queries.methods) &&
+      h.queries.methods.value.passkeys;
+    const asked = place === null ? "general" : route.search.section;
+    // An address that names Passkeys where none are offered shows General.
+    const section =
+      asked === "passkeys" &&
+      AsyncResult.isSuccess(h.queries.methods) &&
+      !passkeys
+        ? "general"
+        : asked;
+    const link = (each: {
+      readonly section: SettingsSection;
+      readonly label: string;
+    }) =>
+      SideNavLink(h, {
+        href: href(
+          AppRoute.Settings({
+            params: route.params,
+            search: { section: each.section },
+          }),
+        ),
+        current: each.section === section,
+      })
+        .key(each.section)
+        .children(each.label);
 
     const general = () =>
       Section(h).children(
@@ -247,26 +284,31 @@ export const SettingsPageNoDeps = Html.component({
     return Page(h).children(
       PageHeader(h, { title: "Settings" }),
       h.div.class(cn("flex gap-8 max-md:flex-col max-md:gap-4")).children(
-        SideNav(h, {
-          label: "Settings",
-          class: cn("w-45 shrink-0 max-md:w-auto"),
-        }).children(
-          sections
-            .filter((each) => place !== null || each.section === "general")
-            .map((each) =>
-              SideNavLink(h, {
-                href: href(
-                  AppRoute.Settings({
-                    params: route.params,
-                    search: { section: each.section },
-                  }),
-                ),
-                current: each.section === section,
-              })
-                .key(each.section)
-                .children(each.label),
+        h.div
+          .class(cn("flex w-45 shrink-0 flex-col gap-4 max-md:w-auto"))
+          .children(
+            SideNav(h, { label: "Settings" }).children(
+              sections
+                .filter((each) => place !== null || each.section === "general")
+                .map(link),
             ),
-        ),
+            place !== null &&
+              passkeys &&
+              h.div
+                .key("account")
+                .children(
+                  h.p
+                    .class(
+                      cn(
+                        "mb-1 px-2.5 text-xs font-medium text-muted-foreground",
+                      ),
+                    )
+                    .children("Your account"),
+                  SideNav(h, { label: "Your account" }).children(
+                    accountSections.map(link),
+                  ),
+                ),
+          ),
         h.div.class(cn("min-w-0 flex-1")).children(
           section === "general"
             ? general()
@@ -274,14 +316,16 @@ export const SettingsPageNoDeps = Html.component({
               ? members()
               : section === "keys"
                 ? KeysSection(h, { props: { environmentId, now } })
-                : place !== null &&
-                  EnvironmentsSection(h, {
-                    props: {
-                      workspace: place.workspace,
-                      environmentId,
-                      environments: place.environments,
-                    },
-                  }),
+                : section === "passkeys"
+                  ? place !== null && PasskeysSection(h, { props: {} })
+                  : place !== null &&
+                    EnvironmentsSection(h, {
+                      props: {
+                        workspace: place.workspace,
+                        environmentId,
+                        environments: place.environments,
+                      },
+                    }),
         ),
       ),
     );

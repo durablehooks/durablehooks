@@ -115,3 +115,47 @@ export const codeRefusal = (refusal: Refusal): string =>
  */
 export const sentAgain = (email: string): string =>
   `If a code can be sent, it is on its way to ${email}. Mail can take a minute, so wait that long before asking again.`;
+
+/**
+ * What signing in with a passkey says when the browser's sheet ended
+ * without one, by how it ended (`domain/Passkey.ts`, `CeremonyEnd`).
+ * Closing the sheet, letting it time out and having no passkey here all
+ * look alike to a page, so one gentle line covers the three: the button is
+ * still there.
+ */
+export const passkeySheetEnded = (
+  end: "cancelled" | "already-added" | "unsuitable" | "unsupported" | "failed",
+): string => {
+  switch (end) {
+    case "cancelled":
+    case "already-added":
+      return "No passkey was used. If this device has none for Durablehooks, sign in with your password.";
+    case "unsuitable":
+    case "unsupported":
+      return "This browser cannot sign in with a passkey here. Sign in with your password.";
+    case "failed":
+      return "The passkey could not be used. Try again, or sign in with your password.";
+  }
+};
+
+/**
+ * Why the sign-in system refused a passkey, in words a person can act on.
+ * A passkey it could not verify, and on the control plane one that is not
+ * an operator's, get one answer: the server says nothing more of either.
+ */
+export const passkeyRefusal = (refusal: Refusal): string =>
+  common(refusal) ??
+  (() => {
+    switch (refusal.code) {
+      case "CHALLENGE_NOT_FOUND":
+        return "That took too long, and the request expired. Try again.";
+      case "PASSKEY_NOT_FOUND":
+        return "That passkey was removed from its account, so it no longer signs in. Sign in with your password.";
+      case "ACCOUNT_DISABLED":
+        return "This account is disabled, so it cannot be signed in to.";
+      case "EMAIL_NOT_VERIFIED":
+        return "Your address is not confirmed yet. Sign in with your password: a code will be sent to confirm it.";
+      default:
+        return "That passkey did not work. Try again, or sign in with your password.";
+    }
+  })();

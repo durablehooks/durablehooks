@@ -16,6 +16,14 @@
  * sign-up an operator mailed. The way in then gives it as `fixedEmail`,
  * and the form shows it, filled in and not to be changed there, with a
  * way to use a different one, which the way in decides where leads.
+ *
+ * Where the deployment offers passkeys and this browser can use one, the
+ * way in says so (`passkeys`), and signing in (never making an account)
+ * offers "Sign in with a passkey" below the password, set apart from it.
+ * No address is asked for: the browser offers the passkeys it holds for
+ * this site. What the browser's sheet answers goes straight from the
+ * browser into the request that signs in, inside the Command, and is never
+ * a message. Signed in, the session is read again, as after a password.
  */
 import { Command, Component, Head, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
@@ -24,6 +32,7 @@ import { cn } from "#lib/cn";
 import { Button } from "#ui/button";
 import {
   Centered,
+  CenteredDivider,
   CenteredMark,
   CenteredNote,
   CenteredText,
@@ -31,9 +40,16 @@ import {
 } from "#ui/centered";
 import { Hint } from "#ui/label";
 import { field } from "../../domain/Form.ts";
-import { common, Mode, Step } from "../../domain/WayIn.ts";
+import {
+  common,
+  Mode,
+  passkeyRefusal,
+  passkeySheetEnded,
+  Step,
+} from "../../domain/WayIn.ts";
 import { SessionTag } from "../../queries/tags.ts";
 import { SignIn, type SignInRefused } from "../../services/SignIn.ts";
+import { WebAuthn } from "../../services/WebAuthn.ts";
 import { Field, Problem, TextButton } from "./Fields.ts";
 
 const Password = Schema.Redacted(Schema.String);
@@ -59,6 +75,8 @@ export const SignInFormMessage = UiSchema.TaggedEnum({
   ClickedSwitchMode: { mode: Mode },
   ClickedForgotPassword: {},
   ClickedOtherAddress: {},
+  ClickedSignInWithPasskey: {},
+  FailedPasskeySignIn: { message: Schema.String },
   // Signing in sends nothing: the session's query is read again, and the
   // dashboard shows what the person came for.
 });
@@ -121,6 +139,47 @@ export class SubmitCredentials extends Command.Service<SubmitCredentials>()(
   static readonly layer = this.layerNoDeps.pipe(Layer.provide(SignIn.layer));
 }
 
+/**
+ * Signs in with a passkey: a challenge from the sign-in system, the
+ * browser's sheet, and its answer sent back, all here, so the answer is
+ * never a message, a Model or a prop.
+ */
+export class SignInWithPasskey extends Command.Service<SignInWithPasskey>()(
+  "session/SignInWithPasskey",
+  {
+    success: Schema.Union([SignInFormMessage, Component.Noop]),
+    invalidates: () => [SessionTag],
+  },
+) {
+  /** The work, given the sign-in system and the browser: a test gives stand-ins. */
+  static readonly layerNoDeps = this.toLayer(
+    Effect.gen(function* () {
+      const signIn = yield* SignIn;
+      const webAuthn = yield* WebAuthn;
+      const failed = (message: string) =>
+        SignInFormMessage.FailedPasskeySignIn({ message });
+      return () =>
+        signIn.passkeyChallenge.pipe(
+          Effect.flatMap(webAuthn.authenticate),
+          Effect.flatMap(signIn.passkeySignIn),
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              failed(
+                error._tag === "CeremonyFailed"
+                  ? passkeySheetEnded(error.end)
+                  : passkeyRefusal(error),
+              ),
+          }),
+        );
+    }),
+  );
+
+  static readonly layer = this.layerNoDeps.pipe(
+    Layer.provide([SignIn.layer, WebAuthn.layer]),
+  );
+}
+
 export const SignInFormNoDeps = Html.component({
   name: "SignInForm",
   props: Schema.Struct({
@@ -136,37 +195,58 @@ export const SignInFormNoDeps = Html.component({
      * here. Absent, the person types one.
      */
     fixedEmail: Schema.optional(Schema.String),
+    /**
+     * Whether a passkey can sign in: the deployment offers them and this
+     * browser can use one.
+     */
+    passkeys: Schema.Boolean,
   }),
   // The fields are read when the form is submitted and never kept: a
   // password does not belong in the Model, the log or the history.
-  model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
+  model: Schema.Struct({
+    error: Schema.NullOr(Schema.String),
+    /** Why the last passkey did not sign in, shown beside its button. */
+    passkeyError: Schema.NullOr(Schema.String),
+  }),
   message: SignInFormMessage,
   events: SignInFormEvents,
   restore: false,
 }).make({
-  init: () => ({ error: null }),
+  init: () => ({ error: null, passkeyError: null }),
   update: {
     SubmittedForm: ($, credentials) =>
-      $.evolve({ error: null }).run(
+      $.evolve({ error: null, passkeyError: null }).run(
         SubmitCredentials.make({ mode: $.props.mode, ...credentials }),
       ),
     FailedSignIn: ($, { message }) => $.evolve({ error: message }),
     SucceededSendCode: ($, { email }) =>
       $.emit(SignInFormEvents.RequestedStep({ step: Step.Confirm({ email }) })),
     ClickedSwitchMode: ($, { mode }) =>
-      $.evolve({ error: null }).emit(SignInFormEvents.RequestedMode({ mode })),
+      $.evolve({ error: null, passkeyError: null }).emit(
+        SignInFormEvents.RequestedMode({ mode }),
+      ),
     ClickedForgotPassword: ($) =>
       $.emit(SignInFormEvents.RequestedStep({ step: Step.ForgotPassword() })),
     ClickedOtherAddress: ($) =>
       $.evolve({ error: null }).emit(SignInFormEvents.RequestedOtherAddress()),
+    ClickedSignInWithPasskey: ($) =>
+      $.props.passkeys && $.props.mode === "sign-in"
+        ? $.evolve({ error: null, passkeyError: null }).run(
+            SignInWithPasskey.make(),
+          )
+        : $.model,
+    FailedPasskeySignIn: ($, { message }) =>
+      $.evolve({ passkeyError: message }),
   },
   head: ({ props }) => [
     Head.title(props.mode === "sign-in" ? "Sign in" : "Create an account"),
   ],
   view: (h, model) => {
-    const { reason, mode, mail, passwordChanged, fixedEmail } = h.props;
+    const { reason, mode, mail, passwordChanged, fixedEmail, passkeys } =
+      h.props;
     const signingUp = mode === "sign-up";
     const busy = h.isRunning(SubmitCredentials);
+    const waitingForPasskey = h.isRunning(SignInWithPasskey);
 
     const switchTo = (other: Mode, label: string) =>
       TextButton(
@@ -258,6 +338,26 @@ export const SignInFormNoDeps = Html.component({
                 : "Sign in",
           ),
         ),
+      passkeys &&
+        !signingUp &&
+        h.div
+          .key("passkey")
+          .class(cn("mt-3 flex flex-col gap-3 text-left"))
+          .children(
+            CenteredDivider(h, "or", { class: cn("my-1") }),
+            Button(h, {
+              variant: "outline",
+              size: "lg",
+              class: cn("w-full"),
+              loading: waitingForPasskey,
+              onPress: SignInFormMessage.ClickedSignInWithPasskey(),
+            }).children(
+              waitingForPasskey
+                ? "Waiting for your passkey…"
+                : "Sign in with a passkey",
+            ),
+            model.passkeyError !== null && Problem(h, model.passkeyError),
+          ),
       CenteredNote(h).children(
         signingUp
           ? ["Already have an account? ", switchTo("sign-in", "Sign in")]
@@ -268,5 +368,5 @@ export const SignInFormNoDeps = Html.component({
 });
 
 export const SignInForm = SignInFormNoDeps.pipe(
-  Component.provide(SubmitCredentials.layer),
+  Component.provide([SubmitCredentials.layer, SignInWithPasskey.layer]),
 );

@@ -134,12 +134,19 @@ printed.
 ### The real browser
 
 The journeys that open a page (`journeys/local/dashboard`,
-`journeys/hosted/dashboard`, `journeys/hosted/sign-in-page` and
-`journeys/hosted/control-plane`) drive
+`journeys/hosted/dashboard`, `journeys/hosted/sign-in-page`,
+`journeys/hosted/passkeys` and `journeys/hosted/control-plane`) drive
 headless Chrome over the DevTools protocol (`support/Chrome.ts`), with no
 dependency. `support/InChrome.ts` holds what they share: `inChrome`, which
 runs a journey only where Chrome is, and `submit` and `press`, which fill a
-form and press a button as a person would. A page is waited on with
+form and press a button as a person would, and `signInToDashboard` and
+`addPasskey`. A page is given a passkey device with
+`page.addAuthenticator`: Chrome's virtual authenticator (WebAuthn over
+the DevTools protocol), which makes discoverable passkeys that verify
+their person and says yes to every sheet at once. It belongs to that
+page, in that Chrome, so a journey with a passkey uses one browser
+throughout, and signs out of the dashboard before it opens the control
+plane, since locally a cookie reaches every port of `localhost`. A page is waited on with
 `page.says` and `page.shows`, never a sleep. Chrome is
 looked for where macOS and Linux usually install it, or at
 `DURABLEHOOKS_E2E_CHROME`. Without it, those journeys are skipped with a
@@ -329,6 +336,7 @@ be seen from outside are written this way too.
 | `local/docs`                | a reader searches the docs from the keyboard, lands on a page and heading, and copies a command, in Chrome                                                                          |
 | `hosted/first-login`        | an owner's first `dh login`, confirming their address with the mailed code                                                                                                          |
 | `hosted/sign-in-page`       | approving `dh login` in the dashboard, in Chrome: sign-up and the mailed code, a stranger, Deny, a bad code, signing out, its headers; a forgotten password reset by a code         |
+| `hosted/passkeys`           | adds a passkey in Settings, in Chrome; signs in with it alone to approve `dh login`; sees it listed; removes it, after which it signs nobody in and the password does               |
 | `hosted/invitations`        | an owner invites from Members; the person follows the mailed link, signs up with the address fixed, enters the code, accepts; a revoked one, and another account at its link        |
 | `hosted/dashboard`          | a new person signs up in the dashboard, in Chrome: the workspace and environment made for them, a first webhook, a key, members, signing out                                        |
 | `hosted/login-edge-cases`   | deny, a code approved twice, another client id, signed in already, sign-in off                                                                                                      |

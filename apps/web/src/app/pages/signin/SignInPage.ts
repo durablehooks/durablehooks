@@ -35,6 +35,7 @@ import { Html } from "@effect/ui/html";
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Mode, needsMail, Step, start } from "../../domain/WayIn.ts";
+import { GetPasskeySupport } from "../../queries/GetPasskeySupport.ts";
 import { GetSignInMethods } from "../../queries/GetSignInMethods.ts";
 import { AppRoute } from "../../routes.ts";
 import { ConfirmEmailPage } from "./confirm/ConfirmEmailPage.ts";
@@ -153,7 +154,17 @@ export const SignInPageNoDeps = Html.component({
     step: Step,
   }),
   message: SignInPageMessage,
-  queries: { methods: { query: GetSignInMethods, args: () => ({}) } },
+  queries: {
+    methods: { query: GetSignInMethods, args: () => ({}) },
+    passkeySupport: {
+      query: GetPasskeySupport,
+      // Asked only where the deployment offers passkeys.
+      args: ({ queries }) =>
+        AsyncResult.isSuccess(queries.methods) && queries.methods.value.passkeys
+          ? {}
+          : undefined,
+    },
+  },
   restore: false,
 }).make({
   init: ($) => ({
@@ -201,6 +212,11 @@ export const SignInPageNoDeps = Html.component({
     const step = mail === false && needsMail(asked) ? start : asked;
     const fixedEmail = mail === true ? fixedEmailOf(route) : undefined;
     const invited = mail === true && route._tag === "Invitation";
+    const passkeys =
+      AsyncResult.isSuccess(h.queries.methods) &&
+      h.queries.methods.value.passkeys &&
+      AsyncResult.isSuccess(h.queries.passkeySupport) &&
+      h.queries.passkeySupport.value.supported;
     const shownReason = invited ? invitedReason : reason;
     const onEmit = {
       RequestedStep: ({ step }: { readonly step: Step }) =>
@@ -216,6 +232,7 @@ export const SignInPageNoDeps = Html.component({
             mail: mail === true,
             passwordChanged: step.passwordChanged,
             ...(fixedEmail === undefined ? {} : { fixedEmail }),
+            passkeys,
           },
           onEmit: {
             ...onEmit,
@@ -245,5 +262,5 @@ export const SignInPageNoDeps = Html.component({
 });
 
 export const SignInPage = SignInPageNoDeps.pipe(
-  Component.provide(GetSignInMethods.layer),
+  Component.provide([GetSignInMethods.layer, GetPasskeySupport.layer]),
 );

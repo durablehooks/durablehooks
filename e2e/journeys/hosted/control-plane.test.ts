@@ -43,6 +43,15 @@
  * up; narrow its deliveries to the failed one; suspend it, and read beside
  * the suspension who suspended it and why, and the same in its history.
  *
+ * The last two are passkeys (docs/definition.md, "Passkeys"): the operator
+ * adds one in the dashboard's Settings, signs out there, and signs in to
+ * the control plane with the passkey alone, which the log records as a
+ * passkey's sign-in; a tenant's passkey, made the same way, is answered as
+ * any passkey that did not work, and leaves no session on the control
+ * plane. Locally a cookie reaches every port of `localhost`, so each signs
+ * out of the dashboard before opening the control plane, and each is one
+ * Chrome throughout, since its passkey is that browser's.
+ *
  * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
  * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
@@ -54,9 +63,12 @@ import * as Chrome from "../../support/Chrome.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
 import * as Http from "../../support/Http.ts";
 import {
+  addPasskey,
   fontOrigins,
   inChrome,
   press,
+  signInToDashboard,
+  signOut,
   submit,
 } from "../../support/InChrome.ts";
 import {
@@ -623,4 +635,86 @@ inChrome(
       expect(history).toContain("History");
       expect((yield* post(address)).status).toBe(403);
     }),
+);
+
+inChrome(
+  "an operator who added a passkey in the dashboard signs in to the control plane with it alone",
+  (chromePath) =>
+    Effect.gen(function* () {
+      const hosted = yield* HostedStack;
+      const email = operatorOf(hosted.name);
+      yield* operatorAccount;
+      const page = yield* Chrome.launch(chromePath);
+      yield* page.addAuthenticator;
+
+      // An operator adds their passkey where anyone does: the dashboard.
+      const environment = yield* signInToDashboard(page, hosted.webUrl, {
+        email,
+        password: Owner.password,
+      });
+      yield* addPasskey(
+        page,
+        hosted.webUrl,
+        environment,
+        `Operator key ${yield* Names.word(6)}`,
+      );
+      yield* signOut(page);
+      yield* page.says("Sign in to Durablehooks");
+
+      // On the control plane, the passkey alone signs them in.
+      yield* page.navigate(`${hosted.adminUrl}/`);
+      yield* page.says("Sign in to the control plane");
+      yield* page.says("Sign in with a passkey");
+      yield* press(page, "Sign in with a passkey");
+      yield* page.says("Every tenant at once", "30 seconds");
+
+      // The log says how they came in.
+      yield* page.click('a[href="/log"]');
+      yield* page.says("Everything done in the control plane");
+      yield* logRow(page, "Sign in with a passkey", email, "Succeeded");
+    }),
+  { timeout: 120_000 },
+);
+
+inChrome(
+  "a tenant's passkey does not get into the control plane, and is told only that it did not work",
+  (chromePath) =>
+    Effect.gen(function* () {
+      const hosted = yield* HostedStack;
+      // A tenant of its own, whose only passkey is this browser's.
+      const tenant = yield* Owner.signUp;
+      const page = yield* Chrome.launch(chromePath);
+      const authenticator = yield* page.addAuthenticator;
+
+      const environment = yield* signInToDashboard(page, hosted.webUrl, {
+        email: tenant.email,
+        password: Owner.password,
+      });
+      yield* addPasskey(
+        page,
+        hosted.webUrl,
+        environment,
+        `Tenant key ${yield* Names.word(6)}`,
+      );
+      expect(yield* authenticator.passkeys).toBe(1);
+      yield* signOut(page);
+      yield* page.says("Sign in to Durablehooks");
+
+      yield* page.navigate(`${hosted.adminUrl}/`);
+      yield* page.says("Sign in to the control plane");
+      yield* page.says("Sign in with a passkey");
+      yield* press(page, "Sign in with a passkey");
+      expect(yield* page.shows("[role=alert]", "30 seconds")).toBe(
+        "That passkey did not work. Try again, or sign in with your password.",
+      );
+
+      // No session was left on the control plane: opened again, it asks to
+      // sign in, not to sign out of an account that is not an operator's.
+      yield* page.navigate(`${hosted.adminUrl}/`);
+      yield* page.says("Sign in to the control plane");
+      expect(yield* page.evaluate("document.body.innerText")).not.toContain(
+        "This account is not an operator",
+      );
+    }),
+  { timeout: 120_000 },
 );

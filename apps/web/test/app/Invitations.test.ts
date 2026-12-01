@@ -672,6 +672,7 @@ describe("the way in, from a link that names an address", () => {
           mail: true,
           passwordChanged: false,
           fixedEmail: invited,
+          passkeys: false,
         });
         expect(invitedReason).not.toMatch(/Acme/);
       }),
@@ -688,6 +689,7 @@ describe("the way in, from a link that names an address", () => {
         mail: true,
         passwordChanged: false,
         fixedEmail: invited,
+        passkeys: false,
       });
     }),
   );
@@ -704,6 +706,7 @@ describe("the way in, from a link that names an address", () => {
           mode: "sign-up",
           mail: false,
           passwordChanged: false,
+          passkeys: false,
         });
       }),
   );
@@ -743,6 +746,7 @@ describe("the way in, from a link that names an address", () => {
           mail: true,
           passwordChanged: false,
           fixedEmail: invited,
+          passkeys: false,
         });
         s.expect(HtmlLocator.label("Email")).toHaveAttributes({
           readonly: "",
@@ -757,6 +761,7 @@ describe("the way in, from a link that names an address", () => {
           mode: "sign-up",
           mail: true,
           passwordChanged: false,
+          passkeys: false,
         });
         typed.expect(HtmlLocator.label("Email")).toHaveAttributes({
           readonly: false,

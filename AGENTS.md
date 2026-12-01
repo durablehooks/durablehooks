@@ -278,9 +278,9 @@ DevTools.ts  the switch for Effect UI's devtools, in development only
 
 Inside the dashboard (`src/app`): `pages/` has one component per screen, in
 folders that follow the address; `queries/` the reads, one `Query` each;
-`services/` the three things it talks to (the API client, the sign-in
-system's endpoints, and `Watcher`, the environment's socket that says what
-changed); `domain/` pure helpers (`WatchRules.ts` is what the socket's
+`services/` the things it talks to (the API client, the sign-in
+system's endpoints, `Watcher`, the environment's socket that says what
+changed, and `WebAuthn`, the browser's passkey sheet); `domain/` pure helpers (`WatchRules.ts` is what the socket's
 frames and closes lead to, and every timing of how fresh the screens are
 kept; `Local.ts` is whose a local environment is, how its machine stands,
 and every command the Overview prints to connect one); `components/` what
@@ -303,8 +303,17 @@ else (`/device?user_code=...`, an environment's page) the address is left
 alone and the step is the way in's Model, so once signed in the person is
 where they were going. `Fields.ts` is what the steps draw alike (the code's
 field, the alert and status lines). With mail off it is the form alone,
-as it was before mail. A new way in (a passkey) is a step, or a part of
-the form, added the same way. Two links name an address, and with mail
+as it was before mail. A passkey is a part of the form: where
+`GET /v1/sign-in` says `passkeys` and the browser can use one
+(`GetPasskeySupport`, asked only then), signing in (not sign-up, not a
+code's step) offers "Sign in with a passkey" below the password, which
+runs `SignInWithPasskey`: the challenge, the browser's sheet
+(`services/WebAuthn.ts`, on `@simplewebauthn/browser`) and the answer
+sent back, in one Command, so what the browser answers is never a
+message, a Model or a prop. Its failures are worded in `WayIn.ts`
+(`passkeySheetEnded`, `passkeyRefusal`); a sheet closed, timed out or
+with nothing for this site are one gentle line, since a browser tells a
+page none of them apart. Two links name an address, and with mail
 the form shows it filled in and read-only (`fixedEmail`, from
 `fixedEmailOf`), with "Use a different address", which goes to the way
 in's own form and leaves the link behind: an invitation's
@@ -324,6 +333,21 @@ environment) and Decline, each ended state in words, and for any other
 account "There is no invitation here for this account" with Sign out,
 which leaves the address as it is so the way in shows at the same link.
 With mail off it is the page that is not there.
+
+Passkeys in Settings: where the deployment offers them, the side list of
+`SettingsPage.ts` has "Your account", apart from the environment's and the
+workspace's sections, with Passkeys (`?section=passkeys`,
+`PasskeysSection.ts`): the person's own passkeys (`ListPasskeys`, tagged
+`PasskeysTag`; name, when added, and "Can sync" or "One device only" from
+the plugin's `deviceType`, never `backedUp`, which it does not keep up to
+date), "Add a passkey" with an optional name (empty, it is named for the
+browser and system, `domain/Passkey.ts`, `deviceName`), Rename, and Remove
+after a question that says the password still works. Adding runs the
+options, the browser's sheet and the passkey made in one Command
+(`AddPasskey`). A session over a day old is refused one
+(`SESSION_NOT_FRESH`): the section says "Sign in again to add a passkey"
+and signs out, which leaves the address, so the way in returns the person
+here. A browser that cannot make one is not offered to, and not told why.
 
 Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
@@ -347,7 +371,12 @@ query), on a screen (`pages/find/FindPage.ts`) that reads the address's
 text the same way before asking, and goes straight to one thing found,
 replacing itself in the history, or lists several by kind. `services/`
 holds the admin contract's client,
-the three sign-in endpoints the admin origin passes on, and `Failure`;
+the sign-in endpoints the admin origin passes on (a passkey's two among
+them, whose refusals it reads as `PasskeyRefused`), `WebAuthn` (the
+browser's sheet, signing in only), and `Failure`. The way in
+(`pages/signin/SignInPage.ts`) offers "Sign in with a passkey" where
+`GET /v1/operator-sign-in` says so and the browser can, and says of a
+tenant's passkey exactly what it says of one that did not verify;
 `components/` holds `Problem` (a list that could not be read, with a
 retry where nothing answered), `ReasonDialog` (the question before a
 change: what will and will not happen, the reason the log keeps, and for
@@ -574,6 +603,8 @@ tests set. The API, ingest and admin Workers all read that switch.
   sending again and a reset only where `GET /v1/sign-in` says `mail`
   (`pages/signin/`); a code and a password are `Schema.Redacted` from the
   moment the form is read, and the address may be in the address bar.
+  It offers passkeys only where `GET /v1/sign-in` says `passkeys` and the
+  browser can use one.
 - **Invitations.** Only with mail; the dashboard's screens are in
   "Inside the dashboard". A member whose role lets them
   (`WorkspaceRole`: an owner or an admin; this deployment has the
@@ -1484,6 +1515,17 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   Auth compares it with the `Origin` header and sets its cookie for the
   host it sees. Change that and sign-in from the dashboard fails with
   "Invalid origin".
+- **What a browser's passkey sheet answers stays in one Command.** It is
+  not a password, but it signs in for a few minutes, so it goes from the
+  browser service (`services/WebAuthn.ts`, in each app) straight into the
+  request inside the Command that asked for the challenge
+  (`SignInWithPasskey`, `AddPasskey`), and never into a message, a Model or
+  a prop, where the devtools would show it. A test gives the service a
+  stand-in; only the journeys see a real sheet, in Chrome with a virtual
+  authenticator (`Chrome.Page.addAuthenticator`), which belongs to that one
+  Chrome: a journey that needs a passkey is one browser throughout, and
+  signs out of the dashboard before it opens the control plane, since
+  locally its cookie reaches every port.
 - **A form in the dashboard is not controlled.** Its fields are read from
   the `submit` event's `entries`, so a scene test cannot type into one:
   test what a submission does with a `Story` and the form's message.
