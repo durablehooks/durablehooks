@@ -203,7 +203,7 @@ describe("what the Overview shows", () => {
       { _tag: "Setup", alone: true },
     ],
     [
-      "the steps, as before, while routing is not read",
+      "the steps, as before, when routing could not be read",
       "mine",
       never,
       false,
@@ -855,6 +855,22 @@ describe("the Overview of a local environment", () => {
           .toBeAbsent();
         open2.expect(steps).toBeAbsent();
         open2.expect(Locator.text("Requests received")).toExist();
+
+        // Before routing answers, neither the steps nor the screen: the
+        // steps would flash for routing that does not need them.
+        const open3 = yield* open(
+          { signIn: false, slug: "local", machine: null, api: null },
+          EnvironmentId.local,
+        );
+        open3
+          .loaded("activity", empty)
+          .loaded("failed", { items: [], next: null })
+          .loaded("presence", presence(null));
+        open3.expect(Locator.text("Send through dh listen")).toBeAbsent();
+        open3.expect(steps).toBeAbsent();
+        open3.expect(Locator.text("Send your first webhook")).toBeAbsent();
+        open3.expect(Locator.attr("data-slot", "loading")).toExist();
+        open3.keepPending("routing");
       }),
   );
 });

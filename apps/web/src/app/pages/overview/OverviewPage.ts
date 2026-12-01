@@ -661,9 +661,14 @@ export const OverviewPageNoDeps = Html.component({
           if (local === null) {
             return ordinary(activity, empty);
           }
-          // Who is listening, once presence has answered: until then
-          // nothing is said, rather than "not connected" for a moment.
-          if (AsyncResult.isInitial(h.queries.presence)) {
+          // Who is listening, and whether routing calls for a machine,
+          // once both have answered: until then nothing is said, rather
+          // than "not connected", or the steps routing does not need, for
+          // a moment.
+          if (
+            AsyncResult.isInitial(h.queries.presence) ||
+            AsyncResult.isInitial(h.queries.routing)
+          ) {
             return Loading(h);
           }
           const connection = Local.connectionOf(
