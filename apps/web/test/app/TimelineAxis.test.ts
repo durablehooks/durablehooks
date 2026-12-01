@@ -6,6 +6,9 @@
  * attempts that failed alike drawn as one bar.
  */
 import { describe, expect, test } from "bun:test";
+import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
+import type { Step } from "@durablehooks/delivery/domain/RequestTimeline";
+import { DateTime } from "effect";
 import * as Axis from "../../src/app/domain/TimelineAxis.ts";
 import { failedThenReplayed, retrying } from "./timelines.ts";
 
@@ -98,6 +101,44 @@ describe("TimelineAxis", () => {
     const lane = retrying().lanes[1];
     if (lane === undefined) throw new Error("no lane");
     expect(Axis.runs(lane.steps)).toEqual(lane.steps);
+  });
+
+  test("an attempt not sent never runs with ones that could not connect", () => {
+    const at = (millis: number) => DateTime.makeUnsafe(millis);
+    const attempt = (number: number, notSent: boolean): Step => ({
+      _tag: "Attempt",
+      attemptId: AttemptId.make(`att_01M8E3EC4TV8ZV9Y0EM9DK9${number}00`),
+      number,
+      startedAt: at(number * 60_000),
+      durationMillis: 3,
+      outcome: "Unreachable",
+      status: null,
+      url: "https://example.test/hooks",
+      ...(notSent ? { notSent: "Not sent: not a public address." } : {}),
+    });
+    const retry = (number: number): Step => ({
+      _tag: "Waited",
+      reason: "retry",
+      from: at(number * 60_000 + 3),
+      to: at((number + 1) * 60_000),
+    });
+    // Refused once, then three that could not connect.
+    const steps = [
+      attempt(1, true),
+      retry(1),
+      attempt(2, false),
+      retry(2),
+      attempt(3, false),
+      retry(3),
+      attempt(4, false),
+    ];
+    const drawn = Axis.runs(steps);
+    expect(drawn[0]).toEqual(steps[0]);
+    const run = drawn.find((step) => step._tag === "Run");
+    expect(run?._tag === "Run" && run.failedAs).toBe("Unreachable");
+    expect(
+      run?._tag === "Run" && run.attempts.map((each) => each.number),
+    ).toEqual([2, 3]);
   });
 
   test("a long lane does not fit the room until its run is one bar", () => {

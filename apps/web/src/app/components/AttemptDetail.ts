@@ -6,7 +6,7 @@
  * request's own headers, each with its value except a signature, which is
  * described (who made it, with which secret's last four) and never shown.
  * The headers forwarded from the request are named, with a way to the
- * Headers tab, not repeated.
+ * Headers tab for their values, which are not repeated.
  *
  * An attempt from before what it sent or its response's headers were kept
  * says so: "Not recorded for this attempt".
@@ -112,6 +112,7 @@ export const AttemptCard = <
   const { found } = options;
   const { attempt, lane } = found;
   const total = lane.attempts;
+  const where = Words.sentTo(lane, attempt);
   const ok = Words.succeeded(attempt);
   const ended = DateTime.addDuration(
     attempt.startedAt,
@@ -199,6 +200,18 @@ export const AttemptCard = <
             .children(
               Words.forwardedLine(detail.sent.forwarded.length),
               " ",
+              detail.sent.forwarded.length > 0 && [
+                h.span
+                  .attr("data-slot", "forwarded")
+                  .children(
+                    detail.sent.forwarded.map((name, index) =>
+                      h.span
+                        .key(name)
+                        .children(index > 0 && ", ", Code(h).children(name)),
+                    ),
+                  ),
+                "; ",
+              ],
               detail.sent.forwarded.length > 0 &&
                 h.button
                   .attrs({ type: "button" })
@@ -242,9 +255,9 @@ export const AttemptCard = <
             .children(
               fact(
                 "Sent to",
-                Code(h, { class: cn("break-all") }).children(
-                  attempt.url ?? lane.url,
-                ),
+                where === null
+                  ? NotRecorded(h)
+                  : Code(h, { class: cn("break-all") }).children(where),
               ),
               fact("Started", Format.moment(attempt.startedAt)),
               fact("Took", Words.length(attempt.durationMillis)).attr(

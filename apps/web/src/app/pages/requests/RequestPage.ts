@@ -335,6 +335,9 @@ export const RequestPageNoDeps = Html.component({
     // Read only once an attempt is chosen, by the address or by default.
     attempt: {
       query: GetAttempt,
+      // Another attempt chosen shows Loading, never the last one's answer
+      // under the new one's head.
+      dropPrevious: true,
       args: ({ props, queries }) => {
         const timeline = timelineOf(queries.timeline);
         if (timeline === undefined) return undefined;
@@ -626,13 +629,15 @@ export const RequestPageNoDeps = Html.component({
         );
     };
 
+    /** The checks the timeline has of it, in order. */
+    const recordedChecks =
+      timeline === undefined ? [] : Words.verifyOf(timeline).checks;
+
     /** Each check the timeline has of it, in order, step by step. */
     const everyCheck = (
       verification: NonNullable<RequestDetail["verification"]>,
     ) => {
-      const checks =
-        timeline === undefined ? [] : Words.verifyOf(timeline).checks;
-      if (checks.length === 0) {
+      if (recordedChecks.length === 0) {
         return [
           h.h3
             .class(cn("mb-2.5 text-xs font-medium text-muted-foreground"))
@@ -640,7 +645,12 @@ export const RequestPageNoDeps = Html.component({
           CheckSteps(h, verification.check),
         ];
       }
-      return h.ol.attr("aria-label", "Every check").children(
+      return checkList(recordedChecks);
+    };
+
+    /** Checks as the timeline has them, each step by step. */
+    const checkList = (checks: typeof recordedChecks) =>
+      h.ol.attr("aria-label", "Every check").children(
         checks.map((check, index) => {
           const checkedAs = check.verification;
           return h.li
@@ -674,7 +684,6 @@ export const RequestPageNoDeps = Html.component({
             );
         }),
       );
-    };
 
     /**
      * The Verify stage's detail: the verdict as a sentence, why it failed
@@ -794,8 +803,27 @@ export const RequestPageNoDeps = Html.component({
         );
     };
 
-    /** Verify, for a request that was not checked: why, and how to set it up. */
+    /**
+     * Verify, for a request with no verdict now. One checked before (held,
+     * then released because its source no longer verifies) lists those
+     * checks; one never checked says why, and how to set it up.
+     */
     const notVerified = (request: RequestDetail) => {
+      if (recordedChecks.length > 0 && timeline !== undefined) {
+        return Card(h, { class: cn("mb-4 overflow-hidden") })
+          .attr("data-slot", "checks")
+          .children(
+            CardHeader(h).children(
+              CardTitle(h).children("Verify"),
+              h.span
+                .class(cn("text-xs text-muted-foreground"))
+                .children(Words.verifyLine(Words.verifyOf(timeline))),
+            ),
+            h.div
+              .class(cn("p-4"))
+              .children(checkedAgain(), checkList(recordedChecks)),
+          );
+      }
       const source = request.source;
       const said = Words.notVerified(source);
       const [before = "", rest = ""] = said.text.split("{}");
@@ -837,6 +865,22 @@ export const RequestPageNoDeps = Html.component({
         );
     };
 
+    /**
+     * Where a destination sent it when it was routed there: as recorded,
+     * or, where it has moved since and nothing recorded the first, the
+     * address it is sent to now, said as that.
+     */
+    const routedTo = (address: Words.RoutedTo) =>
+      h.span.class(cn("flex min-w-0 items-baseline gap-1.5")).children(
+        address.now &&
+          h.span
+            .class(cn("shrink-0 text-xs text-muted-foreground"))
+            .children("now sent to"),
+        Code(h, { class: cn("truncate text-muted-foreground") })
+          .attr("title", address.url)
+          .children(address.url),
+      );
+
     /** The Route stage's detail: where routing sent it, or why nowhere. */
     const routeDetail = (request: RequestDetail, shown: TimelineData) => {
       const route = Words.routeOf(shown);
@@ -869,10 +913,7 @@ export const RequestPageNoDeps = Html.component({
                       h.span
                         .class(cn("font-medium"))
                         .children(destination.destination),
-                      lane !== undefined &&
-                        Code(h, { class: cn("truncate text-muted-foreground") })
-                          .attr("title", lane.url)
-                          .children(lane.url),
+                      lane !== undefined && routedTo(Words.routedTo(lane)),
                       h.span.class(cn("flex-1")),
                       h.span
                         .class(cn("text-xs text-muted-foreground"))
@@ -904,7 +945,9 @@ export const RequestPageNoDeps = Html.component({
                     h.p
                       .class(cn("mt-1 text-muted-foreground"))
                       .children(
-                        "Connect it to a destination and replay this request: it is delivered as if it had just arrived.",
+                        source === null
+                          ? "A replay would match no source either. Send a new webhook to a path that names a connected source."
+                          : "Connect it to a destination and replay this request: it is delivered as if it had just arrived.",
                       ),
                   route.state === "idle" &&
                     h.div.class(cn("mt-3")).children(seeConnections),
@@ -1163,7 +1206,22 @@ export const RequestPageNoDeps = Html.component({
                   choose,
                   sourcePage,
                   connections,
+                  replay: (lane: { readonly deliveryId: DeliveryId }) =>
+                    RequestPageMessage.ClickedReplayDelivery({
+                      deliveryId: lane.deliveryId,
+                    }),
+                  replaying: (lane: { readonly deliveryId: DeliveryId }) =>
+                    h.isRunning(ReplayDelivery, {
+                      deliveryId: lane.deliveryId,
+                    }),
                 };
+                // A lane with no attempt replays from its own row, so why
+                // that failed is said under the timeline.
+                const laneFailure = shown.lanes.find(
+                  (lane) =>
+                    lane.attempts === 0 &&
+                    model.deliveryError?.deliveryId === lane.deliveryId,
+                );
                 return [
                   Pipeline(h, options).key("pipeline"),
                   TimelineCard(h, {
@@ -1171,6 +1229,12 @@ export const RequestPageNoDeps = Html.component({
                     empty: nothingDelivered(request),
                     beside: Freshness(h, freshness),
                   }).key("timeline"),
+                  laneFailure !== undefined &&
+                    model.deliveryError !== null &&
+                    Hint(h, { tone: "destructive", class: cn("-mt-2 mb-4") })
+                      .key("lane-replay-failure")
+                      .attr("role", "alert")
+                      .children(model.deliveryError.message),
                 ];
               },
             }),

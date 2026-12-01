@@ -22,6 +22,7 @@ import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { DateTime, Duration } from "effect";
 import { cn } from "#lib/cn";
+import { Button } from "#ui/button";
 import { Card, CardHeader, CardTitle } from "#ui/card";
 import { Code } from "#ui/code";
 import { TextLink } from "#ui/link";
@@ -70,7 +71,22 @@ export interface TimelineOptions<Msg> {
   readonly sourcePage: string | null;
   /** Where connections are made. */
   readonly connections: string;
+  /**
+   * Replay for a delivery that ended with no attempt (a machine's no
+   * machine took): it has no attempt's detail to replay it from, so its
+   * lane offers it where it ended.
+   */
+  readonly replay: (lane: Lane) => Msg;
+  /** Whether a replay of the lane's delivery is under way. */
+  readonly replaying: (lane: Lane) => boolean;
 }
+
+/**
+ * Whether a lane's step is where it ended with nothing to choose, and so
+ * offers its own Replay: its last, of a failed lane with no attempt.
+ */
+const replayedFromLane = (lane: Lane, last: boolean): boolean =>
+  last && lane.attempts === 0 && lane.status === "failed";
 
 const isChosen = (chosen: Words.Choice, choice: Words.Choice): boolean =>
   chosen._tag === "Step"
@@ -87,6 +103,20 @@ const withCode = <M>(
     ? said.text
     : [before, Code(h).children(said.code), rest];
 };
+
+/** Replay for a lane that ended with no attempt, named for its delivery. */
+const ReplayLane = <M>(h: Html.H<M>, options: TimelineOptions<M>, lane: Lane) =>
+  Button(h, {
+    variant: "outline",
+    size: "sm",
+    loading: options.replaying(lane),
+    onPress: options.replay(lane),
+  })
+    .attrs({
+      "aria-label": `Replay the delivery to ${lane.destination}`,
+      "data-slot": "replay-lane",
+    })
+    .children("Replay");
 
 // The pipeline.
 
@@ -642,6 +672,11 @@ export const TimelineCard = <
             h.span
               .class(cn("sr-only"))
               .children(`${Words.endedLine(step)}. ${Words.endedText(step)}`),
+            replayedFromLane(lane, index === drawn.length - 1) &&
+              TrackLabel(h, {
+                left: after(at(step.at), 10),
+                class: cn("pointer-events-auto"),
+              }).children(ReplayLane(h, options, lane)),
           );
         case "Folded": {
           const from = Axis.place(axis, ms(step.from));
@@ -834,7 +869,10 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
                   .children(withCode(h, Words.notRouted(source)))
               : chooser(
                   { _tag: "Step", step: "route" },
-                  `Routed · ${Words.routeLine(route, source)}`,
+                  // Held, it was not routed: the line says so alone.
+                  route.state === "waiting"
+                    ? Words.routeLine(route, source)
+                    : `Routed · ${Words.routeLine(route, source)}`,
                 ),
           ),
       ),
@@ -929,6 +967,10 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
                   h.span
                     .class(cn("block text-muted-foreground"))
                     .children(Words.endedText(step)),
+                  replayedFromLane(each, index === each.steps.length - 1) &&
+                    h.span
+                      .class(cn("mt-1.5 block"))
+                      .children(ReplayLane(h, options, each)),
                 ),
               ),
           ];

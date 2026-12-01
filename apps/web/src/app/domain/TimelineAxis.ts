@@ -287,9 +287,14 @@ export type Drawn = Step | Run;
 /**
  * How an attempt failed, for telling whether two failed alike: its status
  * when it answered with anything but a success, else the kind of failure.
- * `null` for one that succeeded.
+ * One the dispatcher refused to send (`notSent`) is recorded as
+ * unreachable, and is kept apart from a destination that could not be
+ * reached. `null` for one that succeeded.
  */
 export const failedAs = (attempt: typeof AttemptStep.Type): string | null => {
+  if (attempt.notSent !== undefined) {
+    return "NotSent";
+  }
   if (attempt.outcome !== "Responded") {
     return attempt.outcome;
   }

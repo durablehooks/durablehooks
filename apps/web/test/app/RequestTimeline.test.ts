@@ -7,8 +7,9 @@
  * what choosing an attempt or a stage does, as stories.
  */
 import { describe, expect } from "bun:test";
-import type { Timeline } from "@durablehooks/api/Timeline";
-import type { RequestDetail } from "@durablehooks/api/Verdicts";
+import { Timeline, TimelineRequest } from "@durablehooks/api/Timeline";
+import { RequestDetail } from "@durablehooks/api/Verdicts";
+import type { Lane, Step } from "@durablehooks/delivery/domain/RequestTimeline";
 import { it } from "@durablehooks/testing/it";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Query, Router } from "@effect/ui";
@@ -24,8 +25,10 @@ import { GetTimeline } from "../../src/app/queries/GetTimeline.ts";
 import { AppRoute, type TimelineStep } from "../../src/app/routes.ts";
 import { deliveryId, environmentId, now, requestId } from "./fixtures.ts";
 import {
+  at,
   attemptId,
   billingAnswered,
+  checkedTimeline,
   failedThenReplayed,
   heldThenReleased,
   machine,
@@ -333,6 +336,10 @@ describe("an attempt's detail", () => {
             "The other 3 headers were forwarded as the sender sent them:",
           ),
         ).toExist();
+        // Named, so a header of the sender's we dropped is told apart.
+        s.expect(Locator.attr("data-slot", "forwarded")).toHaveText(
+          "content-type, user-agent, accept",
+        );
         s.expect(Locator.attr("data-slot", "not-recorded")).toBeAbsent();
         // The way to the Headers tab.
         s.click(HtmlLocator.role("button", { name: "see them under Headers" }));
@@ -382,6 +389,330 @@ describe("an attempt's detail", () => {
       s.expect(HtmlLocator.role("alert")).toHaveText(
         "This does not exist in this environment.",
       );
+    }),
+  );
+});
+
+/** `timeline` with billing's lane (the second) as `change` makes it. */
+const withBilling = (
+  timeline: Timeline,
+  change: (lane: Lane) => Lane,
+): Timeline =>
+  new Timeline({
+    ...timeline,
+    lanes: timeline.lanes.map((lane, index) =>
+      index === 1 ? change(lane) : lane,
+    ),
+  });
+
+/** Billing's first attempt from before its URL was kept, then moved. */
+const movedAfterAnOldAttempt = (moved: boolean) =>
+  withBilling(retrying(), (lane) => {
+    const [first, ...rest] = lane.steps;
+    if (first?._tag !== "Attempt") throw new Error("no attempt");
+    const retarget: ReadonlyArray<Step> = moved
+      ? [
+          {
+            _tag: "Retargeted",
+            at: at(10_000),
+            url: "https://new.acme.io/hooks",
+          },
+        ]
+      : [];
+    return {
+      ...lane,
+      url: moved ? "https://new.acme.io/hooks" : lane.url,
+      steps: [{ ...first, url: null }, ...retarget, ...rest],
+    };
+  });
+
+describe("where an attempt went", () => {
+  it.effect(
+    "one from before its URL was kept, moved since: not recorded, never the new address",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(movedAfterAnOldAttempt(true), {
+          search: { attempt: attemptId(2, 1) },
+        });
+        s.loaded("attempt", billingAnswered());
+        s.expect(
+          Locator.inside(
+            attemptCard,
+            Locator.attr("data-slot", "not-recorded"),
+          ),
+        ).toHaveCount(1);
+        s.expect(
+          Locator.inside(
+            attemptCard,
+            Locator.text("https://new.acme.io/hooks"),
+          ),
+        ).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "one from before its URL was kept, never moved: its lane's address",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(movedAfterAnOldAttempt(false), {
+          search: { attempt: attemptId(2, 1) },
+        });
+        s.loaded("attempt", billingAnswered());
+        s.expect(
+          Locator.inside(
+            attemptCard,
+            Locator.text("https://billing.acme.io/hooks"),
+          ),
+        ).toExist();
+        s.expect(
+          Locator.inside(
+            attemptCard,
+            Locator.attr("data-slot", "not-recorded"),
+          ),
+        ).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "another attempt chosen shows it loading, never the last one's answer",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(retrying());
+        s.loaded("attempt", billingAnswered());
+        s.expect(Locator.attr("data-slot", "response-status")).toHaveText(
+          "500 Internal Server Error",
+        );
+        s.props(props({ attempt: attemptId(1, 1) }));
+        s.expect(attemptCard).toHaveText(/Attempt 1 of 1 to api-prod/);
+        s.expect(Locator.attr("data-slot", "response-status")).toBeAbsent();
+        s.keepPending("attempt");
+      }),
+  );
+});
+
+describe("the Route stage's detail", () => {
+  const route = Locator.attr("data-slot", "route");
+
+  it.effect(
+    "a destination moved since says where it went as it arrived, as recorded",
+    () =>
+      Effect.gen(function* () {
+        const moved = withBilling(retrying(), (lane) => {
+          const [first, ...rest] = lane.steps;
+          return {
+            ...lane,
+            url: "https://new.acme.io/hooks",
+            steps: [
+              ...(first === undefined ? [] : [first]),
+              {
+                _tag: "Retargeted",
+                at: at(10_000),
+                url: "https://new.acme.io/hooks",
+              },
+              ...rest,
+            ],
+          };
+        });
+        const s = yield* open(moved, { search: { step: "route" } });
+        s.expect(
+          Locator.inside(route, Locator.attr("data-lane", "billing")),
+        ).toBeAbsent();
+        s.expect(route).toHaveText(/billinghttps:\/\/billing\.acme\.io\/hooks/);
+        s.expect(
+          Locator.inside(route, Locator.text("https://new.acme.io/hooks")),
+        ).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "moved before anything recorded where it went: said as where it is sent now",
+    () =>
+      Effect.gen(function* () {
+        const moved = withBilling(retrying(), (lane) => ({
+          ...lane,
+          url: "https://new.acme.io/hooks",
+          steps: [
+            {
+              _tag: "Retargeted",
+              at: at(10),
+              url: "https://new.acme.io/hooks",
+            },
+            ...lane.steps,
+          ],
+        }));
+        const s = yield* open(moved, { search: { step: "route" } });
+        s.expect(route).toHaveText(
+          /billingnow sent tohttps:\/\/new\.acme\.io\/hooks/,
+        );
+      }),
+  );
+
+  it.effect(
+    "a path that names no source is told to send a new webhook, not to replay",
+    () =>
+      Effect.gen(function* () {
+        const shown = unrouted();
+        const timeline = new Timeline({
+          ...shown,
+          request: new TimelineRequest({
+            ...shown.request,
+            path: "/",
+            source: null,
+          }),
+        });
+        const s = yield* open(timeline, {
+          request: new RequestDetail({
+            ...shopifyRequest(),
+            path: "/",
+            source: null,
+          }),
+        });
+        s.expect(route).toHaveText(
+          /Send a new webhook to a path that names a connected source/,
+        );
+        s.expect(
+          Locator.inside(route, Locator.text("replay this request")),
+        ).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "a named source routed nowhere is told to connect it and replay",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(unrouted(), { request: shopifyRequest() });
+        s.expect(route).toHaveText(
+          /Connect it to a destination and replay this request/,
+        );
+      }),
+  );
+});
+
+describe("the Verify stage's detail", () => {
+  it.effect(
+    "released because its source no longer verifies: no verdict now, every check it had",
+    () =>
+      Effect.gen(function* () {
+        const shown = checkedTimeline(verdict(failures.NoMatch));
+        const timeline = new Timeline({
+          ...shown,
+          stages: shown.stages.map((stage) =>
+            stage._tag === "Verify"
+              ? {
+                  ...stage,
+                  state: "done" as const,
+                  checks: [
+                    ...stage.checks,
+                    {
+                      at: at(60_000),
+                      kind: "again" as const,
+                      verification: null,
+                      outcome: "released" as const,
+                      by: null,
+                    },
+                  ],
+                }
+              : stage,
+          ),
+        });
+        const s = yield* open(timeline, {
+          request: checkedRequest(null),
+          search: { step: "verify" },
+        });
+        const checks = Locator.attr("data-slot", "checks");
+        s.expect(
+          Locator.inside(checks, Locator.attr("data-check", "arrival")),
+        ).toHaveText(/Checked on arrival/);
+        s.expect(
+          Locator.inside(checks, Locator.attr("data-check", "again")),
+        ).toHaveText(/released unchecked/);
+        s.expect(Locator.attr("data-slot", "not-verified-detail")).toBeAbsent();
+      }),
+  );
+
+  it.effect("never checked: not verified, and the way to set it up", () =>
+    Effect.gen(function* () {
+      const s = yield* open(unrouted(), {
+        request: shopifyRequest(),
+        search: { step: "verify" },
+      });
+      s.expect(Locator.attr("data-slot", "not-verified-detail")).toHaveText(
+        /Set up verification/,
+      );
+      s.expect(Locator.attr("data-slot", "checks")).toBeAbsent();
+    }),
+  );
+});
+
+describe("a delivery that ended with no attempt", () => {
+  /** A machine's delivery no machine took: no attempt to choose. */
+  const nobodyTookIt = () =>
+    withBilling(machine(), (lane) => ({
+      ...lane,
+      status: "failed",
+      attempts: 0,
+      steps: [
+        { _tag: "Waited", reason: "machine", from: at(0), to: at(60 * 60_000) },
+        {
+          _tag: "Ended",
+          at: at(60 * 60_000),
+          reason: "noMachineListening",
+          attempts: 0,
+        },
+      ],
+    }));
+
+  it.effect("is replayed from its lane, on the axis and on a phone", () =>
+    Effect.gen(function* () {
+      const s = yield* open(nobodyTookIt(), { request: checkedRequest(null) });
+      s.loaded("attempt", billingAnswered());
+      const replay = HtmlLocator.role("button", {
+        name: "Replay the delivery to kai-desktop",
+      });
+      s.expect(onPhone(replay)).toExist();
+      s.click(onAxis(replay)).expectExact(ReplayDelivery);
+      expect(s.pending[0]?.command.args).toMatchObject({
+        deliveryId: deliveryId(6),
+      });
+      s.expect(onAxis(replay)).toHaveAttribute("data-loading");
+      s.resolve(
+        ReplayDelivery,
+        RequestPageMessage.FailedReplayDelivery({
+          deliveryId: deliveryId(6),
+          message: "This does not exist in this environment.",
+        }),
+      );
+      s.expect(HtmlLocator.role("alert")).toHaveText(
+        "This does not exist in this environment.",
+      );
+    }),
+  );
+
+  it.effect(
+    "a lane with attempts replays from an attempt's detail instead",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(retrying());
+        s.loaded("attempt", billingAnswered());
+        s.expect(Locator.attr("data-slot", "replay-lane")).toBeAbsent();
+      }),
+  );
+});
+
+describe("on a phone, held", () => {
+  it.effect("Route says it is not routed, and can still be chosen", () =>
+    Effect.gen(function* () {
+      const s = yield* open(checkedTimeline(verdict(failures.NoMatch)), {
+        request: checkedRequest(verdict(failures.NoMatch)),
+      });
+      s.expect(
+        onPhone(
+          HtmlLocator.role("button", {
+            name: "Not routed until it passes a check",
+          }),
+        ),
+      ).toExist();
+      s.expect(onPhone(Locator.text("Routed ·"))).toBeAbsent();
     }),
   );
 });

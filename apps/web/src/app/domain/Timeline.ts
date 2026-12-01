@@ -610,6 +610,51 @@ export const findAttempt = (
   return undefined;
 };
 
+/**
+ * Where an attempt went: as it recorded. An attempt from before that was
+ * kept went to the lane's address unless the destination moved after it
+ * (a retarget, or attempts folded away, which may hide one): then where
+ * it went is not known, and `null`.
+ */
+export const sentTo = (lane: Lane, attempt: Attempt): string | null => {
+  if (attempt.url !== null) {
+    return attempt.url;
+  }
+  const index = lane.steps.findIndex(
+    (step) => step._tag === "Attempt" && step.attemptId === attempt.attemptId,
+  );
+  return lane.steps
+    .slice(index + 1)
+    .some((step) => step._tag === "Retargeted" || step._tag === "Folded")
+    ? null
+    : lane.url;
+};
+
+/** Where a lane's delivery was sent when it was routed, and whether that is only known as now. */
+export interface RoutedTo {
+  readonly url: string;
+  /** The address it is sent to now, since where it went first is not kept. */
+  readonly now: boolean;
+}
+
+/**
+ * Where a lane's delivery was sent when it was routed: its address, if it
+ * never moved; else what its first attempt before a move recorded; else
+ * only where it is sent now, said as that. A move is a retarget, or
+ * attempts folded away, which may hide one.
+ */
+export const routedTo = (lane: Lane): RoutedTo => {
+  for (const step of lane.steps) {
+    if (step._tag === "Retargeted" || step._tag === "Folded") {
+      return { url: lane.url, now: true };
+    }
+    if (step._tag === "Attempt" && step.url !== null) {
+      return { url: step.url, now: false };
+    }
+  }
+  return { url: lane.url, now: false };
+};
+
 /** How long the wait just before a step lasted, if one came just before. */
 export const waitBefore = (
   steps: ReadonlyArray<Step>,
