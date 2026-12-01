@@ -53,7 +53,6 @@ import { Filters, Pager } from "#ui/listing";
 import {
   DeliveryStatus,
   failureOf,
-  Freshness,
   Problem,
   Response,
 } from "../../components/Parts.ts";
@@ -438,14 +437,11 @@ export const DeliveriesPageNoDeps = Html.component({
         ),
     });
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Deliveries",
         description: "Each request, once per destination it was sent to.",
-        actions: [
-          search.before === undefined && Freshness(h, h.props.freshness),
-          replayButton,
-        ],
+        actions: replayButton,
       }),
       model.outcome !== null &&
         (model.outcome.error === null

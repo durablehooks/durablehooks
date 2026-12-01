@@ -31,12 +31,7 @@ import {
 } from "#ui/table";
 import { Filter } from "#ui/filter";
 import { Filters, Pager } from "#ui/listing";
-import {
-  DeliverySummary,
-  failureOf,
-  Freshness,
-  Problem,
-} from "../../components/Parts.ts";
+import { DeliverySummary, failureOf, Problem } from "../../components/Parts.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Format from "#lib/format";
@@ -216,11 +211,10 @@ export const RequestsPageNoDeps = Html.component({
             .children(Format.ago(now, item.receivedAt)),
         );
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Requests",
         description: "Every webhook this environment received, as it arrived.",
-        actions: search.before === undefined && Freshness(h, h.props.freshness),
       }),
       Filters(h).children(
         Filter(h, {

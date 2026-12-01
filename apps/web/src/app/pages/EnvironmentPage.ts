@@ -1,17 +1,21 @@
 /**
- * Everything that shows one environment: the bar across the top, the tabs,
- * and under them the screen the address names. It finds the environment
- * among the person's workspaces, and says so when it is not there. One an
- * operator suspended says so above every screen.
+ * Everything that shows one environment: the frame around it
+ * (`components/EnvironmentShell.ts`: the sidebar with the switchers and
+ * the screens' links, the strip across the top of the content), and in it
+ * the screen the address names. It finds the environment among the
+ * person's workspaces, and says so when it is not there. One an operator
+ * suspended says so above every screen. The links and their counts, and
+ * the screen's "Live" in the strip, are drawn here and passed to the frame,
+ * since this is what knows the route and reads the counts.
  *
  * It holds the environment's watcher (`services/Watcher.ts`) for as long
- * as the environment is shown, whichever tab is open: one socket per
+ * as the environment is shown, whichever screen is open: one socket per
  * environment, not one per list, closed when the environment is left or
  * the person signs out, since then this is no longer drawn. What the
  * watcher says becomes reads: a change makes everything it touches read
  * again through the queries' tags (`ReadAgain`), so filters, pages and
  * counts stay right, and how fresh that keeps the screens is passed to
- * each, for its "Live".
+ * each, and said as "Live" in the strip over a list that is kept so.
  *
  * It asks for one read at a time: a change that arrives while a read is
  * under way is read when that one lands (`FinishedReading`), because
@@ -21,7 +25,7 @@
  * page is Live (`unlessPushed` in `queries/tags.ts`): the change is
  * pushed, and read here, in turn.
  *
- * It holds the screens (and its own count, and the bar's presence) until
+ * It holds the screens (and its own count, and the sidebar's presence) until
  * the watcher says they may read (`ClearedToRead`): once the stream has
  * begun, or when it could not be had, or after a second at most
  * (`WatchRules.holdMillis`). What a screen read before the stream began
@@ -57,12 +61,13 @@ import { cn } from "#lib/cn";
 import { Badge } from "#ui/badge";
 import { Banner } from "#ui/banner";
 import { buttonVariants } from "#ui/button";
-import { TabNav, TabNavLink } from "#ui/nav";
+import * as Icons from "#ui/icons";
 import { Page } from "#ui/page";
+import { SidebarItem, SidebarSection } from "#ui/sidebar";
 import { Loading, State } from "#ui/state";
 import { Dot } from "#ui/status";
-import { EnvironmentBar } from "../components/EnvironmentBar.ts";
-import { failureOf, Problem } from "../components/Parts.ts";
+import { EnvironmentShell } from "../components/EnvironmentShell.ts";
+import { failureOf, Freshness, Problem } from "../components/Parts.ts";
 import * as Format from "#lib/format";
 import * as Local from "../domain/Local.ts";
 import { Viewer } from "../domain/Viewer.ts";
@@ -88,24 +93,49 @@ import { SettingsPage } from "./settings/SettingsPage.ts";
 import { SourcePage } from "./sources/SourcePage.ts";
 import { type Signal, Watcher } from "../services/Watcher.ts";
 
-const tabs = [
-  ["Overview", "Overview"],
-  ["Requests", "Requests"],
-  ["Deliveries", "Deliveries"],
-  ["Connections", "Connections"],
-  ["Settings", "Settings"],
+/**
+ * The screens in the sidebar, in its order, each with its icon. Settings
+ * is at its foot, apart. Slice 11 adds Issues here, after Deliveries, and
+ * slice 10 the saved views, as a section of their own after this one
+ * (`nav` below): neither is drawn until it lands.
+ */
+const screens = [
+  { tag: "Overview", icon: Icons.LayoutDashboard },
+  { tag: "Requests", icon: Icons.Inbox },
+  { tag: "Deliveries", icon: Icons.Send },
+  { tag: "Connections", icon: Icons.Route },
 ] as const;
 
 /**
- * The tab a route is under: a request's own page is under Requests, a
- * source's under Connections.
+ * The screen of the sidebar a route is under: a request's own page is
+ * under Requests, a source's under Connections.
  */
-const tabOf = (route: EnvironmentRoute): (typeof tabs)[number][0] =>
+const screenOf = (
+  route: EnvironmentRoute,
+): (typeof screens)[number]["tag"] | "Settings" =>
   route._tag === "Request"
     ? "Requests"
     : route._tag === "Source"
       ? "Connections"
       : route._tag;
+
+/**
+ * Whether the strip says how fresh the screen is kept: over the Overview,
+ * and over the first page of a list, which is what a change reaches. An
+ * older page of a list is not kept up to date, and a single thing's page
+ * says nothing of it.
+ */
+const saysFreshness = (route: EnvironmentRoute): boolean => {
+  switch (route._tag) {
+    case "Overview":
+      return true;
+    case "Requests":
+    case "Deliveries":
+      return route.search.before === undefined;
+    default:
+      return false;
+  }
+};
 
 /**
  * What the reads a change asks for say: which tags to read again, whether
@@ -433,32 +463,36 @@ export const EnvironmentPageNoDeps = Html.component({
           }
         : null;
 
-    const nav = TabNav(h, { label: "Environment" }).children(
-      tabs.map(([tag, label]) =>
-        TabNavLink(h, {
+    const current = screenOf(route);
+    const nav = SidebarSection(h).children(
+      screens.map(({ tag, icon }) =>
+        SidebarItem(h, {
           href: href(AppRoute[tag]({ params: { environmentId } })),
-          current: tabOf(route) === tag,
-        })
-          .key(tag)
-          .children(
-            label,
-            // A space of its own, or a screen reader hears "Deliveries40".
-            tag === "Deliveries" &&
-              failed !== undefined &&
-              failed.count > 0 && [
-                " ",
-                Badge(h, { variant: "count" }).children(
+          label: tag,
+          current: current === tag,
+          icon: icon(h),
+          // What is failed now, which a replay that delivers it takes
+          // away: not a window's failures.
+          trailing:
+            tag === "Deliveries" && failed !== undefined && failed.count > 0
+              ? Badge(h, { variant: "destructive" }).children(
                   `${Format.capped(failed)} failed`,
-                ),
-              ],
-          ),
+                )
+              : undefined,
+        }).key(tag),
       ),
     );
+    const settings = SidebarItem(h, {
+      href: href(AppRoute.Settings({ params: { environmentId } })),
+      label: "Settings",
+      current: current === "Settings",
+      icon: Icons.SlidersHorizontal(h),
+    });
 
     const screen = () => {
       // Held until the watcher says the screens may read.
       if (!model.open) {
-        return Page(h).children(Loading(h));
+        return Page(h, { width: "full" }).children(Loading(h));
       }
       // Keyed by the address without its search, so another request or tab
       // is a fresh screen and a new filter updates the one that is there.
@@ -519,7 +553,7 @@ export const EnvironmentPageNoDeps = Html.component({
      */
     const suspended = (environment: Environment) =>
       environment.suspendedAt !== null &&
-      Page(h, { class: cn("pb-0 max-md:pb-0") }).children(
+      Page(h, { width: "full", class: cn("pb-0 max-md:pb-0") }).children(
         Banner(h, { variant: "warning", class: cn("mb-0 items-start") })
           .attr("role", "status")
           .attr("data-slot", "suspended-banner")
@@ -540,27 +574,35 @@ export const EnvironmentPageNoDeps = Html.component({
           ),
       );
 
-    return h.div.class(cn("min-h-screen bg-background")).children(
-      h.header.children(
-        EnvironmentBar(h, {
-          props: { environmentId, viewer, places, now, held: !model.open },
-        }),
+    return EnvironmentShell(h, {
+      props: {
+        environmentId,
+        viewer,
+        places,
+        now,
+        held: !model.open,
+        path: AppRoute.printPath(route),
+      },
+      slots: {
         nav,
-      ),
-      h.main.children(
+        settings,
+        status: saysFreshness(route) && Freshness(h, freshness),
         // Every screen shows an address to post to: it waits for the API
         // to say where ingest is, so none is shown without its host.
-        AsyncResult.isInitial(h.queries.addresses)
-          ? Page(h).children(Loading(h))
+        content: AsyncResult.isInitial(h.queries.addresses)
+          ? Page(h, { width: "full" }).children(Loading(h))
           : local
             ? screen()
             : AsyncResult.match(h.queries.places, {
-                onInitial: () => Page(h).children(Loading(h)),
+                onInitial: () =>
+                  Page(h, { width: "full" }).children(Loading(h)),
                 onFailure: (failed) =>
-                  Page(h).children(Problem(h, failureOf(failed))),
+                  Page(h, { width: "full" }).children(
+                    Problem(h, failureOf(failed)),
+                  ),
                 onSuccess: () =>
                   here === undefined
-                    ? Page(h).children(
+                    ? Page(h, { width: "full" }).children(
                         State(h, {
                           alert: true,
                           title: "No such environment",
@@ -578,8 +620,8 @@ export const EnvironmentPageNoDeps = Html.component({
                       )
                     : [suspended(here.environment), screen()],
               }),
-      ),
-    );
+      },
+    });
   },
 });
 

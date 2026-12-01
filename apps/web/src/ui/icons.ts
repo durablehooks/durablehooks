@@ -364,3 +364,77 @@ export const Webhook = <M>(h: Html.H<M>, size = 17) =>
         "m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8",
       ),
     );
+
+// The sidebar's screens.
+
+export const LayoutDashboard = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.rect.attrs({ width: "7", height: "9", x: "3", y: "3", rx: "1" }),
+      h.rect.attrs({ width: "7", height: "5", x: "14", y: "3", rx: "1" }),
+      h.rect.attrs({ width: "7", height: "9", x: "14", y: "12", rx: "1" }),
+      h.rect.attrs({ width: "7", height: "5", x: "3", y: "16", rx: "1" }),
+    );
+
+export const Inbox = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.polyline.attr("points", "22 12 16 12 14 15 10 15 8 12 2 12"),
+      h.path.attr(
+        "d",
+        "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z",
+      ),
+    );
+
+export const Send = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr(
+        "d",
+        "M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z",
+      ),
+      h.path.attr("d", "m21.854 2.147-10.94 10.939"),
+    );
+
+export const Route = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.circle.attrs({ cx: "6", cy: "19", r: "3" }),
+      h.path.attr("d", "M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"),
+      h.circle.attrs({ cx: "18", cy: "5", r: "3" }),
+    );
+
+export const SlidersHorizontal = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr(
+        "d",
+        "M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4",
+      ),
+    );
+
+export const BookOpen = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr("d", "M12 7v14"),
+      h.path.attr(
+        "d",
+        "M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z",
+      ),
+    );
+
+/** Three lines: this opens a menu of where to go. */
+export const Menu = <M>(h: Html.H<M>, size = 18) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(h.path.attr("d", "M4 5h16M4 12h16M4 19h16"));
+
+/** A cross on Lucide's grid, the size of `Menu`: this closes what it opened. */
+export const X = <M>(h: Html.H<M>, size = 18) =>
+  h.svg.attrs(lucide(size)).children(h.path.attr("d", "M18 6 6 18M6 6l12 12"));

@@ -309,7 +309,7 @@ export const SettingsPageNoDeps = Html.component({
         }),
       );
 
-    return Page(h).children(
+    return Page(h, { width: "readable" }).children(
       PageHeader(h, { title: "Settings" }),
       h.div.class(cn("flex gap-8 max-md:flex-col max-md:gap-4")).children(
         h.div

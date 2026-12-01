@@ -1,9 +1,20 @@
 /**
- * The bar across the top of an environment: which workspace and which
- * environment this is, with a menu to switch each, the box that finds a
- * request by its identifier, and the account menu. It keeps which menu is
- * open and what the find box last said to itself, so the screen under it
- * holds none of that.
+ * The frame around an environment's screens: the sidebar down the left and
+ * the strip across the top of the content (`#ui/sidebar`). At the top of
+ * the sidebar, which workspace and which environment this is, with a menu
+ * to switch each; under them the screens, which the page passes in (`nav`
+ * and `settings`, since it knows the route and the counts), Docs, and the
+ * account menu at the foot. The strip holds the box that finds a request by
+ * its identifier and, at its end, what the page passes as `status` (the
+ * screen's "Live"). The screen itself is the page's too (`content`). It
+ * keeps which menu is open, what the find box last said to itself, and
+ * whether the folded sidebar is open on a narrow window, so the screens
+ * hold none of that.
+ *
+ * Below `md` the sidebar folds into a bar across the top: the mark, the
+ * switchers and the machine's status stay, and the rest opens under the
+ * bar's menu button. It is open for the address it was opened at
+ * (`navOpenAt`), so following any link closes it, with no message.
  *
  * The environment menu groups environments as the mockup does: "Hosted",
  * and "Linked from a machine" for those a machine has run `dh listen`
@@ -19,14 +30,14 @@
  * follow, named with their owner's name (never an address: the members
  * are read for it), then the shared environments a machine has linked.
  *
- * Beside the switchers, a local environment's bar says how its machine
- * stands, on every tab: its name and "online", when it last connected, or
- * "not connected". The words are read out when they change, and they
+ * Under the switchers, a local environment's sidebar says how its machine
+ * stands, on every screen: its name and "online", when it last connected,
+ * or "not connected". The words are read out when they change, and they
  * change as soon as presence is read again, which the environment's
  * watcher asks for the moment a machine connects or leaves.
  *
  * A stack with sign-in off has one environment and no accounts, so there
- * the bar names it and offers nothing to switch to, and says beside it
+ * the sidebar names it and offers nothing to switch to, and says under it
  * how its machine stands: it is the local environment.
  */
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
@@ -45,6 +56,18 @@ import { Code } from "#ui/code";
 import * as Icons from "#ui/icons";
 import { InputGroup, InputIcon } from "#ui/input";
 import { MarkIcon, markVariants } from "#ui/logo";
+import {
+  Shell,
+  ShellMain,
+  ShellStrip,
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarHeader,
+  SidebarItem,
+  SidebarNav,
+  SidebarToggle,
+} from "#ui/sidebar";
 import {
   MenuGroup,
   MenuItem,
@@ -93,13 +116,13 @@ const environmentTone = (
 /** The menu's value for the person's own local environment before it is made. */
 const newLocal = "local:new";
 
-/** The menus of the bar. One is open at a time, or none. */
-const BarMenu = Schema.Literals(["workspaces", "environments", "account"]);
-type BarMenu = typeof BarMenu.Type;
+/** The menus of the sidebar. One is open at a time, or none. */
+const ShellMenu = Schema.Literals(["workspaces", "environments", "account"]);
+type ShellMenu = typeof ShellMenu.Type;
 
-export const EnvironmentBarMessage = UiSchema.TaggedEnum({
-  RequestedOpenMenu: { menu: BarMenu },
-  RequestedCloseMenu: { menu: BarMenu },
+export const EnvironmentShellMessage = UiSchema.TaggedEnum({
+  RequestedOpenMenu: { menu: ShellMenu },
+  RequestedCloseMenu: { menu: ShellMenu },
   ClickedSignOut: {},
   FailedSignOut: {},
   SubmittedFind: { text: Schema.String },
@@ -109,11 +132,13 @@ export const EnvironmentBarMessage = UiSchema.TaggedEnum({
   PickedNewLocal: {},
   OpenedLocal: { environmentId: EnvironmentId.EnvironmentId },
   FailedOpenLocal: { message: Schema.String },
+  /** Pressed the folded sidebar's menu button, on a narrow window. */
+  ClickedSidebarToggle: {},
 });
-type EnvironmentBarMessage = typeof EnvironmentBarMessage.Type;
+type EnvironmentShellMessage = typeof EnvironmentShellMessage.Type;
 
 export class SignOut extends Command.Service<SignOut>()("session/SignOut", {
-  success: Schema.Union([EnvironmentBarMessage, Component.Noop]),
+  success: Schema.Union([EnvironmentShellMessage, Component.Noop]),
   invalidates: () => [SessionTag],
 }) {
   static readonly layer = this.toLayer(
@@ -123,7 +148,7 @@ export class SignOut extends Command.Service<SignOut>()("session/SignOut", {
         signIn.signOut.pipe(
           Effect.match({
             onSuccess: () => Component.noop,
-            onFailure: () => EnvironmentBarMessage.FailedSignOut(),
+            onFailure: () => EnvironmentShellMessage.FailedSignOut(),
           }),
         );
     }),
@@ -141,7 +166,7 @@ export class FindRequest extends Command.Service<FindRequest>()(
       environmentId: EnvironmentId.EnvironmentId,
       id: Identifier.Identifier,
     },
-    success: EnvironmentBarMessage,
+    success: EnvironmentShellMessage,
     mode: "switch",
   },
 ) {
@@ -164,10 +189,10 @@ export class FindRequest extends Command.Service<FindRequest>()(
         return lookup.pipe(
           Effect.match({
             onSuccess: (requestId) =>
-              EnvironmentBarMessage.SucceededFind({ requestId }),
+              EnvironmentShellMessage.SucceededFind({ requestId }),
             onFailure: (error) => {
               const failure = Failure.from(error);
-              return EnvironmentBarMessage.FailedFind({
+              return EnvironmentShellMessage.FailedFind({
                 message:
                   failure.reason === "not-found"
                     ? Identifier.missing(id)
@@ -191,7 +216,7 @@ export class OpenLocal extends Command.Service<OpenLocal>()(
   "places/OpenLocal",
   {
     args: { workspaceId: WorkspaceId },
-    success: EnvironmentBarMessage,
+    success: EnvironmentShellMessage,
     invalidates: () => [PlacesTag],
     mode: "switch",
   },
@@ -203,11 +228,11 @@ export class OpenLocal extends Command.Service<OpenLocal>()(
         api.environments.local({ params: { workspaceId } }).pipe(
           Effect.match({
             onSuccess: (environment) =>
-              EnvironmentBarMessage.OpenedLocal({
+              EnvironmentShellMessage.OpenedLocal({
                 environmentId: environment.id,
               }),
             onFailure: (error) =>
-              EnvironmentBarMessage.FailedOpenLocal({
+              EnvironmentShellMessage.FailedOpenLocal({
                 message: Failure.from(error).message,
               }),
           }),
@@ -216,11 +241,22 @@ export class OpenLocal extends Command.Service<OpenLocal>()(
   ).pipe(Layer.provide(DashboardApi.layer));
 }
 
-/** The classes of a switcher's button. */
-const switcher = cn("h-7.5 gap-2 px-2 font-medium");
+/**
+ * The classes of a switcher's button: the width of the sidebar, its name
+ * at the start, from `md` up; on the folded bar, as narrow as its name.
+ */
+const switcher = cn(
+  "h-7.5 min-w-0 justify-start gap-2 px-2 font-medium md:w-full",
+);
 
-export const EnvironmentBarNoDeps = Html.component({
-  name: "EnvironmentBar",
+/** The classes of the name in a switcher's button: cut short where it must be. */
+const switcherName = cn("min-w-0 truncate max-md:max-w-32 max-sm:max-w-20");
+
+/** The element the folded sidebar's button opens. */
+const contentId = "environment-sidebar";
+
+export const EnvironmentShellNoDeps = Html.component({
+  name: "EnvironmentShell",
   props: Schema.Struct({
     environmentId: EnvironmentId.EnvironmentId,
     viewer: Viewer,
@@ -237,15 +273,29 @@ export const EnvironmentBarNoDeps = Html.component({
      * between would be missed.
      */
     held: Schema.Boolean,
+    /**
+     * The address shown, without its search: the folded sidebar is open
+     * only at the address it was opened at.
+     */
+    path: Schema.String,
   }),
   model: Schema.Struct({
-    menu: Schema.NullOr(BarMenu),
+    menu: Schema.NullOr(ShellMenu),
     /** What the find box said about the identifier it was last given. */
     findError: Schema.NullOr(Schema.String),
     /** Why the person's own local environment could not be opened. */
     localError: Schema.NullOr(Schema.String),
+    /**
+     * Where the folded sidebar was opened, on a narrow window: open while
+     * that is the address shown, so moving to another screen closes it.
+     */
+    navOpenAt: Schema.NullOr(Schema.String),
   }),
-  message: EnvironmentBarMessage,
+  message: EnvironmentShellMessage,
+  // What the page draws inside the frame: the screens' links (`nav`, and
+  // `settings` at the foot), the screen's status at the end of the strip,
+  // and the screen itself.
+  slots: ["nav", "settings", "status", "content"],
   queries: {
     presence: {
       queryMany: GetPresence,
@@ -282,7 +332,12 @@ export const EnvironmentBarNoDeps = Html.component({
   // An open menu and an old complaint are not worth restoring.
   restore: false,
 }).make({
-  init: () => ({ menu: null, findError: null, localError: null }),
+  init: () => ({
+    menu: null,
+    findError: null,
+    localError: null,
+    navOpenAt: null,
+  }),
   update: {
     RequestedOpenMenu: ($, { menu }) => $.evolve({ menu }),
     // A menu that asks to close after another has opened is already closed.
@@ -331,6 +386,10 @@ export const EnvironmentBarNoDeps = Html.component({
         ).pipe(Command.asNoop),
       ),
     FailedOpenLocal: ($, { message }) => $.evolve({ localError: message }),
+    ClickedSidebarToggle: ($) =>
+      $.evolve({
+        navOpenAt: $.model.navOpenAt === $.props.path ? null : $.props.path,
+      }),
   },
   view: (h, model) => {
     const { environmentId, viewer, places, now } = h.props;
@@ -366,9 +425,9 @@ export const EnvironmentBarNoDeps = Html.component({
         .class(cn("text-lg font-light text-input"))
         .children("/");
 
-    /** One of the bar's menus: its button, and the popup the button opens. */
+    /** One of the sidebar's menus: its button, and the popup the button opens. */
     const barMenu = (
-      name: BarMenu,
+      name: ShellMenu,
       options: {
         readonly label: string;
         readonly items: ReadonlyArray<{
@@ -377,19 +436,20 @@ export const EnvironmentBarNoDeps = Html.component({
           readonly disabled?: boolean;
         }>;
         readonly align: "start" | "end";
+        readonly side?: "top" | "bottom" | undefined;
         readonly trigger: (
-          menu: Parameters<typeof MenuTrigger<EnvironmentBarMessage>>[1],
-        ) => View.Input<EnvironmentBarMessage>;
+          menu: Parameters<typeof MenuTrigger<EnvironmentShellMessage>>[1],
+        ) => View.Input<EnvironmentShellMessage>;
         readonly popup: (
-          menu: Parameters<typeof MenuItem<EnvironmentBarMessage>>[1] &
-            Parameters<typeof MenuLinkItem<EnvironmentBarMessage>>[1] &
-            Parameters<typeof MenuGroup<EnvironmentBarMessage>>[1] &
-            Parameters<typeof MenuLabel<EnvironmentBarMessage>>[1] &
-            Parameters<typeof MenuSeparator<EnvironmentBarMessage>>[1],
-        ) => View.Input<EnvironmentBarMessage>;
+          menu: Parameters<typeof MenuItem<EnvironmentShellMessage>>[1] &
+            Parameters<typeof MenuLinkItem<EnvironmentShellMessage>>[1] &
+            Parameters<typeof MenuGroup<EnvironmentShellMessage>>[1] &
+            Parameters<typeof MenuLabel<EnvironmentShellMessage>>[1] &
+            Parameters<typeof MenuSeparator<EnvironmentShellMessage>>[1],
+        ) => View.Input<EnvironmentShellMessage>;
         readonly onPicked?: (
           value: string,
-        ) => EnvironmentBarMessage | undefined;
+        ) => EnvironmentShellMessage | undefined;
       },
     ) =>
       Menu(h, {
@@ -398,15 +458,16 @@ export const EnvironmentBarNoDeps = Html.component({
           open: model.menu === name,
           items: options.items,
           align: options.align,
+          side: options.side ?? "bottom",
           sideOffset: 6,
           // The page stays as it is behind an open menu.
           modal: false,
         },
         onEmit: {
           RequestedOpen: () =>
-            EnvironmentBarMessage.RequestedOpenMenu({ menu: name }),
+            EnvironmentShellMessage.RequestedOpenMenu({ menu: name }),
           RequestedClose: () =>
-            EnvironmentBarMessage.RequestedCloseMenu({ menu: name }),
+            EnvironmentShellMessage.RequestedCloseMenu({ menu: name }),
           Picked: ({ value }) => options.onPicked?.(value),
           Highlighted: () => undefined,
           RequestedQuery: () => undefined,
@@ -489,7 +550,8 @@ export const EnvironmentBarNoDeps = Html.component({
           : undefined;
 
     /**
-     * The bar's compact form of it, on every tab. A region whose words are
+     * The sidebar's compact form of it, under the switchers, on every
+     * screen, and on the folded bar too. A region whose words are
      * read out when they change: it is there from the start, empty until
      * presence answers, so the first answer is read out too. On a phone
      * the machine's name is cut shorter, and the words stay: a dot alone
@@ -504,7 +566,7 @@ export const EnvironmentBarNoDeps = Html.component({
         })
         .class(
           cn(
-            "flex min-w-0 items-center gap-2 text-xs font-normal text-faint-foreground",
+            "flex min-w-0 items-center gap-2 px-2 text-xs font-normal text-faint-foreground",
           ),
         )
         .children(
@@ -536,9 +598,8 @@ export const EnvironmentBarNoDeps = Html.component({
             .attr("aria-label", `Workspace: ${here.place.workspace.name}`)
             .children(
               Avatar(h, { kind: "workspace" }),
-              h.span
-                .class(cn("max-w-40 truncate max-sm:max-w-20"))
-                .children(here.place.workspace.name),
+              h.span.class(switcherName).children(here.place.workspace.name),
+              h.span.class(cn("flex-1 max-md:hidden")),
               Icons.Chevrons(h),
             ),
         popup: (menu) =>
@@ -569,7 +630,7 @@ export const EnvironmentBarNoDeps = Html.component({
                   );
           }),
       }),
-      slash(),
+      slash().class(cn("md:hidden")),
       barMenu("environments", {
         label: "Environments",
         align: "start",
@@ -589,7 +650,7 @@ export const EnvironmentBarNoDeps = Html.component({
         ],
         onPicked: (value) =>
           value === newLocal
-            ? EnvironmentBarMessage.PickedNewLocal()
+            ? EnvironmentShellMessage.PickedNewLocal()
             : undefined,
         trigger: (menu) =>
           MenuTrigger(h, menu, { variant: "ghost", class: switcher })
@@ -601,9 +662,7 @@ export const EnvironmentBarNoDeps = Html.component({
                   linkOf(here.environment),
                 ),
               }),
-              h.span
-                .class(cn("max-w-40 truncate max-sm:max-w-20"))
-                .children(here.environment.name),
+              h.span.class(switcherName).children(here.environment.name),
               ownerOf(here.environment) !== undefined &&
                 h.span
                   .class(
@@ -612,6 +671,7 @@ export const EnvironmentBarNoDeps = Html.component({
                     ),
                   )
                   .children(ownerOf(here.environment)),
+              h.span.class(cn("flex-1 max-md:hidden")),
               Icons.Chevrons(h),
             ),
         popup: (menu) => {
@@ -701,28 +761,36 @@ export const EnvironmentBarNoDeps = Html.component({
           ];
         },
       }),
-      shownConnection !== undefined && connectionStatus(shownConnection),
     ];
 
     const account =
       viewer._tag === "SignedIn" &&
       barMenu("account", {
         label: "Account",
-        align: "end",
+        align: "start",
+        // At the foot of the window, the menu opens upwards.
+        side: "top",
         items: [{ value: "sign-out", label: "Sign out" }],
         onPicked: (value) =>
           value === "sign-out"
-            ? EnvironmentBarMessage.ClickedSignOut()
+            ? EnvironmentShellMessage.ClickedSignOut()
             : undefined,
         trigger: (menu) =>
-          menu
-            .trigger({
-              element: h.button.class(
-                avatarVariants({ kind: "person", class: cn("size-6.5") }),
-              ),
-            })
+          MenuTrigger(h, menu, {
+            variant: "ghost",
+            class: cn("h-9 w-full justify-start gap-2.5 px-2 font-normal"),
+          })
             .attr("aria-label", `Account: ${viewer.person.email}`)
-            .children(Format.initials(viewer.person.name)),
+            .children(
+              h.span
+                .attr("aria-hidden", "true")
+                .class(avatarVariants({ kind: "person" }))
+                .children(Format.initials(viewer.person.name)),
+              h.span
+                .class(cn("min-w-0 flex-1 truncate text-left"))
+                .children(viewer.person.name),
+              Icons.Chevrons(h),
+            ),
         popup: (menu) => [
           h.div
             .class(cn("px-2 py-1.5"))
@@ -737,41 +805,85 @@ export const EnvironmentBarNoDeps = Html.component({
         ],
       });
 
-    return h.div.children(
-      h.div
-        .class(
-          cn("flex h-13 items-center gap-2.5 px-5 max-sm:gap-1.5 max-sm:px-4"),
-        )
-        .children(
-          // On a phone the bar opens with the workspace: the mark and the
-          // slash after it make room for the two names.
-          h.a
-            .class(markVariants({ class: cn("max-sm:hidden") }))
-            .attrs({ href: overview(environmentId), "aria-label": "Overview" })
-            .children(MarkIcon(h)),
-          slash().class(cn("max-sm:hidden")),
-          switchers,
-          viewer._tag !== "SignedIn" &&
-            h.span
-              .class(cn("flex items-center gap-2 px-2 font-medium"))
+    const open = model.navOpenAt !== null && model.navOpenAt === h.props.path;
+
+    return Shell(h).children(
+      Sidebar(h).children(
+        SidebarHeader(h).children(
+          h.div
+            .class(cn("flex min-w-0 items-center gap-2 max-sm:gap-1.5"))
+            .children(
+              h.a
+                .class(markVariants({ class: cn("md:ml-1") }))
+                .attrs({
+                  href: overview(environmentId),
+                  "aria-label": "Overview",
+                })
+                .children(MarkIcon(h)),
+              // From `md` up the two switchers are one under the other,
+              // beside the mark; folded, they are a row with a slash.
+              h.div
+                .class(
+                  cn(
+                    "flex min-w-0 flex-1 flex-col gap-0.5 max-md:flex-row max-md:items-center max-md:gap-1",
+                  ),
+                )
+                .children(
+                  switchers,
+                  viewer._tag !== "SignedIn" &&
+                    h.span
+                      .class(
+                        cn("flex min-w-0 items-center gap-2 px-2 font-medium"),
+                      )
+                      .children(
+                        Dot(h, { tone: "warning" }),
+                        "local",
+                        Badge(h).children("Sign-in off"),
+                      ),
+                ),
+              SidebarToggle(h, {
+                open,
+                controls: contentId,
+                onPress: EnvironmentShellMessage.ClickedSidebarToggle(),
+              }),
+            ),
+          shownConnection !== undefined && connectionStatus(shownConnection),
+          model.localError !== null &&
+            h.p
+              .class(cn("px-2 text-xs text-destructive"))
+              .attr("role", "alert")
               .children(
-                Dot(h, { tone: "warning" }),
-                "local",
-                Badge(h).children("Sign-in off"),
-                shownConnection !== undefined &&
-                  connectionStatus(shownConnection),
+                `Your local environment could not be opened. ${model.localError}`,
               ),
-          h.span.class(cn("flex-1")),
+        ),
+        SidebarContent(h, { id: contentId, open }).children(
+          SidebarNav(h, { label: "Environment", class: cn("flex-1") }).children(
+            h.slots.nav,
+            SidebarFooter(h).children(
+              h.slots.settings,
+              SidebarItem(h, {
+                href: "/docs",
+                label: "Docs",
+                icon: Icons.BookOpen(h),
+                external: true,
+              }),
+            ),
+          ),
+          account,
+        ),
+      ),
+      ShellMain(h).children(
+        ShellStrip(h).children(
           h.form
-            .class(cn("w-60 max-md:hidden"))
+            .class(cn("w-full max-w-md min-w-0"))
             .attr("role", "search")
             .on("submit", ({ entries }) =>
-              EnvironmentBarMessage.SubmittedFind({
+              EnvironmentShellMessage.SubmittedFind({
                 text: field(entries, "id"),
               }),
             )
             .children(
-              InputGroup(h, { class: cn("h-7.5 shadow-none") }).children(
+              InputGroup(h, { class: cn("h-8 shadow-none") }).children(
                 InputIcon(h).children(Icons.Search(h)),
                 h.input
                   .class(
@@ -789,33 +901,21 @@ export const EnvironmentBarNoDeps = Html.component({
                   }),
               ),
             ),
-          h.a
-            .class(
-              cn(
-                "text-muted-foreground no-underline transition-colors duration-150 hover:text-foreground max-md:hidden",
-              ),
-            )
-            .attrs({ href: "/docs", target: "_blank", rel: "noreferrer" })
-            .children("Docs"),
-          account,
+          h.span.class(cn("flex-1")),
+          h.div.class(cn("shrink-0")).children(h.slots.status),
         ),
-      model.findError !== null &&
-        h.p
-          .class(cn("px-5 pb-2 text-right text-xs text-destructive"))
-          .attr("role", "alert")
-          .children(model.findError),
-      model.localError !== null &&
-        h.p
-          .class(cn("px-5 pb-2 text-xs text-destructive"))
-          .attr("role", "alert")
-          .children(
-            `Your local environment could not be opened. ${model.localError}`,
-          ),
+        model.findError !== null &&
+          h.p
+            .class(cn("px-8 pt-2 text-xs text-destructive max-md:px-4"))
+            .attr("role", "alert")
+            .children(model.findError),
+        h.main.children(h.slots.content),
+      ),
     );
   },
 });
 
-export const EnvironmentBar = EnvironmentBarNoDeps.pipe(
+export const EnvironmentShell = EnvironmentShellNoDeps.pipe(
   Component.provide([
     SignOut.layer,
     FindRequest.layer,

@@ -16,10 +16,10 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { Effect, Schema } from "effect";
 import {
-  EnvironmentBarMessage,
-  EnvironmentBarNoDeps,
+  EnvironmentShellMessage,
+  EnvironmentShellNoDeps,
   OpenLocal,
-} from "../../src/app/components/EnvironmentBar.ts";
+} from "../../src/app/components/EnvironmentShell.ts";
 import * as Local from "../../src/app/domain/Local.ts";
 import { Viewer } from "../../src/app/domain/Viewer.ts";
 import { OverviewPageNoDeps } from "../../src/app/pages/overview/OverviewPage.ts";
@@ -399,16 +399,22 @@ describe("the environment menu", () => {
     members?: ReadonlyArray<typeof tomas>,
   ) =>
     Effect.map(
-      HtmlScene.make(EnvironmentBarNoDeps, {
+      HtmlScene.make(EnvironmentShellNoDeps, {
         environmentId,
         viewer: signedIn,
         places: [{ workspace: workspace(), environments }],
         now,
         held: false,
+        path: "/env",
       }),
       (s) =>
         s.given(
-          { menu: "environments", findError: null, localError: null },
+          {
+            menu: "environments",
+            findError: null,
+            localError: null,
+            navOpenAt: null,
+          },
           {
             presence: answers.map((answer) => ({
               args: {
@@ -515,12 +521,13 @@ describe("the bar's status", () => {
     shown: string,
     environments: ReadonlyArray<ReturnType<typeof environment>>,
   ) =>
-    HtmlScene.make(EnvironmentBarNoDeps, {
+    HtmlScene.make(EnvironmentShellNoDeps, {
       environmentId: EnvironmentId.EnvironmentId.make(shown),
       viewer: signedIn,
       places: [{ workspace: workspace(), environments }],
       now,
       held: false,
+      path: "/env",
     });
   const status = HtmlLocator.role("status");
 
@@ -557,12 +564,13 @@ describe("the bar's status", () => {
 
   it.effect("with sign-in off: the stack's environment is the local one", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(EnvironmentBarNoDeps, {
+      const s = yield* HtmlScene.make(EnvironmentShellNoDeps, {
         environmentId: EnvironmentId.local,
         viewer: Viewer.Local(),
         places: [],
         now,
         held: false,
+        path: "/env",
       });
       s.loaded(
         "presence",
@@ -577,15 +585,18 @@ describe("the bar's status", () => {
 describe("picking it before it exists", () => {
   it.effect("makes it, for this workspace, and opens it", () =>
     Effect.gen(function* () {
-      const story = yield* Story.make(EnvironmentBarNoDeps, {
+      const story = yield* Story.make(EnvironmentShellNoDeps, {
         environmentId,
         viewer: signedIn,
         places: [{ workspace: workspace(), environments: [production] }],
         now,
         held: false,
+        path: "/env",
       });
       story.keepPending("presence");
-      story.send(EnvironmentBarMessage.PickedNewLocal()).expectExact(OpenLocal);
+      story
+        .send(EnvironmentShellMessage.PickedNewLocal())
+        .expectExact(OpenLocal);
       expect(story.pending[0]?.command.args).toEqual({
         workspaceId: workspace().id,
       });
@@ -593,7 +604,7 @@ describe("picking it before it exists", () => {
       story
         .resolve(
           OpenLocal,
-          EnvironmentBarMessage.OpenedLocal({
+          EnvironmentShellMessage.OpenedLocal({
             environmentId: EnvironmentId.EnvironmentId.make(mineId),
           }),
         )
@@ -615,23 +626,27 @@ describe("picking it before it exists", () => {
         places: [{ workspace: workspace(), environments: [production] }],
         now,
         held: false,
+        path: "/env",
       };
-      const story = yield* Story.make(EnvironmentBarNoDeps, props);
+      const story = yield* Story.make(EnvironmentShellNoDeps, props);
       story.keepPending("presence");
-      story.send(EnvironmentBarMessage.PickedNewLocal()).expectExact(OpenLocal);
+      story
+        .send(EnvironmentShellMessage.PickedNewLocal())
+        .expectExact(OpenLocal);
       story.resolve(
         OpenLocal,
-        EnvironmentBarMessage.FailedOpenLocal({
+        EnvironmentShellMessage.FailedOpenLocal({
           message: "Nothing answered. Try again.",
         }),
       );
       expect(story.model.localError).toBe("Nothing answered. Try again.");
 
-      const s = yield* HtmlScene.make(EnvironmentBarNoDeps, props);
+      const s = yield* HtmlScene.make(EnvironmentShellNoDeps, props);
       s.given({
         menu: null,
         findError: null,
         localError: story.model.localError,
+        navOpenAt: null,
       });
       s.keepPending("presence");
       s.expect(HtmlLocator.role("alert")).toHaveText(

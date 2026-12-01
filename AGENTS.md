@@ -507,9 +507,27 @@ frames and closes lead to, and every timing of how fresh the screens are
 kept; `Local.ts` is whose a local environment is, how its machine stands,
 and every command the Overview prints to connect one); `components/` what
 screens share that knows about webhooks (a delivery's status, a list's
-filter, `ConnectMachine.ts`'s steps);
+filter, `ConnectMachine.ts`'s steps, and `EnvironmentShell.ts`, the
+frame around an environment's screens);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
+
+An environment's screens are drawn in one frame (`EnvironmentPage.ts`, on
+`#ui/sidebar`): a sidebar down the left, with the mark and the workspace
+and environment switchers at its top (and under them how a local
+environment's machine stands), the screens (Overview, Requests,
+Deliveries with what is failed now, Connections), and at its foot
+Settings, Docs and the account menu; and over the content a thin strip,
+with the find-a-request box at its start and the screen's "Live" at its
+end. `EnvironmentShell.ts` keeps the menus, the find box and the folded
+sidebar's state, and takes the links, the "Live" and the screen from the
+page in slots, since the page knows the route and reads the counts.
+Below `md` the sidebar folds into a bar across the top: the mark, the
+switchers and the machine's status stay, and the rest opens under its
+menu button, closing at the next address. Screens beside the sidebar run
+the content's width (`Page`'s `width: "full"`); Settings keeps a readable
+width (`"readable"`). `Page` with no width is the centred column, which
+the control plane still uses.
 
 Product analytics and errors go to PostHog, from the dashboard only
 (never the site, the docs or the control plane). `App.ts` alone tells the
@@ -534,7 +552,7 @@ it provides `Analytics.none`, as the tests do.
 
 Of signatures (docs/signatures.md, "The dashboard"): a source has a screen
 of its own, `pages/sources/SourcePage.ts` (`/env/:id/sources/:source`,
-under the Connections tab), with a section per thing a person does there,
+under Connections in the sidebar), with a section per thing a person does there,
 each a component that keeps what was done to itself
 (`SecretSection.ts`, `TestEventSection.ts`, `CheckHeldSection.ts`). A
 request's page has the Verification card; Connections has three sections,
@@ -1667,7 +1685,8 @@ site and the dashboard, and the linter holds every file to them.
 3. Write the component in `app/pages/`, in the folder its address names,
    with any command it runs, from the components of `#ui/*`. Export it
    twice: `XPageNoDeps` for tests, and `XPage` with its Layers provided.
-4. Show it from `EnvironmentPage.ts` (inside an environment) or `App.ts`.
+4. Show it from `EnvironmentPage.ts` (inside an environment, and in its
+   `screens` if the sidebar links to it) or `App.ts`.
 5. Test what it shows and asks for in `apps/web/test/app`.
 6. Check it running, as the next recipe says.
 
@@ -2254,7 +2273,7 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   `RequestTag` for a change that cannot say whose, or a read about more
   than `WatchRules.requestsNamedAtMost`). Nothing of an environment is read
   before its watcher's stream has begun: `EnvironmentPage` holds its
-  screens, its count and the bar's presence until the watcher says
+  screens, its count and the sidebar's presence until the watcher says
   `Ready` (at most `WatchRules.holdMillis`), marks everything stale while
   nothing shows it (`OpenScreens`), and then shows them, so each query is
   read once and no row written in between is missed. Their first reads
@@ -2296,10 +2315,12 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   invalidates nothing while it is true (`unlessPushed` in
   `queries/tags.ts`), since the change is pushed and read in turn. Give
   a new one the same.
-- **"Live" is said only while the socket is up.** Screens draw it with
-  `Freshness` (`components/Parts.ts`) from the `freshness` prop
-  `EnvironmentPage` passes them, never with `Live` from `#ui/status`
-  directly. A journey that waits for "Live" before it sends a webhook
+- **"Live" is said only while the socket is up.** `EnvironmentPage`
+  draws it in the strip over the Overview and over a list's newest page
+  (`saysFreshness`), with `Freshness` (`components/Parts.ts`), never with
+  `Live` from `#ui/status` directly; an older page of a list says
+  nothing, since nothing changes it. Screens still get the `freshness`
+  prop, for `pushed`. A journey that waits for "Live" before it sends a webhook
   proves the push: then nothing else would show it within a minute.
 - **A Worker that must name another's address is given it by the stack.**
   `alchemy.run.ts` binds the web Worker's `url` into the API Worker

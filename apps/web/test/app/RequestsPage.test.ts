@@ -57,43 +57,6 @@ describe("RequestsPage", () => {
       }),
   );
 
-  it.effect(
-    "says Live, with its pulse, only while what happens is pushed, and otherwise what is true",
-    () =>
-      Effect.gen(function* () {
-        const pushed = yield* open({}, "live");
-        pushed.loaded("routing", routing).loaded("page", {
-          items: [request(1)],
-          next: null,
-        });
-        pushed.expect(Locator.text("Live")).toExist();
-        pushed
-          .expect(Locator.attr("data-live", "true"))
-          .toHaveAttribute("aria-live", "polite");
-        pushed.expect(Locator.text("Refreshing")).toBeAbsent();
-
-        const polled = yield* open({}, "polling");
-        polled.loaded("routing", routing).loaded("page", {
-          items: [request(1)],
-          next: null,
-        });
-        polled.expect(Locator.text("Live")).toBeAbsent();
-        polled
-          .expect(Locator.attr("data-live", "false"))
-          .toHaveText("Refreshing every 5s");
-
-        const outdated = yield* open({}, "reload");
-        outdated.loaded("routing", routing).loaded("page", {
-          items: [request(1)],
-          next: null,
-        });
-        outdated.expect(Locator.text("Live")).toBeAbsent();
-        outdated
-          .expect(Locator.attr("data-live", "false"))
-          .toHaveText("Refreshing every 5s. Reload for live updates");
-      }),
-  );
-
   it.effect("lists each request with where its deliveries stand", () =>
     Effect.gen(function* () {
       const s = yield* open();
@@ -151,38 +114,34 @@ describe("RequestsPage", () => {
     }),
   );
 
-  it.effect(
-    "pages back from the newest, and says when a page is not live",
-    () =>
-      Effect.gen(function* () {
-        const first = yield* open();
-        first
-          .loaded("routing", routing)
-          .loaded("page", { items: [request(1)], next: requestId(1) });
+  it.effect("pages back from the newest, and comes back to it", () =>
+    Effect.gen(function* () {
+      const first = yield* open();
+      first
+        .loaded("routing", routing)
+        .loaded("page", { items: [request(1)], next: requestId(1) });
 
-        first.expect(Locator.text("Live")).toExist();
-        first
-          .expect(HtmlLocator.role("link", { name: "Older" }))
-          .toHaveAttribute(
-            "href",
-            `/env/${environmentId}/requests?before=${requestId(1)}`,
-          );
-        first.expect(HtmlLocator.role("link", { name: "Newest" })).toBeAbsent();
+      first
+        .expect(HtmlLocator.role("link", { name: "Older" }))
+        .toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests?before=${requestId(1)}`,
+        );
+      first.expect(HtmlLocator.role("link", { name: "Newest" })).toBeAbsent();
 
-        const second = yield* open({ before: requestId(1), source: "stripe" });
-        second
-          .loaded("routing", routing)
-          .loaded("page", { items: [request(2)], next: null });
+      const second = yield* open({ before: requestId(1), source: "stripe" });
+      second
+        .loaded("routing", routing)
+        .loaded("page", { items: [request(2)], next: null });
 
-        second.expect(Locator.text("Live")).toBeAbsent();
-        second
-          .expect(HtmlLocator.role("link", { name: "Newest" }))
-          .toHaveAttribute(
-            "href",
-            `/env/${environmentId}/requests?source=stripe`,
-          );
-        second.expect(HtmlLocator.role("link", { name: "Older" })).toBeAbsent();
-      }),
+      second
+        .expect(HtmlLocator.role("link", { name: "Newest" }))
+        .toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests?source=stripe`,
+        );
+      second.expect(HtmlLocator.role("link", { name: "Older" })).toBeAbsent();
+    }),
   );
 
   it.effect("says why a list is empty", () =>

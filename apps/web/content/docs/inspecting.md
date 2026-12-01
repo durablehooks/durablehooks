@@ -52,10 +52,10 @@ work on your app.
 
 ## Finding a request by id
 
-The field in the bar at the top of the dashboard, **Find a request by
+The field across the top of every screen, **Find a request by
 identifier**, opens a request from its id (`req_…`) or from one of its
 deliveries' ids (`dlv_…`), such as one your app logged from
-`x-durablehooks-delivery-id`. On a narrow window the field is not shown.
+`x-durablehooks-delivery-id`.
 
 ## The Overview
 

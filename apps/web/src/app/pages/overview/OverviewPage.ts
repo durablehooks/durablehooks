@@ -66,7 +66,6 @@ import { ReconnectPanel, SetupPanel } from "../../components/ConnectMachine.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
 import {
   failureOf,
-  Freshness,
   Problem,
   Response,
   stateTones,
@@ -628,11 +627,10 @@ export const OverviewPageNoDeps = Html.component({
         ),
     ];
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Overview",
         actions: [
-          Freshness(h, h.props.freshness),
           Segmented(h, { label: "Window" }).children(
             windows.map((each) =>
               SegmentedLink(h, {

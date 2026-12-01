@@ -526,7 +526,7 @@ export const ConnectionsPageNoDeps = Html.component({
           Card(h).children(connections(applied)),
         );
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Connections",
         description:

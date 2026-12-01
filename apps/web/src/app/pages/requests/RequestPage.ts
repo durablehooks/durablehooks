@@ -761,7 +761,7 @@ export const RequestPageNoDeps = Html.component({
         );
     };
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       Breadcrumb(h).children(
         BreadcrumbLink(h, { href: requests }).children("Requests"),
         BreadcrumbSeparator(h),

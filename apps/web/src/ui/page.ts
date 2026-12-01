@@ -9,11 +9,30 @@ interface ClassOption {
   readonly class?: string | undefined;
 }
 
-/** A screen's content, centred and no wider than a table reads well at. */
-export const Page = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
+/**
+ * How wide a screen's content runs. `column` centres it, no wider than a
+ * table reads well at, for a screen with the window to itself. Beside a
+ * sidebar (`sidebar.ts`) the content starts at the sidebar's edge: `full`
+ * runs it the whole width, for lists and figures, and `readable` keeps the
+ * column's width, for forms and prose.
+ */
+export type PageWidth = "column" | "full" | "readable";
+
+const widths: Record<PageWidth, string> = {
+  column: "mx-auto max-w-page px-6",
+  full: "px-8",
+  readable: "max-w-page px-8",
+};
+
+/** A screen's content, as wide as `width` says: a centred column unless told. */
+export const Page = <Msg>(
+  h: Html.H<Msg>,
+  options: ClassOption & { readonly width?: PageWidth | undefined } = {},
+) =>
   h.div.class(
     cn(
-      "mx-auto max-w-page px-6 pt-6 pb-10 max-md:px-4 max-md:pt-5 max-md:pb-8",
+      widths[options.width ?? "column"],
+      "pt-6 pb-10 max-md:px-4 max-md:pt-5 max-md:pb-8",
       options.class,
     ),
   );

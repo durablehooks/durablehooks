@@ -10,7 +10,7 @@
  * Replaying a delivery is one more attempt of that same delivery. The
  * Deliveries list replays the failed deliveries its destination and time
  * name, once the person has confirmed how many and where. The counts
- * beside the Deliveries tab and the Failed filter are of what is failed
+ * beside Deliveries in the sidebar and the Failed filter are of what is failed
  * now: once a replay delivers them, neither counts them.
  *
  * The stacks these journeys run on retry twice, a second apart
@@ -63,7 +63,7 @@ const linksShow = (
     { what, within: "20 seconds", every: "250 millis" },
   );
 
-/** A count beside the Deliveries tab or the Failed filter. */
+/** A count beside Deliveries in the sidebar or the Failed filter. */
 const counted = (text: string) =>
   /^(Deliveries \d+\+? failed|Failed \d+\+?)$/.test(text);
 
@@ -191,10 +191,10 @@ inChrome(
       const page = yield* Chrome.launch(chromePath);
       yield* page.navigate(`${down.dashboard}/deliveries?destination=app`);
       yield* page.says("Replay 2 failed", "20 seconds");
-      // Both are failed now: the tab and the filter count them.
+      // Both are failed now: the sidebar and the filter count them.
       yield* linksShow(
         page,
-        "the tab and the filter to count two failed",
+        "the sidebar and the filter to count two failed",
         (texts) =>
           texts.includes("Deliveries 2 failed") && texts.includes("Failed 2"),
       );
@@ -226,11 +226,11 @@ inChrome(
           every: "250 millis",
         },
       );
-      // Delivered, they are failed no longer: neither the tab nor the
+      // Delivered, they are failed no longer: neither the sidebar nor the
       // filter counts them.
       yield* linksShow(
         page,
-        "the tab and the filter to count nothing failed",
+        "the sidebar and the filter to count nothing failed",
         (texts) =>
           texts.includes("Deliveries") &&
           texts.includes("Failed") &&
