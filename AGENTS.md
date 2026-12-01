@@ -142,7 +142,8 @@ apps/          thin deployables: wiring only, no business rules
                  wires); where the control plane is, for its links, as
                  the stack binds it (`ControlPlane.ts`); and its cron
                  triggers (`Jobs.ts`: every five minutes, hourly, the
-                 daily digest), whose checks read the directory, the
+                 daily digest; the hourly also forgets threads 30 days
+                 old), whose checks read the directory, the
                  ledger, the operator log, the operators' list and the
                  canary with no operator behind them (`Checks.ts`);
                  and the `tail()` handler of every other Worker's
@@ -196,7 +197,11 @@ contexts/      bounded contexts: pure domain and use cases
                  or `alerts`) and its wording (`Wording.ts`); the ports
                  `Notices` (producers send, never failing) and `Slack`
                  (the notifier posts), and the notifier's use case,
-                 `Announcer`. The scheduled checks: what each finds
+                 `Announcer`. Which notices are threaded in Slack, and
+                 how (`Threading.ts`: the thread each replies in, the
+                 keys it is kept under, the line it adds to the
+                 thread's first message), and the threads kept, behind
+                 `Threads`. The scheduled checks: what each finds
                  (`Found.ts`), their rules and thresholds (`Checks.ts`),
                  when a finding is said again or is over (`Cooldown.ts`),
                  and `Alerting`, which says it, behind
@@ -217,7 +222,8 @@ adapters/      implementations of the contexts' ports
                  the operator log, sign-up and disabled accounts, and the
                  notifier's `notice_cooldowns`: the checks' rows,
                  `CooldownRepositoryD1.ts`, and the errors' rows,
-                 `ErrorCooldownsD1.ts`), and
+                 `ErrorCooldownsD1.ts`; and its `notice_threads`, the
+                 threads it keeps in Slack, `ThreadsD1.ts`), and
                  the Usage database, the ledger (`usageSchema.ts`,
                  `usage-migrations/`, `UsageDatabaseResource.ts`,
                  `LedgerRepositoryD1.ts`); usage's `Owners` port on the

@@ -150,6 +150,35 @@ describe("the roll-up", () => {
       }),
     );
   });
+
+  test("in an error's own thread, says only how many more times", () => {
+    const one = group("api", "HTTP 503", "PersistenceError: D1_ERROR", 142);
+    const message = messageOf(
+      new ErrorsRolledUp({
+        groups: [one],
+        more: 0,
+        at,
+        thread: "error:0123456789abcdef",
+      }),
+      Facts.none,
+    );
+    expect(message.text).toBe(
+      "Still happening: 142 more times in the last hour",
+    );
+    expect(message.text).not.toContain("PersistenceError");
+    // Several in one thread (a flood's) are listed, as at the top level.
+    expect(
+      messageOf(
+        new ErrorsRolledUp({
+          groups: [one, group("api", "HTTP 500", "TypeError: x", 2)],
+          more: 0,
+          at,
+          thread: "error:0123456789abcdef",
+        }),
+        Facts.none,
+      ).text,
+    ).toStartWith("Still happening in the last hour: api HTTP 503");
+  });
 });
 
 describe("the channel", () => {

@@ -15,10 +15,12 @@
  * lookups (`DirectoryFacts.ts`: a creator's workspaces, an environment
  * and its workspace, a person's address, an API key's environment) and its
  * checks (accounts made by domain, how many there are, the operator log),
- * and for one table of its own, `notice_cooldowns`, what it has said of
- * each thing its checks found. And the stack gives it the control plane's
- * address (`ControlPlane.ts`), so a notice of what an operator did links
- * to it.
+ * and for two tables of its own: `notice_cooldowns`, what it has said of
+ * each thing its checks found and of each error, and `notice_threads`,
+ * the threads it keeps in Slack (`ThreadsD1.ts`), so a notice can reply
+ * under the one before it and edit it. And the stack gives it the control
+ * plane's address (`ControlPlane.ts`), so a notice of what an operator did
+ * links to it.
  *
  * Its scheduled jobs (`Jobs.ts`, cron triggers in UTC) read more:
  *
@@ -56,6 +58,7 @@ import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
 import * as CooldownRepositoryD1 from "@durablehooks/d1/CooldownRepositoryD1";
 import * as ErrorCooldownsD1 from "@durablehooks/d1/ErrorCooldownsD1";
+import * as ThreadsD1 from "@durablehooks/d1/ThreadsD1";
 import * as EnvironmentRepositoryD1 from "@durablehooks/d1/EnvironmentRepositoryD1";
 import * as LedgerRepositoryD1 from "@durablehooks/d1/LedgerRepositoryD1";
 import * as OperatorLogRepositoryD1 from "@durablehooks/d1/OperatorLogRepositoryD1";
@@ -68,6 +71,7 @@ import { Alerting } from "@durablehooks/notices/application/Alerting";
 import { Announcer } from "@durablehooks/notices/application/Announcer";
 import { ErrorAlerts } from "@durablehooks/notices/application/ErrorAlerts";
 import { Notices } from "@durablehooks/notices/application/Notices";
+import type { Threads } from "@durablehooks/notices/application/Threads";
 import { NoticeQueue } from "@durablehooks/notices-queue/NoticeQueueResource";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
 import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
@@ -116,7 +120,7 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
     // What each Worker it hears errors from is called, bound by the stack.
     const workerNames = yield* WorkerNames.names;
 
-    // The directory, read only, and the notifier's own table. It never
+    // The directory, read only, and the notifier's own tables. It never
     // makes a workspace, so it is given no way to.
     const directory = Layer.mergeAll(
       WorkspaceRepositoryD1.layer({
@@ -129,6 +133,7 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
       OperatorLogRepositoryD1.layer,
       CooldownRepositoryD1.layer,
       ErrorCooldownsD1.layer,
+      ThreadsD1.layer,
     ).pipe(
       Layer.provide(Layer.succeed(ControlDatabase, control)),
       Layer.provide(SecureRandom.layerWebCrypto),
@@ -153,6 +158,7 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
       | WorkspaceDirectoryRepository
       | EnvironmentRepository
       | OperatorLogRepository
+      | Threads
     >().pipe(
       Effect.provide(
         Layer.mergeAll(

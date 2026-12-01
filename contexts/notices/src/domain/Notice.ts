@@ -296,7 +296,9 @@ export class NewErrors extends Schema.TaggedClass<NewErrors>()("NewErrors", {
 /**
  * Errors that kept happening after they were said: each with how many
  * times since it was last said, most first, and how many more there were
- * than are listed. Made by the notifier's hourly job.
+ * than are listed. Made by the notifier's hourly job, one for each thread
+ * its errors were first said in (`thread`, the key of that thread,
+ * `Threading.ts`), and one, with no thread, for those said in none.
  */
 export class ErrorsRolledUp extends Schema.TaggedClass<ErrorsRolledUp>()(
   "ErrorsRolledUp",
@@ -304,6 +306,8 @@ export class ErrorsRolledUp extends Schema.TaggedClass<ErrorsRolledUp>()(
     groups: Schema.Array(ErrorGroup),
     more: Count,
     at: Schema.DateTimeUtc,
+    /** The thread to reply in, by its key (`error:<signature>`). */
+    thread: Schema.optionalKey(Schema.NonEmptyString),
   },
 ) {}
 

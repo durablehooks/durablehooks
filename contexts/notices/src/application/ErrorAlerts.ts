@@ -14,10 +14,15 @@
  * some of its errors twice: counts are for reading at a glance, not
  * billing.
  *
- * **Roll-up.** Every signature counted since it was last said is posted in
- * one message, most first, and its count set back by as many as were
- * said. Slack not taking it leaves the counts as they are, for the next
- * hour. Rows silent for their cool-down are forgotten.
+ * **Roll-up.** Every signature counted since it was last said is posted,
+ * most first, as a reply in the thread it was first said in (one reply
+ * for each thread), and those with no thread kept in one message of their
+ * own. Each post that is taken sets its own counts back by as many as it
+ * said; one Slack does not take leaves its counts for the next hour, and
+ * the others go on. Slack takes about one message a second in a channel,
+ * so errors in many threads are that many posts, one after another. Rows
+ * silent for their cool-down are forgotten, and their threads with them,
+ * so the next time each is new and starts a thread of its own.
  */
 import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import { Clock, Context, DateTime, Effect, Layer } from "effect";
@@ -29,11 +34,54 @@ import {
   type NewPost,
   newPostsOf,
   rollUpOf,
+  signatureOfKey,
 } from "../domain/ErrorGroups.ts";
 import { ErrorsRolledUp, NewErrors } from "../domain/Notice.ts";
+import { errorKey } from "../domain/Threading.ts";
 import { Announcer } from "./Announcer.ts";
 import { ErrorCooldowns } from "./ErrorCooldowns.ts";
 import type { SlackUnavailable } from "./Slack.ts";
+import { type Thread, Threads } from "./Threads.ts";
+
+/** One roll-up post: the errors of one thread, or of none. */
+export interface RollUpPost {
+  /** The key of the thread it replies in, or null for a message of its own. */
+  readonly thread: string | null;
+  readonly groups: ReadonlyArray<ErrorGroup>;
+}
+
+/**
+ * The roll-up's posts: one for each first message the still-happening
+ * errors were said under, replying in it (a flood said several under one),
+ * and one of those said under none, after them. Each keeps the errors'
+ * order, most first.
+ */
+export const rollUpPostsOf = (
+  still: ReadonlyArray<ErrorGroup>,
+  threads: ReadonlyMap<string, Thread>,
+): ReadonlyArray<RollUpPost> => {
+  const byMessage = new Map<
+    string,
+    { thread: string; groups: Array<ErrorGroup> }
+  >();
+  const alone: Array<ErrorGroup> = [];
+  for (const group of still) {
+    const key = errorKey(group.signature);
+    const thread = threads.get(key);
+    if (thread === undefined) {
+      alone.push(group);
+      continue;
+    }
+    const message = `${thread.ref.channel} ${thread.ref.ts}`;
+    const post = byMessage.get(message) ?? { thread: key, groups: [] };
+    post.groups.push(group);
+    byMessage.set(message, post);
+  }
+  return [
+    ...byMessage.values(),
+    ...(alone.length === 0 ? [] : [{ thread: null, groups: alone }]),
+  ];
+};
 
 /** What `seen` did, for its log line and the tests. */
 export interface Seen {
@@ -73,6 +121,7 @@ export class ErrorAlerts extends Context.Service<
     Effect.gen(function* () {
       const announcer = yield* Announcer;
       const rows = yield* ErrorCooldowns;
+      const threads = yield* Threads;
 
       const now = Effect.map(Clock.currentTimeMillis, (millis) =>
         DateTime.makeUnsafe(millis),
@@ -164,6 +213,25 @@ export class ErrorAlerts extends Context.Service<
         return { said, counted };
       });
 
+      /** Each still-happening error's thread, by its key; none when unreadable. */
+      const threadsOf = (still: ReadonlyArray<ErrorGroup>) =>
+        still.length === 0
+          ? Effect.succeed(new Map<string, Thread>())
+          : threads
+              .findMany(still.map((group) => errorKey(group.signature)))
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning(
+                    "the errors' threads could not be looked up; the roll-up is posted as a message of its own",
+                    cause,
+                  ).pipe(
+                    Effect.as(
+                      new Map<string, Thread>() as ReadonlyMap<string, Thread>,
+                    ),
+                  ),
+                ),
+              );
+
       const rollUp = Effect.gen(function* () {
         const at = yield* now;
         const plan = rollUpOf(yield* rows.list, at);
@@ -172,13 +240,17 @@ export class ErrorAlerts extends Context.Service<
           "durablehooks.notice.forgotten": plan.forget.length,
         });
         const said: Array<string> = [];
-        if (plan.still.length > 0) {
+        for (const post of rollUpPostsOf(
+          plan.still,
+          yield* threadsOf(plan.still),
+        )) {
           const posted = yield* announcer
             .announce(
               new ErrorsRolledUp({
-                groups: plan.still.slice(0, listed),
-                more: Math.max(plan.still.length - listed, 0),
+                groups: post.groups.slice(0, listed),
+                more: Math.max(post.groups.length - listed, 0),
                 at,
+                ...(post.thread === null ? {} : { thread: post.thread }),
               }),
             )
             .pipe(
@@ -191,8 +263,8 @@ export class ErrorAlerts extends Context.Service<
               ),
             );
           if (posted) {
-            yield* rows.said({ counts: countsOf(plan.still), at });
-            said.push(...plan.still.map((group) => group.signature));
+            yield* rows.said({ counts: countsOf(post.groups), at });
+            said.push(...post.groups.map((group) => group.signature));
           }
         }
         if (plan.forget.length > 0) {
@@ -200,6 +272,18 @@ export class ErrorAlerts extends Context.Service<
             keys: plan.forget,
             before: DateTime.subtractDuration(at, errorCooldown),
           });
+          // An error forgotten is new the next time, and starts a thread
+          // of its own.
+          yield* threads
+            .forget(plan.forget.map((key) => errorKey(signatureOfKey(key))))
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning(
+                  "the threads of forgotten errors could not be forgotten; they are, after 30 days",
+                  cause,
+                ),
+              ),
+            );
         }
         return { said, forgotten: plan.forget };
       }).pipe(Effect.withSpan("ErrorAlerts.rollUp"));

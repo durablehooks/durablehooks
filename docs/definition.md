@@ -210,6 +210,12 @@ edge).
   outgoing calls; only the notifier holds the Slack app's token. A notice carries
   identifiers, names, counts and times, never a tenant's data. Each
   deploy of `prod` also posts one line, its outcome, to the same channel.
+  Notices are threaded: a person's sign-up starts a thread that their
+  workspaces and each workspace's milestones reply in, its first message
+  edited to list them; a finding starts one that its repeats and its end
+  reply in; a new error starts one that its hourly roll-up replies in.
+  The notifier keeps each thread's first message by key, for 30 days, in
+  the control database (`notice_threads`; docs/notices.md, "Threads").
 
 - The notifier also checks the service on cron triggers of its own:
   every five minutes, whether the operators' list can be read and the
@@ -525,6 +531,15 @@ Each ends in something that runs.
   many tail invocations the service makes. An error in the notifier
   itself is not told: it is nobody's Tail Worker's, and is seen only in
   its own logs.
+- **A thread is kept on a best effort.** A notice whose thread is not
+  yet kept (a workspace's milestone handled before the workspace's post
+  was recorded, a workspace before its creator's sign-up), was not kept
+  because a write failed, or is older than 30 days, is posted as a
+  message of its own. Two notes added to one thread at once may each
+  edit its first message from their own read, so the edit that lands
+  last may miss the other's line until the next note. Slack takes about
+  one message a second in a channel, and a roll-up of errors in many
+  threads is that many posts, one after another.
 - **The Slack app's settings are set only by the bootstrap.** Running it
   without `DURABLEHOOKS_SLACK_BOT_TOKEN` and `DURABLEHOOKS_SLACK_CHANNEL`
   removes them, and the next deploy posts nothing, deploys included.

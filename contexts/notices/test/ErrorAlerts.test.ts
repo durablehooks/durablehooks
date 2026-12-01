@@ -4,7 +4,10 @@
  * cool-down is new again; a flood is one message; a post Slack would not
  * take gives its claims up and fails, so the batch comes round again and
  * says them; and the hourly roll-up says what was counted, sets it back,
- * keeps it when Slack is down, and forgets what stopped.
+ * keeps it when Slack is down, and forgets what stopped. The roll-up
+ * replies in each error's thread, one reply per thread, and posts those
+ * with none in one message of their own; a post Slack does not take
+ * leaves only its own counts; and an error forgotten forgets its thread.
  */
 import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
@@ -23,6 +26,10 @@ import {
 } from "../src/domain/ErrorGroups.ts";
 import { ErrorSample } from "../src/domain/ErrorTrace.ts";
 import type { Notice } from "../src/domain/Notice.ts";
+import { SlackMessage } from "../src/domain/SlackMessage.ts";
+import { SlackRef } from "../src/domain/SlackRef.ts";
+import { errorKey } from "../src/domain/Threading.ts";
+import * as MemoryThreads from "./MemoryThreads.ts";
 
 const start = DateTime.makeUnsafe("2026-12-01T10:00:00Z");
 
@@ -41,6 +48,8 @@ const setup = Effect.gen(function* () {
   const table = yield* Ref.make(new Map<string, ErrorEntry>());
   const posted = yield* Ref.make<ReadonlyArray<Notice>>([]);
   const slackDown = yield* Ref.make(false);
+  /** Which notices Slack does not take now, beside all while it is down. */
+  const refuse = yield* Ref.make<(notice: Notice) => boolean>(() => false);
   const ms = DateTime.toEpochMillis;
 
   const rows = ErrorCooldowns.of({
@@ -133,7 +142,7 @@ const setup = Effect.gen(function* () {
   const announcer = Announcer.of({
     announce: (notice) =>
       Effect.gen(function* () {
-        if (yield* Ref.get(slackDown)) {
+        if ((yield* Ref.get(slackDown)) || (yield* Ref.get(refuse))(notice)) {
           return yield* new SlackUnavailable({
             status: 503,
             retryAfterSeconds: null,
@@ -144,6 +153,7 @@ const setup = Effect.gen(function* () {
       }),
   });
 
+  const threads = yield* MemoryThreads.make;
   const alerts = yield* Effect.provide(
     Effect.gen(function* () {
       return yield* ErrorAlerts;
@@ -151,10 +161,11 @@ const setup = Effect.gen(function* () {
     ErrorAlerts.layer.pipe(
       Layer.provide(Layer.succeed(ErrorCooldowns, rows)),
       Layer.provide(Layer.succeed(Announcer, announcer)),
+      Layer.provide(threads.layer),
     ),
   );
   yield* TestClock.setTime(DateTime.toEpochMillis(start));
-  return { alerts, table, posted, slackDown };
+  return { alerts, table, posted, slackDown, refuse, threads };
 });
 
 const pendingOf = (table: Map<string, ErrorEntry>, group: ErrorGroup) =>
@@ -299,5 +310,126 @@ describe("the roll-up", () => {
         yield* alerts.seen(groups);
         expect(yield* Ref.get(posted)).toHaveLength(2);
       }),
+  );
+});
+
+/** A thread's first message, kept as the announcer keeps one. */
+const openThread = (
+  threads: Effect.Success<typeof MemoryThreads.make>,
+  signatures: ReadonlyArray<string>,
+  ts: string,
+) =>
+  threads.service.open({
+    keys: signatures.map(errorKey),
+    ref: new SlackRef({ channel: "C0ALERTS01", ts }),
+    message: new SlackMessage({ text: "New error", blocks: [] }),
+    notes: [],
+    at: start,
+  });
+
+describe("the roll-up, by thread", () => {
+  it.effect(
+    "replies once in each thread, and says those with none in a message of their own",
+    () =>
+      Effect.gen(function* () {
+        const { alerts, table, posted, threads } = yield* setup;
+        const [a] = seenTimes("a", 1);
+        const [b] = seenTimes("b", 1);
+        const [c] = seenTimes("c", 1);
+        const [d] = seenTimes("d", 1);
+        if (!a || !b || !c || !d) return yield* Effect.die("no groups");
+        yield* alerts.seen([a, b, c, d]);
+        yield* Ref.set(posted, []);
+        // a alone in one thread, b and c under one flood's message, d in none.
+        yield* openThread(threads, [a.signature], "1.000001");
+        yield* openThread(threads, [b.signature, c.signature], "1.000002");
+        yield* alerts.seen([
+          new ErrorGroup({ ...a, count: 5 }),
+          new ErrorGroup({ ...b, count: 4 }),
+          new ErrorGroup({ ...c, count: 3 }),
+          new ErrorGroup({ ...d, count: 2 }),
+        ]);
+        yield* TestClock.adjust(Duration.hours(1));
+
+        const rolled = yield* alerts.rollUp;
+        expect([...rolled.said].sort()).toEqual(
+          [a, b, c, d].map((group) => group.signature).sort(),
+        );
+        const posts = (yield* Ref.get(posted)).flatMap((notice) =>
+          notice._tag === "ErrorsRolledUp" ? [notice] : [],
+        );
+        expect(
+          posts.map((post) => [
+            post.thread,
+            post.groups.map((group) => group.count),
+          ]),
+        ).toEqual([
+          [errorKey(a.signature), [5]],
+          [errorKey(b.signature), [4, 3]],
+          [undefined, [2]],
+        ]);
+        for (const group of [a, b, c, d]) {
+          expect(pendingOf(yield* Ref.get(table), group)).toBe(0);
+        }
+      }),
+  );
+
+  it.effect(
+    "a reply Slack does not take keeps only its own counts for the next hour",
+    () =>
+      Effect.gen(function* () {
+        const { alerts, table, threads, refuse } = yield* setup;
+        const [a] = seenTimes("a", 1);
+        const [b] = seenTimes("b", 1);
+        if (!a || !b) return yield* Effect.die("no groups");
+        yield* alerts.seen([a, b]);
+        yield* openThread(threads, [a.signature], "1.000001");
+        yield* alerts.seen([a, b]);
+        yield* TestClock.adjust(Duration.hours(1));
+
+        // a's reply is taken; the message of b's is not.
+        yield* Ref.set(
+          refuse,
+          (notice) =>
+            notice._tag === "ErrorsRolledUp" && notice.thread === undefined,
+        );
+        const rolled = yield* alerts.rollUp;
+        expect(rolled.said).toEqual([a.signature]);
+        expect(pendingOf(yield* Ref.get(table), a)).toBe(0);
+        expect(pendingOf(yield* Ref.get(table), b)).toBe(1);
+      }),
+  );
+
+  it.effect(
+    "threads that cannot be looked up leave the roll-up as one message of its own",
+    () =>
+      Effect.gen(function* () {
+        const { alerts, posted, threads } = yield* setup;
+        const [a] = seenTimes("a", 1);
+        if (!a) return yield* Effect.die("no group");
+        yield* alerts.seen([a]);
+        yield* openThread(threads, [a.signature], "1.000001");
+        yield* alerts.seen([a]);
+        yield* Ref.set(threads.failing, new Set(["findMany"] as const));
+        yield* TestClock.adjust(Duration.hours(1));
+
+        expect((yield* alerts.rollUp).said).toEqual([a.signature]);
+        const last = (yield* Ref.get(posted)).at(-1);
+        expect(last?._tag === "ErrorsRolledUp" && last.thread).toBeUndefined();
+      }),
+  );
+
+  it.effect("an error forgotten forgets its thread", () =>
+    Effect.gen(function* () {
+      const { alerts, threads } = yield* setup;
+      const [a] = seenTimes("a", 1);
+      if (!a) return yield* Effect.die("no group");
+      yield* alerts.seen([a]);
+      yield* openThread(threads, [a.signature], "1.000001");
+      yield* TestClock.adjust(Duration.hours(7));
+
+      expect((yield* alerts.rollUp).forgotten).toEqual([keyOf(a.signature)]);
+      expect((yield* Ref.get(threads.rows)).size).toBe(0);
+    }),
   );
 });

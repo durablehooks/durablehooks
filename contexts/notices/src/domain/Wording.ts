@@ -41,7 +41,13 @@
  * cleaned of anything a tenant's (`ErrorTrace.ts`) and set as code, and
  * how many times it happened: "New error in api: HTTP 503, `...` (3
  * times)". Many new at once are one message listing the most frequent,
- * and what kept happening is one message an hour, most first.
+ * and what kept happening is one message an hour, most first; in the
+ * error's own thread, only how many more times.
+ *
+ * A notice that replies in a thread may add a line to the thread's first
+ * message (`noteOf`), which is then edited to show them (`withNotes`), so
+ * the channel shows how far a customer got, or that a finding is over,
+ * without opening the thread.
  */
 import { DateTime } from "effect";
 import type { ErrorGroup } from "./ErrorGroups.ts";
@@ -853,6 +859,23 @@ const newErrors = (notice: NewErrors): SlackMessage => {
 export const rolledUpInLine = 3;
 
 const errorsRolledUp = (notice: ErrorsRolledUp): SlackMessage => {
+  const [only] = notice.groups;
+  if (
+    notice.thread !== undefined &&
+    only !== undefined &&
+    notice.groups.length === 1 &&
+    notice.more === 0
+  ) {
+    // A reply under the error's own first message, which says what it is.
+    return message(
+      `Still happening: ${counted(only.count, "more time")} in the last hour`,
+      [
+        "counted since it was last said",
+        "if it stops for six hours it is forgotten, and is new the next time",
+        when(notice.at),
+      ],
+    );
+  }
   const named = notice.groups
     .slice(0, rolledUpInLine)
     .map(
@@ -872,6 +895,67 @@ const errorsSeen = (notice: ErrorsSeen): SlackMessage =>
   errorList(`Errors seen in ${workersOf(notice.groups)}`, notice.groups, 0, [
     when(notice.at),
   ]);
+
+/**
+ * The line a notice adds to the first message of the thread it replies
+ * in (`Threading.ts`), or null when it adds none: a person's thread lists
+ * the workspaces they made and how far each got, and a finding's says
+ * when it was over. Short, since the reply under it says the rest.
+ */
+export const noteOf = (notice: Notice, facts: Facts): string | null => {
+  switch (notice._tag) {
+    case "WorkspaceCreated":
+      return `Made workspace ${escape(notice.name)}`;
+    case "FirstRequest":
+      return `First webhook into ${environmentWords(notice.environmentId, facts.environment)}`;
+    case "FirstDelivery":
+      return `First delivery from ${environmentWords(notice.environmentId, facts.environment)}`;
+    case "MachineLinked":
+      return `First machine linked to ${environmentWords(notice.environmentId, facts.environment)}`;
+    case "Recovered":
+      return `Over at ${when(notice.at)}, after ${between(notice.since, notice.at)}`;
+    case "SignedUp":
+    case "OperatorActed":
+    case "OperatorSignedIn":
+    case "Finding":
+    case "Digest":
+    case "ErrorsSeen":
+    case "NewErrors":
+    case "ErrorsRolledUp":
+      return null;
+  }
+};
+
+/** How many notes a thread's first message shows; earlier ones are counted. */
+export const notesShown = 5;
+
+/**
+ * A thread's first message as it was posted, with the notes its replies
+ * added, each a quiet line of its own under it: the last `notesShown`,
+ * after a line counting any before them. Its `text` stays as it was: an
+ * edit notifies nobody, and the notification already went.
+ */
+export const withNotes = (
+  first: SlackMessage,
+  notes: ReadonlyArray<string>,
+): SlackMessage => {
+  if (notes.length === 0) {
+    return first;
+  }
+  const shown = notes.slice(-notesShown);
+  const earlier = notes.length - shown.length;
+  const lines = [
+    ...(earlier === 0 ? [] : [`${counted(earlier, "earlier note")}…`]),
+    ...shown,
+  ];
+  return new SlackMessage({
+    text: first.text,
+    blocks: [
+      ...first.blocks,
+      ...lines.map((line) => new Context({ elements: [line] })),
+    ],
+  });
+};
 
 /** The message a notice is posted as. */
 export const messageOf = (notice: Notice, facts: Facts): SlackMessage => {

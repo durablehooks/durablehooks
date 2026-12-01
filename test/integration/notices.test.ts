@@ -43,6 +43,13 @@
  * many there were; none of it carries the canary's token, its address or
  * the operator's cookie. A destination answering 503 before it is not an
  * error of ours, and is posted as nothing.
+ *
+ * And threads: a sign-up starts one, and the workspace its person makes
+ * and that workspace's first webhook reply in it, while its first message
+ * is edited to list them; the canary going quiet starts one, and its
+ * return replies there, shown in the channel too, and edits the first
+ * message to say it is over; and the errors' roll-up replies in the
+ * thread of the post that said the error was new.
  */
 import { afterAll, expect } from "bun:test";
 import * as Test from "@alchemy.run/test/Bun";
@@ -58,7 +65,7 @@ import * as Stack from "./Stack.ts";
 process.env["DURABLEHOOKS_AUTH"] = "true";
 Stack.setting(
   "DURABLEHOOKS_SIGNUP_ALLOWLIST",
-  "ada@example.test, babbage@example.test, hopper@example.test",
+  "ada@example.test, babbage@example.test, hopper@example.test, noether@example.test",
 );
 Stack.setting("DURABLEHOOKS_OPERATORS", "operator@example.test");
 
@@ -73,6 +80,8 @@ interface Posted {
   readonly method: string;
   /** The channel ID it went to. */
   readonly channel: string;
+  /** Where the message is: the `ts` answered for a post, or the edited one's. */
+  readonly ts: string;
   /** For a reply, the thread's first message; for an edit, the message. */
   readonly threadTs: string | undefined;
   readonly broadcast: boolean | undefined;
@@ -96,6 +105,7 @@ const slack = Bun.serve({
       return Response.json({ ok: false, error: "unknown_method" });
     }
     const body = await request.text();
+    messages += 1;
     const call = JSON.parse(body) as {
       channel: string;
       ts?: string;
@@ -104,21 +114,18 @@ const slack = Bun.serve({
       text: string;
       blocks: ReadonlyArray<{ type: string }>;
     };
+    const ts = call.ts ?? `1764504271.${String(messages).padStart(6, "0")}`;
     posted.push({
       method,
       channel: call.channel,
+      ts,
       threadTs: method === "chat.update" ? call.ts : call.thread_ts,
       broadcast: call.reply_broadcast,
       text: call.text,
       blocks: call.blocks,
       body,
     });
-    messages += 1;
-    return Response.json({
-      ok: true,
-      channel: call.channel,
-      ts: call.ts ?? `1764504271.${String(messages).padStart(6, "0")}`,
-    });
+    return Response.json({ ok: true, channel: call.channel, ts });
   },
 });
 afterAll(() => slack.stop(true));
@@ -254,6 +261,31 @@ const postedWith = (wanted: string) => postedWithAll([wanted]);
 /** The posts, as Slack was sent them, that mention this. */
 const postsAbout = (text: string) =>
   posted.filter((post) => post.body.includes(text));
+
+/** The new messages (`chat.postMessage`) that mention this. */
+const messagesAbout = (text: string) =>
+  postsAbout(text).filter((post) => post.method === "chat.postMessage");
+
+/** The calls that match, once one does, within 30 seconds. */
+const callsWhere = (what: string, matches: (post: Posted) => boolean) =>
+  Effect.suspend(() => {
+    const found = posted.filter(matches);
+    return found.length > 0
+      ? Effect.succeed(found)
+      : Effect.fail(`no call to Slack yet: ${what}`);
+  }).pipe(
+    Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 120 }),
+  );
+
+/** The edits of the message at `ts`, once one says `text`. */
+const editedWith = (ts: string, text: string) =>
+  callsWhere(
+    `an edit of ${ts} saying ${text}`,
+    (post) =>
+      post.method === "chat.update" &&
+      post.threadTs === ts &&
+      post.body.includes(text),
+  );
 
 test(
   "a sign-up is posted to the growth channel with how it was let in, and a refused one is not",
@@ -450,6 +482,82 @@ test(
   timeout,
 );
 
+test(
+  "a sign-up starts a thread: the workspace made and its first webhook reply in it, and its first message lists them",
+  Effect.gen(function* () {
+    const { apiUrl, ingestUrl } = yield* stack;
+    const session = yield* signUp("noether@example.test", "Emmy Noether");
+    // The workspace is made once the sign-up is posted: a workspace
+    // handled before its creator's thread is kept is a message of its own.
+    const [first] = yield* callsWhere("the sign-up", (post) =>
+      post.body.includes("New sign-up: noether@example.test"),
+    );
+    if (first === undefined) return yield* Effect.die("nothing posted");
+    expect([first.method, first.channel, first.threadTs]).toEqual([
+      "chat.postMessage",
+      growthChannel,
+      undefined,
+    ]);
+
+    const noether = yield* HttpApiClient.make(Api, {
+      baseUrl: apiUrl,
+      transformClient: HttpClient.mapRequest(
+        HttpClientRequest.bearerToken(session),
+      ),
+    });
+    const workspace = yield* noether.workspaces.create({
+      payload: { name: "Rings" },
+    });
+    const [made] = yield* callsWhere("the workspace", (post) =>
+      post.body.includes("New workspace: Rings"),
+    );
+    expect([
+      made?.method,
+      made?.channel,
+      made?.threadTs,
+      made?.broadcast,
+    ]).toEqual(["chat.postMessage", growthChannel, first.ts, false]);
+    yield* editedWith(first.ts, "Made workspace Rings");
+
+    const environment = yield* noether.environments.create({
+      params: { workspaceId: workspace.id },
+      payload: { name: "production" },
+    });
+    yield* Stack.post(ingestUrl, environment.slug, "/stripe");
+    const [webhook] = yield* callsWhere(
+      "the first webhook",
+      (post) =>
+        post.method === "chat.postMessage" &&
+        post.body.includes("First webhook into production in Rings"),
+    );
+    expect([webhook?.channel, webhook?.threadTs, webhook?.broadcast]).toEqual([
+      growthChannel,
+      first.ts,
+      false,
+    ]);
+    const [edit] = (yield* editedWith(
+      first.ts,
+      "First webhook into production in Rings",
+    )).slice(-1);
+    // The first message as it was posted, with each milestone under it.
+    expect(edit?.channel).toBe(growthChannel);
+    expect(edit?.text).toBe(first.text);
+    expect(
+      blocksOf(edit?.body ?? "{}")
+        .slice(-2)
+        .map((block) => block.elements?.[0]?.text),
+    ).toEqual([
+      "Made workspace Rings",
+      "First webhook into production in Rings",
+    ]);
+    for (const post of postsAbout("Rings")) {
+      expect(post.body).not.toContain(session);
+      expect(post.body).not.toContain(password);
+    }
+  }),
+  timeout,
+);
+
 /** A request to the admin origin, as a browser sends it from that origin. */
 const toAdmin = (
   path: string,
@@ -635,15 +743,27 @@ test(
     yield* runCron(everyFiveMinutes);
     yield* postedWith("The canary is reporting again");
 
-    const quiet = postsAbout("The canary may have stopped");
+    const quiet = messagesAbout("The canary may have stopped");
     expect(quiet).toHaveLength(1);
-    expect(quiet[0]?.channel).toBe(alertsChannel);
-    expect(quiet[0]?.text).toBe(
+    const [first] = quiet;
+    if (first === undefined) return yield* Effect.die("nothing posted");
+    expect(first.channel).toBe(alertsChannel);
+    // It starts a thread.
+    expect(first.threadTs).toBeUndefined();
+    expect(first.text).toBe(
       "The canary may have stopped: it last sent an event 20 minutes ago and last checked one 20 minutes ago",
     );
-    const back = postsAbout("The canary is reporting again");
-    expect(back.map((post) => post.channel)).toEqual([alertsChannel]);
-    for (const post of [...quiet, ...back]) {
+    // Its return replies in it, shown in the channel too, and the first
+    // message is edited to say it is over.
+    const back = messagesAbout("The canary is reporting again");
+    expect(
+      back.map((post) => [post.channel, post.threadTs, post.broadcast]),
+    ).toEqual([[alertsChannel, first.ts, true]]);
+    const over = yield* editedWith(first.ts, "Over at ");
+    expect(over.map((post) => [post.channel, post.text])).toEqual([
+      [alertsChannel, first.text],
+    ]);
+    for (const post of [...quiet, ...back, ...over]) {
       expect(post.body).not.toContain(canaryToken);
       expect(post.body).not.toContain(String(canary.port));
     }
@@ -783,15 +903,20 @@ test(
     // The two seen after it reach the queue in their own time, and a
     // roll-up says what was counted since the last: the roll-ups between
     // them say both, however they fell.
-    const canaryLine = /a Worker HTTP 502 on `GET \/v1\/canary` (\d+) times?/;
+    // The roll-up replies in the error's thread, under the post that said
+    // it was new, with how many more times.
+    const [said] = postsAbout("New error");
+    const canaryLine = /^Still happening: (\d+) more times? in the last hour$/;
     const countOf = (post: Posted) =>
-      Number(canaryLine.exec(post.text)?.[1] ?? 0);
+      post.threadTs === said?.ts
+        ? Number(canaryLine.exec(post.text)?.[1] ?? 0)
+        : 0;
     const rolledUp = yield* Effect.suspend(() =>
       runCron(hourly).pipe(
         Effect.andThen(Effect.sleep("500 millis")),
         Effect.andThen(
           Effect.suspend(() => {
-            const posts = postsAbout("Still happening in the last hour").filter(
+            const posts = postsAbout("Still happening").filter(
               (post) => countOf(post) > 0,
             );
             const total = posts.reduce((sum, post) => sum + countOf(post), 0);
@@ -808,14 +933,12 @@ test(
     const fresh = postsAbout("New error");
     expect(fresh).toHaveLength(1);
     expect(fresh[0]?.channel).toBe(alertsChannel);
-    expect(rolledUp.map((post) => post.channel)).toEqual(
-      rolledUp.map(() => alertsChannel),
-    );
-    for (const post of rolledUp) {
-      expect(post.text).toMatch(
-        /^Still happening in the last hour: a Worker HTTP 502 on `GET \/v1\/canary` \d+ times?$/,
-      );
-    }
+    expect(fresh[0]?.threadTs).toBeUndefined();
+    expect(
+      rolledUp.map((post) => [post.channel, post.threadTs, post.broadcast]),
+    ).toEqual(rolledUp.map(() => [alertsChannel, fresh[0]?.ts, false]));
+    // No roll-up of it was a message of its own.
+    expect(postsAbout("Still happening in the last hour")).toEqual([]);
     expect(rolledUp.reduce((sum, post) => sum + countOf(post), 0)).toBe(2);
     expect(postsAbout("/hooks")).toEqual([]);
     for (const post of [...fresh, ...rolledUp]) {

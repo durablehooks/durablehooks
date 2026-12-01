@@ -9,8 +9,10 @@
  * - `hourly`: the checks over the hour that has just ended (a burst of
  *   sign-ups, a spike of webhooks or of failures, reports not recorded),
  *   and the ones of state that change slowly (storage near the limit,
- *   operators' actions left unfinished); and the roll-up of the errors
- *   the other Workers kept having (`ErrorAlerts.rollUp`).
+ *   operators' actions left unfinished); the roll-up of the errors
+ *   the other Workers kept having (`ErrorAlerts.rollUp`); and the
+ *   threads kept in Slack forgotten once they are 30 days old
+ *   (`Threads.forgetOpenedBefore`).
  * - `daily`: the digest of the 24 hours to the hour it runs in.
  *
  * A check whose read fails is logged and left out of its run, and the
@@ -27,9 +29,11 @@
 import { Alerting } from "@durablehooks/notices/application/Alerting";
 import { ErrorAlerts } from "@durablehooks/notices/application/ErrorAlerts";
 import { Notices } from "@durablehooks/notices/application/Notices";
+import { Threads } from "@durablehooks/notices/application/Threads";
 import * as Rules from "@durablehooks/notices/domain/Checks";
 import type { Check, Found } from "@durablehooks/notices/domain/Found";
 import { Digest } from "@durablehooks/notices/domain/Notice";
+import { threadLife } from "@durablehooks/notices/domain/Threading";
 import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
 import { PeopleRepository } from "@durablehooks/tenancy/application/PeopleRepository";
 import { WorkspaceDirectoryRepository } from "@durablehooks/tenancy/application/WorkspaceDirectoryRepository";
@@ -140,7 +144,25 @@ export const hourly = Effect.gen(function* () {
   ];
   yield* raise("hourly", outcomes);
   yield* rollUpErrors;
+  yield* forgetOldThreads(at);
 }).pipe(ended("hourly"));
+
+/**
+ * The threads kept in Slack that were opened more than `threadLife` ago,
+ * forgotten: a notice for one after that is a message of its own. Its own
+ * failure is logged and ends nothing else.
+ */
+const forgetOldThreads = (at: DateTime.Utc) =>
+  Effect.gen(function* () {
+    const threads = yield* Threads;
+    yield* threads.forgetOpenedBefore(
+      DateTime.subtractDuration(at, threadLife),
+    );
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logError("the old threads could not be forgotten", cause),
+    ),
+  );
 
 /**
  * The errors that kept happening, in one message, and those that stopped

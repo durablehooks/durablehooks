@@ -183,6 +183,33 @@ export const noticeCooldowns = sqliteTable("notice_cooldowns", {
   detail: text("detail"),
 });
 
+/**
+ * The notifier's threads in Slack (`ThreadsD1.ts`): a row per key
+ * (`person:<id>`, `finding:<key>`...), naming the thread's first message.
+ * Several keys may name one message, and every row for it carries the
+ * same notes. Forgotten 30 days after it was opened.
+ */
+export const noticeThreads = sqliteTable(
+  "notice_threads",
+  {
+    key: text("key").primaryKey(),
+    /** The first message's channel ID, as Slack gave it. */
+    channel: text("channel").notNull(),
+    /** The first message's `ts`, as Slack gave it. */
+    ts: text("ts").notNull(),
+    /** The first message as it was posted, before any note: its JSON. */
+    message: text("message").notNull(),
+    /** The lines its replies added to it, oldest first: a JSON array. */
+    notes: text("notes").notNull().default("[]"),
+    /** When the key was given this thread, in milliseconds since the epoch. */
+    openedAt: integer("opened_at").notNull(),
+  },
+  (table) => [
+    index("notice_threads_message").on(table.channel, table.ts),
+    index("notice_threads_opened_at").on(table.openedAt),
+  ],
+);
+
 export const relations = defineRelations({
   environments,
   apiKeys,
@@ -190,4 +217,5 @@ export const relations = defineRelations({
   signUpAllowlist,
   disabledAccounts,
   noticeCooldowns,
+  noticeThreads,
 });

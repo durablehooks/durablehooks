@@ -17,8 +17,8 @@ cool-downs in `notice_cooldowns`. Slice 5: errors, the notifier as the
 Tail Worker of every other Worker (`ErrorsSeen`, `NewErrors`,
 `ErrorsRolledUp`). Slice 6: what Acme, the canary, says itself ("Acme's
 own", below). Slice 7: a Slack app in place of incoming webhooks, whose
-port can reply in a thread and edit a message, though no notice does
-yet. Checked by the unit tests beside each
+port can reply in a thread and edit a message. Slice 8: threads, kept in
+`notice_threads` ("Threads", below). Checked by the unit tests beside each
 package and by `test/integration/notices.test.ts`, against a stand-in for
 Slack (and one for the canary).
 
@@ -36,7 +36,10 @@ A notice is data, not text. `contexts/notices` holds:
   two failures: `SlackUnavailable` (tried again) and `SlackRejected`
   (dropped).
 - `application/Announcer.ts`: the notifier's use case: look up, word,
-  post.
+  find the thread, post, and keep the thread.
+- `domain/Threading.ts` and `application/Threads.ts`: which notices are
+  threaded and how, and the port to the threads kept ("Threads",
+  below).
 - `domain/Found.ts`, `domain/Checks.ts`, `domain/Cooldown.ts` and
   `application/Alerting.ts`: what the scheduled checks find, the rules
   and thresholds they find it by, when a finding is said, and the use
@@ -622,12 +625,17 @@ what a library writes.
   (`NewErrors`); a signature whose row is live is only counted on it.
 - **A flood.** More than ten new signatures at once are one message
   listing the ten most frequent and how many more.
-- **The roll-up.** The hourly job posts one `ErrorsRolledUp` of every
-  signature counted since it was last said, most first, and takes from
-  each count as many as it said (so what was counted meanwhile stays).
-  Slack not taking it leaves the counts for the next hour.
+- **The roll-up.** The hourly job says every signature counted since it
+  was last said, most first, and takes from each count as many as it
+  said (so what was counted meanwhile stays). It replies in each error's
+  own thread, the one its `NewErrors` started: one `ErrorsRolledUp` per
+  thread (a flood's errors share one), with the thread's key in its
+  `thread`, and one more, a message of its own, for the errors with no
+  thread kept ("Threads", below). A post Slack does not take leaves its
+  own counts for the next hour; the others go on.
 - **Forgotten.** A signature with nothing counted and silent for six
-  hours is removed, so the next time it is new. A claim also wins over a
+  hours is removed, and its thread with it, so the next time it is new
+  and starts a thread of its own. A claim also wins over a
   row silent that long, should the hourly job not have run.
 - **Slack down.** A new error Slack could not take gives its claim up and
   fails the batch, so the queue delivers it again and it is said then. A
@@ -644,6 +652,10 @@ what a library writes.
 > …and 2 more
 
 > Still happening in the last hour: api HTTP 503 `PersistenceError: D1_ERROR` 214 times; ingest HTTP 503 on `POST /in/k3v8q2p4m7x9/stripe` 41 times; and 1 more
+
+In an error's own thread, under the message that said it was new:
+
+> Still happening: 142 more times in the last hour
 
 ### Never worse
 
@@ -670,6 +682,108 @@ token, a genuine failure of the canary screen), sees one `NewErrors` at
 the stand-in for Slack, and the hourly roll-up count the two after it.
 Locally a trace names no script, so the Worker is "a Worker" there; its
 name is unproven until `prod`.
+
+## Threads
+
+The Slack app answers each post with where it is (`SlackRef`: the
+channel's ID and the message's `ts`), so a notice can reply under an
+earlier one and edit it. The notifier uses that to keep each customer's
+first steps, each finding and each error together, and the channel short.
+
+### What is threaded
+
+A pure rule, `threadingOf` (`domain/Threading.ts`), says for each notice
+the thread it replies in (by a key, if that thread is kept; else it is a
+message of its own), the keys its thread is kept under, whether a reply is
+also shown in the channel (`reply_broadcast`), the line it adds to the
+thread's first message, and whether it closes the thread.
+
+| Notice                                           | Replies in                                                        | Kept under                               | Shown in the channel | Adds to the first message                                            | Closes |
+| ------------------------------------------------ | ----------------------------------------------------------------- | ---------------------------------------- | -------------------- | -------------------------------------------------------------------- | ------ |
+| `SignedUp`                                       |                                                                   | `person:<userId>`                        |                      |                                                                      |        |
+| `WorkspaceCreated`                               | `person:<creatorId>`                                              | `workspace:<workspaceId>`                | No                   | "Made workspace Analytical Engines"                                  |        |
+| `FirstRequest`, `FirstDelivery`, `MachineLinked` | `workspace:<workspaceId>`, when the directory has the environment |                                          | No                   | "First webhook into production in Analytical Engines" (and the like) |        |
+| `Finding`                                        | `finding:<key>`, when said again; new, it starts its own          | `finding:<key>`                          | Yes                  |                                                                      |        |
+| `Recovered`                                      | `finding:<key>`                                                   |                                          | Yes                  | "Over at 2026-12-01 10:10 UTC, after 50 minutes"                     | Yes    |
+| `NewErrors`                                      |                                                                   | `error:<signature>`, each error it lists |                      |                                                                      |        |
+| `ErrorsRolledUp`                                 | its `thread`                                                      |                                          | No                   |                                                                      |        |
+| `Digest`, `OperatorActed`, `OperatorSignedIn`    |                                                                   |                                          |                      |                                                                      |        |
+
+So a person's sign-up is the first message of their thread. The workspace
+they make, and that workspace's first webhook, first delivery and first
+machine, reply in it, and the first message is edited to list each as it
+comes (`withNotes` in `Wording.ts`: a quiet line each, the last five,
+after a count of any earlier), so the channel shows how far each customer
+got without opening the thread. A workspace whose creator's thread is not
+kept starts a thread of its own, which its milestones reply in. A finding
+starts a thread; said again after its cool-down, it replies there, shown
+in the channel, so it still nags; its end replies there, shown in the
+channel, says on the first message that it is over, and closes the
+thread. A finding new again (its cool-down forgotten since) starts a new
+thread. A new error starts a thread, and the hourly roll-up replies in it
+("Errors", above). An edit notifies nobody, and the first message's text,
+which a notification shows, stays as it was posted.
+
+### What is kept
+
+`notice_threads` in the control database
+(`adapters/d1/src/ThreadsD1.ts`, through the `Threads` port): a row per
+key, with the first message's channel and `ts`, the message as it was
+posted (its JSON, so a later edit starts again from it), the notes its
+replies added (a JSON array), and when the key was given the thread.
+Several keys may name one message (a person's and each of their
+workspaces'), and every row of one message carries the same notes. Each
+method is one statement, a list of keys sent as one JSON value read with
+`json_each`:
+
+- `find` and `findMany`: a key's thread.
+- `open`: keeps keys on a thread. A key already naming the thread is
+  left with its notes; a key naming another message is moved, since a
+  message of its own was posted for it (a finding or an error new again,
+  whose old thread outlived its cool-down) and that is where its replies
+  now belong.
+- `note`: appends a line to every row of one message, in the database
+  (`json_insert`), and answers the notes after.
+- `forget` and `forgetOpenedBefore`.
+
+### How the announcer uses it
+
+`Announcer.announce` words the notice, then:
+
+1. Finds the thread it replies in, if any. A lookup that fails is
+   logged, and the notice is a message of its own.
+2. Posts it, as a reply when the thread was found. `SlackUnavailable`
+   fails, as ever, so the queue tries again.
+3. Once posted: keeps its keys (on the thread it replied in, or on itself
+   when it is a message of its own), adds its line to the thread's notes
+   and edits the first message to show them, and forgets the thread it
+   closes.
+
+Everything after the post is logged and passed over if it fails: the
+notice was posted, and posting it again would say it twice. A key not
+kept means the next notice for it is a message of its own; an edit not
+made leaves the first message as it was. With no Slack, nothing was
+posted, and nothing is kept.
+
+### Clean-up
+
+The hourly job forgets every key given its thread more than 30 days
+before (`threadLife` in `Threading.ts`). After that, a milestone or a
+finding's end is a message of its own, which is fine. A finding's end
+forgets its key at once, and an error forgotten forgets its own.
+
+### Known gaps
+
+- A notice handled before its thread is kept is a message of its own:
+  the queue does not keep order, so a workspace's first webhook taken off
+  it before the workspace's own notice was posted, or a workspace before
+  its creator's sign-up, starts a thread of its own.
+- Two notes added to one thread at once (two notifiers, each with a
+  milestone of the same workspace) may each edit the first message from
+  their own read: the rows keep both lines, but the edit that lands last
+  may miss the other's until the next note.
+- Slack takes about one message a second in a channel. A roll-up of errors
+  in many threads is that many posts, made one after another.
 
 ## Acme's own
 

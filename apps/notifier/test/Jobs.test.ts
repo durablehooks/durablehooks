@@ -4,7 +4,8 @@
  * hour, and what each found, as `Alerting` is given it; that a check whose
  * read fails is left out and the others still run; that a deployment with
  * no canary has no canary check; and the daily digest's figures, from the
- * ledger and the directory, put on the notices queue. The rules themselves
+ * ledger and the directory, put on the notices queue; and the threads
+ * kept in Slack forgotten after 30 days, hourly. The rules themselves
  * are tested in the notices context; the reads in `adapters/d1`.
  */
 import { describe, expect } from "bun:test";
@@ -19,6 +20,7 @@ import {
 } from "@durablehooks/notices/application/Alerting";
 import { ErrorAlerts } from "@durablehooks/notices/application/ErrorAlerts";
 import { Notices } from "@durablehooks/notices/application/Notices";
+import { Threads } from "@durablehooks/notices/application/Threads";
 import type { Found } from "@durablehooks/notices/domain/Found";
 import type { Notice } from "@durablehooks/notices/domain/Notice";
 import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
@@ -110,10 +112,12 @@ const world = (
     readonly operators?: OperatorList["Service"]["read"];
     readonly canary?: Canary["Service"]["report"];
     readonly rollUp?: ErrorAlerts["Service"]["rollUp"];
+    readonly forgetThreads?: Threads["Service"]["forgetOpenedBefore"];
   } = {},
 ) => {
   const runs: Array<CheckRun> = [];
   const rolledUp: Array<string> = [];
+  const threadsBefore: Array<string> = [];
   const sent: Array<Notice> = [];
   const asked: Asked = { windows: [] };
   const layer = Layer.mergeAll(
@@ -140,6 +144,14 @@ const world = (
             rolledUp.push(iso(now));
             return { said: [], forgotten: [] };
           }),
+      }),
+    ),
+    Layer.succeed(
+      Threads,
+      only<Threads["Service"]>({
+        forgetOpenedBefore:
+          overrides.forgetThreads ??
+          ((before) => Effect.sync(() => threadsBefore.push(iso(before)))),
       }),
     ),
     Layer.succeed(
@@ -226,7 +238,7 @@ const world = (
       yield* TestClock.setTime(DateTime.toEpochMillis(now));
       return yield* job.pipe(Effect.provide(layer));
     });
-  return { run, runs, sent, asked, rolledUp };
+  return { run, runs, sent, asked, rolledUp, threadsBefore };
 };
 
 /** What a run found, by kind. */
@@ -243,13 +255,26 @@ describe("the hourly job", () => {
       }),
   );
 
+  it.effect("old threads that cannot be forgotten end nothing else", () =>
+    Effect.gen(function* () {
+      const { run, runs, rolledUp } = world({
+        forgetThreads: () => down("Threads.forgetOpenedBefore"),
+      });
+      yield* run(Jobs.hourly);
+      expect(runs).toHaveLength(1);
+      expect(rolledUp).toHaveLength(1);
+    }),
+  );
+
   it.effect(
     "runs every hourly check over the hour just ended, and says what a quiet hour found: nothing",
     () =>
       Effect.gen(function* () {
-        const { run, runs, asked, rolledUp } = world();
+        const { run, runs, asked, rolledUp, threadsBefore } = world();
         yield* run(Jobs.hourly);
         expect(rolledUp).toEqual([iso(now)]);
+        // The threads kept in Slack, forgotten once 30 days old.
+        expect(threadsBefore).toEqual(["2026-11-01T10:10:00.000Z"]);
         expect(runs).toEqual([
           {
             ran: [
