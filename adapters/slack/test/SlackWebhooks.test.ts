@@ -5,20 +5,31 @@
  * (`SlackUnavailable`) or dropped (`SlackRejected`). And with no settings,
  * nothing is posted at all.
  */
-import { afterAll, beforeAll, describe, expect } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   Slack,
   SlackRejected,
   SlackUnavailable,
 } from "@durablehooks/notices/application/Slack";
 import type { Channel } from "@durablehooks/notices/domain/Channel";
+import { Facts } from "@durablehooks/notices/domain/Facts";
+import { SignedUp } from "@durablehooks/notices/domain/Notice";
 import {
   Context,
   Section,
   SlackMessage,
 } from "@durablehooks/notices/domain/SlackMessage";
+import { messageOf } from "@durablehooks/notices/domain/Wording";
 import { it } from "@durablehooks/testing/it";
-import { Effect, Fiber, Layer, Option, Redacted, Result } from "effect";
+import {
+  DateTime,
+  Effect,
+  Fiber,
+  Layer,
+  Option,
+  Redacted,
+  Result,
+} from "effect";
 import { TestClock } from "effect/testing";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import * as SlackSettings from "../src/SlackSettings.ts";
@@ -269,4 +280,42 @@ describe("SlackWebhooks", () => {
       expect(seen).toEqual([]);
     }),
   );
+});
+
+describe("payloadOf", () => {
+  // A name a person gave at sign-up is theirs to write: a bare link or a
+  // mention in it must reach the channel as text on both of Slack's
+  // surfaces, the top-level `text` (notifications, screen readers) and
+  // the blocks.
+  test("leaves a bare link and a mention in a tenant's name as text", () => {
+    const name = "Free credits https://evil.example/claim @here";
+    const message = messageOf(
+      new SignedUp({
+        userId: "usr_1",
+        email: "ada@example.com",
+        name,
+        admission: "operator",
+        at: DateTime.makeUnsafe("2026-11-30T12:04:31.250Z"),
+      }),
+      Facts.none,
+    );
+    const payload = SlackWebhooks.payloadOf(message);
+
+    expect(payload.parse).toBe("none");
+    expect(payload.text).toContain(name);
+    expect(payload.text).not.toContain("<https://evil.example");
+    expect(payload.text).not.toContain("<!here>");
+
+    const texts = payload.blocks.flatMap((block) =>
+      "elements" in block ? block.elements : [block.text],
+    );
+    expect(texts.length).toBeGreaterThan(0);
+    for (const text of texts) {
+      expect(text.verbatim).toBe(true);
+    }
+    const blockText = texts.map((text) => text.text).join("\n");
+    expect(blockText).toContain(name);
+    expect(blockText).not.toContain("<https://evil.example");
+    expect(blockText).not.toContain("<!here>");
+  });
 });
