@@ -88,6 +88,17 @@ export const safetyRead = "1 minute";
  */
 export const holdMillis = 1_000;
 
+/**
+ * How long the screens' first reads, once shown, count as a read under
+ * way. A change pushed while they are in flight would restart them, as
+ * any invalidation restarts a read in flight, so it waits in `owed` and is
+ * read when they are taken to have landed. Effect UI tells the page
+ * nothing of a child screen's reads, so they are taken to have landed
+ * after this long: the second the page already promises to keep up
+ * within. A first read slower than this can still be restarted, once.
+ */
+export const firstReadsMillis = readEveryMillis;
+
 /** The waits after a drop: 1 second, doubling to 30. */
 export const quickBaseMillis = 1_000;
 export const quickMaxMillis = 30_000;

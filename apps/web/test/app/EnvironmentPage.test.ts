@@ -33,6 +33,7 @@ import * as WatchRules from "../../src/app/domain/WatchRules.ts";
 import {
   EnvironmentPageMessage,
   EnvironmentPageNoDeps,
+  AwaitFirstReads,
   OpenScreens,
   ReadAgain,
 } from "../../src/app/pages/EnvironmentPage.ts";
@@ -424,9 +425,53 @@ describe("EnvironmentPage, watching the environment", () => {
         }
         story.resolve(OpenScreens, EnvironmentPageMessage.OpenedScreens());
         expect(story.model.open).toBe(true);
-        // The screens and the count read now, as they are shown; nothing
-        // asks to read them a second time.
-        story.loaded("failed", none).expectNone();
+        // The screens and the count read now, as they are shown, and those
+        // first reads are a read under way; nothing asks to read them a
+        // second time.
+        story.expectExact(AwaitFirstReads);
+        expect(story.model.reading).toBe(true);
+        story.keepPending(AwaitFirstReads);
+        story.loaded("failed", none);
+        story.resolve(
+          AwaitFirstReads,
+          EnvironmentPageMessage.FinishedReading(),
+        );
+        story.expectNone();
+        expect(story.model.reading).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "a change pushed while the screens' first reads are under way waits for them, and is read after",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* mounted(Viewer.Local());
+        story.loaded("addresses", addresses);
+        story
+          .subscription(watch, EnvironmentPageMessage.ClearedToRead())
+          .expectExact(OpenScreens);
+        story.resolve(OpenScreens, EnvironmentPageMessage.OpenedScreens());
+        story.expectExact(AwaitFirstReads);
+
+        // Asking now would restart the first reads in flight: it waits.
+        const asked = { ...WatchRules.nothing, deliveries: true };
+        story.keepPending(AwaitFirstReads).keepPending("failed");
+        story.subscription(watch, EnvironmentPageMessage.HeardChanges(asked));
+        expect(story.pending).toHaveLength(1);
+        expect(story.model.owed).toEqual(asked);
+
+        story.loaded("failed", none);
+        story.resolve(
+          AwaitFirstReads,
+          EnvironmentPageMessage.FinishedReading(),
+        );
+        story.expectExact(ReadAgain);
+        expect(story.pending[0]!.command.args).toEqual({
+          environmentId,
+          ...asked,
+        });
+        story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
+        story.loaded("failed", none);
         expect(story.model.reading).toBe(false);
       }),
   );

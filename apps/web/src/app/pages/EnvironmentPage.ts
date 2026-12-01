@@ -29,8 +29,10 @@
  * the moment it began. Held, every read starts after it: the page marks
  * everything stale while nothing shows it (`OpenScreens`), so what the
  * cache kept from an earlier visit is read too, then shows the screens,
- * and each query is read once. Only the places, which find the
- * environment before there is a watcher, are read twice.
+ * and each query is read once. Their first reads count as a read under
+ * way (`AwaitFirstReads`, for at most `WatchRules.firstReadsMillis`), so a
+ * change pushed while they run waits for them. Only the places, which
+ * find the environment before there is a watcher, are read twice.
  *
  * That freshness is kept in the Model, with whether a read is under way
  * and what waits for it, and whether the screens are shown yet, though
@@ -49,7 +51,7 @@ import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import type { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { Command, Component, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { Effect, Schema, Stream } from "effect";
+import { Duration, Effect, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { Badge } from "#ui/badge";
@@ -197,6 +199,28 @@ export class OpenScreens extends Command.Service<OpenScreens>()(
   );
 }
 
+/**
+ * The screens' first reads, just shown, as a read under way: answered with
+ * `FinishedReading` once they are taken to have landed
+ * (`WatchRules.firstReadsMillis`), so a change pushed meanwhile waits in
+ * `owed`, and is read after them rather than restarting them. It reads
+ * nothing itself, and invalidates nothing.
+ */
+export class AwaitFirstReads extends Command.Service<AwaitFirstReads>()(
+  "environment/AwaitFirstReads",
+  {
+    args: { environmentId: EnvironmentId.EnvironmentId },
+    success: EnvironmentPageMessage,
+  },
+) {
+  static readonly layer = this.toLayer(() =>
+    Effect.as(
+      Effect.sleep(Duration.millis(WatchRules.firstReadsMillis)),
+      EnvironmentPageMessage.FinishedReading(),
+    ),
+  );
+}
+
 /** `ReadAgain`, answered once what it invalidated has been read. */
 const readAgain = (
   environmentId: EnvironmentId.EnvironmentId,
@@ -294,7 +318,14 @@ export const EnvironmentPageNoDeps = Html.component({
             readAgain($.props.route.params.environmentId, read),
           );
     },
-    OpenedScreens: ($) => $.evolve({ open: true }),
+    // The screens are shown, and their first reads begin: under way, as
+    // `ReadAgain`'s are, so a change pushed meanwhile waits for them.
+    OpenedScreens: ($) =>
+      $.evolve({ open: true, reading: true, owed: WatchRules.nothing }).run(
+        AwaitFirstReads.make({
+          environmentId: $.props.route.params.environmentId,
+        }),
+      ),
     HeardChanges: ($, { _tag: _, ...asked }) => {
       const { state, read } = WatchRules.ask($.model, asked);
       return WatchRules.isNothing(read)
@@ -540,6 +571,7 @@ export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
     CountDeliveries.layer,
     ReadAgain.layer,
     OpenScreens.layer,
+    AwaitFirstReads.layer,
     Watcher.layer,
   ]),
 );

@@ -1960,7 +1960,9 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   screens, its count and the bar's presence until the watcher says
   `Ready` (at most `WatchRules.holdMillis`), marks everything stale while
   nothing shows it (`OpenScreens`), and then shows them, so each query is
-  read once and no row written in between is missed. A new query a
+  read once and no row written in between is missed. Their first reads
+  count as a read under way for up to a second (`AwaitFirstReads`), so a
+  change pushed meanwhile waits rather than restarting them. A new query a
   screen reads before that would need the first stream's gap read again.
   Only presence (`GetPresence`) polls, because it is not in the change log:
   `ListenerChanged` reads the shown environment's at once (`ReadAgain`
