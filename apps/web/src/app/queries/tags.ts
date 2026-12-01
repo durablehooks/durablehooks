@@ -18,3 +18,16 @@ export const KeysTag = Query.Tag("keys");
 export const DeliveriesTag = Query.Tag("deliveries");
 /** The routing an environment has applied. */
 export const RoutingTag = Query.Tag("routing");
+/**
+ * Invitations to a workspace: those it has pending, and the one a person
+ * was sent. Inviting, sending again, revoking, accepting and declining
+ * change them.
+ */
+export const InvitationsTag = Query.Tag("invitations");
+/** The signed-in person's own passkeys. */
+export const PasskeysTag = Query.Tag("passkeys");
+/**
+ * How the deployment signs people in. It changes only with a deploy, so
+ * only a screen that could not read it asks again.
+ */
+export const SignInMethodsTag = Query.Tag("sign-in-methods");

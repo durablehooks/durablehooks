@@ -40,14 +40,15 @@ describe("App", () => {
       const s = yield* open(overview);
       s.loaded("viewer", Viewer.SignedOut());
 
+      // The address is where they were going: the way in keeps it.
       const [signIn] = Scene.children(s.view, SignInPage);
-      expect(signIn?.props).toEqual({ initialMode: "sign-in" });
+      expect(signIn?.props).toEqual({ route: overview });
       expect(Scene.children(s.view, EnvironmentPage)).toEqual([]);
 
-      const signUp = yield* open(AppRoute.SignUp());
+      const signUp = yield* open(AppRoute.SignUp({ search: {} }));
       signUp.loaded("viewer", Viewer.SignedOut());
       expect(Scene.children(signUp.view, SignInPage)[0]?.props).toEqual({
-        initialMode: "sign-up",
+        route: AppRoute.SignUp({ search: {} }),
       });
 
       // Sent to approve a code, they are told why they are asked to sign in.
@@ -56,7 +57,7 @@ describe("App", () => {
       );
       device.loaded("viewer", Viewer.SignedOut());
       expect(Scene.children(device.view, SignInPage)[0]?.props).toEqual({
-        initialMode: "sign-in",
+        route: AppRoute.Device({ search: { user_code: "ABCDEFGH" } }),
         reason: "Sign in to approve the code from your terminal.",
       });
     }),
@@ -75,10 +76,16 @@ describe("App", () => {
       });
 
       // The way in has nothing for them: they are taken to their environment.
-      const signIn = yield* open(AppRoute.SignIn());
-      signIn.loaded("viewer", signedIn);
-      expect(Scene.children(signIn.view, HomePage)).toHaveLength(1);
-      expect(Scene.children(signIn.view, SignInPage)).toEqual([]);
+      for (const wayIn of [
+        AppRoute.SignIn({ search: {} }),
+        AppRoute.ConfirmEmail({ search: { email: "mara@acme.test" } }),
+        AppRoute.ResetPassword({ search: { email: "mara@acme.test" } }),
+      ]) {
+        const signIn = yield* open(wayIn);
+        signIn.loaded("viewer", signedIn);
+        expect(Scene.children(signIn.view, HomePage)).toHaveLength(1);
+        expect(Scene.children(signIn.view, SignInPage)).toEqual([]);
+      }
 
       const device = yield* open(
         AppRoute.Device({ search: { user_code: "ABCDEFGH" } }),

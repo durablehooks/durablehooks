@@ -20,6 +20,7 @@ import { GetViewer } from "./queries/GetViewer.ts";
 import { DevicePage } from "./pages/device/DevicePage.ts";
 import { EnvironmentPage } from "./pages/EnvironmentPage.ts";
 import { HomePage } from "./pages/home/HomePage.ts";
+import { InvitationPage } from "./pages/invitations/InvitationPage.ts";
 import { SignInPage } from "./pages/signin/SignInPage.ts";
 import { AppRoute, href } from "./routes.ts";
 
@@ -93,11 +94,12 @@ export const AppNoDeps = Html.component({
       onSuccess: ({ value: viewer }) => {
         if (viewer._tag === "SignedOut") {
           return SignInPage(h, {
-            // One way in, kept while the address changes under it. The
-            // address says which form to start on, and no more than that.
+            // One way in, kept while the address changes under it: its own
+            // addresses name its steps, and any other is where the person
+            // was going, kept for when they are in.
             key: "way-in",
             props: {
-              initialMode: route._tag === "SignUp" ? "sign-up" : "sign-in",
+              route,
               ...(route._tag === "Device"
                 ? { reason: "Sign in to approve the code from your terminal." }
                 : {}),
@@ -110,7 +112,23 @@ export const AppNoDeps = Html.component({
           case "Home":
           case "SignIn":
           case "SignUp":
+          case "ConfirmEmail":
+          case "ForgotPassword":
+          case "ResetPassword":
             return HomePage(h, { key: "home", props: { viewer } });
+          // The link in an invitation's mail. With sign-in off there are no
+          // accounts to invite, so no invitations: the address is not there.
+          case "Invitation":
+            return viewer._tag === "SignedIn"
+              ? InvitationPage(h, {
+                  key: `invitation:${route.params.invitationId}`,
+                  props: { route, email: viewer.person.email },
+                })
+              : message(
+                  "Page not found",
+                  "There is nothing at this address.",
+                  "Open the dashboard",
+                );
           case "Device":
             return viewer._tag === "SignedIn"
               ? DevicePage(h, {

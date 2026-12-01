@@ -214,9 +214,14 @@ test(
     const removed = fresh("removed");
 
     const before = yield* signUp(added);
-    yield* admin(cookie, "/v1/sign-up/addresses", {
+    const allowed = yield* admin(cookie, "/v1/sign-up/addresses", {
       email: added,
       reason: "invited by sales",
+    });
+    // No mail on this stack: nothing is sent, and sending again is not there.
+    const mailing = yield* admin(cookie, "/v1/sign-up/mail");
+    const again = yield* admin(cookie, "/v1/sign-up/addresses/invite", {
+      email: added,
     });
     yield* admin(cookie, "/v1/sign-up/addresses", { email: removed });
     const gone = yield* admin(cookie, "/v1/sign-up/addresses/remove", {
@@ -229,6 +234,10 @@ test(
     });
 
     expect(before.status).toBe(403);
+    expect(json(mailing)).toEqual({ mail: false });
+    expect(json(allowed)).toMatchObject({ email: added, mail: null });
+    expect(again.status).toBe(404);
+    expect(json(again)).toMatchObject({ _tag: "MailOff" });
     expect((yield* signUp(added)).status).toBe(200);
     expect(gone.status).toBe(204);
     expect((yield* signUp(removed)).status).toBe(403);

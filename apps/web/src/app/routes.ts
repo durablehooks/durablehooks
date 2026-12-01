@@ -13,6 +13,7 @@ import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { InvitationId } from "@durablehooks/tenancy/domain/Invitation";
 import { Route } from "@effect/ui";
 import { Effect, Schema } from "effect";
 import { Since } from "./domain/Since.ts";
@@ -29,13 +30,50 @@ export const SettingsSection = Schema.Literals([
   "members",
   "keys",
   "environments",
+  /** The person's own passkeys, not the environment's or the workspace's. */
+  "passkeys",
 ]);
 export type SettingsSection = typeof SettingsSection.Type;
 
 export const AppRoute = Route.union({
   Home: Route.make("/"),
-  SignIn: Route.make("/sign-in"),
-  SignUp: Route.make("/sign-up"),
+  SignIn: Route.make("/sign-in", {
+    search: {
+      /** Set after a reset, so the form says the new password is in place. */
+      password: Schema.optional(Schema.Literal("changed")),
+    },
+  }),
+  SignUp: Route.make("/sign-up", {
+    search: {
+      /**
+       * The address an operator let sign up, from the link in its mail:
+       * the form starts with it, on a deployment that sends mail.
+       */
+      email: Schema.optional(Schema.String),
+    },
+  }),
+  /**
+   * The code that confirms an address, on a deployment that sends mail.
+   * The address it went to is in the search, so a reload keeps the step;
+   * the code never is.
+   */
+  ConfirmEmail: Route.make("/sign-in/confirm", {
+    search: { email: Schema.optional(Schema.String) },
+  }),
+  /** Asking for a code to set a new password, by mail. */
+  ForgotPassword: Route.make("/sign-in/forgot-password"),
+  /** The code and a new password, for the address the code went to. */
+  ResetPassword: Route.make("/sign-in/reset-password", {
+    search: { email: Schema.optional(Schema.String) },
+  }),
+  /**
+   * One invitation to a workspace, as the link in its mail opens it, with
+   * the address it went to, which is no secret: the mail went there.
+   */
+  Invitation: Route.make("/invitations/:invitationId", {
+    params: { invitationId: InvitationId },
+    search: { email: Schema.optional(Schema.String) },
+  }),
   /** Where `dh login` sends a person to approve its code. */
   Device: Route.make("/device", {
     search: { user_code: Schema.optional(Schema.String) },

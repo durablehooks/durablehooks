@@ -22,7 +22,12 @@ import { expect } from "bun:test";
 import { Effect, Schema } from "effect";
 import * as Chrome from "../../support/Chrome.ts";
 import * as Http from "../../support/Http.ts";
-import { inChrome, signOut, submit } from "../../support/InChrome.ts";
+import {
+  confirmOnPage,
+  inChrome,
+  signOut,
+  submit,
+} from "../../support/InChrome.ts";
 import { HostedStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
 import * as Owner from "../../support/Owner.ts";
@@ -48,6 +53,8 @@ inChrome(
       yield* page.navigate(`${hosted.webUrl}/app/sign-up`);
       yield* page.says("Create your account");
       yield* submit(page, { name: "Mara", email, password: Owner.password });
+      // The code mailed to the address confirms it and signs them in.
+      yield* confirmOnPage(page, email);
 
       // They land in an environment made for them, and are shown where to
       // send a webhook.

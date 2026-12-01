@@ -26,7 +26,12 @@ import { expect } from "bun:test";
 import { Effect } from "effect";
 import * as Chrome from "../../support/Chrome.ts";
 import * as Dh from "../../support/Dh.ts";
-import { inChrome, press, submit } from "../../support/InChrome.ts";
+import {
+  confirmOnPage,
+  inChrome,
+  press,
+  submit,
+} from "../../support/InChrome.ts";
 import { HostedStack, OpenStack } from "../../support/LocalStack.ts";
 import * as Owner from "../../support/Owner.ts";
 import { Accounts } from "../../support/World.ts";
@@ -56,6 +61,7 @@ inChrome(
         yield* page.navigate(`${hosted.webUrl}/app/sign-up`);
         yield* page.says("Create your account");
         yield* submit(page, { name: "Ines", email, password: Owner.password });
+        yield* confirmOnPage(page, email);
         yield* page.says("Send your first webhook", "30 seconds");
 
         // The menu offers their local environment before it exists.

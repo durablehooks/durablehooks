@@ -124,6 +124,14 @@ jobs:
       # and the screens say so; one alone stops the deploy.
       DURABLEHOOKS_CANARY_URL: ${{ vars.DURABLEHOOKS_CANARY_URL }}
       DURABLEHOOKS_CANARY_TOKEN: ${{ secrets.DURABLEHOOKS_CANARY_TOKEN }}
+      # The address account mail is sent from (codes that confirm an
+      # address, password resets), through Cloudflare Email Sending, whose
+      # domain the account must have set up. Read when the stack is built
+      # and bound to the API Worker, with a `send_email` binding for that
+      # one sender. Unset (GitHub passes an unset one as empty), the stack
+      # has no mail and no such binding, and asks nothing of Email Sending:
+      # accounts are not confirmed and passwords cannot be reset.
+      DURABLEHOOKS_MAIL_FROM: ${{ vars.DURABLEHOOKS_MAIL_FROM }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup

@@ -32,6 +32,8 @@ import * as Instances from "./Instances.ts";
 import * as ProcessTable from "./ProcessTable.ts";
 import * as Repository from "./Repository.ts";
 import * as StageFiles from "../../test/support/StageFiles.ts";
+import * as LocalStack from "./LocalStack.ts";
+import * as Mailbox from "./Mailbox.ts";
 
 export interface Reaped {
   readonly entry: string;
@@ -103,8 +105,14 @@ export const reap = Effect.fn("Reaper.reap")(function* () {
             polite: "SIGINT",
             grace: "10 seconds",
           });
+    // The stage's files, and the mail it sent (`Mailbox.ts`).
     const removed =
-      entry.stage === null ? [] : yield* StageFiles.remove(entry.stage);
+      entry.stage === null
+        ? []
+        : [
+            ...(yield* StageFiles.remove(entry.stage)),
+            ...(yield* Mailbox.removeFor(LocalStack.mailTag(entry.stage))),
+          ];
     // The dead runner's temporary directory, if it is one this harness made.
     const runDirectory =
       basename(entry.runDirectory).startsWith("durablehooks-e2e-") &&
@@ -137,7 +145,10 @@ export const reap = Effect.fn("Reaper.reap")(function* () {
       process.command.includes(`--stage ${stage}`),
     );
     if (!named.has(stage) && !running) {
-      const removed = yield* StageFiles.remove(stage);
+      const removed = [
+        ...(yield* StageFiles.remove(stage)),
+        ...(yield* Mailbox.removeFor(LocalStack.mailTag(stage))),
+      ];
       reaped.push({
         entry: "(no entry)",
         name: `stage ${stage}`,

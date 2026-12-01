@@ -10,7 +10,8 @@
  * web Worker answer them as they answer any path they do not have.
  *
  * Every endpoint is behind `OperatorAuthentication`, which gives the handler
- * the operator calling. What an operator is shown is who the operators are
+ * the operator calling, but one: how operators may sign in
+ * (`OperatorSignInGroup`), which the sign-in screen reads before anyone has. What an operator is shown is who the operators are
  * (the deployment's list, which Cloudflare's Secrets Store will not show
  * back, read-only, beside the account each address has), who may sign up,
  * the people with accounts, the directory, what an operator pasted into
@@ -58,7 +59,13 @@ import {
   PersonPage,
   SessionsEnded,
 } from "@durablehooks/tenancy/application/People";
-import { AllowedAddressNotFound } from "@durablehooks/tenancy/application/SignUpAllowlist";
+import { InvitedRecently } from "@durablehooks/tenancy/application/InvitationMails";
+import { MailNotSent } from "@durablehooks/tenancy/application/Mailer";
+import {
+  AddressAllowed,
+  AllowedAddressNotFound,
+  MailOff,
+} from "@durablehooks/tenancy/application/SignUpAllowlist";
 import {
   EnvironmentNotFound,
   EnvironmentRecord,
@@ -690,8 +697,26 @@ export class LogGroup extends HttpApiGroup.make("log")
     }),
   ) {}
 
+/**
+ * Whether this deployment mails the addresses an operator lets sign up:
+ * it sends mail, and knows where the dashboard is. Off, letting an
+ * address sign up sends nothing, and there is no mail to send again.
+ */
+export class SignUpMailing extends Schema.Class<SignUpMailing>(
+  "@durablehooks/api/SignUpMailing",
+)({
+  mail: Schema.Boolean,
+}) {}
+
 export class SignUpGroup extends HttpApiGroup.make("signUp")
   .add(
+    HttpApiEndpoint.get("mailing", "/sign-up/mail", {
+      success: SignUpMailing,
+    }).annotateMerge(
+      summary(
+        "Say whether letting an address sign up mails it, and so whether its mail can be sent again",
+      ),
+    ),
     HttpApiEndpoint.get("list", "/sign-up/addresses", {
       success: Schema.Array(AllowedAddress),
       error: unavailable,
@@ -705,9 +730,35 @@ export class SignUpGroup extends HttpApiGroup.make("signUp")
         email: EmailAddress,
         reason: Schema.optional(Reason),
       }),
-      success: AllowedAddress,
+      success: AddressAllowed,
       error: unavailable,
-    }).annotateMerge(summary("Let an address sign up")),
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary: "Let an address sign up",
+        description:
+          "On a deployment that sends mail, an address no operator had added yet is also mailed a link to sign up: `mail` says whether it was `sent`, `held` (the address had its invitation mails for the hour) or `failed`. The address is allowed either way. `null` when no mail was due.",
+      }),
+    ),
+    HttpApiEndpoint.post("inviteAgain", "/sign-up/addresses/invite", {
+      payload: Schema.Struct({
+        email: EmailAddress,
+        reason: Schema.optional(Reason),
+      }),
+      success: HttpApiSchema.NoContent,
+      error: [
+        AllowedAddressNotFound.pipe(HttpApiSchema.status(404)),
+        MailOff.pipe(HttpApiSchema.status(404)),
+        InvitedRecently.pipe(HttpApiSchema.status(429)),
+        MailNotSent.pipe(HttpApiSchema.status(503)),
+        ...unavailable,
+      ],
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary: "Mail an allowed address again that it may sign up",
+        description:
+          "In the operator log as `sign-up.invite-again`. At most three invitation mails go to one address an hour, however they are sent: past that it is `InvitedRecently`. Only on a deployment that sends mail.",
+      }),
+    ),
     HttpApiEndpoint.post("disallow", "/sign-up/addresses/remove", {
       payload: Schema.Struct({
         email: EmailAddress,
@@ -1143,7 +1194,40 @@ export class UsageGroup extends HttpApiGroup.make("usage")
     }),
   ) {}
 
-// `middleware` covers only the groups added before it, so it comes last.
+/**
+ * How operators may sign in to the control plane: whether a passkey can,
+ * as the API Worker says of the deployment (`SignInMethods`). Mail is not
+ * here: the control plane offers no code and no reset.
+ */
+export class OperatorSignInMethods extends Schema.Class<OperatorSignInMethods>(
+  "@durablehooks/api/OperatorSignInMethods",
+)({
+  passkeys: Schema.Boolean,
+}) {}
+
+/**
+ * The one group read with no credential: it is added after
+ * `OperatorAuthentication`, which covers only the groups before it.
+ */
+export class OperatorSignInGroup extends HttpApiGroup.make("operatorSignIn")
+  .add(
+    HttpApiEndpoint.get("methods", "/operator-sign-in", {
+      success: OperatorSignInMethods,
+      error: unavailable,
+    }).annotateMerge(
+      summary("Say how operators may sign in here, with no credential"),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Operators' sign-in",
+      description: "How operators sign in here. Needs no credential.",
+    }),
+  ) {}
+
+// `middleware` covers only the groups added before it, so it comes after
+// them all, and before the one group that needs no operator.
 export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(OperatorGroup)
   .add(LogGroup)
@@ -1153,6 +1237,7 @@ export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(UsageGroup)
   .add(CanaryGroup)
   .middleware(OperatorAuthentication)
+  .add(OperatorSignInGroup)
   .annotateMerge(
     OpenApi.annotations({ title: "Durablehooks control plane" }),
   ) {}

@@ -1,10 +1,20 @@
 /**
  * Approving `dh login` in a real browser. An owner opens the address
  * `dh login` printed, which the API sends on to the dashboard; they create
- * their account there, approve the code, and the terminal is signed in.
- * Then the other ways a visit can go: a stranger whose address is not on
- * the allowlist, a person who denies the code, a code that is not valid,
- * and a person who signs out before approving.
+ * their account there, are asked for the code mailed to their address and
+ * enter it, approve the code, and the terminal is signed in. The address
+ * stays the one `dh login` printed throughout, so once they are in they
+ * are where they were going. Then the other ways a visit can go: a
+ * stranger whose address is not on the allowlist, a person who denies the
+ * code, a code that is not valid, and a person who signs out before
+ * approving. And a person who has forgotten their password resets it with
+ * a code from a mail, and signs in with the new one.
+ *
+ * The hosted stack sends account mail (docs/definition.md, "Account
+ * mail"): a code confirms an address before its account is signed in, and
+ * a password is reset by a code. No address is sent more than one code a
+ * minute, so a reset asked for within a minute of signing up is asked for
+ * again, as the page says to, until its mail comes.
  *
  * The page is the dashboard's, which may connect only to its own origin
  * (AGENTS.md, "The dashboard runs under a content security policy"), so
@@ -27,13 +37,16 @@ import * as Browser from "../../support/Browser.ts";
 import * as Chrome from "../../support/Chrome.ts";
 import * as Dh from "../../support/Dh.ts";
 import * as Http from "../../support/Http.ts";
+import { eventually } from "../../support/Eventually.ts";
 import {
+  confirmOnPage,
   fontOrigins,
   inChrome,
   press,
   signOut,
   submit,
 } from "../../support/InChrome.ts";
+import * as Mailbox from "../../support/Mailbox.ts";
 import { journey } from "../../support/Journey.ts";
 import { HostedStack, OpenStack } from "../../support/LocalStack.ts";
 import * as Owner from "../../support/Owner.ts";
@@ -83,6 +96,11 @@ inChrome(
       yield* press(page, "Create an account");
       yield* page.says("Create your account");
       yield* submit(page, { name: "Owner", email, password: Owner.password });
+
+      // They are asked for the code mailed to them, on the same address.
+      yield* page.says("Check your email");
+      expect(yield* page.address).toBe(`/app/device?user_code=${userCode}`);
+      yield* confirmOnPage(page, email);
 
       // Signed in, they are asked about the code the terminal printed.
       yield* page.says("Sign in the CLI?");
@@ -245,4 +263,65 @@ inChrome(
         body: { status: "pending" },
       });
     }),
+);
+
+inChrome(
+  "a person who has forgotten their password resets it with a mailed code, and signs in with the new one",
+  (chromePath) =>
+    Effect.gen(function* () {
+      const hosted = yield* HostedStack;
+      const email = yield* (yield* Accounts).next;
+      // An account of its own: a reset ends every session it has.
+      const made = yield* Browser.signUpConfirmed(
+        yield* Browser.make(hosted.apiUrl),
+        { name: "Forgetful", email, password: Owner.password },
+      );
+      expect(made.status).toBe(200);
+      const asked = Date.now();
+
+      const page = yield* Chrome.launch(chromePath);
+      yield* page.navigate(`${hosted.webUrl}/app/sign-in`);
+      yield* page.says("Forgot your password?");
+      yield* press(page, "Forgot your password?");
+      yield* page.says("Reset your password");
+      yield* submit(page, { email });
+
+      // The page says the same whether or not there is an account.
+      yield* page.says(`If there is an account for ${email}`);
+      // Within a minute of the mail that confirmed the address none is
+      // sent, and nothing says so: the person asks again, as the page says
+      // to, until the mail comes.
+      const code = yield* eventually(
+        Effect.gen(function* () {
+          const mailed = Mailbox.to(email).filter(
+            (mail) => mail.kind === "reset" && mail.at >= asked,
+          );
+          const last = mailed[mailed.length - 1];
+          if (last === undefined) {
+            yield* press(page, "Send the code again");
+            yield* page.says("If a code can be sent, it is on its way");
+            return yield* Effect.fail("no reset mail yet");
+          }
+          return last.code;
+        }),
+        {
+          what: "a mail with a reset code",
+          within: "100 seconds",
+          every: "10 seconds",
+        },
+      );
+      yield* submit(page, { code, password: "a new password, quite long" });
+
+      // Back on the form, which says the password changed.
+      yield* page.says("Your password was changed. Sign in with the new one.");
+      expect(yield* page.address).toBe("/app/sign-in?password=changed");
+      const browser = yield* Browser.make(hosted.apiUrl);
+      expect(
+        (yield* browser.signIn({ email, password: Owner.password })).status,
+      ).toBe(401);
+      yield* submit(page, { email, password: "a new password, quite long" });
+      yield* page.says("Send your first webhook", "30 seconds");
+    }),
+  // A minute may pass before a reset code is mailed.
+  { timeout: 180_000 },
 );

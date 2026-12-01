@@ -351,6 +351,7 @@ export const EnvironmentPageNoDeps = Html.component({
                       environment: here.environment,
                       environments: here.place.environments,
                     },
+              viewerId: viewer._tag === "SignedIn" ? viewer.person.id : null,
             },
           });
       }

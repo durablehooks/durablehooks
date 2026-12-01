@@ -38,6 +38,9 @@
       "path": "adapters/secrets-store"
     },
     {
+      "path": "adapters/email"
+    },
+    {
       "path": "apps/environment"
     },
     {

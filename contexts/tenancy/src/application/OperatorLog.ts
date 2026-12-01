@@ -76,12 +76,14 @@ export class OperatorLog extends Context.Service<
      * address, then makes it. `accountOf` says which account the attempt
      * signed in to, or `None` when the sign-in system refused it, and the
      * row is ended with that. Only an address on the list should be
-     * recorded, so a tenant cannot fill the log.
+     * recorded, so a tenant cannot fill the log. `way` says how they
+     * signed in (a password unless told), each its own action.
      */
     readonly signIn: <A, E, R>(
       email: string,
       attempt: Effect.Effect<A, E, R>,
       accountOf: (result: A) => Option.Option<UserId>,
+      way?: OperatorAction.SignInWay,
     ) => Effect.Effect<A, E | PersistenceError, R>;
 
     /**
@@ -170,12 +172,13 @@ export class OperatorLog extends Context.Service<
         email: string,
         attempt: Effect.Effect<A, E, R>,
         accountOf: (result: A) => Option.Option<UserId>,
+        way: OperatorAction.SignInWay = "password",
       ): Effect.Effect<A, E | PersistenceError, R> =>
         Effect.gen(function* () {
           const action = yield* begin({
             operatorUserId: null,
             operatorEmail: email,
-            action: OperatorAction.signIn,
+            action: OperatorAction.signInAction(way),
           });
           return yield* attempt.pipe(
             Effect.onExit((exit) => {
@@ -193,7 +196,7 @@ export class OperatorLog extends Context.Service<
         }).pipe(
           Effect.withSpan("OperatorLog.signIn", {
             attributes: {
-              "durablehooks.operator.action": OperatorAction.signIn,
+              "durablehooks.operator.action": OperatorAction.signInAction(way),
             },
           }),
         );
