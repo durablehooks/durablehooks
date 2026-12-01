@@ -1549,7 +1549,7 @@ test(
     expect(teammateRemoves._tag).toBe("SavedViewNotFound");
     expect(byKey).toMatchObject({
       _tag: "Forbidden",
-      message: expect.stringContaining("belong to people"),
+      message: expect.stringContaining("API keys have no saved views"),
     });
     expect(keySaves._tag).toBe("Forbidden");
     expect(ownerAfter).toEqual([resaved]);
