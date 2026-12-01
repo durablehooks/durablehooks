@@ -1424,7 +1424,11 @@ then `yield*` it in `alchemy.run.ts`. To call an environment, bind with
   Auth no background handler (it then waits for the mail), the callback
   marks the request in Better Auth's request state (`mailFailed`) when the
   mail could not be sent, and the `after` hook turns the mark into a 503
-  (`MAIL_NOT_SENT`). Throwing from the callback does nothing.
+  (`MAIL_NOT_SENT`) on signing up and signing in (`mailPaths`). Asking for
+  a code again or for a reset answers the same for an address with no
+  account, which is sent nothing, so there a mail that could not be sent
+  is only logged: a 503 would say the address has an account. Throwing
+  from the callback does nothing.
 - **With addresses to confirm, Better Auth turns a refused sign-up into a
   success.** `requireEmailVerification` makes sign-up answer an address
   that has an account as if it were new, and it answers a 403 from the

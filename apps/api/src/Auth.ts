@@ -46,13 +46,18 @@
  * allows that bound guessing: no address has a code tried more than
  * fifteen times an hour (`CodeTries`), counted for any address, with an
  * account or not, and one more is a 429 (`TOO_MANY_CODE_TRIES`) before the
- * code is looked at. A mail that could not be sent is a 503, never a silent
- * success. With no sender there is no mail and none of this: accounts work
+ * code is looked at. A mail that could not be sent is a 503 where the
+ * answer already depends on the account (signing in unconfirmed, with its
+ * password) and on sign-up, never a silent success there; asking for a
+ * code again or for a reset answers the same for every address, a mail
+ * that could not be sent included, and the failure is logged. With no
+ * sender there is no mail and none of this: accounts work
  * as they did before, and `/v1/sign-in` says so to the dashboard.
  *
  * With mail, Better Auth answers a sign-up for an address that has an
  * account exactly as one for a new address, so sign-up does not say who
- * has an account; so does asking for a reset. A sign-up for an address
+ * has an account, except while mail cannot be sent (the 503 above); asking
+ * for a reset or a code says nothing of it even then. A sign-up for an address
  * that may not sign up is still refused with a 403, before Better Auth
  * looks the address up.
  *
@@ -288,15 +293,21 @@ const perMinute = (max: number) => (request: Request) =>
   counted(request) ? { window: 60, max } : (false as const);
 
 /**
- * The sign-in system's paths a mail can be asked for from. Only these are
- * looked at after they run, for a mail that could not be sent.
+ * The sign-in system's paths where a mail that could not be sent is a 503,
+ * looked at after they run: the ones whose answer already differs for an
+ * address with an account. Signing in unconfirmed needs the account's
+ * password to be sent a code. A sign-up is answered alike for a new
+ * address and one with an account, so a 503 there does say which an
+ * address is, while mail is down (docs/definition.md, Known gaps); it is
+ * kept because a person signing up must learn their code did not go.
+ *
+ * Asking for a code again (`/email-otp/send-verification-otp`) and for a
+ * reset (`/email-otp/request-password-reset`) are not here: each answers
+ * the same for an address with no account, which is sent nothing, so a
+ * mail that could not be sent is logged and the answer is the ordinary
+ * one. The page says the code may take a minute, and to ask again.
  */
-const mailPaths = new Set([
-  "/sign-up/email",
-  "/sign-in/email",
-  "/email-otp/send-verification-otp",
-  "/email-otp/request-password-reset",
-]);
+const mailPaths = new Set(["/sign-up/email", "/sign-in/email"]);
 
 /**
  * The sign-in system's served paths that check a code for the address in
@@ -347,7 +358,8 @@ const invitationPaths = [
  * Whether the request being handled tried to send a mail and could not.
  * Better Auth calls the mail callback through `runInBackgroundOrAwait`,
  * which logs and swallows whatever it throws, so the callback marks the
- * request here and the `after` hook turns the mark into a 503.
+ * request here and the `after` hook turns the mark into a 503 on the paths
+ * where that says nothing new (`mailPaths`).
  */
 const mailFailed = defineRequestState(() => ({ failed: false }));
 

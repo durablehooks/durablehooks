@@ -313,9 +313,16 @@ Each ends in something that runs.
   time.** With mail on, a sign-up for an address that has an account, and
   a reset for one that has none, answer exactly as the other case does;
   the case that sends a mail takes as long as the mail takes to hand over,
-  and one that does not answers sooner. While mail cannot be sent, a reset
-  for an address with an account is a 503 and one for an address without
-  is a 200.
+  and one that does not answers sooner. While mail cannot be sent, asking
+  for a reset or a code still answers the same for every address (the
+  failure is logged, and the page says to ask again if nothing comes).
+- **While mail cannot be sent, a sign-up says whether an address has an
+  account.** A sign-up for a new address, or for an account not yet
+  confirmed, tries to mail a code and answers 503 when it cannot; one for
+  a confirmed account mails nothing and answers as usual. The 503 is kept
+  because someone signing up must learn that their code did not go. It is
+  narrow: only an address already allowed to sign up gets this far (any
+  other is refused first, alike), and only while mail is down.
 - **A code asked for within the minute is not sent, and says so to
   nobody.** The answer is the same as if it had been: the code sent less
   than a minute before still works. The same holds for a sixth code
