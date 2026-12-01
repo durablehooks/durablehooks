@@ -10,7 +10,8 @@
  * until the API says none is left or a batch moves nowhere
  * (`CheckAgain.nextFrom`), adding each to a tally kept in the Model,
  * since it is what the person's press did. Each batch changes verdicts and
- * makes deliveries, so it invalidates both.
+ * makes deliveries, so it invalidates both, and every request's own page,
+ * unless the page is Live: then each change is pushed, and read there.
  */
 import { RequestCheck } from "@durablehooks/api/CheckAgain";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -23,7 +24,12 @@ import { Banner } from "#ui/banner";
 import { Button } from "#ui/button";
 import { Hint } from "#ui/label";
 import * as CheckAgain from "../../domain/CheckAgain.ts";
-import { DeliveriesTag, VerificationTag } from "../../queries/tags.ts";
+import {
+  DeliveriesTag,
+  RequestTag,
+  unlessPushed,
+  VerificationTag,
+} from "../../queries/tags.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
 
@@ -44,9 +50,12 @@ export class CheckHeldBatch extends Command.Service<CheckHeldBatch>()(
       environmentId: EnvironmentId,
       source: Schema.String,
       before: Schema.optional(RequestId),
+      /** The page is Live: what this changes is pushed to it. */
+      pushed: Schema.Boolean,
     },
     success: CheckHeldSectionMessage,
-    invalidates: () => [VerificationTag, DeliveriesTag],
+    invalidates: ({ pushed }) =>
+      unlessPushed(pushed, [VerificationTag, DeliveriesTag, RequestTag]),
   },
 ) {
   static readonly layer = this.toLayer(
@@ -82,6 +91,8 @@ export const CheckHeldSectionNoDeps = Html.component({
     source: Schema.String,
     /** How many are held now, as the overview says it: "37", or "100+". */
     held: Schema.String,
+    /** The page is Live: what a check changes is pushed to it. */
+    pushed: Schema.Boolean,
   }),
   model: Schema.Struct({
     /** Batches are being asked for, one after another. */
@@ -108,6 +119,7 @@ export const CheckHeldSectionNoDeps = Html.component({
             CheckHeldBatch.make({
               environmentId: $.props.environmentId,
               source: $.props.source,
+              pushed: $.props.pushed,
             }),
           ),
     SucceededCheckHeldBatch: ($, { checked, next }) => {
@@ -120,6 +132,7 @@ export const CheckHeldSectionNoDeps = Html.component({
               environmentId: $.props.environmentId,
               source: $.props.source,
               before: from,
+              pushed: $.props.pushed,
             }),
           );
     },

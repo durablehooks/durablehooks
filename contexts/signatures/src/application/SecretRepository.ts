@@ -57,6 +57,18 @@ export interface SecretChange {
    * is the only secret of the name.
    */
   readonly currentUntil: Option.Option<DateTime.Utc>;
+  /**
+   * Secrets deleted with the change, whatever `currentUntil` keeps: those
+   * holding the very secret being added, which is not kept beside itself.
+   * The current one among them is deleted rather than kept, so
+   * `currentUntil` then ends nothing, and the other previous ones keep
+   * their ends. Each is named by its version and the sealed bytes as read,
+   * not its version alone: a version is used again once every secret of
+   * the name was removed, so a row of the same version stored meanwhile
+   * may hold another secret. The write is refused, as for a moved
+   * `expectedVersion`, unless every one of them is still stored as read.
+   */
+  readonly drop: ReadonlyArray<StoredSecret>;
   readonly events: ReadonlyArray<SecretEvent>;
 }
 

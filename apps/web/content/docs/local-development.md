@@ -24,7 +24,10 @@ yours, each with its owner's name.
 
 While no machine has connected, the **Overview** of your local environment
 shows **Connect your machine**: the steps, in order, each with the command
-to copy, written for this environment so there is nothing to fill in.
+to copy, written for this environment so there is nothing to fill in. It
+shows them while routing connects nothing yet, or sends a destination
+through your machine. Routing that sends every connection straight to its
+destination needs no machine, and then the Overview says nothing of one.
 
 :::Steps
 
@@ -81,9 +84,9 @@ A computer that sleeps or loses its network without closing the connection
 is shown as online for up to a little over a minute after it went, and
 **last connected** says when it connected, not when it left.
 
-When the machine that was connected is not, the Overview says **Your
-machine is not connected**, when it last was, and the one command that
-brings it back: `dh listen` with this environment named (`-e`), so it
+When the machine that was connected is not, and routing still sends a
+destination through it, the Overview says **Your machine is not
+connected**, when it last was, and the one command that brings it back: `dh listen` with this environment named (`-e`), so it
 listens to this one whichever environment `dh` was last pointed at.
 
 One machine listens to an environment at a time. Starting `dh listen`

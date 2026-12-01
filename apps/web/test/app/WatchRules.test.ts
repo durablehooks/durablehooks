@@ -17,7 +17,7 @@ import {
   unknown,
   watching,
 } from "./frames.ts";
-import { environmentId } from "./fixtures.ts";
+import { environmentId, requestId } from "./fixtures.ts";
 
 const at = (last: number, gap = false): WatchRules.Cursor => ({
   last: Option.some(last),
@@ -25,12 +25,19 @@ const at = (last: number, gap = false): WatchRules.Cursor => ({
 });
 
 const deliveries = { ...WatchRules.nothing, deliveries: true };
+/** The lists, and the page of request `n` alone. */
+const aboutRequest = (n: number): WatchRules.Reads => ({
+  ...deliveries,
+  requests: [requestId(n)],
+});
 const routing = { ...WatchRules.nothing, routing: true };
 const presence = { ...WatchRules.nothing, presence: true };
 const verification = { ...WatchRules.nothing, verification: true };
+/** What polling reads: the lists, and every request's page. */
+const polledDeliveries = { ...deliveries, requests: "all" as const };
 /** What polling reads on every third tick: routing and verification too. */
 const deliveriesAndRouting = {
-  ...deliveries,
+  ...polledDeliveries,
   routing: true,
   verification: true,
 };
@@ -85,25 +92,25 @@ describe("what a frame leads to", () => {
       { _tag: "Watching", heartbeatSeconds: 30, reads: WatchRules.everything },
     ],
     [
-      "a request received reads the deliveries",
+      "a request received reads the deliveries, and its own page",
       at(7),
-      received(8),
+      received(8, 2),
       at(8),
-      { _tag: "Read", reads: deliveries },
+      { _tag: "Read", reads: aboutRequest(2) },
     ],
     [
-      "a request received with its verdict reads the deliveries",
+      "a request received with its verdict reads the deliveries, and its own page",
       at(7),
       receivedHeld(8),
       at(8),
-      { _tag: "Read", reads: deliveries },
+      { _tag: "Read", reads: aboutRequest(1) },
     ],
     [
-      "a held request checked again reads its verdict, the requests and deliveries",
+      "a held request checked again reads its verdict, the requests and deliveries, and its own page",
       at(7),
       checkedAgain(8),
       at(8),
-      { _tag: "Read", reads: { ...deliveries, verification: true } },
+      { _tag: "Read", reads: { ...aboutRequest(1), verification: true } },
     ],
     [
       "a secret set reads verification",
@@ -120,11 +127,18 @@ describe("what a frame leads to", () => {
       { _tag: "Read", reads: verification },
     ],
     [
-      "an attempt reads the deliveries",
+      "an attempt reads the deliveries, and the page of its request alone",
       at(7),
-      attempted(8),
+      attempted(8, 3),
       at(8),
-      { _tag: "Read", reads: deliveries },
+      { _tag: "Read", reads: aboutRequest(3) },
+    ],
+    [
+      "an attempt from before rows named their request reads every request's page",
+      at(7),
+      attempted(8, 3, null),
+      at(8),
+      { _tag: "Read", reads: { ...deliveries, requests: "all" } },
     ],
     [
       "routing applied reads the routing",
@@ -281,10 +295,72 @@ describe("one read at a time", () => {
   });
 });
 
+describe("whose own page is read", () => {
+  test("changes about two requests read both pages, and each once", () => {
+    expect(
+      WatchRules.merge(
+        WatchRules.merge(aboutRequest(1), aboutRequest(2)),
+        aboutRequest(1),
+      ),
+    ).toEqual({ ...deliveries, requests: [requestId(1), requestId(2)] });
+  });
+
+  test("a change about request 1 does not read request 2's page", () => {
+    const read = WatchRules.merge(WatchRules.nothing, aboutRequest(1));
+    expect(read.requests).toEqual([requestId(1)]);
+    expect(read.requests).not.toContain(requestId(2));
+  });
+
+  test(`past ${WatchRules.requestsNamedAtMost} requests, every request's page is read`, () => {
+    let read = WatchRules.nothing;
+    for (let n = 1; n <= WatchRules.requestsNamedAtMost; n++) {
+      read = WatchRules.merge(read, aboutRequest(n));
+    }
+    expect(read.requests).toHaveLength(WatchRules.requestsNamedAtMost);
+    expect(
+      WatchRules.merge(read, aboutRequest(WatchRules.requestsNamedAtMost + 1))
+        .requests,
+    ).toBe("all");
+  });
+
+  test("every request's page stays every request's", () => {
+    expect(
+      WatchRules.merge({ ...deliveries, requests: "all" }, aboutRequest(1))
+        .requests,
+    ).toBe("all");
+  });
+
+  test("a request's page alone is something to read", () => {
+    expect(
+      WatchRules.isNothing({ ...WatchRules.nothing, requests: [requestId(1)] }),
+    ).toBe(false);
+    expect(
+      WatchRules.isNothing({ ...WatchRules.nothing, requests: "all" }),
+    ).toBe(false);
+  });
+
+  test("one read at a time keeps the requests that waited", () => {
+    const first = WatchRules.ask(WatchRules.idle, aboutRequest(1));
+    const waiting = WatchRules.ask(first.state, aboutRequest(2));
+    expect(waiting.read).toEqual(WatchRules.nothing);
+    expect(WatchRules.landed(waiting.state).read).toEqual(aboutRequest(2));
+  });
+});
+
+describe("whether a command's change is pushed", () => {
+  test.each([
+    ["live", true],
+    ["polling", false],
+    ["reload", false],
+  ] as const)("%s: %p", (freshness, pushed) => {
+    expect(WatchRules.pushes(freshness)).toBe(pushed);
+  });
+});
+
 describe("what polling reads", () => {
   test.each([
-    [1, deliveries],
-    [2, deliveries],
+    [1, polledDeliveries],
+    [2, polledDeliveries],
     [3, deliveriesAndRouting],
     [6, deliveriesAndRouting],
   ])("tick %i", (tick, reads) => {

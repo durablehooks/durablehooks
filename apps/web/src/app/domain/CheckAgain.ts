@@ -6,8 +6,9 @@
  *
  * The words follow `dh requests verify`'s (`apps/cli/src/CheckAgain.ts`):
  * verified and delivered (or sent nowhere, where no connection sends its
- * source); released, and why; still held, and why; not held, so nothing
- * done. And for many: "Checked 50 again: 50 verified and
+ * source); released, and why; still held, and why (or, where the page
+ * already gives that reason, only that it failed the same way); not held,
+ * so nothing done. And for many: "Checked 50 again: 50 verified and
  * delivered.", with the reason most of those still held failed for.
  *
  * The bulk endpoint answers a hundred at a time, newest first, with `next`
@@ -27,11 +28,39 @@ export interface Said {
   readonly text: string | null;
 }
 
+/**
+ * Whether two verdicts failed for one reason, said in the same words:
+ * compared as the page says them, since that sentence is what would be
+ * said twice.
+ */
+const sameReason = (
+  checked: Verdict.Checked,
+  shown: Verdict.Checked | null,
+): boolean => {
+  const reason = Verdict.reasonOf(checked.check);
+  const before = shown === null ? undefined : Verdict.reasonOf(shown.check);
+  return (
+    reason !== undefined &&
+    before !== undefined &&
+    shown !== null &&
+    Verdict.reasonText(reason, checked.scheme) ===
+      Verdict.reasonText(before, shown.scheme)
+  );
+};
+
 const deliveriesWord = (count: number) =>
   count === 1 ? "1 delivery" : `${count} deliveries`;
 
-/** What one check did, as the request's page says it. */
-export const one = (check: RequestCheck): Said => {
+/**
+ * What one check did, as the request's page says it. `shown` is the
+ * verdict the page shows the request with now: a request still held for
+ * the reason its card already gives is said to have failed the same way,
+ * and the reason is not said twice; held for another, the new one is said.
+ */
+export const one = (
+  check: RequestCheck,
+  shown: Verdict.Checked | null = null,
+): Said => {
   const verification = check.verification;
   const source = check.source ?? "its source";
   const given =
@@ -71,11 +100,13 @@ export const one = (check: RequestCheck): Said => {
         text:
           reason === undefined || verification === null
             ? "It failed again, and is not delivered."
-            : `${Verdict.reasonText(reason, verification.scheme)} ${
-                Verdict.secretCouldFix(reason)
-                  ? "Set the source's secret, then check it again."
-                  : Verdict.remedy(reason, verification.scheme)
-              }`,
+            : sameReason(verification, shown)
+              ? "It failed the same way again, and is not delivered."
+              : `${Verdict.reasonText(reason, verification.scheme)} ${
+                  Verdict.secretCouldFix(reason)
+                    ? "Set the source's secret, then check it again."
+                    : Verdict.remedy(reason, verification.scheme)
+                }`,
       };
     }
     case "notHeld":

@@ -286,8 +286,9 @@ client draws a stage it does not know by its title and state alone.
   the summary; `Outcome` takes response headers.
 - `packages/api`: `Timeline.ts`, the two endpoints above the
   `Authentication` middleware; `apps/api/src/ApiWorker.ts` handles them.
-- `apps/web/src/app`: `queries/GetTimeline.ts` (tagged `DeliveriesTag` and
-  `VerificationTag`, `refetchInterval: WatchRules.safetyRead`) and
+- `apps/web/src/app`: `queries/GetTimeline.ts` (tagged `RequestTag`, and
+  read again by its entry for a change about its request, `requestOwn`;
+  `refetchInterval: WatchRules.safetyRead`) and
   `queries/GetAttempt.ts` (read only for the attempt chosen), and
   `ListMembers` only to name a member who replayed or checked again, never
   with sign-in off; `domain/TimelineAxis.ts` (the axis) and

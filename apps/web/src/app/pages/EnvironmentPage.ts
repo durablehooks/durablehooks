@@ -16,15 +16,33 @@
  * It asks for one read at a time: a change that arrives while a read is
  * under way is read when that one lands (`FinishedReading`), because
  * asking sooner restarts the read in flight, and a list slower than the
- * changes would never be brought up to date.
+ * changes would never be brought up to date. For the same reason a
+ * command on a screen invalidates nothing of what it changes while the
+ * page is Live (`unlessPushed` in `queries/tags.ts`): the change is
+ * pushed, and read here, in turn.
+ *
+ * It holds the screens (and its own count, and the bar's presence) until
+ * the watcher says they may read (`ClearedToRead`): once the stream has
+ * begun, or when it could not be had, or after a second at most
+ * (`WatchRules.holdMillis`). What a screen read before the stream began
+ * could miss a row written in between, and would have to be read again
+ * the moment it began. Held, every read starts after it: the page marks
+ * everything stale while nothing shows it (`OpenScreens`), so what the
+ * cache kept from an earlier visit is read too, then shows the screens,
+ * and each query is read once. Their first reads count as a read under
+ * way (`AwaitFirstReads`, for at most `WatchRules.firstReadsMillis`), so a
+ * change pushed while they run waits for them. Only the places, which
+ * find the environment before there is a watcher, are read twice.
  *
  * That freshness is kept in the Model, with whether a read is under way
- * and what waits for it, though the Model is otherwise
+ * and what waits for it, and whether the screens are shown yet, though
+ * the Model is otherwise
  * what the person did. It is not fetched data, and not part of the
  * address: it is what this page's own Subscription reported about the
  * socket this page holds, and it ends with the page. Kept here, the
  * devtools show each change of it, and a story can drive it. It is not
- * restored: after Back, the socket is a new one.
+ * restored: after Back, the socket is a new one, and the screens wait for
+ * it again.
  *
  * A stack with sign-in off has one environment and no accounts, so there
  * it shows the environment the address names, and looks nothing up.
@@ -33,7 +51,7 @@ import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import type { Environment } from "@durablehooks/tenancy/domain/Environment";
 import { Command, Component, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { Effect, Schema, Stream } from "effect";
+import { Duration, Effect, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { Badge } from "#ui/badge";
@@ -52,6 +70,7 @@ import * as WatchRules from "../domain/WatchRules.ts";
 import { CountDeliveries } from "../queries/CountDeliveries.ts";
 import { GetAddresses } from "../queries/GetAddresses.ts";
 import { GetPresence } from "../queries/GetPresence.ts";
+import { requestOwn } from "../queries/GetTimeline.ts";
 import { find, ListPlaces } from "../queries/ListPlaces.ts";
 import {
   DeliveriesTag,
@@ -89,19 +108,26 @@ const tabOf = (route: EnvironmentRoute): (typeof tabs)[number][0] =>
       : route._tag;
 
 /**
- * What the reads a change asks for say: which tags to read again, and
- * whether to read who is listening.
+ * What the reads a change asks for say: which tags to read again, whether
+ * to read who is listening, and which requests' own pages.
  */
-const reads = {
-  deliveries: Schema.Boolean,
-  routing: Schema.Boolean,
-  presence: Schema.Boolean,
-  verification: Schema.Boolean,
-};
+const reads = WatchRules.Reads.fields;
 
 export const EnvironmentPageMessage = UiSchema.TaggedEnum({
   /** The watcher says how fresh the screens are kept now. */
   ChangedFreshness: { freshness: WatchRules.Freshness },
+  /**
+   * The watcher says the screens may read: its stream has begun, or could
+   * not be had, or took too long. Once per watch.
+   */
+  ClearedToRead: {},
+  /** What the cache held of this environment is stale: show the screens. */
+  OpenedScreens: {},
+  /**
+   * The screens are drawn, which waits for the API to say where ingest
+   * is, and their first reads have begun.
+   */
+  DrewScreens: {},
   /** Something happened in the environment: read what it touched. */
   HeardChanges: reads,
   /**
@@ -117,6 +143,23 @@ export const EnvironmentPageMessage = UiSchema.TaggedEnum({
 });
 type EnvironmentPageMessage = typeof EnvironmentPageMessage.Type;
 
+/** What reading these again invalidates. */
+const targetsOf = (
+  environmentId: EnvironmentId.EnvironmentId,
+  { deliveries, routing, presence, verification, requests }: WatchRules.Reads,
+) => [
+  ...(deliveries ? [DeliveriesTag] : []),
+  // Only the pages of the requests the changes were about.
+  ...requestOwn(environmentId, requests),
+  ...(routing ? [RoutingTag] : []),
+  ...(verification ? [VerificationTag] : []),
+  // This environment's presence only: the menu may hold others'. And
+  // the directory, which remembers the machine once it has connected:
+  // read before it ever had, the list would still say none had, and a
+  // machine that leaves would read as never connected.
+  ...(presence ? [GetPresence.entry({ environmentId }), PlacesTag] : []),
+];
+
 /**
  * Reads again what a change touched, on every screen that shows it: its
  * body does nothing, and its run invalidates the tags. It is issued with
@@ -129,26 +172,59 @@ export class ReadAgain extends Command.Service<ReadAgain>()(
   {
     args: { environmentId: EnvironmentId.EnvironmentId, ...reads },
     success: EnvironmentPageMessage,
-    invalidates: ({
-      environmentId,
-      deliveries,
-      routing,
-      presence,
-      verification,
-    }) => [
-      ...(deliveries ? [DeliveriesTag] : []),
-      ...(routing ? [RoutingTag] : []),
-      ...(verification ? [VerificationTag] : []),
-      // This environment's presence only: the menu may hold others'. And
-      // the directory, which remembers the machine once it has connected:
-      // read before it ever had, the list would still say none had, and a
-      // machine that leaves would read as never connected.
-      ...(presence ? [GetPresence.entry({ environmentId }), PlacesTag] : []),
-    ],
+    invalidates: ({ environmentId, ...asked }) =>
+      targetsOf(environmentId, asked),
   },
 ) {
   static readonly layer = this.toLayer(() =>
     Effect.succeed(EnvironmentPageMessage.FinishedReading()),
+  );
+}
+
+/**
+ * Marks everything of the environment stale while no screen shows it, so
+ * the screens, shown once it is done (`OpenedScreens`), read each query
+ * once, after the stream began: a query nobody watches is only marked, and
+ * one the cache kept from an earlier visit is read as it is shown, not
+ * served as it was. The places are shown already, and are read again: they
+ * say which machine has connected, which nothing pushed while they were
+ * read before the stream. It waits for nothing.
+ */
+export class OpenScreens extends Command.Service<OpenScreens>()(
+  "environment/OpenScreens",
+  {
+    args: { environmentId: EnvironmentId.EnvironmentId },
+    success: EnvironmentPageMessage,
+    invalidates: ({ environmentId }) =>
+      targetsOf(environmentId, WatchRules.everything),
+  },
+) {
+  static readonly layer = this.toLayer(() =>
+    Effect.succeed(EnvironmentPageMessage.OpenedScreens()),
+  );
+}
+
+/**
+ * The screens' first reads, just drawn, as a read under way: answered with
+ * `FinishedReading` once they are taken to have landed
+ * (`WatchRules.firstReadsMillis`, counted from `DrewScreens`, when the
+ * screens are drawn and their reads begin, not from when they were
+ * opened), so a change pushed meanwhile waits in
+ * `owed`, and is read after them rather than restarting them. It reads
+ * nothing itself, and invalidates nothing.
+ */
+export class AwaitFirstReads extends Command.Service<AwaitFirstReads>()(
+  "environment/AwaitFirstReads",
+  {
+    args: { environmentId: EnvironmentId.EnvironmentId },
+    success: EnvironmentPageMessage,
+  },
+) {
+  static readonly layer = this.toLayer(() =>
+    Effect.as(
+      Effect.sleep(Duration.millis(WatchRules.firstReadsMillis)),
+      EnvironmentPageMessage.FinishedReading(),
+    ),
   );
 }
 
@@ -167,6 +243,8 @@ const toMessage = (signal: Signal): EnvironmentPageMessage => {
       return EnvironmentPageMessage.ChangedFreshness({
         freshness: signal.freshness,
       });
+    case "Ready":
+      return EnvironmentPageMessage.ClearedToRead();
     case "Pushed":
       return EnvironmentPageMessage.HeardChanges(signal.reads);
     case "Polled":
@@ -185,13 +263,20 @@ export const EnvironmentPageNoDeps = Html.component({
     freshness: WatchRules.Freshness,
     /** A read is under way: what is asked for meanwhile waits in `owed`. */
     reading: Schema.Boolean,
-    owed: Schema.Struct(reads),
+    owed: WatchRules.Reads,
+    /**
+     * The screens are shown, and read: only once the watcher said they
+     * may (`ClearedToRead`) and the page has marked what the cache held
+     * stale (`OpenedScreens`).
+     */
+    open: Schema.Boolean,
   }),
   message: EnvironmentPageMessage,
   restore: (model) => ({
     ...model,
     ...WatchRules.idle,
     freshness: "polling" as const,
+    open: false,
   }),
   queries: {
     // Where ingest is served, which begins every address shown here.
@@ -201,20 +286,56 @@ export const EnvironmentPageNoDeps = Html.component({
       args: ({ props }) => (props.viewer._tag === "SignedIn" ? {} : undefined),
     },
     // For the count beside the Deliveries tab: those failed now, which a
-    // replay that delivers them takes away. Not a window's failures.
+    // replay that delivers them takes away. Not a window's failures. Held
+    // with the screens.
     failed: {
       query: CountDeliveries,
-      args: ({ props }) => ({
-        environmentId: props.route.params.environmentId,
-        status: "failed" as const,
-        since: "all" as const,
-      }),
+      args: ({ props, model }) =>
+        model.open
+          ? {
+              environmentId: props.route.params.environmentId,
+              status: "failed" as const,
+              since: "all" as const,
+            }
+          : undefined,
     },
   },
 }).make({
-  init: () => ({ ...WatchRules.idle, freshness: "polling" as const }),
+  init: () => ({
+    ...WatchRules.idle,
+    freshness: "polling" as const,
+    open: false,
+  }),
   update: {
     ChangedFreshness: ($, { freshness }) => $.evolve({ freshness }),
+    ClearedToRead: ($) => {
+      if (!$.model.open) {
+        return $.run(
+          OpenScreens.make({
+            environmentId: $.props.route.params.environmentId,
+          }),
+        );
+      }
+      // Shown already, by an earlier watch of this page: what they read
+      // may be from before this one's stream began.
+      const { state, read } = WatchRules.ask($.model, WatchRules.everything);
+      return WatchRules.isNothing(read)
+        ? $.evolve(state)
+        : $.evolve(state).run(
+            readAgain($.props.route.params.environmentId, read),
+          );
+    },
+    // The screens are shown, and their first reads are under way, as
+    // `ReadAgain`'s are, so a change pushed meanwhile waits for them. The
+    // window of those reads starts when they do (`DrewScreens`).
+    OpenedScreens: ($) =>
+      $.evolve({ open: true, reading: true, owed: WatchRules.nothing }),
+    DrewScreens: ($) =>
+      $.run(
+        AwaitFirstReads.make({
+          environmentId: $.props.route.params.environmentId,
+        }),
+      ),
     HeardChanges: ($, { _tag: _, ...asked }) => {
       const { state, read } = WatchRules.ask($.model, asked);
       return WatchRules.isNothing(read)
@@ -243,8 +364,13 @@ export const EnvironmentPageNoDeps = Html.component({
   // The watcher runs while an environment is shown: with sign-in off,
   // always, and otherwise once it is found to be the person's. A socket to
   // someone else's would only be refused.
-  subscriptions: ({ props, queries }) => {
+  subscriptions: ({ model, props, queries }) => {
     const { environmentId } = props.route.params;
+    // The screens are drawn once they are open and the API has said where
+    // ingest is, which every screen shows: their first reads begin then,
+    // and the window `AwaitFirstReads` gives them with it, however long
+    // the addresses took. Said once per opening.
+    const drawn = model.open && !AsyncResult.isInitial(queries.addresses);
     const shown =
       props.viewer._tag !== "SignedIn" ||
       (AsyncResult.isSuccess(queries.places) &&
@@ -258,6 +384,10 @@ export const EnvironmentPageNoDeps = Html.component({
               return watcher.watch(id);
             }),
           ).pipe(Stream.map(toMessage)),
+        ),
+      drawn &&
+        Subscription.make("drawn", environmentId, () =>
+          Stream.make(EnvironmentPageMessage.DrewScreens()),
         ),
     ];
   },
@@ -326,6 +456,10 @@ export const EnvironmentPageNoDeps = Html.component({
     );
 
     const screen = () => {
+      // Held until the watcher says the screens may read.
+      if (!model.open) {
+        return Page(h).children(Loading(h));
+      }
       // Keyed by the address without its search, so another request or tab
       // is a fresh screen and a new filter updates the one that is there.
       const key = AppRoute.printPath(route);
@@ -359,12 +493,12 @@ export const EnvironmentPageNoDeps = Html.component({
         case "Source":
           return SourcePage(h, {
             key,
-            props: { route, now, ingest, local },
+            props: { route, now, ingest, local, freshness },
           });
         case "Connections":
           return ConnectionsPage(h, {
             key,
-            props: { route, now, ingest, local },
+            props: { route, now, ingest, local, freshness },
           });
         case "Settings":
           return SettingsPage(h, {
@@ -418,7 +552,7 @@ export const EnvironmentPageNoDeps = Html.component({
     return h.div.class(cn("min-h-screen bg-background")).children(
       h.header.children(
         EnvironmentBar(h, {
-          props: { environmentId, viewer, places, now },
+          props: { environmentId, viewer, places, now, held: !model.open },
         }),
         nav,
       ),
@@ -464,6 +598,8 @@ export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
     ListPlaces.layer,
     CountDeliveries.layer,
     ReadAgain.layer,
+    OpenScreens.layer,
+    AwaitFirstReads.layer,
     Watcher.layer,
   ]),
 );

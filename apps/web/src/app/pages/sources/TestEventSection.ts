@@ -42,7 +42,11 @@ import {
 import { field } from "../../domain/Form.ts";
 import * as SignatureCommands from "../../domain/SignatureCommands.ts";
 import * as Verdict from "../../domain/Verdict.ts";
-import { DeliveriesTag, VerificationTag } from "../../queries/tags.ts";
+import {
+  DeliveriesTag,
+  unlessPushed,
+  VerificationTag,
+} from "../../queries/tags.ts";
 import { AppRoute, href } from "../../routes.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
@@ -120,7 +124,9 @@ const sampleBody = (source: string, at: DateTime.Utc): string =>
 
 /**
  * Builds the event (a fixture of `provider`'s, with fresh identifiers, or
- * the sample) and sends it: the service signs it and receives it.
+ * the sample) and sends it: the service signs it and receives it. The
+ * request it makes is read again on the screens, pushed while the page is
+ * Live, and otherwise by what this invalidates.
  */
 export class SendTestEvent extends Command.Service<SendTestEvent>()(
   "sources/SendTestEvent",
@@ -131,9 +137,12 @@ export class SendTestEvent extends Command.Service<SendTestEvent>()(
       provider: Schema.NullOr(Schema.String),
       event: Schema.String,
       fault: Schema.NullOr(Fault),
+      /** The page is Live: what this changes is pushed to it. */
+      pushed: Schema.Boolean,
     },
     success: TestEventSectionMessage,
-    invalidates: () => [DeliveriesTag, VerificationTag],
+    invalidates: ({ pushed }) =>
+      unlessPushed(pushed, [DeliveriesTag, VerificationTag]),
   },
 ) {
   static readonly layer = this.toLayer(
@@ -215,6 +224,8 @@ export const TestEventSectionNoDeps = Html.component({
     verify: Schema.NullOr(SourceVerify),
     /** Whether the stack runs with sign-in off: its commands say `--local`. */
     local: Schema.Boolean,
+    /** The page is Live: what a test event changes is pushed to it. */
+    pushed: Schema.Boolean,
   }),
   model: Schema.Struct({
     /** The last event sent and what became of it, until another is sent. */
@@ -236,6 +247,7 @@ export const TestEventSectionNoDeps = Html.component({
           provider: providerOf($.props.verify) ?? null,
           event,
           fault: isFault(fault) ? fault : null,
+          pushed: $.props.pushed,
         }),
       ),
     SucceededSendTestEvent: ($, { event, received }) =>

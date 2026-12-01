@@ -11,7 +11,7 @@ import type { Timeline } from "@durablehooks/api/Timeline";
 import type { RequestDetail } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
-import { Router } from "@effect/ui";
+import { Query, Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { DateTime, Effect } from "effect";
@@ -20,6 +20,7 @@ import {
   RequestPageMessage,
   RequestPageNoDeps,
 } from "../../src/app/pages/requests/RequestPage.ts";
+import { GetTimeline } from "../../src/app/queries/GetTimeline.ts";
 import { AppRoute, type TimelineStep } from "../../src/app/routes.ts";
 import { deliveryId, environmentId, now, requestId } from "./fixtures.ts";
 import {
@@ -358,8 +359,18 @@ describe("an attempt's detail", () => {
       s.click(replay).expectExact(ReplayDelivery);
       expect(s.pending[0]?.command.args).toEqual({
         environmentId,
+        requestId: requestId(1),
+        pushed: true,
         deliveryId: deliveryId(2),
       });
+      // Live, the replay's rows are pushed and read through the page's
+      // watcher in turn: the command itself restarts no read.
+      expect(
+        Query.invalidatesEntry(s.pending[0]!.command, GetTimeline, {
+          environmentId,
+          requestId: requestId(1),
+        }),
+      ).toBe(false);
       s.expect(replay).toHaveAttribute("data-loading");
       s.resolve(
         ReplayDelivery,

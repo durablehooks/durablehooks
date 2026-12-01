@@ -64,7 +64,7 @@ import * as Since from "../../domain/Since.ts";
 import { CountDeliveries } from "../../queries/CountDeliveries.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { ListDeliveries } from "../../queries/ListDeliveries.ts";
-import { DeliveriesTag } from "../../queries/tags.ts";
+import { DeliveriesTag, RequestTag, unlessPushed } from "../../queries/tags.ts";
 import { AppRoute, href } from "../../routes.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
@@ -109,7 +109,10 @@ export const replayEveryBatch = <E>(
 
 /**
  * Replays the failed deliveries to `destination` (or to every destination)
- * created in `since`, batch after batch, and says how many.
+ * created in `since`, batch after batch, and says how many. While the page
+ * is Live (`pushed`) the replays are pushed to it, and read there in turn,
+ * so it invalidates nothing; otherwise the lists, and every request's own
+ * page, since it cannot say whose deliveries it replayed.
  */
 export class ReplayFailed extends Command.Service<ReplayFailed>()(
   "deliveries/ReplayFailed",
@@ -118,9 +121,11 @@ export class ReplayFailed extends Command.Service<ReplayFailed>()(
       environmentId: EnvironmentId,
       destination: Schema.optional(Schema.String),
       since: Since.Since,
+      pushed: Schema.Boolean,
     },
     success: DeliveriesPageMessage,
-    invalidates: () => [DeliveriesTag],
+    invalidates: ({ pushed }) =>
+      unlessPushed(pushed, [DeliveriesTag, RequestTag]),
   },
 ) {
   static readonly layer = this.toLayer(
@@ -223,6 +228,7 @@ export const DeliveriesPageNoDeps = Html.component({
               environmentId: $.props.route.params.environmentId,
               destination: $.props.route.search.destination,
               since: $.props.route.search.since,
+              pushed: WatchRules.pushes($.props.freshness),
             }),
           )
         : $.model,

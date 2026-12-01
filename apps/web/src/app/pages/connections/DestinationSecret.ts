@@ -41,7 +41,7 @@ import { Secret, SecretValue } from "#ui/secret";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { field } from "../../domain/Form.ts";
 import { defaultKeep, keepChoices, keepOf } from "../../domain/Rolling.ts";
-import { VerificationTag } from "../../queries/tags.ts";
+import { unlessPushed, VerificationTag } from "../../queries/tags.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
 
@@ -70,10 +70,16 @@ const decodeDestination = Schema.decodeUnknownEffect(DestinationName);
 export class RevealDestinationSecret extends Command.Service<RevealDestinationSecret>()(
   "secrets/RevealDestinationSecret",
   {
-    args: { environmentId: EnvironmentId, destination: Schema.String },
+    args: {
+      environmentId: EnvironmentId,
+      destination: Schema.String,
+      /** The page is Live: what this changes is pushed to it. */
+      pushed: Schema.Boolean,
+    },
     success: DestinationSecretMessage,
-    // A first reveal makes the secret, which the list of secrets then has.
-    invalidates: () => [VerificationTag],
+    // A first reveal makes the secret, which the list of secrets then has:
+    // pushed as `SecretSet` while the page is Live.
+    invalidates: ({ pushed }) => unlessPushed(pushed, [VerificationTag]),
   },
 ) {
   static readonly layer = this.toLayer(
@@ -108,9 +114,11 @@ export class RollDestinationSecret extends Command.Service<RollDestinationSecret
       environmentId: EnvironmentId,
       destination: Schema.String,
       keepPreviousSeconds: Schema.Int,
+      /** The page is Live: what this changes is pushed to it. */
+      pushed: Schema.Boolean,
     },
     success: DestinationSecretMessage,
-    invalidates: () => [VerificationTag],
+    invalidates: ({ pushed }) => unlessPushed(pushed, [VerificationTag]),
   },
 ) {
   static readonly layer = this.toLayer(
@@ -160,6 +168,8 @@ export const DestinationSecretNoDeps = Html.component({
      */
     lookup: Schema.Literals(["reading", "failed", "read"]),
     now: Schema.DateTimeUtc,
+    /** The page is Live: what a reveal or a roll changes is pushed to it. */
+    pushed: Schema.Boolean,
   }),
   model: Schema.Struct({
     /** The secret, while it is shown: revealed or just rolled. */
@@ -186,6 +196,7 @@ export const DestinationSecretNoDeps = Html.component({
         RevealDestinationSecret.make({
           environmentId: $.props.environmentId,
           destination: $.props.destination,
+          pushed: $.props.pushed,
         }),
       ),
     SucceededRevealSecret: ($, { secret }) =>
@@ -203,6 +214,7 @@ export const DestinationSecretNoDeps = Html.component({
           environmentId: $.props.environmentId,
           destination: $.props.destination,
           keepPreviousSeconds: keepSeconds,
+          pushed: $.props.pushed,
         }),
       ),
     SucceededRollSecret: ($, { secret, keptUntil }) =>

@@ -802,7 +802,11 @@ Verifying tries every secret still accepted; signing uses every one. A
 rolled secret is kept seven days at most (Stripe's own limit), and at most
 three are accepted at once for one name, the current one and two
 previous: a roll that would keep a fourth is refused (`TooManySecrets`,
-409), and one that keeps nothing never is. A secret set or rolled with
+409), and one that keeps nothing never is. A secret set is never also
+kept as a previous one: set again with a keep, the secret in force is a
+set, not a roll, and what else is accepted keeps its end, and one an
+earlier roll kept becomes current and is no longer previous; what it
+repeats is not counted among the three. A secret set or rolled with
 nothing kept is the only one from then on: every other secret of the name
 is deleted in the same transaction, previous ones an earlier roll kept
 included, so a secret found leaked stops being accepted at once rather

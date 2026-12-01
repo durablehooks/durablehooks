@@ -191,6 +191,12 @@ export class DeliveryRequeued extends Schema.TaggedClass<DeliveryRequeued>()(
   "DeliveryRequeued",
   {
     deliveryId: DeliveryId,
+    /**
+     * The request the delivery is for, so a watcher can tell which
+     * request's page a change touches. Missing from rows written before it
+     * was added, so optional: the log is never rewritten.
+     */
+    requestId: Schema.optionalKey(RequestId),
     environmentId: EnvironmentId,
     occurredAt: Schema.DateTimeUtc,
     /** When it is due again, should it still be pending then. */
@@ -200,6 +206,7 @@ export class DeliveryRequeued extends Schema.TaggedClass<DeliveryRequeued>()(
   static of(delivery: Delivery, occurredAt: DateTime.Utc): DeliveryRequeued {
     return new DeliveryRequeued({
       deliveryId: delivery.id,
+      requestId: delivery.requestId,
       environmentId: delivery.environmentId,
       occurredAt,
       nextDueAt: delivery.dueAt,
@@ -216,6 +223,12 @@ export class DeliveryWaitingForMachine extends Schema.TaggedClass<DeliveryWaitin
   "DeliveryWaitingForMachine",
   {
     deliveryId: DeliveryId,
+    /**
+     * The request the delivery is for, so a watcher can tell which
+     * request's page a change touches. Missing from rows written before it
+     * was added, so optional: the log is never rewritten.
+     */
+    requestId: Schema.optionalKey(RequestId),
     environmentId: EnvironmentId,
     occurredAt: Schema.DateTimeUtc,
     until: Schema.DateTimeUtc,
@@ -228,6 +241,7 @@ export class DeliveryWaitingForMachine extends Schema.TaggedClass<DeliveryWaitin
   ): DeliveryWaitingForMachine {
     return new DeliveryWaitingForMachine({
       deliveryId: delivery.id,
+      requestId: delivery.requestId,
       environmentId: delivery.environmentId,
       occurredAt,
       until,
@@ -244,6 +258,12 @@ export class DeliveryOfferedToMachine extends Schema.TaggedClass<DeliveryOffered
   "DeliveryOfferedToMachine",
   {
     deliveryId: DeliveryId,
+    /**
+     * The request the delivery is for, so a watcher can tell which
+     * request's page a change touches. Missing from rows written before it
+     * was added, so optional: the log is never rewritten.
+     */
+    requestId: Schema.optionalKey(RequestId),
     environmentId: EnvironmentId,
     occurredAt: Schema.DateTimeUtc,
     nextDueAt: Schema.DateTimeUtc,
@@ -256,6 +276,7 @@ export class DeliveryOfferedToMachine extends Schema.TaggedClass<DeliveryOffered
   ): DeliveryOfferedToMachine {
     return new DeliveryOfferedToMachine({
       deliveryId: delivery.id,
+      requestId: delivery.requestId,
       environmentId: delivery.environmentId,
       occurredAt,
       nextDueAt,
@@ -272,6 +293,12 @@ export class DeliveryResumed extends Schema.TaggedClass<DeliveryResumed>()(
   "DeliveryResumed",
   {
     deliveryId: DeliveryId,
+    /**
+     * The request the delivery is for, so a watcher can tell which
+     * request's page a change touches. Missing from rows written before it
+     * was added, so optional: the log is never rewritten.
+     */
+    requestId: Schema.optionalKey(RequestId),
     environmentId: EnvironmentId,
     occurredAt: Schema.DateTimeUtc,
   },
@@ -279,6 +306,7 @@ export class DeliveryResumed extends Schema.TaggedClass<DeliveryResumed>()(
   static of(delivery: Delivery, occurredAt: DateTime.Utc): DeliveryResumed {
     return new DeliveryResumed({
       deliveryId: delivery.id,
+      requestId: delivery.requestId,
       environmentId: delivery.environmentId,
       occurredAt,
     });
@@ -294,6 +322,12 @@ export class DeliveryRetargeted extends Schema.TaggedClass<DeliveryRetargeted>()
   "DeliveryRetargeted",
   {
     deliveryId: DeliveryId,
+    /**
+     * The request the delivery is for, so a watcher can tell which
+     * request's page a change touches. Missing from rows written before it
+     * was added, so optional: the log is never rewritten.
+     */
+    requestId: Schema.optionalKey(RequestId),
     environmentId: EnvironmentId,
     occurredAt: Schema.DateTimeUtc,
     previousUrl: Schema.String,
@@ -309,6 +343,7 @@ export class DeliveryRetargeted extends Schema.TaggedClass<DeliveryRetargeted>()
   ): DeliveryRetargeted {
     return new DeliveryRetargeted({
       deliveryId: after.id,
+      requestId: after.requestId,
       environmentId: after.environmentId,
       occurredAt,
       previousUrl: before.url,
@@ -328,6 +363,12 @@ export class DeliveryReplayed extends Schema.TaggedClass<DeliveryReplayed>()(
   "DeliveryReplayed",
   {
     deliveryId: DeliveryId,
+    /**
+     * The request the delivery is for, so a watcher can tell which
+     * request's page a change touches. Missing from rows written before it
+     * was added, so optional: the log is never rewritten.
+     */
+    requestId: Schema.optionalKey(RequestId),
     environmentId: EnvironmentId,
     occurredAt: Schema.DateTimeUtc,
     /** What it was before the replay: `pending` if it was waiting. */
@@ -345,6 +386,7 @@ export class DeliveryReplayed extends Schema.TaggedClass<DeliveryReplayed>()(
   ): DeliveryReplayed {
     return new DeliveryReplayed({
       deliveryId: after.id,
+      requestId: after.requestId,
       environmentId: after.environmentId,
       occurredAt,
       previousStatus: before.status,
@@ -360,6 +402,12 @@ export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
   {
     attemptId: AttemptId,
     deliveryId: DeliveryId,
+    /**
+     * The request the delivery is for, so a watcher can tell which
+     * request's page a change touches. Missing from rows written before it
+     * was added, so optional: the log is never rewritten.
+     */
+    requestId: Schema.optionalKey(RequestId),
     environmentId: EnvironmentId,
     occurredAt: Schema.DateTimeUtc,
     number: Schema.Int,
@@ -383,6 +431,7 @@ export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
     return new AttemptRecorded({
       attemptId: attempt.id,
       deliveryId: delivery.id,
+      requestId: delivery.requestId,
       environmentId: delivery.environmentId,
       occurredAt,
       number: attempt.number,
