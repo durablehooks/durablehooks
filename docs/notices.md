@@ -338,7 +338,9 @@ as the directory has it: an environment's name and its workspace's (as
 for a milestone), a person's address (`PeopleRepository.find`), an API
 key's environment (`ApiKeyRepository.findById`), a workspace's name. A
 thing the directory no longer has (an environment just deleted) is named
-by the log's label or identifier. A sign-up address is its own name. And
+by the log's label or identifier. A sign-up address is its own name, and
+a run of the canary (`canary.run`) the scenarios it asked for, or "every
+scenario". And
 a link to the control plane's Log narrowed to the target's history
 (`/log?targetKind=...&targetId=...`), or, for a sign-in, to that
 address's sign-ins (`/log?operator=...&action=operator.sign-in`). The
@@ -355,7 +357,10 @@ as one that happened. The words are `Wording.ts`'s `actionWords`, a copy
 of the control plane's (`apps/web/src/admin/domain/Actions.ts`); an
 action not in it is shown by its dotted name. The reason follows as a
 quote, cut to 300 characters and escaped, so an operator's `<!channel>`
-mentions nobody. A row whose end could not be written says so.
+mentions nobody. A row whose end could not be written says so. A run of
+the canary asks for no reason, so it has none to quote; it is told all the
+same, as every action is: it is rare, done by hand, and sends webhooks
+into the service, if only into the canary's own environment.
 
 > Operator action succeeded: Suspend an environment (production in Analytical Engines), by operator@example.com
 > \>runaway destination
@@ -369,6 +374,8 @@ mentions nobody. A row whose end could not be written says so.
 > account `usr_…` · log entry `opa_…` · 2026-11-30 12:04 UTC · Their sign-ins in the control plane
 
 > Failed sign-in to the control plane: operator@example.com
+
+> Operator action succeeded: Run the canary (every scenario), by operator@example.com
 
 A sign-in is recorded, and so told, only for an address on the
 operators' list: any other is turned away as a wrong password before it
@@ -472,7 +479,7 @@ a `Found` (`domain/Found.ts`), carried to alerts by a `Finding`.
 | `reports-not-recorded` | `ReportsNotRecorded`     | hourly      | Usage reports the ledger could not record in the hour (its dead letters): how many, and why               | 6 hours   | No              |
 | `stuck-action`         | `OperatorActionStuck`    | hourly      | An operator's action still `started` more than 10 minutes after it began, within the last 24 hours        | 24 hours  | No              |
 | `operators`            | `OperatorListUnreadable` | five-minute | The operators' list cannot be read: nobody can use the control plane                                      | 1 hour    | Yes             |
-| `canary`               | `CanaryDown`             | five-minute | The canary has not sent or checked for five minutes, or cannot be read                                    | 1 hour    | Yes             |
+| `canary`               | `CanaryDown`             | five-minute | The canary has not checked for five minutes, or cannot be read                                            | 1 hour    | Yes             |
 
 - **Failed attempts.** The ledger counts attempts and deliveries
   delivered, not failed attempts: an attempt failed when it did not
@@ -480,7 +487,11 @@ a `Found` (`domain/Found.ts`), carried to alerts by a `Finding`.
   machines') less the deliveries delivered, which each one attempt
   delivers, counted in the same hour.
 - **The canary's rule** is the control plane's own (`mayHaveStopped` in
-  `@durablehooks/api/Canary`, shared with the Canary screen). A canary
+  `@durablehooks/api/Canary`, shared with the Canary screen): it may have
+  stopped when it has not checked for five minutes. It checks every
+  minute, whether or not anything is open. When it last sent is not
+  asked: it sends only when someone runs it, so a canary nobody has run,
+  today or ever, is not stopped. A canary
   that cannot be read is `unreachable`, `refused` or `unreadable`, with
   the sentence the control plane shows; never its token or its answer. A
   deployment with no canary has no canary check. This is the canary
@@ -510,7 +521,7 @@ a `Found` (`domain/Found.ts`), carried to alerts by a `Finding`.
 
 > The operators' list cannot be read: nobody can use the control plane until it can
 
-> The canary may have stopped: it last sent an event 12 minutes ago and last checked one 11 minutes ago
+> The canary may have stopped: it last checked what it sent 11 minutes ago
 
 > The canary refuses this deployment's token
 
@@ -797,12 +808,12 @@ it cannot use `contexts/notices` or `adapters/slack`: its port is
 its rules `acme/src/domain/Reach.ts` and `Troubles.ts`, its words
 `acme/src/domain/Notice.ts`.
 
-| What                     | When                                                                                                                         | Said again                      |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| The service out of reach | Ingest or the API answered none of Acme's calls below 500 for 3 ticks in a row (a tick that made no call to it says nothing) | Once, until it is back          |
-| Reachable again          | The first tick after that one of its calls is answered                                                                       | Once                            |
-| Events wrong             | A tick found events wrong, and a scenario is newly in trouble or has a finding new to its trouble                            | Never for the same event        |
-| A scenario right again   | None of its events wrong for an hour, and one sent since come out right (never one no longer sent)                           | Once, until it goes wrong again |
+| What                     | When                                                                                                                                                           | Said again                      |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| The service out of reach | Ingest or the API answered none of Acme's calls below 500 in 3 ticks or runs in a row (one that made no call to it, as a tick with nothing open, says nothing) | Once, until it is back          |
+| Reachable again          | The first tick or run after that one of its calls is answered                                                                                                  | Once                            |
+| Events wrong             | A tick found events wrong, and a scenario is newly in trouble or has a finding new to its trouble                                                              | Never for the same event        |
+| A scenario right again   | None of its events wrong for an hour, and one sent since come out right (never one no longer sent)                                                             | Once, until it goes wrong again |
 
 - **Not noisy.** At most one post of each a tick. A scenario in trouble
   has its later wrong events counted, not said, unless their finding is
@@ -811,15 +822,19 @@ its rules `acme/src/domain/Reach.ts` and `Troubles.ts`, its words
   says how many there were. A post never runs past 3,000 characters: one
   that would says the scenarios that fit, and the next tick the rest.
 - **Acme's own failings are not the service's.** A part is down only on
-  calls that went unanswered or were answered 5xx. A tick that made none
-  (its routing confirmed already, nothing due to read, its ledger failing,
-  its budget spent) says nothing of it.
+  calls that went unanswered or were answered 5xx, and back only on one
+  answered. A tick or run that made none (nothing open to check, its
+  routing confirmed already, its ledger failing, its budget spent) says
+  nothing of it either way. Acme sends only when it is run, so ingest is
+  heard only in runs (from the control plane, or the round after each
+  deploy), and a tick with nothing open makes no call at all.
 - **Said once, in order.** What was told is kept in Acme's own ledger, in
   D1. One tick tells at a time, the one that took the ledger's lease (the
   cron and `POST /tick` can overlap). Every tick keeps what it heard of
-  the service first, lease or not, and the one that tells folds in every
-  tick's waiting, in order, so a tick that could not tell still counts
-  toward the three in a row. It keeps its whole decision (the
+  the service first, lease or not, and so does every run, which never
+  tells; the tick that tells folds in every one waiting, in order, so a
+  tick that could not tell, and a run, still count toward the three in a
+  row. It keeps its whole decision (the
   posts, and the wrong events told and the states that go with them) in
   one row before it posts anything, then posts what is not yet posted,
   oldest first. A post Slack cannot take now waits for the next tick, and
@@ -840,7 +855,8 @@ its rules `acme/src/domain/Reach.ts` and `Troubles.ts`, its words
   `.github/workflows/acme.yml` passes to Acme's deploy. Unset, Acme posts
   nothing. It may be the same channel as the notifier's alerts, or one of
   its own. Each deploy of Acme posts its outcome there too, as the
-  service's deploy does.
+  service's deploy does: deployed, and whether the round it runs after
+  deploying, and then its tick and report, worked; failed; or not run.
 
 `acme/README.md`, "Slack", has each message as Slack is sent it, and
 `acme/test/Telling.test.ts` runs them through the whole loop against a

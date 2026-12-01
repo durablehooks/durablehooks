@@ -270,6 +270,7 @@ export const actionWords: Readonly<Record<string, string>> = {
   "environment.suspend": "Suspend an environment",
   "environment.resume": "Resume an environment",
   "environment.delete": "Delete an environment",
+  "canary.run": "Run the canary",
 };
 
 /** An action, in words, or its dotted name as code when it is not known. */
@@ -339,6 +340,11 @@ const targetWords = (target: ActionTarget, facts: Facts): string => {
         : escape(facts.workspaceName);
     case "sign-up-address":
       return escape(target.id);
+    case "canary":
+      // A run's target is the scenarios asked for by name, `*` for all.
+      return target.id === "*"
+        ? "every scenario"
+        : `scenarios ${code(target.id)}`;
     default:
       return `${escape(target.kind)} ${code(named)}`;
   }
@@ -372,6 +378,7 @@ const targetDetails = (
     case "user":
       return [`account ${code(target.id)}`];
     case "sign-up-address":
+    case "canary":
       return [];
     default:
       return [`${escape(target.kind)} ${code(target.id)}`];
@@ -544,18 +551,15 @@ const workspaceDetail = (workspaceId: string | null): ReadonlyArray<string> =>
 /** "the hour to 2026-12-01 10:00 UTC". */
 const hourTo = (until: DateTime.Utc): string => `the hour to ${when(until)}`;
 
-/** The canary's last sending and checking, as one sentence. */
-const canaryQuiet = (found: CanaryDown, at: DateTime.Utc): string => {
-  const sent =
-    found.lastSentAt === null
-      ? "it has never sent an event"
-      : `it last sent an event ${between(found.lastSentAt, at)} ago`;
-  const checked =
-    found.lastCheckedAt === null
-      ? "has never checked one"
-      : `last checked one ${between(found.lastCheckedAt, at)} ago`;
-  return `${sent} and ${checked}`;
-};
+/**
+ * When the canary last checked what it sent, as a clause. Not when it last
+ * sent: it sends only when someone runs it, so that says nothing of
+ * whether it is running.
+ */
+const canaryQuiet = (found: CanaryDown, at: DateTime.Utc): string =>
+  found.lastCheckedAt === null
+    ? "it has never checked what it sent"
+    : `it last checked what it sent ${between(found.lastCheckedAt, at)} ago`;
 
 /** How a canary that could not be read failed, in a few words. */
 export const canaryStateWords: Record<CanaryDown["state"], string> = {
@@ -563,6 +567,7 @@ export const canaryStateWords: Record<CanaryDown["state"], string> = {
   unreachable: "cannot be reached",
   refused: "refuses this deployment's token",
   unreadable: "answers in a way this deployment cannot read",
+  unsupported: "is older than this deployment",
 };
 
 /** What a finding says: its first line, more lines, and the details. */
@@ -661,7 +666,7 @@ const foundWords = (found: Found, at: DateTime.Utc, facts: Facts): Said => {
             line: `The canary may have stopped: ${canaryQuiet(found, at)}`,
             more: [],
             details: [
-              "until it sends again, it says nothing about the service",
+              "until it checks again, it says nothing about the service",
             ],
           }
         : {

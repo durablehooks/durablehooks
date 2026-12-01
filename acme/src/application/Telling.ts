@@ -4,13 +4,14 @@
  * of `domain/Notice.ts`. At most one post of each kind a tick decides,
  * in this order:
  *
- * 1. a part of the service down, or reachable again, from what the tick
- *    heard back from its calls (`Heard.ts`);
+ * 1. a part of the service down, or reachable again, from what ticks and
+ *    runs heard back from their calls (`Heard.ts`);
  * 2. events that came out wrong with something new to say;
  * 3. scenarios that have recovered.
  *
- * Every tick first keeps what it heard of each part (`Told.observe`), so
- * that it counts whether or not this tick tells. One tick tells at a time:
+ * Every tick first keeps what it heard of each part (`keep`,
+ * `Told.observe`), so that it counts whether or not this tick tells; a run
+ * keeps what it heard the same way (`Run.ts`), and tells nothing itself. One tick tells at a time:
  * the cron and `POST /tick` can run at once, so a tick then takes the
  * ledger's lease (`Told.takeLease`), and one that cannot tells nothing
  * this time; the next tick does, and folds in what this one heard. The
@@ -323,17 +324,15 @@ const telling = Effect.fn("Telling.telling")(function* (now: DateTime.Utc) {
 });
 
 /**
- * Keeps what the tick heard back from the service, part by part, and tells
- * what changed by `now`, if no other tick is telling. Says how many posts
- * Slack took.
+ * Keeps what a tick or a run heard back from the service at `now`, part by
+ * part, for the tick that tells to fold in. A part no call reached says
+ * nothing, and is not kept. Never fails: what cannot be kept is logged.
  */
-export const tell = Effect.fn("Telling.tell")(function* (
+export const keep = Effect.fn("Telling.keep")(function* (
   now: DateTime.Utc,
   heard: Statuses,
 ) {
   const told = yield* Told;
-  // Kept first, whether or not this tick tells: the one that does folds
-  // it in. A part no call reached says nothing, and is not kept.
   const observed: Array<Reach.Observed> = [];
   for (const part of Reach.parts) {
     const observation = Reach.observe(heard[part]);
@@ -346,11 +345,26 @@ export const tell = Effect.fn("Telling.tell")(function* (
     .pipe(
       Effect.catch((error) =>
         Effect.logWarning(
-          "what this tick heard of the service could not be kept",
+          "what was heard of the service could not be kept",
           error,
         ),
       ),
     );
+});
+
+/**
+ * Keeps what the tick heard back from the service, part by part, and tells
+ * what changed by `now`, if no other tick is telling. Says how many posts
+ * Slack took.
+ */
+export const tell = Effect.fn("Telling.tell")(function* (
+  now: DateTime.Utc,
+  heard: Statuses,
+) {
+  const told = yield* Told;
+  // Kept first, whether or not this tick tells: the one that does folds
+  // it in.
+  yield* keep(now, heard);
   // The lease runs from now, when it is taken: the tick's work before it
   // may have taken minutes since `now`.
   const taken = yield* DateTime.now;

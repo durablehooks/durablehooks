@@ -1,6 +1,6 @@
 /**
  * The whole loop against an in-memory model of the service
- * (`FakeService.ts`), on a `TestClock`: ticks send, the model delivers to
+ * (`FakeService.ts`), on a `TestClock`: runs send, the model delivers to
  * Acme's receivers and retries, ticks check and read the API back and
  * replay. Each scenario comes out right when the model does as the service
  * documents, and a model that drops, delays or corrupts an attempt makes
@@ -14,6 +14,7 @@ import { TestClock } from "effect/testing";
 import * as Budget from "../src/application/Budget.ts";
 import * as Checker from "../src/application/Checker.ts";
 import { Ledger } from "../src/application/Ledger.ts";
+import * as Run from "../src/application/Run.ts";
 import * as Tick from "../src/application/Tick.ts";
 import { documentedSeconds } from "../src/domain/RetryWaits.ts";
 import type { Scenario } from "../src/domain/Scenario.ts";
@@ -37,8 +38,8 @@ const minute = (step: number) =>
   });
 
 /**
- * Ticks for `sending` minutes, then only checks for `settling` more, and
- * gives every event the ledger keeps.
+ * A run and a tick each minute for `sending` minutes, then only checks for
+ * `settling` more, and gives every event the ledger keeps.
  */
 const loop = (options: {
   readonly scenarios: ReadonlyArray<Scenario>;
@@ -52,6 +53,7 @@ const loop = (options: {
       yield* TestClock.setTime(DateTime.toEpochMillis(at(options.startAt)));
     }
     for (let index = 0; index < options.sending; index++) {
+      yield* Run.fire(undefined, yield* DateTime.now);
       yield* Tick.run(yield* DateTime.now);
       yield* minute(options.step ?? 1);
     }
@@ -76,18 +78,15 @@ const verdicts = (events: ReadonlyArray<CanaryEventSummary>) =>
       `${event.scenario} ${event.verdict}${event.finding === null ? "" : `: ${event.finding}`}`,
   );
 
-const allRight = (
-  events: ReadonlyArray<CanaryEventSummary>,
-  atLeast: number,
-) => {
+const allRight = (events: ReadonlyArray<CanaryEventSummary>, count: number) => {
   expect(verdicts(events).filter((line) => !line.endsWith(" right"))).toEqual(
     [],
   );
-  expect(events.length).toBeGreaterThanOrEqual(atLeast);
+  expect(events.length).toBe(count);
 };
 
 it.effect(
-  "steady: every event delivered at once, the API read for a sample",
+  "steady: every event delivered at once, and the API says so",
   () =>
     Effect.gen(function* () {
       const events = yield* loop({
@@ -95,8 +94,8 @@ it.effect(
         sending: 2,
         settling: 2,
       });
-      allRight(events, 12);
-    }).pipe(Effect.provide(worldOf({ waits: [1, 1], volume: 1 }))),
+      allRight(events, 2);
+    }).pipe(Effect.provide(worldOf({ waits: [1, 1] }))),
   { timeout: 30_000 },
 );
 
@@ -110,7 +109,7 @@ it.effect(
         settling: 2,
       });
       allRight(events, 3);
-    }).pipe(Effect.provide(worldOf({ waits: [1, 1], volume: 60 }))),
+    }).pipe(Effect.provide(worldOf({ waits: [1, 1] }))),
   { timeout: 30_000 },
 );
 
@@ -124,7 +123,7 @@ it.effect(
         settling: 5,
       });
       allRight(events, 3);
-    }).pipe(Effect.provide(worldOf({ waits: [30, 120], volume: 2 }))),
+    }).pipe(Effect.provide(worldOf({ waits: [30, 120] }))),
   { timeout: 30_000 },
 );
 
@@ -138,7 +137,7 @@ it.effect(
         settling: 3,
       });
       allRight(events, 2);
-    }).pipe(Effect.provide(worldOf({ waits: [30, 120], volume: 60 }))),
+    }).pipe(Effect.provide(worldOf({ waits: [30, 120] }))),
   { timeout: 30_000 },
 );
 
@@ -152,8 +151,8 @@ it.effect(
         sending: 8,
         settling: 50,
       });
-      allRight(events, 4);
-    }).pipe(Effect.provide(worldOf({ waits: documentedSeconds, volume: 1 }))),
+      allRight(events, 8);
+    }).pipe(Effect.provide(worldOf({ waits: documentedSeconds }))),
   { timeout: 60_000 },
 );
 
@@ -167,7 +166,7 @@ it.effect(
         settling: 3,
       });
       allRight(events, 2);
-    }).pipe(Effect.provide(worldOf({ waits: [5, 10], volume: 60 }))),
+    }).pipe(Effect.provide(worldOf({ waits: [5, 10] }))),
   { timeout: 30_000 },
 );
 
@@ -181,7 +180,7 @@ it.effect(
         settling: 4,
       });
       allRight(events, 2);
-    }).pipe(Effect.provide(worldOf({ waits: [1, 1], volume: 60 }))),
+    }).pipe(Effect.provide(worldOf({ waits: [1, 1] }))),
   { timeout: 30_000 },
 );
 
@@ -202,7 +201,6 @@ it.effect(
       Effect.provide(
         worldOf({
           waits: [30, 120],
-          volume: 2,
           faults: { drop: (_, attempt) => attempt === 2 },
         }),
       ),
@@ -229,7 +227,6 @@ it.effect(
       Effect.provide(
         worldOf({
           waits: [30, 120],
-          volume: 2,
           faults: { delaySeconds: (_, attempt) => (attempt === 2 ? 200 : 0) },
         }),
       ),
@@ -255,7 +252,6 @@ it.effect(
       Effect.provide(
         worldOf({
           waits: [1, 1],
-          volume: 1,
           faults: { corrupt: () => true },
         }),
       ),
@@ -267,7 +263,7 @@ it.effect(
   "a service that makes an attempt after one succeeded: the event, right, is opened again and wrong",
   () =>
     Effect.gen(function* () {
-      yield* Tick.run(yield* DateTime.now);
+      yield* Run.fire(undefined, yield* DateTime.now);
       yield* minute(1);
       yield* Checker.run(yield* DateTime.now, yield* Budget.make(40));
       yield* minute(1);
@@ -301,7 +297,6 @@ it.effect(
       Effect.provide(
         worldOf({
           waits: [1, 1],
-          volume: 1,
           faults: { againAfterSeconds: () => 240 },
         }),
       ),

@@ -1,16 +1,16 @@
 /**
- * What a tick heard back from the service, call by call: the status each
- * call to ingest and to the API was answered with, or none. From it the
- * tick judges whether each part of the service could be reached
- * (`domain/Reach.ts`).
+ * What a tick or a run heard back from the service, call by call: the
+ * status each call to ingest and to the API was answered with, or none.
+ * From it the tick that tells judges whether each part of the service
+ * could be reached (`domain/Reach.ts`).
  *
  * `listening` wraps the `Service` every use case calls, so each call is
  * noted where it is made, by whichever use case makes it (the routing,
  * where to send, sending, checking, replaying), without any of them
- * passing its outcome back. A tick gives its own record as the `Hearing`
- * reference, which a call reads as it runs, so two ticks at once (the cron
- * and `POST /tick`) each hear only their own calls. Outside a tick nothing
- * is noted.
+ * passing its outcome back. A tick or a run gives its own record as the
+ * `Hearing` reference, which a call reads as it runs, so ticks and runs
+ * at once (the cron, `POST /tick`, `POST /runs`) each hear only their own
+ * calls. Outside them nothing is noted.
  */
 import { Context, Effect, Layer, Ref } from "effect";
 import type { Part } from "../domain/Reach.ts";
@@ -25,7 +25,7 @@ export interface Heard {
   >;
 }
 
-/** A fresh record, for one tick. */
+/** A fresh record, for one tick or run. */
 export const make: Effect.Effect<Heard> = Effect.map(
   Ref.make<Record<Part, ReadonlyArray<number | null>>>({ ingest: [], api: [] }),
   (ref) => ({
@@ -38,7 +38,7 @@ export const make: Effect.Effect<Heard> = Effect.map(
   }),
 );
 
-/** The record of the tick a call is made in; none outside a tick. */
+/** The record of the tick or run a call is made in; none outside them. */
 export const Hearing = Context.Reference<Heard | null>(
   "acme/application/Hearing",
   { defaultValue: () => null },

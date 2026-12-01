@@ -261,38 +261,33 @@ describe("findings", () => {
     );
   });
 
-  test("a silent canary says when it last sent and checked, or that it never has", () => {
+  test("a silent canary says when it last checked, or that it never has; never when it last sent", () => {
     expect(
       said(
         new CanaryDown({
           state: "silent",
-          lastSentAt: DateTime.makeUnsafe("2026-12-01T09:58:00Z"),
           lastCheckedAt: DateTime.makeUnsafe("2026-12-01T09:59:00Z"),
           message: null,
         }),
       ).text,
     ).toBe(
-      "The canary may have stopped: it last sent an event 12 minutes ago and last checked one 11 minutes ago",
+      "The canary may have stopped: it last checked what it sent 11 minutes ago",
     );
     expect(
       said(
         new CanaryDown({
           state: "silent",
-          lastSentAt: null,
           lastCheckedAt: null,
           message: null,
         }),
       ).text,
-    ).toBe(
-      "The canary may have stopped: it has never sent an event and has never checked one",
-    );
+    ).toBe("The canary may have stopped: it has never checked what it sent");
   });
 
   test("a canary that cannot be read says why, in the control plane's sentence, escaped", () => {
     const message = said(
       new CanaryDown({
         state: "unreachable",
-        lastSentAt: null,
         lastCheckedAt: null,
         message: "The canary could not be reached <now>.",
       }),

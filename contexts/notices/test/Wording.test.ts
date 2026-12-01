@@ -406,6 +406,12 @@ describe("an operator's action", () => {
         { kind: "workspace", id: "org_1" },
         new Facts({ workspaceName: "Acme" }),
       ],
+      [
+        "canary.run",
+        { kind: "canary", id: "*", label: "Every scenario" },
+        Facts.none,
+      ],
+      ["canary.run", { kind: "canary", id: "retry" }, Facts.none],
       ["thing.poke", { kind: "thing", id: "t_1" }, Facts.none],
       ["sign-up.disallow", null, Facts.none],
     ];
@@ -423,6 +429,8 @@ describe("an operator's action", () => {
       "Operator action succeeded: Revoke an API key (API key `key_1`), by operator@example.com",
       "Operator action succeeded: Delete an environment (environment `acme-prod`), by operator@example.com",
       "Operator action succeeded: `workspace.rename` (Acme), by operator@example.com",
+      "Operator action succeeded: Run the canary (every scenario), by operator@example.com",
+      "Operator action succeeded: Run the canary (scenarios `retry`), by operator@example.com",
       "Operator action succeeded: `thing.poke` (thing `t_1`), by operator@example.com",
       "Operator action succeeded: Stop an address signing up, by operator@example.com",
     ]);
@@ -432,6 +440,7 @@ describe("an operator's action", () => {
     expect(Object.keys(actionWords).sort()).toEqual(
       [
         "api-key.revoke",
+        "canary.run",
         "environment.delete",
         "environment.resume",
         "environment.suspend",

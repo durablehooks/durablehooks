@@ -25,7 +25,6 @@ import {
 } from "../application/Told.ts";
 import * as EventIds from "../domain/EventIds.ts";
 import type { Observed, Part, ReachState } from "../domain/Reach.ts";
-import * as Schedule from "../domain/Schedule.ts";
 import type { Trouble } from "../domain/Troubles.ts";
 import { LedgerDatabase } from "./LedgerDatabase.ts";
 import { reach, troubles } from "./schema.ts";
@@ -409,7 +408,7 @@ export const layer = Layer.effect(
       const rows = yield* db
         .all(
           sql`select 1 as found from events indexed by events_scenario
-            where scenario = ${scenario} and id >= ${EventIds.before(Schedule.minuteOf(from))}
+            where scenario = ${scenario} and id >= ${EventIds.before(EventIds.minuteOf(from))}
               and sent_at >= ${millis(from)} and verdict = 'right'
             limit 1`,
         )

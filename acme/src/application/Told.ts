@@ -12,10 +12,11 @@
  * is changed or posted, and its changes are each made over again,
  * harmlessly, until it is marked `applied`. And one tick at a time tells:
  * the one whose write took the lease (`takeLease`), a single conditional
- * statement. What a tick heard of the service is kept whether or not it
- * takes the lease (`observe`, a row per part, only ever added), and the
- * tick that holds it folds every row waiting into the parts' states: a
- * tick that could not tell still counts.
+ * statement. What a tick or a run heard of the service is kept whether
+ * or not it takes the lease (`observe`, a row per part, only ever added),
+ * and the tick that holds it folds every row waiting into the parts'
+ * states: a tick that could not tell, and a run, which never tells, still
+ * count.
  */
 import { Context, type DateTime, type Effect } from "effect";
 import type { Observed, Part, ReachState } from "../domain/Reach.ts";
@@ -113,13 +114,13 @@ export class Told extends Context.Service<
     ) => Effect.Effect<void, LedgerError>;
 
     /**
-     * Keeps a tick's observations of the service, a row each, whether or
-     * not the tick holds the lease.
+     * Keeps a tick's or a run's observations of the service, a row each,
+     * whether or not it holds the lease.
      */
     readonly observe: (
       observed: ReadonlyArray<Observed>,
     ) => Effect.Effect<void, LedgerError>;
-    /** Up to `limit` observations not yet folded, in the ticks' order. */
+    /** Up to `limit` observations not yet folded, in the order kept. */
     readonly observations: (
       limit: number,
     ) => Effect.Effect<ReadonlyArray<KeptObservation>, LedgerError>;

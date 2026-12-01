@@ -7,32 +7,51 @@ account** from the service's, so it reaches the service only over the public
 internet, as any customer does. Of this repository it imports only the
 canary's contract (`packages/api/src/Canary.ts`).
 
-Every minute a cron tick:
+Acme sends nothing on its own. It sends when it is asked to, by a **run**
+(`POST /runs`, from the control plane or by hand): one event of each
+scenario named, or of every scenario (a round). The control plane's Canary
+screen fires them ("Run every scenario", and "Send one" on a scenario's
+row), through the admin Worker, which records each in the operator log
+before it asks; a run needs no reason, since it sends only into Acme's own
+environment. A run:
 
 1. makes sure its environment's routing is what its scenarios need, through
-   the public API, and replaces it if not;
-2. **sends** the events due that minute to the environment's ingest
-   address, signed as Stripe and GitHub sign;
-3. **checks** every open event that is due: what was expected (stored with
+   the public API, and replaces it if not (an answer kept ten minutes);
+2. learns where ingest is and the environment's address, from the API;
+3. **sends** one event of each scenario asked for to the environment's
+   ingest address, signed as Stripe and GitHub sign, each named by the
+   minute, its scenario and a random suffix, and kept in the ledger before
+   it is sent;
+4. says what it sent, by name, and what it could not send and why. If it
+   could send nothing (the routing could not be confirmed, ingest's
+   address could not be learnt, there is no signing secret), it is a 503
+   with Acme's own sentence for why, and nothing is kept.
+
+Every minute a cron tick, which sends nothing:
+
+1. **checks** every open event that is due: what was expected (stored with
    the event when it was sent), what arrived at its receivers
    (`POST /hooks/<receiver>`, which answer as the event's scenario says),
    and what the service's API says. An event is `open` until all of it has
    been seen or its deadline passes, then `right` or `wrong`. `wrong` is for
    good; an attempt that arrives for a `right` event opens it again, so an
-   attempt the service should not have made is judged too. A tick that
-   could not send still checks;
-4. prunes: events that came out right after 7 days, wrong ones after 90;
-5. **tells Slack** what changed, when `ACME_SLACK_WEBHOOK_URL` is set
+   attempt the service should not have made is judged too;
+2. prunes: events that came out right after 7 days, wrong ones after 90;
+3. **tells Slack** what changed, when `ACME_SLACK_WEBHOOK_URL` is set
    ("Slack", below).
 
-It serves the report the control plane shows, behind a bearer token:
-`GET /report`, `GET /events`, `GET /events/:eventId`, and `POST /tick`, which
-runs a tick now and says what it did (a 503, with what it did, if it could
-not send).
+A tick with nothing open makes no fetch to the service at all; it only
+writes, in its own ledger, that it checked.
 
-Two ticks may run at once (the cron and `POST /tick`): an event is sent
-only by the tick whose write to the ledger kept it, and replayed only by
-the check whose write claimed the replay. A replay that may have reached
+It serves the report the control plane shows, behind a bearer token:
+`GET /report`, `GET /events`, `GET /events/:eventId`, `POST /runs`, and
+`POST /tick`, which runs a tick now and says what it did (a 503 if its
+ledger could not answer).
+
+Runs and ticks may be at work at once (the cron and `POST /tick`, or two
+runs): an event's name is never drawn twice, it is sent only by the run
+whose write to the ledger kept it, and it is replayed only by the check
+whose write claimed the replay. A replay that may have reached
 the service and whose outcome Acme does not know (no answer, a status that
 is neither a 2xx nor a 4xx, or the tick stopped) is never asked for again: judged on its attempt if one
 arrives, not judged if none does. Ingest does not deduplicate, so Acme
@@ -41,12 +60,15 @@ Acme did not record is judged on its attempts if any arrived, and otherwise
 kept open to its deadline and then deleted, never blamed on the service.
 One ingest gave no answer to at all is judged on its attempts too, but is
 wrong if none arrived by the time the first must have: that is an outage.
-Only an event a tick kept and certainly never began to submit is deleted at
-once, for a later tick to send as new.
+Only an event a run kept and certainly never began to submit is deleted at
+once, and the run says it was not sent.
 
 The scenarios are in `src/scenarios/`, one file each; adding coverage is
-adding a file and listing it in `Scenarios.ts`. At volume 1 Acme sends about
-12,000 events a day, and a tick makes at most 40 fetches to the service.
+adding a file and listing it in `Scenarios.ts`. A round is one event of
+each of the eight; the service's API is read back for every event. A run or
+a tick makes at most 40 fetches to the service: a round makes about a
+dozen, and each event's checks a few more, spread over the ticks while it
+is open.
 
 ## Settings
 
@@ -55,11 +77,9 @@ adding a file and listing it in `Scenarios.ts`. At volume 1 Acme sends about
 | `ACME_API_URL`           | The service's API, such as `https://api.durablehooks.workers.dev`. `https` with a key, but to `localhost`.                         |
 | `ACME_ENVIRONMENT_ID`    | The environment Acme sends to, `env_...`.                                                                                          |
 | `ACME_API_KEY`           | A key of that environment (a secret). Leave it unset for a local stack with sign-in off.                                           |
-| `ACME_REPORT_TOKEN`      | The token the report and `POST /tick` are read with (a secret).                                                                    |
+| `ACME_REPORT_TOKEN`      | The token the report, `POST /runs` and `POST /tick` are called with (a secret).                                                    |
 | `ACME_RETRY_SECONDS`     | The service's retry waits, `30,120,...`. Unset: the documented schedule.                                                           |
-| `ACME_VOLUME`            | How many times the scenarios' rates to send. Unset: 1.                                                                             |
-| `ACME_STEADY_SAMPLE`     | One `steady` event in this many is read back from the API. Unset: 10.                                                              |
-| `ACME_FETCH_BUDGET`      | The most fetches to the service one tick makes, at least 8. Unset: 40, under the free plan's 50.                                   |
+| `ACME_FETCH_BUDGET`      | The most fetches to the service one tick or run makes, at least 8. Unset: 40, under the free plan's 50.                            |
 | `ACME_SLACK_WEBHOOK_URL` | A Slack channel's incoming webhook (a secret), `https://hooks.slack.com/...`, or `http` to `localhost`. Unset: Acme posts nothing. |
 
 The secret Acme signs its webhooks with is not a setting: the stack makes a
@@ -78,13 +98,17 @@ What it says, each on a change of state only, at the end of a tick, at
 most one post of each a tick:
 
 - **The service out of reach.** A part of the service (ingest, or the API)
-  is down for a tick when every call Acme made to it went unanswered or
-  was answered 5xx; a refusal (a 4xx) is an answer. After three such ticks
-  in a row Acme says so, once, and says it is reachable again, once, at
-  the first tick one of its calls is answered. A tick that made no call to
-  a part (its routing confirmed already, nothing due to read, its own
-  ledger failing) says nothing of it: what Acme failed to do is never the
-  service's doing. Only statuses are said, never an error's text.
+  is down for a tick or a run when every call it made to that part went
+  unanswered or was answered 5xx; a refusal (a 4xx) is an answer. After
+  three such in a row Acme says so, once, and says it is reachable again,
+  once, at the first tick or run after that one of its calls is answered.
+  A tick or run that made no call to a part (nothing open to check, its
+  routing confirmed already, its own ledger failing) says nothing of it,
+  neither down nor back: what Acme did not do, or failed to do, is never
+  the service's doing. Acme sends only when it is run, so ingest is heard
+  only in runs, and a tick with nothing open hears nothing at all. A run
+  tells nothing itself: what it heard is kept, and the next tick tells it.
+  Only statuses are said, never an error's text.
 - **Events wrong.** The events a tick finds wrong, by scenario, with the
   scenario's own sentence (`expects`) and the findings, as the report says
   them, and when. A scenario is in trouble from its first wrong event until
@@ -100,15 +124,15 @@ As Slack is sent them (`*...*` is bold there):
 
 ```text
 *Acme cannot reach the service*
-• ingest: every call failed, 3 ticks in a row since 2026-12-01 12:02 UTC (last: no answer ×6)
+• ingest: every call failed, 3 times in a row since 2026-12-01 12:02 UTC (last: no answer ×1)
 
-*Acme: 18 events came out wrong*, checked by 2026-12-01 12:01 UTC (sent 2026-12-01 12:00 UTC)
-• *steady*, 18 events. It expects: Delivered on its first attempt, within seconds of being sent.
-    – Intact (steady): attempt 1: the body changed. (18)
+*Acme: 1 event came out wrong*, checked by 2026-12-01 12:01 UTC (sent 2026-12-01 12:00 UTC)
+• *steady*, 1 event. It expects: Delivered on its first attempt, within seconds of being sent.
+    – Intact (steady): attempt 1: the body changed. (1)
 Each is on the control plane's Canary tab.
 
 *Acme: steady is right again*, at 2026-12-01 13:02 UTC
-• steady: none of its events has come out wrong since 2026-12-01 12:02 UTC, and at least one event sent since came out right; 24 events came out wrong from 2026-12-01 12:01 UTC
+• steady: none of its events has come out wrong since 2026-12-01 12:02 UTC, and at least one event sent since came out right; 2 events came out wrong from 2026-12-01 12:01 UTC
 
 *Acme reaches the service again*
 • ingest: at 2026-12-01 12:10 UTC, after 8 minutes (from 2026-12-01 12:02 UTC)
@@ -118,11 +142,10 @@ What has been told, and what is about to be, is kept in the ledger
 (`src/application/Told.ts`, `src/adapters/ToldD1.ts`). One tick tells at a
 time: the cron and `POST /tick` can overlap, so a tick first takes a lease
 in the ledger, and one that cannot tells nothing (the next tick does).
-What a tick heard of the service is kept before that, whether or not it
-takes the lease, and the tick that tells folds in every tick's waiting, in
-the ticks' order: a tick that could not tell still counts toward the three
-in a row. A
-tick keeps what it decided to tell, whole, before it posts any of it: the
+What a tick or a run heard of the service is kept before that, whether or
+not it takes the lease (a run never does), and the tick that tells folds in
+every one waiting, in the order they were kept: a tick that could not tell,
+and a run, still count toward the three in a row. A tick keeps what it decided to tell, whole, before it posts any of it: the
 posts in order, and the changes that go with them (the wrong events told,
 how each part of the service and each scenario now stands). Then it posts
 what is not yet posted, oldest first, and marks each one posted once Slack
@@ -143,7 +166,8 @@ leaves room under the free plan's 50. Nothing Acme posts carries its key,
 its report token, its signing secret or an address.
 
 Each deploy by `.github/workflows/acme.yml` also posts one line there:
-deployed, failed or not run, with the commit, who pushed it and the run.
+deployed (and whether its round, its tick and its report then worked),
+failed or not run, with the commit, who pushed it and the run.
 
 ## Running it against a local stack
 
@@ -167,8 +191,18 @@ ACME_REPORT_TOKEN=local-token ACME_RETRY_SECONDS=1,1 \
   bun run acme:dev
 ```
 
+Ask for a round, or for one scenario, and see what was sent:
+
+```bash
+curl -X POST -H 'authorization: Bearer local-token' \
+  -H 'content-type: application/json' -d '{}' http://localhost:4710/runs
+curl -X POST -H 'authorization: Bearer local-token' \
+  -H 'content-type: application/json' -d '{"scenarios":["retry"]}' \
+  http://localhost:4710/runs
+```
+
 A local `alchemy dev` may not fire the cron, so tick by hand, once a minute
-or so, and read what came of it:
+or so, to check what was sent, and read what came of it:
 
 ```bash
 curl -X POST -H 'authorization: Bearer local-token' http://localhost:4710/tick
@@ -283,17 +317,19 @@ webhook (`https://hooks.slack.com/services/...`; CONTRIBUTING.md,
 it is removed, so give it on every run that should keep Slack on. Anything
 but Slack's own address stops the run.
 
-`ACME_RETRY_SECONDS`, `ACME_VOLUME`,
-`ACME_STEADY_SAMPLE` and `ACME_FETCH_BUDGET` are not the bootstrap's: set
+`ACME_RETRY_SECONDS` and `ACME_FETCH_BUDGET` are not the bootstrap's: set
 them as variables of the `acme` environment if the defaults will not do
-(`gh variable set ACME_VOLUME --env acme --body 2`).
+(`gh variable set ACME_FETCH_BUDGET --env acme --body 30`).
 
 ### 5. Deploy
 
 Run the workflow once by hand (`gh workflow run acme.yml`), or push a change
-to `acme/`. It deploys, ticks once, and fails if the report cannot be read.
+to `acme/`. It deploys, runs one round, ticks once, and fails if the round
+cannot be sent or the report cannot be read.
 The service's next deploy binds the two settings, and the control plane's
-Canary tab shows the report.
+Canary tab shows the report, with the deploy's round in it. Beyond that
+round, nothing is sent until a run is asked for: press "Run every scenario"
+there.
 
 ## By hand
 

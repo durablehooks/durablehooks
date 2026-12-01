@@ -1,11 +1,13 @@
 /**
  * Acme's one Worker: the wiring, and nothing else.
  *
- * Each minute a cron tick sends what is due, checks what is due and prunes
- * (`application/Tick.ts`). Its routes are the receivers the service
- * delivers to (`/hooks/<receiver>`), `POST /tick`, and the canary contract
- * (`GET /report`, `/events`, `/events/:eventId`), all but the receivers
- * behind the report token.
+ * Each minute a cron tick checks what is due and prunes
+ * (`application/Tick.ts`); it sends nothing. Events are sent only by a run,
+ * when someone asks for one (`POST /runs`, `application/Run.ts`). Its
+ * routes are the receivers the service delivers to (`/hooks/<receiver>`),
+ * `POST /tick`, and the canary contract (`GET /report`, `/events`,
+ * `/events/:eventId`, `POST /runs`), all but the receivers behind the
+ * report token.
  *
  * At the end of each tick it tells a Slack channel what changed
  * (`application/Telling.ts`), when `ACME_SLACK_WEBHOOK_URL` is set.
@@ -18,7 +20,7 @@
  * Alchemy's `Worker.URL`; while the stack is planned there is none.
  *
  * The services are built once per isolate, so what `Target` keeps (where
- * to send, the routing confirmed) lasts from one tick to the next.
+ * to send, the routing confirmed) lasts from one run to the next.
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import { RuntimeContext, Stage } from "alchemy";
@@ -73,8 +75,6 @@ const read = Config.all({
   retryWaits: Config.schema(WaitsFromString, "ACME_RETRY_SECONDS").pipe(
     Config.withDefault(documentedSeconds),
   ),
-  volume: Config.Number("ACME_VOLUME").pipe(Config.withDefault(1)),
-  steadySample: Config.Int("ACME_STEADY_SAMPLE").pipe(Config.withDefault(10)),
   fetchBudget: Config.schema(FetchBudgetFromString, "ACME_FETCH_BUDGET").pipe(
     Config.withDefault(40),
   ),
@@ -130,7 +130,7 @@ export default class AcmeWorker extends Cloudflare.Worker<AcmeWorker>()(
       Layer.succeed(LedgerDatabase, db),
       FetchHttpClient.layer,
       Digest.layerWebCrypto,
-      Mac.layerWebCrypto.pipe(Layer.provide(SecureRandom.layerWebCrypto)),
+      Mac.layerWebCrypto.pipe(Layer.provideMerge(SecureRandom.layerWebCrypto)),
     );
     const Live = Target.layer.pipe(
       Layer.provideMerge(
@@ -153,11 +153,7 @@ export default class AcmeWorker extends Cloudflare.Worker<AcmeWorker>()(
     yield* Cloudflare.Workers.cron("* * * * *", () =>
       DateTime.now.pipe(
         Effect.flatMap(Tick.run),
-        Effect.tap((result) =>
-          result.sendFailed === null
-            ? Effect.logInfo("tick", result)
-            : Effect.logError("tick could not send", result),
-        ),
+        Effect.tap((result) => Effect.logInfo("tick", result)),
         Effect.tapCause((cause) => Effect.logError("tick failed", cause)),
         Effect.provideContext(services),
       ),

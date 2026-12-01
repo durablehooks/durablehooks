@@ -7,7 +7,8 @@
  * (`Troubles.ts`, `Reach.ts`):
  *
  * - `Wrong`: events came out wrong, with something new to say of them;
- * - `Down`: a part of the service could not be reached for several ticks;
+ * - `Down`: a part of the service could not be reached several times in a
+ *   row (by ticks and runs, `Reach.ts`);
  * - `Back`: it can be again;
  * - `Recovered`: a scenario that went wrong has been right for an hour.
  *
@@ -158,7 +159,7 @@ const down = (parts: ReadonlyArray<Down>): string => {
   const lines = ["*Acme cannot reach the service*"];
   for (const part of parts) {
     lines.push(
-      `• ${partName(part.part)}: every call failed, ${plural(part.ticks, "tick")} in a row since ${time(part.since)} (last: ${escape(part.detail)})`,
+      `• ${partName(part.part)}: every call failed, ${plural(part.times, "time")} in a row since ${time(part.since)} (last: ${escape(part.detail)})`,
     );
   }
   return lines.join("\n");

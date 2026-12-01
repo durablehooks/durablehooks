@@ -46,7 +46,7 @@ describe("step", () => {
         _tag: "Down",
         part: "ingest",
         since: noon,
-        ticks: Reach.downAfterTicks,
+        times: Reach.downAfter,
         detail: "no answer ×1",
       },
     ]);
@@ -102,7 +102,7 @@ describe("fold", () => {
       ["Down", "ingest"],
       ["Back", "ingest"],
     ]);
-    expect(folded.says[0]).toMatchObject({ since: minutes(0), ticks: 3 });
+    expect(folded.says[0]).toMatchObject({ since: minutes(0), times: 3 });
     expect(folded.says[1]).toMatchObject({ at: minutes(3) });
     expect(folded.next.get("ingest")).toEqual(Reach.reachable);
     expect(folded.next.get("api")).toEqual(Reach.reachable);

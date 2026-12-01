@@ -33,7 +33,6 @@ const burst = new SignUpBurst({
 
 const silent = new CanaryDown({
   state: "silent",
-  lastSentAt: null,
   lastCheckedAt: null,
   message: null,
 });

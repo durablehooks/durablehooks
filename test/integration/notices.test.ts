@@ -30,7 +30,8 @@
  * canary going quiet is posted to the alerts channel (and only once while
  * it stays quiet), its return too, and the daily digest to the growth
  * channel. A stand-in canary of this file's own answers with a report
- * whose last sending and checking the test sets. The hourly checks need
+ * whose last check the test sets, and whose last run is days ago, which
+ * is never a sign of a canary stopped. The hourly checks need
  * hours of usage to find anything, so here they are only seen to run,
  * every one of them, against the stack's own databases; what they find is
  * tested on its own (`apps/notifier/test/Jobs.test.ts`).
@@ -149,9 +150,11 @@ afterAll(() => destination.stop(true));
 const canaryToken = "canary-token-for-the-notices-tests";
 
 /**
- * When the stand-in canary says it last sent and checked: now, unless a
- * test says otherwise, so the five-minute job, which the local runtime
- * also runs on its own, finds nothing until a test wants it to.
+ * When the stand-in canary says it last checked: now, unless a test says
+ * otherwise, so the five-minute job, which the local runtime also runs on
+ * its own, finds nothing until a test wants it to. It says it last sent
+ * days ago, always: a canary sends only when someone runs it, so that is
+ * never a sign it has stopped.
  */
 const canaryHeard: { quietSince: Date | null; refuses: boolean } = {
   quietSince: null,
@@ -176,12 +179,13 @@ const canary = Bun.serve({
     }
     const now = new Date();
     const heard = (canaryHeard.quietSince ?? now).toISOString();
+    const lastRun = new Date(now.getTime() - 3 * 86_400_000).toISOString();
     return Response.json({
       generatedAt: now.toISOString(),
       target: { api: "https://api.example.test", environmentId: "env_1" },
       from: new Date(now.getTime() - 86_400_000).toISOString(),
       until: now.toISOString(),
-      lastSentAt: heard,
+      lastSentAt: lastRun,
       lastCheckedAt: heard,
       sent: 0,
       right: 0,
@@ -751,7 +755,7 @@ test(
     // It starts a thread.
     expect(first.threadTs).toBeUndefined();
     expect(first.text).toBe(
-      "The canary may have stopped: it last sent an event 20 minutes ago and last checked one 20 minutes ago",
+      "The canary may have stopped: it last checked what it sent 20 minutes ago",
     );
     // Its return replies in it, shown in the channel too, and the first
     // message is edited to say it is over.

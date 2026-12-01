@@ -540,7 +540,7 @@ describe("the five-minute job", () => {
       }),
   );
 
-  it.effect("finds nothing for a canary that is sending and checking", () =>
+  it.effect("finds nothing for a canary that is checking", () =>
     Effect.gen(function* () {
       const { run, runs } = world({
         canary: Effect.succeed(
@@ -552,6 +552,24 @@ describe("the five-minute job", () => {
       yield* run(Jobs.everyFiveMinutes);
       expect(runs[0]).toEqual({ ran: ["operators", "canary"], found: [] });
     }),
+  );
+
+  it.effect(
+    "finds nothing for a canary nobody has run lately, or ever: it sends only when run, and is still checking",
+    () =>
+      Effect.gen(function* () {
+        for (const lastSentAt of [null, "2026-11-28T10:00:00Z"]) {
+          const { run, runs } = world({
+            canary: Effect.succeed(
+              new CanaryReading({
+                report: report(lastSentAt, "2026-12-01T10:09:00Z"),
+              }),
+            ),
+          });
+          yield* run(Jobs.everyFiveMinutes);
+          expect(runs[0]).toEqual({ ran: ["operators", "canary"], found: [] });
+        }
+      }),
   );
 
   it.effect("finds a canary that cannot be read, and why", () =>

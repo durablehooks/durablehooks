@@ -210,6 +210,14 @@ export const environmentHref = (environmentId: EnvironmentId): string =>
 export const personHref = (userId: UserId): string =>
   href(AdminRoute.Person({ params: { userId } }));
 
+/** A link to the canary's screen, its events narrowed to a scenario if given. */
+export const canaryHref = (scenario?: string): string =>
+  href(
+    AdminRoute.Canary({
+      search: scenario === undefined ? {} : { scenario },
+    }),
+  );
+
 /** A link to one of the canary's events. */
 export const canaryEventHref = (eventId: CanaryEventId): string =>
   href(AdminRoute.CanaryEvent({ params: { eventId } }));

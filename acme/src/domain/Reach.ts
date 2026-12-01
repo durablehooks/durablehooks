@@ -1,27 +1,32 @@
 /**
- * Whether Acme can reach the service, tick by tick, and when that is worth
+ * Whether Acme can reach the service, call by call, and when that is worth
  * saying in Slack (`Telling.ts` says it).
  *
  * The service has two parts a customer reaches: ingest, which Acme sends
  * webhooks to, and the API, which it reads and replays through. Each is
- * judged on its own, from the calls a tick made to it: a call the service
- * answered below 500 (a 4xx included: a refusal is an answer) means it
- * could be reached; one it gave no answer to, or answered 5xx, means it
- * could not. A part is down for a tick only when every call to it failed,
- * and a tick that made no call to it (the routing kept, nothing due to
- * read, sending stopped by Acme's own ledger or budget) says nothing of
- * it: what Acme failed to do is never the service's doing.
+ * judged on its own, from the calls a tick or a run made to it (an
+ * observation): a call the service answered below 500 (a 4xx included: a
+ * refusal is an answer) means it could be reached; one it gave no answer
+ * to, or answered 5xx, means it could not. A part is down for an
+ * observation only when every call to it failed. A tick or a run that made
+ * no call to it (nothing open to check, the routing kept, sending stopped
+ * by Acme's own ledger or budget) says nothing of it, neither that it
+ * could be reached nor that it could not: what Acme did not do, or failed
+ * to do, is never the service's doing. Acme sends only when it is run, so
+ * ingest is heard only in runs, and the API in runs and in ticks with
+ * something to check.
  *
- * It is said down once it has been down `downAfterTicks` ticks in a row,
- * and said reachable again at the first tick after that one of its calls
- * is answered. `down` is whether its being down has been decided, posted
- * or still waiting to be (`Telling.ts` posts in the order decided, so its
- * being back is never said before it). Three, at a tick a minute: one tick's calls failing is
- * often a blip (a deploy of the service rolling out, one connection lost),
- * and two in a row still can be; three minutes in which nothing answered
- * is an outage a customer would notice. Ticks can overlap, so each tick's
- * observation is kept until the tick that tells folds it in (`fold`), with
- * every other waiting, in the ticks' order: none is lost to another.
+ * It is said down once it has been down `downAfter` times in a row, and
+ * said reachable again at the first time after that one of its calls is
+ * answered. `down` is whether its being down has been decided, posted or
+ * still waiting to be (`Telling.ts` posts in the order decided, so its
+ * being back is never said before it). Three: one tick's or run's calls
+ * failing is often a blip (a deploy of the service rolling out, one
+ * connection lost), and two in a row still can be; three in which nothing
+ * answered is an outage a customer would notice. Ticks and runs can
+ * overlap, so each observation is kept until the tick that tells folds it
+ * in (`fold`), with every other waiting, in the order they were kept:
+ * none is lost to another.
  *
  * Only statuses are kept, never what a call's error said: an error of the
  * HTTP client names the address it called.
@@ -33,8 +38,8 @@ export type Part = "ingest" | "api";
 
 export const parts: ReadonlyArray<Part> = ["ingest", "api"];
 
-/** Ticks in a row a part must be down before it is said to be. */
-export const downAfterTicks = 3;
+/** Observations in a row a part must be down before it is said to be. */
+export const downAfter = 3;
 
 /**
  * Whether a call failed to reach the service: no answer (`null`, or
@@ -43,7 +48,7 @@ export const downAfterTicks = 3;
 export const failed = (status: number | null): boolean =>
   status === null || status === 0 || status >= 500;
 
-/** What one tick's calls to a part came to. */
+/** What one tick's or run's calls to a part came to. */
 export type Observation =
   | { readonly _tag: "Unknown" }
   | { readonly _tag: "Up" }
@@ -53,7 +58,7 @@ export type Observation =
       readonly detail: string;
     };
 
-/** One tick's calls to a part, by the status each was answered with. */
+/** One tick's or run's calls to a part, by the status each was answered with. */
 export const observe = (
   statuses: ReadonlyArray<number | null>,
 ): Observation => {
@@ -78,15 +83,15 @@ export const observe = (
   };
 };
 
-/** How a part stands, as kept between ticks. */
+/** How a part stands, as kept between observations. */
 export interface ReachState {
   /** Whether it has been said to be down, and not yet to be back. */
   readonly down: boolean;
-  /** Ticks in a row it has been down. */
+  /** Observations in a row it has been down. */
   readonly failing: number;
-  /** The first of those ticks; `null` while it is not failing. */
+  /** The first of those observations; `null` while it is not failing. */
   readonly since: DateTime.Utc | null;
-  /** The last of those ticks' failures, briefly. */
+  /** The last of those observations' failures, briefly. */
   readonly detail: string | null;
 }
 
@@ -103,7 +108,8 @@ export type ReachChange =
       readonly _tag: "Down";
       readonly part: Part;
       readonly since: DateTime.Utc;
-      readonly ticks: number;
+      /** Observations in a row it was down. */
+      readonly times: number;
       readonly detail: string;
     }
   | {
@@ -115,13 +121,13 @@ export type ReachChange =
     };
 
 export interface ReachStep {
-  /** The state after this tick. */
+  /** The state after this observation. */
   readonly next: ReachState;
   /** What to say, if anything changed that is worth saying. */
   readonly say: ReachChange | null;
 }
 
-/** A part's state after a tick that observed it so, at `now`. */
+/** A part's state after a tick or run that observed it so, at `now`. */
 export const step = (
   part: Part,
   state: ReachState,
@@ -149,14 +155,14 @@ export const step = (
         since,
         detail: observation.detail,
       };
-      if (!state.down && failing >= downAfterTicks) {
+      if (!state.down && failing >= downAfter) {
         return {
           next: { ...counted, down: true },
           say: {
             _tag: "Down",
             part,
             since,
-            ticks: failing,
+            times: failing,
             detail: observation.detail,
           },
         };
@@ -175,10 +181,10 @@ export const same = (a: ReachState, b: ReachState): boolean =>
     ? a.since === b.since
     : DateTime.toEpochMillis(a.since) === DateTime.toEpochMillis(b.since));
 
-/** One tick's observation of one part, as the ledger keeps it until folded. */
+/** One tick's or run's observation of one part, as the ledger keeps it until folded. */
 export interface Observed {
   readonly part: Part;
-  /** The tick that made it. */
+  /** When the tick or run that made it began. */
   readonly at: DateTime.Utc;
   readonly observation: Exclude<Observation, { _tag: "Unknown" }>;
 }
@@ -192,9 +198,9 @@ export interface Folded {
 }
 
 /**
- * Steps each part through `observed`, in the order given (the ticks'
- * order), from `states` (a part not there is `reachable`). Every tick's
- * observation counts, however many were waiting: three failed ticks are a
+ * Steps each part through `observed`, in the order given (the order they
+ * were kept), from `states` (a part not there is `reachable`). Every
+ * observation counts, however many were waiting: three failed ones are a
  * Down though a fourth, reachable, is folded with them, and then a Back.
  */
 export const fold = (

@@ -296,8 +296,9 @@ export const operatorList = Effect.fn("Checks.operatorList")(function* () {
 });
 
 /**
- * Whether the canary is up: readable, and sending and checking within the
- * rule the control plane's Canary screen uses. `None` when the deployment
+ * Whether the canary is up: readable, and checking within the rule the
+ * control plane's Canary screen uses. When it last sent is not asked: it
+ * sends only when someone runs it, so a canary nobody has run is up. `None` when the deployment
  * has no canary, so a canary taken away is never said to be back.
  */
 export const canary = Effect.fn("Checks.canary")(function* (now: DateTime.Utc) {
@@ -312,7 +313,6 @@ export const canary = Effect.fn("Checks.canary")(function* (now: DateTime.Utc) {
           ? [
               new CanaryDown({
                 state: "silent",
-                lastSentAt: report.lastSentAt,
                 lastCheckedAt: report.lastCheckedAt,
                 message: null,
               }),
@@ -325,7 +325,6 @@ export const canary = Effect.fn("Checks.canary")(function* (now: DateTime.Utc) {
         Option.some<ReadonlyArray<Found>>([
           new CanaryDown({
             state: unreadable.reason,
-            lastSentAt: null,
             lastCheckedAt: null,
             message: unreadable.message,
           }),

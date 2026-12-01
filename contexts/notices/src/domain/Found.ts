@@ -168,15 +168,19 @@ export class OperatorListUnreadable extends Schema.TaggedClass<OperatorListUnrea
 ) {}
 
 /**
- * How the canary is down: it answers, but has not sent or checked anything
- * lately (`silent`), or it could not be read at all, for the reason the
- * control plane gives (`unreachable`, `refused`, `unreadable`).
+ * How the canary is down: it answers, but has not checked lately
+ * (`silent`), or it could not be read at all, for the reason the control
+ * plane gives (`unreachable`, `refused`, `unreadable`, or `unsupported`,
+ * which only a run is answered with, listed so every reason has a word).
+ * When it last sent is no sign of either: it sends only when someone runs
+ * it, so a canary nobody has run is not down.
  */
 export const CanaryState = Schema.Literals([
   "silent",
   "unreachable",
   "refused",
   "unreadable",
+  "unsupported",
 ]);
 export type CanaryState = typeof CanaryState.Type;
 
@@ -188,7 +192,6 @@ export type CanaryState = typeof CanaryState.Type;
 export class CanaryDown extends Schema.TaggedClass<CanaryDown>()("CanaryDown", {
   state: CanaryState,
   /** From the report, when it could be read. */
-  lastSentAt: Schema.NullOr(Schema.DateTimeUtc),
   lastCheckedAt: Schema.NullOr(Schema.DateTimeUtc),
   /**
    * What to do about a canary that could not be read, in the sentence

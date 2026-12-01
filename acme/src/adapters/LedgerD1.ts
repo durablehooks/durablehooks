@@ -3,9 +3,9 @@
  *
  * D1 binds at most 100 values to a statement and holds no transaction, so
  * a write of many rows is one statement with one bound value: the rows as
- * a JSON array, unpacked by SQLite's `json_each`. A tick then costs a
- * handful of statements whatever it sends or checks, which matters as much
- * as its fetches: an invocation on the free plan may make only 50.
+ * a JSON array, unpacked by SQLite's `json_each`. A tick or a run then
+ * costs a handful of statements whatever it checks or sends, which matters
+ * as much as its fetches: an invocation on the free plan may make only 50.
  *
  * With no transaction, what must happen with a write happens in its
  * statement: an arrival advances its event, and a deleted event takes its
@@ -151,23 +151,6 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const db = yield* LedgerDatabase;
 
-    const existing = Effect.fn("Ledger.existing")(function* (
-      ids: ReadonlyArray<CanaryEventId>,
-    ) {
-      const found = new Set<string>();
-      for (const chunk of chunks(ids)) {
-        const rows = yield* db
-          .all(
-            sql`select id from events where id in (select value from json_each(${JSON.stringify(chunk)}))`,
-          )
-          .pipe(failing("Ledger.existing"));
-        for (const row of decodeIdRows(rows)) {
-          found.add(row.id);
-        }
-      }
-      return found;
-    });
-
     const insert = Effect.fn("Ledger.insert")(function* (
       rows: ReadonlyArray<NewEvent>,
     ) {
@@ -175,7 +158,7 @@ export const layer = Layer.effect(
         return new Set<string>();
       }
       const json = JSON.stringify(rows.map(eventJson));
-      // A row another tick kept first is skipped, and not returned.
+      // A row kept first under the same name is skipped, and not returned.
       const kept = yield* db
         .all(
           sql`insert into events (id, scenario, sent_at, deadline, plan, verdict, next_check_at, repeats)
@@ -558,7 +541,6 @@ export const layer = Layer.effect(
       );
 
     return Ledger.of({
-      existing,
       insert,
       recordSends,
       forget,

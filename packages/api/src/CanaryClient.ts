@@ -1,7 +1,8 @@
 /**
- * The canary, as the service's own Workers read it: where it is, with what
- * token, and what each way of failing to read it is called in the control
- * plane's contract (`CanaryGroup` in `AdminApi.ts`).
+ * The canary, as the service's own Workers read it and the admin Worker
+ * asks it to run: where it is, with what token, and what each way of
+ * failing to reach it is called in the control plane's contract
+ * (`CanaryGroup` in `AdminApi.ts`).
  *
  * A canary is a customer of the hosted service that knows what it sent
  * (`Canary.ts`). It is deployed on its own, in another account, so the
@@ -30,23 +31,41 @@
  *   from `CanaryApi`, with the token and nothing else: no cookie, no header
  *   of the request that asked, and no trace context, since the canary is
  *   deployed apart and is not part of our traces.
- * - **Bounded.** Each call has 10 seconds, its answer read and decoded
+ * - **Bounded.** Each read has 10 seconds, its answer read and decoded
  *   included. The body is read inside the call, so the timeout interrupts
  *   a body that never ends too, and the client aborts its request then.
+ *   A run has 60 (`runTimeout`, which says why).
  * - **Failing.** No answer, a timeout, a 5xx: `unreachable`. A 401:
  *   `refused`. Anything else it says that is not in the contract, or does
  *   not decode: `unreadable`. The canary's own `CanaryEventNotFound` is
- *   passed on as it is. Each message is a sentence an operator can act on,
- *   and none carries the token, the canary's answer or its address.
+ *   passed on as it is, and so are its refusals of a run
+ *   (`CanaryUnknownScenario`, `CanaryCannotSend`). A 404 to a run is a
+ *   canary from before runs: `unsupported`. Each message is a sentence an
+ *   operator can act on, and none carries the token, the canary's answer
+ *   or its address.
+ * - **A run is an operator's action.** It is written to the operator log
+ *   before the canary is asked (`run` takes the log's `record` as
+ *   `recorded`), named `canary.run`, with the scenarios asked for as its
+ *   target (both the admin Worker's, `apps/admin/src/CanaryRun.ts`) and
+ *   no reason: unlike every other action, nothing is asked
+ *   before it, since a run only sends webhooks into the canary's own
+ *   environment. The bound is outside the log's row, so a run cut short
+ *   is recorded as `interrupted`: whether it sent anything is not known.
+ *   It is never sent twice: ingest does not deduplicate, and the canary
+ *   sends again only when asked again.
  */
 import {
   CanaryApi,
+  CanaryCannotSend,
   type CanaryEventId,
   CanaryEventNotFound,
   type CanaryEventPage,
   type CanaryEvent,
+  type CanaryRun,
+  CanaryUnknownScenario,
   type CanaryVerdict,
 } from "./Canary.ts";
+import type { PersistenceError } from "@durablehooks/kernel/PersistenceError";
 import {
   CanaryNotConfigured,
   CanaryReading,
@@ -70,8 +89,28 @@ import { HttpApiClient } from "effect/http-api";
 export const urlName = "DURABLEHOOKS_CANARY_URL";
 export const tokenName = "DURABLEHOOKS_CANARY_TOKEN";
 
-/** How long the canary has to answer one call, body included. */
+/** How long the canary has to answer one read, body included. */
 export const timeout = Duration.seconds(10);
+
+/**
+ * How long the canary has to answer a run. A run confirms the routing its
+ * scenarios need (usually from an answer it keeps ten minutes), learns
+ * where to send, and sends up to one event per scenario, six at a time.
+ * The canary starts no send later than 30 seconds after the run began
+ * (`startWithinMillis` in `acme/src/application/Sender.ts`), and gives each
+ * fetch to the service 20, so a run that sends anything has answered by
+ * about 50 seconds. A minute covers that, and still tells an operator
+ * waiting on the button something within one.
+ */
+export const runTimeout = Duration.seconds(60);
+
+/**
+ * Wraps a run in the operator log: the log's `record`, with the operator
+ * and the entry already given.
+ */
+export type Recorded = <A, E>(
+  run: Effect.Effect<A, E>,
+) => Effect.Effect<A, E | PersistenceError>;
 
 /** Where the canary is, and the token it takes. */
 export interface Settings {
@@ -179,6 +218,16 @@ const timedOut = unreachable(
   `The canary did not answer within ${Duration.toSeconds(timeout)} seconds. Try again; if it keeps happening, check that the canary is running.`,
 );
 
+const runTimedOut = unreachable(
+  `The canary did not say what it sent within ${Duration.toSeconds(runTimeout)} seconds. It may have sent some of it: its events will show what it did.`,
+);
+
+const unsupported = new CanaryUnreadable({
+  reason: "unsupported",
+  message:
+    "The canary has no way to be asked to run: it is older than this control plane. Deploy the canary.",
+});
+
 /**
  * A failure of the client, as the contract says it. Only the status and
  * the kind of failure are kept: never the canary's answer.
@@ -244,6 +293,23 @@ export class Canary extends Context.Service<
       CanaryEvent,
       CanaryEventNotFound | CanaryNotConfigured | CanaryUnreadable
     >;
+    /**
+     * Asks the canary to send one event of each scenario named, now: of
+     * every scenario when none is. The call is made inside `recorded`, the
+     * operator log's row; with no canary nothing is recorded, as nothing
+     * is attempted.
+     */
+    readonly run: (
+      scenarios: ReadonlyArray<string> | undefined,
+      recorded: Recorded,
+    ) => Effect.Effect<
+      CanaryRun,
+      | CanaryNotConfigured
+      | CanaryUnreadable
+      | CanaryUnknownScenario
+      | CanaryCannotSend
+      | PersistenceError
+    >;
   }
 >()("@durablehooks/api/CanaryClient") {
   /**
@@ -261,6 +327,7 @@ export class Canary extends Context.Service<
             report: Effect.succeed(new CanaryReading({ report: null })),
             events: () => Effect.fail(notConfigured),
             event: () => Effect.fail(notConfigured),
+            run: () => Effect.fail(notConfigured),
           });
         }
         const { url, token } = settings.value;
@@ -272,7 +339,21 @@ export class Canary extends Context.Service<
           ),
         });
 
-        /** One call, bounded, its failures said as the contract says them. */
+        // The canary is someone else's: it is sent no trace context.
+        const untraced = Effect.provideService(
+          HttpClient.TracerPropagationEnabled,
+          false,
+        );
+        const logUnreadable = <A, E>(call: Effect.Effect<A, E>) =>
+          Effect.tapError(call, (error) =>
+            error instanceof CanaryUnreadable
+              ? Effect.logWarning(
+                  `the canary could not be read: ${error.reason}`,
+                )
+              : Effect.void,
+          );
+
+        /** One read, bounded, its failures said as the contract says them. */
         const bounded = <A, E>(
           call: Effect.Effect<A, E>,
         ): Effect.Effect<
@@ -280,8 +361,7 @@ export class Canary extends Context.Service<
           CanaryUnreadable | Extract<E, CanaryEventNotFound>
         > =>
           call.pipe(
-            // The canary is someone else's: it is sent no trace context.
-            Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+            untraced,
             Effect.timeoutOrElse({
               duration: timeout,
               orElse: () => Effect.fail(timedOut),
@@ -294,14 +374,20 @@ export class Canary extends Context.Service<
                     ? (error as Extract<E, CanaryEventNotFound>)
                     : unreadableOf(error),
             ),
-            Effect.tapError((error) =>
-              error instanceof CanaryUnreadable
-                ? Effect.logWarning(
-                    `the canary could not be read: ${error.reason}`,
-                  )
-                : Effect.void,
-            ),
+            logUnreadable,
           );
+
+        /** A run's failures: the canary's refusals as they are. */
+        const runFailure = (
+          error: unknown,
+        ): CanaryUnreadable | CanaryUnknownScenario | CanaryCannotSend =>
+          error instanceof CanaryUnknownScenario ||
+          error instanceof CanaryCannotSend
+            ? error
+            : HttpClientError.isHttpClientError(error) &&
+                error.response?.status === 404
+              ? unsupported
+              : unreadableOf(error);
 
         return Canary.of({
           report: client.report.get().pipe(
@@ -317,6 +403,31 @@ export class Canary extends Context.Service<
               "durablehooks.canary.event.id": eventId,
             });
             return yield* bounded(client.report.event({ params: { eventId } }));
+          }),
+          run: Effect.fn("Canary.run")(function* (
+            scenarios: ReadonlyArray<string> | undefined,
+            recorded: Recorded,
+          ) {
+            yield* Effect.annotateCurrentSpan({
+              "durablehooks.canary.scenarios":
+                scenarios === undefined || scenarios.length === 0
+                  ? "*"
+                  : scenarios.join(","),
+            });
+            const asked = client.runs
+              .fire({
+                payload: scenarios === undefined ? {} : { scenarios },
+              })
+              .pipe(untraced, Effect.mapError(runFailure));
+            // The bound is outside the log's row, so a run cut short is
+            // recorded as interrupted, not as refused.
+            return yield* recorded(asked).pipe(
+              Effect.timeoutOrElse({
+                duration: runTimeout,
+                orElse: () => Effect.fail(runTimedOut),
+              }),
+              logUnreadable,
+            );
           }),
         });
       }),

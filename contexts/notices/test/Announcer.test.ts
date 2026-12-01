@@ -81,7 +81,6 @@ const canaryDown = (since: DateTime.Utc | null) =>
   new Finding({
     found: new CanaryDown({
       state: "silent",
-      lastSentAt: at,
       lastCheckedAt: at,
       message: null,
     }),

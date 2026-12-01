@@ -56,6 +56,8 @@ export interface Faults {
    * and the API answer nothing at all, and ingest stores nothing.
    */
   readonly unreachable?: () => boolean;
+  /** The API answers a read of the routing with a 503. */
+  readonly routingUnavailable?: boolean;
 }
 
 interface Delivery {
@@ -89,6 +91,8 @@ export class FakeService {
     readonly onReplay?: (deliveryId: string) => void;
     /** Run after the API has read a request's deliveries, before it answers: to hold one. */
     readonly beforeRead?: () => Effect.Effect<void>;
+    /** Told of every call made to the service, by method: each is a fetch. */
+    readonly onCall?: (method: string) => void;
   }) =>
     Layer.effect(
       Service,
@@ -298,82 +302,115 @@ export class FakeService {
               : call,
           );
 
+        /** Counts a call made, whether or not it is answered. */
+        const called = (method: string) =>
+          Effect.sync(() => options.onCall?.(method));
+
         return Service.of({
-          ingestOrigin: reached(
-            "addresses",
-            Effect.succeed("https://in.example.test"),
+          ingestOrigin: Effect.andThen(
+            called("ingestOrigin"),
+            reached("addresses", Effect.succeed("https://in.example.test")),
           ),
-          address: reached("environment", Effect.succeed("acme-slug")),
-          routing: reached("routing", Ref.get(routing)),
-          applyRouting: (document) =>
-            reached("applyRouting", Ref.set(routing, document)),
-          send,
-          deliveries: (requestId) =>
+          address: Effect.andThen(
+            called("address"),
+            reached("environment", Effect.succeed("acme-slug")),
+          ),
+          routing: Effect.andThen(
+            called("routing"),
             reached(
-              "deliveries",
-              Effect.map(
-                // Read, then held: what it answers is as it was when asked.
-                Effect.tap(
-                  Ref.get(deliveries),
-                  () => options.beforeRead?.() ?? Effect.void,
+              "routing",
+              Effect.suspend(() =>
+                faults.routingUnavailable === true
+                  ? Effect.fail(
+                      new ServiceError({
+                        operation: "routing",
+                        status: 503,
+                        message: "The service is unavailable.",
+                      }),
+                    )
+                  : Ref.get(routing),
+              ),
+            ),
+          ),
+          applyRouting: (document) =>
+            Effect.andThen(
+              called("applyRouting"),
+              reached("applyRouting", Ref.set(routing, document)),
+            ),
+          send: (url, webhook) =>
+            Effect.andThen(called("send"), send(url, webhook)),
+          deliveries: (requestId) =>
+            Effect.andThen(
+              called("deliveries"),
+              reached(
+                "deliveries",
+                Effect.map(
+                  // Read, then held: what it answers is as it was when asked.
+                  Effect.tap(
+                    Ref.get(deliveries),
+                    () => options.beforeRead?.() ?? Effect.void,
+                  ),
+                  (all) =>
+                    [...all.values()]
+                      .filter((delivery) => delivery.requestId === requestId)
+                      .map(
+                        (delivery) =>
+                          new SaidDelivery({
+                            id: delivery.id,
+                            destination: delivery.destination,
+                            status: delivery.status,
+                            attemptCount: delivery.attempts.length,
+                            attempts: delivery.attempts,
+                          }),
+                      ),
                 ),
-                (all) =>
-                  [...all.values()]
-                    .filter((delivery) => delivery.requestId === requestId)
-                    .map(
-                      (delivery) =>
-                        new SaidDelivery({
-                          id: delivery.id,
-                          destination: delivery.destination,
-                          status: delivery.status,
-                          attemptCount: delivery.attempts.length,
-                          attempts: delivery.attempts,
-                        }),
-                    ),
               ),
             ),
           replay: (deliveryId) =>
-            reached(
-              "replay",
-              Effect.gen(function* () {
-                options.onReplay?.(deliveryId);
-                const lost =
-                  faults.replayUnanswered ?? faults.replayUnavailable;
-                const unanswered = new ServiceError({
-                  operation: "replay",
-                  status:
-                    faults.replayUnavailable === undefined
-                      ? null
-                      : (faults.replayStatus ?? 503),
-                  message:
-                    faults.replayUnavailable === undefined
-                      ? "no answer"
-                      : faults.replayStatus === undefined
-                        ? "The service is unavailable."
-                        : `answered ${faults.replayStatus}`,
-                });
-                if (lost === "not made") {
-                  return yield* unanswered;
-                }
-                const delivery = (yield* Ref.get(deliveries)).get(deliveryId);
-                if (delivery === undefined) {
-                  return;
-                }
-                yield* update(deliveryId, (current) => ({
-                  ...current,
-                  status: "pending",
-                }));
-                yield* start(
-                  Effect.sleep("1 second").pipe(
-                    Effect.andThen(
-                      attempt(deliveryId, delivery.attempts.length + 1, 0),
+            Effect.andThen(
+              called("replay"),
+              reached(
+                "replay",
+                Effect.gen(function* () {
+                  options.onReplay?.(deliveryId);
+                  const lost =
+                    faults.replayUnanswered ?? faults.replayUnavailable;
+                  const unanswered = new ServiceError({
+                    operation: "replay",
+                    status:
+                      faults.replayUnavailable === undefined
+                        ? null
+                        : (faults.replayStatus ?? 503),
+                    message:
+                      faults.replayUnavailable === undefined
+                        ? "no answer"
+                        : faults.replayStatus === undefined
+                          ? "The service is unavailable."
+                          : `answered ${faults.replayStatus}`,
+                  });
+                  if (lost === "not made") {
+                    return yield* unanswered;
+                  }
+                  const delivery = (yield* Ref.get(deliveries)).get(deliveryId);
+                  if (delivery === undefined) {
+                    return;
+                  }
+                  yield* update(deliveryId, (current) => ({
+                    ...current,
+                    status: "pending",
+                  }));
+                  yield* start(
+                    Effect.sleep("1 second").pipe(
+                      Effect.andThen(
+                        attempt(deliveryId, delivery.attempts.length + 1, 0),
+                      ),
                     ),
-                  ),
-                );
-                if (lost === "made") {
-                  return yield* unanswered;
-                }
-              }),
+                  );
+                  if (lost === "made") {
+                    return yield* unanswered;
+                  }
+                }),
+              ),
             ),
         });
       }),

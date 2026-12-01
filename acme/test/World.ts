@@ -15,6 +15,7 @@ import type { Webhook } from "../src/domain/Webhook.ts";
 import { type Faults, FakeService } from "./FakeService.ts";
 import {
   CryptoAtOnce,
+  RandomInOrder,
   settingsLayer,
   TestDatabase,
   TestLedger,
@@ -28,12 +29,12 @@ export const QuietSlack = Layer.succeed(
 
 export const worldOf = (options: {
   readonly waits: ReadonlyArray<number>;
-  readonly volume: number;
   readonly faults?: Faults;
   readonly settings?: Partial<SettingsShape>;
   readonly onSend?: (url: string, webhook: Webhook) => void;
   readonly onReplay?: (deliveryId: string) => void;
   readonly beforeRead?: () => Effect.Effect<void>;
+  readonly onCall?: (method: string) => void;
   /** The ledger in its place, made from the real one: to make it fail or wait. */
   readonly ledger?: Layer.Layer<Ledger, never, Ledger>;
   /** Slack in its place: `QuietSlack` unless given. */
@@ -53,6 +54,7 @@ export const worldOf = (options: {
             ...(options.beforeRead === undefined
               ? {}
               : { beforeRead: options.beforeRead }),
+            ...(options.onCall === undefined ? {} : { onCall: options.onCall }),
           }),
         ),
       ),
@@ -67,11 +69,11 @@ export const worldOf = (options: {
         options.slack ?? QuietSlack,
         settingsLayer({
           retryWaits: options.waits,
-          volume: options.volume,
           ...options.settings,
         }),
         // The loop moves a `TestClock`: nothing in it may wait on real time.
         CryptoAtOnce,
+        RandomInOrder,
       ),
     ),
   );

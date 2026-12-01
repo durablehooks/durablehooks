@@ -81,7 +81,7 @@ describe("textOf", () => {
             _tag: "Down",
             part: "ingest",
             since: noon,
-            ticks: 3,
+            times: 3,
             detail: "no answer ×6",
           },
         ],
@@ -89,7 +89,7 @@ describe("textOf", () => {
     ).toBe(
       [
         "*Acme cannot reach the service*",
-        "• ingest: every call failed, 3 ticks in a row since 2026-12-01 12:00 UTC (last: no answer ×6)",
+        "• ingest: every call failed, 3 times in a row since 2026-12-01 12:00 UTC (last: no answer ×6)",
       ].join("\n"),
     );
     expect(
