@@ -144,7 +144,7 @@ const operatorPage = (chromePath: string) =>
 const openSidebar = (page: Chrome.Page) =>
   page
     .evaluate(
-      `(() => { const b = document.querySelector("aside button[aria-expanded]"); if (!b) throw new Error("no menu button"); if (b.getAttribute("aria-expanded") === "false") b.click(); })()`,
+      `(() => { const b = document.querySelector("header > button[aria-expanded]"); if (!b) throw new Error("no menu button"); if (b.getAttribute("aria-expanded") === "false") b.click(); })()`,
     )
     .pipe(Effect.asVoid);
 

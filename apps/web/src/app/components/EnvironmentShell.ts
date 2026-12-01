@@ -1,11 +1,12 @@
 /**
- * The frame around an environment's screens: the sidebar down the left and
- * the strip across the top of the content (`#ui/sidebar`). At the top of
- * the sidebar, which workspace and which environment this is, with a menu
- * to switch each; under them the screens, which the page passes in (`nav`
- * and `settings`, since it knows the route and the counts), Docs, and the
- * account menu at the foot. The strip holds the search and, at its end,
- * what the page passes as `status` (the screen's "Live"). The search takes
+ * The frame around an environment's screens: the bar across the top of the
+ * window and the sidebar under it (`#ui/sidebar`). The bar starts with the
+ * mark, then which workspace and which environment this is, one after the
+ * other as a path, each a menu to switch it; then the search and, at its
+ * end, what the page passes as `status` (the screen's "Live"). The sidebar
+ * holds the screens, which the page passes in (`nav` and `settings`, since
+ * it knows the route and the counts), Docs, and the account menu at the
+ * foot. The search takes
  * a request's or a delivery's identifier, which opens that request beside
  * the Requests list, and anything else as a search of bodies and headers,
  * which opens Requests with it (`q`, keeping what else narrows the list
@@ -16,10 +17,11 @@
  * whether the folded sidebar is open on a narrow window, so the screens
  * hold none of that.
  *
- * Below `md` the sidebar folds into a bar across the top: the mark, the
- * switchers and the machine's status stay, and the rest opens under the
- * bar's menu button. It is open for the address it was opened at
- * (`navOpenAt`), so following any link closes it, with no message.
+ * Below `md` the bar wraps: the mark, the switchers and a menu button on
+ * its first line, then the machine's status and the search each on a line
+ * of their own, and the sidebar opens under it from the menu button. It is
+ * open for the address it was opened at (`navOpenAt`), so following any
+ * link closes it, with no message.
  *
  * The environment menu groups environments as the mockup does: "Hosted",
  * and "Linked from a machine" for those a machine has run `dh listen`
@@ -35,15 +37,15 @@
  * follow, named with their owner's name (never an address: the members
  * are read for it), then the shared environments a machine has linked.
  *
- * Under the switchers, a local environment's sidebar says how its machine
+ * After the switchers, the bar of a local environment says how its machine
  * stands, on every screen: its name and "online", when it last connected,
  * or "not connected". The words are read out when they change, and they
  * change as soon as presence is read again, which the environment's
  * watcher asks for the moment a machine connects or leaves.
  *
  * A stack with sign-in off has one environment and no accounts, so there
- * the sidebar names it and offers nothing to switch to, and says under it
- * how its machine stands: it is the local environment.
+ * the bar names it and offers nothing to switch to, and says after it how
+ * its machine stands: it is the local environment.
  */
 import * as EnvironmentId from "@durablehooks/kernel/EnvironmentId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -63,12 +65,15 @@ import { InputGroup, InputIcon } from "#ui/input";
 import { MarkIcon, markVariants } from "#ui/logo";
 import {
   Shell,
+  ShellBar,
+  shellBarRow,
+  ShellBarSlash,
+  ShellBarSpacer,
+  ShellBody,
   ShellMain,
-  ShellStrip,
   Sidebar,
   SidebarContent,
   SidebarFooter,
-  SidebarHeader,
   SidebarItem,
   SidebarNav,
   SidebarToggle,
@@ -122,7 +127,7 @@ const environmentTone = (
 /** The menu's value for the person's own local environment before it is made. */
 const newLocal = "local:new";
 
-/** The menus of the sidebar. One is open at a time, or none. */
+/** The menus of the frame. One is open at a time, or none. */
 const ShellMenu = Schema.Literals(["workspaces", "environments", "account"]);
 type ShellMenu = typeof ShellMenu.Type;
 
@@ -251,16 +256,15 @@ export class OpenLocal extends Command.Service<OpenLocal>()(
   ).pipe(Layer.provide(DashboardApi.layer));
 }
 
-/**
- * The classes of a switcher's button: the width of the sidebar, its name
- * at the start, from `md` up; on the folded bar, as narrow as its name.
- */
+/** The classes of a switcher's button on the bar: as wide as its name. */
 const switcher = cn(
-  "h-7.5 min-w-0 justify-start gap-2 px-2 font-medium md:w-full",
+  "h-8 min-w-0 shrink justify-start gap-2 px-2 font-medium max-sm:px-1.5",
 );
 
 /** The classes of the name in a switcher's button: cut short where it must be. */
-const switcherName = cn("min-w-0 truncate max-md:max-w-32 max-sm:max-w-20");
+const switcherName = cn(
+  "min-w-0 truncate max-w-48 max-md:max-w-32 max-sm:max-w-20",
+);
 
 /** The strip's search field, which ⌘K focuses. */
 const SearchRef = Html.ref("StripSearch", "input");
@@ -297,7 +301,7 @@ export const EnvironmentShellNoDeps = Html.component({
      */
     path: Schema.String,
     /**
-     * The Requests list shown, if it is: a search from the strip keeps
+     * The Requests list shown, if it is: a search from the bar keeps
      * what else narrows it, and replaces only its search.
      */
     requests: Schema.optional(RequestsRoute),
@@ -316,7 +320,7 @@ export const EnvironmentShellNoDeps = Html.component({
   }),
   message: EnvironmentShellMessage,
   // What the page draws inside the frame: the screens' links (`nav`, and
-  // `settings` at the foot), the screen's status at the end of the strip,
+  // `settings` at the foot), the screen's status at the end of the bar,
   // and the screen itself.
   slots: ["nav", "settings", "status", "content"],
   queries: {
@@ -488,13 +492,7 @@ export const EnvironmentShellNoDeps = Html.component({
     const overview = (id: EnvironmentId.EnvironmentId) =>
       href(AppRoute.Overview({ params: { environmentId: id } }));
 
-    const slash = () =>
-      h.span
-        .attr("aria-hidden", "true")
-        .class(cn("text-lg font-light text-input"))
-        .children("/");
-
-    /** One of the sidebar's menus: its button, and the popup the button opens. */
+    /** One of the frame's menus: its button, and the popup the button opens. */
     const barMenu = (
       name: ShellMenu,
       options: {
@@ -543,14 +541,17 @@ export const EnvironmentShellNoDeps = Html.component({
           Settled: () => undefined,
         },
         view: (menu) =>
-          h.div.attr("data-menu", name).children(
-            options.trigger(menu),
-            MenuPositioner(h, menu).children(
-              MenuPopup(h, menu, { class: cn("min-w-64") })
-                .attr("aria-label", options.label)
-                .children(options.popup(menu)),
+          h.div
+            .attr("data-menu", name)
+            .class(cn("flex min-w-0"))
+            .children(
+              options.trigger(menu),
+              MenuPositioner(h, menu).children(
+                MenuPopup(h, menu, { class: cn("min-w-64") })
+                  .attr("aria-label", options.label)
+                  .children(options.popup(menu)),
+              ),
             ),
-          ),
       });
 
     // The environments of the workspace shown, hosted first and then those
@@ -619,8 +620,8 @@ export const EnvironmentShellNoDeps = Html.component({
           : undefined;
 
     /**
-     * The sidebar's compact form of it, under the switchers, on every
-     * screen, and on the folded bar too. A region whose words are
+     * The bar's compact form of it, after the switchers, on every screen,
+     * on a line of its own below `md`. A region whose words are
      * read out when they change: it is there from the start, empty until
      * presence answers, so the first answer is read out too. On a phone
      * the machine's name is cut shorter, and the words stay: a dot alone
@@ -635,7 +636,8 @@ export const EnvironmentShellNoDeps = Html.component({
         })
         .class(
           cn(
-            "flex min-w-0 items-center gap-2 px-2 text-xs font-normal text-faint-foreground",
+            "flex min-w-0 items-center gap-2 px-2 text-xs font-normal text-faint-foreground md:ml-1",
+            shellBarRow,
           ),
         )
         .children(
@@ -666,9 +668,9 @@ export const EnvironmentShellNoDeps = Html.component({
           MenuTrigger(h, menu, { variant: "ghost", class: switcher })
             .attr("aria-label", `Workspace: ${here.place.workspace.name}`)
             .children(
-              Avatar(h, { kind: "workspace" }),
+              // A phone keeps the name alone, so the bar's first line fits.
+              Avatar(h, { kind: "workspace", class: cn("max-sm:hidden") }),
               h.span.class(switcherName).children(here.place.workspace.name),
-              h.span.class(cn("flex-1 max-md:hidden")),
               Icons.Chevrons(h),
             ),
         popup: (menu) =>
@@ -699,7 +701,7 @@ export const EnvironmentShellNoDeps = Html.component({
                   );
           }),
       }),
-      slash().class(cn("md:hidden")),
+      ShellBarSlash(h),
       barMenu("environments", {
         label: "Environments",
         align: "start",
@@ -740,7 +742,6 @@ export const EnvironmentShellNoDeps = Html.component({
                     ),
                   )
                   .children(ownerOf(here.environment)),
-              h.span.class(cn("flex-1 max-md:hidden")),
               Icons.Chevrons(h),
             ),
         popup: (menu) => {
@@ -876,116 +877,106 @@ export const EnvironmentShellNoDeps = Html.component({
 
     const open = model.navOpenAt !== null && model.navOpenAt === h.props.path;
 
+    const search = h.form
+      .class(cn("min-w-0 md:w-72 lg:w-96", shellBarRow))
+      .attr("role", "search")
+      .on("submit", ({ entries }) =>
+        EnvironmentShellMessage.SubmittedFind({
+          text: field(entries, "id"),
+        }),
+      )
+      .children(
+        InputGroup(h, { class: cn("h-8 bg-background shadow-none") }).children(
+          InputIcon(h).children(Icons.Search(h)),
+          h.input
+            .ref(SearchRef)
+            .class(
+              cn(
+                "min-w-0 flex-1 px-2 outline-none placeholder:text-faint-foreground",
+              ),
+            )
+            .attrs({
+              name: "id",
+              type: "search",
+              placeholder: "Search requests, bodies and headers",
+              "aria-label": "Search requests, bodies and headers",
+              "aria-keyshortcuts": "Meta+K Control+K",
+              autocomplete: "off",
+              spellcheck: "false",
+              enterkeyhint: "search",
+            }),
+          Kbd(h, { class: cn("mr-2 shrink-0 max-md:hidden") })
+            .attrs({ "aria-hidden": "true", title: "⌘K or Ctrl+K" })
+            .children("⌘K"),
+        ),
+      );
+
     return Shell(h).children(
-      Sidebar(h).children(
-        SidebarHeader(h).children(
-          h.div
-            .class(cn("flex min-w-0 items-center gap-2 max-sm:gap-1.5"))
+      ShellBar(h).children(
+        h.a
+          .class(markVariants())
+          .attrs({
+            href: overview(environmentId),
+            "aria-label": "Overview",
+          })
+          .children(MarkIcon(h)),
+        ShellBarSlash(h, { class: cn("max-sm:hidden") }),
+        switchers,
+        viewer._tag !== "SignedIn" &&
+          h.span
+            .class(cn("flex min-w-0 items-center gap-2 px-2 font-medium"))
             .children(
-              h.a
-                .class(markVariants({ class: cn("md:ml-1") }))
-                .attrs({
-                  href: overview(environmentId),
-                  "aria-label": "Overview",
-                })
-                .children(MarkIcon(h)),
-              // From `md` up the two switchers are one under the other,
-              // beside the mark; folded, they are a row with a slash.
-              h.div
-                .class(
-                  cn(
-                    "flex min-w-0 flex-1 flex-col gap-0.5 max-md:flex-row max-md:items-center max-md:gap-1",
-                  ),
-                )
-                .children(
-                  switchers,
-                  viewer._tag !== "SignedIn" &&
-                    h.span
-                      .class(
-                        cn("flex min-w-0 items-center gap-2 px-2 font-medium"),
-                      )
-                      .children(
-                        Dot(h, { tone: "warning" }),
-                        "local",
-                        Badge(h).children("Sign-in off"),
-                      ),
-                ),
-              SidebarToggle(h, {
-                open,
-                controls: contentId,
-                onPress: EnvironmentShellMessage.ClickedSidebarToggle(),
-                ref: ToggleRef,
-              }),
+              Dot(h, { tone: "warning" }),
+              "local",
+              Badge(h).children("Sign-in off"),
             ),
-          shownConnection !== undefined && connectionStatus(shownConnection),
+        shownConnection !== undefined && connectionStatus(shownConnection),
+        ShellBarSpacer(h),
+        search,
+        h.div.class(cn("shrink-0 md:ml-2")).children(h.slots.status),
+        SidebarToggle(h, {
+          open,
+          controls: contentId,
+          onPress: EnvironmentShellMessage.ClickedSidebarToggle(),
+          ref: ToggleRef,
+        }),
+      ),
+      ShellBody(h).children(
+        Sidebar(h).children(
+          SidebarContent(h, { id: contentId, open }).children(
+            SidebarNav(h, {
+              label: "Environment",
+              class: cn("flex-1"),
+            }).children(
+              h.slots.nav,
+              SidebarFooter(h).children(
+                h.slots.settings,
+                SidebarItem(h, {
+                  href: "/docs",
+                  label: "Docs",
+                  icon: Icons.BookOpen(h),
+                  external: true,
+                }),
+              ),
+            ),
+            account,
+          ),
+        ),
+        ShellMain(h).children(
           model.localError !== null &&
             h.p
-              .class(cn("px-2 text-xs text-destructive"))
+              .class(cn("px-8 pt-2 text-xs text-destructive max-md:px-4"))
               .attr("role", "alert")
               .children(
                 `Your local environment could not be opened. ${model.localError}`,
               ),
+          model.findError !== null &&
+            h.p
+              .class(cn("px-8 pt-2 text-xs text-destructive max-md:px-4"))
+              .attr("role", "alert")
+              .children(model.findError),
+          h.main.children(h.slots.content),
         ),
-        SidebarContent(h, { id: contentId, open }).children(
-          SidebarNav(h, { label: "Environment", class: cn("flex-1") }).children(
-            h.slots.nav,
-            SidebarFooter(h).children(
-              h.slots.settings,
-              SidebarItem(h, {
-                href: "/docs",
-                label: "Docs",
-                icon: Icons.BookOpen(h),
-                external: true,
-              }),
-            ),
-          ),
-          account,
-        ),
-      ),
-      ShellMain(h).children(
-        ShellStrip(h).children(
-          h.form
-            .class(cn("w-full max-w-md min-w-0"))
-            .attr("role", "search")
-            .on("submit", ({ entries }) =>
-              EnvironmentShellMessage.SubmittedFind({
-                text: field(entries, "id"),
-              }),
-            )
-            .children(
-              InputGroup(h, { class: cn("h-8 shadow-none") }).children(
-                InputIcon(h).children(Icons.Search(h)),
-                h.input
-                  .ref(SearchRef)
-                  .class(
-                    cn(
-                      "min-w-0 flex-1 px-2 outline-none placeholder:text-faint-foreground",
-                    ),
-                  )
-                  .attrs({
-                    name: "id",
-                    type: "search",
-                    placeholder: "Search requests, bodies and headers",
-                    "aria-label": "Search requests, bodies and headers",
-                    "aria-keyshortcuts": "Meta+K Control+K",
-                    autocomplete: "off",
-                    spellcheck: "false",
-                    enterkeyhint: "search",
-                  }),
-                Kbd(h, { class: cn("mr-2 shrink-0 max-md:hidden") })
-                  .attrs({ "aria-hidden": "true", title: "⌘K or Ctrl+K" })
-                  .children("⌘K"),
-              ),
-            ),
-          h.span.class(cn("flex-1")),
-          h.div.class(cn("shrink-0")).children(h.slots.status),
-        ),
-        model.findError !== null &&
-          h.p
-            .class(cn("px-8 pt-2 text-xs text-destructive max-md:px-4"))
-            .attr("role", "alert")
-            .children(model.findError),
-        h.main.children(h.slots.content),
       ),
     );
   },

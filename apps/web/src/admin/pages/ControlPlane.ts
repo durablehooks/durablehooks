@@ -1,20 +1,21 @@
 /**
  * Everything an operator sees once signed in, in the frame the dashboard
- * is drawn in (`#ui/sidebar`): the sidebar down the left that says this is
- * the control plane, its screens, and whose session it is with the way out
- * at its foot; beside it the strip with the find, and under that the screen
- * the address names.
+ * is drawn in (`#ui/sidebar`): the bar across the top that says this is
+ * the control plane and holds the find; under it the sidebar with the
+ * screens, and whose session it is with the way out at its foot; beside
+ * that the screen the address names.
  *
- * The sidebar is the dashboard's, with "Control plane" set beside the mark
- * in the solid badge where the dashboard has its workspace and environment,
- * and the operator's address where the dashboard has an account, so that
- * nobody mistakes one for the other: this one acts across every tenant.
- * Below `md` it folds into a bar across the top, as the dashboard's does:
- * the mark and the badge stay, and the rest opens under the bar's menu
- * button for the address it was opened at (`navOpenAt`), so following any
- * link closes it.
+ * The bar is the dashboard's, with "Control plane" set after the mark in
+ * the solid badge where the dashboard has its workspace and environment,
+ * and the sidebar has the operator's address where the dashboard has an
+ * account, so that nobody mistakes one for the other: this one acts across
+ * every tenant. Below `md` the bar wraps as the dashboard's does: the mark,
+ * the badge and a menu button stay on its first line, the find takes a
+ * line of its own, and the sidebar opens under it from the menu button for
+ * the address it was opened at (`navOpenAt`), so following any link
+ * closes it.
  *
- * In the strip is the find: whatever an operator pastes (an identifier, a
+ * In the bar is the find: whatever an operator pastes (an identifier, a
  * slug, an ingest URL, a key's hint, a fragment of an address) opens the
  * Find screen for it. What is pasted can be an API key's secret, so it is
  * read from the form as `Redacted`, never kept, and read with the same
@@ -36,12 +37,15 @@ import { MarkIcon, markVariants } from "#ui/logo";
 import { Page } from "#ui/page";
 import {
   Shell,
+  ShellBar,
+  shellBarRow,
+  ShellBarSlash,
+  ShellBarSpacer,
+  ShellBody,
   ShellMain,
-  ShellStrip,
   Sidebar,
   SidebarContent,
   SidebarFooter,
-  SidebarHeader,
   SidebarItem,
   SidebarNav,
   SidebarSection,
@@ -253,7 +257,7 @@ export const ControlPlaneNoDeps = Html.component({
       .key(`find:${model.finds}`)
       .attrs({ role: "search", "aria-label": "Find" })
       .attr("data-slot", "find-form")
-      .class(cn("w-full max-w-md min-w-0"))
+      .class(cn("min-w-0 md:w-96", shellBarRow))
       .on("submit", ({ entries }) =>
         ControlPlaneMessage.SubmittedFind({
           text: Redacted.make(
@@ -262,7 +266,9 @@ export const ControlPlaneNoDeps = Html.component({
         }),
       )
       .children(
-        InputGroup(h, { class: cn("h-8 min-w-0 shadow-none") }).children(
+        InputGroup(h, {
+          class: cn("h-8 min-w-0 bg-background shadow-none"),
+        }).children(
           InputIcon(h).children(Icons.Search(h)),
           h.input
             .class(
@@ -300,40 +306,31 @@ export const ControlPlaneNoDeps = Html.component({
       model.navOpenAt !== null &&
       model.navOpenAt === AdminRoute.printPath(route);
 
+    const bar = ShellBar(h).children(
+      h.a
+        .class(markVariants())
+        .attrs({
+          href: href(AdminRoute.Overview({ search: {} })),
+          "aria-label": "Durablehooks control plane",
+        })
+        .children(MarkIcon(h)),
+      ShellBarSlash(h),
+      // A phone keeps only the badge.
+      h.span
+        .class(cn("px-1 font-semibold tracking-tight max-sm:hidden"))
+        .children("Durablehooks"),
+      Badge(h, { variant: "solid" }).children("Control plane"),
+      ShellBarSpacer(h),
+      find,
+      SidebarToggle(h, {
+        open,
+        controls: contentId,
+        onPress: ControlPlaneMessage.ClickedSidebarToggle(),
+        ref: ToggleRef,
+      }),
+    );
+
     const sidebar = Sidebar(h).children(
-      SidebarHeader(h).children(
-        h.div
-          .class(cn("flex min-w-0 items-center gap-2.5 max-sm:gap-2"))
-          .children(
-            h.a
-              .class(markVariants({ class: cn("md:ml-1") }))
-              .attrs({
-                href: href(AdminRoute.Overview({ search: {} })),
-                "aria-label": "Durablehooks control plane",
-              })
-              .children(MarkIcon(h)),
-            // From `md` up the name is over the badge, beside the mark;
-            // folded, they are a row, and a phone keeps only the badge.
-            h.div
-              .class(
-                cn(
-                  "flex min-w-0 flex-1 flex-col items-start gap-1 max-md:flex-row max-md:items-center max-md:gap-2",
-                ),
-              )
-              .children(
-                h.span
-                  .class(cn("font-semibold tracking-tight max-sm:hidden"))
-                  .children("Durablehooks"),
-                Badge(h, { variant: "solid" }).children("Control plane"),
-              ),
-            SidebarToggle(h, {
-              open,
-              controls: contentId,
-              onPress: ControlPlaneMessage.ClickedSidebarToggle(),
-              ref: ToggleRef,
-            }),
-          ),
-      ),
       SidebarContent(h, { id: contentId, open }).children(
         SidebarNav(h, { label: "Control plane", class: cn("flex-1") }).children(
           sections.map(({ heading, screens }) =>
@@ -422,25 +419,27 @@ export const ControlPlaneNoDeps = Html.component({
     };
 
     return Shell(h).children(
-      sidebar,
-      ShellMain(h).children(
-        ShellStrip(h).children(find),
-        model.findRefused &&
-          h.div
-            .class(cn("flex items-start gap-2 px-8 pt-2 max-md:px-4"))
-            .children(
-              h.p
-                .class(cn("max-w-md text-xs text-destructive"))
-                .attrs({ id: "find-refused", role: "alert" })
-                .attr("data-slot", "find-refused")
-                .children(secretRefused),
-              Button(h, {
-                variant: "ghost",
-                size: "sm",
-                onPress: ControlPlaneMessage.ClickedDismissFindRefusal(),
-              }).children("Dismiss"),
-            ),
-        h.main.children(screen()),
+      bar,
+      ShellBody(h).children(
+        sidebar,
+        ShellMain(h).children(
+          model.findRefused &&
+            h.div
+              .class(cn("flex items-start gap-2 px-8 pt-2 max-md:px-4"))
+              .children(
+                h.p
+                  .class(cn("max-w-md text-xs text-destructive"))
+                  .attrs({ id: "find-refused", role: "alert" })
+                  .attr("data-slot", "find-refused")
+                  .children(secretRefused),
+                Button(h, {
+                  variant: "ghost",
+                  size: "sm",
+                  onPress: ControlPlaneMessage.ClickedDismissFindRefusal(),
+                }).children("Dismiss"),
+              ),
+          h.main.children(screen()),
+        ),
       ),
     );
   },
