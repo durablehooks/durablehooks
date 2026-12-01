@@ -20,7 +20,7 @@
  * A batch (`makeBatch`) takes the errors the tail handler saw together,
  * and every other notice one at a time, as above.
  *
- * The numbers. Slack's incoming webhooks are down, or limiting a channel,
+ * The numbers. Slack's Web API is down, or limiting a channel,
  * for minutes at a time, and now and then for an hour. Each try waits
  * twice as long as the one before, from 15 seconds to at most 15 minutes,
  * and never less than a 429's `Retry-After`, which Slack means as the

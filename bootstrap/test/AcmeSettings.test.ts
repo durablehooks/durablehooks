@@ -105,6 +105,8 @@ describe("Acme's Slack webhook", () => {
       "http://127.0.0.1:4567/services/T000/B000/abcdef",
       "http://hooks.slack.com/services/T000/B000/abcdef",
       "https://example.com/services/T000/B000/abcdef",
+      "https://hooks.slack.com.evil.example/services/T000/B000/abcdef",
+      "https://user:pass@hooks.slack.com/services/T000/B000/abcdef",
       "not an address abcdef",
     ]) {
       const decoded = AcmeSettings.decodeSlack(given);

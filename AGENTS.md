@@ -234,9 +234,12 @@ adapters/      implementations of the contexts' ports
                  cannot send), and the notifier as every other Worker's
                  Tail Worker, which each Worker's props read
                  (`ErrorTail.ts`)
-  slack/         the `Slack` port on Slack's incoming webhooks: the
-                 settings and their check (`SlackSettings.ts`), the post,
-                 and which answers are tried again (`SlackWebhooks.ts`)
+  slack/         the `Slack` port on a Slack app's Web API: the bot
+                 token and channel IDs and their checks
+                 (`SlackSettings.ts`), the post and the edit
+                 (`chat.postMessage`, `chat.update`), and which answers
+                 are tried again (`SlackApi.ts`); the app's manifest is
+                 `docs/slack-app.yaml`
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
   api/           the HttpApi contract, the control plane's own contract
@@ -1262,8 +1265,9 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   `canary: { url, token }` and sets the two settings from it, or removes
   them: the files share one process, and one file's settings would
   otherwise reach the next. Every other file's stack has no canary. Slack
-  is the same: `slack: { url, alertsUrl? }`, a stand-in on this machine
-  (`notices.test.ts`), and every other file's notifier posts nothing.
+  is the same: `slack: { token, channel, alertsChannel?, apiUrl }`, a
+  stand-in for its Web API on this machine (`notices.test.ts`), and every
+  other file's notifier posts nothing.
 - **A notice never fails, or holds up, what it announces.** A producer
   sends through `Notices`, which logs and drops what it cannot queue
   within a second. In a Better Auth hook, outside any fiber, hand the send
@@ -1273,10 +1277,13 @@ name it in `NotifierWorkerNames.bind`, so the notifier hears its errors.
   plugin's are, waits for the bounded send. A notice carries no tenant's
   data (docs/notices.md, "Privacy"): never a webhook's body or headers, a
   key, a token, a destination's URL or name, or a query string.
-- **Only the notifier holds a Slack webhook.** The address is the
-  channel's credential: it is read as `Redacted`, the HTTP client's own
-  span (which would record it) is off for those requests, and no error,
-  log or check's message repeats it.
+- **Only the notifier holds the Slack app's token.** It is the app's
+  credential: it is read as `Redacted`, sent only in the `Authorization`
+  header, the HTTP client's own span (which would record the request) and
+  trace propagation are off for those requests, and no error, log or
+  check's message repeats it. Its API address can be changed only to
+  this machine, for the tests' stand-in. Acme keeps an incoming webhook
+  of its own and never this token.
 - **The notifier's cron triggers run on their own under `alchemy dev`
   and the tests.** The local runtime starts a timer for each expression,
   so its five-minute job may run in the middle of any integration file. A

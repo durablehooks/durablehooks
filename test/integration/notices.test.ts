@@ -1,12 +1,14 @@
 /**
  * Notices through the whole stack: the API Worker puts a notice on the
  * queue when someone signs up or makes a workspace, and the notifier takes
- * it off, words it and posts it to Slack, here a small server of this
- * file's own standing in for Slack's incoming webhooks on a free port.
+ * it off, words it and posts it to Slack as the Slack app, here a small
+ * server of this file's own standing in for Slack's Web API
+ * (`chat.postMessage`, `chat.update`) on a free port, which checks the
+ * app's bot token and answers each post with where it is.
  *
  * What is checked is what reaches the channel: each post's words, that it
- * went to the webhook for its channel (alerts have one of their own here,
- * and no notice is an alert), that a refused sign-up is announced to
+ * went to the channel ID for its channel (alerts have one of their own
+ * here, and no notice is an alert), that a refused sign-up is announced to
  * nobody, and that nothing private is in any post: no password and no
  * session token. A stack with no Slack setting (every other
  * file's, `hosted.test.ts` among them) signs up as before.
@@ -60,22 +62,63 @@ Stack.setting(
 );
 Stack.setting("DURABLEHOOKS_OPERATORS", "operator@example.test");
 
-/** What the stand-in was posted, in order. */
+/** The app's bot token, which the stand-in takes and no other. */
+const slackToken = "xoxb-0000-0000-notices-tests-token";
+const growthChannel = "C0GROWTH01";
+const alertsChannel = "C0ALERTS01";
+
+/** A call the stand-in for Slack's Web API took, in order. */
 interface Posted {
-  readonly path: string;
+  /** `chat.postMessage` or `chat.update`. */
+  readonly method: string;
+  /** The channel ID it went to. */
+  readonly channel: string;
+  /** For a reply, the thread's first message; for an edit, the message. */
+  readonly threadTs: string | undefined;
+  readonly broadcast: boolean | undefined;
+  readonly text: string;
+  readonly blocks: ReadonlyArray<{ readonly type: string }>;
+  /** The request's body as Slack was sent it. */
   readonly body: string;
 }
 const posted: Array<Posted> = [];
+let messages = 0;
 
 const slack = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   fetch: async (request) => {
+    const method = new URL(request.url).pathname.replace(/^\/api\//, "");
+    if (request.headers.get("authorization") !== `Bearer ${slackToken}`) {
+      return Response.json({ ok: false, error: "invalid_auth" });
+    }
+    if (method !== "chat.postMessage" && method !== "chat.update") {
+      return Response.json({ ok: false, error: "unknown_method" });
+    }
+    const body = await request.text();
+    const call = JSON.parse(body) as {
+      channel: string;
+      ts?: string;
+      thread_ts?: string;
+      reply_broadcast?: boolean;
+      text: string;
+      blocks: ReadonlyArray<{ type: string }>;
+    };
     posted.push({
-      path: new URL(request.url).pathname,
-      body: await request.text(),
+      method,
+      channel: call.channel,
+      threadTs: method === "chat.update" ? call.ts : call.thread_ts,
+      broadcast: call.reply_broadcast,
+      text: call.text,
+      blocks: call.blocks,
+      body,
     });
-    return new Response("ok");
+    messages += 1;
+    return Response.json({
+      ok: true,
+      channel: call.channel,
+      ts: call.ts ?? `1764504271.${String(messages).padStart(6, "0")}`,
+    });
   },
 });
 afterAll(() => slack.stop(true));
@@ -95,9 +138,6 @@ const destination = Bun.serve({
   fetch: () => new Response("thanks"),
 });
 afterAll(() => destination.stop(true));
-
-const growthPath = "/services/T000/B000/growth";
-const alertsPath = "/services/T000/B111/alerts";
 
 const canaryToken = "canary-token-for-the-notices-tests";
 
@@ -150,8 +190,10 @@ afterAll(() => canary.stop(true));
 
 const { test, stack } = Stack.make({
   slack: {
-    url: `http://127.0.0.1:${slack.port}${growthPath}`,
-    alertsUrl: `http://127.0.0.1:${slack.port}${alertsPath}`,
+    token: slackToken,
+    channel: growthChannel,
+    alertsChannel,
+    apiUrl: `http://127.0.0.1:${slack.port}/api/`,
   },
   canary: { url: `http://127.0.0.1:${canary.port}`, token: canaryToken },
 });
@@ -195,9 +237,7 @@ const signUp = (email: string, name: string) =>
  */
 const postedWithAll = (wanted: ReadonlyArray<string>) =>
   Effect.suspend(() => {
-    const texts = posted.map(
-      (post) => (JSON.parse(post.body) as { text: string }).text,
-    );
+    const texts = posted.map((post) => post.text);
     const missing = wanted.filter(
       (each) => !texts.some((text) => text.includes(each)),
     );
@@ -231,15 +271,15 @@ test(
     yield* postedWith("ada@example.test");
 
     const posts = postsAbout("New sign-up: ada@example.test");
-    expect(posts.map((post) => post.path)).toEqual([growthPath]);
-    const body = JSON.parse(posts[0]?.body ?? "{}") as {
-      text: string;
-      blocks: ReadonlyArray<{ type: string }>;
-    };
-    expect(body.text).toBe(
+    expect(posts.map((post) => post.channel)).toEqual([growthChannel]);
+    // Posted as a message of its own, through chat.postMessage.
+    expect(
+      posts.map((post) => [post.method, post.threadTs, post.broadcast]),
+    ).toEqual([["chat.postMessage", undefined, undefined]]);
+    expect(posts[0]?.text).toBe(
       "New sign-up: ada@example.test (Ada Lovelace), on the deployment's sign-up list",
     );
-    expect(body.blocks.map((block) => block.type)).toEqual([
+    expect(posts[0]?.blocks.map((block) => block.type)).toEqual([
       "section",
       "context",
     ]);
@@ -293,10 +333,10 @@ test(
       "New workspace: Difference Engines, made by babbage@example.test, not their first",
     );
     const [post] = postsAbout("New workspace: Analytical Engines");
-    expect(post?.path).toBe(growthPath);
+    expect(post?.channel).toBe(growthChannel);
     expect(post?.body).toContain(first.id);
     for (const sent of posted) {
-      expect(sent.path).not.toBe(alertsPath);
+      expect(sent.channel).not.toBe(alertsChannel);
       expect(sent.body).not.toContain(password);
       expect(sent.body).not.toContain(session);
     }
@@ -388,7 +428,7 @@ test(
     const about = postsAbout(environment.id);
     expect(
       about
-        .map((post) => (JSON.parse(post.body) as { text: string }).text)
+        .map((post) => post.text)
         .map((text) => text.split(" in Compilers")[0])
         .sort(),
     ).toEqual([
@@ -397,7 +437,7 @@ test(
       "First webhook into production",
     ]);
     for (const post of about) {
-      expect(post.path).toBe(growthPath);
+      expect(post.channel).toBe(growthChannel);
       expect(post.body).toContain(environment.slug);
       expect(post.body).not.toContain("4242");
       expect(post.body).not.toContain(String(destination.port));
@@ -535,7 +575,7 @@ test(
     );
 
     const [suspendPost] = postsAbout("Suspend an environment");
-    expect(suspendPost?.path).toBe(growthPath);
+    expect(suspendPost?.channel).toBe(growthChannel);
     const suspendBlocks = blocksOf(suspendPost?.body ?? "{}");
     expect(suspendBlocks[1]?.text?.text).toBe(">runaway destination");
     const details = suspendBlocks.at(-1)?.elements?.[0]?.text ?? "";
@@ -550,7 +590,7 @@ test(
     );
 
     for (const post of postsAbout("control plane")) {
-      expect(post.path).toBe(growthPath);
+      expect(post.channel).toBe(growthChannel);
       expect(post.body).not.toContain(password);
       expect(post.body).not.toContain("not the password");
       expect(post.body).not.toContain(session);
@@ -597,12 +637,12 @@ test(
 
     const quiet = postsAbout("The canary may have stopped");
     expect(quiet).toHaveLength(1);
-    expect(quiet[0]?.path).toBe(alertsPath);
-    expect(JSON.parse(quiet[0]?.body ?? "{}").text).toBe(
+    expect(quiet[0]?.channel).toBe(alertsChannel);
+    expect(quiet[0]?.text).toBe(
       "The canary may have stopped: it last sent an event 20 minutes ago and last checked one 20 minutes ago",
     );
     const back = postsAbout("The canary is reporting again");
-    expect(back.map((post) => post.path)).toEqual([alertsPath]);
+    expect(back.map((post) => post.channel)).toEqual([alertsChannel]);
     for (const post of [...quiet, ...back]) {
       expect(post.body).not.toContain(canaryToken);
       expect(post.body).not.toContain(String(canary.port));
@@ -618,7 +658,7 @@ test(
     yield* postedWith("Daily digest");
 
     const [digest] = postsAbout("Daily digest");
-    expect(digest?.path).toBe(growthPath);
+    expect(digest?.channel).toBe(growthChannel);
     // Everything this file made, it made in this hour, after the day the
     // digest covers: there are people and workspaces in all.
     const details = blocksOf(digest?.body ?? "{}").at(-1)?.elements?.[0]?.text;
@@ -745,11 +785,7 @@ test(
     // them say both, however they fell.
     const canaryLine = /a Worker HTTP 502 on `GET \/v1\/canary` (\d+) times?/;
     const countOf = (post: Posted) =>
-      Number(
-        canaryLine.exec(
-          (JSON.parse(post.body) as { text: string }).text,
-        )?.[1] ?? 0,
-      );
+      Number(canaryLine.exec(post.text)?.[1] ?? 0);
     const rolledUp = yield* Effect.suspend(() =>
       runCron(hourly).pipe(
         Effect.andThen(Effect.sleep("500 millis")),
@@ -771,12 +807,12 @@ test(
     // its notices would have reached the queue before the canary's did.
     const fresh = postsAbout("New error");
     expect(fresh).toHaveLength(1);
-    expect(fresh[0]?.path).toBe(alertsPath);
-    expect(rolledUp.map((post) => post.path)).toEqual(
-      rolledUp.map(() => alertsPath),
+    expect(fresh[0]?.channel).toBe(alertsChannel);
+    expect(rolledUp.map((post) => post.channel)).toEqual(
+      rolledUp.map(() => alertsChannel),
     );
     for (const post of rolledUp) {
-      expect((JSON.parse(post.body) as { text: string }).text).toMatch(
+      expect(post.text).toMatch(
         /^Still happening in the last hour: a Worker HTTP 502 on `GET \/v1\/canary` \d+ times?$/,
       );
     }

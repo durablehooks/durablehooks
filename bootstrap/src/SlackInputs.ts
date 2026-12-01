@@ -1,72 +1,64 @@
 /**
- * The Slack webhooks the bootstrap gives CI, as it is told them: two
- * optional inputs, read from the shell that runs it (docs/notices.md,
- * "Settings").
+ * The Slack app's settings the bootstrap gives CI, as it is told them:
+ * three optional inputs, read from the shell that runs it
+ * (docs/notices.md, "Settings").
  *
- * - `DURABLEHOOKS_SLACK_WEBHOOK_URL`: the channel for every notice, and
- *   for the deploy's own line.
- * - `DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL`: optional, where alerts go
- *   instead.
+ * - `DURABLEHOOKS_SLACK_BOT_TOKEN`: the app's Bot User OAuth Token,
+ *   `xoxb-...`. It becomes a secret of the GitHub environment
+ *   `production`.
+ * - `DURABLEHOOKS_SLACK_CHANNEL`: the ID of the channel for every notice,
+ *   and for the deploy's own line.
+ * - `DURABLEHOOKS_SLACK_ALERTS_CHANNEL`: optional, the ID of the channel
+ *   alerts go to instead.
  *
- * Each one given becomes a secret of the GitHub environment `production`,
- * which `deploy.yml` passes to the stack. Each one not given is removed
- * from it, so a run of the bootstrap says the whole of what CI deploys
- * with, as it does for the operators' list: running it again without them
- * turns Slack off.
+ * The channels are not credentials, so they become variables of
+ * `production`, as Acme's bootstrap sets `ACME_API_URL`. `deploy.yml`
+ * passes all three to the stack. Each one not given is removed from
+ * `production`, so a run of the bootstrap says the whole of what CI
+ * deploys with, as it does for the operators' list: running it again
+ * without them turns Slack off.
  *
- * They are checked here, by the notifier's own rule but without its
- * exception for this machine (`webhookUrlProblem`), so a mistyped one stops
- * the run with what is wrong, instead of becoming a secret that stops
- * every deploy. The alerts webhook alone is refused, as the notifier
- * refuses it. No message repeats an address: it is the channel's
- * credential.
+ * They are checked here by the notifier's own rules (`problemOf`): the
+ * token and the channel both or neither, the alerts channel never alone, a
+ * bot token and not a user's or an app-level one, and channels by their
+ * IDs. So a mistyped one stops the run with what is wrong, instead of
+ * becoming a setting that stops every deploy. No message repeats the
+ * token: it is the app's credential.
  */
 import {
-  alertsUrlName,
-  urlName,
-  webhookUrlProblem,
+  alertsChannelName,
+  channelName,
+  given,
+  problemOf,
+  tokenName,
 } from "@durablehooks/slack/SlackSettings";
 import { Option, Redacted, Result } from "effect";
 
-export { alertsUrlName, urlName };
+export { alertsChannelName, channelName, tokenName };
 
 export interface SlackInputs {
-  readonly url: Option.Option<Redacted.Redacted<string>>;
-  readonly alertsUrl: Option.Option<Redacted.Redacted<string>>;
+  readonly token: Option.Option<Redacted.Redacted<string>>;
+  readonly channel: Option.Option<string>;
+  readonly alertsChannel: Option.Option<string>;
 }
-
-/** An input as the shell gives it: unset and empty alike are `None`. */
-const given = (text: string | undefined) =>
-  Option.filter(
-    Option.map(Option.fromUndefinedOr(text), (value) => value.trim()),
-    (value) => value !== "",
-  );
 
 /** The inputs from the shell's values, or what is wrong with them. */
 export const decode = (values: {
-  readonly url: string | undefined;
-  readonly alertsUrl: string | undefined;
+  readonly token: string | undefined;
+  readonly channel: string | undefined;
+  readonly alertsChannel: string | undefined;
 }): Result.Result<SlackInputs, string> => {
-  const url = given(values.url);
-  const alertsUrl = given(values.alertsUrl);
-  if (Option.isNone(url) && Option.isSome(alertsUrl)) {
-    return Result.fail(
-      `${alertsUrlName} is set and ${urlName} is not. Set ${urlName} for every notice, and ${alertsUrlName} only to send alerts elsewhere.`,
-    );
-  }
-  for (const [name, value] of [
-    [urlName, url],
-    [alertsUrlName, alertsUrl],
-  ] as const) {
-    if (Option.isSome(value)) {
-      const problem = webhookUrlProblem(name, value.value, { local: false });
-      if (Option.isSome(problem)) {
-        return Result.fail(problem.value);
-      }
-    }
+  const inputs = {
+    token: given(Option.fromUndefinedOr(values.token)),
+    channel: given(Option.fromUndefinedOr(values.channel)),
+    alertsChannel: given(Option.fromUndefinedOr(values.alertsChannel)),
+  };
+  const problem = problemOf(inputs);
+  if (Option.isSome(problem)) {
+    return Result.fail(problem.value);
   }
   return Result.succeed({
-    url: Option.map(url, Redacted.make),
-    alertsUrl: Option.map(alertsUrl, Redacted.make),
+    ...inputs,
+    token: Option.map(inputs.token, Redacted.make),
   });
 };

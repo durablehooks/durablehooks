@@ -124,19 +124,63 @@ jobs:
       # and the screens say so; one alone stops the deploy.
       DURABLEHOOKS_CANARY_URL: ${{ vars.DURABLEHOOKS_CANARY_URL }}
       DURABLEHOOKS_CANARY_TOKEN: ${{ secrets.DURABLEHOOKS_CANARY_TOKEN }}
-      # Slack, where the notifier Worker posts notices (docs/notices.md):
-      # the channel for everything, and optionally one for alerts. The
-      # bootstrap stack sets both secrets, or removes them. Read when the
-      # stack is built and bound to the notifier as secrets; unset (empty)
-      # is no Slack. The last step below posts this deploy's outcome to the
-      # first, when it is set.
-      DURABLEHOOKS_SLACK_WEBHOOK_URL: ${{ secrets.DURABLEHOOKS_SLACK_WEBHOOK_URL }}
-      DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL: ${{ secrets.DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL }}
+      # Slack, where the notifier Worker posts notices as a Slack app
+      # (docs/notices.md): the app's bot token, the ID of the channel for
+      # everything, and optionally the ID of one for alerts. The bootstrap
+      # stack sets the token as a secret and the channels as variables, or
+      # removes them. Read when the stack is built and bound to the notifier
+      # as secrets; unset (empty) is no Slack. The Slack steps below post
+      # this deploy to the first channel, when the token and it are set.
+      DURABLEHOOKS_SLACK_BOT_TOKEN: ${{ secrets.DURABLEHOOKS_SLACK_BOT_TOKEN }}
+      DURABLEHOOKS_SLACK_CHANNEL: ${{ vars.DURABLEHOOKS_SLACK_CHANNEL }}
+      DURABLEHOOKS_SLACK_ALERTS_CHANNEL: ${{ vars.DURABLEHOOKS_SLACK_ALERTS_CHANNEL }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
       - name: Check the credentials are set
         run: bun alchemy provider check-env
+      # One message in the Slack channel per deploy, posted as it starts and
+      # edited to how it ended, by the step after the deploy. Its `channel`
+      # and `ts`, from Slack's answer, are this step's outputs. Every value
+      # reaches the script as a variable and the JSON is built by `jq`,
+      # never by putting `${{ }}` into the script, so a commit message
+      # cannot become a command. The token goes in a header, never in the
+      # address or a log line. Slack answers 200 with `ok: false` when it
+      # refuses, so `.ok` is read from its answer. It never fails the job.
+      - name: Tell Slack the deploy started
+        id: started
+        continue-on-error: true
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ -z "$DURABLEHOOKS_SLACK_BOT_TOKEN" ] || [ -z "$DURABLEHOOKS_SLACK_CHANNEL" ]; then
+            echo "Slack is not set; nothing to tell."
+            exit 0
+          fi
+          subject=$(git log -1 --format=%s "$SHA" 2>/dev/null || echo "(commit message unavailable)")
+          answer=$(jq -n \
+            --arg channel "$DURABLEHOOKS_SLACK_CHANNEL" \
+            --arg sha "${SHA:0:7}" \
+            --arg subject "$subject" \
+            --arg actor "$ACTOR" \
+            --arg run "$RUN_URL" \
+            'def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+             { channel: $channel,
+               text: "Deploying prod: `\($sha)` \($subject | esc), pushed by \($actor | esc). <\($run)|The run>.",
+               unfurl_links: false, unfurl_media: false }' |
+            curl --silent --show-error --max-time 10 \
+              --header "content-type: application/json; charset=utf-8" \
+              --header "authorization: Bearer $DURABLEHOOKS_SLACK_BOT_TOKEN" \
+              --data @- https://slack.com/api/chat.postMessage) || answer=""
+          if [ "$(jq -r '.ok // false' <<<"$answer" 2>/dev/null)" = "true" ]; then
+            echo "channel=$(jq -r .channel <<<"$answer")" >> "$GITHUB_OUTPUT"
+            echo "ts=$(jq -r .ts <<<"$answer")" >> "$GITHUB_OUTPUT"
+          else
+            echo "Slack could not be told ($(jq -r '.error // "no answer"' <<<"$answer" 2>/dev/null || echo "no answer")); the deploy goes on."
+          fi
       # No address is passed: the stack gives each Worker the ones it needs.
       # Its output is kept as well as shown, so the step after can tell a
       # refusal by Cloudflare from any other failure; `pipefail` keeps the
@@ -147,15 +191,17 @@ jobs:
         run: |
           set -o pipefail
           bun alchemy deploy --stage prod --yes 2>&1 | tee "$RUNNER_TEMP/deploy.log"
-      # One line to the Slack channel, whatever happened: deployed, failed
-      # or never run, which commit, who pushed it, and the run. A failure
-      # Cloudflare refused (a 403, an authentication error) most likely
-      # means CI's token lacks a permission the stack now needs
-      # (bootstrap/src/CiDeployToken.ts), so the line says so. Every value
-      # reaches the script as a variable and the JSON is built by `jq`,
-      # never by putting `${{ }}` into the script, so a commit message
-      # cannot become a command. It never fails the job.
-      - name: Tell Slack
+      # How it ended, whatever happened: deployed, failed or never run,
+      # which commit, who pushed it, and the run. The message the step
+      # before posted is edited to say it, or, if it left none, a new one is
+      # posted. An edit notifies nobody, so when the deploy did not succeed
+      # the same line is also posted as a reply in that message's thread,
+      # shown in the channel too. A failure Cloudflare refused (a 403, an
+      # authentication error) most likely means CI's token lacks a
+      # permission the stack now needs (bootstrap/src/CiDeployToken.ts), so
+      # the line says so. As the step before: values as variables, JSON by
+      # `jq`, the token in a header, `.ok` read, and it never fails the job.
+      - name: Tell Slack how it ended
         if: ${{ always() }}
         continue-on-error: true
         shell: bash
@@ -164,9 +210,11 @@ jobs:
           SHA: ${{ github.sha }}
           ACTOR: ${{ github.actor }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          STARTED_CHANNEL: ${{ steps.started.outputs.channel }}
+          STARTED_TS: ${{ steps.started.outputs.ts }}
         run: |
-          if [ -z "$DURABLEHOOKS_SLACK_WEBHOOK_URL" ]; then
-            echo "No Slack webhook is set; nothing to tell."
+          if [ -z "$DURABLEHOOKS_SLACK_BOT_TOKEN" ] || [ -z "$DURABLEHOOKS_SLACK_CHANNEL" ]; then
+            echo "Slack is not set; nothing to tell."
             exit 0
           fi
           case "$OUTCOME" in
@@ -180,7 +228,7 @@ jobs:
             hint=" Cloudflare refused part of it: CI's token may lack a permission the stack now needs. Add it in bootstrap/src/CiDeployToken.ts and run the bootstrap (CONTRIBUTING.md)."
           fi
           subject=$(git log -1 --format=%s "$SHA" 2>/dev/null || echo "(commit message unavailable)")
-          jq -n \
+          text=$(jq -rn \
             --arg headline "$headline" \
             --arg sha "${SHA:0:7}" \
             --arg subject "$subject" \
@@ -188,8 +236,34 @@ jobs:
             --arg run "$RUN_URL" \
             --arg hint "$hint" \
             'def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
-             { text: "\($headline): `\($sha)` \($subject | esc), pushed by \($actor | esc). <\($run)|The run>.\($hint)" }' |
-            curl --silent --show-error --fail --max-time 10 \
-              --header "content-type: application/json" \
-              --data @- "$DURABLEHOOKS_SLACK_WEBHOOK_URL" ||
-            echo "Slack could not be told; the deploy's outcome stands."
+             "\($headline): `\($sha)` \($subject | esc), pushed by \($actor | esc). <\($run)|The run>.\($hint)"')
+          # Calls one of Slack's methods with the JSON on stdin; succeeds
+          # only when Slack answered `ok: true`.
+          slack() {
+            local answer
+            answer=$(curl --silent --show-error --max-time 10 \
+              --header "content-type: application/json; charset=utf-8" \
+              --header "authorization: Bearer $DURABLEHOOKS_SLACK_BOT_TOKEN" \
+              --data @- "https://slack.com/api/$1") || answer=""
+            if [ "$(jq -r '.ok // false' <<<"$answer" 2>/dev/null)" = "true" ]; then
+              return 0
+            fi
+            echo "Slack's $1 failed ($(jq -r '.error // "no answer"' <<<"$answer" 2>/dev/null || echo "no answer")); the deploy's outcome stands."
+            return 1
+          }
+          edited=false
+          if [ -n "$STARTED_TS" ]; then
+            jq -n --arg channel "$STARTED_CHANNEL" --arg ts "$STARTED_TS" --arg text "$text" \
+              '{ channel: $channel, ts: $ts, text: $text }' |
+              slack chat.update && edited=true
+          fi
+          if [ "$edited" = false ]; then
+            jq -n --arg channel "$DURABLEHOOKS_SLACK_CHANNEL" --arg text "$text" \
+              '{ channel: $channel, text: $text, unfurl_links: false, unfurl_media: false }' |
+              slack chat.postMessage || true
+          elif [ "$OUTCOME" != "success" ]; then
+            jq -n --arg channel "$STARTED_CHANNEL" --arg ts "$STARTED_TS" --arg text "$text" \
+              '{ channel: $channel, thread_ts: $ts, reply_broadcast: true, text: $text,
+                 unfurl_links: false, unfurl_media: false }' |
+              slack chat.postMessage || true
+          fi

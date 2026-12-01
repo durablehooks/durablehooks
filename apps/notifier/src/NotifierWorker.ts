@@ -4,11 +4,12 @@
  * checks the service and says what it found (docs/notices.md).
  *
  * A queue consumer, as the dispatcher and the meter are, and the only
- * Worker that reads the Slack settings (`DURABLEHOOKS_SLACK_WEBHOOK_URL`
- * and `DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL`, `SlackSettings.ts`): every
- * other Worker sends notices to the queue, and none of them holds a
- * webhook. With neither set it posts nothing, logs what it would have
- * posted, and acknowledges each notice.
+ * Worker that reads the Slack settings (`DURABLEHOOKS_SLACK_BOT_TOKEN`,
+ * `DURABLEHOOKS_SLACK_CHANNEL` and `DURABLEHOOKS_SLACK_ALERTS_CHANNEL`,
+ * `SlackSettings.ts`): it posts through the Slack app's Web API
+ * (`SlackApi.ts`), and every other Worker sends notices to the queue and
+ * holds no Slack token. With neither the token nor a channel set it posts
+ * nothing, logs what it would have posted, and acknowledges each notice.
  *
  * It binds the control database, through tenancy's ports, for its
  * lookups (`DirectoryFacts.ts`: a creator's workspaces, an environment
@@ -36,7 +37,7 @@
  *
  * Batches of up to ten, gathered for at most five seconds: notices are
  * few, and a few seconds late is still news. They are posted one at a
- * time, since Slack takes about one message a second on a webhook. What
+ * time, since Slack takes about one message a second in a channel. What
  * becomes of each message, and how often one is tried again, is decided
  * in `Messages.ts`; this file joins it to the queue, Slack, the databases
  * and the schedule. It serves nothing: no address reaches it but, under
@@ -71,7 +72,7 @@ import { NoticeQueue } from "@durablehooks/notices-queue/NoticeQueueResource";
 import * as QueuedNotices from "@durablehooks/notices-queue/QueuedNotices";
 import * as OperatorListSecret from "@durablehooks/secrets-store/OperatorListSecret";
 import * as SlackSettings from "@durablehooks/slack/SlackSettings";
-import * as SlackWebhooks from "@durablehooks/slack/SlackWebhooks";
+import * as SlackApi from "@durablehooks/slack/SlackApi";
 import { EnvironmentRepository } from "@durablehooks/tenancy/application/EnvironmentRepository";
 import { OperatorList } from "@durablehooks/tenancy/application/OperatorList";
 import { OperatorLogRepository } from "@durablehooks/tenancy/application/OperatorLogRepository";
@@ -135,7 +136,7 @@ export default class NotifierWorker extends Cloudflare.Worker<NotifierWorker>()(
 
     const announcer = Announcer.layer.pipe(
       Layer.provide(
-        SlackWebhooks.layer(slack).pipe(Layer.provide(FetchHttpClient.layer)),
+        SlackApi.layer(slack).pipe(Layer.provide(FetchHttpClient.layer)),
       ),
       Layer.provide(DirectoryFacts.layer(controlPlane)),
     );

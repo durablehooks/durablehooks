@@ -1,93 +1,172 @@
 /**
- * The deployment's Slack settings: neither is no Slack; the webhook for
- * everything alone posts alerts there too; the alerts webhook alone is
- * refused; and an address that is not Slack's is refused, except plain
- * `http` to this machine when that is allowed. No reason repeats the
- * address.
+ * The deployment's Slack settings: neither token nor channel is no Slack;
+ * the channel for everything alone takes alerts too; the token without a
+ * channel, a channel without the token, and the alerts channel alone are
+ * refused; a token that is not a bot token, and a channel given by name,
+ * are refused with what to give instead; and the API's address may only be
+ * this machine's. No reason repeats the token.
  */
 import { describe, expect, test } from "bun:test";
 import { Option, Redacted, Result } from "effect";
 import * as SlackSettings from "../src/SlackSettings.ts";
 
-const hook = "https://hooks.slack.com/services/T000/B000/abcdef";
-const alertsHook = "https://hooks.slack.com/services/T000/B111/ghijkl";
+const token = "xoxb-1111-2222-abcdefghijkl";
+const growth = "C0GROWTH01";
+const alerts = "C0ALERTS01";
 
-const read = (url?: string, alertsUrl?: string) =>
+const read = (
+  values: {
+    readonly token?: string;
+    readonly channel?: string;
+    readonly alertsChannel?: string;
+    readonly apiUrl?: string;
+  } = {},
+) =>
   SlackSettings.settingsOf({
-    url: Option.map(Option.fromUndefinedOr(url), Redacted.make),
-    alertsUrl: Option.map(Option.fromUndefinedOr(alertsUrl), Redacted.make),
+    token: Option.map(Option.fromUndefinedOr(values.token), Redacted.make),
+    channel: Option.fromUndefinedOr(values.channel),
+    alertsChannel: Option.fromUndefinedOr(values.alertsChannel),
+    apiUrl: Option.fromUndefinedOr(values.apiUrl),
   });
 
-const urls = (result: ReturnType<typeof read>) =>
+/** The settings in plain values, for comparing. */
+const plain = (result: ReturnType<typeof read>) =>
   Result.map(result, (settings) =>
-    Option.map(settings, ({ growth, alerts }) => [
-      Redacted.value(growth).href,
-      Redacted.value(alerts).href,
-    ]),
+    Option.map(settings, (each) => ({
+      token: Redacted.value(each.token),
+      apiUrl: each.apiUrl.href,
+      growth: each.growth,
+      alerts: each.alerts,
+    })),
   );
 
+const reasonOf = (result: ReturnType<typeof read>) =>
+  Result.isFailure(result) ? result.failure : "";
+
 describe("SlackSettings.settingsOf", () => {
-  test("neither, or both empty, is no Slack", () => {
+  test("neither, or all empty, is no Slack", () => {
     expect(read()).toEqual(Result.succeed(Option.none()));
-    expect(read("", " ")).toEqual(Result.succeed(Option.none()));
-  });
-
-  test("the webhook for everything alone takes alerts too", () => {
-    expect(urls(read(hook))).toEqual(Result.succeed(Option.some([hook, hook])));
-    expect(urls(read(hook, ""))).toEqual(
-      Result.succeed(Option.some([hook, hook])),
+    expect(read({ token: "", channel: " ", alertsChannel: "" })).toEqual(
+      Result.succeed(Option.none()),
     );
   });
 
-  test("alerts go to their own webhook when it is given", () => {
-    expect(urls(read(hook, alertsHook))).toEqual(
-      Result.succeed(Option.some([hook, alertsHook])),
+  test("the channel for everything alone takes alerts too, through Slack's own API", () => {
+    expect(plain(read({ token, channel: growth }))).toEqual(
+      Result.succeed(
+        Option.some({
+          token,
+          apiUrl: "https://slack.com/api/",
+          growth,
+          alerts: growth,
+        }),
+      ),
     );
   });
 
-  test("the alerts webhook alone is refused", () => {
-    const result = read(undefined, alertsHook);
-    expect(Result.isFailure(result)).toBe(true);
-    expect(Result.isFailure(result) && result.failure).toContain(
-      "DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL is set and DURABLEHOOKS_SLACK_WEBHOOK_URL is not",
+  test("alerts go to their own channel when it is given", () => {
+    const settings = plain(
+      read({ token: ` ${token} `, channel: growth, alertsChannel: alerts }),
+    );
+    expect(
+      Result.map(
+        settings,
+        Option.map(({ growth, alerts }) => [growth, alerts]),
+      ),
+    ).toEqual(Result.succeed(Option.some([growth, alerts])));
+  });
+
+  test("the token, a channel or the alerts channel alone is refused", () => {
+    expect(reasonOf(read({ token }))).toContain(
+      "DURABLEHOOKS_SLACK_BOT_TOKEN is set and DURABLEHOOKS_SLACK_CHANNEL is not",
+    );
+    expect(reasonOf(read({ channel: growth }))).toContain(
+      "DURABLEHOOKS_SLACK_CHANNEL is set and DURABLEHOOKS_SLACK_BOT_TOKEN is not",
+    );
+    expect(reasonOf(read({ alertsChannel: alerts }))).toContain(
+      "DURABLEHOOKS_SLACK_ALERTS_CHANNEL is set",
     );
   });
 
-  test("an address that is not Slack's is refused, and not repeated", () => {
-    for (const [url, alerts] of [
-      ["http://hooks.slack.com/services/T/B/x", undefined],
-      ["https://hooks.slack.com.evil.example/services/T/B/x", undefined],
-      ["https://user:pass@hooks.slack.com/services/T/B/x", undefined],
-      ["not an address", undefined],
-      [hook, "https://example.com/services/T/B/x"],
+  test("a token that is not a bot token is refused, with what to give, and not repeated", () => {
+    for (const [given, says] of [
+      ["xoxp-1111-2222-secretsecret", "user token"],
+      ["xapp-1-A111-secretsecret", "app-level token"],
+      ["secretsecret", "not a bot token"],
+      ["xoxb-", "not a bot token"],
+      ["xoxb-1111 secretsecret", "no spaces"],
     ] as const) {
-      const result = read(url, alerts);
-      expect(Result.isFailure(result)).toBe(true);
-      const reason = Result.isFailure(result) ? result.failure : "";
-      expect(reason).not.toContain("/services/T/B/x");
-      expect(reason).not.toContain("evil");
+      const reason = reasonOf(read({ token: given, channel: growth }));
+      expect(reason).toContain(says);
+      expect(reason).toContain("DURABLEHOOKS_SLACK_BOT_TOKEN");
+      expect(reason).not.toContain("secretsecret");
     }
+    expect(reasonOf(read({ token: "xoxp-1", channel: growth }))).toContain(
+      "xoxb-",
+    );
   });
 
-  test("plain http to this machine is let through, for the tests", () => {
-    for (const url of [
-      "http://127.0.0.1:4567/hooks/growth",
-      "http://localhost:4567/hooks/growth",
+  test("a channel given by name is refused, with where to find its ID", () => {
+    const reason = reasonOf(read({ token, channel: "#growth" }));
+    expect(reason).toContain("DURABLEHOOKS_SLACK_CHANNEL is a channel's name");
+    expect(reason).toContain("channel's details");
+    for (const channel of ["growth", "c0growth01", "D0DIRECT01", "C0"]) {
+      expect(reasonOf(read({ token, channel }))).toContain(
+        "is not a channel's ID",
+      );
+    }
+    expect(
+      reasonOf(read({ token, channel: growth, alertsChannel: "#alerts" })),
+    ).toContain("DURABLEHOOKS_SLACK_ALERTS_CHANNEL is a channel's name");
+  });
+
+  test("an old private channel's ID will do", () => {
+    expect(Result.isSuccess(read({ token, channel: "G0PRIVATE1" }))).toBe(true);
+  });
+
+  test("the API may be a stand-in on this machine, and nowhere else", () => {
+    for (const [apiUrl, expected] of [
+      ["http://127.0.0.1:4567/api/", "http://127.0.0.1:4567/api/"],
+      ["http://localhost:4567/api", "http://localhost:4567/api/"],
+      ["http://127.0.0.1:4567", "http://127.0.0.1:4567/"],
+    ] as const) {
+      expect(
+        Result.map(
+          plain(read({ token, channel: growth, apiUrl })),
+          Option.map((settings) => settings.apiUrl),
+        ),
+      ).toEqual(Result.succeed(Option.some(expected)));
+    }
+    for (const apiUrl of [
+      "https://slack.example/api/",
+      "https://slack.com.evil.example/api/",
+      "http://user:pass@127.0.0.1:4567/api/",
+      "ftp://127.0.0.1/api/",
+      "not an address",
     ]) {
-      expect(Result.isSuccess(read(url))).toBe(true);
+      expect(reasonOf(read({ token, channel: growth, apiUrl }))).toContain(
+        "DURABLEHOOKS_SLACK_API_URL may only be a stand-in",
+      );
     }
   });
 });
 
-describe("SlackSettings.webhookUrlProblem", () => {
-  test("without the local exception, only Slack's own address will do", () => {
+describe("SlackSettings.problemOf", () => {
+  test("is what the bootstrap asks: the same rules, from plain values", () => {
+    const some = Option.some;
     expect(
-      SlackSettings.webhookUrlProblem("X", hook, { local: false }),
+      SlackSettings.problemOf({
+        token: some(token),
+        channel: some(growth),
+        alertsChannel: Option.none(),
+      }),
     ).toEqual(Option.none());
     expect(
       Option.isSome(
-        SlackSettings.webhookUrlProblem("X", "http://127.0.0.1:4567/x", {
-          local: false,
+        SlackSettings.problemOf({
+          token: some(token),
+          channel: Option.none(),
+          alertsChannel: Option.none(),
         }),
       ),
     ).toBe(true);

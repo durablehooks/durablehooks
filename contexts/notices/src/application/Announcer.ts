@@ -49,10 +49,12 @@ export class Announcer extends Context.Service<
               ).pipe(Effect.as(Facts.none)),
             ),
           );
+        // Where it was posted is not kept yet: nothing replies or edits.
         yield* slack.post(channel, messageOf(notice, facts)).pipe(
+          Effect.asVoid,
           Effect.catchTag("SlackRejected", (rejected) =>
             Effect.logError(
-              "Slack refused a notice for good; it is dropped. Check the webhook the deployment was given.",
+              "Slack refused a notice for good; it is dropped. Check the deployment's bot token, that the app is in the channel (/invite it), and the channel IDs.",
             ).pipe(
               Effect.annotateLogs({
                 "durablehooks.notice.kind": notice._tag,

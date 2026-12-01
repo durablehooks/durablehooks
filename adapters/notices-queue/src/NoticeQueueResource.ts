@@ -8,7 +8,7 @@
  * Slack. A queue, and not a call to Slack, because a request must never
  * wait on Slack, an object never makes outgoing calls (docs/definition.md,
  * "Queue consumers send; objects never do"), retries come from the queue,
- * and only the notifier holds the Slack webhook. It is declared here, in an
+ * and only the notifier holds the Slack token. It is declared here, in an
  * adapter, rather than in any one app, because several apps bind it and
  * apps do not import each other.
  *

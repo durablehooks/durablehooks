@@ -16,7 +16,9 @@ Slice 2: an environment's milestones, `FirstRequest`, `FirstDelivery` and
 cool-downs in `notice_cooldowns`. Slice 5: errors, the notifier as the
 Tail Worker of every other Worker (`ErrorsSeen`, `NewErrors`,
 `ErrorsRolledUp`). Slice 6: what Acme, the canary, says itself ("Acme's
-own", below). Checked by the unit tests beside each
+own", below). Slice 7: a Slack app in place of incoming webhooks, whose
+port can reply in a thread and edit a message, though no notice does
+yet. Checked by the unit tests beside each
 package and by `test/integration/notices.test.ts`, against a stand-in for
 Slack (and one for the canary).
 
@@ -51,7 +53,8 @@ Producers never call Slack. They put the notice on the notices queue
 takes it off, looks up what it needs in the control database through
 tenancy's ports, words it and posts it (`adapters/slack`). So a request
 never waits on Slack, an environment's object still makes no outgoing
-calls, retries come from the queue, and only one Worker holds a webhook.
+calls, retries come from the queue, and only one Worker holds the Slack
+app's token.
 
 ## The queue
 
@@ -63,22 +66,25 @@ JSON form (`Schema.toCodecJson(Notice)`).
   takes longer is logged as a warning and dropped: nothing a person does
   fails or waits because of a notice.
 - **Consuming.** Batches of up to ten, gathered for at most five seconds,
-  posted one at a time (Slack takes about one message a second on a
-  webhook). Each message is settled on its own, but for the errors the
+  posted one at a time (Slack takes about one message a second in a
+  channel). Each message is settled on its own, but for the errors the
   tail handler saw (`ErrorsSeen`): those of a batch are merged and
   counted together, and acknowledged or tried again together
   ("Errors", below).
 - **Retrying.** A post Slack could not take now (no answer within ten
-  seconds, a 429, a 5xx) is tried again after 15 seconds, then twice as
+  seconds, a 429, a 5xx, an answer that is not Slack's JSON, or Slack's
+  own word that it is limiting or failing: `ratelimited`,
+  `internal_error`, `service_unavailable` and the like) is tried again after 15 seconds, then twice as
   long each time up to 15 minutes, and never sooner than a 429's
   `Retry-After`, however long (up to the queue's longest delay, 12
   hours): ten retries, about an hour and a quarter in all. Then it
   is logged as an error and dropped. There is no dead-letter queue: a
   notice that late is not worth keeping.
 - **Dropping.** A message that is not a notice is logged as an error and
-  acknowledged. So is a post Slack refused for good (a 4xx other than
-  429: a revoked webhook, an archived channel), which is never tried
-  again.
+  acknowledged. So is a post Slack refused for good (any other code of
+  an `ok: false` answer, such as `invalid_auth`, `token_revoked`,
+  `not_in_channel` or `is_archived`, or a 4xx other than 429), which is
+  never tried again.
 
 ## Channels and settings
 
@@ -89,25 +95,69 @@ Two channels:
 - `alerts`: the scheduled checks' findings, and when one is over; and
   the errors the other Workers have. Read now.
 
-Two settings, read by the notifier and nowhere else, both secrets:
+The notifier posts as a Slack app, through Slack's Web API
+(`adapters/slack/src/SlackApi.ts`): `chat.postMessage` for a message, and
+`chat.update` to edit one it posted. An app, not an incoming webhook,
+because Slack answers a post with where the message is (its channel and
+`ts`), which is what a reply in its thread, or an edit of it, needs; a
+webhook answers only `ok`.
 
-- `DURABLEHOOKS_SLACK_WEBHOOK_URL`: the incoming webhook for everything.
-- `DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL`: optional, where alerts go
-  instead. Unset, they go to the first.
+Three settings, read by the notifier and nowhere else, bound to it as
+secrets:
 
-Neither set is no Slack: the notifier logs what it would have posted, at
-debug level, and acknowledges it. That is the case under `alchemy dev`,
-in every test that does not stand in for Slack, and on a deployment
-without the setting. The alerts webhook alone is refused, and so is any
-address but Slack's own (`https://hooks.slack.com/...`): plain `http` is
-let through only to `localhost` or `127.0.0.1`, for the tests. A value
-that will not do stops the stack when it is planned, without repeating
-the address, which is the channel's credential.
+- `DURABLEHOOKS_SLACK_BOT_TOKEN`: the app's Bot User OAuth Token,
+  `xoxb-...`.
+- `DURABLEHOOKS_SLACK_CHANNEL`: the ID of the channel for everything
+  (`C...`, or `G...` for an old private channel).
+- `DURABLEHOOKS_SLACK_ALERTS_CHANNEL`: optional, the ID of the channel
+  alerts go to instead. Unset, they go to the first.
 
-Deployed, the bootstrap stack sets both as secrets of the GitHub
-environment `production`, from the shell it runs in, or removes them when
-they are not given, and `deploy.yml` passes them to the stack
-(CONTRIBUTING.md, "Slack").
+Neither the token nor a channel set is no Slack: the notifier logs what it
+would have posted, at debug level, and acknowledges it. That is the case
+under `alchemy dev`, in every test that does not stand in for Slack, and
+on a deployment without the settings. The token without a channel, a
+channel without the token, and the alerts channel alone are refused. So
+are a user token (`xoxp-`) and an app-level token (`xapp-`), each with
+what to give instead, and a channel given by its name (`#growth`), with
+where to find its ID. A value that will not do stops the stack when it is
+planned, without repeating the token, which is the app's credential: it
+goes to Slack in the `Authorization` header and nowhere else, and the
+HTTP client's span and trace context are off for these requests. A fourth
+setting, `DURABLEHOOKS_SLACK_API_URL`, is only for the tests, which stand
+in for Slack's Web API on this machine: it may only be `localhost` or
+`127.0.0.1`, so the token is never sent anywhere but Slack.
+
+Deployed, the bootstrap stack sets the token as a secret of the GitHub
+environment `production` and the two channels as its variables (an ID is
+no credential), from the shell it runs in, or removes each one not given,
+and `deploy.yml` passes all three to the stack (CONTRIBUTING.md, "Slack").
+
+### Making the app
+
+The app is described by a manifest, checked in at
+[slack-app.yaml](slack-app.yaml): its name, Durablehooks, a bot user, and
+one scope, `chat:write`. Nothing else: it subscribes to no events and has
+no interactivity, so Slack never calls it and it has no address of its
+own.
+
+1. In Slack, open api.slack.com/apps, choose Create New App, then From a
+   manifest, pick the workspace, and paste `docs/slack-app.yaml`.
+2. Install it to the workspace.
+3. Copy its Bot User OAuth Token, from OAuth & Permissions: that is
+   `DURABLEHOOKS_SLACK_BOT_TOKEN`.
+4. In each channel it posts to, `/invite @Durablehooks`.
+5. Copy each channel's ID: open the channel's details, and it is at the
+   bottom.
+
+Only `chat:write`, because posting, and editing its own messages, is all
+the notifier does. The app reads nothing in the workspace, and goes only
+where it is invited: a token that leaks can post as Durablehooks in those
+channels, and nothing more.
+
+Acme, the canary, keeps an incoming webhook of its own
+(`ACME_SLACK_WEBHOOK_URL`, "Acme's own", below), and never this app's
+token. It runs in another account so that it does not depend on the
+service, and it must not share the service's credential either.
 
 ## Privacy: what a notice never carries
 
@@ -127,7 +177,8 @@ text of a block is `verbatim` (no bare address made a link, no `@here`
 made a mention), the message's `text` (what notifications and screen
 readers read) is sent without `link_names` and with `parse: "none"`, so
 no bare address there is made a link either, and no link is unfurled
-(`adapters/slack/src/SlackWebhooks.ts`). A link the wording writes itself
+(`adapters/slack/src/SlackApi.ts`). An edit (`chat.update`) is sent
+`parse: "none"` too, since without it Slack goes back to its default. A link the wording writes itself
 (`<url|label>`) is still one.
 
 ## Every kind
@@ -683,18 +734,27 @@ model of the service and a stand-in for Slack.
 
 ## The deploy's own line
 
-The last step of `.github/workflows/deploy.yml` posts one line to
-`DURABLEHOOKS_SLACK_WEBHOOK_URL`, when it is set, whatever happened: `prod
+`.github/workflows/deploy.yml` posts one message per deploy of `prod` to
+`DURABLEHOOKS_SLACK_CHANNEL`, as the Slack app, when the token and the
+channel are set, whatever happened. Before the deploy, "Tell Slack the
+deploy started" posts `Deploying prod`, with the short commit, its
+message's first line, who pushed it and a link to the run, and keeps
+where that message is (`channel`, `ts`) as its outputs. After it, "Tell
+Slack how it ended" edits that message (`chat.update`) to `prod
 deployed`, `prod failed to deploy`, or `prod was not deployed` (an
-earlier step failed, or the run was cancelled), with the short commit,
-its message's first line, who pushed it and a link to the run. When the
-deploy failed and its output shows Cloudflare refusing it (a 403, an
+earlier step failed, or the run was cancelled), or posts a new message if
+the first step left none. An edit notifies nobody, so when the deploy did
+not succeed the same line is also posted as a reply in the message's
+thread, shown in the channel too (`reply_broadcast`). When the deploy
+failed and its output shows Cloudflare refusing it (a 403, an
 authentication error), the line adds that CI's token may lack a
 permission and the bootstrap may need running
 (`bootstrap/src/CiDeployToken.ts`). The JSON is built with `jq` from
-environment variables, so a commit message cannot become a command, and
-the step never fails the job. It does not go through the notifier: a
-deploy that failed may have no notifier to go through.
+environment variables, so a commit message cannot become a command; the
+token is sent in a header; Slack's `.ok` is read from its answer, since
+it refuses with a 200; and neither step ever fails the job. It does not
+go through the notifier: a deploy that failed may have no notifier to go
+through.
 
 ## Adding a kind
 

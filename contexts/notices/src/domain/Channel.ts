@@ -7,8 +7,8 @@
  * - `alerts`: a check that found something wrong, errors. Read now.
  *
  * Each kind of notice names its own (`channelOf` in `Notice.ts`); which
- * Slack webhook a channel is posted to is the deployment's setting, and
- * alerts go to the growth channel's webhook when it gives no other.
+ * Slack channel each is posted to is the deployment's setting, and alerts
+ * go to the growth channel's Slack channel when it gives no other.
  */
 import { Schema } from "effect";
 

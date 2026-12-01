@@ -27,10 +27,13 @@
  * environment's first webhook, what an operator did) go on the notices
  * queue, which the API Worker, the admin Worker and the environment object
  * send to; the notifier Worker
- * takes them off and posts them to Slack (docs/notices.md). It is the one
- * Worker given the Slack settings, `DURABLEHOOKS_SLACK_WEBHOOK_URL` and
- * `DURABLEHOOKS_SLACK_ALERTS_WEBHOOK_URL`, read from the environment the
- * stack is deployed from; neither set is no Slack. On cron triggers of its
+ * takes them off and posts them to Slack (docs/notices.md), as a Slack
+ * app. It is the one Worker given the Slack settings: the app's bot token,
+ * `DURABLEHOOKS_SLACK_BOT_TOKEN`, and the IDs of its channels,
+ * `DURABLEHOOKS_SLACK_CHANNEL` and `DURABLEHOOKS_SLACK_ALERTS_CHANNEL`,
+ * read from the environment the stack is deployed from (and, for the
+ * tests' stand-in alone, `DURABLEHOOKS_SLACK_API_URL`); neither the token
+ * nor a channel set is no Slack. On cron triggers of its
  * own it also checks the service and posts a daily digest: it binds the
  * ledger, the operators' list and the canary's two settings for that, as
  * the admin Worker does. It, too, serves nothing; its address is in the

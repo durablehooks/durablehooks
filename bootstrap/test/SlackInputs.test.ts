@@ -1,52 +1,78 @@
 /**
- * The Slack inputs the bootstrap is given: none is no Slack; Slack's own
- * addresses are taken; anything else, a local stand-in included, and the
- * alerts webhook alone are refused, without repeating the address.
+ * The Slack inputs the bootstrap is given: none is no Slack; the bot
+ * token and the channels' IDs are taken; a token alone, a channel alone,
+ * the alerts channel alone, a token that is not a bot token and a channel
+ * given by name are refused, without repeating the token.
  */
 import { describe, expect, test } from "bun:test";
 import { Option, Redacted, Result } from "effect";
 import * as SlackInputs from "../src/SlackInputs.ts";
 
-const hook = "https://hooks.slack.com/services/T000/B000/abcdef";
-const alertsHook = "https://hooks.slack.com/services/T000/B111/ghijkl";
+const token = "xoxb-1111-2222-secrettoken";
+const growth = "C0GROWTH01";
+const alerts = "C0ALERTS01";
+
+const decode = (
+  values: {
+    readonly token?: string;
+    readonly channel?: string;
+    readonly alertsChannel?: string;
+  } = {},
+) =>
+  SlackInputs.decode({
+    token: values.token,
+    channel: values.channel,
+    alertsChannel: values.alertsChannel,
+  });
 
 const values = (result: ReturnType<typeof SlackInputs.decode>) =>
-  Result.map(result, ({ url, alertsUrl }) => [
-    Option.map(url, Redacted.value),
-    Option.map(alertsUrl, Redacted.value),
+  Result.map(result, ({ token, channel, alertsChannel }) => [
+    Option.map(token, Redacted.value),
+    channel,
+    alertsChannel,
   ]);
 
 describe("SlackInputs.decode", () => {
   test("none, or empty, is no Slack", () => {
+    expect(values(decode())).toEqual(
+      Result.succeed([Option.none(), Option.none(), Option.none()]),
+    );
     expect(
-      values(SlackInputs.decode({ url: undefined, alertsUrl: undefined })),
-    ).toEqual(Result.succeed([Option.none(), Option.none()]));
-    expect(values(SlackInputs.decode({ url: " ", alertsUrl: "" }))).toEqual(
-      Result.succeed([Option.none(), Option.none()]),
+      values(decode({ token: " ", channel: "", alertsChannel: "" })),
+    ).toEqual(Result.succeed([Option.none(), Option.none(), Option.none()]));
+  });
+
+  test("takes the bot token and the channels' IDs", () => {
+    expect(
+      values(
+        decode({ token: ` ${token} `, channel: growth, alertsChannel: alerts }),
+      ),
+    ).toEqual(
+      Result.succeed([
+        Option.some(token),
+        Option.some(growth),
+        Option.some(alerts),
+      ]),
+    );
+    expect(values(decode({ token, channel: growth }))).toEqual(
+      Result.succeed([Option.some(token), Option.some(growth), Option.none()]),
     );
   });
 
-  test("takes Slack's own webhooks", () => {
-    expect(
-      values(SlackInputs.decode({ url: hook, alertsUrl: alertsHook })),
-    ).toEqual(Result.succeed([Option.some(hook), Option.some(alertsHook)]));
-    expect(
-      values(SlackInputs.decode({ url: hook, alertsUrl: undefined })),
-    ).toEqual(Result.succeed([Option.some(hook), Option.none()]));
-  });
-
-  test("refuses anything else, and the alerts webhook alone", () => {
+  test("refuses anything else, without repeating the token", () => {
     for (const given of [
-      { url: "http://127.0.0.1:4567/services/x", alertsUrl: undefined },
-      { url: "https://example.com/services/x", alertsUrl: undefined },
-      { url: hook, alertsUrl: "https://example.com/services/x" },
-      { url: undefined, alertsUrl: alertsHook },
+      { token },
+      { channel: growth },
+      { alertsChannel: alerts },
+      { token: "xoxp-1111-secrettoken", channel: growth },
+      { token: "xapp-1-secrettoken", channel: growth },
+      { token, channel: "#growth" },
+      { token, channel: growth, alertsChannel: "alerts" },
     ]) {
-      const result = SlackInputs.decode(given);
+      const result = decode(given);
       expect(Result.isFailure(result)).toBe(true);
       const reason = Result.isFailure(result) ? result.failure : "";
-      expect(reason).not.toContain("/services/x");
-      expect(reason).not.toContain("B111");
+      expect(reason).not.toContain("secrettoken");
     }
   });
 });

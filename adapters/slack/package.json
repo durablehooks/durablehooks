@@ -2,7 +2,7 @@
   "name": "@durablehooks/slack",
   "version": "0.0.0",
   "private": true,
-  "description": "The Slack port over Slack's incoming webhooks: posts a notice's message, and says whether a failure is worth trying again.",
+  "description": "The Slack port over a Slack app's Web API: posts and edits a notice's message, and says whether a failure is worth trying again.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,

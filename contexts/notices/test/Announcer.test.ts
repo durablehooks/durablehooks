@@ -19,6 +19,7 @@ import type { Channel } from "../src/domain/Channel.ts";
 import { Facts } from "../src/domain/Facts.ts";
 import { WorkspaceCreated } from "../src/domain/Notice.ts";
 import type { SlackMessage } from "../src/domain/SlackMessage.ts";
+import { SlackRef } from "../src/domain/SlackRef.ts";
 
 const notice = new WorkspaceCreated({
   workspaceId: "org_1",
@@ -29,9 +30,15 @@ const notice = new WorkspaceCreated({
   at: DateTime.makeUnsafe("2026-11-30T12:04:31.250Z"),
 });
 
+/** Where the fake Slack says it posted. */
+const where = new SlackRef({ channel: "C0GROWTH01", ts: "1764504271.000100" });
+
 /** The announcer with this Slack and these lookups, and what was posted. */
 const announcer = (options: {
-  readonly post?: Effect.Effect<void, SlackUnavailable | SlackRejected>;
+  readonly post?: Effect.Effect<
+    Option.Option<SlackRef>,
+    SlackUnavailable | SlackRejected
+  >;
   readonly facts?: Effect.Effect<Facts, PersistenceError>;
 }) => {
   const posted: Array<{ channel: Channel; message: SlackMessage }> = [];
@@ -42,8 +49,11 @@ const announcer = (options: {
         Slack.of({
           post: (channel, message) =>
             Effect.sync(() => posted.push({ channel, message })).pipe(
-              Effect.andThen(options.post ?? Effect.void),
+              Effect.andThen(
+                options.post ?? Effect.succeed(Option.some(where)),
+              ),
             ),
+          update: () => Effect.die("the announcer edits nothing yet"),
         }),
       ),
     ),
@@ -79,6 +89,17 @@ describe("Announcer.announce", () => {
     }),
   );
 
+  it.effect("succeeds the same when the deployment has no Slack", () =>
+    Effect.gen(function* () {
+      const { announce, posted } = announcer({
+        post: Effect.succeed(Option.none()),
+      });
+
+      expect(yield* announce).toEqual(Exit.void);
+      expect(posted).toHaveLength(1);
+    }),
+  );
+
   it.effect("posts without what could not be looked up", () =>
     Effect.gen(function* () {
       const { announce, posted } = announcer({
@@ -101,7 +122,7 @@ describe("Announcer.announce", () => {
     Effect.gen(function* () {
       const { announce } = announcer({
         post: Effect.fail(
-          new SlackRejected({ status: 404, reason: "no_service" }),
+          new SlackRejected({ status: 200, reason: "not_in_channel" }),
         ),
       });
 
