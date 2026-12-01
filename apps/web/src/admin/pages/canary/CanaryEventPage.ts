@@ -8,6 +8,13 @@
  * beside them are written here, in UTC. The environment the event was sent
  * to is the report's (`target`), so the report is read too, as the list's
  * screen reads it: it is in the cache when the operator came from there.
+ *
+ * It is drawn in two places (`layout`): on the event's own page, and in
+ * the panel beside the Canary screen's list of events (`#ui/split`), with
+ * the same reads, laid out for the panel's width: a bar with the event's
+ * name, its own page and a close, and each step's three accounts under
+ * its name rather than in columns. Which event is open is the list's (its
+ * address); the panel only says it was asked to close (`Closed`).
  */
 import type {
   CanaryEvent,
@@ -26,9 +33,11 @@ import {
   BreadcrumbLink,
   BreadcrumbSeparator,
 } from "#ui/breadcrumb";
-import { buttonVariants } from "#ui/button";
+import { Button, buttonVariants } from "#ui/button";
 import { Code } from "#ui/code";
 import { Detail, Details } from "#ui/details";
+import * as Icons from "#ui/icons";
+import { SplitPanelBar, SplitPanelBody } from "#ui/split";
 import { TextLink } from "#ui/link";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
@@ -48,12 +57,21 @@ import * as Canary from "../../domain/Canary.ts";
 import { GetCanary } from "../../queries/GetCanary.ts";
 import { GetCanaryEvent } from "../../queries/GetCanaryEvent.ts";
 import { AdminRoute, environmentHref, href } from "../../routes.ts";
-import { NoCanary, ReadCanaryAgain } from "./CanaryPage.ts";
+import { NoCanary, ReadCanaryAgain } from "./CanaryShared.ts";
 
 const CanaryEventRoute = AdminRoute.subset(["CanaryEvent"]);
 
+/** Where it is drawn: on its own page, or in the panel beside the list. */
+export const CanaryEventLayout = Schema.Literals(["page", "panel"]);
+
+export const CanaryEventPageEvents = UiSchema.TaggedEnum({
+  /** The panel's close was pressed: the list closes it. */
+  Closed: {},
+});
+
 export const CanaryEventPageMessage = UiSchema.TaggedEnum({
   ClickedRetry: {},
+  ClickedClose: {},
 });
 
 /**
@@ -79,9 +97,14 @@ export const headline = (
 
 export const CanaryEventPageNoDeps = Html.component({
   name: "CanaryEventPage",
-  props: Schema.Struct({ route: CanaryEventRoute, now: Schema.DateTimeUtc }),
+  props: Schema.Struct({
+    route: CanaryEventRoute,
+    now: Schema.DateTimeUtc,
+    layout: CanaryEventLayout,
+  }),
   model: Schema.Struct({}),
   message: CanaryEventPageMessage,
+  events: CanaryEventPageEvents,
   queries: {
     report: { query: GetCanary, args: () => ({}) },
     event: {
@@ -93,17 +116,23 @@ export const CanaryEventPageNoDeps = Html.component({
   init: () => ({}),
   update: {
     ClickedRetry: ($) => $.run(ReadCanaryAgain.make()),
+    ClickedClose: ($) => $.emit(CanaryEventPageEvents.Closed()),
   },
-  head: ({ queries, props }) => [
-    Head.title(
-      AsyncResult.isSuccess(queries.event)
-        ? `${queries.event.value.scenario}: ${headline(queries.event.value, props.now)}`
-        : "Canary event",
-    ),
-  ],
+  // In a panel the document is still the list's.
+  head: ({ queries, props }) =>
+    props.layout === "page"
+      ? [
+          Head.title(
+            AsyncResult.isSuccess(queries.event)
+              ? `${queries.event.value.scenario}: ${headline(queries.event.value, props.now)}`
+              : "Canary event",
+          ),
+        ]
+      : [],
   view: (h) => {
-    const { route, now } = h.props;
+    const { route, now, layout } = h.props;
     const { eventId } = route.params;
+    const inPanel = layout === "panel";
     const list = href(AdminRoute.Canary({ search: {} }));
     const report: CanaryReport | null | undefined = AsyncResult.isSuccess(
       h.queries.report,
@@ -111,7 +140,9 @@ export const CanaryEventPageNoDeps = Html.component({
       ? h.queries.report.value.report
       : undefined;
 
+    // The panel's bar names the event instead.
     const crumbs = () =>
+      !inPanel &&
       Breadcrumb(h).children(
         BreadcrumbLink(h, { href: list }).children("Canary"),
         BreadcrumbSeparator(h),
@@ -244,22 +275,26 @@ export const CanaryEventPageNoDeps = Html.component({
               // A phone has no columns for the three accounts, and a narrow
               // window none for the API's: they go here, each below the
               // width its column appears at.
+              // So does a panel, at any width.
               h.dl
                 .class(
                   cn(
                     "mt-1 grid gap-0.5 text-xs whitespace-normal text-muted-foreground md:hidden",
+                    inPanel && "md:grid",
                   ),
                 )
                 .children(
-                  h.dt.class(cn("sr-only sm:hidden")).children("Expected"),
+                  h.dt
+                    .class(cn("sr-only sm:hidden", inPanel && "sm:block"))
+                    .children("Expected"),
                   h.dd
-                    .class(cn("sm:hidden"))
+                    .class(cn("sm:hidden", inPanel && "sm:block"))
                     .children(step.expected, window !== null && ` (${window})`),
                   h.dt
-                    .class(cn("sr-only sm:hidden"))
+                    .class(cn("sr-only sm:hidden", inPanel && "sm:block"))
                     .children("The canary saw"),
                   h.dd
-                    .class(cn("sm:hidden"))
+                    .class(cn("sm:hidden", inPanel && "sm:block"))
                     .children(
                       step.sawAt === null
                         ? "Saw: "
@@ -275,7 +310,7 @@ export const CanaryEventPageNoDeps = Html.component({
           ),
           TableCell(h, {
             hideBelow: "sm",
-            class: cn("py-2 align-top"),
+            class: cn("py-2 align-top", inPanel && "hidden"),
           }).children(
             h.div
               .class(cn("min-w-0 whitespace-normal"))
@@ -290,11 +325,11 @@ export const CanaryEventPageNoDeps = Html.component({
           ),
           TableCell(h, {
             hideBelow: "sm",
-            class: cn("py-2 align-top"),
+            class: cn("py-2 align-top", inPanel && "hidden"),
           }).children(account(step.saw, step.sawAt, "Nothing yet")),
           TableCell(h, {
             hideBelow: "md",
-            class: cn("py-2 align-top"),
+            class: cn("py-2 align-top", inPanel && "hidden"),
           }).children(account(step.said, null, "—")),
           TableCell(h, {
             align: "end",
@@ -320,13 +355,18 @@ export const CanaryEventPageNoDeps = Html.component({
                 TableHeader(h).children(
                   h.tr.children(
                     TableHead(h).children("Step"),
-                    TableHead(h, { hideBelow: "sm" }).children("Expected"),
-                    TableHead(h, { hideBelow: "sm" }).children(
-                      "The canary saw",
-                    ),
-                    TableHead(h, { hideBelow: "md" }).children(
-                      "Durablehooks says",
-                    ),
+                    TableHead(h, {
+                      hideBelow: "sm",
+                      class: cn(inPanel && "hidden"),
+                    }).children("Expected"),
+                    TableHead(h, {
+                      hideBelow: "sm",
+                      class: cn(inPanel && "hidden"),
+                    }).children("The canary saw"),
+                    TableHead(h, {
+                      hideBelow: "md",
+                      class: cn(inPanel && "hidden"),
+                    }).children("Durablehooks says"),
                     TableHead(h, { align: "end" }).children("Verdict"),
                   ),
                 ),
@@ -335,25 +375,46 @@ export const CanaryEventPageNoDeps = Html.component({
         ),
       );
 
-    const loaded = (event: CanaryEvent) => [
-      crumbs(),
-      PageHeader(h, {
-        // A finding is a sentence of the canary's, often longer than a
-        // phone is wide: it wraps rather than being cut, as a name would be.
-        title: h.span
-          .class(
-            cn(
-              "whitespace-normal",
-              event.verdict === "wrong" && "text-destructive",
-            ),
-          )
-          .children(headline(event, now)),
-        beside: VerdictMark(h, event.verdict),
-        description: `An event of ${event.scenario}, sent ${Format.ago(now, event.sentAt)}.`,
-      }),
-      facts(event),
-      steps(event),
-    ];
+    const loaded = (event: CanaryEvent) => {
+      // A finding is a sentence of the canary's, often longer than a phone
+      // is wide: it wraps rather than being cut, as a name would be.
+      const title = h.span
+        .class(
+          cn(
+            "whitespace-normal",
+            event.verdict === "wrong" && "text-destructive",
+          ),
+        )
+        .children(headline(event, now));
+      const description = `An event of ${event.scenario}, sent ${Format.ago(now, event.sentAt)}.`;
+      return [
+        crumbs(),
+        // In a panel the list's screen has the page's heading.
+        inPanel
+          ? h.div
+              .class(cn("mb-4.5"))
+              .children(
+                h.div
+                  .class(cn("flex items-center gap-2.5"))
+                  .children(
+                    h.h2
+                      .class(cn("text-lg font-semibold tracking-tight"))
+                      .children(title),
+                    VerdictMark(h, event.verdict),
+                  ),
+                h.p
+                  .class(cn("mt-0.5 text-muted-foreground"))
+                  .children(description),
+              )
+          : PageHeader(h, {
+              title,
+              beside: VerdictMark(h, event.verdict),
+              description,
+            }),
+        facts(event),
+        steps(event),
+      ];
+    };
 
     const back = () =>
       h.a
@@ -361,7 +422,7 @@ export const CanaryEventPageNoDeps = Html.component({
         .attr("href", list)
         .children("Open the canary");
 
-    return Page(h).children(
+    const content =
       report === null
         ? [crumbs(), NoCanary(h)]
         : AsyncResult.match(h.queries.event, {
@@ -387,8 +448,36 @@ export const CanaryEventPageNoDeps = Html.component({
               ];
             },
             onSuccess: ({ value }) => loaded(value),
-          }),
-    );
+          });
+
+    if (inPanel) {
+      return h.div.children(
+        SplitPanelBar(h).children(
+          Code(h, { class: cn("min-w-0 truncate text-muted-foreground") })
+            .attr("title", eventId)
+            .children(eventId),
+          h.span.class(cn("flex-1")),
+          h.a
+            .class(buttonVariants({ variant: "ghost", size: "icon-sm" }))
+            .attrs({
+              href: href(route),
+              "aria-label": "Open on its own page",
+              title: "Open on its own page",
+            })
+            .children(Icons.ExternalLink(h)),
+          Button(h, {
+            variant: "ghost",
+            size: "icon-sm",
+            onPress: CanaryEventPageMessage.ClickedClose(),
+          })
+            .attrs({ "aria-label": "Close", title: "Close (Esc)" })
+            .children(Icons.X(h, 16)),
+        ),
+        SplitPanelBody(h).children(content),
+      );
+    }
+
+    return Page(h, { width: "full" }).children(content);
   },
 });
 

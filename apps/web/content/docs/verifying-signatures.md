@@ -184,7 +184,7 @@ Apply the source with `mode: "report"`, and set its secret.
 ### Watch what fails
 
 **Connections** shows each source's verified and failed counts over the
-last day, and its screen **Verified, last day** and **Failed, last day**. On
+last day, under **Sources**, beside how many are held, and its screen **Verified, last day** and **Failed, last day**. On
 **Requests**, **Verification**: **Failed** lists what failed, each marked
 **Failed, delivered**.
 
@@ -202,12 +202,14 @@ Once nothing fails that should not, take `mode` out (or write
 to **Verified**, **Failed** or **Not checked**. A held webhook's
 deliveries say **Not delivered**.
 
-On a request's page, choose **Verify** on its timeline (a webhook that
-failed opens on it): the verdict in a sentence, the check step by step
-under **Checked on arrival**, and under each **Checked again** since (the
-header found and read, when it was signed against when it arrived, which
-secret matched, by its last four), and for one that failed, why and
-**What to do**:
+On a request, beside the list or on its own page, choose **Verify** on
+its timeline (a webhook that failed opens on it): the verdict in a
+sentence, the provider it was checked as under **Checked as** (Stripe's
+mark, and **Preset** with what it reads: the header, and how long after
+signing a webhook may arrive), the check step by step under **Checked on
+arrival**, and under each **Checked again** since (the header found and
+read, when it was signed against when it arrived, which secret matched, by
+its last four), and for one that failed, why and **What to do**:
 
 | Reason                       | What it says                                                         | What to do                                                                                                                                                            |
 | ---------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -222,8 +224,19 @@ each endpoint has its own secret, test mode and live mode differ, and
 `stripe listen` signs with a secret of its own. It never shows the
 signature that was expected.
 
-Under it, `dh verify` with the webhook's own headers runs the same check
-on your machine, so you can try a secret before you set it.
+When a secret is what puts it right (no secret, or no match), the card
+has **Test a secret**: paste a secret and press **Test secret**, and it
+is checked in your browser against this webhook's body and headers, as
+the service would check it, and is not sent anywhere. The card says
+**This secret verifies this request.** or why it does not, step by step.
+Once one passes, on a held webhook, **Set as stripe's secret and check
+again** sets it as the source's secret and checks the webhook again, so
+it is delivered.
+
+**Use the terminal instead**, under it, has the same from a terminal:
+`dh requests verify` to check it again, and `dh verify` with the
+webhook's own headers to try a secret on your machine (see
+[the CLI](/docs/cli#verifying-signatures)).
 
 ## Checking again
 
@@ -233,7 +246,9 @@ with the secrets the source has now and its time read against when it
 first arrived. One that passes is delivered to where routing sends its
 source now.
 
-- **One webhook:** **Check again** on its page.
+- **One webhook:** **Check again** on its page, or **Set as stripe's
+  secret and check again** once a secret you tested there passes. The
+  secret it replaces is still accepted for a day, as when you roll one.
 - **Everything a source holds:** **Check N again** on the source's
   screen, under **Failed verification**. It goes through every held
   webhook a batch at a time and says what came of them in one line, such

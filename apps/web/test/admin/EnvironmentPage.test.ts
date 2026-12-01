@@ -8,6 +8,7 @@ import { it } from "@durablehooks/testing/it";
 import { Component, Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
+import { Filter, FilterEvents } from "#ui/filter";
 import {
   OperatorActivity,
   type OperatorDeliveryPage,
@@ -53,6 +54,7 @@ import {
   workspace,
   workspaceId,
 } from "./fixtures.ts";
+import { chip, chipLabels, choicesOf } from "../ui/chips.ts";
 
 const route = (window?: "1h" | "24h" | "7d") =>
   AdminRoute.Environment({
@@ -612,16 +614,15 @@ describe("EnvironmentPage", () => {
           deliveries: { ...deliveryPage, next: last },
         });
 
-        const state = HtmlLocator.role("group", { name: "State" });
-        s.expect(state).toExist();
-        s.expect(HtmlLocator.role("link", { name: "All" })).toHaveAttribute(
-          "aria-current",
-          "true",
-        );
-        s.expect(HtmlLocator.role("link", { name: "Failed" })).toHaveAttribute(
-          "href",
-          `/environments/${environmentId}?status=failed`,
-        );
+        // One chip in the filter bar, at every state.
+        expect(chipLabels(s)).toEqual(["State"]);
+        expect(chip(s, "deliveries-state")?.value).toBe("");
+        expect(choicesOf(chip(s, "deliveries-state"))).toEqual([
+          "All",
+          "Failed",
+          "Pending",
+          "Delivered",
+        ]);
         s.expect(HtmlLocator.role("link", { name: "Older" })).toHaveAttribute(
           "href",
           `/environments/${environmentId}?before=${last}`,
@@ -635,9 +636,7 @@ describe("EnvironmentPage", () => {
             search: { window: "7d", status: "failed", before: last },
           }),
         });
-        failed
-          .expect(HtmlLocator.role("link", { name: "Failed" }))
-          .toHaveAttribute("aria-current", "true");
+        expect(chip(failed, "deliveries-state")?.value).toBe("failed");
         failed
           .expect(HtmlLocator.role("link", { name: "Newest" }))
           .toHaveAttribute(
@@ -677,6 +676,29 @@ describe("EnvironmentPage", () => {
             "href",
             `/environments/${environmentId}?window=1h&status=failed&before=${last}`,
           );
+      }),
+  );
+
+  it.effect(
+    "a state picked narrows its deliveries from their newest, as a step of history",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open(operatorEnvironment(), {
+          route: AdminRoute.Environment({
+            params: { environmentId },
+            search: { window: "7d", before: deliveryPage.items[1]!.id },
+          }),
+        });
+        s.childEmit(
+          Filter,
+          "deliveries-state",
+          FilterEvents.Picked({ value: "failed" }),
+        ).expectExact(Router.PatchSearch);
+        expect(s.pending[0]?.command.args).toMatchObject({
+          patch: { status: "failed", before: undefined },
+          history: "push",
+        });
+        s.resolve(Router.PatchSearch, "navigated");
       }),
   );
 

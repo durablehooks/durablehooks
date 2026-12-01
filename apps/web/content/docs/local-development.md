@@ -11,7 +11,7 @@ webhooks are stored here as usual: every screen shows them.
 ## Your local environment
 
 Everyone in a workspace has a local environment of their own in it. Open the
-environment menu in the bar at the top: under **Linked from a machine**,
+environment menu at the top of the sidebar: under **Linked from a machine**,
 **local** comes first. Until you open it for the first time it says **not
 connected** and does not exist yet; choosing it makes it and opens it.
 
@@ -64,7 +64,7 @@ secret, so your app's own Stripe check passes too. Each delivery's line
 ends with `verified` when its webhook was.
 
 The page says **Waiting for a machine** until one connects. When `dh listen`
-connects, the bar says the machine's name and **online** at once, and the
+connects, the sidebar says the machine's name and **online** at once, and the
 Overview shows the environment as usual.
 
 :::Callout{tone="note" title="Deliveries wait an hour for your machine"}
@@ -75,8 +75,8 @@ ready. See [Deliveries](/docs/deliveries#replay).
 
 ## Seeing whether it is connected
 
-On every tab of an environment a machine listens to, the bar says how the
-machine stands, beside the environment's name: its name and **online**,
+On every screen of an environment a machine listens to, the sidebar says how
+the machine stands, under the environment's name: its name and **online**,
 **last connected** with when, or **not connected** for one that never has.
 It changes as `dh listen` starts and stops.
 

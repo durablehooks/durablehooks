@@ -9,15 +9,56 @@
  * webhook stored, whatever its verdict, and `held` the ones of them given
  * no delivery because they failed verification. The fields were added
  * after the rest, so an answer without them reads as none held.
+ *
+ * A destination also says how it stands now, whatever the window: how
+ * many of its deliveries are **pending**, and of them **retrying** (with
+ * attempts behind them), when the soonest of those is tried again, and
+ * its **last attempt** (the latest made to it, whichever delivery it was
+ * of). A source says how many of its deliveries are pending and retrying
+ * too. The counts cannot say that: they count attempts and settlements in
+ * five-minute slots, not deliveries waiting. Those fields were added
+ * later too, so an answer without them reads as nothing pending or
+ * retrying and no attempt known; and the overview reads them off a
+ * bounded number of rows (`retryingReadCap`), as it does everything.
  */
 import { Effect, Schema } from "effect";
+import { OutcomeKind } from "../domain/Attempt.ts";
 import * as Stats from "../domain/Stats.ts";
+
+/**
+ * The most pending deliveries the overview reads to count those pending
+ * and retrying by destination and source, the soonest due first: past it,
+ * each one's `pending` and `retrying` may be short, and the answer says so
+ * (`retryingMore`).
+ */
+export const retryingReadCap = 1000;
 
 /** A count added later: an answer from before it reads as 0. */
 const Later = Schema.Int.pipe(
   Schema.withDecodingDefaultKey(Effect.succeed(0)),
   Schema.withConstructorDefault(Effect.succeed(0)),
 );
+
+/**
+ * The last attempt at a destination, as the overview says it: when it
+ * started, how long it took, and what came of it, without the response's
+ * body.
+ */
+export const LastAttempt = Schema.Struct({
+  at: Schema.DateTimeUtc,
+  durationMillis: Schema.Int,
+  outcome: OutcomeKind,
+  /** The status it answered with; `null` unless `outcome` is `Responded`. */
+  status: Schema.NullOr(Schema.Int),
+});
+export type LastAttempt = typeof LastAttempt.Type;
+
+/** Whether the destination accepted it: a 2xx, as `Attempt.succeeded`. */
+export const accepted = (attempt: LastAttempt): boolean =>
+  attempt.outcome === "Responded" &&
+  attempt.status !== null &&
+  attempt.status >= 200 &&
+  attempt.status < 300;
 
 /**
  * One bar of the chart: what settled in one step of the window, and how
@@ -43,6 +84,14 @@ export const SourceActivity = Schema.Struct({
   delivered: Schema.Int,
   failed: Schema.Int,
   retried: Schema.Int,
+  /**
+   * Its deliveries pending now, whenever they were created, retrying
+   * included. Read among the `retryingReadCap` pending deliveries soonest
+   * due.
+   */
+  pending: Later,
+  /** Of those, the ones with attempts behind them. */
+  retrying: Later,
 });
 export type SourceActivity = typeof SourceActivity.Type;
 
@@ -51,6 +100,31 @@ export const DestinationActivity = Schema.Struct({
   delivered: Schema.Int,
   failed: Schema.Int,
   retried: Schema.Int,
+  /**
+   * Its deliveries pending now, whenever they were created: those not yet
+   * tried and those retrying. Read among the `retryingReadCap` pending
+   * deliveries soonest due.
+   */
+  pending: Later,
+  /**
+   * Of those, the ones with attempts behind them: each waits to be tried
+   * again.
+   */
+  retrying: Later,
+  /** When the soonest of those is ready to be tried again; `null` if none. */
+  nextAttemptAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+    Schema.withConstructorDefault(Effect.succeed(null)),
+  ),
+  /**
+   * The latest attempt made to it, whenever it was and whichever delivery
+   * it was of: what the destination last answered. `null` when none of its
+   * deliveries has been tried.
+   */
+  lastAttempt: Schema.NullOr(LastAttempt).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null)),
+    Schema.withConstructorDefault(Effect.succeed(null)),
+  ),
 });
 export type DestinationActivity = typeof DestinationActivity.Type;
 
@@ -95,8 +169,25 @@ export class Activity extends Schema.Class<Activity>(
   ),
   /** Every step of the window, oldest first, empty ones included. */
   steps: Schema.Array(ActivityStep),
-  /** Busiest first. */
+  /**
+   * Busiest first. Every source with something in the window, and every
+   * one with deliveries retrying now.
+   */
   sources: Schema.Array(SourceActivity),
-  /** Most failures first, then most attempts retried. */
+  /**
+   * Most failures first, then most retrying, then most attempts retried.
+   * Every destination with something in the window, and every one with
+   * deliveries retrying now, though nothing of it was in the window.
+   */
   destinations: Schema.Array(DestinationActivity),
+  /**
+   * Whether more were pending than were read to count those pending and
+   * retrying (`retryingReadCap`), so a destination's or a source's
+   * `pending` and `retrying` may be short: a destination counted none
+   * retrying may have some all the same.
+   */
+  retryingMore: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false)),
+    Schema.withConstructorDefault(Effect.succeed(false)),
+  ),
 }) {}

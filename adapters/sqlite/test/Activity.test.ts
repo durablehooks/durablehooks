@@ -7,6 +7,7 @@ import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { Requests } from "@durablehooks/delivery/application/Requests";
 import { describe, expect } from "bun:test";
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
+import { DeliveryRepository } from "@durablehooks/delivery/application/DeliveryRepository";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
@@ -40,6 +41,7 @@ const settle = (
   deliveryId: DeliveryId | undefined,
   status: number,
   durationMillis: number,
+  startedAt?: DateTime.Utc,
 ) =>
   Effect.gen(function* () {
     if (deliveryId === undefined) {
@@ -51,7 +53,7 @@ const settle = (
     return yield* deliveries.recordAttempt(
       {
         deliveryId,
-        startedAt: yield* DateTime.now,
+        startedAt: startedAt ?? (yield* DateTime.now),
         durationMillis,
         outcome: new Responded({
           status,
@@ -105,6 +107,7 @@ describe("Activity on SQLite", () => {
       expect(day.failed).toBe(1);
       expect(day.retried).toBe(0);
       expect(day.pending).toBe(1);
+      // clerk's one delivery is pending, not yet tried.
       expect(day.sources).toEqual([
         {
           source: "stripe",
@@ -113,6 +116,8 @@ describe("Activity on SQLite", () => {
           delivered: 2,
           failed: 1,
           retried: 0,
+          pending: 0,
+          retrying: 0,
         },
         {
           source: "clerk",
@@ -121,6 +126,8 @@ describe("Activity on SQLite", () => {
           delivered: 0,
           failed: 0,
           retried: 0,
+          pending: 1,
+          retrying: 0,
         },
         {
           source: "linear",
@@ -129,12 +136,46 @@ describe("Activity on SQLite", () => {
           delivered: 0,
           failed: 0,
           retried: 0,
+          pending: 0,
+          retrying: 0,
         },
       ]);
+      // billing's newest delivery is not tried yet (clerk's), and is in
+      // what it is owed; its last answer is the latest attempt made to
+      // it, the 500 that failed.
       expect(day.destinations).toEqual([
-        { destination: "billing", delivered: 1, failed: 1, retried: 0 },
-        { destination: "audit", delivered: 1, failed: 0, retried: 0 },
+        {
+          destination: "billing",
+          delivered: 1,
+          failed: 1,
+          retried: 0,
+          pending: 1,
+          retrying: 0,
+          nextAttemptAt: null,
+          lastAttempt: {
+            at: DateTime.makeUnsafe(noon),
+            durationMillis: 140,
+            outcome: "Responded",
+            status: 500,
+          },
+        },
+        {
+          destination: "audit",
+          delivered: 1,
+          failed: 0,
+          retried: 0,
+          pending: 0,
+          retrying: 0,
+          nextAttemptAt: null,
+          lastAttempt: {
+            at: DateTime.makeUnsafe(noon),
+            durationMillis: 130,
+            outcome: "Responded",
+            status: 204,
+          },
+        },
       ]);
+      expect(day.retryingMore).toBe(false);
       // All three attempts took between 100 and 150 ms.
       expect(day.responseMillis?.median).toBeGreaterThan(100);
       expect(day.responseMillis?.p95).toBeLessThanOrEqual(150);
@@ -170,10 +211,26 @@ describe("Activity on SQLite", () => {
             delivered: 1,
             failed: 0,
             retried: 2,
+            pending: 0,
+            retrying: 0,
           },
         ]);
         expect(day.destinations).toEqual([
-          { destination: "billing", delivered: 1, failed: 0, retried: 2 },
+          {
+            destination: "billing",
+            delivered: 1,
+            failed: 0,
+            retried: 2,
+            pending: 0,
+            retrying: 0,
+            nextAttemptAt: null,
+            lastAttempt: {
+              at: DateTime.makeUnsafe(noon + 4 * 60_000),
+              durationMillis: 2000,
+              outcome: "Responded",
+              status: 200,
+            },
+          },
         ]);
         expect(day.steps.find((step) => step.retried > 0)).toMatchObject({
           retried: 2,
@@ -213,15 +270,18 @@ describe("Activity on SQLite", () => {
         const day = yield* activity.over("24h");
 
         expect(
-          day.destinations.map(({ destination, failed, retried }) => ({
-            destination,
-            failed,
-            retried,
-          })),
+          day.destinations.map(
+            ({ destination, failed, retried, retrying }) => ({
+              destination,
+              failed,
+              retried,
+              retrying,
+            }),
+          ),
         ).toEqual([
-          { destination: "crm", failed: 1, retried: 2 },
-          { destination: "billing", failed: 0, retried: 1 },
-          { destination: "audit", failed: 0, retried: 0 },
+          { destination: "crm", failed: 1, retried: 2, retrying: 0 },
+          { destination: "billing", failed: 0, retried: 1, retrying: 1 },
+          { destination: "audit", failed: 0, retried: 0, retrying: 0 },
         ]);
       }).pipe(
         Effect.provide(
@@ -320,8 +380,214 @@ describe("Activity on SQLite", () => {
           delivered: 0,
           failed: 0,
           retried: 0,
+          pending: 0,
+          retrying: 0,
         },
       ]);
     }).pipe(Effect.provide(TestLayer)),
+  );
+  it.effect(
+    "a destination that is down says how many deliveries are retrying, when the next attempt is, and what it last answered, whatever the window",
+    () =>
+      Effect.gen(function* () {
+        const activity = yield* ActivityOverview;
+        yield* TestClock.setTime(noon);
+        const first = yield* receive("stripe", billing, audit);
+        yield* settle(first.deliveries[0], 503, 15);
+        yield* settle(first.deliveries[1], 200, 10);
+        yield* TestClock.adjust("10 minutes");
+        const second = yield* receive("stripe", billing);
+        yield* settle(second.deliveries[0], 503, 25);
+
+        const now = yield* activity.over("1h");
+        const billingNow = now.destinations.find(
+          (each) => each.destination === "billing",
+        );
+        expect(billingNow).toMatchObject({
+          pending: 2,
+          retrying: 2,
+          retried: 2,
+          lastAttempt: {
+            at: DateTime.makeUnsafe(noon + 10 * 60_000),
+            durationMillis: 25,
+            outcome: "Responded",
+            status: 503,
+          },
+        });
+        // The first waits from noon, the second from ten minutes after:
+        // the first is tried again first, three hours on and jittered.
+        const next = billingNow?.nextAttemptAt;
+        expect(next).not.toBeNull();
+        expect(
+          next === null || next === undefined
+            ? 0
+            : DateTime.toEpochMillis(next) - noon,
+        ).toBeGreaterThanOrEqual(3 * 3_600_000);
+        // Retrying first: it comes before audit, which is fine.
+        expect(now.destinations.map((each) => each.destination)).toEqual([
+          "billing",
+          "audit",
+        ]);
+
+        // Two hours on, nothing of billing is in the last hour's counts,
+        // and it is still listed, still retrying.
+        yield* TestClock.adjust("2 hours");
+        const later = yield* activity.over("1h");
+        expect(later.destinations).toEqual([
+          expect.objectContaining({
+            destination: "billing",
+            delivered: 0,
+            failed: 0,
+            retried: 0,
+            retrying: 2,
+          }),
+        ]);
+        // So is stripe, whose deliveries they are.
+        expect(later.sources).toEqual([
+          expect.objectContaining({
+            source: "stripe",
+            received: 0,
+            pending: 2,
+            retrying: 2,
+          }),
+        ]);
+      }).pipe(Effect.provide(testLayerWith([Duration.hours(3)]))),
+  );
+
+  it.effect(
+    "counts retrying among only the pending deliveries it was asked to read, and says there were more",
+    () =>
+      Effect.gen(function* () {
+        const repository = yield* DeliveryRepository;
+        yield* TestClock.setTime(noon);
+        const first = yield* receive("stripe", billing);
+        yield* settle(first.deliveries[0], 503, 15);
+        yield* receive("stripe", billing);
+        yield* receive("stripe", billing);
+
+        const all = yield* repository.pendingByDestination(10);
+        expect(all.more).toBe(false);
+        expect(all.rows).toEqual([
+          expect.objectContaining({
+            destination: "billing",
+            source: "stripe",
+            pending: 3,
+            retrying: 1,
+          }),
+        ]);
+        // The two not yet tried are due now, before the retry: read only
+        // them, and nothing retrying is counted, with more to read.
+        const two = yield* repository.pendingByDestination(2);
+        expect(two.more).toBe(true);
+        expect(two.rows).toEqual([
+          {
+            destination: "billing",
+            source: "stripe",
+            pending: 2,
+            retrying: 0,
+            nextAttemptAt: null,
+          },
+        ]);
+      }).pipe(Effect.provide(testLayerWith([Duration.hours(3)]))),
+  );
+  it.effect(
+    "a destination's last answer is its latest attempt, though an older delivery's: one tried again after a newer one was delivered",
+    () =>
+      Effect.gen(function* () {
+        const activity = yield* ActivityOverview;
+        yield* TestClock.setTime(noon);
+        const older = yield* receive("stripe", billing);
+        yield* settle(older.deliveries[0], 503, 15);
+        yield* TestClock.adjust("30 seconds");
+        const newer = yield* receive("stripe", billing);
+        yield* settle(newer.deliveries[0], 200, 10);
+        // Past its wait: the older one is tried again, and refused again.
+        yield* TestClock.adjust("2 minutes");
+        yield* settle(older.deliveries[0], 503, 20);
+
+        const day = yield* activity.over("24h");
+        expect(day.destinations).toEqual([
+          expect.objectContaining({
+            destination: "billing",
+            delivered: 1,
+            pending: 1,
+            retrying: 1,
+            lastAttempt: {
+              at: DateTime.makeUnsafe(noon + 150_000),
+              durationMillis: 20,
+              outcome: "Responded",
+              status: 503,
+            },
+          }),
+        ]);
+      }).pipe(
+        Effect.provide(
+          testLayerWith([Duration.minutes(1), Duration.minutes(30)]),
+        ),
+      ),
+  );
+
+  it.effect(
+    "a destination that answers again says so on the first delivery tried again, before the newest one is",
+    () =>
+      Effect.gen(function* () {
+        const activity = yield* ActivityOverview;
+        yield* TestClock.setTime(noon);
+        const older = yield* receive("stripe", billing);
+        yield* settle(older.deliveries[0], 503, 15);
+        yield* TestClock.adjust("30 seconds");
+        const newer = yield* receive("stripe", billing);
+        yield* settle(newer.deliveries[0], 503, 15);
+        // The older one's wait is over first, and it is delivered; the
+        // newer one still waits.
+        yield* TestClock.adjust("70 seconds");
+        yield* settle(older.deliveries[0], 200, 9);
+
+        const day = yield* activity.over("24h");
+        expect(day.destinations).toEqual([
+          expect.objectContaining({
+            destination: "billing",
+            delivered: 1,
+            pending: 1,
+            retrying: 1,
+            lastAttempt: {
+              at: DateTime.makeUnsafe(noon + 100_000),
+              durationMillis: 9,
+              outcome: "Responded",
+              status: 200,
+            },
+          }),
+        ]);
+      }).pipe(
+        Effect.provide(
+          testLayerWith([Duration.minutes(1), Duration.minutes(30)]),
+        ),
+      ),
+  );
+  it.effect(
+    "an attempt that started earlier, though recorded later, is not the last answer",
+    () =>
+      Effect.gen(function* () {
+        const activity = yield* ActivityOverview;
+        yield* TestClock.setTime(noon + 60_000);
+        const quick = yield* receive("stripe", billing);
+        const slow = yield* receive("stripe", billing);
+        yield* settle(quick.deliveries[0], 200, 5);
+        // Started a minute before, and took that long to fail.
+        yield* settle(
+          slow.deliveries[0],
+          500,
+          60_000,
+          DateTime.makeUnsafe(noon),
+        );
+
+        const day = yield* activity.over("24h");
+        expect(day.destinations[0]?.lastAttempt).toEqual({
+          at: DateTime.makeUnsafe(noon + 60_000),
+          durationMillis: 5,
+          outcome: "Responded",
+          status: 200,
+        });
+      }).pipe(Effect.provide(NoRetries)),
   );
 });

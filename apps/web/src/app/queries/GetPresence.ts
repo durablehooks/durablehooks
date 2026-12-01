@@ -5,7 +5,7 @@
  *
  * Asking wakes the environment's object, so it is asked only for the
  * environment shown and for those the directory says a machine has linked
- * (`EnvironmentBar.ts`), never for every environment. Presence is not in
+ * (`EnvironmentShell.ts`), never for every environment. Presence is not in
  * the change log, but the environment shown is read again the moment its
  * watcher hears `ListenerChanged` (`EnvironmentPage`'s `ReadAgain`
  * invalidates this entry). It is also read every half minute, pushed or

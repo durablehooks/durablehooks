@@ -62,7 +62,7 @@ export const press = (page: Chrome.Page, words: string) =>
     )
     .pipe(Effect.asVoid);
 
-/** Opens the account menu at the end of the dashboard's top bar, and signs out. */
+/** Opens the account menu at the foot of the dashboard's sidebar, and signs out. */
 export const signOut = (page: Chrome.Page) =>
   Effect.gen(function* () {
     yield* page.shows("[data-menu=account] button");

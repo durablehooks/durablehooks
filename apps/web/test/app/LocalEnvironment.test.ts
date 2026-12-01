@@ -16,10 +16,10 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { Effect, Schema } from "effect";
 import {
-  EnvironmentBarMessage,
-  EnvironmentBarNoDeps,
+  EnvironmentShellMessage,
+  EnvironmentShellNoDeps,
   OpenLocal,
-} from "../../src/app/components/EnvironmentBar.ts";
+} from "../../src/app/components/EnvironmentShell.ts";
 import * as Local from "../../src/app/domain/Local.ts";
 import { Viewer } from "../../src/app/domain/Viewer.ts";
 import { OverviewPageNoDeps } from "../../src/app/pages/overview/OverviewPage.ts";
@@ -399,16 +399,22 @@ describe("the environment menu", () => {
     members?: ReadonlyArray<typeof tomas>,
   ) =>
     Effect.map(
-      HtmlScene.make(EnvironmentBarNoDeps, {
+      HtmlScene.make(EnvironmentShellNoDeps, {
         environmentId,
         viewer: signedIn,
         places: [{ workspace: workspace(), environments }],
         now,
         held: false,
+        path: "/env",
       }),
       (s) =>
         s.given(
-          { menu: "environments", findError: null, localError: null },
+          {
+            menu: "environments",
+            findError: null,
+            localError: null,
+            navOpenAt: null,
+          },
           {
             presence: answers.map((answer) => ({
               args: {
@@ -515,12 +521,13 @@ describe("the bar's status", () => {
     shown: string,
     environments: ReadonlyArray<ReturnType<typeof environment>>,
   ) =>
-    HtmlScene.make(EnvironmentBarNoDeps, {
+    HtmlScene.make(EnvironmentShellNoDeps, {
       environmentId: EnvironmentId.EnvironmentId.make(shown),
       viewer: signedIn,
       places: [{ workspace: workspace(), environments }],
       now,
       held: false,
+      path: "/env",
     });
   const status = HtmlLocator.role("status");
 
@@ -557,12 +564,13 @@ describe("the bar's status", () => {
 
   it.effect("with sign-in off: the stack's environment is the local one", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(EnvironmentBarNoDeps, {
+      const s = yield* HtmlScene.make(EnvironmentShellNoDeps, {
         environmentId: EnvironmentId.local,
         viewer: Viewer.Local(),
         places: [],
         now,
         held: false,
+        path: "/env",
       });
       s.loaded(
         "presence",
@@ -577,15 +585,18 @@ describe("the bar's status", () => {
 describe("picking it before it exists", () => {
   it.effect("makes it, for this workspace, and opens it", () =>
     Effect.gen(function* () {
-      const story = yield* Story.make(EnvironmentBarNoDeps, {
+      const story = yield* Story.make(EnvironmentShellNoDeps, {
         environmentId,
         viewer: signedIn,
         places: [{ workspace: workspace(), environments: [production] }],
         now,
         held: false,
+        path: "/env",
       });
       story.keepPending("presence");
-      story.send(EnvironmentBarMessage.PickedNewLocal()).expectExact(OpenLocal);
+      story
+        .send(EnvironmentShellMessage.PickedNewLocal())
+        .expectExact(OpenLocal);
       expect(story.pending[0]?.command.args).toEqual({
         workspaceId: workspace().id,
       });
@@ -593,7 +604,7 @@ describe("picking it before it exists", () => {
       story
         .resolve(
           OpenLocal,
-          EnvironmentBarMessage.OpenedLocal({
+          EnvironmentShellMessage.OpenedLocal({
             environmentId: EnvironmentId.EnvironmentId.make(mineId),
           }),
         )
@@ -615,23 +626,27 @@ describe("picking it before it exists", () => {
         places: [{ workspace: workspace(), environments: [production] }],
         now,
         held: false,
+        path: "/env",
       };
-      const story = yield* Story.make(EnvironmentBarNoDeps, props);
+      const story = yield* Story.make(EnvironmentShellNoDeps, props);
       story.keepPending("presence");
-      story.send(EnvironmentBarMessage.PickedNewLocal()).expectExact(OpenLocal);
+      story
+        .send(EnvironmentShellMessage.PickedNewLocal())
+        .expectExact(OpenLocal);
       story.resolve(
         OpenLocal,
-        EnvironmentBarMessage.FailedOpenLocal({
+        EnvironmentShellMessage.FailedOpenLocal({
           message: "Nothing answered. Try again.",
         }),
       );
       expect(story.model.localError).toBe("Nothing answered. Try again.");
 
-      const s = yield* HtmlScene.make(EnvironmentBarNoDeps, props);
+      const s = yield* HtmlScene.make(EnvironmentShellNoDeps, props);
       s.given({
         menu: null,
         findError: null,
         localError: story.model.localError,
+        navOpenAt: null,
       });
       s.keepPending("presence");
       s.expect(HtmlLocator.role("alert")).toHaveText(
@@ -680,7 +695,7 @@ describe("the Overview of a local environment", () => {
   it.effect("waits for presence before it says anything of the machine", () =>
     Effect.gen(function* () {
       const s = yield* open(hosted);
-      s.loaded("activity", empty).loaded("failed", { items: [], next: null });
+      s.loaded("activity", empty);
       s.expect(Locator.attr("data-slot", "loading")).toExist();
       s.expect(steps).toBeAbsent();
       s.keepPending("presence").keepPending("routing");
@@ -693,7 +708,6 @@ describe("the Overview of a local environment", () => {
       Effect.gen(function* () {
         const s = yield* open(hosted);
         s.loaded("activity", empty)
-          .loaded("failed", { items: [], next: null })
           .loaded("presence", presence(null))
           .loaded("routing", routing({ destinations: {}, connections: [] }));
 
@@ -726,7 +740,6 @@ describe("the Overview of a local environment", () => {
     Effect.gen(function* () {
       const s = yield* open(hosted);
       s.loaded("activity", empty)
-        .loaded("failed", { items: [], next: null })
         .loaded("presence", presence(null))
         .loaded("routing", viaListen);
 
@@ -749,7 +762,6 @@ describe("the Overview of a local environment", () => {
       Effect.gen(function* () {
         const s = yield* open(hosted);
         s.loaded("activity", activity())
-          .loaded("failed", { items: [], next: null })
           .loaded("presence", presence(null))
           .loaded("routing", viaListen);
         s.expect(steps).toExist();
@@ -766,7 +778,6 @@ describe("the Overview of a local environment", () => {
           machine: mine({ machine }).machine,
         });
         s.loaded("activity", activity())
-          .loaded("failed", { items: [], next: null })
           .loaded("presence", presence(null))
           .loaded("routing", viaListen);
         s.expect(Locator.text("Your machine is not connected")).toExist();
@@ -786,7 +797,6 @@ describe("the Overview of a local environment", () => {
     Effect.gen(function* () {
       const s = yield* open(hosted);
       s.loaded("activity", empty)
-        .loaded("failed", { items: [], next: null })
         .loaded("presence", presence({ machine: "desk", online: true }))
         .loaded("routing", viaListen);
       s.expect(steps).toBeAbsent();
@@ -803,7 +813,6 @@ describe("the Overview of a local environment", () => {
           EnvironmentId.local,
         );
         s.loaded("activity", empty)
-          .loaded("failed", { items: [], next: null })
           .loaded("presence", presence(null))
           .loaded("routing", routing({ destinations: {}, connections: [] }));
         s.expect(Locator.text("Send through dh listen")).toExist();
@@ -832,7 +841,6 @@ describe("the Overview of a local environment", () => {
         );
         open1
           .loaded("activity", empty)
-          .loaded("failed", { items: [], next: null })
           .loaded("presence", presence(null))
           .loaded("routing", direct);
         open1.expect(Locator.text("Send through dh listen")).toBeAbsent();
@@ -847,7 +855,6 @@ describe("the Overview of a local environment", () => {
         });
         open2
           .loaded("activity", activity())
-          .loaded("failed", { items: [], next: null })
           .loaded("presence", presence(null))
           .loaded("routing", direct);
         open2
@@ -862,10 +869,7 @@ describe("the Overview of a local environment", () => {
           { signIn: false, slug: "local", machine: null, api: null },
           EnvironmentId.local,
         );
-        open3
-          .loaded("activity", empty)
-          .loaded("failed", { items: [], next: null })
-          .loaded("presence", presence(null));
+        open3.loaded("activity", empty).loaded("presence", presence(null));
         open3.expect(Locator.text("Send through dh listen")).toBeAbsent();
         open3.expect(steps).toBeAbsent();
         open3.expect(Locator.text("Send your first webhook")).toBeAbsent();

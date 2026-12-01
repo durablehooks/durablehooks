@@ -12,24 +12,29 @@ import {
   CanaryTarget,
 } from "@durablehooks/api/Canary";
 import { it } from "@durablehooks/testing/it";
-import { Component } from "@effect/ui";
+import { Component, Router } from "@effect/ui";
+import { HtmlCommand } from "@effect/ui/html";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { DateTime, Effect } from "effect";
+import { Filter, FilterEvents } from "#ui/filter";
 import * as Canary from "../../src/admin/domain/Canary.ts";
 import {
+  CanaryEventPage,
+  CanaryEventPageEvents,
   CanaryEventPageNoDeps,
   headline,
 } from "../../src/admin/pages/canary/CanaryEventPage.ts";
 import {
   CanaryPageMessage,
   CanaryPageNoDeps,
-  ReadCanaryAgain,
   RunCanary,
 } from "../../src/admin/pages/canary/CanaryPage.ts";
+import { ReadCanaryAgain } from "../../src/admin/pages/canary/CanaryShared.ts";
 import { CanaryTag, LogTag } from "../../src/admin/queries/tags.ts";
 import { AdminRoute, type CanaryListVerdict } from "../../src/admin/routes.ts";
 import * as Failure from "../../src/admin/services/Failure.ts";
+import { chip, chipLabels, choicesOf } from "../ui/chips.ts";
 import {
   allRight,
   eventId,
@@ -53,6 +58,7 @@ const list = (
     scenario?: string;
     verdict?: CanaryListVerdict;
     before?: ReturnType<typeof eventId>;
+    event?: ReturnType<typeof eventId>;
   } = {},
 ) =>
   HtmlScene.make(CanaryPageNoDeps, {
@@ -164,10 +170,10 @@ describe("CanaryPage", () => {
           ),
         ).toHaveAttribute("href", "/canary?scenario=retry");
 
-        // The wrong events, each to its own screen.
+        // The wrong events, each opening beside the list.
         s.expect(HtmlLocator.role("link", { name: "1h ago" })).toHaveAttribute(
           "href",
-          `/canary/events/${eventId(1)}`,
+          `/canary?event=${eventId(1)}`,
         );
         s.expect(Locator.text("Attempt 3 arrived 94 s late")).toExist();
         s.expect(Locator.text("Attempt 2 arrived before its wait")).toExist();
@@ -313,28 +319,51 @@ describe("CanaryPage", () => {
       s.loaded("report", reading(report()));
       s.loaded("events", { events: [summary(1)], next: null });
 
-      const verdict = HtmlLocator.role("group", { name: "Verdict" });
-      s.expect(verdict).toExist();
-      s.expect(HtmlLocator.role("link", { name: "Wrong" })).toHaveAttribute(
-        "aria-current",
-        "true",
-      );
-      const filters = HtmlLocator.role("group", { name: "Filters" });
-      for (const [name, address] of [
-        ["Wrong", "/canary?scenario=retry"],
-        ["Open", "/canary?scenario=retry&verdict=open"],
-        ["Right", "/canary?scenario=retry&verdict=right"],
-        ["All", "/canary?scenario=retry&verdict=all"],
-        ["Every scenario", "/canary"],
-        ["steady", "/canary?scenario=steady"],
-      ] as const) {
-        s.expect(
-          Locator.inside(filters, HtmlLocator.role("link", { name })),
-        ).toHaveAttribute("href", address);
-      }
-      s.expect(
-        Locator.inside(filters, HtmlLocator.role("link", { name: "retry" })),
-      ).toHaveAttribute("aria-current", "true");
+      s.expect(HtmlLocator.role("group", { name: "Filters" })).toExist();
+      expect(chipLabels(s)).toEqual(["Verdict", "Scenario"]);
+      // Wrong is the list's default, so its chip is quiet at it.
+      expect(chip(s, "verdict")).toMatchObject({
+        value: "wrong",
+        defaultValue: "wrong",
+      });
+      expect(choicesOf(chip(s, "verdict"))).toEqual([
+        "Wrong",
+        "Open",
+        "Right",
+        "All",
+      ]);
+      expect(chip(s, "scenario")?.value).toBe("retry");
+      expect(choicesOf(chip(s, "scenario"))[0]).toBe("Every scenario");
+      expect(choicesOf(chip(s, "scenario"))).toContain("steady");
+
+      // A verdict picked lists from the newest; the default leaves the address.
+      s.childEmit(
+        Filter,
+        "verdict",
+        FilterEvents.Picked({ value: "open" }),
+      ).expectExact(Router.PatchSearch);
+      expect(s.pending[0]?.command.args).toMatchObject({
+        patch: { verdict: "open", before: undefined },
+      });
+      s.resolve(Router.PatchSearch, "navigated");
+      s.childEmit(
+        Filter,
+        "verdict",
+        FilterEvents.Picked({ value: "wrong" }),
+      ).expectExact(Router.PatchSearch);
+      expect(s.pending[0]?.command.args).toMatchObject({
+        patch: { verdict: undefined },
+      });
+      s.resolve(Router.PatchSearch, "navigated");
+      s.childEmit(
+        Filter,
+        "scenario",
+        FilterEvents.Picked({ value: "" }),
+      ).expectExact(Router.PatchSearch);
+      expect(s.pending[0]?.command.args).toMatchObject({
+        patch: { scenario: undefined, before: undefined },
+      });
+      s.resolve(Router.PatchSearch, "navigated");
       expect(s.queryInfo.find((info) => info.name === "events")?.args).toEqual({
         scenario: "retry",
         verdict: "wrong",
@@ -600,6 +629,7 @@ describe("CanaryEventPage", () => {
     HtmlScene.make(CanaryEventPageNoDeps, {
       route: AdminRoute.CanaryEvent({ params: { eventId: id } }),
       now,
+      layout: "page",
     });
 
   it.effect(
@@ -977,6 +1007,137 @@ describe("Failure, of the canary", () => {
             message: "The service could not be reached. Try again.",
           }).message,
         ).toBe("The service could not be reached. Try again.");
+      }),
+  );
+});
+
+describe("an event beside the Canary screen", () => {
+  const events = {
+    events: [summary(1), summary(2, { scenario: "steady" })],
+    next: null,
+  };
+  const link = (n: number) =>
+    Locator.inside(
+      HtmlLocator.role("row", {
+        name: n === 1 ? /retry/ : /steady/,
+      }),
+      Locator.attr("data-slot", "row-link"),
+    );
+  const panel = HtmlLocator.role("complementary", { name: "The event" });
+
+  it.effect(
+    "a row's click opens its event beside the list; J moves, Esc closes",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* list();
+        s.loaded("report", reading(report()));
+        s.loaded("events", events);
+        s.expect(panel).toBeAbsent();
+        s.expect(link(1)).toHaveAttribute(
+          "href",
+          `/canary?event=${eventId(1)}`,
+        );
+        s.click(link(1)).expectExact(Router.PatchSearch);
+        expect(s.pending[0]?.command.args).toMatchObject({
+          patch: { event: eventId(1) },
+          history: "push",
+        });
+        s.resolve(Router.PatchSearch, "navigated");
+
+        const opened = yield* list({ event: eventId(1) });
+        opened.loaded("report", reading(report()));
+        opened.loaded("events", events);
+        opened.expect(panel).toExist();
+        opened.expect(link(1)).toHaveAttribute("aria-current", "true");
+        // Another row's click moves the panel in the same step of history,
+        // so Back closes it.
+        opened.click(link(2)).expectExact(Router.PatchSearch);
+        expect(opened.pending[0]?.command.args).toMatchObject({
+          patch: { event: eventId(2) },
+          history: "replace",
+        });
+        opened.resolve(Router.PatchSearch, "navigated");
+        // The events' own read is the list's, whatever is open.
+        expect(
+          opened.current.queryInfo().find((query) => query.name === "events")
+            ?.args,
+        ).toEqual({ scenario: undefined, verdict: "wrong", before: undefined });
+
+        opened.fireDocument("keydown", { key: "j" });
+        expect(opened.pending[0]?.command.args).toMatchObject({
+          ref: { key: `CanaryEventRow[${eventId(2)}]` },
+        });
+        expect(opened.pending[1]?.command.args).toMatchObject({
+          patch: { event: eventId(2) },
+          history: "replace",
+        });
+        opened.resolve(HtmlCommand.Focus, { found: true });
+        opened.resolve(Router.PatchSearch, "navigated");
+
+        opened.childEmit(
+          CanaryEventPage,
+          eventId(1),
+          CanaryEventPageEvents.Closed(),
+        );
+        expect(opened.pending[0]?.command.args).toMatchObject({
+          patch: { event: undefined },
+          history: "push",
+        });
+        opened.resolve(Router.PatchSearch, "navigated");
+        opened.resolve(HtmlCommand.Focus, { found: true });
+        opened.fireDocument("keydown", { key: "Escape" });
+        opened.resolve(Router.PatchSearch, "navigated");
+        opened.resolve(HtmlCommand.Focus, { found: true });
+
+        // An event open on another page: closed here, focus goes back to
+        // the list, never to nothing.
+        const away = yield* list({ event: eventId(9) });
+        away.loaded("report", reading(report()));
+        away.loaded("events", events);
+        away.fireDocument("keydown", { key: "Escape" });
+        expect(away.pending[1]?.command.args).toMatchObject({
+          ref: { key: "CanaryEventsList" },
+        });
+        away.resolve(Router.PatchSearch, "navigated");
+        away.resolve(HtmlCommand.Focus, { found: true });
+      }),
+  );
+
+  it.effect(
+    "the event in the panel: a bar to its own page and a close, a heading under the screen's, its steps' accounts under their names",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(CanaryEventPageNoDeps, {
+          route: AdminRoute.CanaryEvent({ params: { eventId: eventId(1) } }),
+          now,
+          layout: "panel",
+        });
+        s.loaded("report", reading(report()));
+        s.loaded("event", wrongEvent);
+
+        s.expect(HtmlLocator.role("heading", { level: 1 })).toBeAbsent();
+        s.expect(
+          HtmlLocator.role("heading", {
+            level: 2,
+            name: "Attempt 3 arrived 94 s late",
+          }),
+        ).toExist();
+        s.expect(HtmlLocator.role("link", { name: "Canary" })).toBeAbsent();
+        s.expect(
+          HtmlLocator.role("link", { name: "Open on its own page" }),
+        ).toHaveAttribute("href", `/canary/events/${eventId(1)}`);
+        // The three accounts are under each step's name, not in columns.
+        s.expect(Locator.text("Saw at 11:04:52: answered 200")).toExist();
+        expect(
+          String(
+            s.get(HtmlLocator.role("columnheader", { name: "Expected" })).attrs
+              ?.class,
+          ),
+        ).toMatch(/(^| )hidden( |$)/);
+
+        s.click(HtmlLocator.role("button", { name: "Close" })).emitted(
+          CanaryEventPageEvents.Closed(),
+        );
       }),
   );
 });

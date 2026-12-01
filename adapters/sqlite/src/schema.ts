@@ -290,6 +290,24 @@ export const attempts = sqliteTable(
 );
 
 /**
+ * Each destination's latest attempt, whichever of its deliveries it was
+ * of: what the destination last answered, which the overview says. Kept
+ * in the same transaction as the attempt it names, and moved only by one
+ * that started later, so it is one lookup however many deliveries the
+ * destination has, and an older delivery tried again after a newer one is
+ * what it says. A destination tried only before this table was made has
+ * no row until its next attempt (`DeliveryRepository.lastAttemptTo` reads
+ * its newest delivery's instead).
+ */
+export const destinationAttempts = sqliteTable("destination_attempts", {
+  destination: text("destination").primaryKey(),
+  /** The attempt, in `attempts`. */
+  attemptId: text("attempt_id").notNull(),
+  /** When it started. Milliseconds since the Unix epoch. */
+  startedAt: integer("started_at").notNull(),
+});
+
+/**
  * How many requests each source sent in each five-minute slot, and their
  * verdicts. A row is added to in the same transaction as the request it
  * counts.

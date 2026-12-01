@@ -11,8 +11,9 @@
  * and its lane says it was delivered after a replay. The
  * Deliveries list replays the failed deliveries its destination and time
  * name, once the person has confirmed how many and where. The counts
- * beside the Deliveries tab and the Failed filter are of what is failed
- * now: once a replay delivers them, neither counts them.
+ * beside Deliveries in the sidebar and on the State filter, set to Failed,
+ * are of what is failed now: once a replay delivers them, neither counts
+ * them.
  *
  * The stacks these journeys run on retry twice, a second apart
  * (`DURABLEHOOKS_RETRY_SECONDS`), so an app that is down fails a delivery
@@ -44,11 +45,14 @@ const DeliveryDetail = Schema.fromJsonString(
   }),
 );
 
-/** Every link on the page, by the text a person reads on it. */
+/**
+ * Every link and filter on the page, by the text a person reads on it: a
+ * filter reads as its name and its choice, "State Failed 2".
+ */
 const links = (page: Chrome.Page) =>
   Effect.flatMap(
     page.evaluate(
-      `[...document.querySelectorAll("a")].map((each) => each.textContent.replace(/\\s+/g, " ").trim())`,
+      `[...document.querySelectorAll("a, [role=combobox]")].map((each) => each.textContent.replace(/\\s+/g, " ").trim())`,
     ),
     Schema.decodeUnknownEffect(Schema.Array(Schema.String)),
   );
@@ -64,9 +68,9 @@ const linksShow = (
     { what, within: "20 seconds", every: "250 millis" },
   );
 
-/** A count beside the Deliveries tab or the Failed filter. */
+/** A count beside Deliveries in the sidebar or on the State filter. */
 const counted = (text: string) =>
-  /^(Deliveries \d+\+? failed|Failed \d+\+?)$/.test(text);
+  /^(Deliveries \d+\+? failed|State Failed \d+\+?)$/.test(text);
 
 /**
  * An environment whose routing sends `source` to one receiver of Acme's,
@@ -192,14 +196,17 @@ inChrome(
       yield* down.acme.script(down.receiver, { status: 200 });
 
       const page = yield* Chrome.launch(chromePath);
-      yield* page.navigate(`${down.dashboard}/deliveries?destination=app`);
+      yield* page.navigate(
+        `${down.dashboard}/deliveries?destination=app&status=failed`,
+      );
       yield* page.says("Replay 2 failed", "20 seconds");
-      // Both are failed now: the tab and the filter count them.
+      // Both are failed now: the sidebar and the filter count them.
       yield* linksShow(
         page,
-        "the tab and the filter to count two failed",
+        "the sidebar and the filter to count two failed",
         (texts) =>
-          texts.includes("Deliveries 2 failed") && texts.includes("Failed 2"),
+          texts.includes("Deliveries 2 failed") &&
+          texts.includes("State Failed 2"),
       );
       yield* press(page, "Replay 2 failed");
       yield* page.says("Replay 2 failed deliveries to app?");
@@ -229,14 +236,14 @@ inChrome(
           every: "250 millis",
         },
       );
-      // Delivered, they are failed no longer: neither the tab nor the
+      // Delivered, they are failed no longer: neither the sidebar nor the
       // filter counts them.
       yield* linksShow(
         page,
-        "the tab and the filter to count nothing failed",
+        "the sidebar and the filter to count nothing failed",
         (texts) =>
           texts.includes("Deliveries") &&
-          texts.includes("Failed") &&
+          texts.includes("State Failed") &&
           !texts.some(counted),
       );
     }),

@@ -491,8 +491,10 @@ Inside `apps/web/src`:
 ```
 ui/        the component library: one file per component, imported as
            `#ui/<name>`. Presentational only: it knows nothing of webhooks
-lib/       `cn`, which every class is written through (`#lib/cn`), and
-           `format`, how numbers and times are written (`#lib/format`)
+lib/       `cn`, which every class is written through (`#lib/cn`),
+           `format`, how numbers and times are written (`#lib/format`),
+           and `selection`, which row of a list J and K move to
+           (`#lib/selection`)
 styles/    `tokens.css` (the colours, radii and shadows) and `main.css`
            (Tailwind, themed from the tokens): the one stylesheet
 app/       the dashboard, a single-page app on the API contract
@@ -525,11 +527,84 @@ changed, and `WebAuthn`, the browser's passkey sheet), and `Analytics`,
 product analytics (below); `domain/` pure helpers (`WatchRules.ts` is what the socket's
 frames and closes lead to, and every timing of how fresh the screens are
 kept; `Local.ts` is whose a local environment is, how its machine stands,
-and every command the Overview prints to connect one); `components/` what
-screens share that knows about webhooks (a delivery's status, a list's
-filter, `ConnectMachine.ts`'s steps);
+and every command the Overview prints to connect one;
+`DestinationHealth.ts` how a destination stands on the Overview, below);
+`components/` what
+screens share that knows about webhooks (a delivery's status,
+`ConnectMachine.ts`'s steps, and `EnvironmentShell.ts`, the
+frame around an environment's screens);
 `routes.ts` every address. A command lives in the file of the screen that
 runs it.
+
+An environment's screens are drawn in one frame (`EnvironmentPage.ts`, on
+`#ui/sidebar`): a sidebar down the left, with the mark and the workspace
+and environment switchers at its top (and under them how a local
+environment's machine stands), the screens (Overview, Requests,
+Deliveries with what is failed now, Connections), and at its foot
+Settings, Docs and the account menu; and over the content a thin strip,
+with the find-a-request box at its start and the screen's "Live" at its
+end. `EnvironmentShell.ts` keeps the menus, the find box and the folded
+sidebar's state, and takes the links, the "Live" and the screen from the
+page in slots, since the page knows the route and reads the counts.
+Below `md` the sidebar folds into a bar across the top: the mark, the
+switchers and the machine's status stay, and the rest opens under its
+menu button, closing at the next address. Screens beside the sidebar run
+the content's width (`Page`'s `width: "full"`); Settings keeps a readable
+width (`"readable"`). `Page` with no width is the centred column, for a
+screen with the window to itself; no screen uses it today (the way in is
+drawn with `#ui/centered`).
+
+The Overview (`pages/overview/OverviewPage.ts`) says what is wrong
+first: a banner (`#ui/attention`, `AttentionBanner`, which an issue will
+be one more action of) for each destination that needs a person, by
+`domain/DestinationHealth.ts`'s rule: **Failing** (deliveries retrying,
+its last attempt not a success), then **Failed** (deliveries failed in
+the window); more than two are one banner. Each says what it last
+answered, how many wait and when the next attempt is, and links to the
+Deliveries list narrowed to it and `pending` or `failed`. A source with no
+secret, or failing every check, has its banner between the two. Delivered
+is a share of everything settled in the window and everything pending now,
+never 100% while something waits; Failed says how many are retrying. The
+chart's series are the counts' (delivered, failed by slot): they cannot
+say what is retrying per slot, so it draws none. Destinations and Sources
+are health tables: a destination's state, last answer, next try and
+delivered of its total; a source's count, its verification (Not
+verified · Set up, Verified, Held N, No secret, Not in routing) and its
+share delivered. What a destination waits on comes from the activity's
+`retrying`, `nextAttemptAt` and `lastAttempt` (docs/definition.md,
+"Counts"); routing is read for each destination's host.
+
+Requests and Deliveries open a row's request in a panel beside the list
+(`#ui/split`), so a person reads one and stays where they were. The panel
+is `pages/requests/RequestPage.ts` itself, drawn with `layout: "panel"`:
+the same queries, Commands, keys, `data-slot`s and rules as the request's
+own page (`layout: "page"`, at `Request`, which stays for links, sharing
+and "Open on its own page"), laid out narrower: a bar with the
+identifier, its own page and a close (which it emits as `Closed`), then
+a compact head, and the same timeline, what is chosen on it (the Verify
+stage's detail whole, Test a secret included) and the body and headers.
+Which request is open is the list's address (`request` in the search of
+both routes), so a link opens both, Back closes it, and paging and
+filters keep it; the list's own read leaves it out (`listArgs`), and
+`EnvironmentPage` keys a screen by its path, so opening, moving and
+closing the panel read only that request (`GetRequest`, `GetTimeline`,
+under the same tags and `requestOwn` as the page) and never the list
+again. What is chosen on the panel's timeline is its Model's (`picked`),
+not the address, which is the list's: "Open on its own page" carries it
+as `?step=` or `?attempt=`. The panel is keyed by
+the request, so another row is a fresh one. A row's link keeps the
+list-and-panel address for a new tab, and a plain click opens it with a
+quiet `patchSearch` push (`opensHere` in `#ui/table`; a followed link
+would scroll to the top). J and K (`HtmlSubscription.shortcuts`, so not
+in a field or behind a dialog) move to the next and previous row by
+focusing its link (`HtmlCommand.Focus` on a ref per row: focus scrolls it
+into view and Enter opens it), and move an open panel with it, replacing
+the history entry; Esc closes it, back on its row. A Deliveries row is a
+delivery, so two rows may open one request: the row last moved to or
+opened is the screen's `cursor`, and `#lib/selection` tells them apart.
+From `lg` up the panel sits beside the list and scrolls on its own;
+below, it takes the content's width and the list is hidden until it is
+closed.
 
 Product analytics and errors go to PostHog, from the dashboard only
 (never the site, the docs or the control plane). `App.ts` alone tells the
@@ -554,19 +629,36 @@ it provides `Analytics.none`, as the tests do.
 
 Of signatures (docs/signatures.md, "The dashboard"): a source has a screen
 of its own, `pages/sources/SourcePage.ts` (`/env/:id/sources/:source`,
-under the Connections tab), with a section per thing a person does there,
+under Connections in the sidebar), with a section per thing a person does there,
 each a component that keeps what was done to itself
 (`SecretSection.ts`, `TestEventSection.ts`, `CheckHeldSection.ts`). A
-request's Verify stage has what was the Verification card; Connections has three sections,
-and a destination's signing secret (`connections/DestinationSecret.ts`:
-reveal, roll) and "Verify in your code" (`VerifyInCode.ts`). What a
+request's Verify stage (on its page, and in the panel beside a list) has
+what was the Verification card, Test a secret included (`TrySecret.ts`).
+Connections (`pages/connections/ConnectionsPage.ts`) leads with routing:
+**Where webhooks go**, a map drawn with `#ui/route-map` (each source,
+each destination, a line per connection; its sides and words in
+`domain/RoutingMap.ts`), each source with its day's count and its
+standing (`SourceSetup.standing`, which the Overview's table says too),
+each destination with its health, read off the day's activity
+(`GetActivity`, `domain/DestinationHealth.ts`, the Overview's rule and
+words, drawn by `components/Health.ts` in both), a route to one that
+needs a person red and dashed; then the Sources and Destinations tables,
+each row's state with what puts it right beside it. A source that sent
+webhooks and that routing does not name is on the map, faint, and both
+offer **Add to config** (`connections/AddToConfig.ts`: the line to add
+and `dh apply`, from `domain/RoutingCommands.ts`). A destination's row
+holds its signing secret (`connections/DestinationSecret.ts`: reveal,
+roll), and under the table, folded, "Verify in your code"
+(`VerifyInCode.ts`, with what a delivery carries and a link to the docs
+page that shows the same snippets). What a
 verdict is said as is `domain/Verdict.ts` (the mark, the headline, each
 step, the reason and what to do), what a source is said as and the steps
 that connect its provider `domain/SourceSetup.ts`, what checking again did
 `domain/CheckAgain.ts`, the choices of how long to keep a rolled secret
 `domain/Rolling.ts`, the snippets `domain/VerifySnippets.ts` (which the
-public docs show word for word), and every command printed about
-signatures `domain/SignatureCommands.ts`. `components/Verification.ts`
+public docs show word for word), every command printed about
+signatures `domain/SignatureCommands.ts`, and about routing
+`domain/RoutingCommands.ts`. `components/Verification.ts`
 draws a verdict's mark and a check's steps; `components/Copyable.ts` a
 command to copy. Reads of a source's state, a request's verdict and the
 secrets (`GetSources`, `ListSecrets`) carry `VerificationTag`, which a
@@ -579,8 +671,9 @@ A request's page is led by its timeline (docs/timeline.md):
 secret; Route: where routing sent it) or an attempt's
 (`components/AttemptDetail.ts`, with Replay for its delivery), then the
 body and headers. What is chosen is in the address (`?step=`,
-`?attempt=`, set with `Router.patchSearch`, history replaced); nothing
-chosen is `Timeline.choiceOf`'s default. `GetTimeline` carries
+`?attempt=`, set with `Router.patchSearch`, history replaced), or in the
+panel beside a list its own Model's (`pickedOf`); nothing chosen is
+`Timeline.choiceOf`'s default. `GetTimeline` carries
 `RequestTag`, and a change about this request reads its entry
 (`requestOwn`); `GetAttempt` is read only for the
 attempt chosen, `ListMembers` only to name a member who replayed or
@@ -665,9 +758,26 @@ again (`ReadMethodsAgain`, which invalidates `SignInMethodsTag`).
 Inside the control plane (`src/admin`): laid out as the dashboard is.
 `App.ts` asks who is looking (`GetViewer`, `GET /v1/operator`) and shows
 the way in, the way out for an account that is not an operator's, or
-`pages/ControlPlane.ts`: the layout (the bar with its find, the tabs,
-sign-out) and the screen the address names. It opens on
-`pages/overview/OverviewPage.ts` at `/`: every tenant's usage over a
+`pages/ControlPlane.ts`: the layout, on the dashboard's `#ui/sidebar`,
+and the screen the address names. The sidebar has the mark with
+"Control plane" in the solid badge at its top, so it is never taken for
+a tenant's dashboard, then the screens in groups (`sections`: Overview;
+Directory, which is Workspaces, People and Sign-up; Service, which is
+Canary, Log, Secrets key and Operators), Settings at its foot, and under
+it the operator's address and Sign out. The strip over the content holds
+the find. Below `md` the sidebar folds as the dashboard's does
+(`navOpenAt`, closed at the next address). Lists, the Overview and detail
+screens run the full width (`Page`'s `"full"`); Sign-up, Secrets key and
+Settings keep a readable one. It opens on
+`pages/overview/OverviewPage.ts` at `/`: first what needs an operator
+(`domain/Attention.ts`: the canary stopped, by `mayHaveStopped`, or with
+scenarios wrong; workspaces among the most failing with at least 10
+failed and 5% of what settled; a canary that cannot be read; reports not
+recorded; environments suspended), each an `AttentionBanner` linking to
+the screen that deals with it, or "Nothing needs attention." once both
+reads have answered and nothing does. It reads the canary's report
+(`GetCanary`) for that alone, apart from usage. Then every tenant's usage
+over a
 window in the address (figures against the window before, a chart, the
 directory's sizes, the busiest and most failing workspaces, storage,
 reports not recorded), from the ledger, a few minutes behind. Usage is
@@ -675,7 +785,7 @@ always a read of its own beside the directory's
 (`queries/GetUsageOverview.ts`, `ListWorkspacesUsage`, `RankWorkspaces`,
 `GetWorkspaceUsage`, `GetEnvironmentUsage`, tagged `UsageTag`, read again
 each minute), so a screen draws from the directory and gains its numbers,
-and says so in one line when they cannot be read. The bar's find reads
+and says so in one line when they cannot be read. The strip's find reads
 what was pasted as `Schema.Redacted`, reads it with `FindQuery.read` (the
 server's own reading), refuses an API key's secret where it was typed, and
 opens anything else at `/find?q=` with only what it was read as
@@ -694,7 +804,7 @@ tenant's passkey exactly what it says of one that did not verify;
 retry where nothing answered), `ReasonDialog` (the question before a
 change: what will and will not happen, the reason the log keeps, and for
 what cannot be undone a word to type before it can be confirmed),
-`Search` (the field that narrows a list, kept in the address), `Marks`
+`Marks`
 (Suspended, Disabled), `Delivery` (a delivery's status and last
 response, said apart from the dashboard's), `History` (a detail
 screen's own rows of the operator log, from `ListLog` narrowed to its
@@ -708,8 +818,8 @@ operator log in words, each action named and never claimed as done, and
 where its target's screen is; `domain/People.ts` "last active", said no
 more precisely than it is known. A list's detail screens are under its
 folder (`workspaces/WorkspacePage.ts`, `people/PersonPage.ts`), an
-environment is `environments/EnvironmentPage.ts`, and `tabOf` in
-`routes.ts` keeps the list's tab current on them. An environment's
+environment is `environments/EnvironmentPage.ts`, and `sidebarItemOf` in
+`routes.ts` keeps the list's item current in the sidebar on them. An environment's
 deliveries are a query of their own (`ListEnvironmentDeliveries`), a page
 at a time and narrowed to a state in the address; the Log's filters
 (operator, action, outcome, target) are in its address too, and paging
@@ -720,8 +830,8 @@ draws without it. What the control plane shares with the dashboard is in the
 component library: `#ui/chart` (with `chartCeiling`), `#ui/trend` (a
 figure's move, an arrow only when it moved), `#ui/gauge` (a share of a
 limit), and `Format.storage`.
-`pages/secrets-key/SecretsKeyPage.ts` is the secrets key's screen (tab
-**Secrets key**, `/secrets-key`): under **Keys in use**, each version the
+`pages/secrets-key/SecretsKeyPage.ts` is the secrets key's screen
+(**Secrets key** in the sidebar, `/secrets-key`): under **Keys in use**, each version the
 environment Worker binds, whether it seals or only reads, and its
 fingerprint, read through one environment (`GetSecretsKeys`, tagged
 `SecretsKeyTag`), with a line saying to compare it with what `bun run
@@ -744,7 +854,14 @@ run, and the status page is where: "Run every scenario" at the top and
 "Send one" on each scenario's row (`RunCanary`, `POST /v1/canary/runs`),
 one run at a time, disabled with no canary; what a run sent is said under
 the title, each event linked to its screen, or why it did not answer. Its
-Model holds only the run in flight and what the last came to.
+Model holds only the run in flight, what the last came to, and the event
+last moved to. An event's row opens it in a panel beside the screen
+(`event` in the address), drawn by `CanaryEventPage` with `layout:
+"panel"` (each step's accounts under its name), with J, K and Esc as on
+the dashboard's Requests; the event keeps its own page. What both screens
+share (`NoCanary`, `ReadCanaryAgain`) is in `CanaryShared.ts`, since the
+list draws the event's screen. Workspaces and People keep their detail
+screens as pages: each is a screen of its own, larger than a panel.
 `domain/Canary.ts` is what they say: the verdict line (a scenario nobody
 ran in the window is "not run", never wrong), when the canary may have
 stopped (five minutes without checking: it checks every minute, while a
@@ -1622,8 +1739,18 @@ site and the dashboard, and the linter holds every file to them.
   a file may be ahead of or behind it. The kit's components are
   controlled: the parent's Model holds whether a menu is open. Where a
   screen has several, wrap one in a small component that keeps that to
-  itself, as `ui/filter.ts` does (the dashboard's lists and the control
-  plane's log both narrow with it).
+  itself, as `ui/filter.ts` does (every filter of every list is one).
+- Every list, in the dashboard and the control plane, is narrowed by the
+  one filter bar, `#ui/filter-bar`: one row that wraps, with its search
+  field first (`FilterSearch`, read when it is sent), then a chip per
+  filter (`Filter` from `#ui/filter`, quiet at its `defaultValue` and
+  filled with a × away from it; `RemovableFilter` for one only a link
+  sets, as the Log's target), then what acts on the whole list
+  (`FilterActions`). Every filter is a chip, never a segmented control or
+  a dropdown of its own: no list has more than four, so there is no
+  "+ Filter". What it narrows by stays in the address: a screen turns a
+  chip's `Picked` into `Router.patchSearch` with `before: undefined` and
+  `history: "push"`, so paging starts again and Back undoes it.
 - Style with Tailwind classes, and write every class inside `cn(...)`:
   `h.div.class(cn("flex items-center gap-2"))`. `cn` settles conflicts, so
   a `class` option overrides a component's own classes, and it is where
@@ -1715,7 +1842,8 @@ site and the dashboard, and the linter holds every file to them.
 3. Write the component in `app/pages/`, in the folder its address names,
    with any command it runs, from the components of `#ui/*`. Export it
    twice: `XPageNoDeps` for tests, and `XPage` with its Layers provided.
-4. Show it from `EnvironmentPage.ts` (inside an environment) or `App.ts`.
+4. Show it from `EnvironmentPage.ts` (inside an environment, and in its
+   `screens` if the sidebar links to it) or `App.ts`.
 5. Test what it shows and asks for in `apps/web/test/app`.
 6. Check it running, as the next recipe says.
 
@@ -1766,15 +1894,17 @@ As "Add a dashboard screen", in `apps/web/src/admin`:
    no question first, since it only sends webhooks into the canary's own
    environment and changes nothing of a tenant's. Nothing that touches a
    tenant, an account or a key is an exception. A list pages with `Pager` from `#ui/listing`, narrows
-   with `Search` (or, by a choice, `Filter` from `#ui/filter`), and says
+   with the filter bar (`#ui/filter-bar`: `FilterSearch` for a fragment,
+   `Filter` chips for a choice), and says
    why it could not be read with `Problem`. A detail screen keeps in its
    Model only which question is open, the server's last error for it and
    what was typed to confirm one; the thing itself stays in the query's
    result. A detail screen of something operators act on shows its
    `History`, which links to the Log narrowed to it (`historyHref`).
-4. Draw it from `pages/ControlPlane.ts`, in the screen switch and, if it
-   has one, in `tabs`; a screen opened from a list goes under that tab in
-   `tabOf`.
+4. Draw it from `pages/ControlPlane.ts`, in the screen switch and, if the
+   sidebar links to it, in a group of `sections` (with its icon in
+   `iconOf`); a screen opened from a list goes under that list's item in
+   `sidebarItemOf`.
 5. Test it in `apps/web/test/admin`, and add its action names to
    `domain/Actions.ts` if it makes new ones.
 
@@ -2304,7 +2434,7 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   `RequestTag` for a change that cannot say whose, or a read about more
   than `WatchRules.requestsNamedAtMost`). Nothing of an environment is read
   before its watcher's stream has begun: `EnvironmentPage` holds its
-  screens, its count and the bar's presence until the watcher says
+  screens, its count and the sidebar's presence until the watcher says
   `Ready` (at most `WatchRules.holdMillis`), marks everything stale while
   nothing shows it (`OpenScreens`), and then shows them, so each query is
   read once and no row written in between is missed. Their first reads
@@ -2332,6 +2462,12 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   `services/Watcher.ts`); keep it so, and add the case to both
   `TailRules.onFrame` and `WatchRules.onFrame`, or the protocol's version
   has to change.
+- **A list that opens a row beside it leaves the open row out of its
+  read.** The open row is in the list's search (`request`, `event`), so a
+  query whose args spread the search would be a new entry, and the list
+  read again, every time a row opens, moves or closes. Give the list's
+  query the search without it (`listArgs`), and test it with the scene's
+  `queryInfo`.
 - **Invalidating a query restarts a read of it in flight.** The cache
   interrupts the fetch and starts another, so a tag invalidated more often
   than its reads take is never read to the end. `EnvironmentPage` asks for
@@ -2346,10 +2482,12 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   invalidates nothing while it is true (`unlessPushed` in
   `queries/tags.ts`), since the change is pushed and read in turn. Give
   a new one the same.
-- **"Live" is said only while the socket is up.** Screens draw it with
-  `Freshness` (`components/Parts.ts`) from the `freshness` prop
-  `EnvironmentPage` passes them, never with `Live` from `#ui/status`
-  directly. A journey that waits for "Live" before it sends a webhook
+- **"Live" is said only while the socket is up.** `EnvironmentPage`
+  draws it in the strip over the Overview and over a list's newest page
+  (`saysFreshness`), with `Freshness` (`components/Parts.ts`), never with
+  `Live` from `#ui/status` directly; an older page of a list says
+  nothing, since nothing changes it. Screens still get the `freshness`
+  prop, for `pushed`. A journey that waits for "Live" before it sends a webhook
   proves the push: then nothing else would show it within a minute.
 - **A Worker that must name another's address is given it by the stack.**
   `alchemy.run.ts` binds the web Worker's `url` into the API Worker
@@ -2635,8 +2773,10 @@ bun alchemy dev --stage dev_<name>`.
   source screen's banner, address and columns carry keys for that reason
   (`SourcePage.ts`); keep them, and key anything new that comes and goes.
 - **Every command the dashboard prints about signatures is in
-  `domain/SignatureCommands.ts`,** as those of connecting a machine are in
-  `domain/Local.ts`, each one `dh` runs today, in a table of tests.
+  `domain/SignatureCommands.ts`,** and about routing (`dh apply`, the line
+  **Add to config** gives) in `domain/RoutingCommands.ts`, as those of
+  connecting a machine are in `domain/Local.ts`, each one `dh` runs today,
+  in a table of tests.
   Change a flag in `apps/cli` and change it there.
 - **The docs show the dashboard's snippets word for word.**
   `apps/web/content/docs/signed-deliveries.md` has each of

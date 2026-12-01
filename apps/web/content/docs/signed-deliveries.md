@@ -30,7 +30,8 @@ signature, in any language.
 
 Keep the destination's signing secret in `DURABLEHOOKS_SIGNING_SECRET`
 and check each delivery before you act on it. These are the snippets
-**Verify in your code** shows on **Connections**:
+**Verify in your code** shows on **Connections**, under the destinations
+(choose **Show code**):
 
 :::CodeGroup
 
@@ -148,7 +149,8 @@ bytes, and fails the check.
 ## Where the secret is
 
 Open **Connections**. Each destination under **Destinations** has a
-**Signing secret**: **Reveal** shows it, with a button to copy it, until
+**Durablehooks signing secret**, by its last four characters: ours, not a
+provider's. **Reveal** shows it, with a button to copy it, until
 you choose **Done**. It is made the first time it is needed, and it can
 always be read again. It belongs to the destination's name, so a
 destination taken out of routing and put back keeps it.

@@ -151,7 +151,9 @@ export const retrying = (index: number): DeliveryDetail =>
     ],
   });
 
-export const activity = (overrides: Partial<Activity> = {}): Activity =>
+export const activity = (
+  overrides: Partial<ConstructorParameters<typeof Activity>[0]> = {},
+): Activity =>
   new Activity({
     window: "24h",
     from: DateTime.makeUnsafe("2026-11-26T13:00:00Z"),

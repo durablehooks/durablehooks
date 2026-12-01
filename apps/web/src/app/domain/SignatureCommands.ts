@@ -35,6 +35,9 @@ export const targetFlags = (target: Target): string =>
       ? " --local"
       : ` --local -e ${target.environmentId}`;
 
+/** Where the docs say every command of verifying signatures, and its flags. */
+export const cliDocs = "/docs/cli#verifying-signatures";
+
 /** How long the dashboard suggests keeping a rolled secret. */
 export const suggestedKeep = "24h";
 
@@ -83,10 +86,6 @@ export const verifyRequest = (target: Target, requestId: string): string =>
 /** Checks every held request from a source again, a batch at a time. */
 export const verifyHeld = (target: Target, source: string): string =>
   `dh requests verify --failed --source ${source}${targetFlags(target)}`;
-
-/** Applies the config file. */
-export const apply = (target: Target): string =>
-  `dh apply${targetFlags(target)}`;
 
 /**
  * The variable `dh verify` is told to read a source's secret from: the

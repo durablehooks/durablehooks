@@ -20,36 +20,50 @@
  *
  * A deployment without a canary is told what one is and how to give it
  * one; the list is then not asked for, and there is nothing to run. Which
- * events are listed is in the address, so the scenario links, the verdict
- * and the pager are all links. The Model holds only the run in flight and
- * what the last one came to.
+ * events are listed is in the address: the scenario links and the pager
+ * are links, and the filter bar's verdict and scenario chips write it.
+ * The Model holds only the run in flight and what the last one came to,
+ * and the event last moved to or opened.
+ *
+ * An event's row opens it in a panel beside the screen (`#ui/split`),
+ * drawn by the event's own page in its panel layout (`CanaryEventPage`),
+ * so an operator triaging the wrong ones stays in the list. Which event is
+ * open is in the address (`event`), so a link opens both, Back closes it,
+ * and paging and filters keep it. J and K move to the next and previous
+ * event (and the panel with them, when one is open), and Esc closes it,
+ * while focus is not in a field.
  */
 import {
+  CanaryEventId,
   type CanaryEventSummary,
   type CanaryReport,
   CanaryRun,
   type CanaryScenario,
 } from "@durablehooks/api/Canary";
-import { Command, Component, Head, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
+import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
+import * as Selection from "#lib/selection";
 import { Badge } from "#ui/badge";
 import { Banner } from "#ui/banner";
 import { Button } from "#ui/button";
 import { Card, CardContent } from "#ui/card";
 import { Code } from "#ui/code";
 import { TextLink } from "#ui/link";
-import { Filters, Pager } from "#ui/listing";
+import { Filter } from "#ui/filter";
+import { FilterBar } from "#ui/filter-bar";
+import { Pager } from "#ui/listing";
+import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
-import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Stat, Stats } from "#ui/stat";
 import { Loading, State } from "#ui/state";
 import { Dot } from "#ui/status";
 import { Strip, StripCell } from "#ui/strip";
 import {
+  opensHere,
   RowLink,
   Table,
   TableBody,
@@ -67,19 +81,18 @@ import { ListCanaryEvents } from "../../queries/ListCanaryEvents.ts";
 import { CanaryTag, LogTag } from "../../queries/tags.ts";
 import {
   AdminRoute,
+  CanaryListVerdict,
   canaryEventHref,
   environmentHref,
   href,
 } from "../../routes.ts";
 import { AdminClient } from "../../services/AdminClient.ts";
 import * as Failure from "../../services/Failure.ts";
+import { CanaryEventPage } from "./CanaryEventPage.ts";
+import { NoCanary, ReadCanaryAgain } from "./CanaryShared.ts";
 
 const CanaryRoute = AdminRoute.subset(["Canary"]);
 type CanarySearch = (typeof CanaryRoute.Type)["search"];
-
-/** The settings that give a deployment a canary, on the admin Worker. */
-export const canaryUrlSetting = "DURABLEHOOKS_CANARY_URL";
-export const canaryTokenSetting = "DURABLEHOOKS_CANARY_TOKEN";
 
 export const CanaryPageMessage = UiSchema.TaggedEnum({
   ClickedRetry: {},
@@ -87,7 +100,54 @@ export const CanaryPageMessage = UiSchema.TaggedEnum({
   ClickedSendOne: { scenario: Schema.String },
   SucceededRun: { run: CanaryRun },
   FailedRun: { message: Schema.String },
+  PickedVerdictFilter: { value: Schema.String },
+  PickedScenarioFilter: { value: Schema.String },
+  /** An event's row was clicked: it opens beside the list. */
+  ClickedEvent: { eventId: CanaryEventId },
+  /** Esc, or the panel's close. */
+  ClosedEvent: {},
+  /** J and K. */
+  PressedNext: {},
+  PressedPrevious: {},
 });
+
+const isListVerdict = Schema.is(CanaryListVerdict);
+
+/** Each event's link, by the event, for J and K to move focus to. */
+const RowRef = Html.ref("CanaryEventRow", "a");
+
+/**
+ * The list itself, where focus goes back to when the panel closes and the
+ * event's row is not on the page shown (paging keeps an event open).
+ */
+const ListRef = Html.ref("CanaryEventsList", "table");
+
+/** The events of the page read, as `#lib/selection` moves through them. */
+const rowsOf = (
+  page: AsyncResult.AsyncResult<
+    { readonly events: ReadonlyArray<CanaryEventSummary> },
+    unknown
+  >,
+) =>
+  AsyncResult.isSuccess(page)
+    ? page.value.events.map((event) => ({ key: event.id, opens: event.id }))
+    : [];
+
+/**
+ * Moving to an event: its link takes focus, which scrolls it into view and
+ * makes Enter open it, and an open panel shows it instead, in the same
+ * step of history.
+ */
+const moveTo = (route: typeof CanaryRoute.Type, eventId: CanaryEventId) => [
+  HtmlCommand.Focus.make({ ref: RowRef.at(eventId) }).pipe(Command.asNoop),
+  ...(route.search.event === undefined
+    ? []
+    : [
+        Router.patchSearch(AdminRoute, route, { event: eventId }).pipe(
+          Command.asNoop,
+        ),
+      ]),
+];
 
 /**
  * Asks the canary to send one event of each scenario named, or of every
@@ -126,14 +186,6 @@ export class RunCanary extends Command.Service<RunCanary>()(
 /** Which run was asked for: one scenario's, or (`null`) every scenario's. */
 const Asked = Schema.Struct({ scenario: Schema.NullOr(Schema.String) });
 
-/** Reads the canary again, after it did not answer. */
-export class ReadCanaryAgain extends Command.Service<ReadCanaryAgain>()(
-  "canary/ReadCanaryAgain",
-  { invalidates: () => [CanaryTag] },
-) {
-  static readonly layer = this.toLayer(Effect.succeed(() => Effect.void));
-}
-
 /** Whether the report has been read and names a canary to run. */
 const hasCanary = (
   report: AsyncResult.AsyncResult<
@@ -150,36 +202,6 @@ const listHref = (search: CanarySearch, patch: Partial<CanarySearch>) =>
     }),
   );
 
-/**
- * What a deployment without a canary is shown: what one is, and the two
- * settings that give it one. Shared with the event's screen.
- */
-export const NoCanary = <M>(h: Html.H<M>) => {
-  const named = (text: string) =>
-    Code(h, { class: cn("font-medium text-foreground") }).children(text);
-  return Banner(h, { class: cn("block") })
-    .attr("data-slot", "no-canary")
-    .children(
-      h.strong
-        .class(cn("block font-semibold text-foreground"))
-        .children("This deployment has no canary."),
-      h.p
-        .class(cn("mt-1"))
-        .children(
-          "A canary is a customer of the service that knows what it sent. Run from here, it sends events in named scenarios, each with what must happen to it, and checks every one, so it can say whether the service did the right thing.",
-        ),
-      h.p
-        .class(cn("mt-1"))
-        .children(
-          "To show one here, set ",
-          named(canaryUrlSetting),
-          " to the canary's address and ",
-          named(canaryTokenSetting),
-          " to the token it was deployed with, on the admin Worker, and deploy.",
-        ),
-    );
-};
-
 export const CanaryPageNoDeps = Html.component({
   name: "CanaryPage",
   props: Schema.Struct({ route: CanaryRoute, now: Schema.DateTimeUtc }),
@@ -195,6 +217,8 @@ export const CanaryPageNoDeps = Html.component({
     sent: Schema.NullOr(CanaryRun),
     /** Why the last run did not answer with what it sent. */
     runError: Schema.NullOr(Schema.String),
+    /** The event last moved to or opened, which J and K go on from. */
+    cursor: Schema.NullOr(CanaryEventId),
   }),
   message: CanaryPageMessage,
   queries: {
@@ -214,8 +238,74 @@ export const CanaryPageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({ asked: null, running: false, sent: null, runError: null }),
+  init: () => ({
+    asked: null,
+    running: false,
+    sent: null,
+    runError: null,
+    cursor: null,
+  }),
   update: {
+    // Opening an event, and closing it, is a step of history; moving the
+    // panel to another is not, by a key or a click, so Back closes it.
+    ClickedEvent: ($, { eventId }) =>
+      $.evolve({ cursor: eventId }).run(
+        Router.patchSearch(
+          AdminRoute,
+          $.props.route,
+          { event: eventId },
+          {
+            history:
+              $.props.route.search.event === undefined ? "push" : "replace",
+          },
+        ).pipe(Command.asNoop),
+      ),
+    ClosedEvent: ($) => {
+      const open = $.props.route.search.event;
+      return open === undefined
+        ? $.model
+        : $.evolve({ cursor: open }).run(
+            Router.patchSearch(
+              AdminRoute,
+              $.props.route,
+              { event: undefined },
+              { history: "push" },
+            ).pipe(Command.asNoop),
+            // Back on its row, so Enter opens it again; or, paged away
+            // from it, on the list, never on nothing.
+            HtmlCommand.Focus.make({
+              ref: rowsOf($.queries.events).some((row) => row.key === open)
+                ? RowRef.at(open)
+                : ListRef,
+            }).pipe(Command.asNoop),
+          );
+    },
+    PressedNext: ($) => {
+      const next = Selection.step(
+        rowsOf($.queries.events),
+        $.props.route.search.event,
+        $.model.cursor,
+        1,
+      );
+      return next === undefined
+        ? $.model
+        : $.evolve({ cursor: next.key }).run(
+            ...moveTo($.props.route, next.key),
+          );
+    },
+    PressedPrevious: ($) => {
+      const next = Selection.step(
+        rowsOf($.queries.events),
+        $.props.route.search.event,
+        $.model.cursor,
+        -1,
+      );
+      return next === undefined
+        ? $.model
+        : $.evolve({ cursor: next.key }).run(
+            ...moveTo($.props.route, next.key),
+          );
+    },
     ClickedRetry: ($) => $.run(ReadCanaryAgain.make()),
     // Only with a canary to run, and one run at a time.
     ClickedRunEvery: ($) =>
@@ -240,11 +330,45 @@ export const CanaryPageNoDeps = Html.component({
       $.evolve({ running: false, sent: run, runError: null }),
     FailedRun: ($, { message }) =>
       $.evolve({ running: false, sent: null, runError: message }),
+    // A new choice lists from the newest, and Back undoes it. The default
+    // verdict is left out of the address.
+    PickedVerdictFilter: ($, { value }) =>
+      $.run(
+        Router.patchSearch(
+          AdminRoute,
+          $.props.route,
+          {
+            verdict:
+              isListVerdict(value) && value !== "wrong" ? value : undefined,
+            before: undefined,
+          },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
+    PickedScenarioFilter: ($, { value }) =>
+      $.run(
+        Router.patchSearch(
+          AdminRoute,
+          $.props.route,
+          { scenario: value === "" ? undefined : value, before: undefined },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
   },
   head: () => [Head.title("Canary")],
+  subscriptions: ({ props }) => [
+    HtmlSubscription.shortcuts([
+      { key: "j", message: CanaryPageMessage.PressedNext() },
+      { key: "k", message: CanaryPageMessage.PressedPrevious() },
+      ...(props.route.search.event === undefined
+        ? []
+        : [{ key: "Escape", message: CanaryPageMessage.ClosedEvent() }]),
+    ]),
+  ],
   view: (h, model) => {
     const { route, now } = h.props;
     const { search } = route;
+    const open = search.event;
     const verdict = search.verdict ?? "wrong";
     const canRun = hasCanary(h.queries.report) && !model.running;
     const roundRunning = model.running && model.asked?.scenario === null;
@@ -582,15 +706,33 @@ export const CanaryPageNoDeps = Html.component({
       );
 
     const eventRow = (event: CanaryEventSummary) =>
-      TableRow(h, { link: true, marked: event.verdict === "wrong" })
+      TableRow(h, {
+        link: true,
+        marked: event.verdict === "wrong",
+        selected: event.id === open,
+      })
         .key(event.id)
         .children(
           TableCell(h, { class: cn("py-2") }).children(
             h.div.class(cn("min-w-0 leading-snug")).children(
+              // Its address opens the list with the event beside it, in a
+              // tab of its own too; a plain click opens it here, quietly.
               RowLink(h, {
-                href: canaryEventHref(event.id),
+                href: href(
+                  AdminRoute.Canary({ search: { ...search, event: event.id } }),
+                ),
+                current: event.id === open,
                 class: cn("block truncate"),
               })
+                .ref(RowRef.at(event.id))
+                .on(
+                  "click",
+                  (click) =>
+                    opensHere(click)
+                      ? CanaryPageMessage.ClickedEvent({ eventId: event.id })
+                      : undefined,
+                  { preventDefault: true },
+                )
                 .attr("title", Format.moment(event.sentAt))
                 .children(Format.ago(now, event.sentAt)),
               // A phone has no column for the scenario.
@@ -636,36 +778,41 @@ export const CanaryPageNoDeps = Html.component({
                   ? "The ones still being checked, newest first."
                   : "The ones that came out right, newest first. The canary keeps them for a week.",
         }),
-        Filters(h).children(
-          Segmented(h, { label: "Verdict" }).children(
-            Canary.listVerdicts.map((each) =>
-              SegmentedLink(h, {
-                href: listHref(search, {
-                  // The default is left out of the address.
-                  verdict: each.verdict === "wrong" ? undefined : each.verdict,
-                }),
-                current: verdict === each.verdict,
-              })
-                .key(each.verdict)
-                .children(each.label),
-            ),
-          ),
-          Segmented(h, { label: "Scenario", class: cn("flex-wrap") }).children(
-            SegmentedLink(h, {
-              href: listHref(search, { scenario: undefined }),
-              current: search.scenario === undefined,
-            })
-              .key("")
-              .children("Every scenario"),
-            scenarioNames(report).map((name) =>
-              SegmentedLink(h, {
-                href: listHref(search, { scenario: name }),
-                current: search.scenario === name,
-              })
-                .key(name)
-                .children(name),
-            ),
-          ),
+        FilterBar(h).children(
+          Filter(h, {
+            key: "verdict",
+            props: {
+              label: "Verdict",
+              value: verdict,
+              defaultValue: "wrong",
+              choices: Canary.listVerdicts.map((each) => ({
+                value: each.verdict,
+                label: each.label,
+              })),
+            },
+            onEmit: {
+              Picked: ({ value }) =>
+                CanaryPageMessage.PickedVerdictFilter({ value }),
+            },
+          }),
+          Filter(h, {
+            key: "scenario",
+            props: {
+              label: "Scenario",
+              value: search.scenario ?? "",
+              choices: [
+                { value: "", label: "Every scenario" },
+                ...scenarioNames(report).map((name) => ({
+                  value: name,
+                  label: name,
+                })),
+              ],
+            },
+            onEmit: {
+              Picked: ({ value }) =>
+                CanaryPageMessage.PickedScenarioFilter({ value }),
+            },
+          }),
         ),
         TableFrame(h).children(
           AsyncResult.match(h.queries.events, {
@@ -681,19 +828,23 @@ export const CanaryPageNoDeps = Html.component({
                       Pager(h, { newest: listHref(search, {}), older: null }),
                   ]
                 : [
-                    Table(h).children(
-                      TableHeader(h).children(
-                        h.tr.children(
-                          TableHead(h).children("Sent"),
-                          TableHead(h, { hideBelow: "sm" }).children(
-                            "Scenario",
+                    Table(h)
+                      .ref(ListRef)
+                      .attr("tabindex", "-1")
+                      .children(
+                        TableHeader(h).children(
+                          h.tr.children(
+                            TableHead(h).children("Sent"),
+                            TableHead(h, { hideBelow: "sm" }).children(
+                              "Scenario",
+                            ),
+                            TableHead(h).children("Verdict"),
+                            TableHead(h).children("Finding"),
                           ),
-                          TableHead(h).children("Verdict"),
-                          TableHead(h).children("Finding"),
                         ),
+                        TableBody(h).children(page.events.map(eventRow)),
                       ),
-                      TableBody(h).children(page.events.map(eventRow)),
-                    ),
+                    SplitKeys(h, { class: cn("mx-4 mb-2.5") }),
                     Pager(h, {
                       newest:
                         search.before === undefined
@@ -713,7 +864,7 @@ export const CanaryPageNoDeps = Html.component({
         ),
       );
 
-    return Page(h).children(
+    const screen = Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Canary",
         description:
@@ -738,6 +889,23 @@ export const CanaryPageNoDeps = Html.component({
                 events(report),
               ],
       }),
+    );
+
+    return Split(h, { open: open !== undefined }).children(
+      SplitList(h, { open: open !== undefined }).children(screen),
+      open !== undefined &&
+        SplitPanel(h, { label: "The event" }).children(
+          // Keyed by the event: another is a fresh panel.
+          CanaryEventPage(h, {
+            key: open,
+            props: {
+              route: AdminRoute.CanaryEvent({ params: { eventId: open } }),
+              now,
+              layout: "panel",
+            },
+            onEmit: { Closed: () => CanaryPageMessage.ClosedEvent() },
+          }),
+        ),
     );
   },
 });

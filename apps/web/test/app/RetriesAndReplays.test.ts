@@ -23,6 +23,7 @@ import { OverviewPageNoDeps } from "../../src/app/pages/overview/OverviewPage.ts
 import {
   ReplayDelivery,
   ReplayRequest,
+  RequestPageEvents,
   RequestPageMessage,
   RequestPageNoDeps,
 } from "../../src/app/pages/requests/RequestPage.ts";
@@ -40,6 +41,7 @@ import {
   routing,
   sources,
 } from "./fixtures.ts";
+import { chip, choicesOf } from "../ui/chips.ts";
 import {
   attemptId,
   billingAnswered,
@@ -74,6 +76,7 @@ describe("RequestPage", () => {
     ingest,
     local: false,
     freshness: "polling" as const,
+    layout: "page" as const,
     workspaceId: null,
   };
 
@@ -174,6 +177,140 @@ describe("RequestPage", () => {
       }),
   );
 
+  describe("in the panel beside a list", () => {
+    const panel = { ...props, layout: "panel" as const };
+
+    it.effect(
+      "has a bar with the identifier, its own page and a close, and the same timeline",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* HtmlScene.make(RequestPageNoDeps, panel);
+          s.loaded("request", received())
+            .loaded("timeline", retryingTimeline())
+            .loaded("attempt", billingAnswered());
+
+          s.expect(
+            HtmlLocator.role("link", { name: "Open on its own page" }),
+          ).toHaveAttribute(
+            "href",
+            `/env/${environmentId}/requests/${requestId(1)}`,
+          );
+          // The list's page has the heading; the panel's is a level under.
+          s.expect(HtmlLocator.role("heading", { level: 1 })).toBeAbsent();
+          s.expect(
+            HtmlLocator.role("heading", { level: 2, name: "POST/clerk" }),
+          ).toExist();
+          s.expect(Locator.attr("data-slot", "timeline")).toExist();
+          s.expect(Locator.attr("data-slot", "attempt")).toExist();
+          s.expect(
+            HtmlLocator.role("button", {
+              name: "Replay the delivery to billing",
+            }),
+          ).toExist();
+          s.expect(
+            HtmlLocator.role("button", { name: "Replay this request" }),
+          ).toExist();
+
+          s.click(HtmlLocator.role("button", { name: "Close" })).emitted(
+            RequestPageEvents.Closed(),
+          );
+        }),
+    );
+
+    it.effect(
+      "keeps what is chosen on the timeline to itself, and its own page opens on it",
+      () =>
+        Effect.gen(function* () {
+          const story = yield* Story.make(RequestPageNoDeps, panel);
+          story
+            .loaded("request", received())
+            .loaded("timeline", retryingTimeline())
+            .loaded("attempt", billingAnswered());
+          // The list's address names the request only: nothing navigates.
+          story
+            .send(
+              RequestPageMessage.ChoseAttempt({ attemptId: attemptId(1, 1) }),
+            )
+            .expectNone();
+          expect(story.model.picked).toEqual({ attempt: attemptId(1, 1) });
+          expect(
+            story.queryInfo.find((query) => query.name === "attempt")?.args,
+          ).toEqual({
+            environmentId,
+            deliveryId: deliveryId(1),
+            attemptId: attemptId(1, 1),
+          });
+          story.loaded("attempt", billingAnswered());
+          story
+            .send(RequestPageMessage.ChoseStep({ step: "route" }))
+            .expectNone();
+          expect(story.model.picked).toEqual({ step: "route" });
+
+          const s = yield* HtmlScene.make(RequestPageNoDeps, panel);
+          s.loaded("request", received())
+            .loaded("timeline", retryingTimeline())
+            .loaded("attempt", billingAnswered());
+          s.click(
+            Locator.inside(
+              Locator.attr("data-slot", "timeline-axis"),
+              HtmlLocator.role("button", {
+                name: "Verify: Verified as Stripe",
+              }),
+            ),
+          ).expectNone();
+          s.expect(
+            HtmlLocator.role("link", { name: "Open on its own page" }),
+          ).toHaveAttribute(
+            "href",
+            `/env/${environmentId}/requests/${requestId(1)}?step=verify`,
+          );
+        }),
+    );
+
+    it.effect(
+      "its replay reads what the page's does, and nothing while Live",
+      () =>
+        Effect.gen(function* () {
+          const own = (n: number) => ({
+            environmentId,
+            requestId: requestId(n),
+          });
+          const list = {
+            environmentId,
+            status: "failed",
+            since: "all",
+          } as const;
+          for (const freshness of ["polling", "live"] as const) {
+            const story = yield* Story.make(RequestPageNoDeps, {
+              ...panel,
+              freshness,
+            });
+            story.loaded("request", received()).loaded("timeline", unrouted());
+            story
+              .send(RequestPageMessage.ClickedReplayRequest())
+              .expectExact(ReplayRequest);
+            const asked = story.pending[0]!.command;
+            expect(asked.args).toMatchObject({
+              pushed: freshness === "live",
+            });
+            expect(Query.invalidatesEntry(asked, GetTimeline, own(1))).toBe(
+              freshness === "polling",
+            );
+            expect(Query.invalidatesEntry(asked, GetTimeline, own(2))).toBe(
+              false,
+            );
+            expect(Query.invalidatesEntry(asked, CountDeliveries, list)).toBe(
+              freshness === "polling",
+            );
+            story.resolve(
+              ReplayRequest,
+              RequestPageMessage.SucceededReplayRequest({ replayed: 1 }),
+            );
+          }
+        }),
+    );
+  });
+
   it.effect(
     "replays one delivery from its attempt, and that one says why it failed",
     () =>
@@ -231,7 +368,10 @@ describe("DeliveriesPage", () => {
       HtmlScene.make(DeliveriesPageNoDeps, {
         route,
         now,
+        ingest: "https://in.acme.test/in/k3v8q2x9",
+        local: false,
         freshness: "live",
+        workspaceId: null,
       }),
       (s) =>
         Effect.sync(() => {
@@ -293,17 +433,21 @@ describe("DeliveriesPage", () => {
       Effect.gen(function* () {
         const s = yield* open();
         s.loaded("failed", counted(0)).loaded("pending", counted(0));
-        s.expect(HtmlLocator.role("link", { name: "Failed" })).toExist();
-        s.expect(HtmlLocator.role("link", { name: "Pending" })).toExist();
+        // The state chip's choices carry them; nothing is counted at zero.
+        expect(choicesOf(chip(s, "status"))).toEqual([
+          "All",
+          "Failed",
+          "Pending",
+          "Delivered",
+        ]);
 
         s.loaded("failed", counted(3)).loaded("pending", counted(12));
-        s.expect(
-          HtmlLocator.role("link", { name: "Failed 3" }),
-        ).toHaveAttribute(
-          "href",
-          `/env/${environmentId}/deliveries?status=failed&destination=billing&since=24h`,
-        );
-        s.expect(HtmlLocator.role("link", { name: "Pending 12" })).toExist();
+        expect(choicesOf(chip(s, "status"))).toEqual([
+          "All",
+          "Failed 3",
+          "Pending 12",
+          "Delivered",
+        ]);
         // The button's number is the same count's.
         s.expect(
           HtmlLocator.role("button", { name: "Replay 3 failed" }),
@@ -313,8 +457,12 @@ describe("DeliveriesPage", () => {
           "pending",
           counted(100, true),
         );
-        s.expect(HtmlLocator.role("link", { name: "Failed 100+" })).toExist();
-        s.expect(HtmlLocator.role("link", { name: "Pending 100+" })).toExist();
+        expect(choicesOf(chip(s, "status"))).toEqual([
+          "All",
+          "Failed 100+",
+          "Pending 100+",
+          "Delivered",
+        ]);
       }),
   );
 
@@ -374,7 +522,10 @@ describe("DeliveriesPage", () => {
         const story = yield* Story.make(DeliveriesPageNoDeps, {
           route,
           now,
+          ingest: "https://in.acme.test/in/k3v8q2x9",
+          local: false,
           freshness: "live",
+          workspaceId: null,
         });
         story
           .loaded("routing", routing())
@@ -462,49 +613,64 @@ describe("OverviewPage", () => {
       freshness: "live",
       local: null,
     }).pipe(
-      Effect.tap((s) => Effect.sync(() => s.loaded("sources", sources()))),
+      Effect.tap((s) =>
+        Effect.sync(() =>
+          s.loaded("sources", sources()).loaded("routing", routing()),
+        ),
+      ),
     );
 
   it.effect(
-    "shows each destination's retried attempts beside its failures, and counts them under Failed",
+    "a destination whose deliveries are retrying is never healthy: retrying after a success, failing after a failure",
     () =>
       Effect.gen(function* () {
         const s = yield* open();
+        const answered = (status: number) => ({
+          at: DateTime.makeUnsafe("2026-11-27T11:55:00Z"),
+          durationMillis: 40,
+          outcome: "Responded" as const,
+          status,
+        });
         s.loaded(
           "activity",
           activity({
+            failed: 0,
             retried: 14,
+            pending: 14,
             destinations: [
               {
                 destination: "user-sync",
                 delivered: 1075,
-                failed: 37,
+                failed: 0,
                 retried: 9,
+                retrying: 9,
+                nextAttemptAt: DateTime.makeUnsafe("2026-11-27T12:04:00Z"),
+                lastAttempt: answered(200),
               },
               {
                 destination: "crm-import",
                 delivered: 0,
                 failed: 0,
                 retried: 5,
-              },
-              {
-                destination: "billing-api",
-                delivered: 8000,
-                failed: 0,
-                retried: 0,
+                retrying: 5,
+                nextAttemptAt: DateTime.makeUnsafe("2026-11-27T12:30:00Z"),
+                lastAttempt: answered(500),
               },
             ],
           }),
-        ).loaded("failed", { items: [], next: null });
+        );
 
-        s.expect(
-          Locator.text("across 1 destination · 14 attempts retried"),
-        ).toExist();
-        s.expect(Locator.text("9 retried")).toExist();
-        s.expect(Locator.text("37 failed")).toExist();
-        s.expect(Locator.text("5 retried")).toExist();
-        // Nothing has settled there yet: it is being retried.
-        s.expect(Locator.text("Retrying")).toExist();
+        s.expect(Locator.attr("data-destination", "user-sync")).toHaveText(
+          /Retrying.*Next try in 4 min/,
+        );
+        s.expect(Locator.attr("data-destination", "crm-import")).toHaveText(
+          /Failing.*500.*Next try in 30 min.*0 of 5/,
+        );
+        // Only the failing one is a banner; the Failed tile says both wait.
+        s.expect(Locator.attr("data-slot", "destination-alert")).toHaveText(
+          /crm-import is failing/,
+        );
+        s.expect(Locator.text("14 retrying")).toExist();
         s.expect(
           HtmlLocator.role("link", { name: "crm-import" }),
         ).toHaveAttribute(
@@ -515,14 +681,11 @@ describe("OverviewPage", () => {
   );
 
   it.effect(
-    "with nothing failed yet, the Failed tile says what is being retried",
+    "with nothing failed or waiting, the Failed tile says what was retried",
     () =>
       Effect.gen(function* () {
         const s = yield* open();
-        s.loaded("activity", activity({ failed: 0, retried: 1 })).loaded(
-          "failed",
-          { items: [], next: null },
-        );
+        s.loaded("activity", activity({ failed: 0, retried: 1 }));
 
         s.expect(Locator.text("1 attempt retried")).toExist();
       }),

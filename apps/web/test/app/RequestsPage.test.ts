@@ -1,12 +1,20 @@
 import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { Router } from "@effect/ui";
+import { HtmlCommand } from "@effect/ui/html";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
-import { Locator, Scene } from "@effect/ui/testing";
+import { Locator } from "@effect/ui/testing";
 import { Effect } from "effect";
 import { Filter, FilterEvents } from "#ui/filter";
 import type { Freshness } from "../../src/app/domain/WatchRules.ts";
-import { RequestsPageNoDeps } from "../../src/app/pages/requests/RequestsPage.ts";
+import {
+  RequestPage,
+  RequestPageEvents,
+} from "../../src/app/pages/requests/RequestPage.ts";
+import {
+  listArgs,
+  RequestsPageNoDeps,
+} from "../../src/app/pages/requests/RequestsPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
 import {
@@ -16,6 +24,7 @@ import {
   requestId,
   routing as makeRouting,
 } from "./fixtures.ts";
+import { chip, chipLabels } from "../ui/chips.ts";
 
 const route = (
   search: Parameters<typeof AppRoute.Requests>[0]["search"] = {},
@@ -30,68 +39,53 @@ const open = (
   HtmlScene.make(RequestsPageNoDeps, {
     route: route(search),
     now,
+    ingest: "https://in.acme.test/in/k3v8q2x9",
+    local: false,
     freshness,
+    workspaceId: null,
   });
 
 describe("RequestsPage", () => {
   it.effect(
-    "keeps the verification filter on a phone while it narrows the list, so it can be cleared",
+    "has a chip for each filter, each with the choice the address holds and its default",
     () =>
       Effect.gen(function* () {
-        const verificationFilter = (s: { readonly view: unknown }) =>
-          Scene.children(s.view as never, Filter).find(
-            (child) => child.key === "verification",
-          )?.props as { readonly hideBelow?: string } | undefined;
-        const narrowed = yield* open({ verification: "failed" });
-        narrowed.loaded("routing", routing).loaded("page", {
-          items: [],
-          next: null,
+        const s = yield* open({ verification: "failed", since: "24h" });
+        s.loaded("routing", routing).loaded("page", { items: [], next: null });
+
+        s.expect(HtmlLocator.role("group", { name: "Filters" })).toExist();
+        expect(chipLabels(s)).toEqual([
+          "Source",
+          "Verification",
+          "Deliveries",
+          "Received",
+        ]);
+        expect(chip(s, "verification")?.value).toBe("failed");
+        expect(chip(s, "source")?.value).toBe("");
+        // Received narrows nothing at "Any time", the address's default.
+        expect(chip(s, "since")).toMatchObject({
+          value: "24h",
+          defaultValue: "all",
         });
-        expect(verificationFilter(narrowed)?.hideBelow).toBeUndefined();
-        const any = yield* open();
-        any.loaded("routing", routing).loaded("page", {
-          items: [],
-          next: null,
-        });
-        expect(verificationFilter(any)?.hideBelow).toBe("sm");
       }),
   );
 
-  it.effect(
-    "says Live, with its pulse, only while what happens is pushed, and otherwise what is true",
-    () =>
-      Effect.gen(function* () {
-        const pushed = yield* open({}, "live");
-        pushed.loaded("routing", routing).loaded("page", {
-          items: [request(1)],
-          next: null,
-        });
-        pushed.expect(Locator.text("Live")).toExist();
-        pushed
-          .expect(Locator.attr("data-live", "true"))
-          .toHaveAttribute("aria-live", "polite");
-        pushed.expect(Locator.text("Refreshing")).toBeAbsent();
+  it.effect("a chip's × widens the list to every time again", () =>
+    Effect.gen(function* () {
+      const s = yield* open({ since: "24h" });
+      s.loaded("routing", routing).loaded("page", { items: [], next: null });
 
-        const polled = yield* open({}, "polling");
-        polled.loaded("routing", routing).loaded("page", {
-          items: [request(1)],
-          next: null,
-        });
-        polled.expect(Locator.text("Live")).toBeAbsent();
-        polled
-          .expect(Locator.attr("data-live", "false"))
-          .toHaveText("Refreshing every 5s");
-
-        const outdated = yield* open({}, "reload");
-        outdated.loaded("routing", routing).loaded("page", {
-          items: [request(1)],
-          next: null,
-        });
-        outdated.expect(Locator.text("Live")).toBeAbsent();
-        outdated
-          .expect(Locator.attr("data-live", "false"))
-          .toHaveText("Refreshing every 5s. Reload for live updates");
-      }),
+      // The × reports a pick of the default, which leaves the address.
+      s.childEmit(
+        Filter,
+        "since",
+        FilterEvents.Picked({ value: "all" }),
+      ).expectExact(Router.PatchSearch);
+      expect(s.pending[0]?.command.args).toMatchObject({
+        patch: { since: "all", before: undefined },
+      });
+      s.resolve(Router.PatchSearch, "navigated");
+    }),
   );
 
   it.effect("lists each request with where its deliveries stand", () =>
@@ -127,7 +121,8 @@ describe("RequestsPage", () => {
         HtmlLocator.role("link", { name: "POST/clerk?event=user.created" }),
       ).toHaveAttribute(
         "href",
-        `/env/${environmentId}/requests/${requestId(2)}`,
+        // The list with the request open beside it.
+        `/env/${environmentId}/requests?request=${requestId(2)}`,
       );
     }),
   );
@@ -151,38 +146,34 @@ describe("RequestsPage", () => {
     }),
   );
 
-  it.effect(
-    "pages back from the newest, and says when a page is not live",
-    () =>
-      Effect.gen(function* () {
-        const first = yield* open();
-        first
-          .loaded("routing", routing)
-          .loaded("page", { items: [request(1)], next: requestId(1) });
+  it.effect("pages back from the newest, and comes back to it", () =>
+    Effect.gen(function* () {
+      const first = yield* open();
+      first
+        .loaded("routing", routing)
+        .loaded("page", { items: [request(1)], next: requestId(1) });
 
-        first.expect(Locator.text("Live")).toExist();
-        first
-          .expect(HtmlLocator.role("link", { name: "Older" }))
-          .toHaveAttribute(
-            "href",
-            `/env/${environmentId}/requests?before=${requestId(1)}`,
-          );
-        first.expect(HtmlLocator.role("link", { name: "Newest" })).toBeAbsent();
+      first
+        .expect(HtmlLocator.role("link", { name: "Older" }))
+        .toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests?before=${requestId(1)}`,
+        );
+      first.expect(HtmlLocator.role("link", { name: "Newest" })).toBeAbsent();
 
-        const second = yield* open({ before: requestId(1), source: "stripe" });
-        second
-          .loaded("routing", routing)
-          .loaded("page", { items: [request(2)], next: null });
+      const second = yield* open({ before: requestId(1), source: "stripe" });
+      second
+        .loaded("routing", routing)
+        .loaded("page", { items: [request(2)], next: null });
 
-        second.expect(Locator.text("Live")).toBeAbsent();
-        second
-          .expect(HtmlLocator.role("link", { name: "Newest" }))
-          .toHaveAttribute(
-            "href",
-            `/env/${environmentId}/requests?source=stripe`,
-          );
-        second.expect(HtmlLocator.role("link", { name: "Older" })).toBeAbsent();
-      }),
+      second
+        .expect(HtmlLocator.role("link", { name: "Newest" }))
+        .toHaveAttribute(
+          "href",
+          `/env/${environmentId}/requests?source=stripe`,
+        );
+      second.expect(HtmlLocator.role("link", { name: "Older" })).toBeAbsent();
+    }),
   );
 
   it.effect("says why a list is empty", () =>
@@ -217,4 +208,204 @@ describe("RequestsPage", () => {
       );
     }),
   );
+
+  describe("a request beside the list", () => {
+    const rows = { items: [request(1), request(2), request(3)], next: null };
+    const link = (n: number) =>
+      Locator.inside(
+        HtmlLocator.role("row", { name: new RegExp(requestId(n).slice(-4)) }),
+        Locator.attr("data-slot", "row-link"),
+      );
+    const panel = HtmlLocator.role("complementary", { name: "The request" });
+    /** The commands the last step asked for, by name, in order. */
+    const asked = (s: {
+      readonly pending: ReadonlyArray<{
+        readonly command: { readonly name: string };
+      }>;
+    }) => s.pending.map((each) => each.command.name);
+
+    it.effect(
+      "a row's click opens its request beside the list, in a new step of history, and its address does the same from a new tab",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open({ source: "stripe" });
+          s.loaded("routing", routing).loaded("page", rows);
+          s.expect(panel).toBeAbsent();
+          s.expect(link(2)).toHaveAttribute(
+            "href",
+            `/env/${environmentId}/requests?source=stripe&request=${requestId(2)}`,
+          );
+
+          s.click(link(2)).expectExact(Router.PatchSearch);
+          expect(s.pending[0]?.command.args).toMatchObject({
+            patch: { request: requestId(2) },
+            history: "push",
+          });
+          s.resolve(Router.PatchSearch, "navigated");
+
+          // A click the browser takes for a new tab is left to it.
+          s.fire(link(2), "click", {
+            button: 0,
+            meta: true,
+            ctrl: false,
+            shift: false,
+            alt: false,
+          }).expectIgnored();
+        }),
+    );
+
+    it.effect(
+      "another row's click, with a request open, moves the panel in the same step of history, so Back closes it",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open({ request: requestId(2) });
+          s.loaded("routing", routing).loaded("page", rows);
+          s.click(link(3)).expectExact(Router.PatchSearch);
+          expect(s.pending[0]?.command.args).toMatchObject({
+            patch: { request: requestId(3) },
+            history: "replace",
+          });
+          s.resolve(Router.PatchSearch, "navigated");
+        }),
+    );
+
+    it.effect(
+      "the open request is drawn beside the list, its row marked, and the list narrower",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open({ request: requestId(2) });
+          s.loaded("routing", routing).loaded("page", rows);
+
+          s.expect(panel).toExist();
+          s.expect(link(2)).toHaveAttribute("aria-current", "true");
+          s.expect(Locator.attr("aria-current", "true")).toHaveCount(1);
+          expect(
+            String(
+              s.get(HtmlLocator.role("columnheader", { name: "Identifier" }))
+                .attrs?.class,
+            ),
+          ).toMatch(/(^| )hidden( |$)/);
+          // Its read is the list's without the request open.
+          expect(
+            s.current.queryInfo().find((query) => query.name === "page")?.args,
+          ).toEqual(listArgs(route()));
+          // Paging keeps it open.
+          s.expect(link(1)).toHaveAttribute(
+            "href",
+            `/env/${environmentId}/requests?request=${requestId(1)}`,
+          );
+        }),
+    );
+
+    it.effect("the list's own read leaves out the request open beside it", () =>
+      Effect.sync(() => {
+        expect(
+          listArgs(route({ source: "stripe", request: requestId(2) })),
+        ).toEqual(listArgs(route({ source: "stripe" })));
+        expect(listArgs(route({ request: requestId(2) }))).not.toHaveProperty(
+          "request",
+        );
+      }),
+    );
+
+    it.effect(
+      "J and K move the focus down and up the rows, and with a request open the panel moves too, in the same step of history",
+      () =>
+        Effect.gen(function* () {
+          const closed = yield* open();
+          closed.loaded("routing", routing).loaded("page", rows);
+          // From nothing, the first row; the address is left alone.
+          closed.fireDocument("keydown", { key: "j" }).expectDefaultPrevented();
+          expect(asked(closed)).toEqual([HtmlCommand.Focus.name]);
+          expect(closed.pending[0]?.command.args).toMatchObject({
+            ref: { key: `RequestRow[${requestId(1)}]` },
+          });
+          closed.resolve(HtmlCommand.Focus, { found: true });
+          const focused = () => closed.pending[0]?.command.args;
+          closed.fireDocument("keydown", { key: "j" });
+          expect(focused()).toMatchObject({
+            ref: { key: `RequestRow[${requestId(2)}]` },
+          });
+          closed.resolve(HtmlCommand.Focus, { found: true });
+          closed.fireDocument("keydown", { key: "k" });
+          expect(focused()).toMatchObject({
+            ref: { key: `RequestRow[${requestId(1)}]` },
+          });
+          closed.resolve(HtmlCommand.Focus, { found: true });
+          // Typing in a field is typing.
+          closed
+            .fireDocument("keydown", { key: "j", editable: true })
+            .expectIgnored();
+
+          const opened = yield* open({ request: requestId(2) });
+          opened.loaded("routing", routing).loaded("page", rows);
+          opened.fireDocument("keydown", { key: "j" });
+          expect(asked(opened)).toEqual([
+            HtmlCommand.Focus.name,
+            "@effect/ui/Router/PatchSearch",
+          ]);
+          expect(opened.pending[1]?.command.args).toMatchObject({
+            patch: { request: requestId(3) },
+            history: "replace",
+          });
+          opened.resolve(HtmlCommand.Focus, { found: true });
+          opened.resolve(Router.PatchSearch, "navigated");
+        }),
+    );
+
+    it.effect(
+      "Esc and the panel's close close it, back on its row; with nothing open Esc is left alone",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open({ request: requestId(2) });
+          s.loaded("routing", routing).loaded("page", rows);
+          s.fireDocument("keydown", { key: "Escape" });
+          expect(asked(s)).toEqual([
+            "@effect/ui/Router/PatchSearch",
+            HtmlCommand.Focus.name,
+          ]);
+          expect(s.pending[0]?.command.args).toMatchObject({
+            patch: { request: undefined },
+            history: "push",
+          });
+          expect(s.pending[1]?.command.args).toMatchObject({
+            ref: { key: `RequestRow[${requestId(2)}]` },
+          });
+          s.resolve(Router.PatchSearch, "navigated");
+          s.resolve(HtmlCommand.Focus, { found: true });
+
+          s.childEmit(RequestPage, requestId(2), RequestPageEvents.Closed());
+          expect(asked(s)).toEqual([
+            "@effect/ui/Router/PatchSearch",
+            HtmlCommand.Focus.name,
+          ]);
+          s.resolve(Router.PatchSearch, "navigated");
+          s.resolve(HtmlCommand.Focus, { found: true });
+
+          const none = yield* open();
+          none.loaded("routing", routing).loaded("page", rows);
+          none.fireDocument("keydown", { key: "Escape" }).expectIgnored();
+        }),
+    );
+
+    it.effect(
+      "closed on a page its row is not on, focus goes back to the list, never to nothing",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open({ request: requestId(9) });
+          s.loaded("routing", routing).loaded("page", rows);
+          s.fireDocument("keydown", { key: "Escape" });
+          expect(asked(s)).toEqual([
+            "@effect/ui/Router/PatchSearch",
+            HtmlCommand.Focus.name,
+          ]);
+          expect(s.pending[1]?.command.args).toMatchObject({
+            ref: { key: "RequestsList" },
+          });
+          s.expect(Locator.tag("table")).toHaveAttribute("tabindex", "-1");
+          s.resolve(Router.PatchSearch, "navigated");
+          s.resolve(HtmlCommand.Focus, { found: true });
+        }),
+    );
+  });
 });

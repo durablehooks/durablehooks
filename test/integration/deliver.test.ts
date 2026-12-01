@@ -472,6 +472,8 @@ test(
         delivered: 0,
         failed: 0,
         retried: 0,
+        pending: 0,
+        retrying: 0,
       },
       {
         source: "stripe",
@@ -480,11 +482,36 @@ test(
         delivered: 1,
         failed: 1,
         retried: 2,
+        pending: 0,
+        retrying: 0,
       },
     ]);
-    expect(hour.destinations).toEqual([
+    expect(
+      hour.destinations.map(({ destination, delivered, failed, retried }) => ({
+        destination,
+        delivered,
+        failed,
+        retried,
+      })),
+    ).toEqual([
       { destination: "crm", delivered: 0, failed: 1, retried: 2 },
       { destination: "app", delivered: 1, failed: 0, retried: 0 },
+    ]);
+    // How each stands now, read past the counts: nothing waits on either,
+    // and what each last answered.
+    expect(
+      hour.destinations.map(
+        ({ destination, pending, retrying, lastAttempt }) => [
+          destination,
+          pending,
+          retrying,
+          lastAttempt?.outcome,
+          lastAttempt?.status,
+        ],
+      ),
+    ).toEqual([
+      ["crm", 0, 0, "Responded", 500],
+      ["app", 0, 0, "Responded", 200],
     ]);
   }),
   { timeout: 120_000 },

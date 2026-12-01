@@ -79,7 +79,16 @@ export interface TimelineOptions<Msg> {
   readonly replay: (lane: Lane) => Msg;
   /** Whether a replay of the lane's delivery is under way. */
   readonly replaying: (lane: Lane) => boolean;
+  /**
+   * Drawn in a narrow column whatever the window's width (the panel beside
+   * a list): the pipeline stacked and each lane a list, as on a phone.
+   */
+  readonly narrow?: boolean | undefined;
 }
+
+/** Hidden on a phone, or always where the timeline is drawn narrow. */
+const wideOnly = (narrow: boolean | undefined) =>
+  narrow === true ? "hidden" : "max-sm:hidden";
 
 /**
  * Whether a lane's step is where it ended with nothing to choose, and so
@@ -168,7 +177,12 @@ export const Pipeline = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
     .attrs({ "aria-label": "Pipeline", "data-slot": "pipeline" })
     .children(
       h.ol
-        .class(cn("flex items-stretch p-3.5 max-sm:flex-col max-sm:gap-2.5"))
+        .class(
+          cn(
+            "flex items-stretch p-3.5 max-sm:flex-col max-sm:gap-2.5",
+            options.narrow === true && "flex-col gap-2.5",
+          ),
+        )
         .children(
           stages.map((stage) => {
             const body = [
@@ -203,6 +217,7 @@ export const Pipeline = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
               .class(
                 cn(
                   "min-w-0 flex-1 border-l pl-3.5 first:border-l-0 first:pl-0 max-sm:border-l-0 max-sm:pl-0",
+                  options.narrow === true && "border-l-0 pl-0",
                 ),
               )
               .children(
@@ -709,7 +724,7 @@ export const TimelineCard = <
       ),
   );
 
-  const grid = TrackScroller(h, { class: cn("max-sm:hidden") })
+  const grid = TrackScroller(h, { class: cn(wideOnly(options.narrow)) })
     .key("axis")
     .attr("data-slot", "timeline-axis")
     .children(
@@ -760,7 +775,7 @@ export const TimelineCard = <
       CardHeader(h).children(
         CardTitle(h).children("Timeline"),
         h.span
-          .class(cn("text-xs text-muted-foreground max-sm:hidden"))
+          .class(cn("text-xs text-muted-foreground", wideOnly(options.narrow)))
           .children("Choose a stage or an attempt"),
         h.span.class(cn("flex-1")),
         options.beside,
@@ -768,7 +783,7 @@ export const TimelineCard = <
       grid,
       PhoneList(h, options).key("list"),
       ...nothing,
-      Legend(h).key("legend"),
+      Legend(h, options.narrow).key("legend"),
     );
 };
 
@@ -784,9 +799,9 @@ const waitedBefore = (
 };
 
 /** What each colour on the track means. For the eye only. */
-const Legend = <M>(h: Html.H<M>) =>
+const Legend = <M>(h: Html.H<M>, narrow: boolean | undefined) =>
   TrackLegend(h, {
-    class: cn("max-sm:hidden"),
+    class: cn(wideOnly(narrow)),
     items: [
       { swatch: "success", label: "Delivered" },
       { swatch: "destructive", label: "Failed attempt" },
@@ -1023,7 +1038,7 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
   };
 
   return h.div
-    .class(cn("sm:hidden"))
+    .class(cn(options.narrow !== true && "sm:hidden"))
     .attr("data-slot", "timeline-list")
     .children(
       h.ol

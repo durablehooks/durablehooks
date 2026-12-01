@@ -1,10 +1,17 @@
 /**
  * The Overview: every tenant at once, where the control plane opens. It
- * reads top to bottom in the order an operator asks: is the service
- * healthy and how much is it doing; how that went over the window; how
- * large the service is; who is busiest and who is failing; and what needs
- * attention, the environments nearest the storage limit and any usage
- * report that could not be recorded.
+ * leads with what needs an operator (`domain/Attention.ts`): the canary
+ * stopped or wrong, workspaces whose deliveries fail a large share of the
+ * time, usage reports not recorded, environments suspended, each a banner
+ * linking to the screen that deals with it, or one quiet line when all is
+ * well. Then it reads top to bottom in the order an operator asks: how
+ * much the service is doing and how that went over the window; how large
+ * it is; who is busiest and who is failing; the environments nearest the
+ * storage limit, and any usage report that could not be recorded.
+ *
+ * The canary's report is a read of its own, the Canary screen's, beside
+ * the usage overview: each says what it knows while the other cannot be
+ * read.
  *
  * Usage is the ledger's: what environments report, a few minutes behind,
  * and the screen says so once. The directory's sizes are as they are now.
@@ -23,12 +30,15 @@ import { Effect, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
+import { AttentionBanner, AttentionList } from "#ui/attention";
+import { buttonVariants } from "#ui/button";
 import { Code } from "#ui/code";
 import { TextLink } from "#ui/link";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
 import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Stat, Stats } from "#ui/stat";
 import { Loading, State } from "#ui/state";
+import { Dot, Status } from "#ui/status";
 import {
   RowLink,
   Table,
@@ -46,7 +56,9 @@ import {
   UsageFigures,
   WorkspaceUsageTable,
 } from "../../components/Usage.ts";
+import * as Attention from "../../domain/Attention.ts";
 import * as Usage from "../../domain/Usage.ts";
+import { GetCanary } from "../../queries/GetCanary.ts";
 import { GetUsageOverview } from "../../queries/GetUsageOverview.ts";
 import { UsageTag } from "../../queries/tags.ts";
 import { AdminRoute, environmentHref, href } from "../../routes.ts";
@@ -90,6 +102,8 @@ export const OverviewPageNoDeps = Html.component({
       query: GetUsageOverview,
       args: ({ props }) => ({ window: props.route.search.window }),
     },
+    // What the canary says, for what needs attention only.
+    canary: { query: GetCanary, args: () => ({}) },
   },
 }).make({
   init: () => ({}),
@@ -102,12 +116,60 @@ export const OverviewPageNoDeps = Html.component({
     const { window } = route.search;
     const words = Usage.wordsOf(window);
 
+    /**
+     * What needs an operator, most first, from whichever reads have
+     * answered; one quiet line once both have and nothing does.
+     */
+    const attention = () => {
+      const { canary, overview } = h.queries;
+      const canaryItems = AsyncResult.isSuccess(canary)
+        ? Attention.fromCanary(now, canary.value.report)
+        : AsyncResult.isFailure(canary)
+          ? Attention.fromCanary(now, "unreadable")
+          : [];
+      const usageItems = AsyncResult.isSuccess(overview)
+        ? Attention.fromUsage(overview.value, window)
+        : { first: [], then: [] };
+      const items = Attention.ordered(canaryItems, usageItems);
+      if (items.length === 0) {
+        return (
+          AsyncResult.isSuccess(canary) &&
+          AsyncResult.isSuccess(overview) &&
+          Status(h, { class: cn("mb-4 text-muted-foreground") })
+            .attr("data-slot", "all-well")
+            .children(Dot(h, { tone: "success" }), "Nothing needs attention.")
+        );
+      }
+      return AttentionList(h).children(
+        items.map((item) =>
+          AttentionBanner(h, {
+            tone: item.tone,
+            title: item.title,
+            text: item.text,
+            actions:
+              item.link === null
+                ? undefined
+                : h.a
+                    .class(
+                      buttonVariants({
+                        variant:
+                          item.tone === "destructive" ? "default" : "outline",
+                        size: "sm",
+                      }),
+                    )
+                    .attr("href", item.link.href)
+                    .children(item.link.label),
+          }).key(item.key),
+        ),
+      );
+    };
+
     const tenants = (overview: OperatorUsageOverview) => {
       const { directory, active } = overview;
       return Section(h).children(
         SectionHeader(h, {
           title: "Tenants",
-          description: `How many there are now. Active means it counted something in ${words.over}.`,
+          description: `As they are now; active counted something in ${words.over}.`,
         }),
         Stats(h, { class: cn("grid-cols-3 max-sm:grid-cols-1") })
           .attr("data-slot", "tenants")
@@ -190,7 +252,7 @@ export const OverviewPageNoDeps = Html.component({
       return Section(h).children(
         SectionHeader(h, {
           title: "Storage",
-          description: `The environments holding the most, against the ${Format.storage(limitBytes)} one environment may hold.`,
+          description: `The largest, against the ${Format.storage(limitBytes)} one may hold.`,
         }),
         TableFrame(h).children(
           largest.length === 0
@@ -241,10 +303,11 @@ export const OverviewPageNoDeps = Html.component({
         total > 0 &&
         Section(h)
           .attr("data-slot", "dead-letters")
+          .attr("id", "reports-not-recorded")
           .children(
             SectionHeader(h, {
               title: "Reports not recorded",
-              description: `${counted(total, "usage report", "usage reports")} could not be recorded. Each environment sends its hours again until they are, so these figures miss those counts only if no later report carried them. A count of failed reports, not of missing usage. The newest:`,
+              description: `${counted(total, "report", "reports")} failed, not usage lost: environments send their hours again. The newest:`,
             }),
             TableFrame(h, { class: cn("border-destructive/30") }).children(
               Table(h).children(
@@ -304,11 +367,10 @@ export const OverviewPageNoDeps = Html.component({
             deadLetters(overview),
           ];
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Overview",
-        description:
-          "Every tenant at once, from what environments report: a few minutes behind. An environment's own screen is live.",
+        description: "Every tenant at once, a few minutes behind.",
         actions: Segmented(h, { label: "Window" }).children(
           Usage.windows.map((each) =>
             SegmentedLink(h, {
@@ -322,6 +384,7 @@ export const OverviewPageNoDeps = Html.component({
           ),
         ),
       }),
+      attention(),
       AsyncResult.match(h.queries.overview, {
         onInitial: () => Loading(h),
         onFailure: (failed) =>
@@ -335,5 +398,9 @@ export const OverviewPageNoDeps = Html.component({
 });
 
 export const OverviewPage = OverviewPageNoDeps.pipe(
-  Component.provide([GetUsageOverview.layer, ReadUsageAgain.layer]),
+  Component.provide([
+    GetUsageOverview.layer,
+    GetCanary.layer,
+    ReadUsageAgain.layer,
+  ]),
 );

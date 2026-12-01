@@ -64,6 +64,7 @@ const props = (
   local: true,
   freshness: "live" as const,
   workspaceId: workspace,
+  layout: "page" as const,
 });
 
 /** Inside the timeline drawn on its axis, not the phone's list. */
@@ -269,6 +270,22 @@ describe("the timeline's states", () => {
         ),
       ).toHaveAttribute("aria-pressed", "true");
     }),
+  );
+
+  it.effect(
+    "beside a list, which has no axis, a run's attempt says nothing of a bar",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(RequestPageNoDeps, {
+          ...props({ attempt: attemptId(5, 3) }),
+          layout: "panel" as const,
+        });
+        s.loaded("request", checkedRequest(verdict(passed())))
+          .loaded("timeline", failedThenReplayed())
+          .loaded("attempt", timedOut(3));
+        s.expect(attemptCard).toExist();
+        s.expect(Locator.attr("data-slot", "run")).toBeAbsent();
+      }),
   );
 
   it.effect(

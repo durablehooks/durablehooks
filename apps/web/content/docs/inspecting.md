@@ -1,6 +1,6 @@
 ---
 title: Inspecting requests
-description: The Requests list and its filters, a request's page and its timeline, finding a request by id, and the Overview's numbers.
+description: The Requests list and its filters, a request beside the list and on its own page, its timeline, finding a request by id, and the Overview's numbers.
 ---
 
 Every webhook an environment receives is kept as a request, exactly as it
@@ -13,7 +13,11 @@ with its source, path, size and when it arrived, and how its deliveries
 went. It stays up to date while it is open: **Live** means a new webhook
 shows the moment it arrives, without a reload. If the dashboard cannot keep
 its connection to the environment, it says **Refreshing every 5s** instead,
-and reads the list again every five seconds until it can. Narrow it with:
+and reads the list again every five seconds until it can. Narrow it with
+the filters above the list, one chip each: click a chip to pick from its
+choices. A chip that narrows the list is filled in and has a **×**, which
+sets it back to its default: **All** for **Source**, **Any** for
+**Verification** and **Deliveries**, and **Any time** for **Received**.
 
 | Filter           | Choices                                                          |
 | ---------------- | ---------------------------------------------------------------- |
@@ -30,13 +34,25 @@ A webhook whose source [verifies](/docs/verifying-signatures) is marked
 say **Not delivered**), or **Failed, delivered** (it failed under report
 mode). A test event sent from Durablehooks is marked **Test**.
 
-## A request's page
+## A request
 
-Select a request to open it. At the top are when it was received, its size
-and its source; below them, what happened to it, from the moment it
-arrived to the last attempt of each delivery; and at the bottom **Body**
-and **Headers**, exactly as it arrived (JSON laid out, text as text, and
-other bytes noted by their size).
+Click a request to open it beside the list, so you can read it and stay
+where you were. At the top are when it was received, its size and its
+source; below them, what happened to it, from the moment it arrived to the
+last attempt of each delivery; and at the bottom **Body** and **Headers**,
+exactly as it arrived (JSON laid out, text as text, and other bytes noted
+by their size).
+
+The open request is part of the list's address too, so a link opens the
+list with it beside it, and the browser's back button closes it. With the
+keyboard, **J** and **K** move to the next and previous request (and the
+one beside the list with them), **Enter** opens it, and **Esc** closes it.
+In a narrow window the request takes the whole width, with a close button
+at its top.
+
+**Open on its own page** (the arrow at the top of the panel) opens the
+request on a page of its own, with the same parts laid out wider, at an
+address you can share.
 
 **Replay** at the top sends the request's deliveries again, to wherever
 its source is connected now: see [Deliveries](/docs/deliveries#replay).
@@ -97,10 +113,11 @@ with the time since the line before in the margin.
 ### Choosing what to read
 
 Choose a stage or an attempt, on the pipeline or the timeline, and its
-detail opens below. The page's address says what is chosen, so a link to
-it opens on the same thing. With nothing chosen, the page opens on the
-first thing that went wrong (a check that failed, a source routed nowhere,
-an attempt that failed), or else on the last attempt.
+detail opens below. On a request's own page the address says what is
+chosen, so a link to it opens on the same thing; beside the list, **Open
+on its own page** opens on what you chose. With nothing chosen, a request
+opens on the first thing that went wrong (a check that failed, a source
+routed nowhere, an attempt that failed), or else on the last attempt.
 
 **An attempt** shows where it was sent, when it started and how long it
 took, and then:
@@ -144,33 +161,47 @@ webhook routed nowhere says so, with **See connections**.
 
 ## Finding a request by id
 
-The field in the bar at the top of the dashboard, **Find a request by
+The field across the top of every screen, **Find a request by
 identifier**, opens a request from its id (`req_…`) or from one of its
 deliveries' ids (`dlv_…`), such as one your app logged from
-`x-durablehooks-delivery-id`. On a narrow window the field is not shown.
+`x-durablehooks-delivery-id`.
 
 ## The Overview
 
-**Overview** counts what the environment received and delivered over the
-last hour, 24 hours or 7 days (**1h**, **24h**, **7d**):
+**Overview** leads with what needs you. A destination that is failing (its
+deliveries are being retried and its last attempt did not succeed) has a
+banner, **billing is failing**, that says what it last answered (such as
+`503 Service Unavailable`, a timeout, or that it could not connect), how
+many deliveries are waiting to be tried again and when the next attempt
+is, with **View 12 deliveries**. Deliveries that ran out of retries have a
+banner of their own, with **View 3 failed**. A source that verifies with
+no secret, or from which everything failed verification in the last day,
+has one too, which leads to its screen.
+
+Then it counts what the environment received and delivered over the last
+hour, 24 hours or 7 days (**1h**, **24h**, **7d**):
 
 - **Requests received**, against the window before.
-- **Delivered**: the share of settled deliveries that were delivered.
-- **Failed**, and across how many destinations.
+- **Delivered**: the share delivered of every delivery in the window and
+  every one still pending, such as `18 of 30 · 12 retrying`, so it never
+  says everything was delivered while some wait.
+- **Failed**, across how many destinations, and how many are retrying.
 - **Median response**: how quickly your app answered, with the 95th
   percentile.
 
 Where a source verifies, **Held** counts the webhooks held in the window,
 and how many are held now, waiting to be checked again, however long ago
-they arrived. A source that verifies with no secret, or from
-which everything failed verification in the last day, has a banner above
-the figures that leads to its screen.
+they arrived.
 
-Below are a chart of deliveries over the window, **Needs attention** with
-the destinations whose deliveries failed (and **View all failed**), and
-**Sources** with how each source's deliveries went; a source whose
-webhooks were all held says how many, and one no connection names is
-**Not routed**.
+Below are a chart of deliveries over the window and two tables.
+**Destinations** says how each stands: **Failing**, **Failed** (deliveries
+ran out of retries in the window), **Retrying** (deliveries wait, and it
+answers again), **Healthy**, or **No deliveries**; what it last answered
+and when it is next tried; and how many were delivered, such as `0 of 12`.
+**Sources** says what each sent, how it stands with verification (**Not
+verified** with **Set up**, **Verified**, **Held** and how many, **No
+secret**, or **Not in routing** for a source routing does not name), and
+how many of its deliveries were delivered.
 
 ## From the terminal
 

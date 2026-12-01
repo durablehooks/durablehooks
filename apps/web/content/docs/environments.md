@@ -13,8 +13,9 @@ Your first sign-in gives you a workspace, `Personal`, with one environment,
 
 ## Switching
 
-The bar at the top of the dashboard names the workspace and the environment
-you are in. Open the workspace's name to choose another workspace, and the
+The top of the sidebar, down the left of the dashboard, names the workspace
+and the environment you are in. On a narrow window the sidebar is a bar
+across the top, and its menu button opens the rest of it. Open the workspace's name to choose another workspace, and the
 environment's name to choose another environment of this one; each
 environment is listed with the short name its ingest address ends in.
 
@@ -25,7 +26,8 @@ environments follow, each with its owner's name, then any environment
 someone has run `dh listen` against from their computer, with the
 machine's name. Each says **online** while `dh listen` is running there,
 **last connected** with when, or **not connected**. On an environment a
-machine listens to, the bar says the same beside its name, on every tab.
+machine listens to, the sidebar says the same under its name, on every
+screen.
 With sign-in off, the stack's one environment is the local one.
 
 ## Making an environment

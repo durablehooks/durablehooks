@@ -136,6 +136,26 @@ const operatorPage = (chromePath: string) =>
     return page;
   });
 
+/**
+ * Opens the sidebar, folded at the journeys' width (the window of
+ * `support/Chrome.ts` is a phone's), with its menu button, as a person
+ * there does. Open already, it is left open.
+ */
+const openSidebar = (page: Chrome.Page) =>
+  page
+    .evaluate(
+      `(() => { const b = document.querySelector("aside button[aria-expanded]"); if (!b) throw new Error("no menu button"); if (b.getAttribute("aria-expanded") === "false") b.click(); })()`,
+    )
+    .pipe(Effect.asVoid);
+
+/** Opens one of the sidebar's screens: its menu, then the screen's link. */
+const openScreen = (page: Chrome.Page, path: string) =>
+  Effect.gen(function* () {
+    yield* openSidebar(page);
+    yield* page.shows(`aside nav a[href="${path}"]`);
+    yield* page.click(`aside nav a[href="${path}"]`);
+  });
+
 /** Follows the link with exactly these words, as a person clicks it. */
 const follow = (page: Chrome.Page, words: string) =>
   page
@@ -237,15 +257,18 @@ inChrome(
         email: operatorOf(hosted.name),
         password: Owner.password,
       });
-      // It opens on the Overview, at the root, with the tabs beside it.
+      // It opens on the Overview, at the root, under the sidebar folded
+      // into a bar that says it is the control plane; its menu opens the
+      // screens and the way out.
       yield* page.says("Every tenant at once", "30 seconds");
       yield* page.says("Control plane");
+      yield* openSidebar(page);
       yield* page.says("Sign out");
       yield* page.shows('nav a[href="/workspaces"]');
       expect(yield* page.address).toBe("/");
 
       // The log has that sign-in, which succeeded.
-      yield* page.click('a[href="/log"]');
+      yield* openScreen(page, "/log");
       yield* page.says("Everything done in the control plane");
       yield* logRow(page, "Sign in", operatorOf(hosted.name), "Succeeded");
 
@@ -266,7 +289,7 @@ inChrome(
       expect((yield* site.signUp(account)).status).toBe(403);
 
       // ...until the operator allows it here, with a reason.
-      yield* page.click('a[href="/sign-up"]');
+      yield* openScreen(page, "/sign-up");
       yield* page.says("Who may create an account");
       yield* submit(
         page,
@@ -299,7 +322,7 @@ inChrome(
 
       // Which the log records, with the reason given; beside it, the mail
       // this stack sent the address.
-      yield* page.click('a[href="/log"]');
+      yield* openScreen(page, "/log");
       yield* logRow(page, invited, "Mail an address that it may sign up");
       const allowed = yield* logRow(
         page,
@@ -323,6 +346,7 @@ inChrome(
       ).toEqual([]);
 
       // Signed out, the control plane asks to sign in again.
+      yield* openSidebar(page);
       yield* press(page, "Sign out");
       yield* page.says("Sign in to the control plane");
     }),
@@ -386,7 +410,7 @@ inChrome(
       expect(yield* page.address).toBe("/");
 
       // The operator finds the workspace by its name, and opens it.
-      yield* page.click('a[href="/workspaces"]');
+      yield* openScreen(page, "/workspaces");
       yield* page.says("Every workspace, across every tenant");
       yield* submit(page, { q: name }, "[data-slot=search-form]");
       yield* page.says(name);
@@ -446,7 +470,7 @@ inChrome(
       ).not.toContain("This environment is suspended");
 
       // The tenant's account, disabled: their dashboard session ends.
-      yield* page.click('a[href="/people"]');
+      yield* openScreen(page, "/people");
       yield* submit(page, { q: tenant.email }, "[data-slot=search-form]");
       yield* page.says(tenant.email);
       yield* follow(page, tenant.email);
@@ -465,7 +489,7 @@ inChrome(
       yield* gone(page, "[data-slot=disabled-banner]");
 
       // The log has each of these, with its reason.
-      yield* page.click('a[href="/log"]');
+      yield* openScreen(page, "/log");
       yield* page.says("Owner confirmed by phone");
       const log = String(yield* page.evaluate("document.body.innerText"));
       for (const words of [
@@ -593,9 +617,12 @@ inChrome(
       yield* page.says("billing");
       expect(yield* page.address).toBe(`/environments/${environment.id}`);
 
-      // Its deliveries, narrowed to the one that failed.
-      yield* page.click(
-        `[aria-label=State] a[href="/environments/${environment.id}?status=failed"]`,
+      // Its deliveries, narrowed to the one that failed: the State filter's
+      // choices, and Failed among them.
+      yield* page.click("#deliveries [role=combobox][aria-label=State]");
+      yield* page.shows("[role=option]");
+      yield* page.evaluate(
+        `[...document.querySelectorAll("[role=option]")].find((each) => each.textContent.trim() === "Failed").click()`,
       );
       const failedRows = yield* eventually(
         Effect.flatMap(
@@ -690,7 +717,7 @@ inChrome(
       ).toBe(200);
 
       const page = yield* operatorPage(chromePath);
-      yield* page.click('a[href="/secrets-key"]');
+      yield* openScreen(page, "/secrets-key");
       yield* page.says("Keys in use", "30 seconds");
       yield* page.says(
         "Compare it with the one bun run bootstrap:key prints for the offline copy",
@@ -720,7 +747,7 @@ inChrome(
       );
 
       // The log keeps it, with the reason.
-      yield* page.click('a[href="/log"]');
+      yield* openScreen(page, "/log");
       yield* logRow(
         page,
         "Re-encrypt secrets under the sealing key",
@@ -761,7 +788,7 @@ inChrome(
       yield* page.says("Every tenant at once", "30 seconds");
 
       // The log says how they came in.
-      yield* page.click('a[href="/log"]');
+      yield* openScreen(page, "/log");
       yield* page.says("Everything done in the control plane");
       yield* logRow(page, "Sign in with a passkey", email, "Succeeded");
     }),

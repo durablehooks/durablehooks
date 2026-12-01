@@ -9,7 +9,7 @@
  * environment's activity covers, the window of usage the Overview and a
  * workspace show, the order of the Workspaces list, which of the canary's
  * events are listed, and what was pasted into the find: never an API key's
- * secret, which the bar refuses before it gets here.
+ * secret, which the find refuses before it gets here.
  */
 import { CanaryEventId } from "@durablehooks/api/Canary";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
@@ -111,7 +111,7 @@ export const AdminRoute = Route.union({
       targetId: Schema.optional(Schema.String),
     },
   }),
-  /** What was pasted into the bar's find. */
+  /** What was pasted into the find, in the strip over every screen. */
   Find: Route.make("/find", {
     search: { q: Schema.optional(Schema.String) },
   }),
@@ -121,8 +121,14 @@ export const AdminRoute = Route.union({
       scenario: Schema.optional(Schema.String),
       verdict: Schema.optional(CanaryListVerdict),
       before: Schema.optional(CanaryEventId),
+      /**
+       * The event open in the panel beside the list, so a link opens both,
+       * Back closes it, and paging and filters keep it.
+       */
+      event: Schema.optional(CanaryEventId),
     },
   }),
+  /** One event on a page of its own, as the panel beside the list shows it. */
   CanaryEvent: Route.make("/canary/events/:eventId", {
     params: { eventId: CanaryEventId },
   }),
@@ -156,11 +162,12 @@ export type ScreenRoute = typeof ScreenRoute.Type;
 export const href = (route: AdminRoute): string => AdminRoute.print(route);
 
 /**
- * The tab a screen is under: a workspace or an environment is under
- * Workspaces, one of the canary's events under Canary. What was found is
- * under none: it can be anything.
+ * The sidebar's item a screen is under, which is marked current on it: a
+ * workspace or an environment is under Workspaces, a person under People,
+ * one of the canary's events under Canary. What was found is under none:
+ * it can be anything.
  */
-export const tabOf = (
+export const sidebarItemOf = (
   route: ScreenRoute,
 ):
   | "Overview"

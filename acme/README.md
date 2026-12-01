@@ -203,7 +203,7 @@ As Slack is sent them (`*...*` is bold there):
 *Acme: 1 event came out wrong*, checked by 2026-12-01 12:01 UTC (sent 2026-12-01 12:00 UTC)
 • *steady*, 1 event. It expects: Delivered on its first attempt, within seconds of being sent.
     – Intact (steady): attempt 1: the body changed. (1)
-Each is on the control plane's Canary tab.
+Each is on the control plane's Canary screen.
 
 *Acme: steady is right again*, at 2026-12-01 13:02 UTC
 • steady: none of its events has come out wrong since 2026-12-01 12:02 UTC, and at least one event sent since came out right; 2 events came out wrong from 2026-12-01 12:01 UTC
@@ -403,7 +403,7 @@ Run the workflow once by hand (`gh workflow run acme.yml`), or push a change
 to `acme/`. It deploys, runs one round, ticks once, and fails if the round
 cannot be sent or the report cannot be read.
 The service's next deploy binds the two settings, and the control plane's
-Canary tab shows the report, with the deploy's round in it. Beyond that
+Canary screen shows the report, with the deploy's round in it. Beyond that
 round, nothing is sent until a run is asked for: press "Run every scenario"
 there.
 

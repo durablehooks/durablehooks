@@ -193,3 +193,137 @@ export const steps = (input: {
     },
   ];
 };
+
+// Its secret, on Connections.
+
+/**
+ * What a source's secret is called where it is told apart from a
+ * destination's: whose it is, the provider's (`Stripe signing secret`),
+ * else plain `Secret` for a source written out as a pattern.
+ */
+export const ownSecretLabel = (verify: SourceVerify | null): string =>
+  verify?.preset === null || verify?.preset === undefined
+    ? "Secret"
+    : `${verify.preset.title} ${verify.preset.secret.label.toLowerCase()}`;
+
+/**
+ * A source's secret in its row on Connections:
+ *
+ * - `Unchecked`: it does not verify, so it has no use for one.
+ * - `Set`: the one its webhooks are checked with, by its last four.
+ * - `Missing`: it verifies and has none, so every webhook fails, which
+ *   the mode decides the fate of: held under `enforce`, delivered
+ *   anyway under `report`.
+ */
+export type SecretState =
+  | { readonly _tag: "Unchecked"; readonly text: string }
+  | {
+      readonly _tag: "Set";
+      readonly label: string;
+      readonly lastFour: string;
+      readonly setAt: DateTime.Utc;
+    }
+  | {
+      readonly _tag: "Missing";
+      readonly mode: SourceVerify["mode"];
+      readonly text: string;
+    };
+
+export const secretState = (source: SourceOverview): SecretState => {
+  const verify = source.verify;
+  if (verify === null) {
+    return { _tag: "Unchecked", text: "Not checked: delivered as it arrives" };
+  }
+  if (source.secret === null) {
+    return {
+      _tag: "Missing",
+      mode: verify.mode,
+      text:
+        verify.mode === "report"
+          ? "No secret yet: every webhook fails, and is delivered anyway"
+          : "No secret yet: every webhook is held",
+    };
+  }
+  return {
+    _tag: "Set",
+    label: ownSecretLabel(verify),
+    lastFour: source.secret.lastFour,
+    setAt: source.secret.setAt,
+  };
+};
+
+/**
+ * How a source verifies, in the few words the map at the top of
+ * Connections gives it: the mode only when it is not the usual one.
+ */
+export const mapCaption = (verify: SourceVerify | null): string =>
+  verify === null
+    ? "Not verified"
+    : verify.mode === "report"
+      ? `${verifyWords(verify)}, report only`
+      : verifyWords(verify);
+
+// How it stands, in a word, and what puts it right.
+
+/**
+ * What puts a source right, where a table or the map offers it:
+ *
+ * - `verify`: it does not verify; its screen says what to add.
+ * - `secret`: it verifies and has no secret; its screen sets one.
+ * - `open`: its webhooks fail, or some are held; its screen says why.
+ * - `route`: routing does not name it; Connections says what to add.
+ */
+export type Fix = "verify" | "secret" | "open" | "route";
+
+/**
+ * A source's standing, as the Overview's and Connections' tables say it:
+ * a dot's tone, a word or two, and what puts it right, if anything does.
+ * Read off `alertOf`, so a source that needs a person says so everywhere
+ * alike.
+ */
+export interface Standing {
+  readonly tone: "success" | "destructive" | "none";
+  readonly label: string;
+  readonly fix: Fix | null;
+}
+
+export const standing = (source: SourceOverview): Standing => {
+  if (!source.inRouting) {
+    return { tone: "none", label: "Not in routing", fix: "route" };
+  }
+  if (source.verify === null) {
+    return { tone: "none", label: "Not verified", fix: "verify" };
+  }
+  const alert = alertOf(source);
+  switch (alert?._tag) {
+    case undefined:
+      return { tone: "success", label: "Verified", fix: null };
+    case "Unsecured":
+      return { tone: "destructive", label: "No secret", fix: "secret" };
+    case "Failing":
+      return { tone: "destructive", label: "Failing", fix: "open" };
+    case "Held":
+      return {
+        tone: "destructive",
+        label: `Held ${Format.capped(alert)}`,
+        fix: "open",
+      };
+  }
+};
+
+/**
+ * A fix in words: short where a line has little room (the Overview, the
+ * map), whole where it has a column of its own.
+ */
+export const fixWords = (fix: Fix, room: "short" | "whole"): string => {
+  switch (fix) {
+    case "verify":
+      return room === "short" ? "Set up" : "Set up verification";
+    case "secret":
+      return "Set its secret";
+    case "open":
+      return "Open";
+    case "route":
+      return "Add to config";
+  }
+};

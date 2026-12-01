@@ -1,17 +1,12 @@
 /**
- * What the lists share, in the dashboard and the control plane: the row of
- * filters above one, and the row of links under it that pages through it.
+ * What the lists share, in the dashboard and the control plane, under one:
+ * the row of links that pages through it. The row above one is
+ * `#ui/filter-bar`.
  */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
 import { buttonVariants } from "#ui/button";
 import { CardFooter } from "#ui/card";
-
-/** The row of `Filter`s above a list. */
-export const Filters = <M>(h: Html.H<M>) =>
-  h.div
-    .attrs({ role: "group", "aria-label": "Filters" })
-    .class(cn("mb-3 flex flex-wrap items-center gap-2"));
 
 const page = buttonVariants({ variant: "outline", size: "sm" });
 

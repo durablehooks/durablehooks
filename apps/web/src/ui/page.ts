@@ -9,11 +9,30 @@ interface ClassOption {
   readonly class?: string | undefined;
 }
 
-/** A screen's content, centred and no wider than a table reads well at. */
-export const Page = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
+/**
+ * How wide a screen's content runs. `column` centres it, no wider than a
+ * table reads well at, for a screen with the window to itself. Beside a
+ * sidebar (`sidebar.ts`) the content starts at the sidebar's edge: `full`
+ * runs it the whole width, for lists and figures, and `readable` keeps the
+ * column's width, for forms and prose.
+ */
+export type PageWidth = "column" | "full" | "readable";
+
+const widths: Record<PageWidth, string> = {
+  column: "mx-auto max-w-page px-6",
+  full: "px-8",
+  readable: "max-w-page px-8",
+};
+
+/** A screen's content, as wide as `width` says: a centred column unless told. */
+export const Page = <Msg>(
+  h: Html.H<Msg>,
+  options: ClassOption & { readonly width?: PageWidth | undefined } = {},
+) =>
   h.div.class(
     cn(
-      "mx-auto max-w-page px-6 pt-6 pb-10 max-md:px-4 max-md:pt-5 max-md:pb-8",
+      widths[options.width ?? "column"],
+      "pt-6 pb-10 max-md:px-4 max-md:pt-5 max-md:pb-8",
       options.class,
     ),
   );
@@ -65,24 +84,42 @@ export const PageHeader = <
 export const Section = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
   h.section.class(cn("mt-7 first:mt-0", options.class));
 
-export const SectionHeader = <Msg, C extends View.Input<Msg, unknown> = never>(
+/**
+ * A section's heading, with a badge beside it if it says what kind of
+ * thing the section holds, a line under it (words, or words with code in
+ * them), and what acts on the section at the end of the row.
+ */
+export const SectionHeader = <
+  Msg,
+  C extends View.Input<Msg, unknown> = never,
+  B extends View.Input<Msg, unknown> = never,
+  D extends View.Input<Msg, unknown> = never,
+>(
   h: Html.H<Msg>,
   options: ClassOption & {
     readonly title: string;
-    readonly description?: string | undefined;
+    readonly beside?: B | undefined;
+    readonly description?: D | string | undefined;
     readonly actions?: C | undefined;
   },
 ) =>
   h.div
     .class(cn("mb-3 flex flex-wrap items-center gap-2.5", options.class))
     .children(
-      h.div.children(
-        h.h2.class(cn("text-md font-semibold")).children(options.title),
-        options.description !== undefined &&
-          h.p
-            .class(cn("mt-0.5 text-muted-foreground"))
-            .children(options.description),
-      ),
+      h.div
+        .class(cn("min-w-0"))
+        .children(
+          h.div
+            .class(cn("flex items-center gap-2"))
+            .children(
+              h.h2.class(cn("text-md font-semibold")).children(options.title),
+              options.beside,
+            ),
+          options.description !== undefined &&
+            h.p
+              .class(cn("mt-0.5 text-muted-foreground"))
+              .children(options.description),
+        ),
       h.span.class(cn("flex-1")),
       options.actions,
     );

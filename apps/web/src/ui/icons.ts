@@ -134,6 +134,19 @@ const lucide = (size: number) => ({
   "stroke-width": "2",
 });
 
+/** A warning: something needs a person. */
+export const TriangleAlert = <M>(h: Html.H<M>, size = 17) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr(
+        "d",
+        "m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3",
+      ),
+      h.path.attr("d", "M12 9v4"),
+      h.path.attr("d", "M12 17h.01"),
+    );
+
 /** Two paths out of one: a source sent on to several destinations. */
 export const Split = <M>(h: Html.H<M>, size = 17) =>
   h.svg
@@ -363,4 +376,141 @@ export const Webhook = <M>(h: Html.H<M>, size = 17) =>
         "d",
         "m12 6 3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8",
       ),
+    );
+
+// The sidebar's screens.
+
+export const LayoutDashboard = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.rect.attrs({ width: "7", height: "9", x: "3", y: "3", rx: "1" }),
+      h.rect.attrs({ width: "7", height: "5", x: "14", y: "3", rx: "1" }),
+      h.rect.attrs({ width: "7", height: "9", x: "14", y: "12", rx: "1" }),
+      h.rect.attrs({ width: "7", height: "5", x: "3", y: "16", rx: "1" }),
+    );
+
+export const Inbox = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.polyline.attr("points", "22 12 16 12 14 15 10 15 8 12 2 12"),
+      h.path.attr(
+        "d",
+        "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z",
+      ),
+    );
+
+export const Send = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr(
+        "d",
+        "M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z",
+      ),
+      h.path.attr("d", "m21.854 2.147-10.94 10.939"),
+    );
+
+export const Route = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.circle.attrs({ cx: "6", cy: "19", r: "3" }),
+      h.path.attr("d", "M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"),
+      h.circle.attrs({ cx: "18", cy: "5", r: "3" }),
+    );
+
+export const SlidersHorizontal = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr(
+        "d",
+        "M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4",
+      ),
+    );
+
+export const BookOpen = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr("d", "M12 7v14"),
+      h.path.attr(
+        "d",
+        "M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z",
+      ),
+    );
+
+/** Three lines: this opens a menu of where to go. */
+export const Menu = <M>(h: Html.H<M>, size = 18) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(h.path.attr("d", "M4 5h16M4 12h16M4 19h16"));
+
+/** A cross on Lucide's grid, the size of `Menu`: this closes what it opened. */
+export const X = <M>(h: Html.H<M>, size = 18) =>
+  h.svg.attrs(lucide(size)).children(h.path.attr("d", "M18 6 6 18M6 6l12 12"));
+
+/** A box with an arrow out of it: open this on a page of its own. */
+export const ExternalLink = <M>(h: Html.H<M>, size = 15) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr("d", "M15 3h6v6"),
+      h.path.attr("d", "M10 14 21 3"),
+      h.path.attr(
+        "d",
+        "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+      ),
+    );
+
+// The control plane's screens.
+
+/** Someone added: who may create an account. */
+export const UserPlus = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr("d", "M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"),
+      h.circle.attrs({ cx: "9", cy: "7", r: "4" }),
+      h.path.attr("d", "M19 8v6M22 11h-6"),
+    );
+
+/** A person behind a shield: who may act across tenants. */
+export const ShieldUser = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr(
+        "d",
+        "M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z",
+      ),
+      h.path.attr("d", "M6.376 18.91a6 6 0 0 1 11.249.003"),
+      h.circle.attrs({ cx: "12", cy: "11", r: "4" }),
+    );
+
+/** A key. */
+export const KeyRound = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr(
+        "d",
+        "M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z",
+      ),
+      h.circle.attrs({ cx: "16.5", cy: "7.5", r: ".5", fill: "currentColor" }),
+    );
+
+/** A bird: the canary. */
+export const Bird = <M>(h: Html.H<M>, size = 16) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr("d", "M16 7h.01"),
+      h.path.attr("d", "M3.4 18H12a8 8 0 0 0 8-8V7a4 4 0 0 0-7.28-2.3L2 20"),
+      h.path.attr("d", "m20 7 2 .5-2 .5"),
+      h.path.attr("d", "M10 18v3"),
+      h.path.attr("d", "M14 17.75V21"),
+      h.path.attr("d", "M7 18a6 6 0 0 0 3.84-10.61"),
     );

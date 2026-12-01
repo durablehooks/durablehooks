@@ -1,12 +1,14 @@
 /**
  * The chrome of an environment: the screen that finds the environment and
- * draws the tabs, and the bar across its top, which switches workspaces
- * and environments, finds a request by its identifier and signs out.
+ * draws the sidebar's links to its screens and the strip's "Live", and the
+ * frame around it (`EnvironmentShell`), whose sidebar switches workspaces
+ * and environments and signs out, whose strip finds a request by its
+ * identifier, and which folds on a narrow window behind a button.
  *
- * The count beside the Deliveries tab is of what is failed now, so a
- * failed delivery replayed and delivered leaves it, and the tab agrees
- * with the failed list it leads to. An environment an operator suspended
- * says so above every screen, and nothing is said of one that is not.
+ * The count beside Deliveries is of what is failed now, so a failed
+ * delivery replayed and delivered leaves it, and the sidebar agrees with
+ * the failed list it leads to. An environment an operator suspended says
+ * so above every screen, and nothing is said of one that is not.
  *
  * The page holds the environment's watcher once it knows the environment
  * is the person's, keeps how fresh it says the screens are, and turns
@@ -23,11 +25,11 @@ import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator, Story } from "@effect/ui/testing";
 import { Effect } from "effect";
 import {
-  EnvironmentBarMessage,
-  EnvironmentBarNoDeps,
+  EnvironmentShellMessage,
+  EnvironmentShellNoDeps,
   FindRequest,
   SignOut,
-} from "../../src/app/components/EnvironmentBar.ts";
+} from "../../src/app/components/EnvironmentShell.ts";
 import { Viewer } from "../../src/app/domain/Viewer.ts";
 import * as WatchRules from "../../src/app/domain/WatchRules.ts";
 import {
@@ -94,7 +96,7 @@ describe("EnvironmentPage", () => {
 
   const none = { count: 0, more: false };
 
-  it.effect("shows a source's screen under the Connections tab", () =>
+  it.effect("shows a source's screen under Connections in the sidebar", () =>
     Effect.gen(function* () {
       const s = (yield* HtmlScene.make(EnvironmentPageNoDeps, {
         route: AppRoute.Source({ params: { environmentId, source: "stripe" } }),
@@ -110,7 +112,99 @@ describe("EnvironmentPage", () => {
     }),
   );
 
-  it.effect("counts the deliveries failed now beside the Deliveries tab", () =>
+  it.effect(
+    "draws the screens in the sidebar, Settings at its foot, and marks the one shown",
+    () =>
+      Effect.gen(function* () {
+        const s = (yield* HtmlScene.make(EnvironmentPageNoDeps, {
+          route: AppRoute.Settings({ params: { environmentId } }),
+          viewer: signedIn,
+          now,
+        })).given(shown);
+        s.loaded("addresses", addresses)
+          .loaded("places", places)
+          .loaded("failed", none);
+
+        for (const [name, path] of [
+          ["Overview", ""],
+          ["Requests", "/requests"],
+          ["Deliveries", "/deliveries"],
+          ["Connections", "/connections"],
+        ] as const) {
+          s.expect(HtmlLocator.role("link", { name })).toHaveAttributes({
+            href: `/env/${environmentId}${path}`,
+            "aria-current": false,
+          });
+        }
+        s.expect(
+          HtmlLocator.role("link", { name: "Settings" }),
+        ).toHaveAttributes({
+          href: `/env/${environmentId}/settings`,
+          "aria-current": "page",
+        });
+      }),
+  );
+
+  it.effect(
+    "says Live in the strip over the Overview and a list's newest page, and what is true otherwise",
+    () =>
+      Effect.gen(function* () {
+        const at = (
+          route: EnvironmentRoute,
+          freshness: WatchRules.Freshness = "live",
+        ) =>
+          Effect.map(
+            HtmlScene.make(EnvironmentPageNoDeps, {
+              route,
+              viewer: signedIn,
+              now,
+            }),
+            (s) =>
+              s
+                .given((model) => ({ ...model, open: true, freshness }))
+                .loaded("addresses", addresses)
+                .loaded("places", places)
+                .loaded("failed", none),
+          );
+        const params = { environmentId };
+
+        const pushed = yield* at(AppRoute.Overview({ params }));
+        pushed
+          .expect(Locator.attr("data-live", "true"))
+          .toHaveAttribute("aria-live", "polite");
+        pushed.expect(Locator.text("Live")).toExist();
+
+        const polled = yield* at(AppRoute.Overview({ params }), "polling");
+        polled.expect(Locator.text("Live")).toBeAbsent();
+        polled
+          .expect(Locator.attr("data-live", "false"))
+          .toHaveText("Refreshing every 5s");
+
+        const outdated = yield* at(AppRoute.Overview({ params }), "reload");
+        outdated
+          .expect(Locator.attr("data-live", "false"))
+          .toHaveText("Refreshing every 5s. Reload for live updates");
+
+        const newest = yield* at(AppRoute.Requests({ params }));
+        newest.expect(Locator.text("Live")).toExist();
+
+        // An older page of a list is not kept up to date, and one thing's
+        // page says nothing of it.
+        for (const route of [
+          AppRoute.Requests({ params, search: { before: requestId(1) } }),
+          AppRoute.Deliveries({ params, search: { before: deliveryId(1) } }),
+          AppRoute.Request({
+            params: { environmentId, requestId: requestId(1) },
+          }),
+          AppRoute.Connections({ params }),
+        ]) {
+          const s = yield* at(route);
+          s.expect(Locator.attr("data-live")).toBeAbsent();
+        }
+      }),
+  );
+
+  it.effect("counts the deliveries failed now beside Deliveries", () =>
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("addresses", addresses)
@@ -229,12 +323,19 @@ describe("EnvironmentPage", () => {
   );
 });
 
-describe("EnvironmentBar", () => {
-  const props = { environmentId, viewer: signedIn, places, now, held: false };
+describe("EnvironmentShell", () => {
+  const props = {
+    environmentId,
+    viewer: signedIn,
+    places,
+    now,
+    held: false,
+    path: "/env",
+  };
 
   it.effect("names the workspace and the environment, with their menus", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(EnvironmentBarNoDeps, props);
+      const s = yield* HtmlScene.make(EnvironmentShellNoDeps, props);
       s.keepPending("presence");
 
       s.expect(
@@ -243,21 +344,27 @@ describe("EnvironmentBar", () => {
       s.expect(
         HtmlLocator.role("button", { name: "Environment: production" }),
       ).toExist();
+      // The account at the foot: the person's initials and name.
       s.expect(
         HtmlLocator.role("button", { name: "Account: mara@acme.test" }),
-      ).toHaveText("ML");
+      ).toHaveText(/^ML.*Mara/);
+      s.expect(HtmlLocator.role("link", { name: "Docs" })).toHaveAttribute(
+        "target",
+        "_blank",
+      );
       s.expect(Locator.text("Sign-in off")).toBeAbsent();
     }),
   );
 
   it.effect("with sign-in off, names the local environment and no more", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(EnvironmentBarNoDeps, {
+      const s = yield* HtmlScene.make(EnvironmentShellNoDeps, {
         environmentId: EnvironmentId.local,
         viewer: Viewer.Local(),
         places: [],
         now,
         held: false,
+        path: "/env",
       });
       s.keepPending("presence");
 
@@ -268,13 +375,51 @@ describe("EnvironmentBar", () => {
     }),
   );
 
+  it.effect(
+    "folds behind a button on a narrow window, which says whether it is open, and closes on another screen",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* Story.make(EnvironmentShellNoDeps, props);
+        story.keepPending("presence");
+        story.send(EnvironmentShellMessage.ClickedSidebarToggle());
+        expect(story.model.navOpenAt).toBe("/env");
+        story.send(EnvironmentShellMessage.ClickedSidebarToggle());
+        expect(story.model.navOpenAt).toBeNull();
+
+        const toggle = HtmlLocator.role("button", { name: "Menu" });
+        const shut = yield* HtmlScene.make(EnvironmentShellNoDeps, props);
+        shut.keepPending("presence");
+        shut.expect(toggle).toHaveAttributes({
+          "aria-expanded": "false",
+          "aria-controls": "environment-sidebar",
+        });
+        shut.click(toggle);
+        shut.expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+        // Opened at one address, it is shut at the next: following a link
+        // in it closes it.
+        const moved = yield* HtmlScene.make(EnvironmentShellNoDeps, {
+          ...props,
+          path: `/env/${environmentId}/requests`,
+        });
+        moved.given({
+          menu: null,
+          findError: null,
+          localError: null,
+          navOpenAt: "/env",
+        });
+        moved.keepPending("presence");
+        moved.expect(toggle).toHaveAttribute("aria-expanded", "false");
+      }),
+  );
+
   it.effect("finds the request a request's identifier names", () =>
     Effect.gen(function* () {
-      const story = yield* Story.make(EnvironmentBarNoDeps, props);
+      const story = yield* Story.make(EnvironmentShellNoDeps, props);
       story.keepPending("presence");
       story
         .send(
-          EnvironmentBarMessage.SubmittedFind({ text: `  ${requestId(1)} ` }),
+          EnvironmentShellMessage.SubmittedFind({ text: `  ${requestId(1)} ` }),
         )
         .expectExact(FindRequest);
       expect(story.pending[0]?.command.args).toEqual({
@@ -284,7 +429,7 @@ describe("EnvironmentBar", () => {
       story
         .resolve(
           FindRequest,
-          EnvironmentBarMessage.SucceededFind({ requestId: requestId(1) }),
+          EnvironmentShellMessage.SucceededFind({ requestId: requestId(1) }),
         )
         .expectExact(Router.Push);
       expect(story.pending[0]?.command.args).toMatchObject({
@@ -299,17 +444,17 @@ describe("EnvironmentBar", () => {
 
   it.effect("asks the API about a delivery's, and says what it found", () =>
     Effect.gen(function* () {
-      const story = yield* Story.make(EnvironmentBarNoDeps, props);
+      const story = yield* Story.make(EnvironmentShellNoDeps, props);
       story.keepPending("presence");
       story
-        .send(EnvironmentBarMessage.SubmittedFind({ text: deliveryId(2) }))
+        .send(EnvironmentShellMessage.SubmittedFind({ text: deliveryId(2) }))
         .expectExact(FindRequest);
       expect(story.pending[0]?.command.args).toMatchObject({
         id: deliveryId(2),
       });
       story.resolve(
         FindRequest,
-        EnvironmentBarMessage.FailedFind({
+        EnvironmentShellMessage.FailedFind({
           message: "No delivery with that identifier in this environment.",
         }),
       );
@@ -321,14 +466,14 @@ describe("EnvironmentBar", () => {
 
   it.effect("says what it takes, without asking, to anything else", () =>
     Effect.gen(function* () {
-      const story = yield* Story.make(EnvironmentBarNoDeps, props);
+      const story = yield* Story.make(EnvironmentShellNoDeps, props);
       story.keepPending("presence");
-      story.send(EnvironmentBarMessage.SubmittedFind({ text: "stripe" }));
+      story.send(EnvironmentShellMessage.SubmittedFind({ text: "stripe" }));
       story.expectNone();
       expect(story.model.findError).toMatch(/req_…\) or a delivery's \(dlv_…/);
 
       // An empty box is not a question: it clears what was said.
-      story.send(EnvironmentBarMessage.SubmittedFind({ text: "   " }));
+      story.send(EnvironmentShellMessage.SubmittedFind({ text: "   " }));
       story.expectNone();
       expect(story.model.findError).toBeNull();
     }),
@@ -336,7 +481,7 @@ describe("EnvironmentBar", () => {
 
   it.effect("reads the box when it is submitted, and shows what it said", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(EnvironmentBarNoDeps, props);
+      const s = yield* HtmlScene.make(EnvironmentShellNoDeps, props);
       s.keepPending("presence");
       s.fire(HtmlLocator.role("search"), "submit", {
         entries: [["id", "nonsense"]],
@@ -349,22 +494,22 @@ describe("EnvironmentBar", () => {
 
   it.effect("keeps one menu open at a time, and signs out", () =>
     Effect.gen(function* () {
-      const story = yield* Story.make(EnvironmentBarNoDeps, props);
+      const story = yield* Story.make(EnvironmentShellNoDeps, props);
       story.keepPending("presence");
       story.send(
-        EnvironmentBarMessage.RequestedOpenMenu({ menu: "workspaces" }),
+        EnvironmentShellMessage.RequestedOpenMenu({ menu: "workspaces" }),
       );
       story.send(
-        EnvironmentBarMessage.RequestedOpenMenu({ menu: "environments" }),
+        EnvironmentShellMessage.RequestedOpenMenu({ menu: "environments" }),
       );
       // The first menu's close comes after the second has opened.
       story.send(
-        EnvironmentBarMessage.RequestedCloseMenu({ menu: "workspaces" }),
+        EnvironmentShellMessage.RequestedCloseMenu({ menu: "workspaces" }),
       );
       expect(story.model.menu).toBe("environments");
 
-      story.send(EnvironmentBarMessage.ClickedSignOut()).expectExact(SignOut);
-      story.resolve(SignOut, EnvironmentBarMessage.FailedSignOut());
+      story.send(EnvironmentShellMessage.ClickedSignOut()).expectExact(SignOut);
+      story.resolve(SignOut, EnvironmentShellMessage.FailedSignOut());
     }),
   );
 });
@@ -911,16 +1056,22 @@ describe("the environment menu", () => {
     }>,
   ) =>
     Effect.map(
-      HtmlScene.make(EnvironmentBarNoDeps, {
+      HtmlScene.make(EnvironmentShellNoDeps, {
         environmentId: EnvironmentId.EnvironmentId.make(shown),
         viewer: signedIn,
         places,
         now,
         held: false,
+        path: "/env",
       }),
       (s) =>
         s.given(
-          { menu: "environments", findError: null, localError: null },
+          {
+            menu: "environments",
+            findError: null,
+            localError: null,
+            navOpenAt: null,
+          },
           {
             presence: answers.map((answer) => ({
               args: {
@@ -1014,16 +1165,17 @@ describe("the environment menu", () => {
     "asks the presence of the environment shown, and of the linked ones only while the menu is open",
     () =>
       Effect.gen(function* () {
-        const story = yield* Story.make(EnvironmentBarNoDeps, {
+        const story = yield* Story.make(EnvironmentShellNoDeps, {
           environmentId,
           viewer: signedIn,
           places: linkedPlaces,
           now,
           held: false,
+          path: "/env",
         });
         story.loaded("presence", { environmentId }, presence(null));
         story.send(
-          EnvironmentBarMessage.RequestedOpenMenu({ menu: "environments" }),
+          EnvironmentShellMessage.RequestedOpenMenu({ menu: "environments" }),
         );
         // Only now is the linked one asked; the hosted one never is.
         story.loaded(
@@ -1045,12 +1197,13 @@ describe("the environment menu", () => {
     "asks no presence while the page holds its reads for the watcher",
     () =>
       Effect.gen(function* () {
-        const story = yield* Story.make(EnvironmentBarNoDeps, {
+        const story = yield* Story.make(EnvironmentShellNoDeps, {
           environmentId,
           viewer: signedIn,
           places: linkedPlaces,
           now,
           held: true,
+          path: "/env",
         });
         expect(() =>
           story.loaded("presence", { environmentId }, presence(null)),
@@ -1061,6 +1214,7 @@ describe("the environment menu", () => {
           places: linkedPlaces,
           now,
           held: false,
+          path: "/env",
         });
         story.loaded("presence", { environmentId }, presence(null));
       }),
@@ -1070,12 +1224,13 @@ describe("the environment menu", () => {
     "with sign-in off, says which machine is listening beside the environment",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(EnvironmentBarNoDeps, {
+        const s = yield* HtmlScene.make(EnvironmentShellNoDeps, {
           environmentId: EnvironmentId.local,
           viewer: Viewer.Local(),
           places: [],
           now,
           held: false,
+          path: "/env",
         });
         s.loaded(
           "presence",

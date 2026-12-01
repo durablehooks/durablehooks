@@ -5,7 +5,9 @@
  *
  * What narrows a list (its source, its state, how far back it goes, the
  * page) is in the address's search, so a link to a list shows the same
- * list, and the back button undoes a filter.
+ * list, and the back button undoes a filter. So is the request a list has
+ * open in its panel (`request`): a link opens the list and the panel
+ * together, Back closes it, and paging and filters keep it.
  */
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
@@ -104,12 +106,16 @@ export const AppRoute = Route.union({
       verification: Schema.optional(VerificationFilter),
       since: anyTime,
       before: Schema.optional(RequestId),
+      /** The request open in the panel beside the list. */
+      request: Schema.optional(RequestId),
     },
   }),
   /**
-   * One request, and what is chosen on its timeline: a stage (`step`) or
-   * an attempt, so a link opens on it. Neither chooses the first thing that
-   * went wrong, or else the last attempt.
+   * One request on a page of its own, as the panel beside a list shows it,
+   * and what is chosen on its timeline: a stage (`step`) or an attempt, so
+   * a link opens on it. Neither chooses the first thing that went wrong,
+   * or else the last attempt. The panel keeps its choice to itself, and
+   * hands it to this address when it is opened on its own page.
    */
   Request: Route.make("/env/:environmentId/requests/:requestId", {
     params: { ...environment, requestId: RequestId },
@@ -125,6 +131,8 @@ export const AppRoute = Route.union({
       destination: Schema.optional(Schema.String),
       since: anyTime,
       before: Schema.optional(DeliveryId),
+      /** The request open in the panel beside the list: a row's request. */
+      request: Schema.optional(RequestId),
     },
   }),
   Connections: Route.make("/env/:environmentId/connections", {

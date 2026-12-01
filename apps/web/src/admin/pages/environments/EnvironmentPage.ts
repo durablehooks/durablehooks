@@ -49,7 +49,7 @@ import type {
   OperatorSource,
   OperatorSources,
 } from "@durablehooks/api/AdminApi";
-import type { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
+import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { type ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
@@ -90,7 +90,9 @@ import {
 import { Code } from "#ui/code";
 import { Detail, Details } from "#ui/details";
 import { TextLink } from "#ui/link";
-import { Filters, Pager } from "#ui/listing";
+import { Filter } from "#ui/filter";
+import { FilterBar } from "#ui/filter-bar";
+import { Pager } from "#ui/listing";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
 import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Stat, Stats } from "#ui/stat";
@@ -155,7 +157,10 @@ export const EnvironmentPageMessage = UiSchema.TaggedEnum({
   FailedDeleteEnvironment: { message: Schema.String },
   SucceededRevokeKey: {},
   FailedRevokeKey: { message: Schema.String },
+  PickedDeliveriesState: { value: Schema.String },
 });
+
+const isDeliveryStatus = Schema.is(DeliveryStatus);
 type EnvironmentPageMessage = typeof EnvironmentPageMessage.Type;
 
 /** What a change answers with, as this screen's message. */
@@ -434,6 +439,19 @@ export const EnvironmentPageNoDeps = Html.component({
 }).make({
   init: () => ({ asking: null, revoking: null, error: null, typedSlug: "" }),
   update: {
+    // Its deliveries in another state, from their newest; Back undoes it.
+    PickedDeliveriesState: ($, { value }) =>
+      $.run(
+        Router.patchSearch(
+          AdminRoute,
+          $.props.route,
+          {
+            status: isDeliveryStatus(value) ? value : undefined,
+            before: undefined,
+          },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
     ClickedSuspend: ($) =>
       $.evolve({ asking: "suspend", revoking: null, error: null }),
     ClickedResume: ($) =>
@@ -1190,19 +1208,6 @@ export const EnvironmentPageNoDeps = Html.component({
             .children(Format.ago(now, delivery.createdAt)),
         );
 
-    const stateLink = (label: string, status: DeliveryStatus | undefined) =>
-      SegmentedLink(h, {
-        href: href(
-          AdminRoute.Environment({
-            params: route.params,
-            search: { window, status, before: undefined },
-          }),
-        ),
-        current: route.search.status === status,
-      })
-        .key(label)
-        .children(label);
-
     /** The first page of its deliveries, in the state shown. */
     const newestHref = (status: DeliveryStatus | undefined) =>
       href(
@@ -1222,10 +1227,22 @@ export const EnvironmentPageNoDeps = Html.component({
             description:
               "Newest first, whatever the window. Of where each went, only the host is shown; no body or header ever is.",
           }),
-          Filters(h).children(
-            Segmented(h, { label: "State" }).children(
-              states.map((each) => stateLink(each.label, each.status)),
-            ),
+          FilterBar(h).children(
+            Filter(h, {
+              key: "deliveries-state",
+              props: {
+                label: "State",
+                value: status ?? "",
+                choices: states.map((each) => ({
+                  value: each.status ?? "",
+                  label: each.label,
+                })),
+              },
+              onEmit: {
+                Picked: ({ value }) =>
+                  EnvironmentPageMessage.PickedDeliveriesState({ value }),
+              },
+            }),
           ),
           TableFrame(h).children(
             AsyncResult.match(h.queries.deliveries, {
@@ -1608,7 +1625,7 @@ export const EnvironmentPageNoDeps = Html.component({
       ];
     };
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       AsyncResult.match(h.queries.environment, {
         onInitial: () => [crumbs(null, "Environment"), Loading(h)],
         onFailure: (failed) => {

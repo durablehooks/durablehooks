@@ -107,6 +107,8 @@ export const AttemptCard = <
     readonly actions?: A | undefined;
     /** Others drawn with it, when it is one of a run. */
     readonly run?: R | undefined;
+    /** Drawn in a narrow column (the panel beside a list): one column. */
+    readonly narrow?: boolean | undefined;
   },
 ) => {
   const { found } = options;
@@ -247,40 +249,52 @@ export const AttemptCard = <
         options.actions,
       ),
       options.run,
-      h.div.class(cn("grid grid-cols-2 max-md:grid-cols-1")).children(
-        h.div.class(cn("min-w-0 p-4")).children(
-          Heading(h).children("Response"),
-          h.dl
-            .class(cn("mb-3 flex flex-col gap-1"))
-            .children(
-              fact(
-                "Sent to",
-                where === null
-                  ? NotRecorded(h)
-                  : Code(h, { class: cn("break-all") }).children(where),
+      h.div
+        .class(
+          cn(
+            "grid grid-cols-2 max-md:grid-cols-1",
+            options.narrow === true && "grid-cols-1",
+          ),
+        )
+        .children(
+          h.div.class(cn("min-w-0 p-4")).children(
+            Heading(h).children("Response"),
+            h.dl
+              .class(cn("mb-3 flex flex-col gap-1"))
+              .children(
+                fact(
+                  "Sent to",
+                  where === null
+                    ? NotRecorded(h)
+                    : Code(h, { class: cn("break-all") }).children(where),
+                ),
+                fact("Started", Format.moment(attempt.startedAt)),
+                fact("Took", Words.length(attempt.durationMillis)).attr(
+                  "title",
+                  `Ended ${Format.moment(ended)}`,
+                ),
               ),
-              fact("Started", Format.moment(attempt.startedAt)),
-              fact("Took", Words.length(attempt.durationMillis)).attr(
-                "title",
-                `Ended ${Format.moment(ended)}`,
-              ),
-            ),
-          Result.match(options.detail, {
-            onInitial: () => Loading(h),
-            onFailure: (failed) => Problem(h, failureOf(failed)),
-            onSuccess: ({ value }) => response(value),
-          }),
-        ),
-        h.div
-          .class(cn("min-w-0 border-l p-4 max-md:border-t max-md:border-l-0"))
-          .children(
-            Heading(h).children("What we added"),
             Result.match(options.detail, {
               onInitial: () => Loading(h),
               onFailure: (failed) => Problem(h, failureOf(failed)),
-              onSuccess: ({ value }) => sent(value),
+              onSuccess: ({ value }) => response(value),
             }),
           ),
-      ),
+          h.div
+            .class(
+              cn(
+                "min-w-0 border-l p-4 max-md:border-t max-md:border-l-0",
+                options.narrow === true && "border-t border-l-0",
+              ),
+            )
+            .children(
+              Heading(h).children("What we added"),
+              Result.match(options.detail, {
+                onInitial: () => Loading(h),
+                onFailure: (failed) => Problem(h, failureOf(failed)),
+                onSuccess: ({ value }) => sent(value),
+              }),
+            ),
+        ),
     );
 };

@@ -1,13 +1,17 @@
 /**
  * What the dashboard says of verification, as plain functions: a
  * verdict's mark and sentence, each step of a check, why one failed and
- * what to do, what checking again did, a source's state and steps, and
- * every command it prints, in tables.
+ * what to do, what checking again did, a source's state and steps, its
+ * secret and where it goes on Connections, and every command it prints,
+ * in tables.
  */
+import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { describe, expect, test } from "bun:test";
-import { Redacted } from "effect";
+import { Redacted, Schema } from "effect";
 import * as CheckAgain from "../../src/app/domain/CheckAgain.ts";
 import { keepOf } from "../../src/app/domain/Rolling.ts";
+import * as RoutingCommands from "../../src/app/domain/RoutingCommands.ts";
+import * as RoutingMap from "../../src/app/domain/RoutingMap.ts";
 import * as SignatureCommands from "../../src/app/domain/SignatureCommands.ts";
 import * as SourceSetup from "../../src/app/domain/SourceSetup.ts";
 import * as Verdict from "../../src/app/domain/Verdict.ts";
@@ -523,7 +527,6 @@ describe("every command the dashboard prints about verification", () => {
       SignatureCommands.verifyHeld(hosted, "stripe"),
       "dh requests verify --failed --source stripe -e env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
     ],
-    [SignatureCommands.apply(local), "dh apply --local"],
   ])("%s", (command, expected) => {
     expect(command).toBe(expected);
   });
@@ -700,5 +703,306 @@ describe("the snippet with no library", () => {
         "webhook-signature": `v1,${signature}`,
       }),
     ).toBe(true);
+  });
+});
+
+describe("a source's secret on Connections, the provider's", () => {
+  const stripe = source("s", { verify: "stripe" }).verify;
+  test.each([
+    [
+      "a preset's, by the provider's own name for it",
+      stripe,
+      "Stripe signing secret",
+    ],
+    [
+      "a preset whose provider calls it a secret",
+      source("s", { verify: "github" }).verify,
+      "GitHub secret",
+    ],
+    [
+      "a source that verifies with a pattern",
+      stripe === null ? null : { ...stripe, preset: null, pattern: "hmac" },
+      "Secret",
+    ],
+  ] as const)("%s", (_, verify, label) => {
+    expect(SourceSetup.ownSecretLabel(verify)).toBe(label);
+  });
+
+  test.each([
+    [
+      "set: which one, by its last four",
+      source("stripe", { verify: "stripe", secret: sourceSecret("a2ed") }),
+      { _tag: "Set", label: "Stripe signing secret", lastFour: "a2ed" },
+    ],
+    [
+      "missing under enforce: every webhook is held",
+      source("stripe", { verify: "stripe" }),
+      {
+        _tag: "Missing",
+        mode: "enforce",
+        text: "No secret yet: every webhook is held",
+      },
+    ],
+    [
+      "missing under report: every webhook fails, and still goes",
+      source("github", { verify: "github", mode: "report" }),
+      {
+        _tag: "Missing",
+        mode: "report",
+        text: "No secret yet: every webhook fails, and is delivered anyway",
+      },
+    ],
+    [
+      "a source that does not verify has no use for one",
+      source("plain"),
+      { _tag: "Unchecked", text: "Not checked: delivered as it arrives" },
+    ],
+  ] as const)("%s", (_, overview, state) => {
+    expect(SourceSetup.secretState(overview)).toMatchObject(state);
+  });
+
+  test.each([
+    [
+      "verifies under enforce",
+      source("s", { verify: "stripe" }),
+      "Verifies as Stripe",
+    ],
+    [
+      "verifies under report",
+      source("s", { verify: "github", mode: "report" }),
+      "Verifies as GitHub, report only",
+    ],
+    ["does not verify", source("s"), "Not verified"],
+  ] as const)("the map says one that %s", (_, overview, caption) => {
+    expect(SourceSetup.mapCaption(overview.verify)).toBe(caption);
+  });
+});
+
+describe("where webhooks go, the map at the top of Connections", () => {
+  const definition = (input: unknown) =>
+    Schema.decodeUnknownSync(RoutingDefinition)(input);
+
+  test("each source routing names, by name, with its destinations as connected", () => {
+    expect(
+      RoutingMap.mapOf(
+        definition({
+          destinations: {
+            app: { url: "https://app.acme.test/hooks" },
+            laptop: { url: "http://localhost:3000/hooks", via: "listen" },
+            audit: { url: "https://audit.acme.test/in" },
+          },
+          connections: [
+            { source: "stripe", destination: "app" },
+            { source: "stripe", destination: "laptop" },
+            { source: "github", destination: "app" },
+          ],
+          sources: { shopify: { verify: "shopify" } },
+        }),
+      ),
+    ).toEqual([
+      { source: "github", destinations: [{ name: "app", listen: false }] },
+      { source: "shopify", destinations: [] },
+      {
+        source: "stripe",
+        destinations: [
+          { name: "app", listen: false },
+          { name: "laptop", listen: true },
+        ],
+      },
+    ]);
+  });
+
+  test("names the destinations nothing is sent to", () => {
+    const routing = definition({
+      destinations: {
+        app: { url: "https://app.acme.test/hooks" },
+        audit: { url: "https://audit.acme.test/in" },
+        billing: { url: "https://billing.acme.test/in" },
+      },
+      connections: [{ source: "stripe", destination: "app" }],
+    });
+    expect(RoutingMap.unconnected(routing)).toEqual(["audit", "billing"]);
+    expect(RoutingMap.unconnectedText(["audit"])).toBe(
+      "Nothing is sent to audit: no source is connected to it.",
+    );
+    expect(RoutingMap.unconnectedText(["audit", "billing", "crm"])).toBe(
+      "Nothing is sent to audit, billing or crm: no source is connected to them.",
+    );
+  });
+
+  test("no routing is no map", () => {
+    expect(
+      RoutingMap.mapOf(definition({ destinations: {}, connections: [] })),
+    ).toEqual([]);
+  });
+});
+
+describe("every command and line the dashboard prints about routing", () => {
+  const local = {
+    signIn: false,
+    environmentId: "env_00000000000000000000000000",
+  };
+  const other = {
+    signIn: false,
+    environmentId: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+  };
+  const hosted = {
+    signIn: true,
+    environmentId: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+  };
+
+  test.each([
+    [RoutingCommands.apply(local), "dh apply --local"],
+    [
+      RoutingCommands.apply(other),
+      "dh apply --local -e env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+    ],
+    [
+      RoutingCommands.apply(hosted),
+      "dh apply -e env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+    ],
+    [
+      RoutingCommands.connectSnippet("shopify", ["app"]),
+      '    { source: "shopify", destination: "app" },',
+    ],
+    [
+      RoutingCommands.connectSnippet("shopify", ["billing", "app"]),
+      '    { source: "shopify", destination: "<app | billing>" },',
+    ],
+    [
+      RoutingCommands.connectSnippet("shop-1", []),
+      '    { source: "shop-1", destination: "<destination>" },',
+    ],
+  ])("%s", (printed, expected) => {
+    expect(printed).toBe(expected);
+  });
+
+  test("the line is one the config file takes, as dh apply checks it", () => {
+    const entry = RoutingCommands.connectSnippet("shopify", ["app"]);
+    // The entry as JSON: its keys quoted, its trailing comma dropped.
+    const parsed: unknown = JSON.parse(
+      entry
+        .trim()
+        .replace(/,$/, "")
+        .replace(/(\w+):/g, '"$1":'),
+    );
+    const decoded = Schema.decodeUnknownSync(RoutingDefinition)({
+      destinations: { app: { url: "https://app.acme.test/hooks" } },
+      connections: [parsed],
+    });
+    expect(decoded.connections.map((each) => ({ ...each }))).toEqual([
+      { source: "shopify", destination: "app" } as never,
+    ]);
+  });
+});
+
+describe("a source's standing, and what puts it right", () => {
+  test.each([
+    [
+      "not in routing",
+      source("shopify", { inRouting: false, destinations: [] }),
+      { tone: "none", label: "Not in routing", fix: "route" },
+    ],
+    [
+      "does not verify",
+      source("github"),
+      { tone: "none", label: "Not verified", fix: "verify" },
+    ],
+    [
+      "verifies, with no secret",
+      source("stripe", { verify: "stripe" }),
+      { tone: "destructive", label: "No secret", fix: "secret" },
+    ],
+    [
+      "everything it sent failed",
+      source("stripe", {
+        verify: "stripe",
+        secret: sourceSecret(),
+        counts: { received: 4, failed: 4 },
+      }),
+      { tone: "destructive", label: "Failing", fix: "open" },
+    ],
+    [
+      "some held",
+      source("stripe", {
+        verify: "stripe",
+        secret: sourceSecret(),
+        counts: { received: 9, verified: 7, failed: 2 },
+        heldNow: { count: 100, more: true },
+      }),
+      { tone: "destructive", label: "Held 100+", fix: "open" },
+    ],
+    [
+      "verified",
+      source("stripe", {
+        verify: "stripe",
+        secret: sourceSecret(),
+        counts: { received: 3, verified: 3 },
+      }),
+      { tone: "success", label: "Verified", fix: null },
+    ],
+  ] as const)("%s", (_, overview, expected) => {
+    expect(SourceSetup.standing(overview)).toEqual(expected);
+  });
+
+  test.each([
+    ["verify", "short", "Set up"],
+    ["verify", "whole", "Set up verification"],
+    ["secret", "whole", "Set its secret"],
+    ["open", "short", "Open"],
+    ["route", "whole", "Add to config"],
+  ] as const)("%s, with %s room, is %s", (fix, room, words) => {
+    expect(SourceSetup.fixWords(fix, room)).toBe(words);
+  });
+});
+
+describe("the map's sides and words", () => {
+  const definition = (input: unknown) =>
+    Schema.decodeUnknownSync(RoutingDefinition)(input);
+  const routing = definition({
+    destinations: {
+      app: { url: "https://app.acme.test/hooks" },
+      audit: { url: "https://audit.acme.test/in" },
+      billing: { url: "https://billing.acme.test/in" },
+      laptop: { url: "http://localhost:3000/hooks", via: "listen" },
+    },
+    connections: [
+      { source: "stripe", destination: "billing" },
+      { source: "stripe", destination: "app" },
+      { source: "github", destination: "laptop" },
+      { source: "github", destination: "app" },
+    ],
+    sources: { shopify: { verify: "shopify" } },
+  });
+
+  test("destinations in the order the sources reach them, then the ones none reaches", () => {
+    const rows = RoutingMap.mapOf(routing);
+    expect(
+      RoutingMap.destinationsOf(routing, rows).map((each) => each.name),
+    ).toEqual(["laptop", "app", "billing", "audit"]);
+    expect(
+      RoutingMap.destinationsOf(routing, rows).find(
+        (each) => each.name === "laptop",
+      )?.listen,
+    ).toBe(true);
+  });
+
+  test("the routes in words, for whoever cannot see the lines", () => {
+    expect(RoutingMap.routesText(RoutingMap.mapOf(routing))).toBe(
+      "github goes to laptop and app; shopify goes nowhere; stripe goes to billing and app.",
+    );
+    expect(RoutingMap.routesText([])).toBe("");
+  });
+
+  test("the few sources routing does not name it draws, the busiest first", () => {
+    const listed = [
+      { name: "stripe", inRouting: true },
+      { name: "zeta", inRouting: false },
+      { name: "alpha", inRouting: false },
+      { name: "beta", inRouting: false },
+      { name: "gamma", inRouting: false },
+    ];
+    expect(RoutingMap.unroutedOf(listed)).toEqual(["zeta", "alpha", "beta"]);
+    expect(RoutingMap.unroutedShown).toBe(3);
   });
 });

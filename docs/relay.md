@@ -864,7 +864,7 @@ case" recipe: domain, use case, SQLite, `Environment`, `EnvironmentLive`,
    directory records the machine (`machine_name`, `machine_connected_at`
    on `environments`), every answer that carries an environment carries it
    as `machine`, and `dh environments list` names it. The dashboard's
-   environment menu is built (`EnvironmentBar.ts`, its rules in
+   environment menu is built (`EnvironmentShell.ts`, its rules in
    `app/domain/Linked.ts`): environments the directory says a machine
    linked are grouped under "Linked from a machine", with the machine's
    name and "online" from presence, or when it last connected; presence is

@@ -4,28 +4,31 @@
  * so an action whose end could not be recorded is still here, marked as
  * never having ended: it may or may not have taken effect.
  *
- * It narrows by operator, action and outcome, and by what an action was
- * done to, all in the address: a detail screen's History leads here with
- * its target, and a row's operator or target narrows the list to theirs
- * when followed. The target's own screen is a link in what the list says
- * it is narrowed to. Paging keeps every filter.
+ * It narrows by outcome, action and operator, and by what an action was
+ * done to, all in the address and all chips of the filter bar: a detail
+ * screen's History leads here with its target, and a row's operator or
+ * target narrows the list to theirs when followed. The target has no list
+ * of choices, only its chip, whose value is a link to its own screen and
+ * whose × widens the list again. Paging keeps every filter.
  */
 import type { OperatorAction } from "@durablehooks/tenancy/domain/OperatorAction";
-import { ActionName } from "@durablehooks/tenancy/domain/OperatorAction";
+import {
+  ActionName,
+  Outcome,
+} from "@durablehooks/tenancy/domain/OperatorAction";
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
-import { Banner } from "#ui/banner";
 import { buttonVariants } from "#ui/button";
 import { Code } from "#ui/code";
 import { Filter } from "#ui/filter";
 import { TextLink } from "#ui/link";
-import { Filters, Pager } from "#ui/listing";
+import { FilterBar, RemovableFilter } from "#ui/filter-bar";
+import { Pager } from "#ui/listing";
 import { Page, PageHeader } from "#ui/page";
-import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Loading, State } from "#ui/state";
 import { Live } from "#ui/status";
 import {
@@ -51,9 +54,11 @@ type LogSearch = LogRoute["search"];
 export const LogPageMessage = UiSchema.TaggedEnum({
   PickedOperatorFilter: { value: Schema.String },
   PickedActionFilter: { value: Schema.String },
+  PickedOutcomeFilter: { value: Schema.String },
 });
 
 const isActionName = Schema.is(ActionName);
+const isOutcome = Schema.is(Outcome);
 
 /** The Log with a new search, always from its newest page. */
 const logHref = (search: LogSearch): string =>
@@ -107,6 +112,15 @@ export const LogPageNoDeps = Html.component({
             action: isActionName(value) ? value : undefined,
             before: undefined,
           },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
+    PickedOutcomeFilter: ($, { value }) =>
+      $.run(
+        Router.patchSearch(
+          AdminRoute,
+          $.props.route,
+          { outcome: isOutcome(value) ? value : undefined, before: undefined },
           { history: "push" },
         ).pipe(Command.asNoop),
       ),
@@ -198,8 +212,8 @@ export const LogPageNoDeps = Html.component({
         );
     };
 
-    /** What the list is narrowed to by target, with its screen and a way out. */
-    const targetBanner = (shown: {
+    /** The chip of what the list is narrowed to by target, with its screen. */
+    const targetChip = (shown: {
       readonly kind: string;
       readonly id: string;
     }) => {
@@ -212,33 +226,23 @@ export const LogPageNoDeps = Html.component({
           entry.target?.kind === shown.kind && entry.target.id === shown.id,
       )?.target?.label;
       const screen = Actions.targetHref(shown);
-      return Banner(h, { class: cn("flex-wrap justify-between gap-2") })
-        .attr("role", "status")
-        .attr("data-slot", "log-target")
-        .children(
-          h.span
-            .class(cn("min-w-0"))
-            .children(
-              `Only what was done to ${Actions.kind(shown.kind).toLowerCase()} `,
-              screen === null
-                ? Code(h).children(label ?? shown.id)
-                : TextLink(h, { href: screen }).children(
-                    Code(h).children(label ?? shown.id),
-                  ),
-            ),
-          h.a
-            .class(buttonVariants({ variant: "ghost", size: "sm" }))
-            .attr(
-              "href",
-              logHref({
-                ...search,
-                targetKind: undefined,
-                targetId: undefined,
-              }),
-            )
-            .attr("aria-label", "Clear what the list is narrowed to")
-            .children("Clear"),
-        );
+      const name = Code(h).children(label ?? shown.id);
+      return RemovableFilter(h, {
+        label: Actions.kind(shown.kind),
+        value:
+          screen === null
+            ? name
+            : TextLink(h, { href: screen })
+                .attr("title", `Open ${label ?? shown.id}`)
+                .children(name),
+        remove: logHref({
+          ...search,
+          targetKind: undefined,
+          targetId: undefined,
+        }),
+      })
+        .key("target")
+        .attr("data-slot", "log-target");
     };
 
     const operators = AsyncResult.isSuccess(h.queries.operators)
@@ -252,33 +256,32 @@ export const LogPageNoDeps = Html.component({
       ]),
     ];
 
-    const outcome = (label: string, value: LogSearch["outcome"]) =>
-      SegmentedLink(h, {
-        href: logHref({ ...search, outcome: value }),
-        current: search.outcome === value,
-      })
-        .key(label)
-        .children(label);
-
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Log",
         description:
           "Everything done in the control plane, and every sign-in to it. Each action is written before it is done.",
         actions: before === undefined && Live(h),
       }),
-      target !== null && targetBanner(target),
-      Filters(h).children(
-        Segmented(h, {
-          label: "Outcome",
-          class: cn("max-w-full overflow-x-auto"),
-        }).children(
-          outcome("All", undefined),
-          ...Actions.outcomeOrder.map((each) =>
-            outcome(Actions.outcomes[each].text, each),
-          ),
-        ),
-        h.span.class(cn("flex-1")),
+      FilterBar(h).children(
+        Filter(h, {
+          key: "outcome",
+          props: {
+            label: "Outcome",
+            value: search.outcome ?? "",
+            choices: [
+              { value: "", label: "All" },
+              ...Actions.outcomeOrder.map((each) => ({
+                value: each,
+                label: Actions.outcomes[each].text,
+              })),
+            ],
+          },
+          onEmit: {
+            Picked: ({ value }) =>
+              LogPageMessage.PickedOutcomeFilter({ value }),
+          },
+        }),
         Filter(h, {
           key: "action",
           props: {
@@ -313,17 +316,13 @@ export const LogPageNoDeps = Html.component({
                 label: email,
               })),
             ],
-            // A phone has no room for it, but one that is narrowed by an
-            // operator says so, and can be widened again.
-            ...(search.operator === undefined
-              ? { hideBelow: "sm" as const }
-              : {}),
           },
           onEmit: {
             Picked: ({ value }) =>
               LogPageMessage.PickedOperatorFilter({ value }),
           },
         }),
+        target !== null && targetChip(target),
       ),
       TableFrame(h).children(
         AsyncResult.match(h.queries.page, {

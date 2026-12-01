@@ -49,7 +49,9 @@ import { RowLink, Table, TableBody, TableCell, TableRow } from "#ui/table";
 import { Copyable } from "../../components/Copyable.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
 import { failureOf, Problem } from "../../components/Parts.ts";
+import { ProviderMark } from "../../components/Provider.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
+import * as RoutingCommands from "../../domain/RoutingCommands.ts";
 import * as SignatureCommands from "../../domain/SignatureCommands.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
@@ -179,7 +181,7 @@ export const SourcePageNoDeps = Html.component({
             }),
             Copyable(h, {
               key: "apply",
-              text: SignatureCommands.apply(target),
+              text: RoutingCommands.apply(target),
               label: "Copy the command that applies it",
             }),
             h.p
@@ -225,7 +227,7 @@ export const SourcePageNoDeps = Html.component({
                 }),
             Copyable(h, {
               key: "apply-enforce",
-              text: SignatureCommands.apply(target),
+              text: RoutingCommands.apply(target),
               label: "Copy the command that applies it",
             }),
           ),
@@ -379,9 +381,20 @@ export const SourcePageNoDeps = Html.component({
         PageHeader(h, {
           title: name,
           beside: [
+            // The provider it verifies as, by its mark: a Stripe source
+            // reads as one at a glance.
             verify?.preset !== null &&
               verify?.preset !== undefined &&
-              Badge(h).children(verify.preset.title),
+              Badge(h)
+                .attrs({
+                  "data-slot": "provider",
+                  "data-provider": verify.preset.name,
+                  title: `${verify.preset.title}'s built-in preset`,
+                })
+                .children(
+                  ProviderMark(h, verify.preset, { size: "xs" }),
+                  verify.preset.title,
+                ),
             verify?.mode === "report" &&
               Badge(h, { variant: "warning" }).children("Report mode"),
           ],
@@ -454,7 +467,7 @@ export const SourcePageNoDeps = Html.component({
       ];
     };
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       Breadcrumb(h).children(
         BreadcrumbLink(h, { href: connections }).children("Connections"),
         BreadcrumbSeparator(h),

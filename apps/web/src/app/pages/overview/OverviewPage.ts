@@ -1,20 +1,29 @@
 /**
- * The Overview screen: what the environment received and delivered over
- * the last hour, day or week, what needs attention, where it all came
- * from, and where it went.
+ * The Overview screen: what needs a person first, then what the
+ * environment received and delivered over the last hour, day or week, and
+ * how each destination and source stands.
  *
- * A destination that is down shows here as soon as its attempts are
- * retried, not only a day later, when its deliveries run out of retries
- * and fail. The chart counts deliveries as they settle and leaves retried
- * attempts out: they are attempts, not deliveries, and a stack of the two
- * would count one delivery several times.
+ * It says what is wrong before any figure. A destination that is failing
+ * now (its deliveries retrying, its last attempt not a success) or whose
+ * deliveries ran out of retries leads the page with a banner that says
+ * what it last answered, how many deliveries wait and when the next
+ * attempt is, and links to them (`domain/DestinationHealth.ts` holds the
+ * rule). So does a source that verifies with no secret, or from which
+ * everything fails verification. Failing destinations come first, then
+ * those sources, then lost deliveries; more than two destinations are one
+ * banner. Held webhooks are a figure of their own (stored, failed
+ * verification, given no delivery), with how many are held now.
  *
- * Where a source verifies, held webhooks (stored, failed verification,
- * given no delivery) are a figure of their own beside the others, with
- * how many are held now; the chart, which counts deliveries, names them in
- * each bar's words and draws none. A source that verifies with no secret,
- * or everything from which failed verification in the last day, has a
- * banner above everything, which leads to its screen.
+ * Delivered is a share of every delivery the window settled and every one
+ * pending now, so a destination that is down never reads as 100%; Failed
+ * says what is retrying beside it. The chart counts deliveries as they
+ * settle, in the counts' five-minute slots, and draws nothing retrying:
+ * the slots count attempts retried, not deliveries waiting, and a stack of
+ * attempts would count one delivery several times, so the chart stays as
+ * it was and the banners and the Destinations table say what waits.
+ * Destinations and Sources are health tables: each destination's state,
+ * last answer, next attempt and share delivered; each source's count, how
+ * it stands with verification and the action that puts it right.
  *
  * On the person's own local environment it also says how to connect a
  * machine, while none is listening and routing calls for one: a
@@ -24,16 +33,17 @@
  * `domain/Local.ts`). Where one is called for: the steps, as the screen's
  * only content while nothing has been received either, or above the rest
  * once something has; and for a machine that was connected before, when
- * it last was and the command that brings it back. It reads presence and
- * routing for that, and only for that environment: presence is read again
- * the moment the environment's watcher says the listener changed, so the
- * steps give way to the ordinary screen as soon as a machine connects.
+ * it last was and the command that brings it back. It reads presence for
+ * that, and only for that environment: presence is read again the moment
+ * the environment's watcher says the listener changed, so the steps give
+ * way to the ordinary screen as soon as a machine connects. Routing it
+ * reads for every environment, for where each destination goes.
  */
 import type {
   Activity,
   ActivityStep,
+  SourceActivity,
 } from "@durablehooks/delivery/application/Activity";
-import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import { Component, Head } from "@effect/ui";
 import { Html } from "@effect/ui/html";
@@ -55,22 +65,27 @@ import {
   chartCeiling,
   chartShare,
 } from "#ui/chart";
+import { AttentionBanner, AttentionList } from "#ui/attention";
 import { Code, CodeBlock } from "#ui/code";
 import { Page, PageHeader } from "#ui/page";
 import { Segmented, SegmentedLink } from "#ui/segmented";
 import { Stat, Stats } from "#ui/stat";
 import { Loading, State } from "#ui/state";
 import { Dot, Status } from "#ui/status";
-import { RowLink, Table, TableBody, TableCell, TableRow } from "#ui/table";
+import {
+  RowLink,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "#ui/table";
 import { ReconnectPanel, SetupPanel } from "../../components/ConnectMachine.ts";
 import { CopyButton } from "../../components/CopyButton.ts";
-import {
-  failureOf,
-  Freshness,
-  Problem,
-  Response,
-  stateTones,
-} from "../../components/Parts.ts";
+import { HealthStatus, LastAnswer } from "../../components/Health.ts";
+import { failureOf, Problem } from "../../components/Parts.ts";
+import * as DestinationHealth from "../../domain/DestinationHealth.ts";
 import * as Local from "../../domain/Local.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
 import * as Format from "#lib/format";
@@ -78,9 +93,7 @@ import { GetActivity } from "../../queries/GetActivity.ts";
 import { GetPresence } from "../../queries/GetPresence.ts";
 import { GetRouting } from "../../queries/GetRouting.ts";
 import { GetSources } from "../../queries/GetSources.ts";
-import { ListDeliveries } from "../../queries/ListDeliveries.ts";
 import * as SourceSetup from "../../domain/SourceSetup.ts";
-import { Banner } from "#ui/banner";
 import { AppRoute, href } from "../../routes.ts";
 
 const OverviewRoute = AppRoute.subset(["Overview"]);
@@ -89,11 +102,31 @@ const windows: ReadonlyArray<{
   readonly window: Window;
   readonly label: string;
   readonly before: string;
+  /** The window itself, as a sentence ends: "failed in the last day". */
+  readonly over: string;
   readonly chart: string;
 }> = [
-  { window: "1h", label: "1h", before: "the hour before", chart: "5 minutes" },
-  { window: "24h", label: "24h", before: "the day before", chart: "hour" },
-  { window: "7d", label: "7d", before: "the week before", chart: "6 hours" },
+  {
+    window: "1h",
+    label: "1h",
+    before: "the hour before",
+    over: "the last hour",
+    chart: "5 minutes",
+  },
+  {
+    window: "24h",
+    label: "24h",
+    before: "the day before",
+    over: "the last day",
+    chart: "hour",
+  },
+  {
+    window: "7d",
+    label: "7d",
+    before: "the week before",
+    over: "the last week",
+    chart: "6 hours",
+  },
 ];
 
 /** When a bar starts, as the axis and a bar's label say it. */
@@ -139,17 +172,7 @@ export const OverviewPageNoDeps = Html.component({
         window: props.route.search.window,
       }),
     },
-    failed: {
-      query: ListDeliveries,
-      args: ({ props }) => ({
-        environmentId: props.route.params.environmentId,
-        status: "failed" as const,
-        since: props.route.search.window,
-        limit: 5,
-      }),
-    },
-    // Only for the person's own local environment: who is listening, and
-    // whether routing sends anything through a machine.
+    // Only for the person's own local environment: who is listening.
     presence: {
       query: GetPresence,
       args: ({ props }) =>
@@ -157,12 +180,13 @@ export const OverviewPageNoDeps = Html.component({
           ? undefined
           : { environmentId: props.route.params.environmentId },
     },
+    // Where each destination goes, for its row; and on the person's own
+    // local environment, whether routing sends anything through a machine.
     routing: {
       query: GetRouting,
-      args: ({ props }) =>
-        props.local === null
-          ? undefined
-          : { environmentId: props.route.params.environmentId },
+      args: ({ props }) => ({
+        environmentId: props.route.params.environmentId,
+      }),
     },
     // How its sources verify: whether held webhooks are worth a figure, and
     // what needs a banner.
@@ -181,7 +205,14 @@ export const OverviewPageNoDeps = Html.component({
     const { route, now, ingest, local } = h.props;
     const { environmentId } = route.params;
     const { window } = route.search;
-    const chosen = windows.find((each) => each.window === window) ?? windows[1];
+    const chosen = windows.find((each) => each.window === window) ??
+      windows[1] ?? {
+        window: "24h",
+        label: "24h",
+        before: "the day before",
+        over: "the last day",
+        chart: "hour",
+      };
 
     /** A link in a card's head to the screen that shows all of it. */
     const more = buttonVariants({ variant: "outline", size: "sm" });
@@ -191,56 +222,159 @@ export const OverviewPageNoDeps = Html.component({
       : [];
     const verifying = sourcesNow.some((source) => source.verify !== null);
 
+    /** A link a banner offers, to the deliveries it is about. */
+    const deliveriesLink = (
+      action: DestinationHealth.Action,
+      primary: boolean,
+    ) =>
+      h.a
+        .key(action.label)
+        .class(
+          buttonVariants({
+            variant: primary ? "default" : "outline",
+            size: "sm",
+          }),
+        )
+        .attr(
+          "href",
+          href(
+            AppRoute.Deliveries({
+              params: { environmentId },
+              search: {
+                status: action.status,
+                ...(action.destination === null
+                  ? {}
+                  : { destination: action.destination }),
+              },
+            }),
+          ),
+        )
+        .children(action.label);
+
+    const destinationBanner = (alert: DestinationHealth.Alert, key: string) =>
+      AttentionBanner(h, {
+        title: alert.title,
+        text: alert.text,
+        actions: alert.actions.map((action, index) =>
+          deliveriesLink(action, index === 0),
+        ),
+      })
+        .key(`destination:${key}`)
+        .attr("data-slot", "destination-alert");
+
     /**
-     * A banner for each source that needs a person now: one that verifies
-     * with no secret, or everything from which fails verification. Each
-     * leads to the source's screen, where it is put right.
+     * What needs a person, most first: a destination failing now, a
+     * source whose every webhook is held (no secret, or every one failing
+     * verification), then deliveries that ran out of retries. Held
+     * webhooks are a figure of their own, not a banner. Two destinations
+     * are said apart; more, in one banner that names them.
      */
-    const alerts = () =>
-      sourcesNow.flatMap((source) => {
+    const banners = (activity: Activity) => {
+      const { retryingMore } = activity;
+      const needing = DestinationHealth.ordered(
+        activity.destinations,
+        retryingMore,
+      ).filter((destination) =>
+        DestinationHealth.needsPerson(
+          DestinationHealth.of(destination, retryingMore),
+        ),
+      );
+      const destinationAlerts = needing.flatMap((destination) => {
+        const alert = DestinationHealth.alertOf(
+          destination,
+          now,
+          chosen.over,
+          retryingMore,
+        );
+        return alert === undefined
+          ? []
+          : [
+              {
+                state: DestinationHealth.of(destination, retryingMore),
+                view: destinationBanner(alert, destination.destination),
+              },
+            ];
+      });
+      const sourceAlerts = sourcesNow.flatMap((source) => {
         const alert = SourceSetup.alertOf(source);
         return alert === undefined || alert._tag === "Held"
           ? []
           : [
-              Banner(h, { variant: "destructive", class: cn("items-start") })
-                .key(source.name)
-                .attrs({ role: "status", "data-slot": "source-alert" })
-                .children(
-                  Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
-                  h.span
-                    .class(cn("min-w-0 flex-1"))
-                    .children(SourceSetup.alertText(source, alert)),
-                  h.a
-                    .class(
-                      buttonVariants({
-                        variant: "outline",
-                        size: "sm",
-                        class: cn("-my-1"),
+              AttentionBanner(h, {
+                title:
+                  alert._tag === "Unsecured"
+                    ? `${source.name} has no secret`
+                    : `${source.name} fails verification`,
+                text: SourceSetup.alertText(source, alert),
+                actions: h.a
+                  .class(buttonVariants({ size: "sm" }))
+                  .attr(
+                    "href",
+                    href(
+                      AppRoute.Source({
+                        params: { environmentId, source: source.name },
                       }),
-                    )
-                    .attr(
-                      "href",
-                      href(
-                        AppRoute.Source({
-                          params: { environmentId, source: source.name },
-                        }),
-                      ),
-                    )
-                    .children(
-                      alert._tag === "Unsecured"
-                        ? "Set its secret"
-                        : `Open ${source.name}`,
                     ),
-                ),
+                  )
+                  .children(
+                    alert._tag === "Unsecured"
+                      ? "Set its secret"
+                      : `Open ${source.name}`,
+                  ),
+              })
+                .key(`source:${source.name}`)
+                .attr("data-slot", "source-alert"),
             ];
       });
+      const views =
+        destinationAlerts.length > DestinationHealth.alertsApart
+          ? [
+              destinationBanner(
+                DestinationHealth.alertOfSeveral(needing),
+                "several",
+              ),
+              ...sourceAlerts,
+            ]
+          : [
+              ...destinationAlerts
+                .filter((each) => each.state === "Failing")
+                .map((each) => each.view),
+              ...sourceAlerts,
+              ...destinationAlerts
+                .filter((each) => each.state === "Failed")
+                .map((each) => each.view),
+            ];
+      return views.length === 0
+        ? []
+        : [AttentionList(h).key("attention").children(views)];
+    };
 
     const tiles = (activity: Activity) => {
-      const settled = activity.delivered + activity.failed;
       const change = Format.change(activity.received, activity.receivedBefore);
       const failing = activity.destinations.filter(
         (destination) => destination.failed > 0,
       ).length;
+      const retrying = activity.destinations.reduce(
+        (sum, destination) => sum + destination.retrying,
+        0,
+      );
+      const retryingWords =
+        retrying === 0
+          ? null
+          : `${Format.count(retrying)}${activity.retryingMore ? "+" : ""} retrying`;
+      // Owed an attempt now and not yet tried: pending, not retrying. Only
+      // when every pending delivery was read is the difference that;
+      // otherwise some of it may be retrying too, and only the whole that
+      // waits is known.
+      const pendingWords = activity.retryingMore
+        ? `${Format.count(activity.pending)} pending in all`
+        : activity.pending - retrying > 0
+          ? `${Format.count(activity.pending - retrying)} pending`
+          : null;
+      // Every delivery the window settled, and every one pending now: one
+      // waiting on a destination that is down is not delivered, and the
+      // share says so.
+      const whole = activity.delivered + activity.failed + activity.pending;
       const retried =
         activity.retried === 0
           ? null
@@ -260,33 +394,34 @@ export const OverviewPageNoDeps = Html.component({
           value: Format.count(activity.received),
           note:
             change === null
-              ? `None in ${chosen?.before ?? "the time before"}`
-              : `${change} on ${chosen?.before ?? "the time before"}`,
+              ? `None in ${chosen.before}`
+              : `${change} on ${chosen.before}`,
         }),
         Stat(h, {
           label: "Delivered",
-          value:
-            settled === 0 ? "—" : Format.percent(activity.delivered, settled),
+          value: whole === 0 ? "—" : Format.percent(activity.delivered, whole),
           note:
-            settled === 0
-              ? "No deliveries settled"
-              : `${Format.count(activity.delivered)} of ${Format.count(settled)} deliveries`,
+            whole === 0
+              ? "No deliveries"
+              : [
+                  `${Format.count(activity.delivered)} of ${Format.count(whole)}`,
+                  retryingWords,
+                  pendingWords,
+                ]
+                  .filter((part) => typeof part === "string")
+                  .join(" · "),
         }),
         Stat(h, {
           label: "Failed",
           value: Format.count(activity.failed),
           note:
-            activity.failed === 0
-              ? (retried ??
-                (activity.pending > 0
-                  ? `${Format.count(activity.pending)} pending now`
-                  : "Nothing failed"))
-              : [
-                  `across ${failing} ${failing === 1 ? "destination" : "destinations"}`,
-                  retried,
-                ]
-                  .filter((part) => part !== null)
-                  .join(" · "),
+            [
+              activity.failed > 0 &&
+                `across ${failing} ${failing === 1 ? "destination" : "destinations"}`,
+              retryingWords ?? retried,
+            ]
+              .filter((part) => typeof part === "string")
+              .join(" · ") || "Nothing failed",
         }),
         withHeld &&
           Stat(h, {
@@ -327,7 +462,7 @@ export const OverviewPageNoDeps = Html.component({
       const marks = [0, 0.25, 0.5, 0.75].map(
         (at) => steps[Math.floor(at * steps.length)],
       );
-      const title = `Deliveries per ${chosen?.chart ?? "step"}`;
+      const title = `Deliveries per ${chosen.chart}`;
       return Card(h, { class: cn("mb-4") }).children(
         CardHeader(h).children(
           CardTitle(h).children(title),
@@ -379,218 +514,303 @@ export const OverviewPageNoDeps = Html.component({
       );
     };
 
-    const attention = () =>
-      Card(h, { class: cn("overflow-hidden") }).children(
-        CardHeader(h).children(
-          CardTitle(h).children("Needs attention"),
-          h.span.class(cn("flex-1")),
-          h.a
-            .class(more)
-            .attr(
-              "href",
-              href(
-                AppRoute.Deliveries({
-                  params: { environmentId },
-                  search: { status: "failed" },
-                }),
+    /**
+     * How a source stands with verification, and the action that puts it
+     * right, from what the sources' overview says of it. `undefined` when
+     * that has not answered, or for requests whose path named no source.
+     */
+    const verification = (name: string | null) => {
+      const source =
+        name === null
+          ? undefined
+          : sourcesNow.find((each) => each.name === name);
+      if (source === undefined) {
+        return h.span.class(cn("text-faint-foreground")).children("—");
+      }
+      const open = (label: string) =>
+        h.a
+          .class(cn("relative z-10 font-medium"))
+          .attr(
+            "href",
+            href(
+              AppRoute.Source({
+                params: { environmentId, source: source.name },
+              }),
+            ),
+          )
+          .children(label);
+      const { tone, label, fix } = SourceSetup.standing(source);
+      return Status(h, {
+        class: cn(tone === "none" && "text-muted-foreground"),
+      }).children(
+        Dot(h, { tone }),
+        label,
+        // Routing is changed from Connections, which says how.
+        fix !== null &&
+          fix !== "route" && [
+            h.span.class(cn("text-muted-foreground")).children(" · "),
+            open(SourceSetup.fixWords(fix, "short")),
+          ],
+      );
+    };
+
+    /**
+     * Each source: what it sent in the window, how it stands with
+     * verification, and how much of it was delivered. Every source the
+     * window counted, the busiest first, then any other routing names or
+     * the sources' overview lists, by name.
+     */
+    const sources = (activity: Activity) => {
+      const counted = new Set(activity.sources.map((each) => each.source));
+      const rows: ReadonlyArray<SourceActivity> = [
+        ...activity.sources,
+        ...sourcesNow
+          .filter((each) => !counted.has(each.name))
+          .map((each) => ({
+            source: each.name,
+            received: 0,
+            held: 0,
+            delivered: 0,
+            failed: 0,
+            retried: 0,
+            pending: 0,
+            retrying: 0,
+          })),
+      ];
+      // Whether a source is routed is the sources' overview's to say:
+      // until it has answered, a source with nothing delivered is said as
+      // nothing, never as not routed.
+      const sourcesRead = AsyncResult.isSuccess(h.queries.sources);
+      return Card(h, { class: cn("overflow-hidden") })
+        .attr("data-slot", "sources")
+        .children(
+          CardHeader(h).children(
+            CardTitle(h).children("Sources"),
+            h.span.class(cn("flex-1")),
+            h.a
+              .class(more)
+              .attr(
+                "href",
+                href(AppRoute.Connections({ params: { environmentId } })),
+              )
+              .children("Connections"),
+          ),
+          rows.length === 0
+            ? State(h, { title: "No sources yet" })
+            : Table(h).children(
+                TableHeader(h).children(
+                  h.tr.children(
+                    TableHead(h).children("Source"),
+                    TableHead(h).children("Verification"),
+                    TableHead(h, { align: "end", hideBelow: "sm" }).children(
+                      "Received",
+                    ),
+                    TableHead(h, { align: "end" }).children("Delivered"),
+                  ),
+                ),
+                TableBody(h).children(
+                  rows.map((source) => {
+                    const settled = source.delivered + source.failed;
+                    // Settled counts leave out what waits: its own
+                    // deliveries pending now are owed too, so a source
+                    // whose deliveries are retrying is not all delivered.
+                    const owed =
+                      settled + Math.max(source.pending, source.retrying);
+                    const routed =
+                      sourcesNow.find((each) => each.name === source.source)
+                        ?.destinations.length ?? 0;
+                    return TableRow(h, { link: source.source !== null })
+                      .key(source.source ?? "")
+                      .attr("data-source", source.source ?? "")
+                      .children(
+                        TableCell(h).children(
+                          source.source === null
+                            ? h.span
+                                .class(cn("text-muted-foreground"))
+                                .children("No source")
+                            : RowLink(h, {
+                                href: href(
+                                  AppRoute.Requests({
+                                    params: { environmentId },
+                                    search: { source: source.source },
+                                  }),
+                                ),
+                                class: cn("font-medium"),
+                              }).children(source.source),
+                        ),
+                        TableCell(h).children(verification(source.source)),
+                        TableCell(h, {
+                          align: "end",
+                          hideBelow: "sm",
+                          class: cn("text-muted-foreground"),
+                        }).children(
+                          Code(h).children(Format.count(source.received)),
+                        ),
+                        TableCell(h, { align: "end" }).children(
+                          settled > 0
+                            ? Status(h)
+                                .attr(
+                                  "title",
+                                  source.retrying === 0
+                                    ? undefined
+                                    : `${Format.count(source.retrying)}${activity.retryingMore ? "+" : ""} of its deliveries ${source.retrying === 1 ? "is" : "are"} retrying`,
+                                )
+                                .children(
+                                  Dot(h, {
+                                    tone:
+                                      source.failed > 0
+                                        ? "destructive"
+                                        : source.retrying > 0
+                                          ? "warning"
+                                          : "success",
+                                  }),
+                                  `${Format.count(source.delivered)} of ${Format.count(owed)}`,
+                                )
+                            : // Held webhooks were routed, and given no delivery.
+                              source.held > 0
+                              ? Status(h).children(
+                                  Dot(h, { tone: "destructive" }),
+                                  `${Format.count(source.held)} held`,
+                                )
+                              : source.retried > 0 || source.retrying > 0
+                                ? Status(h).children(
+                                    Dot(h, { tone: "warning" }),
+                                    "Retrying",
+                                  )
+                                : source.pending > 0
+                                  ? Status(h).children(
+                                      Dot(h, { tone: "warning" }),
+                                      "Pending",
+                                    )
+                                  : source.received === 0 || !sourcesRead
+                                    ? h.span
+                                        .class(cn("text-faint-foreground"))
+                                        .children("—")
+                                    : routed === 0
+                                      ? Status(h, {
+                                          class: cn("text-faint-foreground"),
+                                        }).children(
+                                          Dot(h, { tone: "none" }),
+                                          "Not routed",
+                                        )
+                                      : Status(h).children(
+                                          Dot(h, { tone: "warning" }),
+                                          "Pending",
+                                        ),
+                        ),
+                      );
+                  }),
+                ),
               ),
-            )
-            .children("View all failed"),
-        ),
-        AsyncResult.match(h.queries.failed, {
-          onInitial: () => Loading(h),
-          onFailure: (failed) => Problem(h, failureOf(failed)),
-          onSuccess: ({ value: page }) =>
-            page.items.length === 0
-              ? State(h, {
-                  title: "Nothing failed",
-                  text: "Every delivery was accepted.",
-                })
-              : Table(h).children(
-                  TableBody(h).children(
-                    page.items.map((delivery: Delivery) =>
-                      TableRow(h, { link: true })
-                        .key(delivery.id)
-                        .children(
-                          TableCell(h).children(
+        );
+    };
+
+    /** Where a destination's deliveries go, from routing: its URL's host. */
+    const whereTo = (name: string): string | null => {
+      const routing = AsyncResult.isSuccess(h.queries.routing)
+        ? h.queries.routing.value.definition
+        : undefined;
+      const destination =
+        routing !== undefined && Object.hasOwn(routing.destinations, name)
+          ? routing.destinations[name]
+          : undefined;
+      if (destination === undefined) return null;
+      if (destination.via === "listen") return "Your machine";
+      try {
+        const url = new URL(destination.url);
+        return `${url.host}${url.pathname === "/" ? "" : url.pathname}`;
+      } catch {
+        return destination.url;
+      }
+    };
+
+    /**
+     * Each destination's health (`domain/DestinationHealth.ts`): how it
+     * stands, what it last answered, when it is next tried, and how much of
+     * what was owed it was delivered. Most in need first.
+     */
+    const destinations = (activity: Activity) =>
+      Card(h, { class: cn("overflow-hidden") })
+        .attr("data-slot", "destinations")
+        .children(
+          CardHeader(h).children(
+            CardTitle(h).children("Destinations"),
+            h.span.class(cn("flex-1")),
+            h.a
+              .class(more)
+              .attr(
+                "href",
+                href(AppRoute.Deliveries({ params: { environmentId } })),
+              )
+              .children("Deliveries"),
+          ),
+          activity.destinations.length === 0
+            ? State(h, { title: "No deliveries yet" })
+            : Table(h).children(
+                TableHeader(h).children(
+                  h.tr.children(
+                    TableHead(h).children("Destination"),
+                    TableHead(h).children("State"),
+                    TableHead(h, { hideBelow: "sm" }).children("Last response"),
+                    TableHead(h, { align: "end" }).children("Delivered"),
+                  ),
+                ),
+                TableBody(h).children(
+                  DestinationHealth.ordered(
+                    activity.destinations,
+                    activity.retryingMore,
+                  ).map((destination) => {
+                    const state = DestinationHealth.of(
+                      destination,
+                      activity.retryingMore,
+                    );
+                    const where = whereTo(destination.destination);
+                    const share = DestinationHealth.deliveredOf(destination);
+                    return TableRow(h, {
+                      link: true,
+                      marked: DestinationHealth.needsPerson(state),
+                    })
+                      .key(destination.destination)
+                      .attr("data-destination", destination.destination)
+                      .children(
+                        TableCell(h, { class: cn("py-2") }).children(
+                          h.div.class(cn("min-w-0 leading-snug")).children(
                             RowLink(h, {
                               href: href(
-                                AppRoute.Request({
-                                  params: {
-                                    environmentId,
-                                    requestId: delivery.requestId,
+                                AppRoute.Deliveries({
+                                  params: { environmentId },
+                                  search: {
+                                    destination: destination.destination,
                                   },
                                 }),
                               ),
-                              class: cn(
-                                "inline-flex items-center gap-1.5 font-medium",
-                              ),
-                            }).children(
-                              Dot(h, { tone: "destructive" }),
-                              delivery.destination,
-                            ),
+                              class: cn("block truncate font-medium"),
+                            }).children(destination.destination),
+                            where !== null &&
+                              h.div
+                                .class(
+                                  cn("truncate text-xs text-muted-foreground"),
+                                )
+                                .children(where),
                           ),
-                          TableCell(h).children(Response(h, delivery)),
-                          TableCell(h, {
-                            align: "end",
-                            class: cn("text-muted-foreground"),
-                          }).children(Format.ago(now, delivery.createdAt)),
                         ),
-                    ),
-                  ),
+                        TableCell(h).children(HealthStatus(h, state)),
+                        TableCell(h, {
+                          hideBelow: "sm",
+                          class: cn("max-w-48 py-2"),
+                        }).children(LastAnswer(h, destination, now)),
+                        TableCell(h, { align: "end" }).children(
+                          share.of === 0
+                            ? h.span
+                                .class(cn("text-faint-foreground"))
+                                .children("—")
+                            : `${Format.count(share.delivered)} of ${Format.count(share.of)}`,
+                        ),
+                      );
+                  }),
                 ),
-        }),
-      );
-
-    const sources = (activity: Activity) =>
-      Card(h, { class: cn("overflow-hidden") }).children(
-        CardHeader(h).children(
-          CardTitle(h).children("Sources"),
-          h.span.class(cn("flex-1")),
-          h.a
-            .class(more)
-            .attr(
-              "href",
-              href(AppRoute.Connections({ params: { environmentId } })),
-            )
-            .children("Connections"),
-        ),
-        activity.sources.length === 0
-          ? State(h, { title: "No sources yet" })
-          : Table(h).children(
-              TableBody(h).children(
-                activity.sources.map((source) => {
-                  const settled = source.delivered + source.failed;
-                  return TableRow(h, { link: source.source !== null })
-                    .key(source.source ?? "")
-                    .children(
-                      TableCell(h).children(
-                        source.source === null
-                          ? h.span
-                              .class(cn("text-muted-foreground"))
-                              .children("No source")
-                          : RowLink(h, {
-                              href: href(
-                                AppRoute.Requests({
-                                  params: { environmentId },
-                                  search: { source: source.source },
-                                }),
-                              ),
-                              class: cn("font-medium"),
-                            }).children(source.source),
-                      ),
-                      TableCell(h, {
-                        align: "end",
-                        class: cn("text-muted-foreground"),
-                      }).children(
-                        Code(h).children(Format.count(source.received)),
-                      ),
-                      TableCell(h, { align: "end" }).children(
-                        // Held webhooks were routed, and given no delivery.
-                        settled === 0 && source.held > 0
-                          ? Status(h).children(
-                              Dot(h, { tone: "destructive" }),
-                              `${Format.count(source.held)} held`,
-                            )
-                          : settled === 0
-                            ? Status(h, {
-                                class: cn("text-faint-foreground"),
-                              }).children(
-                                Dot(h, { tone: "none" }),
-                                "Not routed",
-                              )
-                            : Status(h).children(
-                                Dot(h, {
-                                  tone:
-                                    source.failed > 0
-                                      ? "destructive"
-                                      : "success",
-                                }),
-                                Format.percent(source.delivered, settled),
-                              ),
-                      ),
-                    );
-                }),
               ),
-            ),
-      );
-
-    /**
-     * Where deliveries went: each destination's share delivered, what
-     * failed, and what is being retried, which is how a destination that
-     * is down shows before its deliveries fail.
-     */
-    const destinations = (activity: Activity) =>
-      Card(h, { class: cn("overflow-hidden") }).children(
-        CardHeader(h).children(
-          CardTitle(h).children("Destinations"),
-          h.span.class(cn("flex-1")),
-          h.a
-            .class(more)
-            .attr(
-              "href",
-              href(AppRoute.Deliveries({ params: { environmentId } })),
-            )
-            .children("Deliveries"),
-        ),
-        activity.destinations.length === 0
-          ? State(h, { title: "No deliveries yet" })
-          : Table(h).children(
-              TableBody(h).children(
-                activity.destinations.map((destination) => {
-                  const settled = destination.delivered + destination.failed;
-                  const quiet = (count: number, word: string) =>
-                    TableCell(h, {
-                      align: "end",
-                      class: cn(
-                        count === 0
-                          ? "text-faint-foreground"
-                          : "text-muted-foreground",
-                      ),
-                    }).children(`${Format.count(count)} ${word}`);
-                  return TableRow(h, { link: true })
-                    .key(destination.destination)
-                    .children(
-                      TableCell(h).children(
-                        RowLink(h, {
-                          href: href(
-                            AppRoute.Deliveries({
-                              params: { environmentId },
-                              search: {
-                                destination: destination.destination,
-                              },
-                            }),
-                          ),
-                          class: cn("font-medium"),
-                        }).children(destination.destination),
-                      ),
-                      quiet(destination.retried, "retried"),
-                      quiet(destination.failed, "failed"),
-                      TableCell(h, { align: "end" }).children(
-                        settled === 0
-                          ? Status(h, {
-                              class: cn("text-muted-foreground"),
-                            }).children(
-                              Dot(h, { tone: stateTones.Retrying }),
-                              destination.retried > 0 ? "Retrying" : "Pending",
-                            )
-                          : Status(h).children(
-                              Dot(h, {
-                                tone:
-                                  destination.failed > 0
-                                    ? stateTones.Failed
-                                    : destination.retried > 0
-                                      ? stateTones.Retrying
-                                      : stateTones.Delivered,
-                              }),
-                              Format.percent(destination.delivered, settled),
-                            ),
-                      ),
-                    );
-                }),
-              ),
-            ),
-      );
+        );
 
     /** What a new environment shows: how to send it its first webhook. */
     const firstWebhook = () => {
@@ -615,24 +835,18 @@ export const OverviewPageNoDeps = Html.component({
 
     /** The screen as every environment has it. */
     const ordinary = (activity: Activity, empty: boolean) => [
-      ...alerts(),
+      ...banners(activity),
       tiles(activity),
       empty ? firstWebhook() : chart(activity),
       h.div
         .class(cn("grid grid-cols-2 items-start gap-4 max-md:grid-cols-1"))
-        .children(
-          attention(),
-          h.div
-            .class(cn("flex min-w-0 flex-col gap-4"))
-            .children(sources(activity), destinations(activity)),
-        ),
+        .children(destinations(activity), sources(activity)),
     ];
 
-    return Page(h).children(
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Overview",
         actions: [
-          Freshness(h, h.props.freshness),
           Segmented(h, { label: "Window" }).children(
             windows.map((each) =>
               SegmentedLink(h, {
@@ -726,7 +940,6 @@ export const OverviewPageNoDeps = Html.component({
 export const OverviewPage = OverviewPageNoDeps.pipe(
   Component.provide([
     GetActivity.layer,
-    ListDeliveries.layer,
     GetPresence.layer,
     GetRouting.layer,
     GetSources.layer,
