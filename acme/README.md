@@ -158,11 +158,13 @@ random one and keeps it in its state.
 
 ## Running it against a local stack
 
-Start a Durablehooks stack with sign-in off and fast retries, on ports and a
-stage of its own, from the repository's root:
+Start a Durablehooks stack with sign-in off, fast retries, and deliveries
+to `localhost` allowed (Acme's receivers are there), on ports and a stage
+of its own, from the repository's root:
 
 ```bash
 DURABLEHOOKS_AUTH=false DURABLEHOOKS_RETRY_SECONDS=1,1 \
+DURABLEHOOKS_DESTINATIONS=any \
 DURABLEHOOKS_DEV_INGEST_PORT=4700 DURABLEHOOKS_DEV_API_PORT=4701 \
 DURABLEHOOKS_DEV_WEB_PORT=4702 DURABLEHOOKS_DEV_ADMIN_PORT=4703 \
   bun alchemy dev --stage dev_canary

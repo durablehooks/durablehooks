@@ -221,6 +221,7 @@
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/environment": "workspace:*",
         "@durablehooks/http": "workspace:*",
+        "@durablehooks/routing": "workspace:*",
         "alchemy": "catalog:",
         "effect": "catalog:",
       },

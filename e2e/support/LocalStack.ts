@@ -291,6 +291,9 @@ const startOnce = (options: Options) =>
         DURABLEHOOKS_RETRY_SECONDS: retrySeconds,
         // Usage reported every second, so the control plane shows it soon.
         DURABLEHOOKS_USAGE_FLUSH_SECONDS: String(usageFlushSeconds),
+        // Delivered to any address: the journeys' receivers, Acme's, are on
+        // `localhost`, which a deployed stage never sends to.
+        DURABLEHOOKS_DESTINATIONS: "any",
         ...options.env,
       }),
       marker: `--stage ${stage}`,

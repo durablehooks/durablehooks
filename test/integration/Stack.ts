@@ -50,6 +50,9 @@ export const make = (
 ) => {
   // Built as a deploy builds it, whatever the shell running the tests says.
   process.env["DURABLEHOOKS_DEVTOOLS"] = "false";
+  // Delivered to any address, unlike a deploy: every file's receivers are
+  // on `localhost`. `destinations.test.ts` sets it to `public` itself.
+  process.env["DURABLEHOOKS_DESTINATIONS"] = "any";
   if (options.canary === undefined) {
     delete process.env["DURABLEHOOKS_CANARY_URL"];
     delete process.env["DURABLEHOOKS_CANARY_TOKEN"];
