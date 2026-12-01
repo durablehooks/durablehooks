@@ -403,6 +403,62 @@ describe("an attempt read whole", () => {
     }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect(
+    "a machine's response headers are kept as the rule keeps them, whatever it reported",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        const requests = yield* Requests;
+        const deliveries = yield* Deliveries;
+        const timelines = yield* Timelines;
+        const received = yield* requests.receive(
+          receiveInput({ targets: [mine] }),
+        );
+        const [id] = received.deliveries;
+        if (id === undefined) throw new Error("no delivery");
+
+        jobOf(yield* deliveries.take);
+        // What a client of the relay may send: more headers than are kept,
+        // a cookie's value, and no word that anything was left out.
+        yield* deliveries.recordAttempt(
+          {
+            deliveryId: id,
+            startedAt: yield* DateTime.now,
+            durationMillis: 30,
+            outcome: new Responded({
+              status: 200,
+              contentType: null,
+              bodyExcerpt: new Uint8Array(),
+              headers: {
+                headers: [
+                  { name: "Set-Cookie", value: "session=secret" },
+                  ...Array.from({ length: 199 }, (_, index) => ({
+                    name: `x-${index}`,
+                    value: "v",
+                  })),
+                ],
+                cut: false,
+              },
+            }),
+          },
+          "listen",
+        );
+
+        const [attemptId] = yield* attemptIds(id);
+        if (attemptId === undefined) throw new Error("no attempt");
+        const { outcome } = (yield* timelines.attempt(id, attemptId)).attempt;
+        if (outcome._tag !== "Responded" || outcome.headers === undefined) {
+          throw new Error("no headers kept");
+        }
+        expect(outcome.headers.headers).toHaveLength(50);
+        expect(outcome.headers.headers[0]).toEqual({
+          name: "set-cookie",
+          value: null,
+        });
+        expect(outcome.headers.cut).toBe(true);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("an attempt of another delivery, or of none, is not found", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(start);

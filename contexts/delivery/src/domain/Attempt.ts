@@ -25,8 +25,11 @@ export const ResponseStatus = Schema.Int.check(
 /** The most response headers an attempt keeps. */
 export const maxResponseHeaders = 50;
 
-/** The most an attempt keeps of its response's header names and values. */
-export const maxResponseHeaderChars = 8192;
+/**
+ * The most an attempt keeps of its response's header names and values, in
+ * bytes as UTF-8 writes them: 8 KB, whatever the characters.
+ */
+export const maxResponseHeaderBytes = 8192;
 
 /**
  * Headers whose value is never kept, only that the response carried one:
@@ -46,7 +49,7 @@ export type ResponseHeader = typeof ResponseHeader.Type;
 
 /**
  * The headers of a response, as far as an attempt keeps them: at most
- * `maxResponseHeaders`, and `maxResponseHeaderChars` of names and values
+ * `maxResponseHeaders`, and `maxResponseHeaderBytes` of names and values
  * in all, the last value kept cut to fit. `cut` says something was left
  * out or cut short. A destination chooses what it answers with, and the
  * attempt is written in one row, so what is kept is bounded.
@@ -57,27 +60,62 @@ export const ResponseHeaders = Schema.Struct({
 });
 export type ResponseHeaders = typeof ResponseHeaders.Type;
 
-/** What an attempt keeps of a response's headers, in the order given. */
+/** How many bytes a character takes in UTF-8 (a lone surrogate as U+FFFD). */
+const bytesOf = (character: string): number => {
+  const point = character.codePointAt(0) ?? 0;
+  return point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+};
+
+const utf8Length = (text: string): number => {
+  let size = 0;
+  for (const character of text) {
+    size += bytesOf(character);
+  }
+  return size;
+};
+
+/** As much of `text` as fits in `room` bytes, never splitting a character. */
+const fitted = (text: string, room: number): string => {
+  let size = 0;
+  let end = 0;
+  for (const character of text) {
+    const next = size + bytesOf(character);
+    if (next > room) {
+      break;
+    }
+    size = next;
+    end += character.length;
+  }
+  return text.slice(0, end);
+};
+
+/**
+ * What an attempt keeps of a response's headers, in the order given. A
+ * value given as `null` is kept as one: what a sender already kept
+ * (`asKept`) goes through the same rule.
+ */
 export const keptHeaders = (
-  entries: Iterable<readonly [string, string]>,
+  entries: Iterable<readonly [string, string | null]>,
 ): ResponseHeaders => {
   const headers: Array<ResponseHeader> = [];
-  let room = maxResponseHeaderChars;
+  let room = maxResponseHeaderBytes;
   let cut = false;
   for (const [given, text] of entries) {
     const name = given.toLowerCase();
     const value = withheld.has(name) ? null : text;
-    if (headers.length === maxResponseHeaders || name.length > room) {
+    const nameSize = utf8Length(name);
+    if (headers.length === maxResponseHeaders || nameSize > room) {
       cut = true;
       break;
     }
-    room -= name.length;
-    if (value !== null && value.length > room) {
-      headers.push({ name, value: value.slice(0, room) });
+    room -= nameSize;
+    const valueSize = value === null ? 0 : utf8Length(value);
+    if (value !== null && valueSize > room) {
+      headers.push({ name, value: fitted(value, room) });
       cut = true;
       break;
     }
-    room -= value?.length ?? 0;
+    room -= valueSize;
     headers.push({ name, value });
   }
   return { headers, cut };
@@ -129,6 +167,40 @@ export const succeeded = (outcome: AttemptOutcome): boolean =>
 /** The status the destination answered with, when it answered. */
 export const responseStatus = (outcome: AttemptOutcome): number | null =>
   outcome._tag === "Responded" ? outcome.status : null;
+
+/**
+ * An outcome as an attempt keeps it, whoever reported it: the response's
+ * headers by `keptHeaders` and its excerpt to `maxResponseExcerptBytes`.
+ * `HttpSender` keeps no more than that already, but a machine reports
+ * over the relay what it likes, so the rule is applied again where every
+ * attempt is recorded (`settle`). Applied to what it already kept, it
+ * changes nothing.
+ */
+export const asKept = (outcome: AttemptOutcome): AttemptOutcome => {
+  if (outcome._tag !== "Responded") {
+    return outcome;
+  }
+  const { headers } = outcome;
+  const rekept =
+    headers === undefined
+      ? undefined
+      : keptHeaders(
+          headers.headers.map((header) => [header.name, header.value] as const),
+        );
+  return new Responded({
+    status: outcome.status,
+    contentType: outcome.contentType,
+    bodyExcerpt:
+      outcome.bodyExcerpt.length > maxResponseExcerptBytes
+        ? outcome.bodyExcerpt.slice(0, maxResponseExcerptBytes)
+        : outcome.bodyExcerpt,
+    ...(headers === undefined || rekept === undefined
+      ? {}
+      : {
+          headers: { headers: rekept.headers, cut: headers.cut || rekept.cut },
+        }),
+  });
+};
 
 export class Attempt extends Schema.Class<Attempt>(
   "@durablehooks/delivery/Attempt",

@@ -206,9 +206,12 @@ arrives, as that moment less the duration: a laptop's clock is not trusted
 to order attempts.
 
 A `Responded` outcome carries the response's headers (`headers`), as far
-as `HttpSender` keeps them (at most 50 and 8 KB, a `set-cookie` by name
-only), for the attempt's detail on the request's timeline
-(docs/timeline.md). The field is optional: a `dh listen` from before it
+as `HttpSender` keeps them (at most 50 and 8 KB as UTF-8, a `set-cookie`
+by name only), for the attempt's detail on the request's timeline
+(docs/timeline.md). A machine sends what it likes, so the environment
+keeps them by the same rule again when it records the attempt
+(`asKept` in the delivery context's `Attempt.ts`, on every attempt
+whoever reports it), and the response's excerpt to its 4 KB. The field is optional: a `dh listen` from before it
 sends none, its `Outcome` is read as ever, and its attempts say the
 headers were not recorded. The protocol only grows, so its version does
 not change for it.

@@ -30,8 +30,9 @@
  * `fetch`, and it checks both first.
  *
  * A machine's attempt on the request's timeline (docs/timeline.md): one
- * reported with its response's headers keeps them, and what `Take` handed
- * out; one from a `dh listen` from before them is recorded without.
+ * reported with its response's headers keeps them, as far as the rule
+ * keeps them whatever the machine sent, and what `Take` handed out; one
+ * from a `dh listen` from before them is recorded without.
  *
  * An eviction is waited for, since only time causes one, and then seen in
  * the object's log: a second instance started.
@@ -558,7 +559,7 @@ test(
 );
 
 test(
-  "a machine's attempt keeps its response's headers and what Take handed out; one from a dh listen before them has none",
+  "a machine's attempt keeps its response's headers (as the rule keeps them, whatever it sent) and what Take handed out; one from a dh listen before them has none",
   Effect.gen(function* () {
     const { environmentId, api, post, listen } = yield* setUpRouted();
     const socket = yield* listen;
@@ -606,6 +607,25 @@ test(
     );
     // Written as an older `dh listen` writes it: no headers at all.
     const before = yield* attemptOf(ok);
+    // Written as no `dh listen` writes it: more headers than are kept, and
+    // a cookie's value. The environment keeps them by its own rule.
+    const forged = yield* attemptOf(
+      new Responded({
+        status: ok.status,
+        contentType: ok.contentType,
+        bodyExcerpt: ok.bodyExcerpt,
+        headers: {
+          headers: [
+            { name: "Set-Cookie", value: "session=secret" },
+            ...Array.from({ length: 199 }, (_, index) => ({
+              name: `x-${index}`,
+              value: "v",
+            })),
+          ],
+          cut: false,
+        },
+      }),
+    );
 
     expect(withHeaders.attempt.outcome).toMatchObject({
       _tag: "Responded",
@@ -614,6 +634,13 @@ test(
     });
     expect(before.attempt.outcome._tag).toBe("Responded");
     expect("headers" in before.attempt.outcome).toBe(false);
+    const kept =
+      forged.attempt.outcome._tag === "Responded"
+        ? forged.attempt.outcome.headers
+        : undefined;
+    expect(kept?.headers).toHaveLength(50);
+    expect(kept?.headers[0]).toEqual({ name: "set-cookie", value: null });
+    expect(kept?.cut).toBe(true);
     // `Take` kept what it handed out, ours described, for both.
     for (const detail of [withHeaders, before]) {
       expect(detail.sent?.added).toContainEqual(
