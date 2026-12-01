@@ -143,9 +143,11 @@ journey(
         expect(said).toBe(
           `Listening to ${environment}, at ${open.apiUrl}, as ${machine}. Press Ctrl-C to stop.`,
         );
-        // Nothing is routed to it, and it says so, but listens anyway.
-        expect(yield* process.outputOf("stderr")).toContain(
-          "No destination in this environment's routing goes via dh listen, so nothing will be sent here.",
+        // Nothing is routed to it, and it says so once it is listening:
+        // the hint is read after it connects, so it never delays that.
+        yield* process.line(
+          /^No destination in this environment's routing goes via dh listen, so nothing will be sent here\.$/,
+          "30 seconds",
         );
         const shown = yield* dh.json(Presence, "listener");
         expect(shown.listening).toMatchObject({

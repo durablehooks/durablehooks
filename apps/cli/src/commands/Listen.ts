@@ -147,16 +147,15 @@ export const listen = Command.make(
     const where = yield* target;
     const environmentId = yield* environment;
     const api = yield* client;
-    // Once, after the first check has shown the environment is reachable.
-    const warnOnce = yield* Effect.cached(
-      warnIfNothingGoesHere(api, environmentId),
-    );
-    // Read once the first connection is up, in a fiber of its own, and
-    // printed when it has been read: neither connecting nor a delivery
-    // waits on it, however long its calls take.
+    // What is only said, never needed: the hint that nothing is sent
+    // here, then the destinations' signing. Read once the first connection
+    // is up, in a fiber of its own, and printed when it has been read:
+    // neither connecting nor a delivery waits on it, however long its
+    // calls take.
     const welcomed = yield* Deferred.make<void>();
     yield* Effect.forkChild(
       Deferred.await(welcomed).pipe(
+        Effect.andThen(warnIfNothingGoesHere(api, environmentId)),
         Effect.andThen(signingLines(api, environmentId, root.json)),
         Effect.flatMap((lines) =>
           Effect.forEach(lines, (line) => Console.error(line), {
@@ -169,7 +168,7 @@ export const listen = Command.make(
     // credential or an environment that is not the caller's fails.
     const check = api.relay
       .presence({ params: { environmentId } })
-      .pipe(Effect.asVoid, sessionEnded, Effect.andThen(warnOnce));
+      .pipe(Effect.asVoid, sessionEnded);
     const machine = yield* MachineName.current(name);
     const listener = yield* ListenerId.generate.pipe(
       Effect.provide(SecureRandom.layerWebCrypto),
