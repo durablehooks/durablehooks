@@ -32,12 +32,22 @@ export const Fact = <Msg, C extends View.Input<Msg, unknown>>(
       h.dd.class(cn("truncate")).children(options.value),
     );
 
-/** Names and values down a card, set as a machine wrote them: a request's headers. */
-export const KeyValues = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
+/**
+ * Names and values down a card, set as a machine wrote them: a request's
+ * headers. Each cut to one line, unless `wrap`, where every word must be
+ * read (an attempt's headers, a signature described in a sentence): a rule
+ * on the cells from here outranks a class a cell is given, so wrapping is
+ * this list's to decide.
+ */
+export const KeyValues = <Msg>(
+  h: Html.H<Msg>,
+  options: ClassOption & { readonly wrap?: boolean } = {},
+) =>
   h.dl.class(
     cn(
       "grid grid-cols-[minmax(120px,34%)_1fr] font-mono text-xs",
-      "*:truncate *:border-b *:px-4 *:py-1.5 [&>*:nth-last-child(-n+2)]:border-b-0",
+      options.wrap ? "*:min-w-0 *:wrap-break-word" : "*:truncate",
+      "*:border-b *:px-4 *:py-1.5 [&>*:nth-last-child(-n+2)]:border-b-0",
       options.class,
     ),
   );

@@ -69,7 +69,7 @@ const added = <M>(h: Html.H<M>, header: AddedHeader) =>
     : [
         Key(h).key(`${header.name}:name`).children(header.name),
         Value(h, {
-          class: cn("font-sans whitespace-normal text-foreground"),
+          class: cn("font-sans text-foreground"),
         })
           .key(`${header.name}:value`)
           .attr("data-slot", "signature")
@@ -149,7 +149,7 @@ export const AttemptCard = <
         ),
       outcome.headers === undefined
         ? NotRecorded(h)
-        : KeyValues(h, { class: cn("-mx-4 border-y") })
+        : KeyValues(h, { class: cn("-mx-4 border-y"), wrap: true })
             .attr("aria-label", "Response headers")
             .children(
               outcome.headers.headers.flatMap((header, index) => [
@@ -191,7 +191,7 @@ export const AttemptCard = <
     detail.sent === null
       ? NotRecorded(h)
       : [
-          KeyValues(h, { class: cn("-mx-4 border-y") })
+          KeyValues(h, { class: cn("-mx-4 border-y"), wrap: true })
             .attr("aria-label", "Headers we added")
             .children(detail.sent.added.flatMap((header) => added(h, header))),
           h.p
