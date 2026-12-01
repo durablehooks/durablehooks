@@ -4,9 +4,6 @@
  * asked what it shows.
  */
 import { describe, expect } from "bun:test";
-import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
-import { Attempt, Responded } from "@durablehooks/delivery/domain/Attempt";
-import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { RequestDetail } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
 import { Router } from "@effect/ui";
@@ -31,6 +28,7 @@ import {
   routing,
   sources,
 } from "./fixtures.ts";
+import { retrying, unrouted } from "./timelines.ts";
 
 const params = { environmentId };
 const ingest = "https://in.acme.test/in/k3v8q2x9";
@@ -234,57 +232,33 @@ describe("RequestPage", () => {
     },
     body: bytes('{"type":"payment_intent.succeeded","amount":4900}'),
   });
-  const attempt = (number: number, status: number, body = "") =>
-    new Attempt({
-      id: AttemptId.make(`att_01M8E3EC4TV8ZV9Y0EM9DK42${number}0`),
-      deliveryId: deliveryId(1),
-      number,
-      url: "https://api.acme.test/webhooks/clerk",
-      startedAt: DateTime.makeUnsafe("2026-11-27T08:55:09Z"),
-      durationMillis: 184,
-      outcome: new Responded({
-        status,
-        contentType: "application/json",
-        bodyExcerpt: bytes(body),
-      }),
-    });
-  const open = () =>
+  const open = (search: { readonly step?: "verify" | "route" } = {}) =>
     HtmlScene.make(RequestPageNoDeps, {
       route: AppRoute.Request({
         params: { ...params, requestId: requestId(1) },
+        search,
       }),
       now,
       ingest,
       local: false,
+      freshness: "live",
+      workspaceId: null,
     });
 
   it.effect(
-    "shows the request as it arrived, and each delivery's attempts",
+    "shows the request as it arrived, and its timeline above the body",
     () =>
       Effect.gen(function* () {
-        const s = yield* open();
-        s.loaded("request", received).loaded("deliveries", [
-          new DeliveryDetail({
-            delivery: delivery(1, {
-              destination: "billing-api",
-              status: "delivered",
-              responseStatus: 200,
-            }),
-            attempts: [attempt(1, 200)],
-          }),
-          new DeliveryDetail({
-            delivery: delivery(2, { destination: "user-sync" }),
-            attempts: [attempt(1, 500, '{"error":"user not found"}\nmore')],
-          }),
-        ]);
+        const s = yield* open({ step: "route" });
+        s.loaded("request", received).loaded("timeline", retrying());
 
         s.expect(Locator.text("27 Nov, 08:55:08 UTC")).toExist();
-        s.expect(Locator.text("1 of 2 failed")).toExist();
         s.expect(Locator.text("49 B · application/json")).toExist();
-        s.expect(Locator.text("billing-api")).toExist();
-        s.expect(
-          Locator.text('Internal Server Error · {"error":"user not found"}'),
-        ).toExist();
+        s.expect(Locator.attr("data-slot", "timeline")).toExist();
+        // Route chosen: where routing sent it.
+        s.expect(Locator.attr("data-slot", "route")).toHaveText(
+          /api-prod.*billing.*kai-laptop/,
+        );
         s.expect(Locator.tag("pre")).toHaveText(
           /"type": "payment_intent\.succeeded",\s+"amount": 4900/,
         );
@@ -294,7 +268,7 @@ describe("RequestPage", () => {
   it.effect("switches between the body and the headers", () =>
     Effect.gen(function* () {
       const s = yield* open();
-      s.loaded("request", received).loaded("deliveries", []);
+      s.loaded("request", received).loaded("timeline", unrouted());
 
       s.expect(Locator.text("Sent nowhere")).toExist();
       s.expect(HtmlLocator.role("tab", { name: "Headers 2" })).toExist();

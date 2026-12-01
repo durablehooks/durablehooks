@@ -340,7 +340,16 @@ export const EnvironmentPageNoDeps = Html.component({
         case "Request":
           return RequestPage(h, {
             key,
-            props: { route, now, ingest, local },
+            props: {
+              route,
+              now,
+              ingest,
+              local,
+              freshness,
+              // Who replayed is named from the workspace's members, which
+              // a stack with sign-in off does not have.
+              workspaceId: here?.place.workspace.id ?? null,
+            },
           });
         case "Deliveries":
           return DeliveriesPage(h, {

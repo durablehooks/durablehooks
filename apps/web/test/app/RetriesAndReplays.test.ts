@@ -6,7 +6,6 @@
  * failing on the overview.
  */
 import { describe, expect } from "bun:test";
-import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestDetail } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
@@ -30,8 +29,6 @@ import {
 import { AppRoute } from "../../src/app/routes.ts";
 import {
   activity,
-  answered,
-  attempt,
   delivery,
   deliveryId,
   environmentId,
@@ -41,10 +38,19 @@ import {
   routing,
   sources,
 } from "./fixtures.ts";
+import {
+  attemptId,
+  billingAnswered,
+  retrying as retryingTimeline,
+  unrouted,
+} from "./timelines.ts";
 
 const params = { environmentId };
 const ingest = "https://in.acme.test/in/k3v8q2x9";
 
+// A delivery waiting for a retry, its attempts and the one to come, and
+// replaying one delivery, are on the request's timeline now
+// (`RequestTimeline.test.ts`).
 describe("RequestPage", () => {
   const received = (source: string | null = "clerk") =>
     new RequestDetail({
@@ -65,120 +71,16 @@ describe("RequestPage", () => {
     now,
     ingest,
     local: false,
+    freshness: "live" as const,
+    workspaceId: null,
   };
-
-  it.effect(
-    "a delivery waiting for a retry says when, and its timeline ends with the attempt to come",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* HtmlScene.make(RequestPageNoDeps, props);
-        s.loaded("request", received()).loaded("deliveries", [retrying(1)]);
-
-        s.expect(Locator.text("Retrying")).toExist();
-        s.expect(Locator.text("next attempt in 4 min")).toHaveAttribute(
-          "title",
-          "27 Nov, 12:04:00 UTC",
-        );
-        // The first failed and was followed a minute after it ended; the
-        // second is the last so far, and says only what came back.
-        s.expect(
-          Locator.text("Service Unavailable · tried again after 1 min"),
-        ).toExist();
-        s.expect(Locator.text("Service Unavailable")).toExist();
-        s.expect(Locator.text("Attempt 3")).toExist();
-        s.expect(Locator.text("in 4 min")).toExist();
-        s.expect(Locator.text("12:04:00")).toHaveAttribute(
-          "title",
-          "27 Nov, 12:04:00 UTC",
-        );
-        // Every attempt went where the delivery goes now: no URL repeated.
-        s.expect(Locator.text("Sent to")).toBeAbsent();
-      }),
-  );
-
-  it.effect(
-    "a settled delivery says how many attempts it took, and a replayed one that is owed says it is due",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* HtmlScene.make(RequestPageNoDeps, props);
-        const failed = new DeliveryDetail({
-          delivery: delivery(1, { attemptCount: 3, responseStatus: 503 }),
-          attempts: [1, 2, 3].map((number) =>
-            attempt(1, number, {
-              startedAt: DateTime.makeUnsafe(`2026-11-27T11:5${number}:00Z`),
-              durationMillis: 0,
-            }),
-          ),
-        });
-        const delivered = new DeliveryDetail({
-          delivery: delivery(2, {
-            destination: "billing-api",
-            status: "delivered",
-            attemptCount: 2,
-            responseStatus: 200,
-          }),
-          attempts: [
-            attempt(2, 1),
-            attempt(2, 2, {
-              startedAt: DateTime.makeUnsafe("2026-11-27T11:54:30Z"),
-              outcome: answered(200),
-            }),
-          ],
-        });
-        const replayed = new DeliveryDetail({
-          delivery: delivery(3, {
-            destination: "audit",
-            status: "pending",
-            completedAt: null,
-            attemptCount: 1,
-            readyAt: now,
-          }),
-          attempts: [attempt(3, 1)],
-        });
-        s.loaded("request", received()).loaded("deliveries", [
-          failed,
-          delivered,
-          replayed,
-        ]);
-
-        s.expect(Locator.text("Failed after 3 attempts")).toExist();
-        s.expect(Locator.text("Delivered on attempt 2")).toExist();
-        s.expect(Locator.text("Pending")).toExist();
-        s.expect(Locator.text("due now")).toExist();
-        s.expect(
-          Locator.text("Service Unavailable · tried again after 1 min"),
-        ).toHaveCount(2);
-        s.expect(Locator.text("1 of 3 failed")).toExist();
-      }),
-  );
-
-  it.effect(
-    "an attempt that went somewhere else than the delivery goes now shows where",
-    () =>
-      Effect.gen(function* () {
-        const s = yield* HtmlScene.make(RequestPageNoDeps, props);
-        const moved = retrying(1);
-        s.loaded("request", received()).loaded("deliveries", [
-          new DeliveryDetail({
-            delivery: moved.delivery,
-            attempts: [
-              attempt(1, 1, { url: "https://old.acme.test/hooks" }),
-              ...moved.attempts.slice(1),
-            ],
-          }),
-        ]);
-
-        s.expect(Locator.text("Sent to https://old.acme.test/hooks")).toExist();
-        s.expect(Locator.text("Sent to")).toHaveCount(1);
-      }),
-  );
 
   it.effect(
     "replays the request, busy while it runs, and says so when routing sends it nowhere",
     () =>
       Effect.gen(function* () {
         const story = yield* Story.make(RequestPageNoDeps, props);
-        story.loaded("request", received()).loaded("deliveries", []);
+        story.loaded("request", received()).loaded("timeline", unrouted());
         story
           .send(RequestPageMessage.ClickedReplayRequest())
           .expectExact(ReplayRequest);
@@ -193,7 +95,7 @@ describe("RequestPage", () => {
         expect(story.model.replayedNowhere).toBe(true);
 
         const s = yield* HtmlScene.make(RequestPageNoDeps, props);
-        s.loaded("request", received()).loaded("deliveries", []);
+        s.loaded("request", received()).loaded("timeline", unrouted());
         const replay = HtmlLocator.role("button", {
           name: "Replay this request",
         });
@@ -205,13 +107,13 @@ describe("RequestPage", () => {
           RequestPageMessage.SucceededReplayRequest({ replayed: 0 }),
         );
         s.expect(replay).toHaveAttribute("data-loading", false);
-        s.expect(HtmlLocator.role("status")).toHaveText(
+        s.expect(Locator.attr("data-slot", "replayed-nowhere")).toHaveText(
           'Nothing replayed: routing sends "clerk" nowhere. Connect it to a destination, then replay it again.',
         );
 
         // Asked again, the note goes until the answer says otherwise.
         s.click(replay);
-        s.expect(HtmlLocator.role("status")).toBeAbsent();
+        s.expect(Locator.attr("data-slot", "replayed-nowhere")).toBeAbsent();
         s.resolve(
           ReplayRequest,
           RequestPageMessage.FailedReplayRequest({
@@ -225,50 +127,30 @@ describe("RequestPage", () => {
   );
 
   it.effect(
-    "replays one delivery from its card, and only that card is busy or shows its failure",
+    "replays one delivery from its attempt, and that one says why it failed",
     () =>
       Effect.gen(function* () {
-        const s = yield* HtmlScene.make(RequestPageNoDeps, props);
-        s.loaded("request", received()).loaded("deliveries", [
-          retrying(1),
-          new DeliveryDetail({
-            delivery: delivery(2, {
-              destination: "audit",
-              status: "delivered",
-              responseStatus: 200,
-            }),
-            attempts: [attempt(2, 1, { outcome: answered(200) })],
+        const s = yield* HtmlScene.make(RequestPageNoDeps, {
+          ...props,
+          route: AppRoute.Request({
+            params: { ...params, requestId: requestId(1) },
+            search: { attempt: attemptId(1, 1) },
           }),
-        ]);
-        const toUserSync = HtmlLocator.role("button", {
-          name: "Replay the delivery to user-sync",
         });
-        const toAudit = HtmlLocator.role("button", {
-          name: "Replay the delivery to audit",
+        s.loaded("request", received())
+          .loaded("timeline", retryingTimeline())
+          .loaded("attempt", billingAnswered());
+        const toApi = HtmlLocator.role("button", {
+          name: "Replay the delivery to api-prod",
         });
-
-        s.click(toUserSync).expectExact(ReplayDelivery);
+        s.click(toApi).expectExact(ReplayDelivery);
         expect(s.pending[0]?.command.args).toEqual({
           environmentId,
           deliveryId: deliveryId(1),
         });
-        s.expect(toUserSync).toHaveAttribute("data-loading");
-        s.expect(toAudit).toHaveAttribute("data-loading", false);
-        s.resolve(
-          ReplayDelivery,
-          RequestPageMessage.FailedReplayDelivery({
-            deliveryId: deliveryId(1),
-            message: "This does not exist in this environment.",
-          }),
-        );
-        s.expect(HtmlLocator.role("alert")).toHaveText(
-          "This does not exist in this environment.",
-        );
-
-        // A replay that succeeds says nothing of its own: the deliveries,
-        // read again, show it pending.
-        s.click(toAudit).expectExact(ReplayDelivery);
-        s.expect(HtmlLocator.role("alert")).toBeAbsent();
+        s.expect(toApi).toHaveAttribute("data-loading");
+        // A replay that succeeds says nothing of its own: the timeline,
+        // read again, shows it.
         s.resolve(ReplayDelivery, Component.noop);
         s.expect(HtmlLocator.role("alert")).toBeAbsent();
       }),

@@ -76,6 +76,7 @@ import {
   testEvent,
   verdict,
 } from "./verdicts.ts";
+import { checkedTimeline } from "./timelines.ts";
 
 const params = { environmentId };
 const ingest = "https://in.acme.test/in/k3x9";
@@ -169,11 +170,17 @@ describe("the Requests list", () => {
 });
 
 describe("a request's Verification card", () => {
+  // The Verify stage chosen on the timeline: what the card was.
   const props = {
-    route: AppRoute.Request({ params: { ...params, requestId: requestId(1) } }),
+    route: AppRoute.Request({
+      params: { ...params, requestId: requestId(1) },
+      search: { step: "verify" },
+    }),
     now,
     ingest,
     local: true,
+    freshness: "live" as const,
+    workspaceId: null,
   };
   const open = () => HtmlScene.make(RequestPageNoDeps, props);
   const card = Locator.attr("data-slot", "verification");
@@ -181,7 +188,10 @@ describe("a request's Verification card", () => {
   it.effect("a request not checked has no card", () =>
     Effect.gen(function* () {
       const s = yield* open();
-      s.loaded("request", checkedRequest(null)).loaded("deliveries", []);
+      s.loaded("request", checkedRequest(null)).loaded(
+        "timeline",
+        checkedTimeline(null),
+      );
       s.expect(card).toBeAbsent();
       s.expect(
         HtmlLocator.role("button", { name: "Replay this request" }),
@@ -193,8 +203,8 @@ describe("a request's Verification card", () => {
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("request", checkedRequest(verdict(passed()))).loaded(
-        "deliveries",
-        [],
+        "timeline",
+        checkedTimeline(verdict(passed())),
       );
       s.expect(Locator.attr("data-slot", "verdict")).toHaveText(
         "Verified as Stripe, with the secret ending 9f2c.",
@@ -220,8 +230,8 @@ describe("a request's Verification card", () => {
       Effect.gen(function* () {
         const s = yield* open();
         s.loaded("request", checkedRequest(verdict(passed(previous)))).loaded(
-          "deliveries",
-          [],
+          "timeline",
+          checkedTimeline(verdict(passed(previous))),
         );
         s.expect(Locator.attr("data-slot", "verdict")).toHaveText(
           /the previous secret ending 1a2b, still accepted while the secret is rolled/,
@@ -242,8 +252,8 @@ describe("a request's Verification card", () => {
         Effect.gen(function* () {
           const s = yield* open();
           s.loaded("request", checkedRequest(verdict(failures[tag]))).loaded(
-            "deliveries",
-            [],
+            "timeline",
+            checkedTimeline(verdict(failures[tag])),
           );
           s.expect(Locator.attr("data-reason", tag)).toHaveText(/What to do:/);
           s.expect(Locator.attr("data-slot", "verdict")).toHaveText(
@@ -287,8 +297,8 @@ describe("a request's Verification card", () => {
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("request", checkedRequest(verdict(failures.NoMatch))).loaded(
-        "deliveries",
-        [],
+        "timeline",
+        checkedTimeline(verdict(failures.NoMatch)),
       );
       s.expect(Locator.attr("data-reason", "NoMatch")).toHaveText(
         /`?stripe listen`? signs with a secret of its own/,
@@ -308,7 +318,10 @@ describe("a request's Verification card", () => {
       s.loaded(
         "request",
         checkedRequest(verdict(failures.NoMatch, "report")),
-      ).loaded("deliveries", []);
+      ).loaded(
+        "timeline",
+        checkedTimeline(verdict(failures.NoMatch, "report")),
+      );
       s.expect(Locator.attr("data-slot", "deliveries-note")).toHaveText(
         /Failed verification, delivered anyway/,
       );
@@ -325,8 +338,8 @@ describe("a request's Verification card", () => {
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("request", checkedRequest(verdict(passed()), true)).loaded(
-        "deliveries",
-        [],
+        "timeline",
+        checkedTimeline(verdict(passed()), true),
       );
       s.expect(Locator.attr("data-slot", "test-event")).toExist();
       s.expect(Locator.text("A test event: signed by Durablehooks")).toExist();
@@ -350,8 +363,8 @@ describe("a request's Verification card", () => {
       for (const [check, title] of outcomes) {
         const s = yield* open();
         s.loaded("request", checkedRequest(verdict(failures.NoMatch))).loaded(
-          "deliveries",
-          [],
+          "timeline",
+          checkedTimeline(verdict(failures.NoMatch)),
         );
         s.click(
           Locator.inside(
@@ -380,8 +393,8 @@ describe("a request's Verification card", () => {
       Effect.gen(function* () {
         const s = yield* open();
         s.loaded("request", checkedRequest(verdict(failures.NoSecret))).loaded(
-          "deliveries",
-          [],
+          "timeline",
+          checkedTimeline(verdict(failures.NoSecret)),
         );
         s.expect(
           Locator.text('-H "stripe-signature: t=1795769959,v1='),
@@ -395,8 +408,8 @@ describe("a request's Verification card", () => {
       Effect.gen(function* () {
         const s = yield* open();
         s.loaded("request", checkedRequest(verdict(failures.NoMatch))).loaded(
-          "deliveries",
-          [],
+          "timeline",
+          checkedTimeline(verdict(failures.NoMatch)),
         );
         s.click(
           Locator.inside(
@@ -424,7 +437,7 @@ describe("a request's Verification card", () => {
       const story = yield* Story.make(RequestPageNoDeps, props);
       story
         .loaded("request", checkedRequest(verdict(failures.NoMatch)))
-        .loaded("deliveries", []);
+        .loaded("timeline", checkedTimeline(null));
       story
         .send(RequestPageMessage.ClickedCheckAgain())
         .expectExact(CheckRequest);
@@ -447,7 +460,10 @@ describe("a request's Verification card", () => {
       s.loaded(
         "request",
         checkedRequest(verdict(failures.NoMatch, "report")),
-      ).loaded("deliveries", []);
+      ).loaded(
+        "timeline",
+        checkedTimeline(verdict(failures.NoMatch, "report")),
+      );
       s.click(
         HtmlLocator.role("button", { name: "Replay this request" }),
       ).expectExact(ReplayRequest);

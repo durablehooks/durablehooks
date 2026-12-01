@@ -414,7 +414,7 @@ of its own, `pages/sources/SourcePage.ts` (`/env/:id/sources/:source`,
 under the Connections tab), with a section per thing a person does there,
 each a component that keeps what was done to itself
 (`SecretSection.ts`, `TestEventSection.ts`, `CheckHeldSection.ts`). A
-request's page has the Verification card; Connections has three sections,
+request's Verify stage has what was the Verification card; Connections has three sections,
 and a destination's signing secret (`connections/DestinationSecret.ts`:
 reveal, roll) and "Verify in your code" (`VerifyInCode.ts`). What a
 verdict is said as is `domain/Verdict.ts` (the mark, the headline, each
@@ -428,6 +428,26 @@ draws a verdict's mark and a check's steps; `components/Copyable.ts` a
 command to copy. Reads of a source's state, a request's verdict and the
 secrets (`GetSources`, `ListSecrets`) carry `VerificationTag`, which a
 secret's or a check's row in the change log invalidates.
+
+A request's page is led by its timeline (docs/timeline.md):
+`pages/requests/RequestPage.ts` draws the pipeline and the timeline's card
+(`components/Timeline.ts`), then what is chosen on it: a stage's detail
+(Verify: the verdict, every check step by step, Check again and Set
+secret; Route: where routing sent it) or an attempt's
+(`components/AttemptDetail.ts`, with Replay for its delivery), then the
+body and headers. What is chosen is in the address (`?step=`,
+`?attempt=`, set with `Router.patchSearch`, history replaced); nothing
+chosen is `Timeline.choiceOf`'s default. `GetTimeline` carries
+`DeliveriesTag` and `VerificationTag`; `GetAttempt` is read only for the
+attempt chosen, `ListMembers` only to name a member who replayed or
+checked again. Where each moment goes is `domain/TimelineAxis.ts` (pure:
+the place of a moment as breaks and a share of what stretches, written as
+CSS the browser fits to the card, so nothing is measured; runs of
+attempts that failed alike folded into one bar when the lanes do not fit
+`TimelineAxis.room`), and every sentence `domain/Timeline.ts`. The
+drawing's pieces are `#ui/track`. The countdown to a next attempt is
+`RequestPage`'s `Ticked`, a second at a time only while a lane has a
+`Next` step, and the devtools leave it out.
 
 The way in (`pages/signin/`) is what `App.ts` shows anyone signed out, at
 any address. `SignInPage.ts` asks how the deployment signs people in
