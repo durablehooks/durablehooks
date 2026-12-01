@@ -4,6 +4,10 @@
  * Rows are decoded with Schema on the way out, so a row that does not have
  * the shape the table promises fails as a `PersistenceError` here and never
  * reaches a use case.
+ *
+ * A request's verdict is four columns, `NULL` together when it has none:
+ * its status and mode, which a list is narrowed by, its reason's tag, and
+ * the rest (the scheme's name and the check) as JSON.
  */
 import { RequestRepository } from "@durablehooks/delivery/application/RequestRepository";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
@@ -18,6 +22,12 @@ import {
   ReceivedRequestSummary,
 } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import {
+  Verification,
+  type VerificationFilter,
+  VerificationMode,
+  VerificationStatus,
+} from "@durablehooks/delivery/domain/Verification";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Option, Schema } from "effect";
@@ -36,6 +46,14 @@ import {
 } from "./schema.ts";
 import * as StatsRows from "./StatsRows.ts";
 
+const verdictColumns = {
+  verification: requests.verification,
+  verificationMode: requests.verificationMode,
+  verificationReason: requests.verificationReason,
+  verificationDetail: requests.verificationDetail,
+  test: requests.test,
+};
+
 const summaryColumns = {
   id: requests.id,
   environmentId: requests.environmentId,
@@ -46,6 +64,55 @@ const summaryColumns = {
   source: requests.source,
   contentType: requests.contentType,
   bodySize: requests.bodySize,
+  ...verdictColumns,
+};
+
+/** The verdict's columns, as they come out of the table. */
+const VerdictRow = Schema.Struct({
+  verification: Schema.NullOr(VerificationStatus),
+  verificationMode: Schema.NullOr(VerificationMode),
+  verificationReason: Schema.NullOr(Schema.String),
+  verificationDetail: Schema.NullOr(
+    Schema.Struct({ scheme: Schema.String, check: Schema.Unknown }),
+  ),
+  test: Schema.Boolean,
+});
+type VerdictRow = typeof VerdictRow.Type;
+
+const decodeVerification = Schema.decodeUnknownEffect(
+  Schema.NullOr(Verification),
+);
+
+/**
+ * A row's verdict: none when its status is `NULL`, else the four columns
+ * read as one, which fails if any of them is missing.
+ */
+const verificationOf = (row: VerdictRow) =>
+  decodeVerification(
+    row.verification === null
+      ? null
+      : {
+          status: row.verification,
+          mode: row.verificationMode,
+          reason: row.verificationReason,
+          scheme: row.verificationDetail?.scheme,
+          check: row.verificationDetail?.check,
+        },
+  );
+
+/** The verdict's columns for a request about to be stored. */
+const verdictValues = (request: ReceivedRequest) => {
+  const verification = request.verification;
+  return {
+    verification: verification?.status ?? null,
+    verificationMode: verification?.mode ?? null,
+    verificationReason: verification?.reason ?? null,
+    verificationDetail:
+      verification === null
+        ? null
+        : { scheme: verification.scheme, check: verification.check },
+    test: request.test,
+  };
 };
 
 const SummaryRow = Schema.Struct({
@@ -58,6 +125,7 @@ const SummaryRow = Schema.Struct({
   source: Schema.NullOr(Schema.String),
   contentType: Schema.NullOr(Schema.String),
   bodySize: Schema.Int,
+  ...VerdictRow.fields,
 });
 
 const RequestRow = Schema.Struct({
@@ -70,11 +138,97 @@ const RequestRow = Schema.Struct({
   source: Schema.NullOr(Schema.String),
   headers: Headers,
   body: Schema.Uint8Array,
+  ...VerdictRow.fields,
 });
 
 const decodeSummaryRows = Schema.decodeUnknownEffect(Schema.Array(SummaryRow));
 const decodeRequestRow = Schema.decodeUnknownEffect(RequestRow);
 const encodeEvent = Schema.encodeEffect(Schema.toCodecJson(DeliveryEvent));
+
+/** What a list of requests is narrowed by. */
+export interface ListQuery {
+  readonly limit: number;
+  readonly before: RequestId | undefined;
+  readonly notBefore: RequestId | undefined;
+  readonly source: string | undefined;
+  readonly deliveries: "failed" | "pending" | "none" | undefined;
+  readonly verification: VerificationFilter | undefined;
+}
+
+/**
+ * The statement that lists requests, newest first: exported so its plan
+ * can be checked (`Migrations.test.ts`).
+ */
+export const listQuery = (db: Database["Service"], query: ListQuery) => {
+  const { deliveries: state } = query;
+  // Written out, not bound, so the index of failed verdicts can be
+  // seen to match.
+  const verdict =
+    query.verification === "verified"
+      ? sql`${requests.verification} = 'verified'`
+      : query.verification === "failed"
+        ? sql`${requests.verification} = 'failed'`
+        : query.verification === "none"
+          ? sql`${requests.verification} IS NULL`
+          : undefined;
+  // A request with a delivery in one state is found from the
+  // deliveries, whose index on state and request is in this order: the
+  // newest such requests are its first rows. Starting from the requests
+  // would read every one of them to find a few. The state is written
+  // into the query so the index can be chosen.
+  const withDeliveryIn =
+    state === "failed" || state === "pending"
+      ? inArray(
+          requests.id,
+          db
+            .selectDistinct({ id: deliveries.requestId })
+            .from(deliveries)
+            .where(
+              and(
+                state === "failed"
+                  ? sql`${deliveries.status} = 'failed'`
+                  : sql`${deliveries.status} = 'pending'`,
+                query.before
+                  ? lt(deliveries.requestId, query.before)
+                  : undefined,
+                query.notBefore
+                  ? gte(deliveries.requestId, query.notBefore)
+                  : undefined,
+                query.source === undefined
+                  ? undefined
+                  : eq(deliveries.source, query.source),
+                // Narrowed by verdict here, not outside, so the page
+                // is still `limit` long: its request, by primary key.
+                verdict === undefined
+                  ? undefined
+                  : sql`EXISTS (SELECT 1 FROM ${requests} WHERE ${requests.id} = ${deliveries.requestId} AND ${verdict})`,
+              ),
+            )
+            .orderBy(desc(deliveries.requestId))
+            .limit(query.limit),
+        )
+      : undefined;
+
+  return db
+    .select(summaryColumns)
+    .from(requests)
+    .where(
+      withDeliveryIn ??
+        and(
+          query.before ? lt(requests.id, query.before) : undefined,
+          query.notBefore ? gte(requests.id, query.notBefore) : undefined,
+          query.source === undefined
+            ? undefined
+            : eq(requests.source, query.source),
+          // Written out, not bound: the index of unrouted requests is
+          // used only when the condition can be seen.
+          state === "none" ? sql`${requests.deliveryCount} = 0` : undefined,
+          verdict,
+        ),
+    )
+    .orderBy(desc(requests.id))
+    .limit(query.limit);
+};
 
 export const layer = Layer.effect(
   RequestRepository,
@@ -106,6 +260,7 @@ export const layer = Layer.effect(
             bodySize: request.body.byteLength,
             deliveryCount: owed.length,
             body: request.body,
+            ...verdictValues(request),
           });
           const counted = StatsRows.requestReceived(request);
           yield* tx
@@ -131,67 +286,18 @@ export const layer = Layer.effect(
       );
     }, failAs("RequestRepository.add"));
 
-    const list = Effect.fn("RequestRepository.list")(function* (query: {
-      readonly limit: number;
-      readonly before: RequestId | undefined;
-      readonly notBefore: RequestId | undefined;
-      readonly source: string | undefined;
-      readonly deliveries: "failed" | "pending" | "none" | undefined;
-    }) {
-      const { deliveries: state } = query;
-      // A request with a delivery in one state is found from the
-      // deliveries, whose index on state and request is in this order: the
-      // newest such requests are its first rows. Starting from the requests
-      // would read every one of them to find a few. The state is written
-      // into the query so the index can be chosen.
-      const withDeliveryIn =
-        state === "failed" || state === "pending"
-          ? inArray(
-              requests.id,
-              db
-                .selectDistinct({ id: deliveries.requestId })
-                .from(deliveries)
-                .where(
-                  and(
-                    state === "failed"
-                      ? sql`${deliveries.status} = 'failed'`
-                      : sql`${deliveries.status} = 'pending'`,
-                    query.before
-                      ? lt(deliveries.requestId, query.before)
-                      : undefined,
-                    query.notBefore
-                      ? gte(deliveries.requestId, query.notBefore)
-                      : undefined,
-                    query.source === undefined
-                      ? undefined
-                      : eq(deliveries.source, query.source),
-                  ),
-                )
-                .orderBy(desc(deliveries.requestId))
-                .limit(query.limit),
-            )
-          : undefined;
-
-      const rows = yield* db
-        .select(summaryColumns)
-        .from(requests)
-        .where(
-          withDeliveryIn ??
-            and(
-              query.before ? lt(requests.id, query.before) : undefined,
-              query.notBefore ? gte(requests.id, query.notBefore) : undefined,
-              query.source === undefined
-                ? undefined
-                : eq(requests.source, query.source),
-              // Written out, not bound: the index of unrouted requests is
-              // used only when the condition can be seen.
-              state === "none" ? sql`${requests.deliveryCount} = 0` : undefined,
-            ),
-        )
-        .orderBy(desc(requests.id))
-        .limit(query.limit);
+    const list = Effect.fn("RequestRepository.list")(function* (
+      query: ListQuery,
+    ) {
+      const rows = yield* listQuery(db, query);
       const decoded = yield* decodeSummaryRows(rows);
-      return decoded.map((row) => new ReceivedRequestSummary(row));
+      return yield* Effect.forEach(decoded, (row) =>
+        Effect.map(
+          verificationOf(row),
+          (verification) =>
+            new ReceivedRequestSummary({ ...row, verification }),
+        ),
+      );
     }, failAs("RequestRepository.list"));
 
     const findById = Effect.fn("RequestRepository.findById")(function* (
@@ -206,7 +312,13 @@ export const layer = Layer.effect(
       if (row === undefined) {
         return Option.none<ReceivedRequest>();
       }
-      return Option.some(new ReceivedRequest(yield* decodeRequestRow(row)));
+      const decoded = yield* decodeRequestRow(row);
+      return Option.some(
+        new ReceivedRequest({
+          ...decoded,
+          verification: yield* verificationOf(decoded),
+        }),
+      );
     }, failAs("RequestRepository.findById"));
 
     return RequestRepository.of({ add, list, findById });

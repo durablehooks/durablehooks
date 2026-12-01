@@ -14,19 +14,18 @@ import {
   ReplayDeliveriesQuery,
   ReplayedBatch,
 } from "@durablehooks/delivery/application/ReplayedBatch";
+import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
-import { RequestPage } from "@durablehooks/delivery/application/RequestPage";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import {
   Delivery,
   DeliveryStatus,
 } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
 import { Window } from "@durablehooks/delivery/domain/Stats";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
 import {
   DestinationName,
@@ -34,8 +33,10 @@ import {
 } from "@durablehooks/routing/domain/Names";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { SecretUnreadable } from "@durablehooks/signatures/application/Cipher";
+import { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
 import { SecretNotFound } from "@durablehooks/signatures/application/SecretNotFound";
 import { TooManySecrets } from "@durablehooks/signatures/application/TooManySecrets";
+import { InvalidSecret } from "@durablehooks/signatures/domain/Pattern";
 import { KeepPreviousSeconds } from "@durablehooks/signatures/domain/Rolling";
 import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
 import { Forbidden } from "@durablehooks/tenancy/application/Access";
@@ -62,6 +63,8 @@ import {
   OpenApi,
 } from "effect/http-api";
 import { Presence } from "./Presence.ts";
+import { CheckedAppliedRouting } from "./SourcesVerify.ts";
+import { RequestDetail, RequestListPage } from "./Verdicts.ts";
 
 /** The page size when a client does not ask for one. */
 export const defaultPageSize = 50;
@@ -290,12 +293,14 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
         source: Schema.optional(Schema.String),
         deliveries: Schema.optional(DeliveriesFilter),
         since: Schema.optional(Since),
+        /** `verified`, `failed` (held or reported), or `none`: not checked. */
+        verification: Schema.optional(VerificationFilter),
       },
-      success: RequestPage,
+      success: RequestListPage,
       error: refused,
     }).annotateMerge(
       summary(
-        "List an environment's requests, newest first, each with where its deliveries stand",
+        "List an environment's requests, newest first, each with its verdict and where its deliveries stand",
       ),
     ),
     HttpApiEndpoint.get(
@@ -303,10 +308,14 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
       "/environments/:environmentId/requests/:requestId",
       {
         params: { environmentId: EnvironmentId, requestId: RequestId },
-        success: ReceivedRequest,
+        success: RequestDetail,
         error: [RequestNotFound.pipe(HttpApiSchema.status(404)), ...refused],
       },
-    ).annotateMerge(summary("Read one request with its headers and body")),
+    ).annotateMerge(
+      summary(
+        "Read one request with its headers, body, and verdict: each step of its check",
+      ),
+    ),
     HttpApiEndpoint.get(
       "deliveries",
       "/environments/:environmentId/requests/:requestId/deliveries",
@@ -328,11 +337,15 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
           destination: Schema.optional(Schema.String),
         }),
         success: Schema.Array(Delivery),
-        error: [RequestNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+        error: [
+          RequestNotFound.pipe(HttpApiSchema.status(404)),
+          RequestHeld.pipe(HttpApiSchema.status(409)),
+          ...refused,
+        ],
       },
     ).annotateMerge(
       summary(
-        "Replay a request to where routing sends its source now: its delivery to each destination is attempted again, and one it has none for is created",
+        "Replay a request to where routing sends its source now: its delivery to each destination is attempted again, and one it has none for is created. A request held by verification is refused",
       ),
     ),
   )
@@ -450,16 +463,21 @@ export class RoutingGroup extends HttpApiGroup.make("routing")
   .add(
     HttpApiEndpoint.get("get", "/environments/:environmentId/routing", {
       params: { environmentId: EnvironmentId },
-      success: AppliedRouting,
+      success: CheckedAppliedRouting,
       error: refused,
     }).annotateMerge(summary("Read the routing in force")),
     HttpApiEndpoint.put("apply", "/environments/:environmentId/routing", {
       params: { environmentId: EnvironmentId },
+      // Plain, so a `verify` the registry refuses is answered as
+      // `InvalidVerify`, naming the source, not as an empty 400
+      // (`SourcesVerify.ts`).
       payload: RoutingDefinition,
-      success: AppliedRouting,
-      error: refused,
+      success: CheckedAppliedRouting,
+      error: [InvalidVerify.pipe(HttpApiSchema.status(400)), ...refused],
     }).annotateMerge(
-      summary("Replace the environment's routing with this definition"),
+      summary(
+        "Replace the environment's routing with this definition, and how its sources are verified",
+      ),
     ),
   )
   .prefix("/v1")
@@ -557,11 +575,15 @@ export class SecretsGroup extends HttpApiGroup.make("secrets")
           ...KeepPrevious.fields,
         }),
         success: SecretSummary,
-        error: [TooManySecrets.pipe(HttpApiSchema.status(409)), ...refused],
+        error: [
+          TooManySecrets.pipe(HttpApiSchema.status(409)),
+          InvalidSecret.pipe(HttpApiSchema.status(400)),
+          ...refused,
+        ],
       },
     ).annotateMerge(
       summary(
-        "Set a source's secret. With keepPreviousSeconds, roll it: the old one is accepted that long beside it",
+        "Set a source's secret. With keepPreviousSeconds, roll it: the old one is accepted that long beside it. A secret the source's scheme cannot use is refused",
       ),
     ),
     HttpApiEndpoint.delete(

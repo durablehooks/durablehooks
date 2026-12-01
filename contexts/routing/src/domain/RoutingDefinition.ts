@@ -1,9 +1,18 @@
 /**
- * An environment's routing, whole: every destination and every connection.
+ * An environment's routing, whole: every destination and every connection,
+ * and what is said of a source beyond where it goes (`sources`).
  *
  * It is one value on purpose. Routing is applied as a document, the way a
  * config file states it, and replaced as a document, so an environment is
  * never left half-way between two versions of its routing.
+ *
+ * A source needs no declaring: a connection may name one `sources` does
+ * not, and `sources` may name one no connection does. What a source says
+ * of how it is verified (`verify`) is kept here exactly as it was written,
+ * as JSON, and never read: it is the signatures context's to give a
+ * meaning to, and this context does not import that one. Whoever applies
+ * routing checks it first (docs/signatures.md, "Where a source's `verify`
+ * is kept").
  */
 import { Schema } from "effect";
 import { DestinationName, SourceName } from "./Names.ts";
@@ -71,6 +80,16 @@ export class Destination extends Schema.Class<Destination>(
   via: Schema.optionalKey(Schema.Literal("listen")),
 }) {}
 
+/**
+ * What is said of a source. Only how it is verified, for now, and that
+ * kept as written: a preset's name, or an object (`{ as: "stripe", mode:
+ * "report" }`). Absent: its webhooks are not verified.
+ */
+export const Source = Schema.Struct({
+  verify: Schema.optionalKey(Schema.Json),
+});
+export type Source = typeof Source.Type;
+
 /** Webhooks from `source` are sent to `destination`. */
 export class Connection extends Schema.Class<Connection>(
   "@durablehooks/routing/Connection",
@@ -96,18 +115,31 @@ const RoutingFields = Schema.Struct({
   // destination that quietly disappears is worse than an error.
   destinations: Schema.Record(Schema.String, Destination),
   connections: Schema.Array(Connection),
+  /**
+   * Sources by name, checked below as destinations are. Absent: none is
+   * said anything of, so routing stored before the key existed reads, and
+   * writes back, as it did.
+   */
+  sources: Schema.optionalKey(Schema.Record(Schema.String, Source)),
 });
 
 const isDestinationName = Schema.is(DestinationName);
+const isSourceName = Schema.is(SourceName);
 
 /**
- * Every destination has a well-formed name, every connection names a
- * destination that exists, and no connection is repeated.
+ * Every destination and every source has a well-formed name, every
+ * connection names a destination that exists, and no connection is
+ * repeated.
  */
 const consistent = Schema.makeFilter((routing: typeof RoutingFields.Type) => {
   for (const name of Object.keys(routing.destinations)) {
     if (!isDestinationName(name)) {
       return `destination "${name}": a name is lower-case letters, digits, - or _, at most 63 characters`;
+    }
+  }
+  for (const name of Object.keys(routing.sources ?? {})) {
+    if (!isSourceName(name)) {
+      return `source "${name}": a name is lower-case letters, digits, - or _, at most 63 characters`;
     }
   }
   const seen = new Set<string>();
@@ -153,6 +185,24 @@ export class RoutingDefinition extends Schema.Class<RoutingDefinition>(
       timeoutSeconds: destination.timeoutSeconds ?? defaultTimeoutSeconds,
       via: destination.via ?? "dispatch",
     };
+  }
+
+  /**
+   * How this source is verified, exactly as it was written, or `undefined`
+   * when routing says nothing of it: its webhooks are then not verified.
+   * Read by the signatures context, never here.
+   */
+  verifyOf(source: SourceName): Schema.Json | undefined {
+    const sources = this.sources;
+    if (sources === undefined || !Object.hasOwn(sources, source)) {
+      return undefined;
+    }
+    return sources[source]?.verify;
+  }
+
+  /** The names `sources` says something of. */
+  get sourceNames(): ReadonlyArray<SourceName> {
+    return Object.keys(this.sources ?? {}).filter(isSourceName);
   }
 
   /** Where a webhook from this source is to be sent. Empty when nowhere. */

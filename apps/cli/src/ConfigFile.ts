@@ -2,10 +2,12 @@
  * Loads a config file and checks it.
  *
  * The file's types help while it is written; this is the check that counts.
- * Whatever the file exports is decoded with the routing context's own
- * Schema, so `dh apply` refuses exactly what the environment would refuse.
+ * Whatever the file exports is decoded with the Schema the API takes
+ * routing with: the routing context's own, with each source's `verify`
+ * checked against the registry (`SourcesVerify.ts`), so `dh apply` refuses
+ * exactly what the environment would refuse, before it asks.
  */
-import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { CheckedRoutingDefinition } from "@durablehooks/api/SourcesVerify";
 import { Effect, Predicate, Schema } from "effect";
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
@@ -22,7 +24,7 @@ export class ConfigFileError extends Schema.TaggedError<ConfigFileError>()(
   },
 ) {}
 
-const decodeDefinition = Schema.decodeUnknownEffect(RoutingDefinition);
+const decodeDefinition = Schema.decodeUnknownEffect(CheckedRoutingDefinition);
 
 export const load = Effect.fn("ConfigFile.load")(function* (path: string) {
   const absolute = resolve(path);

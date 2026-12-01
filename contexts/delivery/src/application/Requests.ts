@@ -25,6 +25,7 @@ import {
   ReceivedRequestSummary,
 } from "../domain/ReceivedRequest.ts";
 import * as RequestId from "../domain/RequestId.ts";
+import { isHeld, Verification } from "../domain/Verification.ts";
 import * as Announce from "./Announce.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { EnvironmentPaused } from "./EnvironmentPaused.ts";
@@ -60,20 +61,47 @@ export const ReceiveRequestInput = Schema.Struct({
   source: Schema.NullOr(Schema.String),
   /**
    * One delivery is created for each target. The delivery context does not
-   * decide where a webhook goes: its caller does.
+   * decide where a webhook goes: its caller does. A held request is given
+   * none, whatever this says.
    */
   targets: Schema.Array(DeliveryTarget),
+  /**
+   * The verdict on who sent it, or `null` when its source does not verify.
+   * Like the source, the caller's reading: this context keeps it, and acts
+   * on it only to hold back a request that failed under `enforce`.
+   */
+  verification: Schema.NullOr(Verification),
+  /** Whether it is a test event, sent by Durablehooks rather than a sender. */
+  test: Schema.Boolean,
+  /**
+   * When it was received, if the caller read the moment to check a
+   * signature against it, so the request is stored with the moment its
+   * verdict was reached at. Absent: now.
+   */
+  receivedAt: Schema.optionalKey(Schema.DateTimeUtc),
 });
 export type ReceiveRequestInput = typeof ReceiveRequestInput.Type;
 
-/** What was recorded for one incoming webhook. */
+/**
+ * What was recorded for one incoming webhook. The request's summary says
+ * its verdict, and `held` whether it was held back, so the entry point can
+ * answer the sender.
+ */
 export class Received extends Schema.Class<Received>(
   "@durablehooks/delivery/Received",
 )({
   request: ReceivedRequestSummary,
-  /** The deliveries created for it, one per target, in the targets' order. */
+  /**
+   * The deliveries created for it, one per target, in the targets' order.
+   * None for a held request.
+   */
   deliveries: Schema.Array(DeliveryId.DeliveryId),
-}) {}
+}) {
+  /** Failed verification under `enforce`: stored, and given no delivery. */
+  get held(): boolean {
+    return this.request.held;
+  }
+}
 
 /** The body is larger than a request may carry. Nothing was stored. */
 export class PayloadTooLarge extends Schema.TaggedError<PayloadTooLarge>()(
@@ -91,6 +119,10 @@ export class Requests extends Context.Service<
      * Stores an incoming webhook with a delivery for each of its targets,
      * then hands the dispatcher's deliveries to the dispatch queue, and
      * nudges the machine listening if any delivery is a machine's to send.
+     *
+     * It is stored with its verdict. A held one (failed under `enforce`)
+     * is stored and given no delivery, whatever its targets: nothing is
+     * delivered round a failed check.
      *
      * A paused environment (`PauseRepository`) refuses it with
      * `EnvironmentPaused`, and stores nothing.
@@ -142,14 +174,16 @@ export class Requests extends Context.Service<
           return yield* new PayloadTooLarge({ size, limit: maxBodyBytes });
         }
 
-        const { targets, ...received } = input;
-        const receivedAt = yield* DateTime.now;
+        const { targets, receivedAt: given, ...received } = input;
+        const receivedAt = given ?? (yield* DateTime.now);
         const request = new ReceivedRequest({
           ...received,
           id: yield* withRandom(RequestId.generate),
           receivedAt,
         });
-        const deliveries = yield* Effect.forEach(targets, (target) =>
+        // Held: stored, and sent nowhere, whatever the caller routed it to.
+        const owed = isHeld(request.verification) ? [] : targets;
+        const deliveries = yield* Effect.forEach(owed, (target) =>
           Effect.map(withRandom(DeliveryId.generate), (id) =>
             Delivery.create({
               id,
@@ -166,6 +200,9 @@ export class Requests extends Context.Service<
           "durablehooks.request.id": request.id,
           "durablehooks.request.body_size": size,
           "durablehooks.request.deliveries": deliveries.length,
+          "durablehooks.request.verification":
+            request.verification?.status ?? "none",
+          "durablehooks.request.held": request.held,
         });
 
         const events: ReadonlyArray<DeliveryEvent> = [
@@ -196,6 +233,7 @@ export class Requests extends Context.Service<
           notBefore: query.since ? RequestId.floor(query.since) : undefined,
           source: query.source,
           deliveries: query.deliveries,
+          verification: query.verification,
         });
         const page = rows.slice(0, query.limit);
         const counts = yield* deliveryRepository.countsByRequest(

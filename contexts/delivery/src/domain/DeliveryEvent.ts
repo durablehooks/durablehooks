@@ -19,6 +19,7 @@ import {
   ReceivedRequestSummary,
 } from "./ReceivedRequest.ts";
 import { RequestId } from "./RequestId.ts";
+import { Verification } from "./Verification.ts";
 
 /**
  * A sender delivered a webhook and it was stored. It carries every field of
@@ -42,6 +43,14 @@ export class RequestReceived extends Schema.TaggedClass<RequestReceived>()(
     query: Schema.optionalKey(Schema.String),
     source: Schema.optionalKey(Schema.NullOr(Schema.String)),
     contentType: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    /**
+     * The request's verdict, whole, so a watcher can say it without
+     * reading the request: `null` when its source does not verify. Missing
+     * from events recorded before verdicts were, which had none.
+     */
+    verification: Schema.optionalKey(Schema.NullOr(Verification)),
+    /** Whether it is a test event. Missing from events before: not one. */
+    test: Schema.optionalKey(Schema.Boolean),
   },
 ) {
   static of(request: ReceivedRequest): RequestReceived {
@@ -56,13 +65,16 @@ export class RequestReceived extends Schema.TaggedClass<RequestReceived>()(
       query: summary.query,
       source: summary.source,
       contentType: summary.contentType,
+      verification: summary.verification,
+      test: summary.test,
     });
   }
 
   /**
    * The request's summary, exactly as `ReceivedRequest.summary` gives it,
    * when the event carries all of it: `None` for one recorded before
-   * `query`, `source` and `contentType` were.
+   * `query`, `source` and `contentType` were. One recorded before verdicts
+   * were had none, and was no test event.
    */
   get summary(): Option.Option<ReceivedRequestSummary> {
     const { query, source, contentType } = this;
@@ -84,6 +96,8 @@ export class RequestReceived extends Schema.TaggedClass<RequestReceived>()(
         source,
         contentType,
         bodySize: this.bodySize,
+        verification: this.verification ?? null,
+        test: this.test ?? false,
       }),
     );
   }

@@ -13,6 +13,12 @@ import {
 } from "@durablehooks/delivery/domain/DeliveryEvent";
 import { RoutingApplied } from "@durablehooks/routing/domain/RoutingEvent";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import { Verification } from "@durablehooks/delivery/domain/Verification";
+import {
+  SecretEvent,
+  SecretRolled,
+  SecretSet,
+} from "@durablehooks/signatures/domain/SecretEvent";
 import { DateTime, Schema } from "effect";
 import { deliveryId, environmentId, requestId } from "./fixtures.ts";
 
@@ -20,6 +26,7 @@ const at = DateTime.makeUnsafe("2026-11-27T12:00:00Z");
 
 const encodeDelivery = Schema.encodeSync(Schema.toCodecJson(DeliveryEvent));
 const encodeRouting = Schema.encodeSync(Schema.toCodecJson(RoutingApplied));
+const encodeSecret = Schema.encodeSync(Schema.toCodecJson(SecretEvent));
 
 /** The first frame: the stream starts after `after`. */
 export const watching = (
@@ -62,6 +69,58 @@ export const received = (sequence: number, n = 1) =>
         path: "/stripe",
         bodySize: 2,
       }),
+    ),
+  );
+
+/** Row `sequence`: request `n` arrived, failed verification, and is held. */
+export const receivedHeld = (sequence: number, n = 1) =>
+  change(
+    sequence,
+    "RequestReceived",
+    encodeDelivery(
+      new RequestReceived({
+        requestId: requestId(n),
+        environmentId,
+        occurredAt: at,
+        method: "POST",
+        path: "/stripe",
+        bodySize: 2,
+        query: "",
+        source: "stripe",
+        contentType: null,
+        verification: new Verification({
+          status: "failed",
+          mode: "enforce",
+          reason: "NoMatch",
+          scheme: "stripe",
+          check: { steps: [], verdict: { _tag: "Failed" } },
+        }),
+        test: false,
+      }),
+    ),
+  );
+
+/** Row `sequence`: a source's secret set, or a destination's rolled. */
+export const secretChanged = (sequence: number, rolled = false) =>
+  change(
+    sequence,
+    rolled ? "SecretRolled" : "SecretSet",
+    encodeSecret(
+      rolled
+        ? new SecretRolled({
+            kind: "destination",
+            name: "app",
+            lastFour: "2222",
+            previousLastFour: "1111",
+            previousUntil: null,
+            occurredAt: at,
+          })
+        : new SecretSet({
+            kind: "source",
+            name: "stripe",
+            lastFour: "1111",
+            occurredAt: at,
+          }),
     ),
   );
 

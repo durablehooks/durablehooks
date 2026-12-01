@@ -38,6 +38,8 @@ import {
   ServiceUnavailable,
 } from "@durablehooks/api/Api";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
+import { refusedVerify } from "@durablehooks/api/SourcesVerify";
+import { detailOf, pageOf } from "@durablehooks/api/Verdicts";
 import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
 import * as ControlDatabaseResource from "@durablehooks/d1/ControlDatabaseResource";
@@ -50,6 +52,7 @@ import {
 import * as EnvironmentClient from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentHost } from "@durablehooks/environment/EnvironmentHost";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import {
   Access,
   noEnvironment,
@@ -322,18 +325,24 @@ export default ApiWorker.make(
     const requests = HttpApiBuilder.group(Api, "requests", (handlers) =>
       Effect.gen(function* () {
         const onEnvironment = yield* reach;
+        // A request's verdict is kept with its check as JSON; the API
+        // types the check (`Verdicts.ts`).
         return handlers
           .handle("list", ({ params, query }) =>
             onEnvironment(params, (object) =>
-              object.listRequests({
-                ...query,
-                limit: query.limit ?? defaultPageSize,
-              }),
+              object
+                .listRequests({
+                  ...query,
+                  limit: query.limit ?? defaultPageSize,
+                })
+                .pipe(Effect.flatMap(pageOf)),
             ),
           )
           .handle("get", ({ params }) =>
             onEnvironment(params, (object) =>
-              object.getRequest(params.requestId),
+              object
+                .getRequest(params.requestId)
+                .pipe(Effect.flatMap(detailOf)),
             ),
           )
           .handle("deliveries", ({ params }) =>
@@ -397,12 +406,22 @@ export default ApiWorker.make(
     const routing = HttpApiBuilder.group(Api, "routing", (handlers) =>
       Effect.gen(function* () {
         const onEnvironment = yield* reach;
+        // A source's `verify` the registry refuses is refused once the
+        // caller may reach the environment, naming the source, before the
+        // object is asked; the object checks too.
+        const checked = (definition: RoutingDefinition) =>
+          Option.match(refusedVerify(definition), {
+            onSome: Effect.fail,
+            onNone: () => Effect.void,
+          });
         return handlers
           .handle("get", ({ params }) =>
             onEnvironment(params, (object) => object.getRouting()),
           )
           .handle("apply", ({ params, payload }) =>
-            onEnvironment(params, (object) => object.applyRouting(payload)),
+            onEnvironment(params, (object) =>
+              Effect.andThen(checked(payload), object.applyRouting(payload)),
+            ),
           );
       }),
     );

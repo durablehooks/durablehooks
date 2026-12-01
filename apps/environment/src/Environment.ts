@@ -49,6 +49,7 @@ import {
   ListRequestsQuery,
   RequestPage,
 } from "@durablehooks/delivery/application/RequestPage";
+import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
@@ -64,8 +65,10 @@ import {
   SecretsKeyUnavailable,
   SecretUnreadable,
 } from "@durablehooks/signatures/application/Cipher";
+import { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
 import { SecretNotFound } from "@durablehooks/signatures/application/SecretNotFound";
 import { TooManySecrets } from "@durablehooks/signatures/application/TooManySecrets";
+import { InvalidSecret } from "@durablehooks/signatures/domain/Pattern";
 import { KeepPreviousSeconds } from "@durablehooks/signatures/domain/Rolling";
 import { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
 import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
@@ -150,11 +153,20 @@ type Call<Wire extends Schema.Top, E = never> = Effect.Effect<
 export interface EnvironmentRpc {
   /**
    * Stores one incoming webhook, with a delivery for every destination the
-   * environment's routing connects its source to.
+   * environment's routing connects its source to. If routing says how the
+   * source is verified, it is checked first and stored with its verdict,
+   * and one that failed under `enforce` is held: given no delivery. A
+   * secret that cannot be read fails the call, and stores nothing.
    */
   readonly receive: (
     input: IncomingRequest,
-  ) => Call<typeof ReceivedWire, PayloadTooLarge | EnvironmentPaused>;
+  ) => Call<
+    typeof ReceivedWire,
+    | PayloadTooLarge
+    | EnvironmentPaused
+    | SecretsKeyUnavailable
+    | SecretUnreadable
+  >;
 
   /** One page of requests, newest first. */
   readonly listRequests: (
@@ -232,13 +244,16 @@ export interface EnvironmentRpc {
   readonly replayRequest: (
     id: RequestId,
     destination: string | null,
-  ) => Call<typeof DeliveriesWire, RequestNotFound>;
+  ) => Call<typeof DeliveriesWire, RequestNotFound | RequestHeld>;
 
-  /** Replaces the environment's routing. */
+  /**
+   * Replaces the environment's routing. Refused whole, naming the source,
+   * if a source's `verify` is not one the registry accepts.
+   */
   readonly applyRouting: (
     environmentId: EnvironmentId,
     definition: (typeof RoutingDefinitionWire)["Encoded"],
-  ) => Call<typeof AppliedRoutingWire>;
+  ) => Call<typeof AppliedRoutingWire, InvalidVerify>;
 
   /** The routing in force. */
   readonly getRouting: () => Call<typeof AppliedRoutingWire>;
@@ -246,12 +261,17 @@ export interface EnvironmentRpc {
   /**
    * Sets a source's secret, for any well-formed source name: a source
    * needs no declaring. With `keepPreviousSeconds` above 0 it is a roll.
-   * Answers what the source now has, never the secret.
+   * A source routing verifies takes only a secret its scheme can make a
+   * key of (`InvalidSecret`). Answers what the source now has, never the
+   * secret.
    */
   readonly setSourceSecret: (
     environmentId: EnvironmentId,
     input: (typeof SetSourceSecretWire)["Encoded"],
-  ) => Call<typeof SecretSummaryWire, TooManySecrets | SecretsKeyUnavailable>;
+  ) => Call<
+    typeof SecretSummaryWire,
+    TooManySecrets | SecretsKeyUnavailable | InvalidSecret
+  >;
 
   /** Removes a source's secret, and the previous ones beside it. */
   readonly removeSourceSecret: (
@@ -380,5 +400,8 @@ export class Environment extends Cloudflare.DurableObject<
     SecretsKeyUnavailable,
     SecretUnreadable,
     DestinationNotFound,
+    InvalidVerify,
+    InvalidSecret,
+    RequestHeld,
   ],
 }) {}

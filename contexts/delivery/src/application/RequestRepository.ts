@@ -12,6 +12,7 @@ import type {
   ReceivedRequestSummary,
 } from "../domain/ReceivedRequest.ts";
 import type { RequestId } from "../domain/RequestId.ts";
+import type { VerificationFilter } from "../domain/Verification.ts";
 
 export class RequestRepository extends Context.Service<
   RequestRepository,
@@ -32,6 +33,7 @@ export class RequestRepository extends Context.Service<
      * one, so the last item of a page is the `before` of the next. With
      * `notBefore`, none older than that identifier. `deliveries` keeps the
      * requests with a delivery in that state, or with none at all.
+     * `verification` keeps the requests with that verdict, or with none.
      */
     readonly list: (query: {
       readonly limit: number;
@@ -39,6 +41,7 @@ export class RequestRepository extends Context.Service<
       readonly notBefore: RequestId | undefined;
       readonly source: string | undefined;
       readonly deliveries: DeliveriesFilter | undefined;
+      readonly verification: VerificationFilter | undefined;
     }) => Effect.Effect<
       ReadonlyArray<ReceivedRequestSummary>,
       PersistenceError

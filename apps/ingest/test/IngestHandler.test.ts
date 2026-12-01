@@ -1,8 +1,11 @@
 /**
  * What a sender is answered: 200 once the webhook is kept, a refusal for
  * one that never will be as it is, and 503 with `Retry-After` for one that
- * was not stored this time, whether a store failed or something broke. A
- * suspended environment is a 403, and a deleted one an address nobody has.
+ * was not stored this time, whether a store failed, something broke or a
+ * secret could not be read. A suspended environment is a 403, and a
+ * deleted one an address nobody has. A held webhook is a 401 naming the
+ * request and not the reason; one verified, or failed in report mode, a
+ * 200.
  */
 import { describe, expect } from "bun:test";
 import { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
@@ -14,10 +17,15 @@ import {
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequestSummary } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { Verification } from "@durablehooks/delivery/domain/Verification";
 import { EnvironmentGone } from "@durablehooks/environment/Environment";
 import { EnvironmentUnreachable } from "@durablehooks/environment/EnvironmentClient";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { PersistenceError } from "@durablehooks/kernel/PersistenceError";
+import {
+  SecretsKeyUnavailable,
+  SecretUnreadable,
+} from "@durablehooks/signatures/application/Cipher";
 import { it } from "@durablehooks/testing/it";
 import { DateTime, Effect, Option } from "effect";
 import { HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -51,7 +59,28 @@ type Receive = (
   | EnvironmentGone
   | PersistenceError
   | EnvironmentUnreachable
+  | SecretsKeyUnavailable
+  | SecretUnreadable
 >;
+
+/** `received`, with this verdict, and the deliveries a verdict leaves it. */
+const judged = (verification: Verification) =>
+  new Received({
+    request: new ReceivedRequestSummary({
+      ...received.request,
+      verification,
+    }),
+    deliveries: verification.held ? [] : [deliveryId],
+  });
+
+const failedFor = (mode: "enforce" | "report") =>
+  new Verification({
+    status: "failed",
+    mode,
+    reason: "NoMatch",
+    scheme: "stripe",
+    check: { steps: [], verdict: { _tag: "Failed" } },
+  });
 
 /**
  * Posts to ingest with `receive` standing in for the object, and answers
@@ -97,6 +126,65 @@ describe("IngestHandler", () => {
         body: { id: requestId, deliveries: [deliveryId] },
       });
     }),
+  );
+
+  it.effect(
+    "a held webhook is a 401 naming the request, never why it failed",
+    () =>
+      Effect.gen(function* () {
+        const answer = yield* post(() =>
+          Effect.succeed(judged(failedFor("enforce"))),
+        );
+        expect(answer).toEqual({
+          status: 401,
+          retryAfter: null,
+          body: { id: requestId, error: IngestHandler.heldMessage },
+        });
+        expect(JSON.stringify(answer.body)).not.toContain("NoMatch");
+        expect(JSON.stringify(answer.body)).not.toContain("stripe");
+      }),
+  );
+
+  it.effect(
+    "a verified webhook, and one failed in report mode, are kept and sent on: 200",
+    () =>
+      Effect.gen(function* () {
+        const verified = new Verification({
+          status: "verified",
+          mode: "enforce",
+          reason: null,
+          scheme: "stripe",
+          check: { steps: [], verdict: { _tag: "Verified" } },
+        });
+        for (const verification of [verified, failedFor("report")]) {
+          const answer = yield* post(() =>
+            Effect.succeed(judged(verification)),
+          );
+          expect(answer).toEqual({
+            status: 200,
+            retryAfter: null,
+            body: { id: requestId, deliveries: [deliveryId] },
+          });
+        }
+      }),
+  );
+
+  it.effect(
+    "a secret that could not be read is no verdict: a 503, to send again",
+    () =>
+      Effect.gen(function* () {
+        for (const error of [
+          new SecretsKeyUnavailable({ message: "The key is unreadable." }),
+          new SecretUnreadable({ kind: "source", name: "stripe" }),
+        ]) {
+          const answer = yield* post(() => Effect.fail(error));
+          expect(answer).toEqual({
+            status: 503,
+            retryAfter: IngestHandler.retryAfterSeconds,
+            body: { error: "Could not store the request" },
+          });
+        }
+      }),
   );
 
   it.effect("refuses what will never be kept as it is", () =>

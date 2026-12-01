@@ -219,6 +219,110 @@ describe("RoutingDefinition", () => {
   });
 });
 
+describe("sources", () => {
+  const json = Schema.toCodecJson(RoutingDefinition);
+  const github = SourceName.make("github");
+
+  test("a source's verify is kept exactly as written, and read back by name", () => {
+    const custom = {
+      as: "hmac",
+      algorithm: "sha256",
+      signed: ["body"],
+      mode: "report",
+    };
+    const routing = decode({
+      sources: {
+        stripe: { verify: "stripe" },
+        github: { verify: { as: "github", mode: "report" } },
+        internal: { verify: custom },
+        quiet: {},
+      },
+      destinations: { app: { url: "http://localhost:3000" } },
+      connections: [{ source: "stripe", destination: "app" }],
+    });
+
+    expect(routing.verifyOf(stripe)).toBe("stripe");
+    expect(routing.verifyOf(github)).toEqual({ as: "github", mode: "report" });
+    expect(routing.verifyOf(SourceName.make("internal"))).toEqual(custom);
+    expect(routing.verifyOf(SourceName.make("quiet"))).toBeUndefined();
+    expect(routing.verifyOf(SourceName.make("shopify"))).toBeUndefined();
+    // Not one of its own keys, though every object has it.
+    expect(routing.verifyOf(SourceName.make("constructor"))).toBeUndefined();
+    expect(routing.sourceNames.map(String)).toEqual([
+      "stripe",
+      "github",
+      "internal",
+      "quiet",
+    ]);
+    expect(Schema.encodeSync(json)(routing)).toMatchObject({
+      sources: {
+        stripe: { verify: "stripe" },
+        internal: { verify: custom },
+        quiet: {},
+      },
+    });
+  });
+
+  test("routing does not read verify: a name no preset has is kept, for whoever applies it to check", () => {
+    const routing = decode({
+      sources: { stripe: { verify: "no-such-preset" } },
+      destinations: {},
+      connections: [],
+    });
+
+    expect(routing.verifyOf(stripe)).toBe("no-such-preset");
+  });
+
+  test("a source needs no connection, and a connection no source", () => {
+    const routing = decode({
+      sources: { github: { verify: "github" } },
+      destinations: { app: { url: "http://localhost:3000" } },
+      connections: [{ source: "stripe", destination: "app" }],
+    });
+
+    expect(routing.targetsFor(github)).toEqual([]);
+    expect(routing.targetsFor(stripe)).toHaveLength(1);
+    expect(routing.verifyOf(stripe)).toBeUndefined();
+  });
+
+  test("refuses a source whose name is not a lower-case slug, rather than dropping it", () => {
+    for (const name of ["Stripe", "my source", "", "-x"]) {
+      expect(() =>
+        decode({
+          sources: { [name]: { verify: "stripe" } },
+          destinations: {},
+          connections: [],
+        }),
+      ).toThrow(`source "${name}"`);
+    }
+  });
+
+  test("refuses a verify that is not JSON", () => {
+    expect(() =>
+      decode({
+        sources: { stripe: { verify: () => "stripe" } },
+        destinations: {},
+        connections: [],
+      }),
+    ).toThrow(/sources"\]\["stripe"\]\["verify"\]/);
+  });
+
+  test("routing stored before sources existed reads as it did, and writes back unchanged", () => {
+    const stored = {
+      destinations: { app: { url: "http://localhost:3000", via: "listen" } },
+      connections: [{ source: "stripe", destination: "app" }],
+    };
+    const read = Schema.decodeUnknownSync(Schema.fromJsonString(json))(
+      JSON.stringify(stored),
+    );
+
+    expect(read.sources).toBeUndefined();
+    expect(read.verifyOf(stripe)).toBeUndefined();
+    expect(read.sourceNames).toEqual([]);
+    expect(Schema.encodeSync(json)(read)).toEqual(stored);
+  });
+});
+
 describe("sourceOf", () => {
   test("is the first segment of the path", () => {
     expect(sourceOf("/stripe")).toEqual(Option.some(stripe));

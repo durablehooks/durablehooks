@@ -8,6 +8,7 @@ import { DeliveriesFilter } from "../domain/DeliveriesFilter.ts";
 import { DeliveryCounts } from "../domain/DeliveryCounts.ts";
 import { ReceivedRequestSummary } from "../domain/ReceivedRequest.ts";
 import { RequestId } from "../domain/RequestId.ts";
+import { isHeld, VerificationFilter } from "../domain/Verification.ts";
 import { PageSize } from "./PageSize.ts";
 
 export const ListRequestsQuery = Schema.Struct({
@@ -18,6 +19,11 @@ export const ListRequestsQuery = Schema.Struct({
   source: Schema.optional(Schema.String),
   /** Return only requests whose deliveries are in this state. */
   deliveries: Schema.optional(DeliveriesFilter),
+  /**
+   * Return only requests with this verdict: `verified`, `failed` (held or
+   * not), or `none`, not checked.
+   */
+  verification: Schema.optional(VerificationFilter),
   /** Return only requests received at or after this time. */
   since: Schema.optional(Schema.DateTimeUtc),
 });
@@ -33,7 +39,12 @@ export class RequestListItem extends Schema.Class<RequestListItem>(
 )({
   ...ReceivedRequestSummary.fields,
   deliveries: DeliveryCounts,
-}) {}
+}) {
+  /** Failed verification under `enforce`, so given no delivery. */
+  get held(): boolean {
+    return isHeld(this.verification);
+  }
+}
 
 export const RequestPage = Schema.Struct({
   items: Schema.Array(RequestListItem),

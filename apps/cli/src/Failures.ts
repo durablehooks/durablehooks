@@ -13,13 +13,16 @@
  */
 import type { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
 import type { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
+import type { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import type { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import type { Forbidden } from "@durablehooks/tenancy/application/Access";
 import type { ApiKeyNotFound } from "@durablehooks/tenancy/application/ApiKeys";
 import type { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
 import type { SecretUnreadable } from "@durablehooks/signatures/application/Cipher";
+import type { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
 import type { SecretNotFound } from "@durablehooks/signatures/application/SecretNotFound";
 import type { TooManySecrets } from "@durablehooks/signatures/application/TooManySecrets";
+import type { InvalidSecret } from "@durablehooks/signatures/domain/Pattern";
 import { Console, Effect, type Schema } from "effect";
 import type { CliError } from "effect/cli";
 import type { HttpClientError } from "effect/http";
@@ -43,11 +46,14 @@ export const exitWith = (message: string) =>
 /** Every error a command fails with that is the person's to act on. */
 export type Failure =
   | RequestNotFound
+  | RequestHeld
   | DeliveryNotFound
   | ApiKeyNotFound
   | SecretNotFound
   | DestinationNotFound
   | TooManySecrets
+  | InvalidSecret
+  | InvalidVerify
   | SecretUnreadable
   | SecretsUsage
   | ConfigFileError
@@ -93,6 +99,7 @@ export const handled = <A, R>(
     Effect.catchTags({
       RequestNotFound: (error) =>
         exitWith(`No request ${error.id} in this environment.`),
+      RequestHeld: (error) => exitWith(error.message),
       DeliveryNotFound: (error) =>
         exitWith(`No delivery ${error.id} in this environment.`),
       ApiKeyNotFound: (error) =>
@@ -105,6 +112,16 @@ export const handled = <A, R>(
       TooManySecrets: (error) =>
         exitWith(
           `${error.name} already has ${error.max} secrets accepted at once. Roll it without --keep, which replaces the current one, or after ${error.freeAt}, when the oldest one ends.`,
+        ),
+      // Its message names what the source's scheme expects, never the
+      // secret.
+      InvalidSecret: (error) =>
+        exitWith(
+          `The secret was refused: ${error.message} Nothing was set: the source's verify says how its secret is written.`,
+        ),
+      InvalidVerify: (error) =>
+        exitWith(
+          `Routing was refused: source ${error.source} cannot be verified as it says.\n${error.message}`,
         ),
       SecretUnreadable: (error) =>
         exitWith(

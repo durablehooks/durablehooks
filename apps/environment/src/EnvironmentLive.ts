@@ -60,6 +60,20 @@
  * hands the environment's last usage to the usage queue, and keeps it in
  * the marker (`purgeStorage`).
  *
+ * **Verifying** (docs/signatures.md) is the other place routing and a
+ * context meet: what routing says of a source's `verify`, kept there as
+ * written, is read here with the signatures context's registry
+ * (`Verification.schemeOf`). When routing is applied, every source's is
+ * checked first, and one the registry refuses refuses the whole apply
+ * (`InvalidVerify`). When a webhook arrives from a source that verifies,
+ * it is checked against the source's secrets in force (`Verification`),
+ * with its timestamp read against the moment of receipt, and the check
+ * becomes the delivery context's verdict (`verdictOf`): `Requests.receive`
+ * is given it with the targets, and none if it failed under `enforce`. A
+ * secret that cannot be read is no verdict: the call fails, and ingest
+ * answers 503. A `verify` stored in routing that no longer reads was
+ * checked when it was applied, so it is a defect, never "not checked".
+ *
  * **Secrets** (`@durablehooks/signatures`, docs/signatures.md) are kept
  * encrypted in the environment's database, under a key derived from the
  * one secrets key the host Worker binds (`SecretsKeySecret`), which is
@@ -68,7 +82,8 @@
  * calls that encrypt or decrypt carry the environment's identifier, and
  * one this object was not told before is kept as `receive`'s is
  * (`ownId`). A destination's secret is revealed or rolled only for a
- * destination routing has now; a source's may be set for any source name.
+ * destination routing has now; a source's may be set for any source name,
+ * and for one routing verifies only if its scheme can make a key of it.
  *
  * The retry schedule is the default unless the deployment sets
  * `DURABLEHOOKS_RETRY_SECONDS`: whole seconds, one wait per retry, separated
@@ -94,6 +109,7 @@ import {
   IncomingRequest,
   Requests,
 } from "@durablehooks/delivery/application/Requests";
+import { Verification as Verdict } from "@durablehooks/delivery/domain/Verification";
 import { Sweep } from "@durablehooks/delivery/application/Sweep";
 import { RetryPolicy } from "@durablehooks/delivery/application/RetryPolicy";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
@@ -129,7 +145,14 @@ import * as AeadCipher from "@durablehooks/secrets-store/AeadCipher";
 import * as SecretsKeySecret from "@durablehooks/secrets-store/SecretsKeySecret";
 import { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
 import { Cipher } from "@durablehooks/signatures/application/Cipher";
+import type { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
 import { Secrets } from "@durablehooks/signatures/application/Secrets";
+import {
+  schemeOf,
+  Verification,
+} from "@durablehooks/signatures/application/Verification";
+import { Check } from "@durablehooks/signatures/domain/Check";
+import type { Scheme } from "@durablehooks/signatures/domain/Scheme";
 import * as SigningSecret from "@durablehooks/signatures/domain/SigningSecret";
 import { FlushPolicy } from "@durablehooks/usage/application/FlushPolicy";
 import { Metering } from "@durablehooks/usage/application/Metering";
@@ -151,9 +174,10 @@ import {
   Layer,
   Option,
   Redacted,
+  Result,
   Schema,
 } from "effect";
-import { Aead, Kdf, SecureRandom } from "effect/crypto";
+import { Aead, Kdf, Mac, SecureRandom } from "effect/crypto";
 import { HttpServerResponse } from "effect/http";
 import * as Alarm from "./Alarm.ts";
 import { DeliveryDispatch } from "./DispatchQueueResource.ts";
@@ -273,6 +297,7 @@ const encodeUsageReportMessage = encode(UsageReportMessage);
 const encodeSecretSummary = encode(SecretSummaryWire);
 const encodeSecretSummaries = encode(SecretSummariesWire);
 const encodeRevealed = encode(RevealedSecretWire);
+const encodeCheck = encode(Schema.toCodecJson(Check));
 
 const decodeStoredEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 
@@ -316,17 +341,75 @@ const deliveryTarget = (target: Target) => ({
 });
 
 /**
- * Whether a secret may be set for a source. Any may, for now: routing does
- * not yet say how a source verifies. Once it does, this reads the source's
- * scheme from routing and refuses a secret its pattern cannot make a key
- * of (`Scheme.key`, `InvalidSecret`), so a wrong secret is refused when it
- * is set rather than when the first webhook arrives.
+ * Every source's `verify` in a definition about to be applied, read with
+ * the registry: the first one it refuses, naming the source.
+ */
+const checkSources = (definition: RoutingDefinition) =>
+  Effect.forEach(
+    definition.sourceNames,
+    (source): Effect.Effect<void, InvalidVerify> =>
+      Result.match(schemeOf(source, definition.verifyOf(source)), {
+        onSuccess: () => Effect.void,
+        onFailure: Effect.fail,
+      }),
+    { discard: true },
+  );
+
+/**
+ * How a source is verified under the routing in force, or `undefined` when
+ * routing says nothing of it. A `verify` that does not read was refused
+ * when routing was applied (`checkSources`), so one stored that no longer
+ * does is a defect: never read as "not verified", which would deliver
+ * what should have been checked.
+ */
+const schemeInForce = (
+  definition: RoutingDefinition,
+  source: SourceName,
+): Effect.Effect<Scheme | undefined> =>
+  Result.match(schemeOf(source, definition.verifyOf(source)), {
+    onSuccess: Effect.succeed,
+    onFailure: Effect.die,
+  });
+
+/**
+ * Whether a secret may be set for a source: any may for a source routing
+ * does not verify, and for one it does, only a secret its scheme can make
+ * a key of (`Scheme.key`, `InvalidSecret`), so a wrong secret is refused
+ * when it is set rather than when the first webhook arrives. The refusal's
+ * message never holds the secret.
  */
 const checkSourceSecret = (
-  _definition: RoutingDefinition,
-  _source: SourceName,
-  _secret: SigningSecret.SigningSecret,
-): Effect.Effect<void> => Effect.void;
+  definition: RoutingDefinition,
+  source: SourceName,
+  secret: SigningSecret.SigningSecret,
+) =>
+  Effect.flatMap(schemeInForce(definition, source), (scheme) =>
+    scheme === undefined
+      ? Effect.void
+      : Result.match(scheme.key(secret, "current"), {
+          onSuccess: () => Effect.void,
+          onFailure: Effect.fail,
+        }),
+  );
+
+/**
+ * A check as the delivery context keeps it: its status and the source's
+ * mode, which it acts on, and the rest as its caller's JSON, the check in
+ * the JSON form of its own Schema.
+ */
+const verdictOf = (scheme: Scheme, check: Check) =>
+  Effect.map(
+    encodeCheck(check),
+    (json) =>
+      new Verdict({
+        status: check.verified ? "verified" : "failed",
+        mode: scheme.mode,
+        reason:
+          check.verdict._tag === "Failed" ? check.verdict.reason._tag : null,
+        scheme: scheme.name,
+        check: json,
+      }),
+  );
 
 /** The crypto secrets are encrypted with: WebCrypto, as a Worker has it. */
 const SecretsCrypto = Layer.mergeAll(
@@ -656,8 +739,10 @@ export default Environment.make(
           Pauses.layer,
           ActivityOverview.layer,
           Metering.layer,
-          Secrets.layer,
+          Verification.layer,
         ).pipe(
+          // Verifying reads the source's secrets.
+          Layer.provideMerge(Secrets.layer),
           // Resuming asks the sweep for its wake-up: one sweep for both.
           Layer.provideMerge(Sweep.layer),
           // Routing is one of the services, and the delivery context's
@@ -689,6 +774,8 @@ export default Environment.make(
             ),
           ),
           Layer.provide(Layer.succeed(Database, db)),
+          // The HMAC a webhook's signature is checked with, on WebCrypto.
+          Layer.provide(Mac.layerWebCrypto),
           Layer.provide(SecureRandom.layerWebCrypto),
         ),
       );
@@ -702,6 +789,7 @@ export default Environment.make(
       const activity = Context.get(services, ActivityOverview);
       const metering = Context.get(services, Metering);
       const secrets = Context.get(services, Secrets);
+      const verification = Context.get(services, Verification);
 
       /**
        * Something may have been counted: asks for usage's wake-up. Never
@@ -1001,15 +1089,45 @@ export default Environment.make(
               Effect.gen(function* () {
                 const incoming = yield* decodeIncoming(input);
                 yield* rememberId(incoming.environmentId);
+                // The moment of receipt, which a signature's timestamp is
+                // read against, and which the request is stored with.
+                const receivedAt = yield* DateTime.now;
                 // Where this webhook goes, and who sends it there, is routing's
                 // answer, taken as it stands now. Who sends each delivery is
                 // fixed with it; where it goes is read again when it is sent.
                 const { definition } = yield* routing.current;
-                const source = Option.getOrNull(sourceOf(incoming.path));
+                const named = sourceOf(incoming.path);
+                const source = Option.getOrNull(named);
+                // How routing says the source is verified, if it does.
+                const scheme = Option.isSome(named)
+                  ? yield* schemeInForce(definition, named.value)
+                  : undefined;
+                const verdict =
+                  scheme === undefined || source === null
+                    ? null
+                    : yield* verdictOf(
+                        scheme,
+                        yield* verification.check({
+                          environmentId: incoming.environmentId,
+                          source,
+                          scheme,
+                          request: {
+                            headers: incoming.headers,
+                            query: incoming.query,
+                            body: incoming.body,
+                          },
+                          at: receivedAt,
+                        }),
+                      );
                 const received = yield* requests.receive({
                   ...incoming,
                   source,
-                  targets: targetsOf(definition, source),
+                  // Held: sent nowhere. `Requests.receive` holds the line
+                  // too, whatever it is given.
+                  targets: verdict?.held ? [] : targetsOf(definition, source),
+                  verification: verdict,
+                  test: false,
+                  receivedAt,
                 });
                 yield* counted;
                 return yield* encodeReceived(received);
@@ -1139,6 +1257,9 @@ export default Environment.make(
                 environmentId: decodeEnvironmentId(environmentId),
                 definition: decodeDefinition(definition),
               }).pipe(
+                // The last line: the API checks the same, and a caller
+                // that skips it is refused here, before anything changes.
+                Effect.tap((input) => checkSources(input.definition)),
                 Effect.tap((input) => rememberId(input.environmentId)),
                 Effect.flatMap(routing.apply),
                 Effect.flatMap(encodeRouting),

@@ -369,6 +369,8 @@ export const receiveInput = (
   headers: { "content-type": "application/json", "x-signature": "abc" },
   body: new TextEncoder().encode('{"type":"payment_intent.succeeded"}'),
   targets: [],
+  verification: null,
+  test: false,
   ...overrides,
 });
 

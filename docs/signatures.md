@@ -278,17 +278,35 @@ The rest of the context:
 - `application/Secrets.ts` on the `SecretRepository` port, and `Cipher`,
   the port that encrypts and decrypts.
 - `application/Verification.ts` and `application/Signing.ts`: the two use
-  cases the object calls.
+  cases the object calls. `Verification` has `schemeOf` (what routing
+  says of a source, read with the registry), `keys` (the source's secrets
+  in force as keys under its scheme) and `check`; checking again and a
+  test event's signature use the same three.
 
 **Where a source's `verify` is kept.** In the routing document, as it was
-written, so routing is still one value applied whole. Routing does not
-read it: it keeps it as it keeps a name, and the signatures context gives
-it its meaning. `EnvironmentLive.ts` checks each source's `verify` with
-the registry's Schema before routing is applied (a setting no pattern
-accepts refuses the whole apply, naming the source) and again when a
-webhook arrives. `packages/api` composes the two Schemas for the endpoint,
-so a client is told precisely. Neither context imports the other, and a
-new preset touches only this one.
+written (`sources.<name>.verify`, any JSON), so routing is still one value
+applied whole. Routing does not read it: it keeps it as it keeps a name,
+checks only that a source's name is well formed, and the signatures
+context gives it its meaning. `EnvironmentLive.ts` checks each source's
+`verify` with the registry's Schema before routing is applied (a setting
+no pattern accepts refuses the whole apply with `InvalidVerify`, naming
+the source) and reads it again when a webhook arrives, where one that no
+longer reads is a defect, never "not verified". `packages/api` puts the
+two together (`SourcesVerify.ts`): the API Worker refuses such routing
+with `InvalidVerify` (400, naming the source, in the registry's words)
+before it asks the object, and `dh apply` checks the config file with the
+same check as a Schema before it sends it. The apply endpoint takes the
+routing context's own Schema: one that checked `verify` in the payload
+would answer every client a bare 400, as the API answers any payload that
+does not decode. Neither context imports the other, and a new preset
+touches only this one.
+
+A secret set for a source routing verifies must be one its scheme can
+make a key of (`InvalidSecret`, 400, which never quotes the secret); a
+source routing does not verify takes any. If routing later changes how a
+source verifies, a secret set before that the new scheme cannot use is
+passed over when a webhook is checked, and with none left the verdict is
+`NoSecret`.
 
 Why a check fails, one reason each:
 
@@ -308,28 +326,36 @@ body for whoever can read a request.
 In the object, inside `receive`, where routing and delivery already meet:
 
 1. The source's `verify`, from routing in force, is read as a pattern and
-   its settings. If the source has none, nothing below runs and the
-   request is stored as today.
-2. `Verification.verify` decrypts the source's current secrets and checks
-   the signature, with the timestamp read against the moment of receipt.
+   its settings (`Verification.schemeOf`). If the source has none, nothing
+   below runs and the request is stored as today.
+2. `Verification.check` decrypts the source's secrets in force and checks
+   the signature, with the timestamp read against the moment of receipt,
+   which is the moment the request is stored with (`receivedAt`), so
+   checking it again reads it the same way.
 3. `Requests.receive` is given the verdict with the targets: none if the
    verdict is failed under `enforce`. The delivery context keeps the
-   verdict as it keeps `source`: its caller's reading.
-4. The answer says the verdict. Ingest answers a held request **401**,
-   with the request's identifier and no reason: the reason is read through
-   the API, by someone who may.
+   verdict as it keeps `source`: its caller's reading, with the check as
+   JSON it does not read. It holds the line too: a held request is given
+   no delivery whatever its targets.
+4. The answer says the verdict (`Received.held`). Ingest answers a held
+   request **401**, `{ "id": ..., "error": ... }` with a fixed message and
+   no reason: the reason is read through the API, by someone who may.
 
 A secret or key that cannot be read is neither verdict: the call fails,
-ingest answers 503, and the sender tries again.
+ingest answers 503 with `Retry-After`, and the sender tries again.
 
 `requests` gains `verification` (`verified`, `failed`, `NULL`),
-`verification_mode`, `verification_reason`, `verification_detail`
-(JSON: the preset or pattern, the secret's last four and whether it was
-the previous one, the two times) and `test`, with a partial index over
-failed rows. They are the
-last check's answer; each check is an event in the change log
-(`RequestReceived` gains the verdict as an optional key, and
-`RequestCheckedAgain` is new). The request's bytes never change.
+`verification_mode`, `verification_reason` (the reason's tag),
+`verification_detail` (JSON: the scheme's name and the whole check, whose
+steps carry the secret's last four, whether it was the previous one, and
+the two times) and `test`, with a partial index over failed rows
+(`requests_failed_verification`). They are the last check's answer; each
+check is an event in the change log (`RequestReceived` gains the whole
+verdict, and `test`, as optional keys, so a watcher prints it without a
+read; `RequestCheckedAgain` is new). The request's bytes never change. A
+list is narrowed by `verification` (`verified`, `failed`, `none`). A held
+request has no delivery, so it is also among the requests listed with
+`deliveries=none`; narrowed by both, the list is the held ones.
 
 **Checking again.** `verifyRequest(id)` and `verifyFailed({ source,
 before })` in the object read a held request, check it against the
@@ -345,8 +371,9 @@ docs say so beside **Check again**.
 A held request is checked with what its source says now. If the source no
 longer verifies, or now only reports, checking again releases it. A
 replay of a held request (`replayRequest`) is refused with
-`RequestHeld`, which says to check it again: nothing is delivered round a
-failed check. A request made by `dh trigger` or **Send test event** is
+`RequestHeld` (409), which says to check it again: nothing is delivered
+round a failed check. The refusal is built with verifying at receive, so
+no slice ships a way round it. A request made by `dh trigger` or **Send test event** is
 stored with `test` set, shown as a test, and counted on no meter.
 
 ### Signing, when a delivery is handed out

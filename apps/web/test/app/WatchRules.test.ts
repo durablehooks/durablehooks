@@ -10,7 +10,9 @@ import {
   attempted,
   listenerChanged,
   received,
+  receivedHeld,
   routed,
+  secretChanged,
   unknown,
   watching,
 } from "./frames.ts";
@@ -81,6 +83,27 @@ describe("what a frame leads to", () => {
       received(8),
       at(8),
       { _tag: "Read", reads: deliveries },
+    ],
+    [
+      "a request received with its verdict reads the deliveries",
+      at(7),
+      receivedHeld(8),
+      at(8),
+      { _tag: "Read", reads: deliveries },
+    ],
+    [
+      "a secret set reads nothing, and is passed",
+      at(7),
+      secretChanged(8),
+      at(8),
+      { _tag: "Read", reads: WatchRules.nothing },
+    ],
+    [
+      "a secret rolled reads nothing, and is passed",
+      at(7),
+      secretChanged(8, true),
+      at(8),
+      { _tag: "Read", reads: WatchRules.nothing },
     ],
     [
       "an attempt reads the deliveries",

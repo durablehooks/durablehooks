@@ -60,16 +60,45 @@ export const requests = sqliteTable(
      */
     deliveryCount: integer("delivery_count").notNull().default(0),
     body: bytes("body").notNull(),
+    /**
+     * The verdict on who sent it (docs/signatures.md): `verified`,
+     * `failed`, or `NULL` when its source does not verify, as on every
+     * request stored before verdicts were. The columns below are `NULL`
+     * with it.
+     */
+    verification: text("verification", { enum: ["verified", "failed"] }),
+    /** `enforce` (a failed one is held) or `report`. */
+    verificationMode: text("verification_mode", {
+      enum: ["enforce", "report"],
+    }),
+    /** Why it failed: the failure reason's tag. `NULL` when verified. */
+    verificationReason: text("verification_reason"),
+    /**
+     * The scheme's name and the whole check, the steps a person is shown,
+     * as JSON the caller wrote: `{ "scheme": ..., "check": ... }`.
+     */
+    verificationDetail: text("verification_detail", { mode: "json" }).$type<{
+      readonly scheme: string;
+      readonly check: unknown;
+    }>(),
+    /** A test event, sent by Durablehooks rather than a sender. */
+    test: integer("test", { mode: "boolean" }).notNull().default(false),
   },
   (table) => [
     // A list narrowed to one source, newest first.
     index("requests_source_id").on(table.source, table.id),
     // Only requests that have no delivery are in it, so listing them stays
     // cheap however many requests an environment has. A replay that gives
-    // one a delivery takes it out.
+    // one a delivery takes it out. A held request has none, so it is here.
     index("requests_unrouted")
       .on(table.id)
       .where(sql`delivery_count = 0`),
+    // Only requests that failed verification, held or reported, newest
+    // first: the list narrowed to them, and checking them again. Small
+    // however many verified requests an environment has.
+    index("requests_failed_verification")
+      .on(table.id)
+      .where(sql`verification = 'failed'`),
   ],
 );
 

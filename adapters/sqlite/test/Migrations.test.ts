@@ -43,7 +43,9 @@ const beforeVia = migrationsBefore("_delivery_via");
 const beforeRetries = migrationsBefore("_retries");
 const beforeUsage = migrationsBefore("_usage");
 const beforeSentAt = migrationsBefore("_usage_sent_at");
+const beforeVerification = migrationsBefore("_verification");
 afterAll(() => {
+  rmSync(beforeVerification, { recursive: true, force: true });
   rmSync(beforeUsage, { recursive: true, force: true });
   rmSync(beforeSentAt, { recursive: true, force: true });
   rmSync(before, { recursive: true, force: true });
@@ -459,6 +461,7 @@ describe("Migrations", () => {
               notBefore: undefined,
               source: undefined,
               deliveries: "failed",
+              verification: undefined,
             }),
             unrouted: yield* requestRepository.list({
               limit: 10,
@@ -466,6 +469,7 @@ describe("Migrations", () => {
               notBefore: undefined,
               source: undefined,
               deliveries: "none",
+              verification: undefined,
             }),
           };
         }).pipe(
@@ -747,6 +751,107 @@ describe("Migrations", () => {
           [2, 5000],
         ]);
         expect(yield* latest).toEqual([{ latest: 3 }]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "a request stored before verdicts has none, and is no test event",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder: beforeVerification });
+        const sql = yield* SqliteClient.SqliteClient;
+        yield* sql`
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, source,
+             headers, content_type, body_size, delivery_count, body)
+          VALUES
+            ('req_01JDK3V8Q2Z5X7W9B4N6M0R1TA', 'env_01JDK3V8Q2Z5X7W9B4N6M0R1TC',
+             1764158400000, 'POST', '/stripe', '', 'stripe', '{}', NULL, 2, 0,
+             x'7b7d')
+        `;
+
+        yield* migrate(db, { migrationsFolder });
+        const read = yield* Effect.gen(function* () {
+          const repository = yield* RequestRepository;
+          return {
+            found: yield* repository.findById(
+              RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TA"),
+            ),
+            none: yield* repository.list({
+              limit: 10,
+              before: undefined,
+              notBefore: undefined,
+              source: undefined,
+              deliveries: undefined,
+              verification: "none",
+            }),
+          };
+        }).pipe(
+          Effect.provide(
+            RequestRepositorySqlite.layer.pipe(
+              Layer.provide(Layer.succeed(Database, db)),
+            ),
+          ),
+        );
+
+        const request = Option.getOrThrow(read.found);
+        expect(request.verification).toBeNull();
+        expect(request.test).toBe(false);
+        expect(request.held).toBe(false);
+        expect(read.none.map((summary) => summary.id)).toEqual([request.id]);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "the failed requests are read off their own index, with no statistics gathered",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        // 2000 requests, one in fifty failed, a third of them unchecked.
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, source,
+             headers, body_size, delivery_count, body, verification,
+             verification_mode, verification_reason, verification_detail)
+          SELECT printf('req_%05d', i), 'env', i, 'POST', '/stripe', '', 'stripe',
+                 '{}', 0, 1, x'',
+                 CASE WHEN i % 3 = 0 THEN NULL WHEN i % 50 = 1 THEN 'failed' ELSE 'verified' END,
+                 CASE WHEN i % 3 = 0 THEN NULL ELSE 'enforce' END,
+                 CASE WHEN i % 3 <> 0 AND i % 50 = 1 THEN 'NoMatch' ELSE NULL END,
+                 CASE WHEN i % 3 = 0 THEN NULL ELSE '{"scheme":"stripe","check":{}}' END
+          FROM n
+        `;
+
+        const query = {
+          limit: 10,
+          before: undefined,
+          notBefore: undefined,
+          source: undefined,
+          deliveries: undefined,
+          verification: "failed",
+        } as const;
+        const plan = (yield* planOf(
+          db,
+          RequestRepositorySqlite.listQuery(db, query).getSQL(),
+        )).join("\n");
+        const sourced = (yield* planOf(
+          db,
+          RequestRepositorySqlite.listQuery(db, {
+            ...query,
+            source: "stripe",
+          }).getSQL(),
+        )).join("\n");
+        const found = yield* RequestRepositorySqlite.listQuery(db, query);
+
+        expect(plan).toContain("requests_failed_verification");
+        expect(plan).not.toMatch(/SCAN requests$/m);
+        expect(sourced).not.toMatch(/SCAN requests$/m);
+        expect(found.every((row) => row.verification === "failed")).toBe(true);
+        expect(found).toHaveLength(10);
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 });

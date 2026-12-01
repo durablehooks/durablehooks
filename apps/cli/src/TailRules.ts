@@ -20,7 +20,8 @@
  * attempt is recorded through one path, a sender's report and the sweep
  * giving up alike, so every way a delivery settles comes as an
  * `AttemptRecorded`. The other kinds, and any this build does not know,
- * print nothing.
+ * print nothing: a secret set, rolled or removed (`SecretSet`,
+ * `SecretRolled`, `SecretRemoved`) among them, for now.
  *
  * Closes: as every relay socket (`RelayRules.ts`), and 4005, the
  * environment has as many watchers as it allows, stops it.
@@ -133,6 +134,11 @@ export const toStep = (change: Change): Step =>
               settled: event.deliveryStatus !== "pending",
             },
           };
+        // A secret changed: nothing a line of tail shows.
+        case "SecretSet":
+        case "SecretRolled":
+        case "SecretRemoved":
+          return { _tag: "Skip" };
         default:
           return { _tag: "Skip" };
       }

@@ -126,15 +126,26 @@ export const merge = (one: Reads, other: Reads): Reads => ({
 export const isNothing = (reads: Reads): boolean =>
   !reads.deliveries && !reads.routing && !reads.presence;
 
-/** What a row makes the screens read again. */
+/**
+ * What a row makes the screens read again. A secret set, rolled or
+ * removed changes nothing the screens read yet: nothing.
+ */
 export const readsOf = (change: Change): Reads =>
   Option.match(eventOf(change), {
     // A kind this build does not know: it cannot say what it changed.
     onNone: () => nothing,
-    onSome: (event) =>
-      event._tag === "RoutingApplied"
-        ? { ...nothing, routing: true }
-        : { ...nothing, deliveries: true },
+    onSome: (event): Reads => {
+      switch (event._tag) {
+        case "RoutingApplied":
+          return { ...nothing, routing: true };
+        case "SecretSet":
+        case "SecretRolled":
+        case "SecretRemoved":
+          return nothing;
+        default:
+          return { ...nothing, deliveries: true };
+      }
+    },
   });
 
 // One read at a time.

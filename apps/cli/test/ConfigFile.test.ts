@@ -2,7 +2,7 @@ import { describe, expect } from "bun:test";
 import { SourceName } from "@durablehooks/routing/domain/Names";
 import { it } from "@durablehooks/testing/it";
 import { Effect } from "effect";
-import { defineConfig } from "../src/config.ts";
+import { defineConfig, type VerifyConfig } from "../src/config.ts";
 import * as ConfigFile from "../src/ConfigFile.ts";
 
 const fixture = (name: string) =>
@@ -74,6 +74,54 @@ describe("ConfigFile", () => {
     }),
   );
 
+  it.live(
+    "loads how each source is verified, kept as written, connected or not",
+    () =>
+      Effect.gen(function* () {
+        const definition = yield* ConfigFile.load(fixture("sources.config.ts"));
+
+        expect(definition.verifyOf(SourceName.make("stripe"))).toBe("stripe");
+        expect(definition.verifyOf(SourceName.make("github"))).toEqual({
+          as: "github",
+          mode: "report",
+        });
+        expect(definition.verifyOf(SourceName.make("internal"))).toMatchObject({
+          as: "hmac",
+          algorithm: "sha256",
+        });
+        expect(definition.verifyOf(SourceName.make("quiet"))).toBeUndefined();
+        expect(definition.verifyOf(SourceName.make("shopify"))).toBeUndefined();
+        expect(definition.targetsFor(SourceName.make("shopify"))).toHaveLength(
+          1,
+        );
+        expect(definition.targetsFor(SourceName.make("github"))).toEqual([]);
+      }),
+  );
+
+  it.live(
+    "refuses a verify no preset or pattern has, naming the source, as the environment would",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* ConfigFile.load(
+          fixture("unknown-preset.config.ts"),
+        ).pipe(Effect.flip);
+
+        expect(error.message).toContain('["sources"]["stripe"]["verify"]');
+        // The presets it could have been, from the registry.
+        expect(error.message).toContain('"stripe" | "github"');
+      }),
+  );
+
+  it.live("refuses a source whose name is not a slug, naming it", () =>
+    Effect.gen(function* () {
+      const error = yield* ConfigFile.load(
+        fixture("invalid-source-name.config.ts"),
+      ).pipe(Effect.flip);
+
+      expect(error.message).toContain('source "Stripe"');
+    }),
+  );
+
   it.live("says when the file has no default export", () =>
     Effect.gen(function* () {
       const error = yield* ConfigFile.load(
@@ -121,6 +169,49 @@ describe("defineConfig", () => {
             // @ts-expect-error "ap" is not one of the destinations above.
             { source: "stripe", destination: "ap" },
           ],
+        });
+        expect(true).toBe(true);
+      }),
+  );
+
+  it.live(
+    "takes a source's verify from the registry: a preset's name, a preset with its mode, or a pattern written out",
+    () =>
+      Effect.sync(() => {
+        const verify: ReadonlyArray<VerifyConfig> = [
+          "stripe",
+          "standard-webhooks",
+          { as: "github", mode: "report" },
+          { as: "stripe", toleranceSeconds: 600 },
+          { as: "token", header: "x-gitlab-token" },
+          { as: "basic", mode: "report" },
+        ];
+        defineConfig({
+          sources: {
+            stripe: { verify: "stripe" },
+            github: { verify: { as: "github", mode: "report" } },
+            none: {},
+          },
+          destinations: {},
+          connections: [],
+        });
+        expect(verify).toHaveLength(6);
+      }),
+  );
+
+  it.live(
+    "rejects, in the types, a preset no one has and a mode there is not",
+    () =>
+      Effect.sync(() => {
+        defineConfig({
+          sources: {
+            // @ts-expect-error "strip" is not a preset's name.
+            stripe: { verify: "strip" },
+            // @ts-expect-error "log" is not a mode.
+            github: { verify: { as: "github", mode: "log" } },
+          },
+          destinations: {},
+          connections: [],
         });
         expect(true).toBe(true);
       }),
