@@ -41,6 +41,10 @@ are quicker still.
   directory, and what an operator is never shown). `admin.test.ts` also
   covers how the admin Worker serves the control plane's app, and
   `admin-canary.test.ts` how it reads a canary, against a stand-in for one.
+  `admin-secrets-key.test.ts` is a rotation of the secrets key as an
+  operator does it (the keys by fingerprint, the walk that re-encrypts
+  every environment, the stack deployed again with each keyring, who is
+  refused, the log).
   `usage.test.ts` is usage through the whole pipeline (ingest, the
   meter, the ledger, the admin API's usage reads: the Overview, workspaces
   ranked and listed, one workspace, one environment; a deleted
@@ -163,7 +167,10 @@ apps/          thin deployables: wiring only, no business rules
                  (`OperatorView.ts`) and of the usage ledger
                  (`UsageView.ts`), a deleted environment's last usage
                  recorded in the ledger, the canary's report, read from
-                 where it is deployed (`Canary.ts`), and the control
+                 where it is deployed (`Canary.ts`), the secrets key's
+                 versions and the walk that re-encrypts every
+                 environment (`SecretsKeyView.ts`, on the objects'
+                 `secretsKeys` and `resealSecrets`), and the control
                  plane's app: its built files and its one document
                  (`AdminShell.ts`)
   cli/           dh, a client of the API contract, and the config file's
@@ -208,7 +215,8 @@ contexts/      bounded contexts: pure domain and use cases
                  `Signing`, `TestEvents`
   tenancy/       workspaces, environments, API keys, who may reach what,
                  who may sign up and sign in, and the operators, their
-                 use cases across tenants and their log
+                 use cases across tenants and their log, rotating the
+                 secrets key among them (`SecretsKeyRotation.ts`)
   usage/         what an environment counts by the hour (its meters) and
                  how it reports them to the ledger (`Metering`: report,
                  settle, when to wake); the ledger's side: `Ledger`
@@ -423,6 +431,20 @@ draws without it. What the control plane shares with the dashboard is in the
 component library: `#ui/chart` (with `chartCeiling`), `#ui/trend` (a
 figure's move, an arrow only when it moved), `#ui/gauge` (a share of a
 limit), and `Format.storage`.
+`pages/secrets-key/SecretsKeyPage.ts` is the secrets key's screen (tab
+**Secrets key**, `/secrets-key`): under **Keys in use**, each version the
+environment Worker binds, whether it seals or only reads, and its
+fingerprint, read through one environment (`GetSecretsKeys`, tagged
+`SecretsKeyTag`), with a line saying to compare it with what `bun run
+bootstrap:key` prints; and **Re-encrypt every environment**, which asks
+with `ReasonDialog` and then walks the directory a page at a time, each
+page the `ResealSecrets` Command whose answer starts the next. The pass
+(its reason, where the next page starts, the totals) is the Model
+(`domain/SecretsKey.ts`, which also says what a finished pass means: an
+older version can be retired only after one that found nothing, nothing
+unreadable and nobody unasked); a page that fails stops it, and
+**Continue** goes on from there. It keeps nothing after Back
+(`restore: false`).
 `pages/canary/CanaryPage.ts` is the canary's status page
 (`GET /v1/canary`), with its list of events below it, narrowed by
 `scenario` and `verdict` in the address (wrong by default, `all` for
@@ -735,8 +757,17 @@ tests set. The API, ingest and admin Workers all read that switch.
   verifies and in which mode, whether it has a secret, its day's counts
   and how many are held now: never a secret, its last four or who set it,
   a check's steps, its last failure or the destinations it is sent to.
-  Operators set, reveal, roll and check nothing, so the log has no action
-  for it. Never
+  Operators set, reveal, roll and check nothing of a tenant's secrets, so
+  the log has no action for any of that. What they do to secrets is
+  re-encrypt every environment's under the secrets key's sealing version
+  (`SecretsKeyRotation`, `GET /v1/secrets-key` and
+  `POST /v1/secrets-key/reseal`, through the `EnvironmentStore` port's
+  `secretsKeys` and `resealSecrets`): it changes no secret, and each page
+  of the walk (25 environments, five at once, in the order of their
+  identifiers) is logged as `secrets-key.reseal` with the reason and no
+  target. Of it they are shown versions, fingerprints, counts and
+  environment identifiers: never a key, a secret, its name or last four.
+  Never
   pass a public API type through to `AdminApi`. The directory's record
   reaches an operator as `EnvironmentEntry` (`domain/EnvironmentEntry.ts`), copied
   field by field from tenancy's `Environment` by `entryOf`, so a field added
@@ -837,8 +868,10 @@ tests set. The API, ingest and admin Workers all read that switch.
   read-only, and secrets are encrypted and decrypted only inside the
   object, which re-encrypts its own under the sealing version
   (`resealSecrets`) for a rotation. No key ever leaves the object: what it
-  says of one is a fingerprint (`secretsKeys`). The config file never
-  holds a secret.
+  says of one is a fingerprint (`secretsKeys`). Rotating it is the control
+  plane's: its Secrets key screen shows each bound version's fingerprint
+  and walks every environment's `resealSecrets` (docs/signatures.md, "The
+  secrets key's life"). The config file never holds a secret.
 - **Who may sign up, and who may sign in.** Better Auth asks
   `SignInPolicy` (`contexts/tenancy`) from two hooks in
   `apps/api/src/Auth.ts`. Sign-up: an address on

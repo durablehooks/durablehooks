@@ -22,7 +22,10 @@
  * suspended or exists at all; each change is in the operator log. An
  * operator is also shown the canary's report, if the deployment has one
  * (`CanaryGroup`): that is the canary's own account of the events it made
- * up and sent, not a tenant's data.
+ * up and sent, not a tenant's data. And of the secrets key
+ * (`SecretsKeyGroup`), the versions the environment Worker runs with, each
+ * by its fingerprint, never a key, and re-encrypting every environment's
+ * secrets under the sealing one, which is a change, so it is logged.
  *
  * **Never a tenant's webhooks.** This is the owner's decision, not a
  * default. Of an environment's data an operator sees only what the
@@ -1209,6 +1212,127 @@ export class UsageGroup extends HttpApiGroup.make("usage")
     }),
   ) {}
 
+/** A version of the secrets key the environment Worker binds. */
+export class OperatorKeyInUse extends Schema.Class<OperatorKeyInUse>(
+  "@durablehooks/api/OperatorKeyInUse",
+)({
+  version: Schema.Int,
+  /**
+   * 16 hexadecimal characters that name the key without showing it, as
+   * `bun run bootstrap:key` prints them for the offline copy. `null` when
+   * the Worker could not read that key just now.
+   */
+  fingerprint: Schema.NullOr(Schema.String),
+}) {}
+
+/** What one environment's object said it runs with. */
+export const OperatorKeysAnswered = Schema.TaggedStruct("Answered", {
+  environmentId: EnvironmentId,
+  /** The version new secrets are encrypted with. */
+  sealing: Schema.Int,
+  /** Every version bound, oldest first. */
+  keys: Schema.Array(OperatorKeyInUse),
+});
+
+/** The directory has no environment: nothing to ask yet. */
+export const OperatorNoEnvironment = Schema.TaggedStruct("NoEnvironment", {});
+
+/**
+ * Why an environment could not be asked: its object did not answer, a key
+ * it needed could not be read, or its storage failed.
+ */
+export const OperatorNotAskedReason = Schema.Literals([
+  "unreachable",
+  "key-unavailable",
+  "storage",
+]);
+
+/** Environments were asked, and none answered. */
+export const OperatorKeysUnanswered = Schema.TaggedStruct("Unanswered", {
+  asked: Schema.Int,
+  /** Why the last one asked did not answer. */
+  reason: OperatorNotAskedReason,
+});
+
+/** The secrets keys the service runs with, as read through one environment. */
+export class OperatorSecretsKeys extends Schema.Class<OperatorSecretsKeys>(
+  "@durablehooks/api/OperatorSecretsKeys",
+)({
+  /** How many environments the directory has: what a walk asks. */
+  environments: Schema.Int,
+  reading: Schema.Union([
+    OperatorKeysAnswered,
+    OperatorNoEnvironment,
+    OperatorKeysUnanswered,
+  ]),
+}) {}
+
+/** What one page of re-encrypting did. Counts and identifiers only. */
+export class OperatorResealPage extends Schema.Class<OperatorResealPage>(
+  "@durablehooks/api/OperatorResealPage",
+)({
+  /** Environments asked, a deleted one included: it holds nothing. */
+  asked: Schema.Int,
+  /** Secrets now under the sealing version that were not. */
+  resealed: Schema.Int,
+  /** Environments with secrets that did not decrypt, left as they were. */
+  unreadable: Schema.Array(
+    Schema.Struct({ environmentId: EnvironmentId, count: Schema.Int }),
+  ),
+  /** Environments that could not be asked, and why. */
+  notAsked: Schema.Array(
+    Schema.Struct({
+      environmentId: EnvironmentId,
+      reason: OperatorNotAskedReason,
+    }),
+  ),
+  /** Pass as `after` for the next page. `null` on the last page. */
+  next: Schema.NullOr(EnvironmentId),
+}) {}
+
+/**
+ * The secrets key (docs/signatures.md, "The secrets key's life"). Under
+ * `/v1/secrets-key`, which no public path is.
+ */
+export class SecretsKeyGroup extends HttpApiGroup.make("secretsKey")
+  .add(
+    HttpApiEndpoint.get("keys", "/secrets-key", {
+      success: OperatorSecretsKeys,
+      error: unavailable,
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "Show the versions of the secrets key the environment Worker runs with, each by its fingerprint",
+        description:
+          "Read through the first of the directory's environments whose object answers; the same fingerprint as the offline copy's is the same key. Never a key. A directory with no environment, or none answering, is said in `reading`, not refused. Not logged.",
+      }),
+    ),
+    HttpApiEndpoint.post("reseal", "/secrets-key/reseal", {
+      payload: Schema.Struct({
+        /** The `next` of the page before; none to start. */
+        after: Schema.optional(EnvironmentId),
+        reason: Reason,
+      }),
+      success: OperatorResealPage,
+      error: unavailable,
+    }).annotateMerge(
+      OpenApi.annotations({
+        summary:
+          "Re-encrypt the secrets of the next page of environments under the sealing version",
+        description:
+          "A page of environments in the order of their identifiers, after `after`: each re-encrypts what it holds under another version. Harmless to repeat. An environment that holds secrets that did not decrypt, or could not be asked, is listed, never a failure. Each page is logged as `secrets-key.reseal`.",
+      }),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Secrets key",
+      description:
+        "The keys every environment's secrets are encrypted under: never a key, only versions and fingerprints.",
+    }),
+  ) {}
+
 // `middleware` covers only the groups added before it, so it comes last.
 export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(OperatorGroup)
@@ -1218,6 +1342,7 @@ export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(DirectoryGroup)
   .add(UsageGroup)
   .add(CanaryGroup)
+  .add(SecretsKeyGroup)
   .middleware(OperatorAuthentication)
   .annotateMerge(
     OpenApi.annotations({ title: "Durablehooks control plane" }),

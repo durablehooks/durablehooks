@@ -19,7 +19,8 @@
  * Re-encrypting (the environment object's `resealSecrets`) and what the
  * object says it runs with (`secretsKeys`) have no public endpoint, so they
  * are not reached from here: the use case is `adapters/sqlite`'s
- * `Reseal.test.ts`, and the calls are the control plane's to test.
+ * `Reseal.test.ts`, and the control plane's walk over them is
+ * `admin-secrets-key.test.ts`.
  */
 import {
   afterAll as afterAllBun,

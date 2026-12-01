@@ -276,8 +276,9 @@ Each ends in something that runs.
    webhooks, and editing a source's verification in the dashboard. The
    secrets key has versions in a keyring, so it can be rotated (each
    environment's secrets re-encrypted by its object), copied offline,
-   checked by fingerprint and restored; the control plane's side of that
-   is the next step. Before it is deployed the bootstrap must be run, to
+   checked by fingerprint and restored; the control plane's Secrets key
+   screen shows each version's fingerprint and re-encrypts every
+   environment. Before it is deployed the bootstrap must be run, to
    make the key, and its offline copy taken.
 8. Trace views, then outbound.
 
@@ -456,8 +457,9 @@ Each ends in something that runs.
   with a new signing secret. While it cannot be read, nothing can be
   signed, so no delivery goes out from any environment (each waits, and is
   never sent unsigned), not only verification that stops. Re-encrypting
-  is one object's call at a time; walking every environment is the
-  control plane's, still to come.
+  every environment is the control plane's walk, a page of 25 environments
+  per request, run from an operator's open screen: a pass that stops (the
+  screen closed, a page failed) is run again, which is harmless.
 - **A revealed signing secret outlives the key that read it.** An
   environment's API key may reveal and roll its destinations' signing
   secrets and set its sources' (`dh secrets` belongs in CI, and the canary

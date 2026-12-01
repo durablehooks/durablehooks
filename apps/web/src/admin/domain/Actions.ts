@@ -33,6 +33,7 @@ const actions: Readonly<Record<string, string>> = {
   "environment.suspend": "Suspend an environment",
   "environment.resume": "Resume an environment",
   "environment.delete": "Delete an environment",
+  "secrets-key.reseal": "Re-encrypt secrets under the sealing key",
 };
 
 /** Every action this app knows, by name, in the order a list offers them. */

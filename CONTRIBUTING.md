@@ -439,7 +439,13 @@ back, so that state is not to be deleted.
    ```
 
    Take it again whenever a run of the bootstrap adds a line to the
-   keyring.
+   keyring. Once the stack is deployed with that line, check the copy
+   against the key the service runs with: the control plane's **Secrets
+   key** screen shows each version's fingerprint under **Keys in use**,
+   never the key, and the same fingerprint is the same key. A rotation
+   re-encrypts every environment's secrets from the same screen before an
+   older version is retired (docs/signatures.md, "The secrets key's
+   life").
 
    An account bootstrapped before the secrets key existed needs only the
    same command, run again with the list as it is, before the change

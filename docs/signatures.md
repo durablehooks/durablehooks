@@ -51,8 +51,9 @@ requests`, `dh activity` and `dh listen` say.
 - **The dashboard**: a source's screen, the Verification card, the
   Requests filter, the destination's signing secret, "Verify in your
   code", the Overview's Held figure. **The control plane**: an
-  environment's Verification section, and held webhooks in its usage
-  figures. **The canary**: the `verified` and `forged` scenarios.
+  environment's Verification section, held webhooks in its usage
+  figures, and the Secrets key screen (the keys in use by fingerprint,
+  and re-encrypting every environment). **The canary**: the `verified` and `forged` scenarios.
 - **The docs**: `/docs/verifying-signatures` and
   `/docs/signed-deliveries`, and the pages they touch.
 
@@ -61,7 +62,9 @@ Checked through the stack by `test/integration/signatures.test.ts`
 `deliver.test.ts` (a retry's signatures made fresh), `relay.test.ts` (a
 machine's `Take` signed), `hosted.test.ts` (who may), `usage-object.test.ts`
 and `usage.test.ts` (the meter), `admin-tenants.test.ts` (what an
-operator sees); from outside by the journeys
+operator sees), `secrets-key.test.ts` (a rotation through the public API)
+and `admin-secrets-key.test.ts` (a rotation as an operator does it); from
+outside by the journeys
 `e2e/journeys/local/verification.test.ts`, `signatures.test.ts`,
 `listen.test.ts` and `dashboard-signatures.test.ts`; and by `bun test
 acme`.
@@ -888,9 +891,17 @@ Alchemy's own encoding.
 
 **Checking the copy.** The environment object's `secretsKeys` answers the
 sealing version and each bound version's fingerprint, from the key as the
-Worker read it (`null` for one it could not read). The same fingerprint as
-the copy's is the same key. The control plane shows it (the next slice);
-until then nothing public reaches it.
+Worker read it (`null` for one it could not read). The control plane's
+**Secrets key** screen (`/secrets-key`, `GET /v1/secrets-key` on the admin
+origin) shows it under **Keys in use**: each bound version, whether it
+**Seals** or **Reads only**, and its fingerprint, read through the first of
+the directory's environments whose object answers (`SecretsKeyRotation`
+in `contexts/tenancy`). It says what the fingerprint is for: compare it
+with the one `bun run bootstrap:key` prints for the offline copy; the same
+fingerprint is the same key. A key the Worker could not read is "Could not
+be read", with a banner; a directory with no environment is "No
+environment to ask yet"; none answering is "No environment answered", with
+why the last did not. Nothing public reaches it.
 
 **Rotating**, step by step:
 
@@ -902,11 +913,23 @@ until then nothing public reaches it.
 4. Make 2 `sealing` and 1 `reading`; deploy. (Adding 2 straight as
    `sealing` saves a deploy, but a Worker of the old deploy still running
    then cannot read what a new one sealed, for as long as both run.)
-5. Re-encrypt every environment: the object's `resealSecrets` moves each
-   row not under the sealing version to it, written only over the row as
-   read, and answers `{ resealed, unreadable }`. Repeat until every
-   environment answers `0` resealed and `0` unreadable. It writes nothing
-   to the change log, and works on a paused environment.
+5. Re-encrypt every environment, from the control plane's **Secrets key**
+   screen: **Re-encrypt every environment** asks first, with a reason, then
+   walks the directory 25 environments a page, five at once, in the order
+   of their identifiers (`POST /v1/secrets-key/reseal`, a request per page,
+   each logged as `secrets-key.reseal` with the reason). Each object's
+   `resealSecrets` moves each row not under the sealing version to it,
+   written only over the row as read, and answers `{ resealed, unreadable }`.
+   The screen adds them up as it goes, and at the end lists the
+   environments with secrets that did not decrypt and those that could not
+   be asked (did not answer, a key it needed could not be read, its
+   storage failed), each leading to its environment. A deleted one is
+   done. Run it again until a pass says "Every environment's secrets are
+   under version N": nothing left to re-encrypt, nothing unreadable, and
+   every environment answered. Then an older version can be retired. It
+   writes nothing to the change log, works on a paused environment, and is
+   harmless to repeat; a pass stopped by a page that failed goes on from
+   there with **Continue**.
 6. Mark 1 `retiring`; run the bootstrap, then deploy. The Worker no longer
    binds it, and its key and secret are now deletable.
 7. Delete its line and run the bootstrap: it deletes the secret and forgets
@@ -1008,7 +1031,13 @@ Two groups in `packages/api/src/Api.ts`, above
   `heldNow`, with the same bound and `unlisted`. Never a secret, nor its last four, nor who set it; not a
   destination a source is sent to (its name is the tenant's), not its last
   failure, never a check's steps. They can set, reveal, roll and check
-  nothing, so the operator log gains no action. It is read apart from the
+  nothing of a tenant's secrets, so the log has no action for any of that;
+  the one thing they do to secrets is re-encrypt every environment's under
+  the secrets key's sealing version (the **Secrets key** screen, "The
+  secrets key's life"), which changes no secret and is logged as
+  `secrets-key.reseal`, a row per page with the reason and no target. Of
+  the key they are shown versions and fingerprints, never a key, and of
+  the walk counts and environment identifiers. It is read apart from the
   environment's own endpoint, so the control plane's environment screen
   draws without it and says in its **Verification** section when it could
   not be read. A source that verifies with no secret is marked there ("No
@@ -1153,9 +1182,6 @@ contexts/signatures apps/cli`. An HMAC is made once per key and
   written.
 - A switch to turn our signature off.
 - A source that answers a failed check with anything but 401.
-- Re-encrypting every environment in one go, and showing the keys'
-  fingerprints: the control plane's, in the next slice. The object's calls
-  are here (`resealSecrets`, `secretsKeys`).
 - Retention for held requests, which are stored whole like any other.
 - Removing repeats: a provider answered 401 may send again what is later
   released, and both arrive.

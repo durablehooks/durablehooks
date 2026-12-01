@@ -40,6 +40,14 @@
  * up; narrow its deliveries to the failed one; suspend it, and read beside
  * the suspension who suspended it and why, and the same in its history.
  *
+ * The fourth is rotating the secrets key: the operator opens the Secrets
+ * key screen and reads the fingerprint of the one key the stack runs with
+ * (16 hexadecimal characters, as `bun run bootstrap:key` prints the
+ * offline copy's), re-encrypts every environment, a tenant's secret among
+ * them, with a reason, and reads that nothing was left under another
+ * version, which the log keeps with the reason (docs/signatures.md, "The
+ * secrets key's life").
+ *
  * It needs Chrome (`support/Chrome.ts`). Without it, it is skipped, unless
  * `DURABLEHOOKS_E2E_REQUIRE_CHROME=1`.
  */
@@ -563,5 +571,88 @@ inChrome(
       );
       expect(history).toContain("History");
       expect((yield* post(address)).status).toBe(403);
+    }),
+);
+
+inChrome(
+  "an operator reads the secrets key's fingerprint, re-encrypts every environment, and reads that nothing is left under another version",
+  (chromePath) =>
+    Effect.gen(function* () {
+      const tenant = yield* owner;
+      const workspace = Schema.decodeUnknownSync(Created)(
+        Http.json(
+          yield* tenant.api("POST", "/v1/workspaces", {
+            name: `Umbrella ${yield* Names.word(6)}`,
+          }),
+        ),
+      );
+      const environment = Schema.decodeUnknownSync(Owner.Environment)(
+        Http.json(
+          yield* tenant.api(
+            "POST",
+            `/v1/workspaces/${workspace.id}/environments`,
+            { name: "payments" },
+          ),
+        ),
+      );
+      // A secret of the tenant's, so the walk has one to look at.
+      const acme = yield* Acme;
+      const receiver = yield* Names.receiver("payments");
+      const dh = yield* tenant.cli({ environment });
+      yield* dh.write(
+        "durablehooks.config.ts",
+        `export default ${JSON.stringify({
+          sources: { stripe: { verify: "stripe" } },
+          destinations: { payments: { url: acme.hook(receiver) } },
+          connections: [{ source: "stripe", destination: "payments" }],
+        })};\n`,
+      );
+      const applied = yield* dh.run("apply");
+      expect(applied.code, applied.stderr).toBe(0);
+      expect(
+        (yield* tenant.api(
+          "PUT",
+          `/v1/environments/${environment.id}/sources/stripe/secret`,
+          { secret: `whsec_${yield* Names.word(24)}` },
+        )).status,
+      ).toBe(200);
+
+      const page = yield* operatorPage(chromePath);
+      yield* page.click('a[href="/secrets-key"]');
+      yield* page.says("Keys in use", "30 seconds");
+      yield* page.says(
+        "Compare it with the one bun run bootstrap:key prints for the offline copy",
+      );
+      // The one version the stack runs with seals, shown by fingerprint.
+      const fingerprint = yield* page.shows(
+        "[data-slot=fingerprint]",
+        "30 seconds",
+      );
+      expect(fingerprint).toMatch(/^[0-9a-f]{16}$/);
+      expect(yield* page.text("[data-version]")).toContain("Seals");
+
+      // Re-encrypting asks first, with what will and will not happen.
+      yield* press(page, "Re-encrypt every environment");
+      yield* page.says("Re-encrypt every environment's secrets?");
+      yield* page.says("No secret changes");
+      yield* answer(page, "Checking the rotation");
+
+      // Every page asked, nothing was under another version.
+      const outcome = yield* page.shows("[data-slot=outcome]", "60 seconds");
+      expect(outcome).toContain(
+        "Nothing was left to re-encrypt, nothing was unreadable, and every environment answered.",
+      );
+      yield* page.says("Every environment's secrets are under version 1");
+      expect(yield* page.text("[data-slot=progress]")).toMatch(
+        /environments asked/,
+      );
+
+      // The log keeps it, with the reason.
+      yield* page.click('a[href="/log"]');
+      yield* logRow(
+        page,
+        "Re-encrypt secrets under the sealing key",
+        "Checking the rotation",
+      );
     }),
 );
