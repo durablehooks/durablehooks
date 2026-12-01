@@ -138,6 +138,11 @@ const SignInStandIn = Layer.unwrap(
             sql`select "id" from "invitation" where "organizationId" = ${organizationId} and "email" = ${email} and "status" = 'pending' and "expiresAt" > ${iso(now)}`,
           );
           const existing = pending[0];
+          // The sign-in system's own check of an address, stricter than
+          // ours: two dots in a row are one it refuses.
+          if (email.includes("..")) {
+            return yield* new InvitationRepositoryD1.AddressRefused();
+          }
           if (existing !== undefined) {
             return yield* new InvitationRepositoryD1.AlreadyInvited();
           }
@@ -509,6 +514,26 @@ describe("Invitations", () => {
       );
       expect(again.mail).toBe("sent");
     }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect(
+    "an address the sign-in system will not take is refused as one to correct, with nothing made or mailed",
+    () =>
+      Effect.gen(function* () {
+        yield* acmeWithPeople;
+        const mailedBefore = (yield* mailed).length;
+        const refused = yield* Effect.flip(
+          invite("mara", "nia@example..com", "member"),
+        );
+        const listed = yield* as("mara", (caller) =>
+          Effect.flatMap(Invitations, (use) => use.pending(caller, acme)),
+        );
+
+        expect(refused._tag).toBe("AddressNotInvitable");
+        expect(refused).toMatchObject({ field: "email" });
+        expect(listed).toEqual([]);
+        expect((yield* mailed).length).toBe(mailedBefore);
+      }).pipe(Effect.provide(TestLayer)),
   );
 
   it.effect(

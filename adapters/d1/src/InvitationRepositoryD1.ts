@@ -50,7 +50,10 @@ import {
 } from "@durablehooks/tenancy/domain/WorkspaceRole";
 import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { Data, DateTime, Effect, Layer, Option, Schema } from "effect";
-import { InvitedMeanwhile } from "@durablehooks/tenancy/application/InvitationRepository";
+import {
+  AddressNotInvitable,
+  InvitedMeanwhile,
+} from "@durablehooks/tenancy/application/InvitationRepository";
 import {
   invitation,
   member,
@@ -66,6 +69,15 @@ import { ControlDatabase } from "./ControlDatabase.ts";
  */
 export class AlreadyInvited extends Data.TaggedError("AlreadyInvited") {}
 
+/** The sign-in system refused the address as not one it takes. */
+export class AddressRefused extends Data.TaggedError("AddressRefused") {}
+
+const addressNotInvitable = new AddressNotInvitable({
+  field: "email",
+  message:
+    "This is not an address an invitation can be sent to. Check it for a typo.",
+});
+
 const invitedMeanwhile = new InvitedMeanwhile({
   message:
     "This address was invited to the workspace while you were inviting it, so yours was not made. Look at the pending invitations, then try again.",
@@ -80,8 +92,9 @@ const invitedMeanwhile = new InvitedMeanwhile({
 export interface SignInInvitations {
   /**
    * Invites `email` to the organization with `role`, failing with
-   * `AlreadyInvited` while one is pending for it. Answers the
-   * invitation's identifier.
+   * `AlreadyInvited` while one is pending for it, and `AddressRefused` for
+   * an address the sign-in system does not take. Answers the invitation's
+   * identifier.
    */
   readonly invite: (input: {
     readonly organizationId: string;
@@ -271,8 +284,14 @@ export const layer = (signIn: SignInInvitations) =>
                   error instanceof AlreadyInvited,
                 () => Effect.fail(invitedMeanwhile),
               ),
+              Effect.catchIf(
+                (error): error is AddressRefused =>
+                  error instanceof AddressRefused,
+                () => Effect.fail(addressNotInvitable),
+              ),
               Effect.mapError((error) =>
-                error instanceof InvitedMeanwhile
+                error instanceof InvitedMeanwhile ||
+                error instanceof AddressNotInvitable
                   ? error
                   : new PersistenceError({
                       operation: "InvitationRepository.invite",

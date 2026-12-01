@@ -40,7 +40,10 @@ import {
   InvitationNotPending,
 } from "@durablehooks/tenancy/application/Invitations";
 import { InvitedRecently } from "@durablehooks/tenancy/application/InvitationMails";
-import { InvitedMeanwhile } from "@durablehooks/tenancy/application/InvitationRepository";
+import {
+  AddressNotInvitable,
+  InvitedMeanwhile,
+} from "@durablehooks/tenancy/application/InvitationRepository";
 import { MailOff } from "@durablehooks/tenancy/application/SignUpAllowlist";
 import { EmailAddress } from "@durablehooks/tenancy/domain/AllowedAddress";
 import { ApiKey, ApiKeyId } from "@durablehooks/tenancy/domain/ApiKey";
@@ -249,6 +252,7 @@ export class InvitationsGroup extends HttpApiGroup.make("invitations")
       error: [
         AlreadyMember.pipe(HttpApiSchema.status(409)),
         InvitedMeanwhile.pipe(HttpApiSchema.status(409)),
+        AddressNotInvitable.pipe(HttpApiSchema.status(400)),
         InvitedRecently.pipe(HttpApiSchema.status(429)),
         TooManyRequests,
         noMail,

@@ -46,6 +46,17 @@ export class InvitedMeanwhile extends Schema.TaggedError<InvitedMeanwhile>()(
   { message: Schema.String },
 ) {}
 
+/**
+ * The sign-in system does not take the address as one it can invite,
+ * though it passed our own check (`EmailAddress` is looser than the
+ * sign-in system's, and stays so: operators' sign-up list shares it).
+ * Nothing was made. `field` names what to correct.
+ */
+export class AddressNotInvitable extends Schema.TaggedError<AddressNotInvitable>()(
+  "AddressNotInvitable",
+  { field: Schema.Literal("email"), message: Schema.String },
+) {}
+
 /** An invitation as it is stored, with the names its readers are shown. */
 export interface StoredInvitation {
   readonly id: InvitationId;
@@ -110,14 +121,19 @@ export class InvitationRepository extends Context.Service<
      * Revokes the invitations `replacing` names, by identifier, then
      * invites `email` to the workspace with `role`. Fails with
      * `InvitedMeanwhile`, making nothing, if any other invitation is
-     * pending for the address by then. Says which invitation it made.
+     * pending for the address by then, and with `AddressNotInvitable`
+     * if the sign-in system will not take the address. Says which
+     * invitation it made.
      */
     readonly invite: (input: {
       readonly workspaceId: WorkspaceId;
       readonly email: string;
       readonly role: WorkspaceRole;
       readonly replacing: ReadonlyArray<InvitationId>;
-    }) => Effect.Effect<InvitationId, InvitedMeanwhile | PersistenceError>;
+    }) => Effect.Effect<
+      InvitationId,
+      InvitedMeanwhile | AddressNotInvitable | PersistenceError
+    >;
 
     /**
      * Gives the invitation `id` a new expiry, `expiresAt`, only while it is

@@ -239,7 +239,9 @@ export default ApiWorker.make(
                       error.body?.code ===
                       "USER_IS_ALREADY_INVITED_TO_THIS_ORGANIZATION"
                         ? new InvitationRepositoryD1.AlreadyInvited()
-                        : error,
+                        : error.body?.code === "INVALID_EMAIL"
+                          ? new InvitationRepositoryD1.AddressRefused()
+                          : error,
                     ),
                   ),
                 cancel: (invitationId) =>

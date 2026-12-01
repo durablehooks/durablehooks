@@ -680,7 +680,11 @@ tests set. The API, ingest and admin Workers all read that switch.
   expiry in one conditional statement, only while its identifier,
   workspace, `pending` status and role still match; no row written is
   `InvitationNotFound`, with nothing changed or mailed. Nothing else about
-  an invitation is written directly. Only
+  an invitation is written directly. An address `EmailAddress` takes and
+  the plugin refuses (`INVALID_EMAIL`, such as two dots in a row) is
+  `AddressNotInvitable` (400, `field: "email"`), not a store failure;
+  `EmailAddress` stays as loose as it is, since the operators' sign-up
+  list shares it. Only
   the account with the invited address, confirmed, may read or answer
   one: anyone else is answered `InvitationNotFound` exactly as for an
   identifier that never was, and an unconfirmed account

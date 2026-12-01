@@ -392,6 +392,13 @@ test(
       [{ id: second.invitation.id, email: twice, role: "admin" }],
     );
     expect(member).toBe("AlreadyMember");
+    // An address ours takes and the sign-in system does not: a 400 that
+    // names the field, never a 500.
+    expect(
+      yield* outcome(
+        invite(api, workspaceId, `typo-${run}@example..test`, "member"),
+      ),
+    ).toBe("AddressNotInvitable");
     expect(links).toHaveLength(2);
     expect(links[1]).toContain(second.invitation.id);
 

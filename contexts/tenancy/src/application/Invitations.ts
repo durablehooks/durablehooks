@@ -62,6 +62,7 @@ import { Workspace, type WorkspaceId } from "../domain/Workspace.ts";
 import { mayGive, type WorkspaceRole } from "../domain/WorkspaceRole.ts";
 import { Access, type Forbidden } from "./Access.ts";
 import {
+  type AddressNotInvitable,
   InvitationRepository,
   type InvitedMeanwhile,
   type StoredInvitation,
@@ -157,6 +158,7 @@ export class Invitations extends Context.Service<
       | AlreadyMember
       | InvitedRecently
       | InvitedMeanwhile
+      | AddressNotInvitable
       | PersistenceError
     >;
 

@@ -181,6 +181,16 @@ describe("invitations in words", () => {
     );
     expect(
       refusal({
+        _tag: "AddressNotInvitable",
+        field: "email",
+        message:
+          "This is not an address an invitation can be sent to. Check it for a typo.",
+      }),
+    ).toBe(
+      "This is not an address an invitation can be sent to. Check it for a typo.",
+    );
+    expect(
+      refusal({
         _tag: "InvitedMeanwhile",
         message:
           "This address was invited to the workspace while you were inviting it, so yours was not made. Look at the pending invitations, then try again.",
@@ -458,6 +468,32 @@ describe("InvitationsSection", () => {
         "Someone with this address is already a member of the workspace.",
       );
     }),
+  );
+
+  it.effect(
+    "says under the form when the address is not one an invitation can go to",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("pending", []);
+        s.fire(Locator.attr("data-slot", "invite-form"), "submit", {
+          entries: [
+            ["email", "nia@example..com"],
+            ["role", "member"],
+          ],
+        }).expectExact(InviteMember);
+        const message = refusal({
+          _tag: "AddressNotInvitable",
+          field: "email",
+          message:
+            "This is not an address an invitation can be sent to. Check it for a typo.",
+        });
+        s.resolve(
+          InviteMember,
+          InvitationsSectionMessage.FailedInvite({ message }),
+        );
+        s.expect(HtmlLocator.role("alert")).toHaveText(message);
+      }),
   );
 
   it.effect(
