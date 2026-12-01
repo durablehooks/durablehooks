@@ -47,14 +47,30 @@ const files = (): ReadonlyArray<string> => {
   }
 };
 
+/**
+ * A listed file's text and when it was written: none if it was removed
+ * after it was listed (another run's `preload.ts` removes what that run
+ * wrote). Any other failure to read it is the test's failure.
+ */
+const read = (
+  path: string,
+): ReadonlyArray<{ path: string; at: number; text: string }> => {
+  try {
+    return [
+      { path, at: statSync(path).mtimeMs, text: readFileSync(path, "utf8") },
+    ];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return [];
+    }
+    throw error;
+  }
+};
+
 /** Every mail sent to `address`, oldest first. */
 export const to = (address: string): ReadonlyArray<Mail> =>
   files()
-    .map((path) => ({
-      path,
-      at: statSync(path).mtimeMs,
-      text: readFileSync(path, "utf8"),
-    }))
+    .flatMap(read)
     .filter(({ text }) => text.split("\n")[0]?.includes(` ${address} `))
     .sort((a, b) => a.at - b.at || a.path.localeCompare(b.path))
     .map(({ text }) => ({
