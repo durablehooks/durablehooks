@@ -9,6 +9,14 @@
  * its retry. A source routed to more destinations, or a bulk replay of more
  * deliveries, than one statement of the object's SQLite can store is
  * stored whole: only workerd has that limit, so only this layer shows it.
+ *
+ * Every delivery is signed as it is handed out (docs/signatures.md): ours
+ * under `webhook-*`, checked here with `node:crypto` as a Standard
+ * Webhooks library checks it, against the secret the API reveals; a
+ * retry's and a replay's with the same id and a later time; both secrets'
+ * while one is rolled. A source verified as Stripe is delivered with a
+ * Stripe signature made at the attempt, on its retry too; a GitHub one's
+ * header as sent; one that failed in report mode as sent, and said to.
  */
 import {
   afterAll as afterAllBun,
@@ -18,8 +26,13 @@ import {
 import * as Test from "@alchemy.run/test/Bun";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
+import { createHmac } from "node:crypto";
+import {
+  DestinationName,
+  SourceName,
+} from "@durablehooks/routing/domain/Names";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
-import { DateTime, Effect, Schedule, Schema } from "effect";
+import { DateTime, Effect, Redacted, Schedule, Schema } from "effect";
 import * as Stack from "./Stack.ts";
 
 // Sign-in off, as `bun run dev` runs it: any environment can be used.
@@ -116,7 +129,10 @@ const routingTo = (destinations: Record<string, DestinationSpec>) =>
 /** Sets an environment up with routing, and returns what a test needs. */
 const setUp = (
   destinations: (base: string) => Record<string, DestinationSpec>,
-) =>
+) => setUpWith((base) => routingTo(destinations(base)));
+
+/** The same, with routing written out in full. */
+const setUpWith = (definition: (base: string) => RoutingDefinition) =>
   Effect.gen(function* () {
     const { ingestUrl, apiUrl } = yield* stack;
     const environmentId = yield* Stack.newEnvironment;
@@ -126,11 +142,18 @@ const setUp = (
     );
     yield* api.routing.apply({
       params: { environmentId },
-      payload: routingTo(destinations(`http://localhost:${destination.port}`)),
+      payload: definition(`http://localhost:${destination.port}`),
     });
 
-    const post = (path: string, body: Uint8Array) =>
-      Stack.post(ingestUrl, environmentId, path, { body });
+    const post = (
+      path: string,
+      body: Uint8Array,
+      headers?: Record<string, string>,
+    ) =>
+      Stack.post(ingestUrl, environmentId, path, {
+        body,
+        ...(headers === undefined ? {} : { headers }),
+      });
     const settled = (deliveryId: DeliveryId) =>
       Stack.settled(api, environmentId, deliveryId);
 
@@ -180,7 +203,12 @@ test(
     expect(arrived[0]?.method).toBe("POST");
     expect(arrived[0]?.path).toBe("/hooks/stripe");
     expect(arrived[0]?.body).toEqual(body);
+    // The source does not verify: its header as sent, ours beside it, and
+    // nothing said of a verdict.
     expect(arrived[0]?.headers["stripe-signature"]).toBe("t=1,v1=abc");
+    expect(arrived[0]?.headers["webhook-id"]).toBe(deliveryId);
+    expect(arrived[0]?.headers["webhook-signature"]).toMatch(/^v1,/);
+    expect(arrived[0]?.headers["x-durablehooks-verified"]).toBeUndefined();
     expect(arrived[0]?.headers["content-type"]).toBe("application/json");
     expect(arrived[0]?.headers["x-durablehooks-request-id"]).toBe(received.id);
     expect(arrived[0]?.headers["x-durablehooks-attempt"]).toBe("1");
@@ -694,4 +722,297 @@ test(
     expect(batch.next).toBeNull();
   }),
   { timeout: 120_000 },
+);
+
+// Signing, as a delivery is handed out.
+
+const app = DestinationName.make("app");
+
+/** The arrivals of one delivery, in order. */
+const arrivalsOf = (deliveryId: string) =>
+  seen.filter(
+    (request) => request.headers["x-durablehooks-delivery-id"] === deliveryId,
+  );
+
+/** Each `v1,` signature in a Standard Webhooks header. */
+const signaturesIn = (header: string | undefined) =>
+  (header ?? "").split(" ").filter((entry) => entry !== "");
+
+/**
+ * Whether a Standard Webhooks library would accept what arrived with this
+ * secret: an HMAC-SHA256 of `<id>.<timestamp>.<body>` with the base64
+ * after `whsec_`, among the signatures in the header.
+ */
+const standardVerifies = (request: Seen, secret: string) => {
+  const id = request.headers["webhook-id"] ?? "";
+  const timestamp = request.headers["webhook-timestamp"] ?? "";
+  const expected = `v1,${createHmac(
+    "sha256",
+    Buffer.from(secret.replace(/^whsec_/, ""), "base64"),
+  )
+    .update(`${id}.${timestamp}.`)
+    .update(request.body)
+    .digest("base64")}`;
+  return signaturesIn(request.headers["webhook-signature"]).includes(expected);
+};
+
+/** Stripe's `t` and every `v1`, read as `stripe.webhooks` reads them. */
+const stripeVerifies = (request: Seen, secret: string) => {
+  const fields = (request.headers["stripe-signature"] ?? "")
+    .split(",")
+    .map((field) => field.split("="));
+  const t = fields.find(([name]) => name === "t")?.[1] ?? "";
+  const expected = createHmac("sha256", secret)
+    .update(`${t}.`)
+    .update(request.body)
+    .digest("hex");
+  return {
+    t: Number(t),
+    matches: fields.some(
+      ([name, value]) => name === "v1" && value === expected,
+    ),
+  };
+};
+
+const unixSeconds = Effect.map(DateTime.now, (now) =>
+  Math.floor(DateTime.toEpochMillis(now) / 1000),
+);
+
+const revealed = (
+  api: Effect.Success<ReturnType<typeof Stack.client>>,
+  environmentId: Parameters<typeof Stack.settled>[1],
+) =>
+  Effect.map(
+    api.secrets.revealDestination({
+      params: { environmentId, destination: app },
+    }),
+    (shown) => Redacted.value(shown.secret),
+  );
+
+test(
+  "a delivery carries our signature, which verifies with the secret the API reveals, and its retry the same id at a later time",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/flaky`,
+    }));
+    const received = yield* post(
+      "/stripe",
+      new TextEncoder().encode('{"n":1}'),
+    );
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    const detail = yield* settled(deliveryId);
+    expect(detail.delivery.status).toBe("delivered");
+    const secret = yield* revealed(api, environmentId);
+
+    const [first, retry] = arrivalsOf(deliveryId);
+    if (first === undefined || retry === undefined) {
+      throw new Error("the delivery did not arrive twice");
+    }
+    for (const request of [first, retry]) {
+      expect(request.headers["webhook-id"]).toBe(deliveryId);
+      expect(signaturesIn(request.headers["webhook-signature"])).toHaveLength(
+        1,
+      );
+      expect(standardVerifies(request, secret)).toBe(true);
+    }
+    expect(Number(retry.headers["webhook-timestamp"])).toBeGreaterThan(
+      Number(first.headers["webhook-timestamp"]),
+    );
+  }),
+  timeout,
+);
+
+test(
+  "a replayed delivery is signed again, under the same id, at the time of the replay",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/until-fixed/signed-replay`,
+    }));
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    expect((yield* settled(deliveryId)).delivery.status).toBe("failed");
+
+    fixed.add("signed-replay");
+    yield* api.deliveries.replay({ params: { environmentId, deliveryId } });
+    expect((yield* settled(deliveryId)).delivery.status).toBe("delivered");
+    const secret = yield* revealed(api, environmentId);
+
+    const arrivals = arrivalsOf(deliveryId);
+    const first = arrivals[0];
+    const replayed = arrivals.at(-1);
+    if (first === undefined || replayed === undefined) {
+      throw new Error("the delivery did not arrive");
+    }
+    expect(replayed.headers["x-durablehooks-attempt"]).toBe(
+      String(attemptsUntilFailed + 1),
+    );
+    expect(replayed.headers["webhook-id"]).toBe(deliveryId);
+    expect(standardVerifies(replayed, secret)).toBe(true);
+    expect(Number(replayed.headers["webhook-timestamp"])).toBeGreaterThan(
+      Number(first.headers["webhook-timestamp"]),
+    );
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "after a roll with an overlap, a delivery carries two signatures, and each secret verifies one",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/ok`,
+    }));
+    const old = yield* revealed(api, environmentId);
+    const rolled = yield* api.secrets.rollDestination({
+      params: { environmentId, destination: app },
+      payload: { keepPreviousSeconds: 3_600 },
+    });
+    const current = Redacted.value(rolled.secret);
+
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    expect((yield* settled(deliveryId)).delivery.status).toBe("delivered");
+
+    const [arrived] = arrivalsOf(deliveryId);
+    if (arrived === undefined) throw new Error("the delivery did not arrive");
+    const [newer, older] = signaturesIn(arrived.headers["webhook-signature"]);
+    expect([newer, older].every((entry) => entry !== undefined)).toBe(true);
+    expect(standardVerifies(arrived, current)).toBe(true);
+    expect(standardVerifies(arrived, old)).toBe(true);
+    // Each verifies one of them: the current first.
+    expect(
+      standardVerifies(
+        {
+          ...arrived,
+          headers: { ...arrived.headers, "webhook-signature": newer ?? "" },
+        },
+        current,
+      ),
+    ).toBe(true);
+    expect(
+      standardVerifies(
+        {
+          ...arrived,
+          headers: { ...arrived.headers, "webhook-signature": older ?? "" },
+        },
+        old,
+      ),
+    ).toBe(true);
+  }),
+  timeout,
+);
+
+const stripeSecret = "whsec_stripe_endpoint_secret_for_deliver";
+const githubSecret = "a-github-secret-for-deliver";
+
+/**
+ * Routing in which `stripe` verifies as Stripe, `report` as Stripe in
+ * report mode and `github` as GitHub, each going to `app` at `path`.
+ */
+const verifyingTo = (path: string) => (base: string) =>
+  Schema.decodeUnknownSync(RoutingDefinition)({
+    sources: {
+      stripe: { verify: "stripe" },
+      report: { verify: { as: "stripe", mode: "report" } },
+      github: { verify: "github" },
+    },
+    destinations: { app: { url: `${base}${path}` } },
+    connections: ["stripe", "report", "github"].map((source) => ({
+      source,
+      destination: "app",
+    })),
+  });
+
+const setSecret = (
+  api: Effect.Success<ReturnType<typeof Stack.client>>,
+  environmentId: Parameters<typeof Stack.settled>[1],
+  source: string,
+  secret: string,
+) =>
+  api.secrets.setSource({
+    params: { environmentId, source: SourceName.make(source) },
+    payload: { secret: Redacted.make(secret) },
+  });
+
+test(
+  "a webhook verified as Stripe arrives with a Stripe signature made at each attempt, which Stripe's check accepts",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUpWith(
+      verifyingTo("/flaky"),
+    );
+    yield* setSecret(api, environmentId, "stripe", stripeSecret);
+    const body = '{"id":"evt_1","type":"payment_intent.succeeded"}';
+    // Signed two minutes ago: inside the tolerance, and stale by then.
+    const signedAt = (yield* unixSeconds) - 120;
+    const sent = `t=${signedAt},v1=${createHmac("sha256", stripeSecret)
+      .update(`${signedAt}.${body}`)
+      .digest("hex")}`;
+
+    const received = yield* post("/stripe", new TextEncoder().encode(body), {
+      "stripe-signature": sent,
+    });
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    expect((yield* settled(deliveryId)).delivery.status).toBe("delivered");
+    const ours = yield* revealed(api, environmentId);
+
+    const arrivals = arrivalsOf(deliveryId);
+    expect(arrivals).toHaveLength(2);
+    let previous = signedAt;
+    for (const arrived of arrivals) {
+      const stripe = stripeVerifies(arrived, stripeSecret);
+      expect(stripe.matches).toBe(true);
+      expect(stripe.t).toBeGreaterThan(previous);
+      previous = stripe.t;
+      expect(arrived.headers["stripe-signature"]).not.toBe(sent);
+      expect(arrived.headers["x-durablehooks-verified"]).toBe("true");
+      expect(standardVerifies(arrived, ours)).toBe(true);
+    }
+  }),
+  timeout,
+);
+
+test(
+  "a webhook verified as GitHub arrives with its header as sent, and a report-mode one that failed as sent, marked failed",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUpWith(
+      verifyingTo("/ok"),
+    );
+    yield* setSecret(api, environmentId, "github", githubSecret);
+    yield* setSecret(api, environmentId, "report", stripeSecret);
+    const body = '{"action":"opened"}';
+    const github = `sha256=${createHmac("sha256", githubSecret).update(body).digest("hex")}`;
+    const forged = `t=${yield* unixSeconds},v1=${"0".repeat(64)}`;
+
+    const fromGithub = yield* post("/github", new TextEncoder().encode(body), {
+      "x-hub-signature-256": github,
+    });
+    const fromReport = yield* post("/report", new TextEncoder().encode(body), {
+      "stripe-signature": forged,
+    });
+    const [githubId] = fromGithub.deliveries;
+    const [reportId] = fromReport.deliveries;
+    if (githubId === undefined || reportId === undefined) {
+      throw new Error("a delivery was not created");
+    }
+    yield* settled(githubId);
+    yield* settled(reportId);
+    const ours = yield* revealed(api, environmentId);
+
+    const [githubArrived] = arrivalsOf(githubId);
+    const [reportArrived] = arrivalsOf(reportId);
+    if (githubArrived === undefined || reportArrived === undefined) {
+      throw new Error("a delivery did not arrive");
+    }
+    expect(githubArrived.headers["x-hub-signature-256"]).toBe(github);
+    expect(githubArrived.headers["x-durablehooks-verified"]).toBe("true");
+    expect(reportArrived.headers["stripe-signature"]).toBe(forged);
+    expect(reportArrived.headers["x-durablehooks-verified"]).toBe("false");
+    for (const arrived of [githubArrived, reportArrived]) {
+      expect(standardVerifies(arrived, ours)).toBe(true);
+    }
+  }),
+  timeout,
 );

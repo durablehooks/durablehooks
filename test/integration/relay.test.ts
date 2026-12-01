@@ -55,9 +55,20 @@ import {
 } from "@durablehooks/api/Relay";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { createHmac } from "node:crypto";
+import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { DestinationName } from "@durablehooks/routing/domain/Names";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import * as Test from "@alchemy.run/test/Bun";
-import { DateTime, Duration, Effect, Option, Schedule, Schema } from "effect";
+import {
+  DateTime,
+  Duration,
+  Effect,
+  Option,
+  Redacted,
+  Schedule,
+  Schema,
+} from "effect";
 import * as RelaySocket from "./RelaySocket.ts";
 import * as Stack from "./Stack.ts";
 
@@ -140,14 +151,22 @@ const range = (from: number, to: number) =>
  */
 const evictionWait = Duration.seconds(12);
 
-/** The dispatcher's destination, for a source routed to both kinds. */
+/**
+ * The dispatcher's destination, for a source routed to both kinds. At
+ * `/held` it answers only once `heldUntil` settles, so a test can watch
+ * what happens while an attempt is under way.
+ */
 let destination: ReturnType<typeof Bun.serve>;
 const dispatched: Array<string> = [];
+let heldUntil: Promise<void> = Promise.resolve();
 beforeAllBun(() => {
   destination = Bun.serve({
     port: 0,
-    fetch: (request) => {
+    fetch: async (request) => {
       dispatched.push(request.headers.get("x-durablehooks-delivery-id") ?? "");
+      if (new URL(request.url).pathname === "/held") {
+        await heldUntil;
+      }
       return new Response("thanks");
     },
   });
@@ -169,7 +188,13 @@ const ok = new Responded({
  * An environment of its own whose source `stripe` goes `via: "listen"` to
  * the machine's app, and, if asked, to the dispatcher's destination too.
  */
-const setUpRouted = (options: { readonly alsoDispatched?: boolean } = {}) =>
+const setUpRouted = (
+  options: {
+    readonly alsoDispatched?: boolean;
+    /** Where on the dispatcher's destination it goes: `/audit`. */
+    readonly dispatchedPath?: string;
+  } = {},
+) =>
   Effect.gen(function* () {
     const base = yield* setUp;
     const { apiUrl, ingestUrl } = yield* stack;
@@ -181,7 +206,11 @@ const setUpRouted = (options: { readonly alsoDispatched?: boolean } = {}) =>
         destinations: {
           app: { url: machineApp, via: "listen" },
           ...(options.alsoDispatched
-            ? { audit: { url: `http://localhost:${destination.port}/audit` } }
+            ? {
+                audit: {
+                  url: `http://localhost:${destination.port}${options.dispatchedPath ?? "/audit"}`,
+                },
+              }
             : {}),
         },
         connections: [
@@ -221,6 +250,35 @@ const takeJob = (socket: RelaySocket.RelaySocket) =>
 
 const outcomeFor = (deliveryId: DeliveryId, durationMillis = 42) =>
   encodeUp(new Outcome({ deliveryId, durationMillis, outcome: ok }));
+
+/** A destination's signing secret, as the API reveals it. */
+const revealedSecret = (environmentId: EnvironmentId, destination: string) =>
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const api = yield* Stack.client(apiUrl);
+    const shown = yield* api.secrets.revealDestination({
+      params: {
+        environmentId,
+        destination: DestinationName.make(destination),
+      },
+    });
+    return Redacted.value(shown.secret);
+  });
+
+/** Ours, as a Standard Webhooks library computes it. */
+const standardSignature = (
+  secret: string,
+  id: string,
+  timestamp: string,
+  body: Uint8Array,
+) =>
+  `v1,${createHmac(
+    "sha256",
+    Buffer.from(secret.replace(/^whsec_/, ""), "base64"),
+  )
+    .update(`${id}.${timestamp}.`)
+    .update(body)
+    .digest("base64")}`;
 
 test(
   "Welcome is the first frame, and presence shows the machine online, as anyone",
@@ -384,7 +442,7 @@ test(
 test(
   "a webhook for the machine: Waiting, Take gives the request to make, Outcome settles it",
   Effect.gen(function* () {
-    const { post, detail, listen } = yield* setUpRouted();
+    const { environmentId, post, detail, listen } = yield* setUpRouted();
     const socket = yield* listen;
     // Not valid UTF-8, so a body that was re-encoded as text would differ.
     const body = new Uint8Array([123, 0, 255, 254, 16, 128, 125]);
@@ -406,6 +464,25 @@ test(
       "x-durablehooks-request-id": received.id,
       "x-durablehooks-delivery-id": deliveryId,
     });
+    // Signed as the dispatcher's are: ours, for the destination's secret,
+    // made as it was handed out.
+    const secret = yield* revealedSecret(environmentId, "app");
+    expect(job.headers["webhook-id"]).toBe(deliveryId);
+    expect(job.headers["webhook-signature"]).toBe(
+      standardSignature(
+        secret,
+        deliveryId,
+        job.headers["webhook-timestamp"] ?? "",
+        body,
+      ),
+    );
+    expect(
+      Math.abs(
+        Number(job.headers["webhook-timestamp"]) -
+          Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1000),
+      ),
+    ).toBeLessThanOrEqual(5);
+    expect(job.headers["x-durablehooks-verified"]).toBeUndefined();
     expect((yield* detail(deliveryId)).delivery.claimedUntil).not.toBeNull();
 
     const before = yield* DateTime.now;
@@ -805,24 +882,27 @@ test(
     }
     const found = yield* changesUntil(socket, "AttemptRecorded");
 
+    // The dispatcher's hand-out made the destination's signing secret.
     expect(kinds(found)).toEqual([
       "RequestReceived",
       "DeliveryCreated",
       "DeliveryCreated",
+      "SecretSet",
       "AttemptRecorded",
     ]);
-    expect(sequences(found)).toEqual([2, 3, 4, 5]);
+    expect(sequences(found)).toEqual([2, 3, 4, 5, 6]);
     expect(found.map((change) => change.subjectId)).toEqual([
       received.id,
       forMachine,
       forDispatcher,
+      "destination/audit",
       forDispatcher,
     ]);
     // Every one reads as an event this build knows.
     for (const change of found) {
       expect(Option.isSome(eventOf(change))).toBe(true);
     }
-    expect(Option.getOrThrow(eventOf(found[3]!))).toMatchObject({
+    expect(Option.getOrThrow(eventOf(found[4]!))).toMatchObject({
       _tag: "AttemptRecorded",
       deliveryId: forDispatcher,
       deliveryStatus: "delivered",
@@ -1031,21 +1111,28 @@ test(
     const deliveryId = received.deliveries[0]!;
     expect((yield* listener.nextFrame)._tag).toBe("Waiting");
     const job = yield* takeJob(listener);
+    // The machine's first `Take` made the destination's signing secret,
+    // and the watcher is sent it before the machine has reported anything.
+    const taken = yield* changesUntil(watcher, "SecretSet");
     yield* listener.send(outcomeFor(deliveryId));
     expect(yield* listener.nextFrame).toMatchObject({
       _tag: "Settled",
       deliveryId,
       status: "delivered",
     });
-    const found = yield* changesUntil(watcher, "AttemptRecorded");
+    const found = [
+      ...taken,
+      ...(yield* changesUntil(watcher, "AttemptRecorded")),
+    ];
 
     expect(job.deliveryId).toBe(deliveryId);
     expect(kinds(found)).toEqual([
       "RequestReceived",
       "DeliveryCreated",
+      "SecretSet",
       "AttemptRecorded",
     ]);
-    expect(Option.getOrThrow(eventOf(found[2]!))).toMatchObject({
+    expect(Option.getOrThrow(eventOf(found[3]!))).toMatchObject({
       deliveryId,
       deliveryStatus: "delivered",
     });
@@ -1054,6 +1141,41 @@ test(
     expect(yield* listener.pending).toEqual([]);
     expect(yield* watcher.pending).toEqual([]);
     expect(yield* presence).toMatchObject({ machine: "desk", online: true });
+  }).pipe(Effect.scoped),
+  timeout,
+);
+
+test(
+  "the dispatcher's first hand-out makes the destination's signing secret, and a watcher is sent it while the attempt is under way",
+  Effect.gen(function* () {
+    let release: () => void = () => {};
+    heldUntil = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { post, watch, settled } = yield* setUpRouted({
+      alsoDispatched: true,
+      dispatchedPath: "/held",
+    });
+    const watcher = yield* watch();
+    yield* welcomed(watcher);
+
+    const received = yield* post(new TextEncoder().encode("{}"));
+    const forDispatcher = received.deliveries[1]!;
+    // `claimDelivery` is published: the row comes before any attempt.
+    const found = yield* changesUntil(watcher, "SecretSet");
+    expect(kinds(found)).toEqual([
+      "RequestReceived",
+      "DeliveryCreated",
+      "DeliveryCreated",
+      "SecretSet",
+    ]);
+    expect(found.at(-1)?.subjectId).toBe("destination/audit");
+
+    release();
+    expect((yield* settled(forDispatcher)).delivery.status).toBe("delivered");
+    expect(kinds(yield* changesUntil(watcher, "AttemptRecorded"))).toEqual([
+      "AttemptRecorded",
+    ]);
   }).pipe(Effect.scoped),
   timeout,
 );

@@ -16,13 +16,21 @@
  * - `dh requests list --verification failed` lists only the failed ones,
  *   marked `held`.
  * - `dh tail` marks a held webhook `held:` and says why, from the change.
+ * - A verified webhook arrives at the app as a real handler would check
+ *   it: with a Stripe signature made when it was delivered, which Stripe's
+ *   check accepts with the secret the app already has, and with ours,
+ *   which a Standard Webhooks check accepts with the destination's secret
+ *   from `dh secrets reveal`; and marked `x-durablehooks-verified: true`.
  *
  * The webhooks are signed here, with this file's own code, as Stripe signs
- * them: `t=<seconds>,v1=<hex HMAC of "<seconds>.<body>">`.
+ * them: `t=<seconds>,v1=<hex HMAC of "<seconds>.<body>">`. The checks at
+ * the app are Acme's (`e2e/acme/Providers.ts`), written from the
+ * libraries' documented behaviour.
  */
 import { expect } from "bun:test";
 import { createHmac } from "node:crypto";
 import { Effect } from "effect";
+import { verifyStandardWebhooks, verifyStripe } from "../../acme/Providers.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
 import { journey } from "../../support/Journey.ts";
@@ -33,12 +41,20 @@ const secret = "whsec_journey_signing_secret_9f2c";
 const otherSecret = "whsec_someone_elses_secret_1b7d";
 const body = '{"id":"evt_1","type":"payment_intent.succeeded"}';
 
-/** Stripe's header for the body, signed now with `key`. */
-const stripeSignature = (key: string) => {
-  const t = Math.floor(Date.now() / 1000);
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+/**
+ * Stripe's header for the body, signed with `key` `ageSeconds` ago, and
+ * when that was.
+ */
+const stripeSigned = (key: string, ageSeconds = 0) => {
+  const t = nowSeconds() - ageSeconds;
   const v1 = createHmac("sha256", key).update(`${t}.${body}`).digest("hex");
-  return `stripe-signature: t=${t},v1=${v1}`;
+  return { header: `stripe-signature: t=${t},v1=${v1}`, t };
 };
+
+/** Stripe's header for the body, signed now with `key`. */
+const stripeSignature = (key: string) => stripeSigned(key).header;
 
 journey(
   "a Stripe source that verifies: warned of, given its secret, a signed webhook verified and a forged one held",
@@ -87,14 +103,15 @@ journey(
     const tail = yield* dh.start("tail");
     yield* tail.line(/^Watching .+ Press Ctrl-C to stop\.$/, "15 seconds");
 
-    // Signed with the secret: verified, and delivered.
+    // Signed with the secret two minutes ago: verified, and delivered.
+    const signed = stripeSigned(secret, 120);
     const verified = yield* dh.run(
       "send",
       "stripe",
       "-d",
       `@${event}`,
       "-H",
-      stripeSignature(secret),
+      signed.header,
     );
     expect(verified.code).toBe(0);
     const [, verifiedId = ""] =
@@ -107,6 +124,37 @@ journey(
       timeout: 30_000,
     });
     expect(arrived.count).toBe(1);
+    // As the app checks it: Stripe's signature made fresh when it was
+    // delivered, for the secret it already has; ours, for the
+    // destination's; and the verdict.
+    const [request] = arrived.requests;
+    const delivered = new Uint8Array(
+      Buffer.from(request?.bodyBase64 ?? "", "base64"),
+    );
+    const headers = request?.headers ?? {};
+    expect(
+      verifyStripe(
+        headers["stripe-signature"],
+        delivered,
+        secret,
+        nowSeconds(),
+      ),
+    ).toBe("ok");
+    const freshT = Number(
+      /t=(\d+)/.exec(headers["stripe-signature"] ?? "")?.[1],
+    );
+    expect(freshT).toBeGreaterThanOrEqual(signed.t + 120);
+    const revealed = yield* dh.run("secrets", "reveal", "--destination", "app");
+    expect(revealed.code).toBe(0);
+    expect(
+      verifyStandardWebhooks(
+        headers,
+        delivered,
+        revealed.stdout.trim(),
+        nowSeconds(),
+      ),
+    ).toBe("ok");
+    expect(headers["x-durablehooks-verified"]).toBe("true");
 
     // Signed with another secret: held, and said why, with Stripe's hint.
     const forged = yield* dh.run(

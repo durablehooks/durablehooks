@@ -42,6 +42,7 @@ import {
 } from "effect";
 import { HttpClient } from "effect/http";
 import * as ListenRules from "./ListenRules.ts";
+import * as ListenSigning from "./ListenSigning.ts";
 import * as RelayRules from "./RelayRules.ts";
 import * as RelaySocket from "./RelaySocket.ts";
 import * as SendTo from "./SendTo.ts";
@@ -241,7 +242,11 @@ export const run = <E, R>(options: Options, check: Effect.Effect<void, E, R>) =>
                 Effect.flatMap((outcome) =>
                   perform({
                     _tag: "Finished",
-                    report: { outcome, url: action.job.url },
+                    report: {
+                      outcome,
+                      url: action.job.url,
+                      verified: ListenSigning.verifiedOf(action.job.headers),
+                    },
                   }),
                 ),
                 Effect.provideService(HttpClient.HttpClient, http),

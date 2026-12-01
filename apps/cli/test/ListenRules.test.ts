@@ -220,6 +220,7 @@ const reportFor = (n: number): ListenRules.Report => ({
     }),
   }),
   url: `http://localhost:3000/hooks/${n}`,
+  verified: "unchecked",
 });
 const takes = (count: number): ReadonlyArray<ListenRules.Action> =>
   Array.from({ length: count }, () => ({

@@ -4,14 +4,17 @@
  * until Ctrl-C or until the relay says to stop. The connection is
  * `Listen.ts`; this module says, for a person, what happens on it.
  *
- * Stdout is one line per delivery once it is settled; with `--json`, the
- * outcome reported, in the relay contract's encoding. Everything else goes
- * to stderr.
+ * Stdout is one line per delivery once it is settled, ending with whether
+ * its webhook was verified; with `--json`, the outcome reported, in the
+ * relay contract's encoding. Everything else goes to stderr: once it is
+ * listening, each destination it sends to, with its signing secret (not
+ * under `--json`) and what a delivery from each source that verifies
+ * carries (`ListenSigning.ts`).
  */
 import * as ListenerId from "@durablehooks/delivery/domain/ListenerId";
 import { Outcome } from "@durablehooks/api/Relay";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { Console, Effect, Option, Schema } from "effect";
+import { Console, Effect, Option, Redacted, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { SecureRandom } from "effect/crypto";
 import * as DeliveryFormat from "../DeliveryFormat.ts";
@@ -28,6 +31,7 @@ import {
 import { exitWith } from "../Failures.ts";
 import * as Listen from "../Listen.ts";
 import * as ListenRules from "../ListenRules.ts";
+import * as ListenSigning from "../ListenSigning.ts";
 import * as MachineName from "../MachineName.ts";
 import * as RelayRules from "../RelayRules.ts";
 import * as Stopping from "../Stopping.ts";
@@ -63,6 +67,64 @@ const warnIfNothingGoesHere = Effect.fnUntraced(function* (
   );
 });
 
+/**
+ * What `dh listen` says of its destinations' signatures once it is
+ * listening (`ListenSigning.lines`): each destination it sends to, its
+ * signing secret, revealed through the API (or, with `--json`, not), and
+ * what a delivery from each verifying source carries. A routing it cannot
+ * read says nothing, and a secret it cannot read says how to read it:
+ * listening never waits on any of it.
+ */
+const signingLines = Effect.fnUntraced(function* (
+  api: ApiClient,
+  environmentId: EnvironmentId,
+  json: boolean,
+) {
+  const applied = yield* api.routing
+    .get({ params: { environmentId } })
+    .pipe(Effect.option);
+  if (Option.isNone(applied)) {
+    return [];
+  }
+  const definition = applied.value.definition;
+  const destinations = ListenSigning.listenedDestinations(definition);
+  if (destinations.length === 0) {
+    return [];
+  }
+  const sent = yield* Effect.forEach(destinations, (destination) =>
+    json
+      ? Effect.succeed<ListenSigning.Sent>({
+          ...destination,
+          secret: { _tag: "Withheld" },
+        })
+      : api.secrets
+          .revealDestination({
+            params: { environmentId, destination: destination.name },
+          })
+          .pipe(
+            Effect.map((revealed): ListenSigning.Sent => ({
+              ...destination,
+              secret: {
+                _tag: "Shown",
+                secret: Redacted.value(revealed.secret),
+              },
+            })),
+            Effect.orElseSucceed((): ListenSigning.Sent => ({
+              ...destination,
+              secret: { _tag: "Unread" },
+            })),
+          ),
+  );
+  const overview = yield* api.sources
+    .list({ params: { environmentId } })
+    .pipe(Effect.option);
+  return ListenSigning.lines({
+    definition,
+    sent,
+    overview: Option.getOrUndefined(overview),
+  });
+});
+
 export const listen = Command.make(
   "listen",
   {
@@ -88,11 +150,21 @@ export const listen = Command.make(
     const warnOnce = yield* Effect.cached(
       warnIfNothingGoesHere(api, environmentId),
     );
+    // Read once, before the first connection, and printed once it is up.
+    const signingOnce = yield* Effect.cached(
+      signingLines(api, environmentId, root.json),
+    );
     // The ordinary call made before each connection: it is where a bad
     // credential or an environment that is not the caller's fails.
     const check = api.relay
       .presence({ params: { environmentId } })
-      .pipe(Effect.asVoid, sessionEnded, Effect.andThen(warnOnce));
+      .pipe(
+        Effect.asVoid,
+        sessionEnded,
+        Effect.andThen(warnOnce),
+        Effect.andThen(signingOnce),
+        Effect.asVoid,
+      );
     const machine = yield* MachineName.current(name);
     const listener = yield* ListenerId.generate.pipe(
       Effect.provide(SecureRandom.layerWebCrypto),
@@ -102,11 +174,16 @@ export const listen = Command.make(
     const report = (event: Listen.Event): Effect.Effect<void> => {
       switch (event._tag) {
         case "Welcomed":
-          return Console.error(
-            event.again
-              ? "Connected again."
-              : `Listening to ${label}, at ${where.api.url}, as ${machine}. Press Ctrl-C to stop.`,
-          );
+          return event.again
+            ? Console.error("Connected again.")
+            : Effect.gen(function* () {
+                yield* Console.error(
+                  `Listening to ${label}, at ${where.api.url}, as ${machine}. Press Ctrl-C to stop.`,
+                );
+                for (const line of yield* signingOnce) {
+                  yield* Console.error(line);
+                }
+              });
         case "Lost":
           return Console.error(
             `The connection was lost (${RelayRules.endingText(event.ending)}). Connecting again in ${Math.ceil(event.retryInMillis / 1000)}s.`,
@@ -121,6 +198,7 @@ export const listen = Command.make(
                   durationMillis: event.report.outcome.durationMillis,
                   url: event.report.url,
                   outcome: event.report.outcome.outcome,
+                  verified: ListenSigning.verifiedWords(event.report.verified),
                 }),
           );
         case "Forgotten":

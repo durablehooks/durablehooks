@@ -74,4 +74,19 @@ describe("forwardedHeaders", () => {
     expect(headers[deliveryIdHeader]).toBe(ids.deliveryId);
     expect(headers[attemptHeader]).toBe("2");
   });
+
+  test("drops any other header that claims to be ours", () => {
+    const headers = forwardedHeaders(
+      {
+        "x-durablehooks-verified": "true",
+        "x-durablehooks-anything": "forged",
+        "stripe-signature": "t=1,v1=abc",
+      },
+      ids,
+    );
+
+    expect(headers["x-durablehooks-verified"]).toBeUndefined();
+    expect(headers["x-durablehooks-anything"]).toBeUndefined();
+    expect(headers["stripe-signature"]).toBe("t=1,v1=abc");
+  });
 });

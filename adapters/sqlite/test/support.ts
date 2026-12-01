@@ -5,6 +5,11 @@
  * reports go and the database's size are stand-ins, and each records what
  * it was given or is set by the test.
  *
+ * Signing a delivery as it is handed out is a stand-in here too
+ * (`TestSigning`), which sets no headers unless a test says so.
+ * `SignedTestLayer` hands deliveries out with the real `Signing` instead,
+ * joined to routing as the environment object joins them.
+ *
  * Secrets have a layer of their own (`SecretsTestLayer`): the real
  * repository and the real cipher (`AeadCipher`, AES-256-GCM), on a key the
  * test can make unreadable, with crypto that answers at once
@@ -15,6 +20,7 @@ import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
 import { Pauses } from "@durablehooks/delivery/application/Pauses";
 import { Replays } from "@durablehooks/delivery/application/Replays";
+import { DeliverySigning } from "@durablehooks/delivery/application/DeliverySigning";
 import { Destinations } from "@durablehooks/delivery/application/Destinations";
 import {
   type DispatchMessage,
@@ -27,9 +33,11 @@ import {
   type ReceiveRequestInput,
   Requests,
 } from "@durablehooks/delivery/application/Requests";
+import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import { Sweep } from "@durablehooks/delivery/application/Sweep";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
 import type { DeliveryTarget } from "@durablehooks/delivery/domain/Delivery";
+import type { Headers } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { defaultWaits } from "@durablehooks/delivery/domain/RetrySchedule";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Routing } from "@durablehooks/routing/application/Routing";
@@ -52,6 +60,8 @@ import {
   Option,
   Redacted,
   Ref,
+  Result,
+  Schema,
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import * as AeadCipher from "@durablehooks/secrets-store/AeadCipher";
@@ -60,6 +70,12 @@ import {
   SecretsKeyUnavailable,
 } from "@durablehooks/signatures/application/Cipher";
 import { Secrets } from "@durablehooks/signatures/application/Secrets";
+import { Signing } from "@durablehooks/signatures/application/Signing";
+import {
+  schemeOf,
+  Verification,
+} from "@durablehooks/signatures/application/Verification";
+import { SourceName } from "@durablehooks/routing/domain/Names";
 import { CryptoAtOnce } from "@durablehooks/testing/CryptoAtOnce";
 import * as BunDatabase from "../src/BunDatabase.ts";
 import * as SecretRepositorySqlite from "../src/SecretRepositorySqlite.ts";
@@ -199,6 +215,54 @@ const DestinationsTest = Layer.effect(
 );
 
 /**
+ * Signing in a test: the headers it sets (none, at first), how many times
+ * it was asked, a switch to fail, and what else happens while it is being
+ * waited on. Signing waits on WebCrypto and the secrets key, and other
+ * calls to the environment can run meanwhile; `meanwhile` is one of them,
+ * run once, at the next hand-out.
+ */
+export class TestSigning extends Context.Service<
+  TestSigning,
+  {
+    readonly headers: Ref.Ref<Headers>;
+    readonly asked: Ref.Ref<number>;
+    readonly broken: Ref.Ref<boolean>;
+    readonly meanwhile: Ref.Ref<Effect.Effect<void>>;
+  }
+>()("@durablehooks/sqlite/test/TestSigning") {
+  static readonly layer = Layer.effect(
+    TestSigning,
+    Effect.all({
+      headers: Ref.make<Headers>({}),
+      asked: Ref.make(0),
+      broken: Ref.make(false),
+      meanwhile: Ref.make<Effect.Effect<void>>(Effect.void),
+    }),
+  );
+}
+
+const DeliverySigningTest = Layer.effect(
+  DeliverySigning,
+  Effect.gen(function* () {
+    const signing = yield* TestSigning;
+    return DeliverySigning.of({
+      headers: ({ delivery }) =>
+        Effect.gen(function* () {
+          yield* Ref.update(signing.asked, (count) => count + 1);
+          yield* Effect.flatten(Ref.getAndSet(signing.meanwhile, Effect.void));
+          if (yield* Ref.get(signing.broken)) {
+            return yield* new SigningUnavailable({
+              deliveryId: delivery.id,
+              message: "The secrets key could not be read.",
+            });
+          }
+          return yield* Ref.get(signing.headers);
+        }),
+    });
+  }),
+);
+
+/**
  * Where a test's usage reports go: every report sent, in order, and a
  * switch to refuse them.
  */
@@ -329,6 +393,7 @@ export const testLayerWith = (
         ListenersTest,
         WakeupTest,
         DestinationsTest,
+        DeliverySigningTest,
         RetryPolicy.layerWith(waits),
         UsageReportsTest,
         UsageWakeupTest,
@@ -342,6 +407,7 @@ export const testLayerWith = (
         TestListeners.layer,
         TestWakeup.layer,
         TestDestinations.layer,
+        TestSigning.layer,
         TestUsageReports.layer,
         TestUsageWakeup.layer,
         TestStorageSize.layer,
@@ -419,6 +485,106 @@ export const SecretsTestLayer = Secrets.layer.pipe(
   Layer.provideMerge(SecretRepositorySqlite.layer),
   Layer.provide(CipherTest),
   Layer.provideMerge(TestSecretsKey.layer),
+  Layer.provideMerge(BunDatabase.layer({ filename: ":memory:" })),
+  Layer.provideMerge(CryptoAtOnce),
+);
+
+/**
+ * The delivery context's `DeliverySigning`, answered by the real `Signing`
+ * from routing in force, as `EnvironmentLive.ts` answers it: the source's
+ * scheme as routing has it now, the verdict stored with the request.
+ */
+const DeliverySigningJoin = Layer.effect(
+  DeliverySigning,
+  Effect.gen(function* () {
+    const routing = yield* Routing;
+    const signing = yield* Signing;
+    return DeliverySigning.of({
+      headers: ({ delivery, request, at }) =>
+        Effect.gen(function* () {
+          const { definition } = yield* routing.current;
+          const source = request.source;
+          const scheme =
+            source !== null && Schema.is(SourceName)(source)
+              ? Result.getOrThrow(schemeOf(source, definition.verifyOf(source)))
+              : undefined;
+          const made = yield* signing.headers({
+            environmentId: request.environmentId,
+            destination: delivery.destination,
+            deliveryId: delivery.id,
+            request: { headers: request.headers, body: request.body },
+            source,
+            scheme,
+            verdict:
+              request.verification === null
+                ? null
+                : {
+                    status: request.verification.status,
+                    scheme: request.verification.scheme,
+                  },
+            at,
+          });
+          return made.headers;
+        }).pipe(
+          Effect.mapError(
+            (error) =>
+              new SigningUnavailable({
+                deliveryId: delivery.id,
+                message: `The delivery could not be signed (${error._tag}).`,
+              }),
+          ),
+        ),
+    });
+  }),
+);
+
+/**
+ * The use cases with deliveries signed for real as they are handed out:
+ * the secrets through the real cipher on the test's key, in the same
+ * database as the deliveries, and routing for the sources' schemes. No
+ * retries, so a failed attempt fails.
+ */
+export const SignedTestLayer = Layer.mergeAll(
+  Requests.layer,
+  Deliveries.layer,
+  DeliveryReads.layer,
+  Replays.layer,
+  Pauses.layer,
+).pipe(
+  Layer.provideMerge(DeliverySigningJoin),
+  Layer.provideMerge(Signing.layer),
+  Layer.provideMerge(Verification.layer),
+  Layer.provideMerge(Secrets.layer),
+  Layer.provideMerge(SecretRepositorySqlite.layer),
+  Layer.provideMerge(Sweep.layer),
+  Layer.provideMerge(Routing.layer),
+  Layer.provideMerge(Repositories),
+  Layer.provide(
+    Layer.mergeAll(
+      DispatchQueueTest,
+      ListenersTest,
+      WakeupTest,
+      DestinationsTest,
+      RetryPolicy.layerWith([]),
+      UsageReportsTest,
+      UsageWakeupTest,
+      StorageSizeTest,
+      FlushPolicy.layerWith({}),
+      CipherTest,
+    ),
+  ),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      TestQueue.layer,
+      TestListeners.layer,
+      TestWakeup.layer,
+      TestDestinations.layer,
+      TestUsageReports.layer,
+      TestUsageWakeup.layer,
+      TestStorageSize.layer,
+      TestSecretsKey.layer,
+    ),
+  ),
   Layer.provideMerge(BunDatabase.layer({ filename: ":memory:" })),
   Layer.provideMerge(CryptoAtOnce),
 );

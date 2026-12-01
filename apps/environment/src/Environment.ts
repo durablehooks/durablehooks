@@ -52,6 +52,7 @@ import {
 } from "@durablehooks/delivery/application/RequestPage";
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
+import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
@@ -207,14 +208,15 @@ export interface EnvironmentRpc {
   ) => Call<typeof DeliveryDetailWire, DeliveryNotFound>;
 
   /**
-   * The request to send for a delivery that is still pending, or `null`
-   * when there is nothing to send.
+   * The request to send for a delivery that is still pending, signed, or
+   * `null` when there is nothing to send. `SigningUnavailable` when it
+   * could not be signed: it was not claimed, and stays pending.
    */
   readonly claimDelivery: (
     id: DeliveryId,
   ) => Effect.Effect<
     (typeof DispatchJobWire)["Encoded"] | null,
-    EnvironmentGone | PersistenceError,
+    EnvironmentGone | SigningUnavailable | PersistenceError,
     RuntimeContext
   >;
 
@@ -413,5 +415,6 @@ export class Environment extends Cloudflare.DurableObject<
     InvalidVerify,
     InvalidSecret,
     RequestHeld,
+    SigningUnavailable,
   ],
 }) {}

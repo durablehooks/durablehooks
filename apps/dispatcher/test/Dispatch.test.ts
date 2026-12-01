@@ -7,6 +7,7 @@
 import { describe, expect } from "bun:test";
 import { DispatchJob } from "@durablehooks/delivery/application/DispatchJob";
 import type { RecordAttemptInput } from "@durablehooks/delivery/application/RecordAttemptInput";
+import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import { Responded } from "@durablehooks/delivery/domain/Attempt";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -47,7 +48,7 @@ const unreachable = new EnvironmentUnreachable({
 
 type Claim = Effect.Effect<
   Option.Option<DispatchJob>,
-  EnvironmentUnreachable | EnvironmentGone
+  EnvironmentUnreachable | EnvironmentGone | SigningUnavailable
 >;
 
 /**
@@ -128,6 +129,24 @@ describe("Dispatch", () => {
       expect(recorded).toEqual([{ deliveryId, ...sent }]);
       expect(settled).toEqual(["ack"]);
     }),
+  );
+
+  it.effect(
+    "retries, and sends nothing, when the delivery could not be signed",
+    () =>
+      Effect.gen(function* () {
+        const { settled, recorded } = yield* settle(
+          message,
+          Effect.fail(
+            new SigningUnavailable({
+              deliveryId,
+              message: "The delivery could not be signed.",
+            }),
+          ),
+        );
+        expect(settled).toEqual(["retry"]);
+        expect(recorded).toEqual([]);
+      }),
   );
 
   it.effect("retries when the environment could not be reached", () =>

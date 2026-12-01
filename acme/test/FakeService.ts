@@ -5,11 +5,18 @@
  * retries on the waits it is given, replays when asked, and answers the
  * API's reads, as the documentation says the service does.
  *
+ * Every attempt also carries the service's own signature's three headers,
+ * `webhook-id` (the delivery's id), `webhook-timestamp` (the attempt's
+ * time) and `webhook-signature`, as every real delivery does. Acme's
+ * sources do not verify, so nothing is made fresh and no
+ * `x-durablehooks-verified` is sent; and Acme does not check ours, so the
+ * model's signature is a stand-in, not an HMAC.
+ *
  * And it can fall short, as the real one might: drop an attempt (never
  * make it), delay one, or change the body on the way. The tests check that
  * each makes the matching event wrong, with the right finding.
  */
-import { Effect, Layer, Ref, Scope } from "effect";
+import { Clock, Effect, Layer, Ref, Scope } from "effect";
 import * as Receiver from "../src/application/Receiver.ts";
 import {
   type Ingested,
@@ -67,10 +74,14 @@ interface Request {
   readonly body: Uint8Array;
 }
 
-/** The hop's headers the service drops, as `ForwardedHeaders` does. */
+/**
+ * The hop's headers the service drops, and any claiming to be its own, as
+ * `ForwardedHeaders` does.
+ */
 const dropped = (name: string) =>
   name.startsWith("x-forwarded-") ||
   name.startsWith("cf-") ||
+  name.startsWith("x-durablehooks-") ||
   ["host", "connection", "content-length"].includes(name);
 
 /** The model, with what it was asked kept for a test to read. */
@@ -153,6 +164,11 @@ export class FakeService {
             headers["x-durablehooks-request-id"] = request.id;
             headers["x-durablehooks-delivery-id"] = delivery.id;
             headers["x-durablehooks-attempt"] = String(number);
+            headers["webhook-id"] = delivery.id;
+            headers["webhook-timestamp"] = String(
+              Math.floor((yield* Clock.currentTimeMillis) / 1000),
+            );
+            headers["webhook-signature"] = "v1,c2lnbmVkIGJ5IHRoZSBtb2RlbA==";
             const answer = yield* Receiver.receive({
               receiver: receiverOf(target.url),
               headers,

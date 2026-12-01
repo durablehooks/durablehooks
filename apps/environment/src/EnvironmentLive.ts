@@ -77,6 +77,14 @@
  * the delivery context's rule), so nothing is decrypted for a webhook that
  * will not be taken.
  *
+ * **Signing** joins them the other way: the delivery context asks for a
+ * delivery's signing headers as it hands it out (`DeliverySigning`), and
+ * this answers from the signatures context's `Signing`, with what routing
+ * says of the request's source now and the verdict the request was stored
+ * with. A destination's first signing secret is made then, and logged, so
+ * `claimDelivery` and the relay's `Take` are both published. A delivery
+ * that cannot be signed is not handed out (`SigningUnavailable`).
+ *
  * **Sources** (`sources`) is the third join: routing names the sources and
  * says how each verifies, the signatures context keeps their secrets, and
  * the delivery context counts their verdicts (`ActivityOverview.verdicts`).
@@ -107,6 +115,7 @@ import * as Sources from "@durablehooks/api/Sources";
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
+import { DeliverySigning } from "@durablehooks/delivery/application/DeliverySigning";
 import { Destinations } from "@durablehooks/delivery/application/Destinations";
 import {
   DispatchQueue,
@@ -120,6 +129,7 @@ import {
   Requests,
 } from "@durablehooks/delivery/application/Requests";
 import { Verification as Verdict } from "@durablehooks/delivery/domain/Verification";
+import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import { Sweep } from "@durablehooks/delivery/application/Sweep";
 import { RetryPolicy } from "@durablehooks/delivery/application/RetryPolicy";
 import { Wakeup } from "@durablehooks/delivery/application/Wakeup";
@@ -157,6 +167,7 @@ import { DestinationNotFound } from "@durablehooks/routing/application/Destinati
 import { Cipher } from "@durablehooks/signatures/application/Cipher";
 import type { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
 import { Secrets } from "@durablehooks/signatures/application/Secrets";
+import { Signing } from "@durablehooks/signatures/application/Signing";
 import {
   schemeOf,
   Verification,
@@ -738,83 +749,6 @@ export default Environment.make(
         ),
       );
 
-      // This instance's cipher, on the instance's key.
-      const cipher = yield* AeadCipher.make(secretsKey).pipe(
-        Effect.provide(SecretsCrypto),
-      );
-
-      const services = yield* Layer.build(
-        Layer.mergeAll(
-          Requests.layer,
-          Deliveries.layer,
-          DeliveryReads.layer,
-          Replays.layer,
-          Pauses.layer,
-          ActivityOverview.layer,
-          Metering.layer,
-          Verification.layer,
-        ).pipe(
-          // Verifying reads the source's secrets.
-          Layer.provideMerge(Secrets.layer),
-          // Resuming asks the sweep for its wake-up: one sweep for both.
-          Layer.provideMerge(Sweep.layer),
-          // Routing is one of the services, and the delivery context's
-          // `Destinations` reads it.
-          Layer.provide(DestinationsLive),
-          Layer.provideMerge(Routing.layer),
-          Layer.provide(
-            Layer.mergeAll(
-              RequestRepositorySqlite.layer,
-              DeliveryRepositorySqlite.layer,
-              RoutingRepositorySqlite.layer,
-              StatsRepositorySqlite.layer,
-              PauseRepositorySqlite.layer,
-              MeterRepositorySqlite.layer,
-              SecretRepositorySqlite.layer,
-            ),
-          ),
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.succeed(Cipher, cipher),
-              DispatchQueueLive,
-              ListenersLive,
-              WakeupLive,
-              RetryPolicyLive,
-              UsageReportsLive,
-              UsageWakeupLive,
-              StorageSizeLive,
-              FlushPolicy.layerWith(flushSchedule),
-            ),
-          ),
-          Layer.provide(Layer.succeed(Database, db)),
-          // The HMAC a webhook's signature is checked with, on WebCrypto.
-          Layer.provide(Mac.layerWebCrypto),
-          Layer.provide(SecureRandom.layerWebCrypto),
-        ),
-      );
-      const requests = Context.get(services, Requests);
-      const deliveries = Context.get(services, Deliveries);
-      const deliveryReads = Context.get(services, DeliveryReads);
-      const replays = Context.get(services, Replays);
-      const sweep = Context.get(services, Sweep);
-      const pauses = Context.get(services, Pauses);
-      const routing = Context.get(services, Routing);
-      const activity = Context.get(services, ActivityOverview);
-      const metering = Context.get(services, Metering);
-      const secrets = Context.get(services, Secrets);
-      const verification = Context.get(services, Verification);
-
-      /**
-       * Something may have been counted: asks for usage's wake-up. Never
-       * fails, and touches no storage when the wake-up is already asked
-       * for (`Alarm.ts`), so it can follow every webhook.
-       */
-      const counted = metering.counted.pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("could not ask to report usage", cause),
-        ),
-      );
-
       /** Which environment this is, as this instance last knew it. */
       let knownId: EnvironmentId | undefined;
 
@@ -857,6 +791,158 @@ export default Environment.make(
         }
         return found;
       });
+
+      /**
+       * The headers a delivery is signed with as it is handed out: the
+       * signatures context's `Signing`, given what routing says of the
+       * request's source now and the verdict the request was stored with.
+       * The key is derived from this object's own identifier, which a
+       * hand-out does not carry: a delivery has a request, so it is known.
+       * Whatever cannot be read fails the hand-out, which then claims
+       * nothing (`SigningUnavailable`); what failed is logged here, and the
+       * error says only which kind it was.
+       */
+      const DeliverySigningLive = Layer.effect(
+        DeliverySigning,
+        Effect.gen(function* () {
+          const routing = yield* Routing;
+          const signing = yield* Signing;
+          return DeliverySigning.of({
+            headers: ({ delivery, request, at }) =>
+              Effect.gen(function* () {
+                const id = yield* environmentId;
+                if (Option.isNone(id)) {
+                  return yield* Effect.fail(
+                    new PersistenceError({
+                      operation: "Environment.sign",
+                      cause: "the environment's identifier is not known",
+                    }),
+                  );
+                }
+                const { definition } = yield* routing.current;
+                const source = request.source;
+                const scheme =
+                  source !== null && isSourceName(source)
+                    ? yield* schemeInForce(definition, source)
+                    : undefined;
+                const made = yield* signing.headers({
+                  environmentId: id.value,
+                  destination: delivery.destination,
+                  deliveryId: delivery.id,
+                  request: {
+                    headers: request.headers,
+                    query: request.query,
+                    body: request.body,
+                  },
+                  source,
+                  scheme,
+                  verdict:
+                    request.verification === null
+                      ? null
+                      : {
+                          status: request.verification.status,
+                          scheme: request.verification.scheme,
+                        },
+                  at,
+                });
+                return made.headers;
+              }).pipe(
+                Effect.tapError((error) =>
+                  Effect.logError("could not sign a delivery", error),
+                ),
+                Effect.mapError(
+                  (error) =>
+                    new SigningUnavailable({
+                      deliveryId: delivery.id,
+                      message: `The delivery could not be signed (${error._tag}). It stays pending and is offered again.`,
+                    }),
+                ),
+              ),
+          });
+        }),
+      );
+
+      // This instance's cipher, on the instance's key.
+      const cipher = yield* AeadCipher.make(secretsKey).pipe(
+        Effect.provide(SecretsCrypto),
+      );
+
+      const services = yield* Layer.build(
+        Layer.mergeAll(
+          Requests.layer,
+          Deliveries.layer,
+          DeliveryReads.layer,
+          Replays.layer,
+          Pauses.layer,
+          ActivityOverview.layer,
+          Metering.layer,
+        ).pipe(
+          // A delivery is signed as it is handed out, from routing and the
+          // secrets: the third place routing and a context meet.
+          Layer.provide(DeliverySigningLive),
+          Layer.provideMerge(Signing.layer),
+          // Verifying and signing read the secrets.
+          Layer.provideMerge(Verification.layer),
+          Layer.provideMerge(Secrets.layer),
+          // Resuming asks the sweep for its wake-up: one sweep for both.
+          Layer.provideMerge(Sweep.layer),
+          // Routing is one of the services, and the delivery context's
+          // `Destinations` reads it.
+          Layer.provide(DestinationsLive),
+          Layer.provideMerge(Routing.layer),
+          Layer.provide(
+            Layer.mergeAll(
+              RequestRepositorySqlite.layer,
+              DeliveryRepositorySqlite.layer,
+              RoutingRepositorySqlite.layer,
+              StatsRepositorySqlite.layer,
+              PauseRepositorySqlite.layer,
+              MeterRepositorySqlite.layer,
+              SecretRepositorySqlite.layer,
+            ),
+          ),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(Cipher, cipher),
+              DispatchQueueLive,
+              ListenersLive,
+              WakeupLive,
+              RetryPolicyLive,
+              UsageReportsLive,
+              UsageWakeupLive,
+              StorageSizeLive,
+              FlushPolicy.layerWith(flushSchedule),
+            ),
+          ),
+          Layer.provide(Layer.succeed(Database, db)),
+          // The HMAC a webhook's signature is checked, and a delivery
+          // signed, with, on WebCrypto.
+          Layer.provide(Mac.layerWebCrypto),
+          Layer.provide(SecureRandom.layerWebCrypto),
+        ),
+      );
+      const requests = Context.get(services, Requests);
+      const deliveries = Context.get(services, Deliveries);
+      const deliveryReads = Context.get(services, DeliveryReads);
+      const replays = Context.get(services, Replays);
+      const sweep = Context.get(services, Sweep);
+      const pauses = Context.get(services, Pauses);
+      const routing = Context.get(services, Routing);
+      const activity = Context.get(services, ActivityOverview);
+      const metering = Context.get(services, Metering);
+      const secrets = Context.get(services, Secrets);
+      const verification = Context.get(services, Verification);
+
+      /**
+       * Something may have been counted: asks for usage's wake-up. Never
+       * fails, and touches no storage when the wake-up is already asked
+       * for (`Alarm.ts`), so it can follow every webhook.
+       */
+      const counted = metering.counted.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("could not ask to report usage", cause),
+        ),
+      );
 
       /**
        * The environment a call that encrypts or decrypts says it is for,

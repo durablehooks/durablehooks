@@ -98,12 +98,22 @@ failure looks like and what alerting does with it.
 
 ```
 $ dh listen
-Listening for acme-dev as kais-mbp.
+Listening to acme-dev, at https://api.durablehooks.dev, as kais-mbp. Press Ctrl-C to stop.
   app  http://localhost:3000/webhooks
-       Signing secret: whsec_MfKQ9r8G...   (webhook-signature, Standard Webhooks)
+       Signing secret: whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw   (webhook-signature, Standard Webhooks)
        stripe is verified: deliveries carry a fresh Stripe-Signature for your Stripe secret.
-12:00:04  stripe  payment_intent.succeeded  verified  ->  app  200  41 ms
+dlv_01J...  delivered     41ms  http://localhost:3000/webhooks  200  text/plain  verified
 ```
+
+Built in slice 4, as above: the first line and each delivery's line are
+the ones `dh listen` already printed, and the delivery's ends with
+`verified` or `failed verification` when its source verified it (read
+from the job's own `x-durablehooks-verified`, so no call is made). The
+secret is printed whole, on stderr, read through the reveal endpoint;
+under `--json` it is not printed, and the line says to run `dh secrets
+reveal --destination app`, as it does when the reveal is refused or
+fails. Listening never waits on either. A source that verifies with no
+secret adds that every webhook from it fails, and how to set one.
 
 The app's existing `stripe.webhooks.constructEvent` passes with the Stripe
 secret it already has, on the first attempt and on a replay next week. An
@@ -398,9 +408,24 @@ stored with `test` set, shown as a test, and counted on no meter.
 alike, so signing there covers both, with the time of that attempt. The
 delivery context asks through a new port, `DeliverySigning`, as it asks
 `Destinations` where a destination points; `EnvironmentLive.ts` fills it
-from `Signing`. It is asked after the claim is stored, since an HMAC and
-the key's first read are waited on **[untested: what a wait on WebCrypto
-lets in between, inside an object]**.
+from `Signing`.
+
+**Signed, then claimed.** An HMAC, the key's first read and a
+destination's first secret are waited on, and whether other calls to the
+object run during such a wait was not checked; it is assumed they can.
+So a hand-out reads the delivery, signs, and then claims it with a write
+that applies only over the delivery exactly as it was read
+(`saveIfUnchanged`, as the sweep writes around the queue): of two
+hand-outs of one delivery that sign at once, one claims it and the other
+gets nothing, and an attempt, a replay or a pause that landed meanwhile
+is kept (a pause hands nothing out). A machine's `Take` that loses its
+oldest that way reads the next, a few times. A signing that fails writes
+nothing at all, so the delivery is claimable again at once; nothing has
+to be released. The other order, claim then sign and release on failure,
+was not taken: its release is one more write that can fail, leaving the
+delivery held for the 90 seconds of its claim. Tested in
+`adapters/sqlite/test/Signing.test.ts` with a signer that runs another
+hand-out, a take or a pause while it is waited on.
 
 What a delivery carries:
 
@@ -414,11 +439,26 @@ What a delivery carries:
 
 Every delivery also says what was checked: `x-durablehooks-verified` is
 `true` for a verified request, `false` for one that failed in report
-mode, and absent when the source does not verify. It is only worth
-trusting by a destination that checks our signature.
+mode, and absent when the request was not checked. It is the verdict
+stored with the request, whatever routing says of the source by the time
+it is sent. It is only worth trusting by a destination that checks our
+signature, and a sender's own `x-durablehooks-*` headers are dropped, so
+none can pass for ours.
 
 A signature is made fresh only for a request we verified, and only where
-its pattern has a `sign`: we never vouch for what we could not check. `webhook-id` is the delivery's identifier,
+its pattern has a `sign`: we never vouch for what we could not check.
+Built in slice 4, fresh means all of: the request's verdict is
+`verified`; the source still verifies, under the scheme it was verified
+as (by name: a source whose `verify` was removed or changed since gets
+its header as sent); that scheme goes stale (`goesStale`) and can sign;
+and the source has a secret in force now that the scheme can use. It is
+made with every one of them. A request carrying only some of `webhook-id`,
+`webhook-timestamp` and `webhook-signature`, or any of them malformed (an
+id with a space or over 256 characters, a timestamp that is not unix
+seconds written without a leading zero, a signature list that is not
+`v<n>,<base64>` entries), is read as carrying none, and ours replace
+them: keeping half would sign over an id or a time the receiver does not
+read, and a list a library cannot parse would fail ours with it. `webhook-id` is the delivery's identifier,
 which is one per request and destination for good, so a retry and a replay
 carry the same one and a receiver can tell a repeat by it. Standard
 Webhooks allows several signatures in one header, which is how the last
@@ -437,14 +477,26 @@ for:
   Webhooks uses the same three. The last two rows of the table keep its
   identifier and put our signature beside its own, so its check and ours
   both pass.
-- _The work._ One HMAC of the body per attempt, and a secret made per
-  destination the first time.
+- _The work._ One HMAC of the body per attempt and per secret in force
+  (two while a destination's secret is rolled), one more per source
+  secret when a provider's signature is made fresh, and a secret made per
+  destination the first time. A scheme joins what it signs into one
+  buffer, so a 5 MiB body is copied once per signature made, not per
+  key.
 - _The key is now needed to send anything._ A delivery cannot be signed
   while the key in the Secrets Store cannot be read. It is then not
   handed out: it stays pending, unclaimed, and the sweep offers it again.
   It is never sent unsigned, which a destination that checks would refuse
   and which would use up a retry. An instance reads the key once and
   keeps it, so this is a cold instance during a Secrets Store fault.
+  Built in slice 4: `claimDelivery` fails with `SigningUnavailable`
+  (plain data: the delivery and the kind of failure), the dispatcher
+  hands its message back to the queue, which sends it again, and the
+  sweep queues it once it falls due; a machine's `Take` is answered
+  `Nothing`, and the sweep's next `Waiting` has it ask again. The same
+  holds for a secret that does not decrypt and storage that fails. A
+  destination whose one secret never decrypts holds up a machine's
+  oldest-first `Take` behind it until the hour it waits runs out.
 
 **Turning ours off** is not built. If a receiver ever turns out to be
 broken by the headers, `sign: false` on a destination is an optional key

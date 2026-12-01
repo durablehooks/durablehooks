@@ -1,9 +1,16 @@
 /**
- * The headers a delivery carries to its destination: the sender's own, minus
- * the ones that describe the connection it arrived on, plus ours.
+ * The headers a delivery forwards to its destination: the sender's own,
+ * minus the ones that describe the connection it arrived on and any that
+ * claim to be ours (`x-durablehooks-*`, which only we set), plus our
+ * identifiers.
  *
- * Signature headers pass through untouched, so a destination can still
- * verify a webhook against the body, which is forwarded byte for byte.
+ * A sender's signature headers are forwarded as they arrived, and the
+ * body byte for byte. They are not all a delivery carries: as it is
+ * handed out, the signing headers are set over these (`DeliverySigning`,
+ * docs/signatures.md, "What a delivery carries"): ours under
+ * `webhook-*`, a provider's made fresh for a request that was verified,
+ * and `x-durablehooks-verified`. A provider's header is otherwise still
+ * the one the sender sent.
  */
 import type { DeliveryId } from "./DeliveryId.ts";
 import type { Headers } from "./ReceivedRequest.ts";
@@ -28,7 +35,11 @@ const dropped = new Set([
   "x-real-ip",
 ]);
 
-const droppedPrefixes = ["cf-", "x-forwarded-"];
+/**
+ * `x-durablehooks-` is ours: a sender's own would pass for what we say,
+ * such as `x-durablehooks-verified` on a request nobody checked.
+ */
+const droppedPrefixes = ["cf-", "x-forwarded-", "x-durablehooks-"];
 
 const isDropped = (name: string): boolean =>
   dropped.has(name) ||

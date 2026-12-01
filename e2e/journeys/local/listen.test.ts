@@ -19,9 +19,19 @@
  * - `dh listen` sends only to its own machine unless told `--allow-host`;
  *   anything else fails as unreachable, saying the host and the flag.
  * - With nothing in the routing for it, it says so, and listens anyway.
+ *
+ * And what it says of signatures (docs/signatures.md, "Developing against
+ * it locally"): once listening, each destination it sends to with its
+ * signing secret in full, the one `dh secrets reveal` prints, and what a
+ * verified source's deliveries carry; each delivery's line ends with
+ * whether its webhook was verified. What arrives at the app passes
+ * Stripe's check with the Stripe secret the app has, and a Standard
+ * Webhooks check with that signing secret (`e2e/acme/Providers.ts`).
  */
 import { expect } from "bun:test";
+import { createHmac } from "node:crypto";
 import { Effect, Schema } from "effect";
+import { verifyStandardWebhooks, verifyStripe } from "../../acme/Providers.ts";
 import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
 import * as Dh from "../../support/Dh.ts";
@@ -337,6 +347,116 @@ journey(
       }),
     );
     expect(yield* allowed.exited).toBe(0);
+  }),
+  { timeout: 90_000 },
+);
+
+journey(
+  "dh listen prints the signing secret and what a verified source carries, and the webhook arrives with signatures the app's checks accept",
+  Effect.gen(function* () {
+    const open = yield* OpenStack;
+    const acme = yield* Acme;
+    const environment = yield* Names.environment;
+    const receiver = yield* Names.receiver("signed");
+    const stripeSecret = "whsec_listen_journey_stripe_4e1a";
+    const dh = yield* Dh.make({
+      local: open,
+      environment,
+      env: { STRIPE_WEBHOOK_SECRET: stripeSecret },
+    });
+    const url = acme.hook(receiver);
+    yield* dh.write(
+      "durablehooks.config.ts",
+      `export default ${JSON.stringify({
+        sources: { stripe: { verify: "stripe" } },
+        destinations: { app: { url, via: "listen" } },
+        connections: [{ source: "stripe", destination: "app" }],
+      })};\n`,
+    );
+    expect((yield* dh.run("apply")).code).toBe(0);
+    expect(
+      (yield* dh.run(
+        "secrets",
+        "set",
+        "stripe",
+        "--from-env",
+        "STRIPE_WEBHOOK_SECRET",
+      )).code,
+    ).toBe(0);
+    const body = '{"id":"evt_listen","type":"payment_intent.succeeded"}';
+    const event = yield* dh.write("event.json", body);
+
+    const listening = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const process = yield* startListening(dh);
+        yield* process.line(/^ {2}app {2}/, "15 seconds");
+        const [, printed = ""] = yield* process.line(
+          /^ +Signing secret: (whsec_\S+)\s{3}\(webhook-signature, Standard Webhooks\)$/,
+          "15 seconds",
+        );
+        yield* process.line(
+          /^ +stripe is verified: deliveries carry a fresh Stripe-Signature for your Stripe secret\.$/,
+          "15 seconds",
+        );
+        // The secret printed is the destination's, as reveal prints it.
+        const revealed = yield* dh.run(
+          "secrets",
+          "reveal",
+          "--destination",
+          "app",
+        );
+        expect(revealed.stdout.trim()).toBe(printed);
+
+        // Signed by "Stripe" two minutes ago, sent through ingest.
+        const signedAt = Math.floor(Date.now() / 1000) - 120;
+        const v1 = createHmac("sha256", stripeSecret)
+          .update(`${signedAt}.${body}`)
+          .digest("hex");
+        const sent = yield* dh.run(
+          "send",
+          "stripe",
+          "-d",
+          `@${event}`,
+          "-H",
+          `stripe-signature: t=${signedAt},v1=${v1}`,
+        );
+        expect(sent.code).toBe(0);
+
+        const arrived = yield* acme.received(receiver, {
+          wait: 1,
+          timeout: 30_000,
+        });
+        const [request] = arrived.requests;
+        const delivered = new Uint8Array(
+          Buffer.from(request?.bodyBase64 ?? "", "base64"),
+        );
+        const headers = request?.headers ?? {};
+        const now = Math.floor(Date.now() / 1000);
+        expect(
+          verifyStripe(
+            headers["stripe-signature"],
+            delivered,
+            stripeSecret,
+            now,
+          ),
+        ).toBe("ok");
+        expect(headers["stripe-signature"]).not.toContain(`t=${signedAt},`);
+        expect(verifyStandardWebhooks(headers, delivered, printed, now)).toBe(
+          "ok",
+        );
+        expect(headers["x-durablehooks-verified"]).toBe("true");
+
+        const deliveryId = headers["x-durablehooks-delivery-id"] ?? "";
+        yield* process.line(
+          new RegExp(
+            `^${deliveryId}  delivered +\\d+ms  ${url}  200  .*  verified$`,
+          ),
+          "30 seconds",
+        );
+        return process;
+      }),
+    );
+    expect(yield* listening.exited).toBe(0);
   }),
   { timeout: 90_000 },
 );
