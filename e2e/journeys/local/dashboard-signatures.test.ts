@@ -187,7 +187,12 @@ inChrome(
         `document.querySelector('[data-slot=edit-and-send-form] textarea[name=headers]').value`,
       );
       expect(String(prefilled)).not.toMatch(/stripe-signature/);
-      yield* page.says("so stripe-signature is left out.");
+      yield* page.says("Signed with");
+      expect(
+        yield* page.evaluate(
+          `!!document.querySelector('[aria-label="Headers signing makes"]')`,
+        ),
+      ).toBe(true);
       yield* page.fill(
         "[data-slot=edit-and-send-form] textarea[name=body]",
         edited,
