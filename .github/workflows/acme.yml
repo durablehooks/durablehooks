@@ -114,10 +114,15 @@ jobs:
           # next runs it. Never re-sent on failure: ingest does not
           # deduplicate. What it sent is checked by the cron from now on,
           # and shown in the control plane.
-          curl --fail-with-body --silent --show-error --max-time 90 \
+          # Its answer is kept in a file, so a refusal's own words are
+          # printed rather than lost in jq.
+          if ! curl --fail-with-body --silent --show-error --max-time 90 \
             -X POST -H "authorization: Bearer $ACME_REPORT_TOKEN" \
-            -H "content-type: application/json" -d '{}' "$ACME_URL/runs" \
-            | jq '{sentAt, events: [.events[].id], unsent}'
+            -H "content-type: application/json" -d '{}' -o run.json "$ACME_URL/runs"; then
+            echo "::error::The round was refused: $(cat run.json)"
+            exit 1
+          fi
+          jq '{sentAt, events: [.events[].id], unsent}' run.json
           curl --fail-with-body --silent --show-error --max-time 60 \
             -X POST -H "authorization: Bearer $ACME_REPORT_TOKEN" "$ACME_URL/tick"
           echo
