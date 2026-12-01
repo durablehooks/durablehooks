@@ -102,10 +102,14 @@ export const one = (check: RequestCheck): string => {
         ...delivered(check),
         ...(verification === null
           ? [
-              `Its source no longer verifies, so nothing holds it: it was delivered with no verdict.`,
+              check.deliveries.length === 0
+                ? `Its source no longer verifies, so nothing holds it.`
+                : `Its source no longer verifies, so nothing holds it: it was delivered with no verdict.`,
             ]
           : [
-              `It failed as ${verification.scheme} again, and was delivered anyway: its source now reports, and does not enforce.`,
+              check.deliveries.length === 0
+                ? `It failed as ${verification.scheme} again, and is no longer held: its source now reports, and does not enforce.`
+                : `It failed as ${verification.scheme} again, and was delivered anyway: its source now reports, and does not enforce.`,
               ...VerdictFormat.reasonBlock(verification),
             ]),
       ].join("\n");

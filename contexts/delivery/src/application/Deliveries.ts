@@ -201,6 +201,15 @@ export class Deliveries extends Context.Service<
         // The claim holds from when it is written, not from when the
         // delivery was read: signing may take a while.
         const claimedAt = yield* DateTime.now;
+        // And it must still be its sender's to take then: a machine's
+        // delivery whose hour ended while it was signed is not handed out.
+        if (
+          found.isDispatched
+            ? !found.isClaimable(claimedAt)
+            : !found.isTakeable(claimedAt)
+        ) {
+          return Option.none<DispatchJob>();
+        }
         const { delivery, events } = yield* retarget(found, claimedAt);
         // The claim, and the new destination if any, are stored only over
         // the delivery as it was read before signing, so of two hand-outs

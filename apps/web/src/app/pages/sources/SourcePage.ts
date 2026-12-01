@@ -290,10 +290,9 @@ export const SourcePageNoDeps = Html.component({
               )
               .children("See all"),
           ),
-          // Report mode holds nothing, unless it held some before it
-          // reported.
-          source.verify !== null &&
-            (source.verify.mode === "enforce" || source.heldNow.count > 0) &&
+          // Report mode, and a source that no longer verifies, hold
+          // nothing new, but what was held before is still held.
+          (source.verify?.mode === "enforce" || source.heldNow.count > 0) &&
             h.div.class(cn("border-b px-4 py-3.5")).children(
               CheckHeldSection(h, {
                 props: {
@@ -361,7 +360,7 @@ export const SourcePageNoDeps = Html.component({
             label: "Failed, last day",
             value: Format.count(source.counts.failed),
           }),
-        source.verify !== null &&
+        (source.verify !== null || source.heldNow.count > 0) &&
           Detail(h, {
             label: "Held now",
             value: SourceSetup.heldCount(source),
@@ -423,7 +422,9 @@ export const SourcePageNoDeps = Html.component({
               TestEventSection(h, {
                 props: { environmentId, source: name, verify, local },
               }),
-              verify !== null && held(source),
+              // A source that stopped verifying keeps what it held, and
+              // the way to release it.
+              (verify !== null || source.heldNow.count > 0) && held(source),
             ),
             h.div
               .class(

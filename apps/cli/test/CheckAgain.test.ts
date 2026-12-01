@@ -150,6 +150,20 @@ describe("CheckAgain.one", () => {
     );
   });
 
+  test("released to nowhere: nothing is said to have been delivered", () => {
+    const nowhere = CheckAgain.one(check("released", null));
+    expect(nowhere).toContain(
+      "Its source no longer verifies, so nothing holds it.",
+    );
+    expect(nowhere).not.toContain("delivered");
+    const reported = new RequestVerification({ ...noMatch, mode: "report" });
+    const reportedNowhere = CheckAgain.one(check("released", reported));
+    expect(reportedNowhere).toContain(
+      "It failed as stripe again, and is no longer held: its source now reports, and does not enforce.",
+    );
+    expect(reportedNowhere).not.toContain("delivered anyway");
+  });
+
   test("not held: nothing was done, and why not", () => {
     expect(CheckAgain.one(check("notHeld", passed))).toBe(
       `${id} is not held, so nothing was done: it is verified.`,

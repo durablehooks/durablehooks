@@ -623,6 +623,21 @@ describe("a source's screen", () => {
         s.expect(Locator.attr("data-slot", "source-failures")).toBeAbsent();
       }),
   );
+
+  it.effect(
+    "one that stopped verifying keeps what it held, and the way to release it",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open("stripe", false);
+        s.loaded(
+          "sources",
+          sources(source("stripe", { heldNow: { count: 3, more: false } })),
+        ).loaded("failures", { items: [], next: null });
+        s.expect(Locator.attr("data-slot", "not-verifying")).toExist();
+        s.expect(Locator.attr("data-slot", "source-failures")).toExist();
+        s.expect(Locator.text("Held now")).toExist();
+      }),
+  );
 });
 
 describe("a source's secret", () => {

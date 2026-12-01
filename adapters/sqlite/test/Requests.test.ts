@@ -88,6 +88,45 @@ describe("Requests on SQLite", () => {
       }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect(
+    "since narrows before the page is cut, for requests found by their deliveries",
+    () =>
+      Effect.gen(function* () {
+        const requests = yield* Requests;
+        const at = Date.UTC(2026, 10, 26, 12, 0, 0);
+        const billing = {
+          destination: "billing",
+          url: "https://billing.example.com/hooks",
+          timeoutSeconds: 30,
+          via: "dispatch",
+        } as const;
+        // Received and stored just after noon.
+        yield* TestClock.setTime(at + 5);
+        const { request: wanted } = yield* requests.receive(
+          input({ targets: [billing] }),
+        );
+        // Two received before noon, stored after it: their identifiers are
+        // newer than the one wanted, and would fill a page of two.
+        for (const stored of [at + 10, at + 11]) {
+          yield* TestClock.setTime(stored);
+          yield* requests.receive(
+            input({
+              targets: [billing],
+              receivedAt: DateTime.makeUnsafe(at - 10),
+            }),
+          );
+        }
+
+        const page = yield* requests.list({
+          limit: 2,
+          since: DateTime.makeUnsafe(at),
+          deliveries: "pending",
+        });
+
+        expect(page.items.map((item) => item.id)).toEqual([wanted.id]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("lists newest first and pages without gaps or repeats", () =>
     Effect.gen(function* () {
       const requests = yield* Requests;

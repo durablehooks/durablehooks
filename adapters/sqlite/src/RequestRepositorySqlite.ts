@@ -184,6 +184,14 @@ export const listQuery = (db: Database["Service"], query: ListQuery) => {
         : query.verification === "none"
           ? sql`${requests.verification} IS NULL`
           : undefined;
+  const received =
+    query.receivedSince === undefined
+      ? undefined
+      : gte(requests.receivedAt, DateTime.toEpochMillis(query.receivedSince));
+  // What must hold of a delivery's request, by primary key, inside the
+  // subquery that finds requests from their deliveries: narrowed there,
+  // not outside, so the page is still `limit` long.
+  const ofItsRequest = and(verdict, received);
   // A request with a delivery in one state is found from the
   // deliveries, whose index on state and request is in this order: the
   // newest such requests are its first rows. Starting from the requests
@@ -210,21 +218,15 @@ export const listQuery = (db: Database["Service"], query: ListQuery) => {
                 query.source === undefined
                   ? undefined
                   : eq(deliveries.source, query.source),
-                // Narrowed by verdict here, not outside, so the page
-                // is still `limit` long: its request, by primary key.
-                verdict === undefined
+                ofItsRequest === undefined
                   ? undefined
-                  : sql`EXISTS (SELECT 1 FROM ${requests} WHERE ${requests.id} = ${deliveries.requestId} AND ${verdict})`,
+                  : sql`EXISTS (SELECT 1 FROM ${requests} WHERE ${requests.id} = ${deliveries.requestId} AND ${ofItsRequest})`,
               ),
             )
             .orderBy(desc(deliveries.requestId))
             .limit(query.limit),
         )
       : undefined;
-  const received =
-    query.receivedSince === undefined
-      ? undefined
-      : gte(requests.receivedAt, DateTime.toEpochMillis(query.receivedSince));
 
   return db
     .select(summaryColumns)

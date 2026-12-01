@@ -382,6 +382,26 @@ describe("A hand-out while signing is waited on, on SQLite", () => {
       }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect(
+    "a machine's delivery whose hour ends while it is signed is not handed out",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        const signing = yield* TestSigning;
+        const deliveries = yield* Deliveries;
+        const reads = yield* DeliveryReads;
+        const id = yield* receive([mine]);
+        // It may be taken now; by the time it is signed, its hour is over.
+        yield* TestClock.adjust("59 minutes");
+        yield* Ref.set(signing.meanwhile, TestClock.adjust("2 minutes"));
+
+        expect(Option.isNone(yield* deliveries.take)).toBe(true);
+
+        const { delivery } = yield* reads.get(id);
+        expect(delivery.claimedUntil).toBeNull();
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("two hand-outs of one delivery at once give one job", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(start);

@@ -192,6 +192,19 @@ export class Target extends Context.Service<
               Routing.unsigned(scenarios),
               settings.origin,
             );
+            sources = Readiness.unavailable(
+              `applying routing with sources that verify was answered ${put.failure.status}: ${put.failure.message}`,
+            );
+            // Said before the routing is changed, not after: a tick that
+            // overlaps this one must never read the sources as ready while
+            // the service routes without their `verify`. It stays said if
+            // the write then fails, which only keeps two scenarios unsent.
+            const refused = sources;
+            yield* Ref.update(kept, (current) => ({
+              ...current,
+              sources: refused,
+              secretsAt: null,
+            }));
             const fallback = yield* service
               .applyRouting(plain)
               .pipe(Effect.option);
@@ -199,9 +212,6 @@ export class Target extends Context.Service<
               yield* Effect.logWarning("could not apply the routing");
               return "unknown" as const;
             }
-            sources = Readiness.unavailable(
-              `applying routing with sources that verify was answered ${put.failure.status}: ${put.failure.message}`,
-            );
           } else {
             yield* Effect.logWarning("could not apply the routing");
             return "unknown" as const;
