@@ -1996,6 +1996,35 @@ site and the dashboard, and the linter holds every file to them.
 - Give an element a `data-slot` when a test outside the module has to find
   it and it has no role or name to be found by.
 
+### Words on a screen
+
+The dashboard and the control plane read like Vercel's and Stripe's: the
+items and the actions explain the screen, not sentences beside them. The
+owner asked for this after finding the screens full of descriptive prose,
+which made the product look generated. The house prose voice is for code,
+docs, `AGENTS.md` and `dh`; the screens speak in labels.
+
+- A screen's or a section's head is a title, a badge or two and its
+  actions. `PageHeader`'s and `SectionHeader`'s `meta` holds facts about
+  the thing (`POST /stripe`, a created date, counts), never a description
+  of the screen or the feature.
+- A state is a badge, a dot and a word, or a column's value, one or two
+  words in the product's own terms (`Held`, `Report mode`, `Retrying`),
+  never a sentence. Detail is a key/value list. An empty cell is `—`.
+- Each fact is said once on a screen, and each action has one button.
+- Why something is so, when worth knowing, goes in a tooltip
+  (`InfoTip` or `BadgeTip` from `#ui/tooltip`), never one that repeats its
+  label; how a thing works goes behind a link to `/docs`. What a person
+  must know to act is never only in a tooltip.
+- An empty state is what is missing and the one action that fills it. A
+  done setup step is its title and a check; all done, the steps go.
+- Buttons are a verb and a noun, in sentence case. A confirmation is a
+  question, one line of what follows, and a button that repeats the verb.
+  An error is what happened and what to do, one line each at most.
+- A command to copy needs no sentence before it; a field needs a label and
+  a placeholder that shows its shape, and a hint only for a limit that
+  would surprise.
+
 ### Files and names
 
 - One module per file, named for what it exports: `ReceivedRequest.ts`,
