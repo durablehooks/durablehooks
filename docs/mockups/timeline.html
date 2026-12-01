@@ -1,0 +1,1895 @@
+<!doctype html>
+<!--
+  The request timeline (milestone 8a, docs/timeline.md): the request's page
+  led by its timeline. A switcher at the top shows each state the design
+  draws. The axis is the one docs/timeline.md specifies, computed here from
+  the scenario's moments, so the drawing is the rule's and not a picture.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Request timeline</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --font-sans:
+          "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
+        --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+        --radius: 6px;
+        color-scheme: light;
+        --background: #ffffff;
+        --foreground: #171717;
+        --card: #ffffff;
+        --muted: #fafafa;
+        --muted-foreground: #666666;
+        --faint-foreground: #8f8f8f;
+        --accent: #f5f5f5;
+        --border: #eaeaea;
+        --input: #d4d4d4;
+        --link: #0068d6;
+        --brand-soft: #e5e5e5;
+        --success: #0aac23;
+        --warning: #fbb315;
+        --destructive: #dc3c3d;
+        --chart: #b4b4b4;
+        --chart-grid: #efefef;
+        --code-string: #0a6e2c;
+        --code-number: #0068d6;
+        --code-key: #171717;
+        --selected: #0068d61a;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-mode="light"]) {
+          color-scheme: dark;
+          --background: #0a0a0a;
+          --foreground: #ededed;
+          --card: #0a0a0a;
+          --muted: #111111;
+          --muted-foreground: #a1a1a1;
+          --faint-foreground: #707070;
+          --accent: #1a1a1a;
+          --border: #242424;
+          --input: #383838;
+          --link: #52a8ff;
+          --brand-soft: #383838;
+          --chart: #5a5a5a;
+          --chart-grid: #1c1c1c;
+          --code-string: #62c073;
+          --code-number: #52a8ff;
+          --code-key: #ededed;
+          --selected: #52a8ff22;
+        }
+      }
+      :root[data-mode="dark"] {
+        color-scheme: dark;
+        --background: #0a0a0a;
+        --foreground: #ededed;
+        --card: #0a0a0a;
+        --muted: #111111;
+        --muted-foreground: #a1a1a1;
+        --faint-foreground: #707070;
+        --accent: #1a1a1a;
+        --border: #242424;
+        --input: #383838;
+        --link: #52a8ff;
+        --brand-soft: #383838;
+        --chart: #5a5a5a;
+        --chart-grid: #1c1c1c;
+        --code-string: #62c073;
+        --code-number: #52a8ff;
+        --code-key: #ededed;
+        --selected: #52a8ff22;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--background);
+        color: var(--foreground);
+        font: 14px/1.45 var(--font-sans);
+        -webkit-font-smoothing: antialiased;
+      }
+      .mono {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+      }
+      .muted {
+        color: var(--muted-foreground);
+      }
+      .faint {
+        color: var(--faint-foreground);
+      }
+      a {
+        color: var(--link);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+      code {
+        font: 12px var(--font-mono);
+        background: var(--accent);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 0 4px;
+      }
+
+      /* The mockup's own controls, not the product's. */
+      .mock {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        flex-wrap: wrap;
+        padding: 10px 16px;
+        background: var(--muted);
+        border-bottom: 1px dashed var(--input);
+        font-size: 12.5px;
+      }
+      .mock strong {
+        font-weight: 600;
+        margin-right: 4px;
+      }
+      .mock button {
+        font: inherit;
+        cursor: pointer;
+        background: var(--card);
+        color: var(--foreground);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 3px 10px;
+      }
+      .mock button[aria-pressed="true"] {
+        background: var(--foreground);
+        color: var(--background);
+        border-color: var(--foreground);
+      }
+      .mock .spacer {
+        flex: 1;
+      }
+      .mock .note {
+        width: 100%;
+        color: var(--muted-foreground);
+      }
+
+      /* The dashboard's frame. */
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        height: 52px;
+        padding: 0 20px;
+        border-bottom: 1px solid var(--border);
+      }
+      .logo {
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        background: var(--foreground);
+      }
+      .slash {
+        color: var(--input);
+      }
+      .addr {
+        margin-left: auto;
+        max-width: 46%;
+        font: 12px var(--font-mono);
+        color: var(--muted-foreground);
+        background: var(--accent);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 3px 10px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .tabs {
+        display: flex;
+        gap: 18px;
+        padding: 0 20px;
+        border-bottom: 1px solid var(--border);
+      }
+      .tabs span {
+        padding: 10px 0;
+        color: var(--muted-foreground);
+      }
+      .tabs span.on {
+        color: var(--foreground);
+        box-shadow: inset 0 -2px var(--foreground);
+      }
+
+      main {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 20px 20px 80px;
+      }
+      .crumbs {
+        font-size: 13px;
+        color: var(--muted-foreground);
+        margin-bottom: 8px;
+      }
+      .title {
+        display: flex;
+        gap: 12px;
+        align-items: flex-start;
+        flex-wrap: wrap;
+        margin-bottom: 16px;
+      }
+      .title h1 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      .title .meta {
+        width: 100%;
+        color: var(--muted-foreground);
+        font-size: 13px;
+        display: flex;
+        gap: 6px 14px;
+        flex-wrap: wrap;
+      }
+      .title .actions {
+        margin-left: auto;
+        display: flex;
+        gap: 8px;
+      }
+      .btn {
+        font: inherit;
+        font-size: 13px;
+        cursor: pointer;
+        background: var(--card);
+        color: var(--foreground);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        padding: 5px 10px;
+        white-space: nowrap;
+      }
+      .btn.primary {
+        background: var(--foreground);
+        color: var(--background);
+        border-color: var(--foreground);
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 12px;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 1px 8px;
+        color: var(--muted-foreground);
+      }
+
+      .card {
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        background: var(--card);
+        margin-bottom: 16px;
+        overflow: hidden;
+      }
+      .card > header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 14px;
+        border-bottom: 1px solid var(--border);
+        background: var(--muted);
+        font-weight: 500;
+      }
+      .card > header .muted {
+        font-weight: 400;
+        font-size: 13px;
+      }
+
+      /* The pipeline. */
+      .pipeline {
+        display: flex;
+        align-items: stretch;
+        gap: 0;
+        padding: 14px;
+        overflow-x: auto;
+      }
+      .stage {
+        flex: 1;
+        min-width: 150px;
+        display: flex;
+        gap: 10px;
+        align-items: flex-start;
+        padding: 2px 10px 2px 0;
+        cursor: pointer;
+      }
+      .stage + .stage {
+        border-left: 1px solid var(--border);
+        padding-left: 14px;
+      }
+      .stage.future {
+        opacity: 0.9;
+      }
+      .stage .name {
+        font-weight: 500;
+      }
+      .stage .said {
+        font-size: 12.5px;
+        color: var(--muted-foreground);
+      }
+      .stage.idle .name,
+      .stage.idle .said {
+        color: var(--faint-foreground);
+      }
+
+      .mark {
+        flex: none;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        margin-top: 2px;
+        display: grid;
+        place-items: center;
+        font-size: 10px;
+        color: #fff;
+      }
+      .mark.done {
+        background: var(--success);
+      }
+      .mark.failed {
+        background: var(--destructive);
+      }
+      .mark.waiting {
+        background: transparent;
+        border: 2px solid var(--warning);
+      }
+      .mark.idle {
+        background: transparent;
+        border: 1.5px dashed var(--faint-foreground);
+      }
+      .mark.later {
+        background: transparent;
+        border: 1.5px dotted var(--link);
+      }
+
+      /* The timeline. */
+      .tl {
+        position: relative;
+        overflow-x: auto;
+      }
+      .tl-grid {
+        display: grid;
+        grid-template-columns: 200px 1fr;
+        min-width: 100%;
+      }
+      .tl-label {
+        padding: 9px 14px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        min-height: 46px;
+      }
+      .tl-label .n {
+        font-weight: 500;
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .tl-label .s {
+        font-size: 12px;
+        color: var(--muted-foreground);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .tl-label.idle .n,
+      .tl-label.idle .s {
+        color: var(--faint-foreground);
+      }
+      .tl-track {
+        position: relative;
+        border-top: 1px solid var(--border);
+        min-height: 46px;
+      }
+      .tl-row-sel {
+        background: var(--selected);
+      }
+      .tl-axis {
+        position: relative;
+        height: 40px;
+      }
+      .tl-axis .t {
+        position: absolute;
+        top: 7px;
+        font: 11px var(--font-mono);
+        color: var(--faint-foreground);
+        white-space: nowrap;
+        transform: translateX(-2px);
+      }
+      .lanehead {
+        padding: 7px 14px 5px;
+        font-size: 11.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--faint-foreground);
+        border-top: 1px solid var(--border);
+        background: var(--muted);
+        grid-column: 1 / -1;
+      }
+
+      .brk {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 56px;
+        pointer-events: none;
+        background: repeating-linear-gradient(
+          135deg,
+          transparent 0 5px,
+          var(--chart-grid) 5px 6px
+        );
+        border-left: 1px dashed var(--input);
+        border-right: 1px dashed var(--input);
+      }
+      .brk-label {
+        position: absolute;
+        top: 6px;
+        width: 56px;
+        text-align: center;
+        white-space: nowrap;
+        display: flex;
+        justify-content: center;
+        font: 10.5px var(--font-mono);
+        color: var(--muted-foreground);
+      }
+      .dot {
+        position: absolute;
+        top: 50%;
+        width: 10px;
+        height: 10px;
+        margin: -5px 0 0 -5px;
+        border-radius: 50%;
+        cursor: pointer;
+      }
+      .dot.done {
+        background: var(--success);
+      }
+      .dot.failed {
+        background: var(--destructive);
+      }
+      .dot.info {
+        background: var(--link);
+      }
+      .dot-label {
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        margin-left: 10px;
+        font-size: 12px;
+        color: var(--muted-foreground);
+        white-space: nowrap;
+      }
+
+      .att {
+        position: absolute;
+        top: 50%;
+        height: 18px;
+        margin-top: -9px;
+        min-width: 6px;
+        border-radius: 3px;
+        cursor: pointer;
+      }
+      .att.ok {
+        background: var(--success);
+      }
+      .att.bad {
+        background: var(--destructive);
+      }
+      .att.next {
+        background: transparent;
+        border: 1.5px dashed var(--faint-foreground);
+      }
+      .att.sel {
+        outline: 2px solid var(--foreground);
+        outline-offset: 2px;
+      }
+      .att-label {
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        font: 11.5px var(--font-mono);
+        white-space: nowrap;
+        pointer-events: none;
+      }
+      .att-label.bad {
+        color: var(--destructive);
+      }
+      .att-label.ok {
+        color: var(--success);
+      }
+      .wait {
+        position: absolute;
+        top: 50%;
+        height: 0;
+        border-top: 1.5px dotted var(--faint-foreground);
+      }
+      .wait-label {
+        position: absolute;
+        top: calc(50% + 6px);
+        font-size: 11px;
+        color: var(--muted-foreground);
+        white-space: nowrap;
+      }
+      .cut {
+        position: absolute;
+        top: 50%;
+        height: 24px;
+        margin-top: -12px;
+        width: 7px;
+        background: var(--card);
+        transform: skewX(-18deg);
+        pointer-events: none;
+      }
+      .dot-label,
+      .att-label,
+      .wait-label,
+      .flag-label {
+        background: var(--card);
+        padding: 0 3px;
+        border-radius: 3px;
+      }
+      .att.group {
+        background: repeating-linear-gradient(
+          90deg,
+          var(--destructive) 0 9px,
+          transparent 9px 12px
+        );
+      }
+      .flag {
+        position: absolute;
+        top: 6px;
+        bottom: 6px;
+        width: 0;
+        border-left: 1.5px solid var(--link);
+      }
+      .flag-label {
+        position: absolute;
+        top: 3px;
+        margin-left: 5px;
+        font-size: 11px;
+        color: var(--link);
+        white-space: nowrap;
+      }
+      .chip {
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        font-size: 11px;
+        border-radius: 4px;
+        padding: 1px 6px;
+        white-space: nowrap;
+        border: 1px solid var(--border);
+        background: var(--card);
+      }
+      .chip.ok {
+        border-color: var(--success);
+        color: var(--success);
+      }
+      .chip.no {
+        border-color: var(--faint-foreground);
+        color: var(--muted-foreground);
+      }
+
+      .callout {
+        margin: 12px 14px;
+        padding: 10px 12px;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--muted);
+        font-size: 13px;
+      }
+
+      /* What was chosen. */
+      .detail-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+      }
+      .detail-grid > div {
+        padding: 12px 14px;
+        min-width: 0;
+      }
+      .detail-grid > div + div {
+        border-left: 1px solid var(--border);
+      }
+      dl.kv {
+        display: grid;
+        grid-template-columns: max-content 1fr;
+        gap: 4px 14px;
+        margin: 0;
+        font-size: 13px;
+      }
+      dl.kv dt {
+        color: var(--muted-foreground);
+      }
+      dl.kv dd {
+        margin: 0;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      h3 {
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--faint-foreground);
+        font-weight: 500;
+        margin: 0 0 8px;
+      }
+      .hdrs {
+        width: 100%;
+        border-collapse: collapse;
+        font: 12px var(--font-mono);
+        table-layout: fixed;
+      }
+      .hdrs td {
+        overflow-wrap: anywhere;
+      }
+      .hdrs td:first-child {
+        width: 42%;
+      }
+      .hdrs td {
+        padding: 3px 0;
+        vertical-align: top;
+        border-top: 1px solid var(--border);
+      }
+      .hdrs td:first-child {
+        color: var(--muted-foreground);
+        padding-right: 14px;
+      }
+      .hdrs .sig {
+        font-family: var(--font-sans);
+        font-size: 12.5px;
+        color: var(--foreground);
+      }
+      .hdrs .sig::before {
+        content: "🔒 ";
+      }
+      pre.body {
+        margin: 8px 0 0;
+        padding: 10px;
+        background: var(--muted);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        font: 12px var(--font-mono);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .steps {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        font-size: 13px;
+      }
+      .steps li {
+        display: flex;
+        gap: 8px;
+        padding: 5px 0;
+        border-top: 1px solid var(--border);
+      }
+      .steps li:first-child {
+        border-top: 0;
+      }
+      .steps .ok {
+        color: var(--success);
+      }
+      .steps .no {
+        color: var(--destructive);
+      }
+      .check + .check {
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--border);
+      }
+      .check .head {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        margin-bottom: 6px;
+      }
+      .hint {
+        margin-top: 8px;
+        font-size: 13px;
+        color: var(--muted-foreground);
+      }
+
+      .bodycard .tabs2 {
+        display: flex;
+        gap: 0;
+        border-bottom: 1px solid var(--border);
+        background: var(--muted);
+      }
+      .bodycard .tabs2 span {
+        padding: 8px 14px;
+        font-size: 13px;
+        color: var(--muted-foreground);
+      }
+      .bodycard .tabs2 span.on {
+        color: var(--foreground);
+        box-shadow: inset 0 -2px var(--foreground);
+      }
+      .bodycard pre {
+        overflow-x: auto;
+        margin: 0;
+        padding: 14px;
+        font: 12.5px/1.55 var(--font-mono);
+      }
+      .k {
+        color: var(--code-key);
+      }
+      .s {
+        color: var(--code-string);
+      }
+      .nmb {
+        color: var(--code-number);
+      }
+
+      /* A phone: no axis, each lane is a list. */
+      .phone-list {
+        display: none;
+      }
+      @media (max-width: 559px) {
+        main {
+          padding: 16px;
+        }
+        .bar {
+          padding: 0 16px;
+        }
+        .tabs {
+          padding: 0 16px;
+          overflow-x: auto;
+        }
+        .addr {
+          display: none;
+        }
+        .title .actions {
+          margin-left: 0;
+        }
+        .tl,
+        .tl-legend {
+          display: none;
+        }
+        .phone-list {
+          display: block;
+        }
+        .detail-grid {
+          grid-template-columns: 1fr;
+        }
+        .detail-grid > div + div {
+          border-left: 0;
+          border-top: 1px solid var(--border);
+        }
+        .pipeline {
+          flex-direction: column;
+          gap: 10px;
+        }
+        .stage + .stage {
+          border-left: 0;
+          padding-left: 0;
+        }
+      }
+      .phone-list ol {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .phone-list .lane {
+        border-top: 1px solid var(--border);
+        padding: 10px 14px;
+      }
+      .phone-list .lane > .n {
+        font-weight: 500;
+        margin-bottom: 4px;
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .phone-list li {
+        display: grid;
+        grid-template-columns: 64px 1fr;
+        gap: 8px;
+        font-size: 13px;
+        padding: 3px 0;
+      }
+      .phone-list li .gap {
+        font: 11.5px var(--font-mono);
+        color: var(--faint-foreground);
+        text-align: right;
+      }
+      .tl-legend {
+        display: flex;
+        gap: 14px;
+        flex-wrap: wrap;
+        padding: 8px 14px;
+        border-top: 1px solid var(--border);
+        font-size: 12px;
+        color: var(--muted-foreground);
+      }
+      .tl-legend i {
+        display: inline-block;
+        width: 14px;
+        height: 8px;
+        border-radius: 2px;
+        margin-right: 5px;
+        vertical-align: middle;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="mock" role="toolbar" aria-label="Mockup controls">
+      <strong>Mockup · 8a</strong>
+      <span id="scenarios"></span>
+      <span class="spacer"></span>
+      <button id="mode" type="button">Dark</button>
+      <div class="note" id="scenario-note"></div>
+    </div>
+
+    <div class="bar">
+      <span class="logo"></span><span>Acme</span><span class="slash">/</span
+      ><span>production</span>
+      <span class="addr" id="addr"></span>
+    </div>
+    <nav class="tabs">
+      <span>Overview</span><span class="on">Requests</span
+      ><span>Deliveries</span><span>Connections</span><span>Settings</span>
+    </nav>
+
+    <main id="page"></main>
+
+    <script>
+      // ---- Time and words ------------------------------------------------
+      const T0 = Date.parse("2026-12-01T12:00:00.000Z");
+      const S = 1000,
+        M = 60 * S,
+        H = 60 * M,
+        D = 24 * H;
+
+      const dur = (ms) => {
+        if (ms < S) return `${Math.round(ms)} ms`;
+        if (ms < 10 * S) return `${(ms / S).toFixed(1)} s`;
+        if (ms < M) return `${Math.round(ms / S)} s`;
+        if (ms < H) {
+          const m = Math.floor(ms / M),
+            s = Math.round((ms % M) / S);
+          return s ? `${m} m ${s} s` : `${m} m`;
+        }
+        if (ms < D) {
+          const h = Math.floor(ms / H),
+            m = Math.round((ms % H) / M);
+          return m ? `${h} h ${m} m` : `${h} h`;
+        }
+        const d = Math.floor(ms / D),
+          h = Math.round((ms % D) / H);
+        return h ? `${d} d ${h} h` : `${d} d`;
+      };
+      const clock = (t, ms) => {
+        const d = new Date(t);
+        const p = (n, w = 2) => String(n).padStart(w, "0");
+        const base = `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}`;
+        return ms ? `${base}.${p(d.getUTCMilliseconds(), 3)}` : base;
+      };
+      const day = (t) =>
+        new Date(t).toLocaleDateString("en-GB", {
+          day: "numeric",
+          month: "short",
+          timeZone: "UTC",
+        });
+      const esc = (s) =>
+        String(s).replace(
+          /[&<>"]/g,
+          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+        );
+
+      // ---- The axis (docs/timeline.md, "The time axis") -------------------
+      // Points in, a position for each and the breaks out. Up to a second,
+      // an interval is 4 px + 56 px × √(Δ / 1 s); over a second it is a
+      // break of 56 px, labelled with its length.
+      const BREAK = 56;
+      // Then what is not folded is stretched, up to six times, to the room
+      // the card has; breaks keep their width.
+      function axis(points, room) {
+        const ts = [...new Set(points)].sort((a, b) => a - b);
+        const gaps = ts.slice(1).map((t, i) => t - ts[i]);
+        const folded = gaps.filter((d) => d > S).length;
+        const flex = gaps
+          .filter((d) => d <= S)
+          .reduce((w, d) => w + 4 + 56 * Math.sqrt(d / S), 0);
+        const k =
+          flex > 0
+            ? Math.min(6, Math.max(1, (room - folded * BREAK) / flex))
+            : 1;
+        const at = new Map();
+        const breaks = [];
+        const resumes = [{ t: ts[0], x: 0 }];
+        let x = 0;
+        at.set(ts[0], 0);
+        for (let i = 1; i < ts.length; i++) {
+          const d = gaps[i - 1];
+          if (d > S) {
+            breaks.push({ x, label: dur(d) });
+            x += BREAK;
+            resumes.push({ t: ts[i], x });
+          } else {
+            x += k * (4 + 56 * Math.sqrt(d / S));
+          }
+          at.set(ts[i], x);
+        }
+        return { x: (t) => at.get(t), width: x, breaks, resumes };
+      }
+
+      // ---- Scenarios -----------------------------------------------------
+      const sent = (verified, extra = []) => [
+        ["webhook-id", "msg_dlv_01JE7Q3M9K2V8Z"],
+        ["webhook-timestamp", "1764590430"],
+        [
+          "webhook-signature",
+          {
+            sig: "Signed with your destination's secret ending <code>a3f9</code>",
+          },
+        ],
+        ...extra,
+        ...(verified ? [["x-durablehooks-verified", "true"]] : []),
+      ];
+      const stripeFresh = [
+        "stripe-signature",
+        {
+          sig: "Stripe signature made fresh with the source's secret ending <code>7b21</code>",
+        },
+      ];
+
+      const SCENARIOS = [
+        {
+          key: "retrying",
+          label: "Retrying",
+          note: "A Stripe webhook, verified, routed to three destinations: one delivered, one retrying with a countdown, one sent by a machine running dh listen after waiting for it.",
+          req: {
+            id: "req_01JE7Q3M8X4T2C",
+            method: "POST",
+            path: "/in/acme-prod/stripe",
+            source: "stripe",
+            size: "2.1 KB",
+            type: "application/json",
+            at: T0,
+          },
+          now: T0 + 30996 + 5 * M - 72 * S,
+          stages: {
+            received: {
+              state: "done",
+              at: T0,
+              said: "POST · 2.1 KB · application/json",
+            },
+            verify: {
+              state: "done",
+              marks: [{ at: T0, ok: true, label: "Verified as Stripe" }],
+              said: "Verified as Stripe",
+            },
+            route: { state: "done", at: T0, said: "Sent to 3 destinations" },
+            deliver: { state: "waiting", said: "2 delivered, 1 retrying" },
+          },
+          lanes: [
+            {
+              name: "api-prod",
+              url: "https://api.acme.io/webhooks/stripe",
+              state: "done",
+              said: "Delivered",
+              steps: [
+                {
+                  k: "att",
+                  id: "att_a1",
+                  n: 1,
+                  at: T0 + 41,
+                  d: 84,
+                  status: 200,
+                },
+              ],
+            },
+            {
+              name: "billing",
+              url: "https://billing.acme.io/hooks",
+              state: "waiting",
+              said: "Retrying · attempt 3 next",
+              steps: [
+                {
+                  k: "att",
+                  id: "att_b1",
+                  n: 1,
+                  at: T0 + 44,
+                  d: 312,
+                  status: 503,
+                },
+                { k: "wait", why: "retry" },
+                {
+                  k: "att",
+                  id: "att_b2",
+                  n: 2,
+                  at: T0 + 30356,
+                  d: 640,
+                  status: 500,
+                },
+                { k: "wait", why: "retry" },
+                { k: "next", at: T0 + 30996 + 5 * M },
+              ],
+            },
+            {
+              name: "kai-laptop",
+              via: "listen",
+              url: "http://localhost:3000/api/stripe",
+              state: "done",
+              said: "Delivered by your machine",
+              steps: [
+                {
+                  k: "wait",
+                  why: "machine",
+                  from: T0,
+                  to: T0 + 4 * M + 12 * S,
+                },
+                {
+                  k: "att",
+                  id: "att_c1",
+                  n: 1,
+                  at: T0 + 4 * M + 12 * S,
+                  d: 38,
+                  status: 200,
+                },
+              ],
+            },
+          ],
+          selected: "att_b2",
+        },
+        {
+          key: "held",
+          label: "Held, then released",
+          note: "The signature did not match, so the webhook was held and answered 401. Forty-one minutes later the right secret was set and it was checked again: verified, released, routed and delivered from that moment.",
+          req: {
+            id: "req_01JE7R0B2N6W5D",
+            method: "POST",
+            path: "/in/acme-prod/stripe",
+            source: "stripe",
+            size: "1.4 KB",
+            type: "application/json",
+            at: T0,
+          },
+          stages: {
+            received: {
+              state: "done",
+              at: T0,
+              said: "POST · 1.4 KB · application/json",
+            },
+            verify: {
+              state: "done",
+              marks: [
+                { at: T0, ok: false, label: "Signature did not match · held" },
+                {
+                  at: T0 + 41 * M + 12 * S,
+                  ok: true,
+                  label: "Checked again · verified, released",
+                },
+              ],
+              said: "Held 41 m, then verified",
+            },
+            route: {
+              state: "done",
+              at: T0 + 41 * M + 12 * S,
+              said: "Sent to 2 destinations",
+            },
+            deliver: { state: "done", said: "Delivered to 2 of 2" },
+          },
+          lanes: [
+            {
+              name: "api-prod",
+              url: "https://api.acme.io/webhooks/stripe",
+              state: "done",
+              said: "Delivered",
+              steps: [
+                {
+                  k: "att",
+                  id: "att_h1",
+                  n: 1,
+                  at: T0 + 41 * M + 12 * S + 30,
+                  d: 91,
+                  status: 200,
+                },
+              ],
+            },
+            {
+              name: "billing",
+              url: "https://billing.acme.io/hooks",
+              state: "done",
+              said: "Delivered",
+              steps: [
+                {
+                  k: "att",
+                  id: "att_h2",
+                  n: 1,
+                  at: T0 + 41 * M + 12 * S + 33,
+                  d: 120,
+                  status: 200,
+                },
+              ],
+            },
+          ],
+          selected: "verify",
+        },
+        {
+          key: "unrouted",
+          label: "Not routed",
+          note: "A source with no verification and no connection. Every stage is still drawn: the idle ones say why, and how to set them up.",
+          req: {
+            id: "req_01JE7S4D7P1Y9F",
+            method: "POST",
+            path: "/in/acme-prod/shopify",
+            source: "shopify",
+            size: "3.8 KB",
+            type: "application/json",
+            at: T0,
+          },
+          stages: {
+            received: {
+              state: "done",
+              at: T0,
+              said: "POST · 3.8 KB · application/json",
+            },
+            verify: { state: "idle", said: "Not set up for shopify" },
+            route: { state: "idle", said: "No connection for shopify" },
+            deliver: { state: "idle", said: "Nothing to deliver" },
+          },
+          lanes: [],
+          selected: "route",
+        },
+        {
+          key: "failed",
+          label: "Failed, then replayed",
+          note: "A destination that timed out on every attempt over a day, so the delivery failed; replayed two days later once it was fixed. A 30-second timeout spans a break, drawn inside its bar.",
+          req: {
+            id: "req_01JE6K9C3F8Q1A",
+            method: "POST",
+            path: "/in/acme-prod/github",
+            source: "github",
+            size: "6.2 KB",
+            type: "application/json",
+            at: T0,
+          },
+          stages: {
+            received: {
+              state: "done",
+              at: T0,
+              said: "POST · 6.2 KB · application/json",
+            },
+            verify: {
+              state: "done",
+              marks: [{ at: T0, ok: true, label: "Verified as GitHub" }],
+              said: "Verified as GitHub",
+            },
+            route: { state: "done", at: T0, said: "Sent to 2 destinations" },
+            deliver: {
+              state: "done",
+              said: "Delivered to 2 of 2, one after a replay",
+            },
+          },
+          lanes: (() => {
+            const waits = [30 * S, 5 * M, 30 * M, 2 * H, 8 * H];
+            const steps = [];
+            let t = T0 + 40;
+            for (let i = 0; i < 6; i++) {
+              steps.push({
+                k: "att",
+                id: `att_f${i + 1}`,
+                n: i + 1,
+                at: t,
+                d: 30 * S,
+                kind: "Timed out",
+              });
+              t += 30 * S;
+              if (i < 5) {
+                steps.push({ k: "wait", why: "retry" });
+                t += waits[i];
+              }
+            }
+            steps.push({ k: "end", label: "Failed after 6 attempts", at: t });
+            const replay = T0 + 2 * D + 3 * H + 14 * M;
+            steps.push({ k: "flag", at: replay, label: "Replayed" });
+            steps.push({
+              k: "att",
+              id: "att_f7",
+              n: 7,
+              at: replay + 25,
+              d: 140,
+              status: 200,
+            });
+            return [
+              {
+                name: "ci",
+                url: "https://ci.acme.io/github",
+                state: "done",
+                said: "Delivered",
+                steps: [
+                  {
+                    k: "att",
+                    id: "att_g1",
+                    n: 1,
+                    at: T0 + 38,
+                    d: 66,
+                    status: 202,
+                  },
+                ],
+              },
+              {
+                name: "deploys",
+                url: "https://deploys.acme.io/hook",
+                state: "done",
+                said: "Delivered after a replay",
+                steps,
+              },
+            ];
+          })(),
+          selected: "att_f6",
+        },
+        {
+          key: "later",
+          label: "Later: filters, transforms",
+          note: "Not part of 8a: how filters and transforms, when they come, take their places in the same pipeline. A connection's own steps go on its lane, before its attempts.",
+          later: true,
+          req: {
+            id: "req_01JE7T8H5K3M2B",
+            method: "POST",
+            path: "/in/acme-prod/stripe",
+            source: "stripe",
+            size: "2.4 KB",
+            type: "application/json",
+            at: T0,
+          },
+          stages: {
+            received: {
+              state: "done",
+              at: T0,
+              said: "POST · 2.4 KB · application/json",
+            },
+            verify: {
+              state: "done",
+              marks: [{ at: T0, ok: true, label: "Verified as Stripe" }],
+              said: "Verified as Stripe",
+            },
+            route: { state: "done", at: T0, said: "Matched 2 connections" },
+            filter: { state: "done", said: "1 passed, 1 skipped" },
+            transform: { state: "done", said: "1 reshaped" },
+            deliver: { state: "done", said: "Delivered to 1 of 1" },
+          },
+          lanes: [
+            {
+              name: "billing",
+              url: "https://billing.acme.io/hooks",
+              state: "done",
+              said: "Delivered",
+              steps: [
+                { k: "chip", ok: true, label: "Filter ✓", at: T0 + 5 },
+                { k: "chip", ok: true, label: "Transform ✓", at: T0 + 30 },
+                {
+                  k: "att",
+                  id: "att_l1",
+                  n: 1,
+                  at: T0 + 90,
+                  d: 77,
+                  status: 200,
+                },
+              ],
+            },
+            {
+              name: "analytics",
+              url: "https://analytics.acme.io/in",
+              state: "idle",
+              said: "Skipped by its filter",
+              steps: [
+                {
+                  k: "chip",
+                  ok: false,
+                  label: "Filter: not checkout.* · skipped",
+                  at: T0 + 5,
+                },
+              ],
+            },
+          ],
+          selected: "att_l1",
+        },
+      ];
+
+      // ---- Attempts' detail -----------------------------------------------
+      function attemptDetail(sc, lane, a) {
+        const responded = a.status != null;
+        const res = responded
+          ? {
+              status: a.status,
+              headers:
+                a.status >= 500
+                  ? [
+                      ["content-type", "application/json"],
+                      ["content-length", "58"],
+                      ["date", "Tue, 01 Dec 2026 12:00:30 GMT"],
+                      ["server", "nginx"],
+                      ["x-request-id", "9f1c2a7e-4b6d"],
+                      ["retry-after", "120"],
+                    ]
+                  : [
+                      ["content-type", "application/json"],
+                      ["content-length", "16"],
+                      ["date", "Tue, 01 Dec 2026 12:00:00 GMT"],
+                      ["x-request-id", "c41d0e2b-77aa"],
+                    ],
+              body:
+                a.status >= 500
+                  ? '{"error":"upstream database unavailable"}'
+                  : '{"received":true}',
+            }
+          : null;
+        const verified = sc.stages.verify.state === "done";
+        const fresh =
+          sc.req.source === "stripe" && verified ? [stripeFresh] : [];
+        return { res, sent: sent(verified, fresh) };
+      }
+
+      // ---- Drawing ------------------------------------------------------
+      let current = SCENARIOS[0];
+      let selected = current.selected;
+      let now = current.now ?? null;
+
+      const mark = (state, text = "") =>
+        `<span class="mark ${state}" aria-hidden="true">${text}</span>`;
+      const glyph = {
+        done: "✓",
+        failed: "✕",
+        waiting: "",
+        idle: "",
+        later: "",
+      };
+
+      function stageList(sc) {
+        const st = sc.stages;
+        const list = [
+          ["received", "Received", st.received],
+          ["verify", "Verify", st.verify],
+          ["route", "Route", st.route],
+          ...(st.filter ? [["filter", "Filter", st.filter]] : []),
+          ...(st.transform ? [["transform", "Transform", st.transform]] : []),
+          ["deliver", "Deliver", st.deliver],
+        ];
+        return list;
+      }
+
+      function pipeline(sc) {
+        return `<section class="card" aria-label="Pipeline"><div class="pipeline">${stageList(
+          sc,
+        )
+          .map(([key, name, s]) => {
+            const failedOnce =
+              key === "verify" &&
+              s.marks?.some((m) => !m.ok) &&
+              s.state !== "failed";
+            const state = failedOnce ? "done" : s.state;
+            return `<div class="stage ${state} ${["filter", "transform"].includes(key) ? "future" : ""}" data-pick="${key === "received" || key === "deliver" ? "" : key}">
+              ${mark(state, glyph[state])}
+              <div><div class="name">${name}${["filter", "transform"].includes(key) ? ' <span class="pill">later</span>' : ""}</div><div class="said">${esc(s.said)}</div></div>
+            </div>`;
+          })
+          .join("")}</div></section>`;
+      }
+
+      function lanePoints(lane) {
+        const pts = [];
+        for (const s of lane.steps) {
+          if (s.k === "att") pts.push(s.at, s.at + s.d);
+          if (s.k === "group") pts.push(s.from, s.to);
+          if (
+            s.k === "next" ||
+            s.k === "flag" ||
+            s.k === "chip" ||
+            s.k === "end"
+          )
+            pts.push(s.at);
+          if (s.k === "wait" && s.from != null) pts.push(s.from, s.to);
+        }
+        return pts;
+      }
+
+      // When the lanes do not fit, a run of three or more attempts that
+      // failed the same way is one bar, the last of the run kept apart.
+      const failedAs = (a) =>
+        a.status != null && a.status < 300 ? null : String(a.status ?? a.kind);
+      function collapseRuns(lane) {
+        const steps = lane.steps,
+          out = [];
+        for (let i = 0; i < steps.length;) {
+          const s = steps[i];
+          if (s.k === "att" && failedAs(s)) {
+            const run = [s];
+            let j = i + 1;
+            while (
+              steps[j]?.k === "wait" &&
+              steps[j].why === "retry" &&
+              steps[j + 1]?.k === "att" &&
+              failedAs(steps[j + 1]) === failedAs(s)
+            ) {
+              run.push(steps[j + 1]);
+              j += 2;
+            }
+            if (run.length >= 3) {
+              const grouped = run.slice(0, -1),
+                lastG = grouped.at(-1);
+              out.push({
+                k: "group",
+                from: grouped[0].at,
+                to: lastG.at + lastG.d,
+                n: grouped.length,
+                label: failedAs(s),
+                ids: grouped.map((a) => a.id),
+              });
+              out.push({ k: "wait", why: "retry" }, run.at(-1));
+              i = j;
+              continue;
+            }
+          }
+          out.push(s);
+          i++;
+        }
+        return { ...lane, steps: out };
+      }
+
+      function timeline(sc) {
+        const st = sc.stages;
+        const base = [sc.req.at];
+        for (const m of st.verify.marks ?? []) base.push(m.at);
+        if (st.route.at) base.push(st.route.at);
+        const room = Math.max(
+          320,
+          Math.min(1120, document.getElementById("page").clientWidth) -
+            40 -
+            200 -
+            240,
+        );
+        let lanes = sc.lanes;
+        let pts = [...base, ...lanes.flatMap(lanePoints)];
+        let ax = axis(pts, room);
+        if (ax.width > room) {
+          lanes = lanes.map(collapseRuns);
+          pts = [...base, ...lanes.flatMap(lanePoints)];
+          ax = axis(pts, room);
+        }
+        const W = ax.width + 210;
+        const breaks = ax.breaks
+          .map((b) => `<div class="brk" style="left:${b.x}px"></div>`)
+          .join("");
+
+        // A moment's clock on the first line, where there is room for it;
+        // each break's length on the second, inside the break.
+        let free = -Infinity;
+        const ticks =
+          ax.resumes
+            .map((r, i) => {
+              const label =
+                i === 0 || day(r.t) !== day(ax.resumes[i - 1].t)
+                  ? `${day(r.t)} ${clock(r.t)}`
+                  : clock(r.t);
+              if (r.x < free) return "";
+              free = r.x + label.length * 6.8 + 10;
+              return `<span class="t" style="left:${r.x}px">${label}</span>`;
+            })
+            .join("") +
+          ax.breaks
+            .map(
+              (b) =>
+                `<span class="brk-label" style="left:${b.x}px;top:22px">${b.label}</span>`,
+            )
+            .join("");
+
+        const row = (key, label, sub, state, content, selectable = true) => `
+          <div class="tl-label ${state === "idle" ? "idle" : ""} ${selected === key ? "tl-row-sel" : ""}" ${selectable ? `data-pick="${key}" style="cursor:pointer"` : ""}>
+            <div class="n">${mark(state, glyph[state])}${label}</div><div class="s">${sub}</div>
+          </div>
+          <div class="tl-track ${selected === key ? "tl-row-sel" : ""}" style="width:${W}px" ${selectable ? `data-pick="${key}"` : ""}>${breaks}${content}</div>`;
+
+        const dotAt = (t, cls, label) =>
+          `<span class="dot ${cls}" style="left:${ax.x(t)}px"></span><span class="dot-label" style="left:${ax.x(t)}px">${esc(label)}</span>`;
+
+        let html = `<div class="tl"><div class="tl-grid" style="grid-template-columns:200px ${W}px">`;
+        html += `<div></div><div class="tl-axis" style="width:${W}px">${ticks}</div>`;
+
+        html += row(
+          "received",
+          "Received",
+          esc(`${sc.req.method} · ${sc.req.size}`),
+          "done",
+          dotAt(sc.req.at, "done", clock(sc.req.at, true)),
+          false,
+        );
+
+        // Verify
+        const v = st.verify;
+        const vState =
+          v.state === "idle"
+            ? "idle"
+            : v.marks.some((m) => !m.ok) && !v.marks.at(-1).ok
+              ? "failed"
+              : "done";
+        const vContent =
+          v.state === "idle"
+            ? `<span class="dot-label" style="left:0;margin-left:0">Not verified: <code>${sc.req.source}</code> does not verify its webhooks · <a href="#">Set up verification</a></span>`
+            : v.marks
+                .map((m, i) => {
+                  const last = i === v.marks.length - 1;
+                  return `<span class="dot ${m.ok ? "done" : "failed"}" style="left:${ax.x(m.at)}px"></span>${last ? `<span class="dot-label" style="left:${ax.x(m.at)}px">${esc(m.label)}</span>` : `<span class="wait-label" style="left:${ax.x(m.at) - 4}px;top:calc(50% + 8px);color:var(--destructive)">${esc(m.label)}</span>`}`;
+                })
+                .join("") +
+              (v.marks.length > 1
+                ? `<span class="wait" style="left:${ax.x(v.marks[0].at) + 6}px;width:${ax.x(v.marks[1].at) - ax.x(v.marks[0].at) - 12}px"></span>`
+                : "");
+        html += row("verify", "Verify", esc(v.said), vState, vContent);
+
+        // Route
+        const r = st.route;
+        const rContent =
+          r.state === "idle"
+            ? `<span class="dot-label" style="left:0;margin-left:0">No connection sends <code>${sc.req.source}</code> anywhere · <a href="#">See connections</a></span>`
+            : dotAt(r.at, "done", r.said);
+        html += row("route", "Route", esc(r.said), r.state, rContent);
+
+        if (lanes.length) {
+          html += `<div class="lanehead">Deliver · ${esc(st.deliver.said)}</div>`;
+          for (const lane of lanes) {
+            let c = "";
+            let prevEnd = null;
+            const steps = lane.steps;
+            for (let i = 0; i < steps.length; i++) {
+              const s = steps[i];
+              if (s.k === "att") {
+                const x0 = ax.x(s.at),
+                  x1 = ax.x(s.at + s.d);
+                const ok = s.status != null && s.status < 300;
+                const label =
+                  s.status != null ? `${s.status} · ${dur(s.d)}` : `${s.kind}`;
+                c += `<span class="att ${ok ? "ok" : "bad"} ${selected === s.id ? "sel" : ""}" data-pick="${s.id}" style="left:${x0}px;width:${Math.max(6, x1 - x0)}px" title="Attempt ${s.n}"></span>`;
+                for (const b of ax.breaks)
+                  if (b.x >= x0 && b.x + BREAK <= x1)
+                    c += `<span class="cut" style="left:${b.x + BREAK / 2 - 3}px"></span>`;
+                const nextStep = steps[i + 1];
+                if (nextStep?.k !== "wait")
+                  c += `<span class="att-label ${ok ? "ok" : "bad"}" style="left:${Math.max(x1, x0 + 6) + 6}px">${label}</span>`;
+                prevEnd = s.at + s.d;
+              } else if (s.k === "group") {
+                const x0 = ax.x(s.from),
+                  x1 = ax.x(s.to);
+                c += `<span class="att bad group ${s.ids.includes(selected) ? "sel" : ""}" data-pick="${s.ids[0]}" style="left:${x0}px;width:${Math.max(6, x1 - x0)}px" title="Attempts ${s.n}"></span>`;
+                prevEnd = s.to;
+              } else if (s.k === "wait") {
+                const from = s.from ?? prevEnd;
+                const nextT =
+                  s.to ?? steps.slice(i + 1).find((n) => n.at != null)?.at;
+                const x0 = ax.x(from),
+                  x1 = ax.x(nextT);
+                const before = steps[i - 1];
+                const beforeAt =
+                  before?.k === "att"
+                    ? before.at
+                    : before?.k === "group"
+                      ? before.from
+                      : null;
+                const outcome =
+                  before?.k === "att"
+                    ? `${before.status ?? before.kind} · `
+                    : before?.k === "group"
+                      ? `${before.label} ×${before.n} · `
+                      : "";
+                const space = x1 - (beforeAt != null ? ax.x(beforeAt) : x0);
+                const long =
+                  s.why === "retry"
+                    ? `${outcome}retry after ${dur(nextT - from)}`
+                    : "";
+                const words =
+                  s.why === "retry"
+                    ? long.length * 6 < space
+                      ? long
+                      : outcome.replace(/ · $/, "")
+                    : s.why === "machine"
+                      ? `waiting for your machine · ${dur(nextT - from)}`
+                      : `paused · ${dur(nextT - from)}`;
+                c += `<span class="wait" style="left:${x0 + 4}px;width:${Math.max(0, x1 - x0 - 8)}px"></span>`;
+                c += `<span class="wait-label" style="left:${(beforeAt != null ? ax.x(beforeAt) : x0) + 2}px;${outcome ? "color:var(--destructive)" : ""}">${words}</span>`;
+              } else if (s.k === "next") {
+                const x = ax.x(s.at);
+                c += `<span class="att next" style="left:${x}px;width:22px"></span>`;
+                c += `<span class="att-label" style="left:${x + 28}px;color:var(--muted-foreground)" id="countdown" data-at="${s.at}">next attempt in ${dur(s.at - now)}</span>`;
+              } else if (s.k === "end") {
+                const x = ax.x(s.at);
+                c += `<span class="flag" style="left:${x}px;border-color:var(--destructive)"></span>`;
+              } else if (s.k === "flag") {
+                const x = ax.x(s.at);
+                c += `<span class="flag" style="left:${x}px"></span><span class="flag-label" style="left:${x}px">${esc(s.label)}</span>`;
+              } else if (s.k === "chip") {
+                c += `<span class="chip ${s.ok ? "ok" : "no"}" style="left:${ax.x(s.at)}px">${esc(s.label)}</span>`;
+              }
+            }
+            const sub = `${lane.via === "listen" ? "dh listen · " : ""}${esc(lane.url.replace(/^https?:\/\//, ""))}`;
+            const state = lane.state;
+            html += row(
+              `lane:${lane.name}`,
+              `${esc(lane.name)}`,
+              sub,
+              state,
+              c,
+              false,
+            );
+          }
+        } else {
+          html += `<div class="lanehead">Deliver · ${esc(st.deliver.said)}</div><div class="tl-label idle"><div class="n">${mark("idle")}Nothing to deliver</div></div><div class="tl-track" style="width:${W}px"><span class="dot-label" style="left:0;margin-left:0;color:var(--faint-foreground)">A webhook is delivered once a connection routes its source.</span></div>`;
+        }
+        html += `</div></div>`;
+        html += `<div class="tl-legend"><span><i style="background:var(--success)"></i>Delivered</span><span><i style="background:var(--destructive)"></i>Failed attempt</span><span><i style="border:1.5px dashed var(--faint-foreground)"></i>Next attempt</span><span><i style="background:repeating-linear-gradient(135deg,transparent 0 3px,var(--input) 3px 4px)"></i>Time folded: over a second, drawn the same width</span></div>`;
+        return html;
+      }
+
+      function phoneList(sc) {
+        const st = sc.stages;
+        const items = [];
+        const li = (gap, text) =>
+          `<li><span class="gap">${gap}</span><span>${text}</span></li>`;
+        let out = `<div class="phone-list"><ol>`;
+        out += `<div class="lane"><ol>${li(clock(sc.req.at), `Received · ${sc.req.method} · ${sc.req.size}`)}`;
+        if (st.verify.state === "idle")
+          out += li(
+            "",
+            `<span class="faint">Not verified: <code>${sc.req.source}</code> does not verify</span>`,
+          );
+        else
+          st.verify.marks.forEach(
+            (m, i) =>
+              (out += li(
+                i
+                  ? `+${dur(m.at - st.verify.marks[i - 1].at)}`
+                  : `+${dur(m.at - sc.req.at)}`,
+                `${m.ok ? "✓" : "✕"} ${esc(m.label)}`,
+              )),
+          );
+        out +=
+          st.route.state === "idle"
+            ? li(
+                "",
+                `<span class="faint">No connection for <code>${sc.req.source}</code></span>`,
+              )
+            : li("", `Routed · ${esc(st.route.said)}`);
+        out += `</ol></div>`;
+        for (const lane of sc.lanes) {
+          out += `<div class="lane"><div class="n">${mark(lane.state, glyph[lane.state])}${esc(lane.name)} <span class="muted" style="font-weight:400;font-size:12px">${esc(lane.said)}</span></div><ol>`;
+          let prev = st.route.at ?? sc.req.at;
+          for (const s of lane.steps) {
+            if (s.k === "att") {
+              out += li(
+                `+${dur(s.at - prev)}`,
+                `Attempt ${s.n} · ${s.status ?? s.kind} · ${dur(s.d)}`,
+              );
+              prev = s.at + s.d;
+            }
+            if (s.k === "next")
+              out += li(
+                `in ${dur(s.at - now)}`,
+                `<span class="muted">Next attempt</span>`,
+              );
+            if (s.k === "flag") {
+              out += li(
+                `+${dur(s.at - prev)}`,
+                `<span style="color:var(--link)">${esc(s.label)}</span>`,
+              );
+              prev = s.at;
+            }
+            if (s.k === "end")
+              out += li(
+                "",
+                `<span style="color:var(--destructive)">${esc(s.label)}</span>`,
+              );
+            if (s.k === "chip") out += li("", esc(s.label));
+            if (s.k === "wait" && s.why === "machine") {
+              out += li(
+                `${dur(s.to - s.from)}`,
+                `<span class="muted">Waiting for your machine</span>`,
+              );
+            }
+          }
+          out += `</ol></div>`;
+        }
+        return out + `</ol></div>`;
+      }
+
+      function findAttempt(sc, id) {
+        for (const lane of sc.lanes)
+          for (const s of lane.steps)
+            if (s.k === "att" && s.id === id) return { lane, a: s };
+        return null;
+      }
+
+      function detail(sc) {
+        if (selected === "verify") return verifyDetail(sc);
+        if (selected === "route") return routeDetail(sc);
+        const found = findAttempt(sc, selected);
+        if (!found) return "";
+        const { lane, a } = found;
+        const d = attemptDetail(sc, lane, a);
+        const total = lane.steps.filter((s) => s.k === "att").length;
+        const outcome =
+          a.status != null
+            ? `<span style="color:${a.status < 300 ? "var(--success)" : "var(--destructive)"}">${a.status}</span>`
+            : `<span style="color:var(--destructive)">${a.kind}</span>`;
+        const resp = d.res
+          ? `<table class="hdrs">${d.res.headers.map(([n, v]) => `<tr><td>${n}</td><td>${esc(v)}</td></tr>`).join("")}</table><pre class="body">${esc(d.res.body)}</pre>`
+          : `<p class="muted" style="margin:0">No response: the destination did not answer within 30 s, so the attempt was ended.</p>`;
+        const sentRows = d.sent
+          .map(
+            ([n, v]) =>
+              `<tr><td>${n}</td><td>${typeof v === "string" ? esc(v) : `<span class="sig">${v.sig}</span>`}</td></tr>`,
+          )
+          .join("");
+        return `<section class="card">
+          <header>Attempt ${a.n} of ${total} to <span class="mono">${esc(lane.name)}</span> <span class="muted">· ${outcome} · ${dur(a.d)} · ${clock(a.at, true)}</span>
+            <span style="margin-left:auto;display:flex;gap:8px"><button class="btn">Replay</button></span></header>
+          <div class="detail-grid">
+            <div>
+              <h3>Response</h3>
+              <dl class="kv" style="margin-bottom:10px"><dt>Sent to</dt><dd class="mono">${esc(lane.url)}</dd><dt>Started</dt><dd>${day(a.at)} ${clock(a.at, true)}</dd><dt>Took</dt><dd>${dur(a.d)}</dd></dl>
+              ${resp}
+            </div>
+            <div>
+              <h3>What we added</h3>
+              <table class="hdrs">${sentRows}</table>
+              <p class="hint">The other 11 headers were forwarded as the sender sent them: <a href="#">see them under Headers</a>. A signature's value is never shown.</p>
+            </div>
+          </div>
+        </section>`;
+      }
+
+      function verifyDetail(sc) {
+        const v = sc.stages.verify;
+        if (v.state === "idle") return "";
+        const checks = v.marks
+          .map((m, i) => {
+            const ok = m.ok;
+            const steps = ok
+              ? [
+                  ["ok", "Found <code>stripe-signature</code>"],
+                  [
+                    "ok",
+                    `Signed at ${clock(sc.req.at)}, within 5 minutes of arriving`,
+                  ],
+                  [
+                    "ok",
+                    "A <code>v1</code> signature matches the secret ending <code>7b21</code>",
+                  ],
+                ]
+              : [
+                  ["ok", "Found <code>stripe-signature</code>"],
+                  [
+                    "ok",
+                    `Signed at ${clock(sc.req.at)}, within 5 minutes of arriving`,
+                  ],
+                  [
+                    "no",
+                    "No <code>v1</code> signature matches the secret ending <code>a3f9</code>",
+                  ],
+                ];
+            return `<div class="check">
+            <div class="head">${mark(ok ? "done" : "failed", ok ? "✓" : "✕")}<strong style="font-weight:500">${i === 0 ? "Checked on arrival" : "Checked again"}</strong> <span class="muted">${day(m.at)} ${clock(m.at)} · Stripe · enforce</span></div>
+            <ul class="steps">${steps.map(([k, t]) => `<li><span class="${k}">${k === "ok" ? "✓" : "✕"}</span><span>${t}</span></li>`).join("")}</ul>
+            <p class="hint">${ok ? (i ? "Released: routed and delivered from this moment. Its timestamp was read against when it arrived." : "Verified.") : "Held: answered 401 and not delivered. Stripe shows a different signing secret for each endpoint; this one is usually the wrong one."}</p>
+          </div>`;
+          })
+          .join("");
+        return `<section class="card"><header>Verify <span class="muted">· ${esc(v.said)}</span>
+          <span style="margin-left:auto;display:flex;gap:8px"><button class="btn">Set secret</button><button class="btn">Check again</button></span></header>
+          <div style="padding:12px 14px">${checks}</div></section>`;
+      }
+
+      function routeDetail(sc) {
+        const r = sc.stages.route;
+        if (r.state === "idle") {
+          return `<section class="card"><header>Route <span class="muted">· not routed</span></header>
+            <div style="padding:12px 14px;font-size:13px">
+              <p style="margin:0 0 8px">No connection sends <code>${sc.req.source}</code> anywhere, so this webhook was stored and delivered nowhere.</p>
+              <p class="muted" style="margin:0 0 10px">Connect it to a destination and replay this request: it is delivered as if it had just arrived.</p>
+              <div style="display:flex;gap:8px"><button class="btn primary">See connections</button><button class="btn">Replay</button></div>
+            </div></section>`;
+        }
+        return `<section class="card"><header>Route <span class="muted">· ${esc(r.said)}</span></header>
+          <div style="padding:12px 14px"><dl class="kv">${sc.lanes.map((l) => `<dt>${esc(l.name)}</dt><dd class="mono">${esc(l.url)}</dd>`).join("")}</dl></div></section>`;
+      }
+
+      function bodyCard(sc) {
+        return `<section class="card bodycard"><div class="tabs2"><span class="on">Body</span><span>Headers</span></div>
+<pre>{
+  <span class="k">"id"</span>: <span class="s">"evt_1QbX8mGv3K"</span>,
+  <span class="k">"type"</span>: <span class="s">"invoice.paid"</span>,
+  <span class="k">"created"</span>: <span class="nmb">1764590400</span>,
+  <span class="k">"data"</span>: { <span class="k">"object"</span>: { <span class="k">"amount_paid"</span>: <span class="nmb">4900</span>, <span class="k">"currency"</span>: <span class="s">"gbp"</span> } }
+}</pre></section>`;
+      }
+
+      function render() {
+        const sc = current;
+        const r = sc.req;
+        document.getElementById("addr").textContent =
+          `/app/env/env_01JD…/requests/${r.id}` +
+          (selected
+            ? `?${selected.startsWith("att_") ? "attempt" : "step"}=${selected}`
+            : "");
+        document.getElementById("scenario-note").textContent = sc.note;
+        document.getElementById("page").innerHTML = `
+          <div class="crumbs"><a href="#">Requests</a> / ${r.id}</div>
+          <div class="title">
+            <h1 class="mono" style="font-size:18px">${r.id}</h1>
+            <span class="pill">${esc(r.source)}</span>
+            ${sc.later ? '<span class="pill" style="color:var(--link);border-color:var(--link)">illustration: not in 8a</span>' : ""}
+            <span class="actions"><button class="btn">Copy as cURL</button><button class="btn">Replay</button></span>
+            <div class="meta"><span class="mono">${r.method} ${esc(r.path)}</span><span>${day(r.at)} ${clock(r.at, true)} UTC</span><span>${r.size}</span><span>${r.type}</span></div>
+          </div>
+          ${pipeline(sc)}
+          <section class="card" aria-label="Timeline"><header>Timeline <span class="muted">· choose a stage or an attempt</span>${sc.now ? '<span class="pill" style="margin-left:auto"><span class="mark done" style="width:7px;height:7px;margin:0"></span>Live</span>' : ""}</header>
+            ${timeline(sc)}${phoneList(sc)}
+          </section>
+          ${detail(sc)}
+          ${bodyCard(sc)}`;
+        for (const el of document.querySelectorAll("[data-pick]")) {
+          const key = el.getAttribute("data-pick");
+          if (!key) continue;
+          el.addEventListener("click", (e) => {
+            e.stopPropagation();
+            selected = key;
+            render();
+          });
+        }
+      }
+
+      // ---- The mockup's controls ----------------------------------------
+      const bar = document.getElementById("scenarios");
+      bar.innerHTML = SCENARIOS.map(
+        (s) =>
+          `<button type="button" data-s="${s.key}" aria-pressed="${s === current}">${s.label}</button>`,
+      ).join(" ");
+      bar.addEventListener("click", (e) => {
+        const key = e.target.closest("button")?.dataset.s;
+        if (!key) return;
+        current = SCENARIOS.find((s) => s.key === key);
+        selected = current.selected;
+        now = current.now ?? null;
+        for (const b of bar.querySelectorAll("button"))
+          b.setAttribute("aria-pressed", String(b.dataset.s === key));
+        render();
+      });
+      const modeBtn = document.getElementById("mode");
+      modeBtn.addEventListener("click", () => {
+        const root = document.documentElement;
+        const dark =
+          root.dataset.mode === "dark" ||
+          (!root.dataset.mode &&
+            matchMedia("(prefers-color-scheme: dark)").matches);
+        root.dataset.mode = dark ? "light" : "dark";
+        modeBtn.textContent = dark ? "Dark" : "Light";
+      });
+      setInterval(() => {
+        if (now == null) return;
+        now += S;
+        const el = document.getElementById("countdown");
+        if (el)
+          el.textContent = `next attempt in ${dur(Math.max(0, Number(el.dataset.at) - now))}`;
+      }, S);
+      addEventListener("resize", () => render());
+      render();
+    </script>
+  </body>
+</html>
