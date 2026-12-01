@@ -286,7 +286,11 @@ journey(
     yield* gap(() => expect(page.count).toBe(1));
   }),
   {
-    concurrent: true,
+    // Not concurrent: the local queue sends one batch at a time, but starts
+    // a second beside it once ten messages wait. The file's concurrent
+    // journeys retry once a second, and can fill that backlog while this
+    // one's batch waits on the hanging destination, so the prompt delivery
+    // would go out in a second batch and say nothing of the dispatcher.
     failing:
       "while a delivery waits on a destination that does not answer, the dispatcher takes no other batch: the other destination is sent its webhook only when the first gives up, four seconds later",
   },

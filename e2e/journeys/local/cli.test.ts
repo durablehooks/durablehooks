@@ -42,7 +42,7 @@ const subcommandsIn = (help: string): ReadonlyArray<string> => {
   const section = help.split(/^SUBCOMMANDS$/m)[1] ?? "";
   return section
     .split("\n")
-    .map((line) => /^ {2}([a-z]+)/.exec(line)?.[1])
+    .map((line) => /^ {2}([a-z][a-z-]*)/.exec(line)?.[1])
     .filter((name): name is string => name !== undefined);
 };
 
@@ -209,6 +209,7 @@ journey(
       "tail",
       "requests",
       "deliveries",
+      "issues",
       "activity",
       "apply",
       "routing",
@@ -220,6 +221,7 @@ journey(
       "environments",
       "keys",
       "secrets",
+      "alerts",
       "listen",
       "listener",
     ]);
