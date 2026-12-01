@@ -1,9 +1,10 @@
 /**
- * One request, for its own screen: what arrived, which never changes, and
- * its deliveries, which do until each is settled.
+ * One request, for its own screen: what arrived, which never changes, its
+ * verdict, which changes when it is checked again, and its deliveries,
+ * which do until each is settled.
  */
 import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
-import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
+import { RequestDetail } from "@durablehooks/api/Verdicts";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Query } from "@effect/ui";
@@ -12,18 +13,23 @@ import { AsyncResult } from "effect/reactivity";
 import { DashboardApi } from "../services/DashboardApi.ts";
 import * as Failure from "../services/Failure.ts";
 import * as WatchRules from "../domain/WatchRules.ts";
-import { DeliveriesTag } from "./tags.ts";
+import { DeliveriesTag, VerificationTag } from "./tags.ts";
 
 const args = { environmentId: EnvironmentId, requestId: RequestId };
 
-/** One request, with its headers and body. It never changes. */
+/**
+ * One request, with its headers, body and verdict. What arrived never
+ * changes; its verdict does when it is checked again, so it is read again
+ * then (`VerificationTag`), and only then.
+ */
 export class GetRequest extends Query.Service<GetRequest>()(
   "requests/GetRequest",
   {
     args,
-    success: ReceivedRequest,
+    success: RequestDetail,
     error: Failure.Failure,
     staleTime: "Infinity",
+    tags: [VerificationTag],
   },
 ) {
   static readonly layer = this.toLayer(

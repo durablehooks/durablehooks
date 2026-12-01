@@ -36,7 +36,10 @@ import {
 } from "../../src/app/pages/EnvironmentPage.ts";
 import { CountDeliveries } from "../../src/app/queries/CountDeliveries.ts";
 import { GetPresence } from "../../src/app/queries/GetPresence.ts";
+import { GetRequest } from "../../src/app/queries/GetRequest.ts";
 import { GetRouting } from "../../src/app/queries/GetRouting.ts";
+import { GetSources } from "../../src/app/queries/GetSources.ts";
+import { ListSecrets } from "../../src/app/queries/ListSecrets.ts";
 import { ListPlaces } from "../../src/app/queries/ListPlaces.ts";
 import { ListRequests } from "../../src/app/queries/ListRequests.ts";
 import { AppRoute } from "../../src/app/routes.ts";
@@ -76,6 +79,22 @@ describe("EnvironmentPage", () => {
     });
 
   const none = { count: 0, more: false };
+
+  it.effect("shows a source's screen under the Connections tab", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(EnvironmentPageNoDeps, {
+        route: AppRoute.Source({ params: { environmentId, source: "stripe" } }),
+        viewer: signedIn,
+        now,
+      });
+      s.loaded("addresses", addresses)
+        .loaded("places", places)
+        .loaded("failed", { count: 0, more: false });
+      s.expect(
+        HtmlLocator.role("link", { name: "Connections" }),
+      ).toHaveAttribute("aria-current", "page");
+    }),
+  );
 
   it.effect("counts the deliveries failed now beside the Deliveries tab", () =>
     Effect.gen(function* () {
@@ -423,6 +442,7 @@ describe("EnvironmentPage, watching the environment", () => {
             deliveries: true,
             routing: false,
             presence: false,
+            verification: false,
           }),
         )
         .expectExact(ReadAgain);
@@ -432,6 +452,7 @@ describe("EnvironmentPage, watching the environment", () => {
         deliveries: true,
         routing: false,
         presence: false,
+        verification: false,
       });
       const list = { environmentId, since: "24h" } as const;
       expect(Query.invalidatesEntry(deliveries, ListRequests, list)).toBe(true);
@@ -458,6 +479,7 @@ describe("EnvironmentPage, watching the environment", () => {
             deliveries: false,
             routing: true,
             presence: false,
+            verification: false,
           }),
         )
         .expectExact(ReadAgain);
@@ -468,6 +490,43 @@ describe("EnvironmentPage, watching the environment", () => {
       expect(Query.invalidatesEntry(routing, ListRequests, list)).toBe(false);
       story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
     }),
+  );
+
+  it.effect(
+    "reads what verification says again when a secret changes or a request is checked again",
+    () =>
+      Effect.gen(function* () {
+        const story = yield* open(Viewer.Local());
+        story.loaded("addresses", addresses).loaded("failed", none);
+        story
+          .subscription(
+            watch,
+            EnvironmentPageMessage.HeardChanges({
+              deliveries: false,
+              routing: false,
+              presence: false,
+              verification: true,
+            }),
+          )
+          .expectExact(ReadAgain);
+        const read = story.pending[0]!.command;
+        expect(
+          Query.invalidatesEntry(read, GetSources, { environmentId }),
+        ).toBe(true);
+        expect(
+          Query.invalidatesEntry(read, ListSecrets, { environmentId }),
+        ).toBe(true);
+        expect(
+          Query.invalidatesEntry(read, GetRequest, {
+            environmentId,
+            requestId: requestId(1),
+          }),
+        ).toBe(true);
+        expect(
+          Query.invalidatesEntry(read, GetRouting, { environmentId }),
+        ).toBe(false);
+        story.resolve(ReadAgain, EnvironmentPageMessage.FinishedReading());
+      }),
   );
 
   it.effect(
@@ -484,6 +543,7 @@ describe("EnvironmentPage, watching the environment", () => {
               deliveries: false,
               routing: false,
               presence: true,
+              verification: false,
             }),
           )
           .expectExact(ReadAgain);
@@ -520,6 +580,7 @@ describe("EnvironmentPage, watching the environment", () => {
             deliveries,
             routing,
             presence: false,
+            verification: false,
           });
 
         story.subscription(watch, heard(true, false)).expectExact(ReadAgain);
@@ -534,6 +595,7 @@ describe("EnvironmentPage, watching the environment", () => {
             deliveries: false,
             routing: true,
             presence: false,
+            verification: false,
           }),
         );
         expect(story.pending).toHaveLength(1);
@@ -541,6 +603,7 @@ describe("EnvironmentPage, watching the environment", () => {
           deliveries: true,
           routing: true,
           presence: false,
+          verification: false,
         });
 
         // The first has landed: what waited is read, and nothing waits.
@@ -551,10 +614,16 @@ describe("EnvironmentPage, watching the environment", () => {
           deliveries: true,
           routing: true,
           presence: false,
+          verification: false,
         });
         expect(story.model).toMatchObject({
           reading: true,
-          owed: { deliveries: false, routing: false, presence: false },
+          owed: {
+            deliveries: false,
+            routing: false,
+            presence: false,
+            verification: false,
+          },
         });
 
         // That one lands with nothing asked for meanwhile: it is idle, and

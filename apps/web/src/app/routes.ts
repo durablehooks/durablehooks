@@ -12,6 +12,7 @@ import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Window } from "@durablehooks/delivery/domain/Stats";
+import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Route } from "@effect/ui";
 import { Effect, Schema } from "effect";
@@ -53,6 +54,8 @@ export const AppRoute = Route.union({
     search: {
       source: Schema.optional(Schema.String),
       deliveries: Schema.optional(DeliveriesFilter),
+      /** By verdict: verified, failed (held or delivered anyway), not checked. */
+      verification: Schema.optional(VerificationFilter),
       since: anyTime,
       before: Schema.optional(RequestId),
     },
@@ -71,6 +74,13 @@ export const AppRoute = Route.union({
   }),
   Connections: Route.make("/env/:environmentId/connections", {
     params: environment,
+  }),
+  /**
+   * One source: how its provider is connected, its secret, test events,
+   * and what it has held. Opened from Connections, and shown under it.
+   */
+  Source: Route.make("/env/:environmentId/sources/:source", {
+    params: { ...environment, source: Schema.String },
   }),
   Settings: Route.make("/env/:environmentId/settings", {
     params: environment,
@@ -91,6 +101,7 @@ export const EnvironmentRoute = AppRoute.subset([
   "Request",
   "Deliveries",
   "Connections",
+  "Source",
   "Settings",
 ]);
 export type EnvironmentRoute = typeof EnvironmentRoute.Type;

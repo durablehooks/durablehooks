@@ -205,6 +205,45 @@ signatures until the old one ends.
 A secret is read from its form on submit as `Schema.Redacted`, shown with
 `restore: false`, and is in no Model, message, prop or address.
 
+Built in slice 6, as above, and:
+
+- **Requests.** The mark is a badge beside the path: Verified, Held, or
+  "Failed, delivered" under report mode, and Test for a test event. A
+  held row's deliveries say "Not delivered", never "Not routed". The
+  filter is **Verification** (Any, Verified, Failed, Not checked), the
+  API's own three, in the address as `verification`.
+- **A request.** The card names what the check was made as, and on a
+  failure says the reason in the signatures context's own sentence, the
+  preset's hint apart, and "What to do" (`domain/Verdict.ts`). **Set
+  secret** leads to the source's screen, and is offered only for the two
+  reasons a secret puts right (`NoSecret`, `NoMatch`). **Check again** is
+  offered only while the request is held; what it did is said in the
+  endpoint's four outcomes until the page is left. A held request has no
+  Replay button. Under it, the commands: `dh requests verify <id>`, and
+  `dh verify --as <preset> --secret-env <SOURCE>_SECRET --at <arrival>
+-H ... -d @body.json`, to try a secret on the machine before setting it.
+- **A source** has its own screen, under the Connections tab. Its
+  secret's form rolls once one is set, with how long the old one stays
+  accepted (none, an hour, a day, seven days). **Check N again** runs the
+  bulk endpoint a batch at a time and says the batches' sum in one line,
+  as `dh requests verify --failed` does. Its last failures are the five
+  newest, with **See all** to the Requests list narrowed to the source and
+  `verification=failed`. Report mode is a banner with the line that
+  enforces. A source that does not verify is offered a sample test event
+  (unsigned, with no fault), and no secret form unless one is set.
+- **Connections**: a destination's row also says which sources send it,
+  and, folded, what its deliveries carry (ours; `x-durablehooks-verified`
+  where a source verifies; a provider's signature made fresh). "Verify
+  in your code" is one card under the destinations, with Node.js, Python,
+  Go and Ruby on the Standard Webhooks project's own libraries, and the
+  HMAC by hand in Node; the variable is `DURABLEHOOKS_SIGNING_SECRET`.
+- **Overview**: the Held figure shows where a source verifies or anything
+  was held, with how many are held now. The chart counts deliveries, so it
+  draws no held webhook; a bar's words name them.
+- Every command is written for the environment shown: `--local` (and
+  `-e` for any but the stack's own) with sign-in off, `-e <id>` signed in
+  (`domain/SignatureCommands.ts`).
+
 ## Design
 
 ### Words

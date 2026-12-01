@@ -7,7 +7,7 @@ import { describe, expect } from "bun:test";
 import { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import { Attempt, Responded } from "@durablehooks/delivery/domain/Attempt";
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
-import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
+import { RequestDetail } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
 import { Router } from "@effect/ui";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
@@ -29,6 +29,7 @@ import {
   now,
   requestId,
   routing,
+  sources,
 } from "./fixtures.ts";
 
 const params = { environmentId };
@@ -43,7 +44,9 @@ describe("OverviewPage", () => {
       ingest,
       freshness: "live",
       local: null,
-    });
+    }).pipe(
+      Effect.tap((s) => Effect.sync(() => s.loaded("sources", sources()))),
+    );
 
   it.effect("sums up the window: received, delivered, failed, response", () =>
     Effect.gen(function* () {
@@ -217,7 +220,7 @@ describe("DeliveriesPage", () => {
 });
 
 describe("RequestPage", () => {
-  const received = new ReceivedRequest({
+  const received = new RequestDetail({
     id: requestId(1),
     environmentId,
     receivedAt: DateTime.makeUnsafe("2026-11-27T08:55:08Z"),
@@ -252,6 +255,7 @@ describe("RequestPage", () => {
       }),
       now,
       ingest,
+      local: false,
     });
 
   it.effect(
@@ -320,7 +324,11 @@ describe("ConnectionsPage", () => {
       now,
       ingest,
       local,
-    });
+    }).pipe(
+      Effect.tap((s) =>
+        Effect.sync(() => s.loaded("sources", sources()).loaded("secrets", [])),
+      ),
+    );
 
   it.effect(
     "shows where each source is sent, and the address it is sent to",

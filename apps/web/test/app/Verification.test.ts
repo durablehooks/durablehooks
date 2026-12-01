@@ -1,0 +1,607 @@
+/**
+ * What the dashboard says of verification, as plain functions: a
+ * verdict's mark and sentence, each step of a check, why one failed and
+ * what to do, what checking again did, a source's state and steps, and
+ * every command it prints, in tables.
+ */
+import { describe, expect, test } from "bun:test";
+import { Redacted } from "effect";
+import * as CheckAgain from "../../src/app/domain/CheckAgain.ts";
+import { keepOf } from "../../src/app/domain/Rolling.ts";
+import * as SignatureCommands from "../../src/app/domain/SignatureCommands.ts";
+import * as SourceSetup from "../../src/app/domain/SourceSetup.ts";
+import * as Verdict from "../../src/app/domain/Verdict.ts";
+import * as VerifySnippets from "../../src/app/domain/VerifySnippets.ts";
+import * as Failure from "../../src/app/services/Failure.ts";
+import { now, requestId, source, sourceSecret } from "./fixtures.ts";
+import {
+  checkedAgain,
+  failures,
+  passed,
+  previous,
+  verdict,
+} from "./verdicts.ts";
+
+describe("a verdict's mark", () => {
+  test.each([
+    ["not checked", null, null],
+    ["verified", { status: "verified", mode: "enforce" }, "verified"],
+    ["failed under enforce", { status: "failed", mode: "enforce" }, "held"],
+    ["failed under report", { status: "failed", mode: "report" }, "delivered"],
+  ] as const)("%s", (_, verification, mark) => {
+    expect(Verdict.markOf(verification)).toBe(mark);
+  });
+});
+
+describe("the sentence a Verification card leads with", () => {
+  test.each([
+    [
+      "verified with the current secret",
+      verdict(passed()),
+      "Verified as Stripe, with the secret ending 9f2c.",
+    ],
+    [
+      "verified with the previous secret, while it is rolled",
+      verdict(passed(previous)),
+      "Verified as Stripe, with the previous secret ending 1a2b, still accepted while the secret is rolled.",
+    ],
+    [
+      "held",
+      verdict(failures.NoMatch),
+      "Held: it failed verification as Stripe, so it was not delivered.",
+    ],
+    [
+      "failed under report",
+      verdict(failures.NoMatch, "report"),
+      "It failed verification as Stripe, and was delivered anyway: its source reports, and does not enforce.",
+    ],
+    [
+      "a pattern written out",
+      verdict(passed(), "enforce", "hmac"),
+      "Verified as an HMAC signature, with the secret ending 9f2c.",
+    ],
+  ])("%s", (_, verification, said) => {
+    expect(Verdict.headline(verification)).toBe(said);
+  });
+});
+
+describe("why a check failed, and what to do", () => {
+  test.each([
+    [
+      "NoSecret",
+      "The source verifies and has no secret.",
+      undefined,
+      /^Set the source's secret\. Copy the signing secret from Stripe: Developers, Webhooks/,
+      true,
+    ],
+    [
+      "MissingHeader",
+      "No stripe-signature header. Is this sender Stripe?",
+      undefined,
+      /^Make sure Stripe is what sends to this address/,
+      false,
+    ],
+    [
+      "MalformedHeader",
+      "The stripe-signature header could not be read as Stripe writes it: it has no t= field.",
+      undefined,
+      /names the right provider\.$/,
+      false,
+    ],
+    [
+      "TimestampOutside",
+      "Signed 10 minutes before it arrived; 5 minutes allowed.",
+      "Stripe signs every attempt when it sends it, so a webhook sent again from a saved copy carries its old time.",
+      /^A webhook sent again from a saved copy carries its old time/,
+      false,
+    ],
+    [
+      "NoMatch",
+      "No signature matched the secret ending 9f2c, nor the previous one ending 1a2b.",
+      "Each Stripe endpoint has its own secret, test mode and live mode differ, and `stripe listen` signs with a secret of its own.",
+      /^Set the source's secret again, with the one this sender signs with\./,
+      true,
+    ],
+  ] as const)("%s", (tag, said, hint, remedy, fixable) => {
+    const reason = Verdict.reasonOf(failures[tag]);
+    expect(reason?._tag).toBe(tag);
+    if (reason === undefined) return;
+    expect(Verdict.reasonText(reason, "stripe")).toBe(said);
+    expect(Verdict.hintOf(reason, "stripe")).toBe(hint);
+    expect(Verdict.remedy(reason, "stripe")).toMatch(remedy);
+    expect(Verdict.secretCouldFix(reason)).toBe(fixable);
+  });
+
+  test("a hint names a command in backticks, which is set as code", () => {
+    expect(Verdict.pieces("and `stripe listen` signs")).toEqual([
+      { code: false, text: "and " },
+      { code: true, text: "stripe listen" },
+      { code: false, text: " signs" },
+    ]);
+  });
+});
+
+describe("each step of a check", () => {
+  test("a check that passed, step by step, with the times it compared", () => {
+    expect(
+      Verdict.stepsOf(passed(previous)).map((step) => [
+        step.passed,
+        step.title,
+        step.detail,
+      ]),
+    ).toEqual([
+      [true, "Header found", "The request carries stripe-signature."],
+      [true, "Signature read", "Read 1 signature in stripe-signature."],
+      [
+        true,
+        "Timestamp within tolerance",
+        "Signed 2 seconds before it arrived; 5 minutes allowed either way.",
+      ],
+      [
+        true,
+        "Signature matched",
+        "Matched the previous secret ending 1a2b, still accepted while the secret is rolled.",
+      ],
+    ]);
+    expect(Verdict.stepsOf(passed())[2]?.facts).toEqual([
+      { label: "Signed", value: "11:59:17 UTC" },
+      { label: "Arrived", value: "11:59:19 UTC" },
+      { label: "Signed before", value: "2 seconds" },
+      { label: "Allowed", value: "5 minutes" },
+    ]);
+  });
+
+  test.each([
+    ["NoSecret", ["No secret"]],
+    ["MissingHeader", ["Header missing"]],
+    ["MalformedHeader", ["Header found", "Header unreadable"]],
+    [
+      "TimestampOutside",
+      ["Header found", "Signature read", "Timestamp outside tolerance"],
+    ],
+    [
+      "NoMatch",
+      [
+        "Header found",
+        "Signature read",
+        "Timestamp within tolerance",
+        "No signature matched",
+      ],
+    ],
+  ] as const)("%s stops at the step that failed", (tag, titles) => {
+    const steps = Verdict.stepsOf(failures[tag]);
+    expect(steps.map((step) => step.title)).toEqual([...titles]);
+    expect(steps.at(-1)?.passed).toBe(false);
+  });
+
+  test("a signature that matched nothing names each secret tried by its last four", () => {
+    expect(Verdict.stepsOf(failures.NoMatch).at(-1)?.detail).toBe(
+      "Tried the secret ending 9f2c, and the previous one ending 1a2b.",
+    );
+  });
+});
+
+describe("where a request's deliveries would be", () => {
+  test.each([
+    ["not checked", null, null],
+    ["verified", { status: "verified", mode: "enforce" }, null],
+    [
+      "held",
+      { status: "failed", mode: "enforce" },
+      "Held: not delivered, because verification failed",
+    ],
+    [
+      "failed under report",
+      { status: "failed", mode: "report" },
+      "Failed verification, delivered anyway",
+    ],
+  ] as const)("%s", (_, verification, title) => {
+    expect(Verdict.deliveriesNote(verification)?.title ?? null).toBe(title);
+  });
+});
+
+describe("what checking one request again did", () => {
+  test.each([
+    [
+      "verified, and delivered",
+      checkedAgain("verified", verdict(passed()), 2),
+      "success",
+      "Verified, and delivered",
+      "Checked again with the secrets in force now, it passed as Stripe. It was given 2 deliveries.",
+    ],
+    [
+      "verified, and sent nowhere",
+      checkedAgain("verified", verdict(passed()), 0),
+      "success",
+      "Verified",
+      "Checked again with the secrets in force now, it passed as Stripe. No connection sends stripe anywhere, so it is stored and sent nowhere.",
+    ],
+    [
+      "released: its source no longer verifies",
+      checkedAgain("released", null, 1),
+      "success",
+      "Released, and delivered",
+      "Its source no longer verifies, so nothing holds it: it was delivered with no verdict. It was given 1 delivery.",
+    ],
+    [
+      "released: its source now reports",
+      checkedAgain("released", verdict(failures.NoMatch, "report"), 1),
+      "success",
+      "Released, and delivered",
+      "It failed as Stripe again, and was delivered anyway: its source now reports, and does not enforce. It was given 1 delivery.",
+    ],
+    [
+      "still held, for a reason a secret puts right",
+      checkedAgain("held", verdict(failures.NoMatch)),
+      "destructive",
+      "Still held",
+      "No signature matched the secret ending 9f2c, nor the previous one ending 1a2b. Set the source's secret, then check it again.",
+    ],
+    [
+      "still held, for a reason no secret puts right",
+      checkedAgain("held", verdict(failures.MissingHeader)),
+      "destructive",
+      "Still held",
+      "No stripe-signature header. Is this sender Stripe? Make sure Stripe is what sends to this address, and that it signs what it sends. A request without the header cannot pass, whatever the secret.",
+    ],
+    [
+      "not held",
+      checkedAgain("notHeld", verdict(passed())),
+      "default",
+      "Not held, so nothing was done",
+      "It is verified.",
+    ],
+  ] as const)("%s", (_, check, tone, title, text) => {
+    expect(CheckAgain.one(check)).toEqual({ tone, title, text });
+  });
+});
+
+describe("checking every held request again", () => {
+  test("goes on from where each batch ends, until none is left or one moves nowhere", () => {
+    const one = [checkedAgain("verified", verdict(passed()), 1)];
+    expect(
+      CheckAgain.nextFrom(undefined, { checked: one, next: requestId(5) }),
+    ).toBe(requestId(5));
+    expect(CheckAgain.nextFrom(undefined, { checked: one, next: null })).toBe(
+      null,
+    );
+    expect(
+      CheckAgain.nextFrom(requestId(5), { checked: one, next: requestId(5) }),
+    ).toBe(null);
+    expect(
+      CheckAgain.nextFrom(undefined, { checked: [], next: requestId(5) }),
+    ).toBe(null);
+  });
+
+  test("adds batches up, and says what they did and why most stay held", () => {
+    const first = CheckAgain.add(CheckAgain.empty, [
+      checkedAgain("verified", verdict(passed()), 1),
+      checkedAgain("held", verdict(failures.TimestampOutside)),
+    ]);
+    const both = CheckAgain.add(first, [
+      checkedAgain("verified", verdict(passed()), 1),
+      checkedAgain("held", verdict(failures.TimestampOutside)),
+      checkedAgain("held", verdict(failures.NoMatch)),
+    ]);
+    expect(both).toMatchObject({ checked: 5, verified: 2, held: 3 });
+    expect(CheckAgain.summary(both, "stripe")).toEqual({
+      tone: "warning",
+      title: "Checked 5 again: 2 verified and delivered, 3 still held.",
+      text: "Most still held: Signed 10 minutes before it arrived; 5 minutes allowed.",
+    });
+    expect(
+      CheckAgain.summary(
+        CheckAgain.add(CheckAgain.empty, [
+          checkedAgain("verified", verdict(passed()), 1),
+        ]),
+        "stripe",
+      ),
+    ).toEqual({
+      tone: "success",
+      title: "Checked 1 again: 1 verified and delivered.",
+      text: null,
+    });
+    expect(CheckAgain.summary(CheckAgain.empty, "stripe").title).toBe(
+      "No request from stripe is held",
+    );
+  });
+});
+
+describe("a source", () => {
+  test.each([
+    ["does not verify", source("linear"), undefined],
+    [
+      "verifies with no secret",
+      source("stripe", { verify: "stripe" }),
+      "Unsecured",
+    ],
+    [
+      "failed everything in the last day",
+      source("stripe", {
+        verify: "stripe",
+        secret: sourceSecret(),
+        counts: { received: 4, failed: 4, held: 4 },
+      }),
+      "Failing",
+    ],
+    [
+      "holds some now",
+      source("stripe", {
+        verify: "stripe",
+        secret: sourceSecret(),
+        counts: { received: 4, verified: 2, failed: 2 },
+        heldNow: { count: 2, more: false },
+      }),
+      "Held",
+    ],
+    [
+      "is in order",
+      source("stripe", {
+        verify: "stripe",
+        secret: sourceSecret(),
+        counts: { received: 4, verified: 4 },
+      }),
+      undefined,
+    ],
+  ] as const)("%s", (_, overview, alert) => {
+    expect(SourceSetup.alertOf(overview)?._tag).toBe(alert);
+  });
+
+  test("says what needs attention in a sentence that names it", () => {
+    expect(
+      SourceSetup.alertText(source("stripe", { verify: "stripe" }), {
+        _tag: "Unsecured",
+      }),
+    ).toBe("stripe verifies and has no secret: every webhook from it is held.");
+    expect(
+      SourceSetup.alertText(
+        source("github", { verify: "github", mode: "report" }),
+        { _tag: "Unsecured" },
+      ),
+    ).toBe(
+      "github verifies and has no secret: every webhook from it fails verification, and is delivered anyway.",
+    );
+    expect(
+      SourceSetup.heldCount(
+        source("stripe", { heldNow: { count: 100, more: true } }),
+      ),
+    ).toBe("100+");
+  });
+
+  test.each([
+    ["anyone", ""],
+    ["durablehooks", " by Durablehooks"],
+    ["key_01M8E3EC4TV8ZV9Y0EM9DK4201", " with an API key"],
+    ["user_1", " by a member"],
+  ])("set by %s", (setBy, words) => {
+    expect(SourceSetup.byWhom(setBy)).toBe(words);
+  });
+
+  test("its steps are done as the environment sees them done", () => {
+    const address = "https://in.acme.test/in/k3x9/stripe";
+    const done = (overview: ReturnType<typeof source>) =>
+      SourceSetup.steps({ source: overview, address, now }).map((step) => [
+        step.id,
+        step.done,
+      ]);
+    expect(done(source("stripe", { verify: "stripe" }))).toEqual([
+      ["address", false],
+      ["secret", false],
+      ["verified", false],
+    ]);
+    expect(
+      done(
+        source("stripe", {
+          verify: "stripe",
+          counts: { received: 1, failed: 1, held: 1 },
+        }),
+      ),
+    ).toEqual([
+      ["address", true],
+      ["secret", false],
+      ["verified", false],
+    ]);
+    expect(
+      done(
+        source("stripe", {
+          verify: "stripe",
+          secret: sourceSecret(),
+          counts: { received: 1, verified: 1 },
+        }),
+      ),
+    ).toEqual([
+      ["address", true],
+      ["secret", true],
+      ["verified", true],
+    ]);
+    const [, secret] = SourceSetup.steps({
+      source: source("stripe", { verify: "stripe" }),
+      address,
+      now,
+    });
+    expect(secret?.title).toBe("Set the signing secret");
+    expect(secret?.text).toBe(
+      "Stripe shows it at Developers, Webhooks, your endpoint, Signing secret. It looks like whsec_.... It is never shown again here: only its last four characters.",
+    );
+  });
+});
+
+describe("every command the dashboard prints about verification", () => {
+  const local = {
+    signIn: false,
+    environmentId: "env_00000000000000000000000000",
+  };
+  const other = {
+    signIn: false,
+    environmentId: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+  };
+  const hosted = {
+    signIn: true,
+    environmentId: "env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+  };
+
+  test.each([
+    [
+      SignatureCommands.setSecret(local, "stripe"),
+      "dh secrets set stripe --local",
+    ],
+    [
+      SignatureCommands.setSecret(other, "stripe"),
+      "dh secrets set stripe --local -e env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+    ],
+    [
+      SignatureCommands.setSecret(hosted, "stripe"),
+      "dh secrets set stripe -e env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+    ],
+    [
+      SignatureCommands.rollSecret(local, "stripe"),
+      "dh secrets roll stripe --keep 24h --local",
+    ],
+    [
+      SignatureCommands.revealDestination(local, "app"),
+      "dh secrets reveal --destination app --local",
+    ],
+    [
+      SignatureCommands.rollDestination(hosted, "app"),
+      "dh secrets roll --destination app --keep 24h -e env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+    ],
+    [SignatureCommands.trigger(local, "stripe"), "dh trigger stripe --local"],
+    [
+      SignatureCommands.trigger(local, "stripe", "invoice.paid", "stale"),
+      "dh trigger stripe invoice.paid --fault stale --local",
+    ],
+    [
+      SignatureCommands.triggerList(local, "stripe"),
+      "dh trigger stripe --list --local",
+    ],
+    [
+      SignatureCommands.verifyRequest(local, "req_01M8E3EC4TV8ZV9Y0EM9DK4201"),
+      "dh requests verify req_01M8E3EC4TV8ZV9Y0EM9DK4201 --local",
+    ],
+    [
+      SignatureCommands.verifyHeld(hosted, "stripe"),
+      "dh requests verify --failed --source stripe -e env_01JDK3V8Q2Z5X7W9B4N6M0R1TC",
+    ],
+    [SignatureCommands.apply(local), "dh apply --local"],
+  ])("%s", (command, expected) => {
+    expect(command).toBe(expected);
+  });
+
+  test("dh verify, with the headers the check read as they arrived, quoted for a shell", () => {
+    expect(
+      SignatureCommands.verifyLocally({
+        scheme: "stripe",
+        source: "stripe",
+        receivedAt: "2026-11-27T11:59:19.000Z",
+        headers: [["stripe-signature", 't=1,v1="$x"']],
+      }),
+    ).toBe(
+      [
+        "dh verify --as stripe --secret-env STRIPE_SECRET \\",
+        "  --at 2026-11-27T11:59:19.000Z \\",
+        '  -H "stripe-signature: t=1,v1=\\"\\$x\\"" \\',
+        "  -d @body.json",
+      ].join("\n"),
+    );
+    // `--as` takes a preset's name: a pattern written out has none.
+    expect(
+      SignatureCommands.verifyLocally({
+        scheme: "hmac",
+        source: "orders",
+        receivedAt: "2026-11-27T11:59:19.000Z",
+        headers: [],
+      }),
+    ).toBeUndefined();
+    expect(SignatureCommands.secretVariable("my-shop.eu")).toBe(
+      "MY_SHOP_EU_SECRET",
+    );
+  });
+
+  test("the config file's lines, as dh secrets set prints them", () => {
+    expect(SignatureCommands.verifySnippet("stripe")).toBe(
+      '  sources: { stripe: { verify: "stripe" } },',
+    );
+    expect(SignatureCommands.verifySnippet("orders")).toBe(
+      '  sources: { orders: { verify: "<stripe | github | shopify | standard-webhooks | svix | gitlab>" } },',
+    );
+    expect(SignatureCommands.enforceSnippet("payments", "github")).toBe(
+      '  sources: { payments: { verify: "github" } },',
+    );
+    expect(SignatureCommands.enforceSnippet("orders", null)).toBeUndefined();
+  });
+});
+
+describe("verify in your code", () => {
+  test("each snippet reads the secret from the variable it names, and holds none", () => {
+    for (const snippet of VerifySnippets.snippets) {
+      expect(snippet.code).toContain(VerifySnippets.variable);
+      expect(snippet.code).not.toMatch(/whsec_[A-Za-z0-9+/]{8,}/);
+    }
+    expect(VerifySnippets.snippets.map((snippet) => snippet.id)).toEqual([
+      "node",
+      "python",
+      "go",
+      "ruby",
+      "hmac",
+    ]);
+  });
+});
+
+describe("how long a rolled secret is kept", () => {
+  test.each([
+    ["0", 0],
+    ["3600", 3_600],
+    ["86400", 86_400],
+    ["604800", 604_800],
+    ["99", 0],
+    ["", 0],
+  ])("%s", (sent, seconds) => {
+    expect(keepOf(sent)).toBe(seconds);
+  });
+});
+
+describe("the API's refusals, said plainly", () => {
+  test.each([
+    [
+      {
+        _tag: "RequestHeld",
+        id: "req_1",
+        message: "This request failed verification and is held.",
+      },
+      "This request failed verification and is held.",
+    ],
+    [
+      { _tag: "InvalidSecret", message: "a Stripe secret starts with whsec_" },
+      "That secret cannot be used: a Stripe secret starts with whsec_.",
+    ],
+    [
+      {
+        _tag: "TooManySecrets",
+        kind: "source",
+        name: "stripe",
+        max: 3,
+        freeAt: "2026-11-28T12:00:00.000Z",
+      },
+      "At most 3 secrets are accepted at once, the current one included, and keeping this one would make one more. Roll without keeping the current one, or wait until 2026-11-28 12:00:00 UTC, when the oldest ends.",
+    ],
+    [
+      { _tag: "EnvironmentPaused" },
+      "This environment is suspended: it receives nothing, a test event included, until it is resumed.",
+    ],
+    [
+      { _tag: "SecretNotFound", kind: "source", name: "stripe" },
+      "There is no secret to remove: none is set.",
+    ],
+  ])("%j", (error, message) => {
+    expect(Failure.from(error)).toMatchObject({ reason: "refused", message });
+  });
+
+  test("a secret is never part of what is said", () => {
+    const said = Failure.from({
+      _tag: "InvalidSecret",
+      message: "it is not base64",
+      secret: Redacted.make("whsec_x"),
+    });
+    expect(said.message).not.toContain("whsec_x");
+  });
+});

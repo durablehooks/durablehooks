@@ -27,7 +27,13 @@ const at = (last: number, gap = false): WatchRules.Cursor => ({
 const deliveries = { ...WatchRules.nothing, deliveries: true };
 const routing = { ...WatchRules.nothing, routing: true };
 const presence = { ...WatchRules.nothing, presence: true };
-const deliveriesAndRouting = { ...deliveries, routing: true };
+const verification = { ...WatchRules.nothing, verification: true };
+/** What polling reads on every third tick: routing and verification too. */
+const deliveriesAndRouting = {
+  ...deliveries,
+  routing: true,
+  verification: true,
+};
 
 describe("where it connects", () => {
   test.each([
@@ -93,25 +99,25 @@ describe("what a frame leads to", () => {
       { _tag: "Read", reads: deliveries },
     ],
     [
-      "a held request checked again reads the requests and deliveries",
+      "a held request checked again reads its verdict, the requests and deliveries",
       at(7),
       checkedAgain(8),
       at(8),
-      { _tag: "Read", reads: deliveries },
+      { _tag: "Read", reads: { ...deliveries, verification: true } },
     ],
     [
-      "a secret set reads nothing, and is passed",
+      "a secret set reads verification",
       at(7),
       secretChanged(8),
       at(8),
-      { _tag: "Read", reads: WatchRules.nothing },
+      { _tag: "Read", reads: verification },
     ],
     [
-      "a secret rolled reads nothing, and is passed",
+      "a secret rolled reads verification",
       at(7),
       secretChanged(8, true),
       at(8),
-      { _tag: "Read", reads: WatchRules.nothing },
+      { _tag: "Read", reads: verification },
     ],
     [
       "an attempt reads the deliveries",
@@ -244,7 +250,7 @@ describe("one read at a time", () => {
       read: WatchRules.nothing,
     });
     expect(WatchRules.ask(first.state, routing)).toEqual({
-      state: reading(deliveriesAndRouting),
+      state: reading({ ...deliveries, routing: true }),
       read: WatchRules.nothing,
     });
   });

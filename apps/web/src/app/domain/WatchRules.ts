@@ -13,7 +13,9 @@
  *   rows after the last it was told, and a row already seen is skipped.
  * - A row is not shown, it is a reason to read: a delivery's event makes
  *   everything under `DeliveriesTag` read again, routing's makes routing
- *   read again, and a kind this build does not know makes nothing read.
+ *   read again, a secret's or a check's makes what is under
+ *   `VerificationTag` read again, and a kind this build does not know
+ *   makes nothing read.
  * - `ListenerChanged` (a machine connected, was replaced, or left) makes
  *   the environment's presence read again, at once, so "connected" is
  *   shown as it happens rather than at presence's next half-minute read.
@@ -97,40 +99,45 @@ export type Freshness = typeof Freshness.Type;
 // What to read again.
 
 /**
- * What the screens must read again: their deliveries, their routing, and
- * who is listening to the environment.
+ * What the screens must read again: their deliveries, their routing, who
+ * is listening to the environment, and what verification says (a
+ * request's verdict, the sources' secrets and state).
  */
 export interface Reads {
   readonly deliveries: boolean;
   readonly routing: boolean;
   readonly presence: boolean;
+  readonly verification: boolean;
 }
 
 export const nothing: Reads = {
   deliveries: false,
   routing: false,
   presence: false,
+  verification: false,
 };
 export const everything: Reads = {
   deliveries: true,
   routing: true,
   presence: true,
+  verification: true,
 };
 
 export const merge = (one: Reads, other: Reads): Reads => ({
   deliveries: one.deliveries || other.deliveries,
   routing: one.routing || other.routing,
   presence: one.presence || other.presence,
+  verification: one.verification || other.verification,
 });
 
 export const isNothing = (reads: Reads): boolean =>
-  !reads.deliveries && !reads.routing && !reads.presence;
+  !reads.deliveries && !reads.routing && !reads.presence && !reads.verification;
 
 /**
  * What a row makes the screens read again. A secret set, rolled or
- * removed changes nothing the screens read yet: nothing. A held request
- * checked again changes its verdict and may give it deliveries: the
- * requests and deliveries both.
+ * removed changes a source's state and its secret's: verification. A held
+ * request checked again changes its verdict and may give it deliveries:
+ * verification, and the requests and deliveries both.
  */
 export const readsOf = (change: Change): Reads =>
   Option.match(eventOf(change), {
@@ -143,9 +150,9 @@ export const readsOf = (change: Change): Reads =>
         case "SecretSet":
         case "SecretRolled":
         case "SecretRemoved":
-          return nothing;
+          return { ...nothing, verification: true };
         case "RequestCheckedAgain":
-          return { ...nothing, deliveries: true };
+          return { ...nothing, deliveries: true, verification: true };
         default:
           return { ...nothing, deliveries: true };
       }
@@ -197,12 +204,14 @@ export const landed = (state: Reading): Turn =>
 
 /**
  * What tick `n` (from 1) of polling reads. Never presence: its query reads
- * itself every half minute, pushed or not.
+ * itself every half minute, pushed or not. Verification changes as rarely
+ * as routing, and is read as often.
  */
 export const pollReads = (tick: number): Reads => ({
   deliveries: true,
   routing: tick % routingEveryPolls === 0,
   presence: false,
+  verification: tick % routingEveryPolls === 0,
 });
 
 // Where it is.
