@@ -17,10 +17,12 @@ now), **Destination** and **Created**. Each is a chip: click it to pick,
 and its **×** sets it back to all. It stays up to date while it is open
 (**Live**).
 
-A request's own page shows its deliveries, each with its attempts: the
-status your app answered with, or that it could not be reached, or that it
-did not answer in time. A delivery that is being retried says when its next
-attempt is.
+Click a delivery to open its request beside the list, as on
+[Requests](/docs/inspecting#a-request) (**J**, **K**, **Enter** and **Esc**
+work the same). A request shows its deliveries, each with its attempts:
+the status your app answered with, or that it could not be reached, or that
+it did not answer in time. A delivery that is being retried says when its
+next attempt is.
 
 ## Statuses
 
@@ -120,8 +122,9 @@ same delivery, whatever became of it: one that failed, one that was
 delivered, or one waiting for a retry, which is sent now. If the attempt
 fails, the retries start again.
 
-- **One delivery:** on a request's page, **Replay** beside the delivery.
-- **A whole request:** **Replay** at the top of a request's page. Each of
+- **One delivery:** on a request, beside the list or on its own page,
+  **Replay** beside the delivery.
+- **A whole request:** **Replay** at the top of a request. Each of
   its deliveries is sent again, and it gets a delivery to any destination
   its source has been connected to since it arrived. So a webhook that came
   before its connection existed can still be delivered.

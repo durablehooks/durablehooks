@@ -1,12 +1,20 @@
 import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { Router } from "@effect/ui";
+import { HtmlCommand } from "@effect/ui/html";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator } from "@effect/ui/testing";
 import { Effect } from "effect";
 import { Filter, FilterEvents } from "#ui/filter";
 import type { Freshness } from "../../src/app/domain/WatchRules.ts";
-import { RequestsPageNoDeps } from "../../src/app/pages/requests/RequestsPage.ts";
+import {
+  RequestPage,
+  RequestPageEvents,
+} from "../../src/app/pages/requests/RequestPage.ts";
+import {
+  listArgs,
+  RequestsPageNoDeps,
+} from "../../src/app/pages/requests/RequestsPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
 import {
@@ -31,6 +39,8 @@ const open = (
   HtmlScene.make(RequestsPageNoDeps, {
     route: route(search),
     now,
+    ingest: "https://in.acme.test/in/k3v8q2x9",
+    local: false,
     freshness,
   });
 
@@ -110,7 +120,8 @@ describe("RequestsPage", () => {
         HtmlLocator.role("link", { name: "POST/clerk?event=user.created" }),
       ).toHaveAttribute(
         "href",
-        `/env/${environmentId}/requests/${requestId(2)}`,
+        // The list with the request open beside it.
+        `/env/${environmentId}/requests?request=${requestId(2)}`,
       );
     }),
   );
@@ -196,4 +207,169 @@ describe("RequestsPage", () => {
       );
     }),
   );
+
+  describe("a request beside the list", () => {
+    const rows = { items: [request(1), request(2), request(3)], next: null };
+    const link = (n: number) =>
+      Locator.inside(
+        HtmlLocator.role("row", { name: new RegExp(requestId(n).slice(-4)) }),
+        Locator.attr("data-slot", "row-link"),
+      );
+    const panel = HtmlLocator.role("complementary", { name: "The request" });
+    /** The commands the last step asked for, by name, in order. */
+    const asked = (s: {
+      readonly pending: ReadonlyArray<{
+        readonly command: { readonly name: string };
+      }>;
+    }) => s.pending.map((each) => each.command.name);
+
+    it.effect(
+      "a row's click opens its request beside the list, in a new step of history, and its address does the same from a new tab",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open({ source: "stripe" });
+          s.loaded("routing", routing).loaded("page", rows);
+          s.expect(panel).toBeAbsent();
+          s.expect(link(2)).toHaveAttribute(
+            "href",
+            `/env/${environmentId}/requests?source=stripe&request=${requestId(2)}`,
+          );
+
+          s.click(link(2)).expectExact(Router.PatchSearch);
+          expect(s.pending[0]?.command.args).toMatchObject({
+            patch: { request: requestId(2) },
+            history: "push",
+          });
+          s.resolve(Router.PatchSearch, "navigated");
+
+          // A click the browser takes for a new tab is left to it.
+          s.fire(link(2), "click", {
+            button: 0,
+            meta: true,
+            ctrl: false,
+            shift: false,
+            alt: false,
+          }).expectIgnored();
+        }),
+    );
+
+    it.effect(
+      "the open request is drawn beside the list, its row marked, and the list narrower",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open({ request: requestId(2) });
+          s.loaded("routing", routing).loaded("page", rows);
+
+          s.expect(panel).toExist();
+          s.expect(link(2)).toHaveAttribute("aria-current", "true");
+          s.expect(Locator.attr("aria-current", "true")).toHaveCount(1);
+          expect(
+            String(
+              s.get(HtmlLocator.role("columnheader", { name: "Identifier" }))
+                .attrs?.class,
+            ),
+          ).toMatch(/(^| )hidden( |$)/);
+          // Its read is the list's without the request open.
+          expect(
+            s.current.queryInfo().find((query) => query.name === "page")?.args,
+          ).toEqual(listArgs(route()));
+          // Paging keeps it open.
+          s.expect(link(1)).toHaveAttribute(
+            "href",
+            `/env/${environmentId}/requests?request=${requestId(1)}`,
+          );
+        }),
+    );
+
+    it.effect("the list's own read leaves out the request open beside it", () =>
+      Effect.sync(() => {
+        expect(
+          listArgs(route({ source: "stripe", request: requestId(2) })),
+        ).toEqual(listArgs(route({ source: "stripe" })));
+        expect(listArgs(route({ request: requestId(2) }))).not.toHaveProperty(
+          "request",
+        );
+      }),
+    );
+
+    it.effect(
+      "J and K move the focus down and up the rows, and with a request open the panel moves too, in the same step of history",
+      () =>
+        Effect.gen(function* () {
+          const closed = yield* open();
+          closed.loaded("routing", routing).loaded("page", rows);
+          // From nothing, the first row; the address is left alone.
+          closed.fireDocument("keydown", { key: "j" }).expectDefaultPrevented();
+          expect(asked(closed)).toEqual([HtmlCommand.Focus.name]);
+          expect(closed.pending[0]?.command.args).toMatchObject({
+            ref: { key: `RequestRow[${requestId(1)}]` },
+          });
+          closed.resolve(HtmlCommand.Focus, { found: true });
+          const focused = () => closed.pending[0]?.command.args;
+          closed.fireDocument("keydown", { key: "j" });
+          expect(focused()).toMatchObject({
+            ref: { key: `RequestRow[${requestId(2)}]` },
+          });
+          closed.resolve(HtmlCommand.Focus, { found: true });
+          closed.fireDocument("keydown", { key: "k" });
+          expect(focused()).toMatchObject({
+            ref: { key: `RequestRow[${requestId(1)}]` },
+          });
+          closed.resolve(HtmlCommand.Focus, { found: true });
+          // Typing in a field is typing.
+          closed
+            .fireDocument("keydown", { key: "j", editable: true })
+            .expectIgnored();
+
+          const opened = yield* open({ request: requestId(2) });
+          opened.loaded("routing", routing).loaded("page", rows);
+          opened.fireDocument("keydown", { key: "j" });
+          expect(asked(opened)).toEqual([
+            HtmlCommand.Focus.name,
+            "@effect/ui/Router/PatchSearch",
+          ]);
+          expect(opened.pending[1]?.command.args).toMatchObject({
+            patch: { request: requestId(3) },
+            history: "replace",
+          });
+          opened.resolve(HtmlCommand.Focus, { found: true });
+          opened.resolve(Router.PatchSearch, "navigated");
+        }),
+    );
+
+    it.effect(
+      "Esc and the panel's close close it, back on its row; with nothing open Esc is left alone",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open({ request: requestId(2) });
+          s.loaded("routing", routing).loaded("page", rows);
+          s.fireDocument("keydown", { key: "Escape" });
+          expect(asked(s)).toEqual([
+            "@effect/ui/Router/PatchSearch",
+            HtmlCommand.Focus.name,
+          ]);
+          expect(s.pending[0]?.command.args).toMatchObject({
+            patch: { request: undefined },
+            history: "push",
+          });
+          expect(s.pending[1]?.command.args).toMatchObject({
+            ref: { key: `RequestRow[${requestId(2)}]` },
+          });
+          s.resolve(Router.PatchSearch, "navigated");
+          s.resolve(HtmlCommand.Focus, { found: true });
+
+          s.childEmit(RequestPage, requestId(2), RequestPageEvents.Closed());
+          expect(asked(s)).toEqual([
+            "@effect/ui/Router/PatchSearch",
+            HtmlCommand.Focus.name,
+          ]);
+          s.resolve(Router.PatchSearch, "navigated");
+          s.resolve(HtmlCommand.Focus, { found: true });
+
+          const none = yield* open();
+          none.loaded("routing", routing).loaded("page", rows);
+          none.fireDocument("keydown", { key: "Escape" }).expectIgnored();
+        }),
+    );
+  });
 });

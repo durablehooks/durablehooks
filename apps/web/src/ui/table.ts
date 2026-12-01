@@ -5,6 +5,8 @@
  *
  * A row that leads somewhere holds one `RowLink`, which covers the whole
  * row: the row is one target for a pointer and one stop for a keyboard.
+ * A row whose detail is open beside the list (`#ui/split`) is `selected`,
+ * and its link says so (`current`).
  */
 import type { Html } from "@effect/ui/html";
 import { cn } from "#lib/cn";
@@ -56,19 +58,27 @@ export const TableRow = <Msg>(
      * a bar down its start. Say what in the row's words too.
      */
     readonly marked?: boolean | undefined;
+    /** Its detail is open beside the list: a wash and a bar down its start. */
+    readonly selected?: boolean | undefined;
   } = {},
 ) =>
   h.tr
-    .attr("data-marked", options.marked === true ? "" : undefined)
+    .attrs({
+      "data-marked": options.marked === true ? "" : undefined,
+      "data-selected": options.selected === true ? "" : undefined,
+    })
     .class(
       cn(
         "group/row",
-        options.link === true && "relative cursor-pointer hover:bg-muted",
+        options.link === true &&
+          "relative cursor-pointer focus-within:bg-muted hover:bg-muted",
         options.marked === true &&
           "bg-destructive/5 *:first:shadow-[inset_2px_0_0_var(--destructive)]",
         options.link === true &&
           options.marked === true &&
           "hover:bg-destructive/10",
+        options.selected === true &&
+          "bg-accent *:first:shadow-[inset_2px_0_0_var(--foreground)] hover:bg-accent",
         options.class,
       ),
     );
@@ -83,13 +93,42 @@ export const TableCell = <Msg>(h: Html.H<Msg>, options: CellOptions = {}) =>
     ),
   );
 
-/** The link of a row made with `link: true`. Its target is the row. */
+/**
+ * Whether a click on a row's link is one the screen takes for itself, to
+ * open the row beside the list (`#ui/split`): the main button with no
+ * modifier. Any other is the browser's, for a new tab or window, so the
+ * link keeps an address that opens the same thing.
+ */
+export const opensHere = (click: {
+  readonly button: number;
+  readonly ctrl: boolean;
+  readonly meta: boolean;
+  readonly shift: boolean;
+  readonly alt: boolean;
+}): boolean =>
+  click.button === 0 &&
+  !click.ctrl &&
+  !click.meta &&
+  !click.shift &&
+  !click.alt;
+
+/**
+ * The link of a row made with `link: true`. Its target is the row. On the
+ * row whose detail is open, it is `current`.
+ */
 export const RowLink = <Msg>(
   h: Html.H<Msg>,
-  options: ClassOption & { readonly href: string },
+  options: ClassOption & {
+    readonly href: string;
+    readonly current?: boolean | undefined;
+  },
 ) =>
   h.a
-    .attrs({ href: options.href, "data-slot": "row-link" })
+    .attrs({
+      href: options.href,
+      "data-slot": "row-link",
+      "aria-current": options.current === true ? "true" : undefined,
+    })
     .class(
       cn(
         "text-foreground no-underline after:absolute after:inset-0",

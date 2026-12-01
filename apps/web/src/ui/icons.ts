@@ -439,6 +439,19 @@ export const Menu = <M>(h: Html.H<M>, size = 18) =>
 export const X = <M>(h: Html.H<M>, size = 18) =>
   h.svg.attrs(lucide(size)).children(h.path.attr("d", "M18 6 6 18M6 6l12 12"));
 
+/** A box with an arrow out of it: open this on a page of its own. */
+export const ExternalLink = <M>(h: Html.H<M>, size = 15) =>
+  h.svg
+    .attrs(lucide(size))
+    .children(
+      h.path.attr("d", "M15 3h6v6"),
+      h.path.attr("d", "M10 14 21 3"),
+      h.path.attr(
+        "d",
+        "M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6",
+      ),
+    );
+
 // The control plane's screens.
 
 /** Someone added: who may create an account. */

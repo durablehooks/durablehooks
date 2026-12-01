@@ -5,6 +5,13 @@
  * It is where failed deliveries are replayed in bulk: the ones the list's
  * destination and time name, whatever state it shows, once the person has
  * said yes to how many and where.
+ *
+ * A row opens its request in a panel beside the list, as a row of
+ * Requests does (`RequestsPage.ts`): the request is in the address
+ * (`request`), the list's own reads leave it out, and J, K and Esc move
+ * and close as they do there. A row is a delivery, so two rows may open
+ * the same request; the row last moved to or opened (`cursor`, a
+ * delivery) tells them apart.
  */
 import {
   countCap,
@@ -15,10 +22,11 @@ import {
   type Delivery,
   DeliveryStatus as Statuses,
 } from "@durablehooks/delivery/domain/Delivery";
-import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import { AlertDialog } from "@effect/ui-kit";
 import { DateTime, Effect, Layer, Result, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -41,6 +49,7 @@ import { Hint } from "#ui/label";
 import { Page, PageHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
 import {
+  opensHere,
   RowLink,
   Table,
   TableBody,
@@ -53,6 +62,8 @@ import {
 import { Filter } from "#ui/filter";
 import { FilterBar } from "#ui/filter-bar";
 import { Pager } from "#ui/listing";
+import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
+import * as Selection from "#lib/selection";
 import {
   DeliveryStatus,
   failureOf,
@@ -70,10 +81,18 @@ import { DeliveriesTag, RequestTag, unlessPushed } from "../../queries/tags.ts";
 import { AppRoute, href } from "../../routes.ts";
 import { DashboardApi } from "../../services/DashboardApi.ts";
 import * as Failure from "../../services/Failure.ts";
+import { RequestPage } from "../requests/RequestPage.ts";
 
 const DeliveriesRoute = AppRoute.subset(["Deliveries"]);
 
 export const DeliveriesPageMessage = UiSchema.TaggedEnum({
+  /** A row was clicked: its request opens beside the list. */
+  ClickedRow: { deliveryId: DeliveryId, requestId: RequestId },
+  /** Esc, or the panel's close. */
+  ClosedRequest: {},
+  /** J and K. */
+  PressedNext: {},
+  PressedPrevious: {},
   SelectedStatus: { status: Schema.String },
   SelectedDestination: { destination: Schema.String },
   SelectedSince: { since: Schema.String },
@@ -87,6 +106,52 @@ export const DeliveriesPageMessage = UiSchema.TaggedEnum({
 
 const isSince = Schema.is(Since.Since);
 const isStatus = Schema.is(Statuses);
+
+/**
+ * What the list reads for the address: everything that narrows it, and
+ * not the request open beside it, so opening one is not a new list and
+ * reads only that request.
+ */
+export const listArgs = (route: typeof DeliveriesRoute.Type) => {
+  const { request: _, ...narrowed } = route.search;
+  return { environmentId: route.params.environmentId, ...narrowed };
+};
+
+/** Each row's link, by its delivery, for J and K to move focus to. */
+const RowRef = Html.ref("DeliveryRow", "a");
+
+type Listed = AsyncResult.AsyncResult<
+  { readonly items: ReadonlyArray<Delivery> },
+  unknown
+>;
+
+/** The rows of the page read, as `#lib/selection` moves through them. */
+const rowsOf = (page: Listed) =>
+  AsyncResult.isSuccess(page)
+    ? page.value.items.map((delivery) => ({
+        key: delivery.id,
+        opens: delivery.requestId,
+      }))
+    : [];
+
+/**
+ * Moving to a row: its link takes focus, which scrolls it into view and
+ * makes Enter open it, and an open panel shows its request instead, in
+ * the same step of history.
+ */
+const moveTo = (
+  route: typeof DeliveriesRoute.Type,
+  row: { readonly key: DeliveryId; readonly opens: RequestId },
+) => [
+  HtmlCommand.Focus.make({ ref: RowRef.at(row.key) }).pipe(Command.asNoop),
+  ...(route.search.request === undefined
+    ? []
+    : [
+        Router.patchSearch(AppRoute, route, { request: row.opens }).pipe(
+          Command.asNoop,
+        ),
+      ]),
+];
 
 /**
  * Replays every batch a bulk replay has, one after the other: each call is
@@ -168,10 +233,16 @@ export const DeliveriesPageNoDeps = Html.component({
   props: Schema.Struct({
     route: DeliveriesRoute,
     now: Schema.DateTimeUtc,
+    /** Where this environment's webhooks are sent, for the panel's cURL. */
+    ingest: Schema.String,
+    /** Whether the stack runs with sign-in off, for the panel's commands. */
+    local: Schema.Boolean,
     /** How fresh the environment's screens are kept (`EnvironmentPage`). */
     freshness: WatchRules.Freshness,
   }),
   model: Schema.Struct({
+    /** The row last moved to or opened, which J and K go on from. */
+    cursor: Schema.NullOr(DeliveryId),
     /** The person has asked to replay the failed ones, and not yet answered. */
     confirming: Schema.Boolean,
     /** What the last bulk replay did, until another is asked for. */
@@ -186,10 +257,7 @@ export const DeliveriesPageNoDeps = Html.component({
   queries: {
     page: {
       query: ListDeliveries,
-      args: ({ props }) => ({
-        environmentId: props.route.params.environmentId,
-        ...props.route.search,
-      }),
+      args: ({ props }) => listArgs(props.route),
     },
     routing: {
       query: GetRouting,
@@ -221,8 +289,67 @@ export const DeliveriesPageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({ confirming: false, outcome: null }),
+  init: () => ({ cursor: null, confirming: false, outcome: null }),
   update: {
+    // Opening a request, and closing it, is a step of history; moving the
+    // panel to another row is not, so Back closes it.
+    ClickedRow: ($, { deliveryId, requestId }) =>
+      $.evolve({ cursor: deliveryId }).run(
+        Router.patchSearch(
+          AppRoute,
+          $.props.route,
+          { request: requestId },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
+    ClosedRequest: ($) => {
+      const open = $.props.route.search.request;
+      const row = Selection.selected(
+        rowsOf($.queries.page),
+        open,
+        $.model.cursor,
+      );
+      return open === undefined
+        ? $.model
+        : $.evolve({ cursor: row?.key ?? $.model.cursor }).run(
+            Router.patchSearch(
+              AppRoute,
+              $.props.route,
+              { request: undefined },
+              { history: "push" },
+            ).pipe(Command.asNoop),
+            // Back on its row, so Enter opens it again.
+            ...(row === undefined
+              ? []
+              : [
+                  HtmlCommand.Focus.make({ ref: RowRef.at(row.key) }).pipe(
+                    Command.asNoop,
+                  ),
+                ]),
+          );
+    },
+    PressedNext: ($) => {
+      const next = Selection.step(
+        rowsOf($.queries.page),
+        $.props.route.search.request,
+        $.model.cursor,
+        1,
+      );
+      return next === undefined
+        ? $.model
+        : $.evolve({ cursor: next.key }).run(...moveTo($.props.route, next));
+    },
+    PressedPrevious: ($) => {
+      const next = Selection.step(
+        rowsOf($.queries.page),
+        $.props.route.search.request,
+        $.model.cursor,
+        -1,
+      );
+      return next === undefined
+        ? $.model
+        : $.evolve({ cursor: next.key }).run(...moveTo($.props.route, next));
+    },
     ClickedReplayFailed: ($) => $.evolve({ confirming: true, outcome: null }),
     CancelledReplayFailed: ($) => $.evolve({ confirming: false }),
     ClickedConfirmReplayFailed: ($) =>
@@ -272,10 +399,26 @@ export const DeliveriesPageNoDeps = Html.component({
       ),
   },
   head: () => [Head.title("Deliveries")],
+  subscriptions: ({ props }) => [
+    HtmlSubscription.shortcuts([
+      { key: "j", message: DeliveriesPageMessage.PressedNext() },
+      { key: "k", message: DeliveriesPageMessage.PressedPrevious() },
+      ...(props.route.search.request === undefined
+        ? []
+        : [{ key: "Escape", message: DeliveriesPageMessage.ClosedRequest() }]),
+    ]),
+  ],
   view: (h, model) => {
-    const { route, now } = h.props;
+    const { route, now, ingest, local, freshness } = h.props;
     const { environmentId } = route.params;
     const { search } = route;
+    const open = search.request;
+    // With a request open beside it, the list has room for fewer columns.
+    const wide = open === undefined;
+    const selected =
+      open === undefined
+        ? undefined
+        : Selection.selected(rowsOf(h.queries.page), open, model.cursor)?.key;
     const narrowed =
       search.status !== undefined ||
       search.destination !== undefined ||
@@ -311,17 +454,33 @@ export const DeliveriesPageNoDeps = Html.component({
 
     const row = (delivery: Delivery) => {
       const state = DeliveryState.of(delivery, now);
-      return TableRow(h, { link: true })
+      return TableRow(h, { link: true, selected: delivery.id === selected })
         .key(delivery.id)
         .children(
           TableCell(h).children(
+            // Its address opens the list with the request beside it, in a
+            // tab of its own too; a plain click opens it here, quietly.
             RowLink(h, {
               href: href(
-                AppRoute.Request({
-                  params: { environmentId, requestId: delivery.requestId },
+                AppRoute.Deliveries({
+                  params: route.params,
+                  search: { ...search, request: delivery.requestId },
                 }),
               ),
+              current: delivery.id === selected,
             })
+              .ref(RowRef.at(delivery.id))
+              .on(
+                "click",
+                (click) =>
+                  opensHere(click)
+                    ? DeliveriesPageMessage.ClickedRow({
+                        deliveryId: delivery.id,
+                        requestId: delivery.requestId,
+                      })
+                    : undefined,
+                { preventDefault: true },
+              )
               .attr(
                 "aria-label",
                 `${DeliveryState.label(state).toLowerCase()} delivery to ${delivery.destination}`,
@@ -331,7 +490,10 @@ export const DeliveriesPageNoDeps = Html.component({
           TableCell(h, { class: cn("font-medium") }).children(
             delivery.destination,
           ),
-          TableCell(h, { hideBelow: "sm" }).children(
+          TableCell(h, {
+            hideBelow: "sm",
+            class: cn(!wide && "hidden"),
+          }).children(
             delivery.source !== null && Badge(h).children(delivery.source),
             " ",
             Code(h, { class: cn("text-muted-foreground") }).children(
@@ -342,12 +504,12 @@ export const DeliveriesPageNoDeps = Html.component({
           TableCell(h, {
             align: "end",
             hideBelow: "md",
-            class: cn("text-muted-foreground"),
+            class: cn("text-muted-foreground", !wide && "hidden"),
           }).children(String(delivery.attemptCount)),
           TableCell(h, {
             align: "end",
             hideBelow: "md",
-            class: cn("text-muted-foreground"),
+            class: cn("text-muted-foreground", !wide && "hidden"),
           }).children(
             delivery.lastDurationMillis === null
               ? "—"
@@ -436,7 +598,7 @@ export const DeliveriesPageNoDeps = Html.component({
         ),
     });
 
-    return Page(h, { width: "full" }).children(
+    const list = Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Deliveries",
         description: "Each request, once per destination it was sent to.",
@@ -535,15 +697,20 @@ export const DeliveriesPageNoDeps = Html.component({
                       h.tr.children(
                         TableHead(h).children("Status"),
                         TableHead(h).children("Destination"),
-                        TableHead(h, { hideBelow: "sm" }).children("Request"),
+                        TableHead(h, {
+                          hideBelow: "sm",
+                          class: cn(!wide && "hidden"),
+                        }).children("Request"),
                         TableHead(h).children("Response"),
                         TableHead(h, {
                           align: "end",
                           hideBelow: "md",
+                          class: cn(!wide && "hidden"),
                         }).children("Attempts"),
                         TableHead(h, {
                           align: "end",
                           hideBelow: "md",
+                          class: cn(!wide && "hidden"),
                         }).children("Took"),
                         TableHead(h, { align: "end" }).children("Created"),
                       ),
@@ -573,6 +740,32 @@ export const DeliveriesPageNoDeps = Html.component({
                 ],
         }),
       ),
+      AsyncResult.isSuccess(h.queries.page) &&
+        h.queries.page.value.items.length > 0 &&
+        SplitKeys(h),
+    );
+
+    return Split(h, { open: open !== undefined }).children(
+      SplitList(h, { open: open !== undefined }).children(list),
+      open !== undefined &&
+        SplitPanel(h, { label: "The request" }).children(
+          // Keyed by the request: another is a fresh panel, with nothing
+          // of what was done to the last.
+          RequestPage(h, {
+            key: open,
+            props: {
+              route: AppRoute.Request({
+                params: { environmentId, requestId: open },
+              }),
+              now,
+              ingest,
+              local,
+              freshness,
+              layout: "panel",
+            },
+            onEmit: { Closed: () => DeliveriesPageMessage.ClosedRequest() },
+          }),
+        ),
     );
   },
 });

@@ -121,8 +121,14 @@ export const AdminRoute = Route.union({
       scenario: Schema.optional(Schema.String),
       verdict: Schema.optional(CanaryListVerdict),
       before: Schema.optional(CanaryEventId),
+      /**
+       * The event open in the panel beside the list, so a link opens both,
+       * Back closes it, and paging and filters keep it.
+       */
+      event: Schema.optional(CanaryEventId),
     },
   }),
+  /** One event on a page of its own, as the panel beside the list shows it. */
   CanaryEvent: Route.make("/canary/events/:eventId", {
     params: { eventId: CanaryEventId },
   }),

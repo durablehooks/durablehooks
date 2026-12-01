@@ -24,6 +24,7 @@ import { OverviewPageNoDeps } from "../../src/app/pages/overview/OverviewPage.ts
 import {
   ReplayDelivery,
   ReplayRequest,
+  RequestPageEvents,
   RequestPageMessage,
   RequestPageNoDeps,
 } from "../../src/app/pages/requests/RequestPage.ts";
@@ -69,6 +70,7 @@ describe("RequestPage", () => {
     ingest,
     local: false,
     freshness: "polling" as const,
+    layout: "page" as const,
   };
 
   it.effect(
@@ -280,6 +282,89 @@ describe("RequestPage", () => {
       }),
   );
 
+  describe("in the panel beside a list", () => {
+    const panel = { ...props, layout: "panel" as const };
+
+    it.effect(
+      "has a bar with the identifier, its own page and a close, and its deliveries first",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* HtmlScene.make(RequestPageNoDeps, panel);
+          s.loaded("request", received()).loaded("deliveries", [retrying(1)]);
+
+          s.expect(
+            HtmlLocator.role("link", { name: "Open on its own page" }),
+          ).toHaveAttribute(
+            "href",
+            `/env/${environmentId}/requests/${requestId(1)}`,
+          );
+          // The list's page has the heading; the panel's is a level under.
+          s.expect(HtmlLocator.role("heading", { level: 1 })).toBeAbsent();
+          s.expect(
+            HtmlLocator.role("heading", { level: 2, name: "POST/clerk" }),
+          ).toExist();
+          s.expect(
+            HtmlLocator.role("tab", { name: "Deliveries 1" }),
+          ).toHaveAttribute("aria-selected", "true");
+          s.expect(
+            HtmlLocator.role("button", {
+              name: "Replay the delivery to user-sync",
+            }),
+          ).toExist();
+          s.expect(
+            HtmlLocator.role("button", { name: "Replay this request" }),
+          ).toExist();
+
+          s.click(HtmlLocator.role("button", { name: "Close" })).emitted(
+            RequestPageEvents.Closed(),
+          );
+        }),
+    );
+
+    it.effect(
+      "its replay reads what the page's does, and nothing while Live",
+      () =>
+        Effect.gen(function* () {
+          const own = (n: number) => ({
+            environmentId,
+            requestId: requestId(n),
+          });
+          const list = {
+            environmentId,
+            status: "failed",
+            since: "all",
+          } as const;
+          for (const freshness of ["polling", "live"] as const) {
+            const story = yield* Story.make(RequestPageNoDeps, {
+              ...panel,
+              freshness,
+            });
+            story.loaded("request", received()).loaded("deliveries", []);
+            story
+              .send(RequestPageMessage.ClickedReplayRequest())
+              .expectExact(ReplayRequest);
+            const asked = story.pending[0]!.command;
+            expect(asked.args).toMatchObject({
+              pushed: freshness === "live",
+            });
+            expect(
+              Query.invalidatesEntry(asked, GetRequestDeliveries, own(1)),
+            ).toBe(freshness === "polling");
+            expect(
+              Query.invalidatesEntry(asked, GetRequestDeliveries, own(2)),
+            ).toBe(false);
+            expect(Query.invalidatesEntry(asked, CountDeliveries, list)).toBe(
+              freshness === "polling",
+            );
+            story.resolve(
+              ReplayRequest,
+              RequestPageMessage.SucceededReplayRequest({ replayed: 1 }),
+            );
+          }
+        }),
+    );
+  });
+
   it.effect(
     "replays one delivery from its card, and only that card is busy or shows its failure",
     () =>
@@ -357,6 +442,8 @@ describe("DeliveriesPage", () => {
       HtmlScene.make(DeliveriesPageNoDeps, {
         route,
         now,
+        ingest: "https://in.acme.test/in/k3v8q2x9",
+        local: false,
         freshness: "live",
       }),
       (s) =>
@@ -508,6 +595,8 @@ describe("DeliveriesPage", () => {
         const story = yield* Story.make(DeliveriesPageNoDeps, {
           route,
           now,
+          ingest: "https://in.acme.test/in/k3v8q2x9",
+          local: false,
           freshness: "live",
         });
         story

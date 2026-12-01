@@ -1,0 +1,90 @@
+/**
+ * A list, and beside it the detail of one of its rows: a row opens in a
+ * panel, so a person reads one thing and stays where they were in the list
+ * (which row is open is the screen's, in its address; moving between rows
+ * is `#lib/selection`).
+ *
+ * From `lg` up the panel sits at the end of the list's screen, stays as the
+ * list scrolls, and scrolls on its own. Below `lg` there is no room for
+ * both: the panel takes the content's whole width and the list is hidden
+ * until it is closed, so the panel always has a way to close.
+ *
+ * It knows nothing of what is listed. The dashboard and the control plane
+ * are both drawn with it.
+ */
+import type { Html } from "@effect/ui/html";
+import { cn } from "#lib/cn";
+import { Kbd } from "#ui/code";
+
+interface ClassOption {
+  readonly class?: string | undefined;
+}
+
+/** Around the list's side and the panel. */
+export const Split = <Msg>(
+  h: Html.H<Msg>,
+  options: ClassOption & { readonly open: boolean },
+) => h.div.class(cn(options.open && "lg:flex lg:items-start", options.class));
+
+/** The list's side: the screen as it is with nothing open. */
+export const SplitList = <Msg>(
+  h: Html.H<Msg>,
+  options: ClassOption & { readonly open: boolean },
+) =>
+  h.div.class(
+    cn("min-w-0 flex-1", options.open && "max-lg:hidden", options.class),
+  );
+
+/** The panel, a landmark named for what it shows. */
+export const SplitPanel = <Msg>(
+  h: Html.H<Msg>,
+  options: ClassOption & { readonly label: string },
+) =>
+  h.aside
+    .attrs({ "aria-label": options.label, "data-slot": "panel" })
+    .class(
+      cn(
+        "min-w-0 bg-background",
+        "lg:sticky lg:top-0 lg:max-h-screen lg:min-h-[calc(100vh-3.25rem)] lg:w-120 lg:shrink-0 lg:overflow-y-auto lg:border-l",
+        options.class,
+      ),
+    );
+
+/**
+ * The panel's top line: what it shows (an identifier), and at its end the
+ * ways out: to the thing's own page, and closing it.
+ */
+export const SplitPanelBar = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
+  h.div.class(
+    cn(
+      "flex min-h-11 items-center gap-1 border-b px-5 max-md:px-4",
+      options.class,
+    ),
+  );
+
+/** What is in the panel under its bar. */
+export const SplitPanelBody = <Msg>(
+  h: Html.H<Msg>,
+  options: ClassOption = {},
+) => h.div.class(cn("px-5 pt-4 pb-8 max-md:px-4", options.class));
+
+/**
+ * Under a list that opens its rows: the keys that move through it. Only
+ * where a window is wide enough to have a keyboard worth naming.
+ */
+export const SplitKeys = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
+  h.p
+    .attr("data-slot", "keys")
+    .class(
+      cn("mt-2.5 text-xs text-muted-foreground max-md:hidden", options.class),
+    )
+    .children(
+      Kbd(h).children("J"),
+      " ",
+      Kbd(h).children("K"),
+      " next and previous · ",
+      Kbd(h).children("Enter"),
+      " open · ",
+      Kbd(h).children("Esc"),
+      " close",
+    );

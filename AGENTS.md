@@ -471,8 +471,10 @@ Inside `apps/web/src`:
 ```
 ui/        the component library: one file per component, imported as
            `#ui/<name>`. Presentational only: it knows nothing of webhooks
-lib/       `cn`, which every class is written through (`#lib/cn`), and
-           `format`, how numbers and times are written (`#lib/format`)
+lib/       `cn`, which every class is written through (`#lib/cn`),
+           `format`, how numbers and times are written (`#lib/format`),
+           and `selection`, which row of a list J and K move to
+           (`#lib/selection`)
 styles/    `tokens.css` (the colours, radii and shadows) and `main.css`
            (Tailwind, themed from the tokens): the one stylesheet
 app/       the dashboard, a single-page app on the API contract
@@ -530,6 +532,35 @@ width (`"readable"`). `Page` with no width is the centred column, for a
 screen with the window to itself; no screen uses it today (the way in is
 drawn with `#ui/centered`).
 
+Requests and Deliveries open a row's request in a panel beside the list
+(`#ui/split`), so a person reads one and stays where they were. The panel
+is `pages/requests/RequestPage.ts` itself, drawn with `layout: "panel"`:
+the same queries, Commands, keys, `data-slot`s and rules as the request's
+own page (`layout: "page"`, at `Request`, which stays for links, sharing
+and "Open on its own page"), laid out narrower: a bar with the
+identifier, its own page and a close (which it emits as `Closed`), then
+the head, the Verification card whole (Test a secret included), and the
+deliveries, body and headers as three tabs. Which request is open is the
+list's address (`request` in the search of both routes), so a link opens
+both, Back closes it, and paging and filters keep it; the list's own read
+leaves it out (`listArgs`), and `EnvironmentPage` keys a screen by its
+path, so opening, moving and closing the panel read only that request
+(`GetRequest`, `GetRequestDeliveries`, under the same tags and
+`requestOwn` as the page) and never the list again. The panel is keyed by
+the request, so another row is a fresh one. A row's link keeps the
+list-and-panel address for a new tab, and a plain click opens it with a
+quiet `patchSearch` push (`opensHere` in `#ui/table`; a followed link
+would scroll to the top). J and K (`HtmlSubscription.shortcuts`, so not
+in a field or behind a dialog) move to the next and previous row by
+focusing its link (`HtmlCommand.Focus` on a ref per row: focus scrolls it
+into view and Enter opens it), and move an open panel with it, replacing
+the history entry; Esc closes it, back on its row. A Deliveries row is a
+delivery, so two rows may open one request: the row last moved to or
+opened is the screen's `cursor`, and `#lib/selection` tells them apart.
+From `lg` up the panel sits beside the list and scrolls on its own;
+below, it takes the content's width and the list is hidden until it is
+closed.
+
 Product analytics and errors go to PostHog, from the dashboard only
 (never the site, the docs or the control plane). `App.ts` alone tells the
 `Analytics` service anything: each page shown (`RecordPage`, the route's
@@ -556,7 +587,7 @@ of its own, `pages/sources/SourcePage.ts` (`/env/:id/sources/:source`,
 under Connections in the sidebar), with a section per thing a person does there,
 each a component that keeps what was done to itself
 (`SecretSection.ts`, `TestEventSection.ts`, `CheckHeldSection.ts`). A
-request's page has the Verification card; Connections has three sections,
+request (its page, and the panel beside a list) has the Verification card; Connections has three sections,
 and a destination's signing secret (`connections/DestinationSecret.ts`:
 reveal, roll) and "Verify in your code" (`VerifyInCode.ts`). What a
 verdict is said as is `domain/Verdict.ts` (the mark, the headline, each
@@ -731,7 +762,14 @@ run, and the status page is where: "Run every scenario" at the top and
 "Send one" on each scenario's row (`RunCanary`, `POST /v1/canary/runs`),
 one run at a time, disabled with no canary; what a run sent is said under
 the title, each event linked to its screen, or why it did not answer. Its
-Model holds only the run in flight and what the last came to.
+Model holds only the run in flight, what the last came to, and the event
+last moved to. An event's row opens it in a panel beside the screen
+(`event` in the address), drawn by `CanaryEventPage` with `layout:
+"panel"` (each step's accounts under its name), with J, K and Esc as on
+the dashboard's Requests; the event keeps its own page. What both screens
+share (`NoCanary`, `ReadCanaryAgain`) is in `CanaryShared.ts`, since the
+list draws the event's screen. Workspaces and People keep their detail
+screens as pages: each is a screen of its own, larger than a panel.
 `domain/Canary.ts` is what they say: the verdict line (a scenario nobody
 ran in the window is "not run", never wrong), when the canary may have
 stopped (five minutes without checking: it checks every minute, while a
@@ -2323,6 +2361,12 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   `services/Watcher.ts`); keep it so, and add the case to both
   `TailRules.onFrame` and `WatchRules.onFrame`, or the protocol's version
   has to change.
+- **A list that opens a row beside it leaves the open row out of its
+  read.** The open row is in the list's search (`request`, `event`), so a
+  query whose args spread the search would be a new entry, and the list
+  read again, every time a row opens, moves or closes. Give the list's
+  query the search without it (`listArgs`), and test it with the scene's
+  `queryInfo`.
 - **Invalidating a query restarts a read of it in flight.** The cache
   interrupts the fetch and starts another, so a tag invalidated more often
   than its reads take is never read to the end. `EnvironmentPage` asks for

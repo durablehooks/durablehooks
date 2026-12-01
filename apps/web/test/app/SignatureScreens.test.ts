@@ -101,6 +101,8 @@ describe("the Requests list", () => {
     HtmlScene.make(RequestsPageNoDeps, {
       route: AppRoute.Requests({ params, search }),
       now,
+      ingest: "https://in.acme.test/in/k3v8q2x9",
+      local: false,
       freshness: "live",
     });
   const entry = (
@@ -166,6 +168,8 @@ describe("the Requests list", () => {
           search: { verification: "failed" },
         }),
         now,
+        ingest: "https://in.acme.test/in/k3v8q2x9",
+        local: false,
         freshness: "live",
       });
       story
@@ -189,6 +193,7 @@ describe("a request's Verification card", () => {
     ingest,
     local: true,
     freshness: "polling" as const,
+    layout: "page" as const,
   };
   const open = () => HtmlScene.make(RequestPageNoDeps, props);
   const card = Locator.attr("data-slot", "verification");

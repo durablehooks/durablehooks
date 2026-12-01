@@ -15,6 +15,14 @@
  * endpoint), never replayed, which the API refuses: a replay never goes
  * round the check. What checking again did is said in the endpoint's own
  * four outcomes, until the page is left. A test event says it is one.
+ *
+ * It is drawn in two places (`layout`): on the request's own page, and in
+ * the panel beside the Requests and Deliveries lists (`#ui/split`), which
+ * shows the same parts, with the same queries, Commands and rules, laid
+ * out for its width: a bar with the identifier, its own page and a close,
+ * then the head, the verdict, and the deliveries, body and headers as
+ * three tabs of one card. Which request a list has open is the list's
+ * (its address); the panel only says it was asked to close (`Closed`).
  */
 import type { DeliveryDetail } from "@durablehooks/delivery/application/DeliveryDetail";
 import type { Attempt } from "@durablehooks/delivery/domain/Attempt";
@@ -33,6 +41,7 @@ import { DateTime, Effect, Layer, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import { Badge } from "#ui/badge";
+import { SplitPanelBar, SplitPanelBody } from "#ui/split";
 import {
   Breadcrumb,
   BreadcrumbCurrent,
@@ -93,9 +102,24 @@ import { TrySecret } from "./TrySecret.ts";
 
 const RequestRoute = AppRoute.subset(["Request"]);
 
-const Pane = Schema.Literals(["body", "headers"]);
+/** The tabs of the card of what arrived: the panel's has the deliveries too. */
+const Pane = Schema.Literals(["deliveries", "body", "headers"]);
+const panes = {
+  page: ["body", "headers"],
+  panel: ["deliveries", "body", "headers"],
+} as const;
+
+/** Where it is drawn: on its own page, or in the panel beside a list. */
+export const RequestLayout = Schema.Literals(["page", "panel"]);
+export type RequestLayout = typeof RequestLayout.Type;
+
+export const RequestPageEvents = UiSchema.TaggedEnum({
+  /** The panel's close was pressed: the list closes it. */
+  Closed: {},
+});
 
 export const RequestPageMessage = UiSchema.TaggedEnum({
+  ClickedClose: {},
   ClickedPane: { pane: Pane },
   ClickedReplayRequest: {},
   /** How many deliveries the replay reached: none when routing sent it nowhere. */
@@ -283,6 +307,7 @@ export const RequestPageNoDeps = Html.component({
     local: Schema.Boolean,
     /** How fresh the page is kept: while Live, what a command changes is pushed. */
     freshness: WatchRules.Freshness,
+    layout: RequestLayout,
   }),
   model: Schema.Struct({
     /** What the last check again did, until the page is left. */
@@ -309,6 +334,7 @@ export const RequestPageNoDeps = Html.component({
     ),
   }),
   message: RequestPageMessage,
+  events: RequestPageEvents,
   queries: {
     request: { query: GetRequest, args: ({ props }) => props.route.params },
     deliveries: {
@@ -317,16 +343,18 @@ export const RequestPageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({
+  init: ($) => ({
     checked: null,
     checkedFrom: null,
     checkError: null,
-    pane: "body" as const,
+    // The panel has no column for the deliveries: they are its first tab.
+    pane: $.props.layout === "panel" ? ("deliveries" as const) : "body",
     replayError: null,
     replayedNowhere: false,
     deliveryError: null,
   }),
   update: {
+    ClickedClose: ($) => $.emit(RequestPageEvents.Closed()),
     ClickedPane: ($, { pane }) => $.evolve({ pane }),
     ClickedReplayRequest: ($) =>
       $.evolve({ replayError: null, replayedNowhere: false }).run(
@@ -361,11 +389,14 @@ export const RequestPageNoDeps = Html.component({
     SucceededCheckRequest: ($, { check }) => $.evolve({ checked: check }),
     FailedCheckRequest: ($, { message }) => $.evolve({ checkError: message }),
   },
-  head: ({ props }) => [Head.title(props.route.params.requestId)],
+  // In a panel the document is still the list's.
+  head: ({ props }) =>
+    props.layout === "page" ? [Head.title(props.route.params.requestId)] : [],
   view: (h, model) => {
-    const { route, now, ingest, local } = h.props;
+    const { route, now, ingest, local, layout } = h.props;
     const { environmentId, requestId } = route.params;
     const requests = href(AppRoute.Requests({ params: { environmentId } }));
+    const inPanel = layout === "panel";
 
     /** What a destination said: an error says why, a success nothing. */
     const what = (
@@ -551,14 +582,83 @@ export const RequestPageNoDeps = Html.component({
       );
 
     /**
-     * The request as it arrived, in two panes. The tabs sit in the card's
-     * head, and the line under the current one lies on the head's own rule.
+     * What became of the request's deliveries: a note when its verdict
+     * matters to them, and a card per delivery; for a held request, that
+     * it was given none, and the way out of being held.
+     */
+    const deliveries = (request: RequestDetail) => {
+      const deliveriesNote = Verdict.deliveriesNote(request.verification);
+      return [
+        deliveriesNote !== null &&
+          !request.held &&
+          h.p
+            .attr("data-slot", "deliveries-note")
+            .class(
+              cn(
+                "flex items-start gap-2 border-b bg-warning/10 px-4 py-2.5 text-xs",
+              ),
+            )
+            .children(
+              Dot(h, { tone: "warning", class: cn("mt-1") }),
+              h.span.children(
+                h.strong
+                  .class(cn("font-medium"))
+                  .children(deliveriesNote.title),
+                ". ",
+                h.span
+                  .class(cn("text-muted-foreground"))
+                  .children(deliveriesNote.text),
+              ),
+            ),
+        request.held && deliveriesNote !== null
+          ? State(h, {
+              title: deliveriesNote.title,
+              text: deliveriesNote.text,
+              action: checkAgainButton("outline"),
+            }).attr("data-slot", "held")
+          : AsyncResult.match(h.queries.deliveries, {
+              onInitial: () => Loading(h),
+              onFailure: (failed) => Problem(h, failureOf(failed)),
+              onSuccess: ({ value }) =>
+                value.length === 0
+                  ? State(h, {
+                      title: "Sent nowhere",
+                      text:
+                        request.source === null
+                          ? "The path names no source, so no connection could match it."
+                          : `No connection sent "${request.source}" anywhere when this arrived.`,
+                      action: h.a
+                        .class(
+                          buttonVariants({
+                            variant: "outline",
+                            size: "sm",
+                          }),
+                        )
+                        .attr(
+                          "href",
+                          href(
+                            AppRoute.Connections({
+                              params: { environmentId },
+                            }),
+                          ),
+                        )
+                        .children("See connections"),
+                    })
+                  : value.map(deliveryCard),
+            }),
+      ] as const;
+    };
+
+    /**
+     * The request as it arrived, in two panes, and in a panel its
+     * deliveries first, as a third. The tabs sit in the card's head, and
+     * the line under the current one lies on the head's own rule.
      */
     const received = (request: RequestDetail) =>
       Tabs(h, {
         props: {
           value: model.pane,
-          tabs: Pane.literals.map((value) => ({ value })),
+          tabs: panes[layout].map((value) => ({ value })),
         },
         onEmit: {
           Selected: ({ value }) =>
@@ -587,6 +687,14 @@ export const RequestPageNoDeps = Html.component({
               TabsList(h, tabs, {
                 class: cn("gap-0 data-[orientation=horizontal]:border-b-0"),
               }).children(
+                inPanel &&
+                  tab(
+                    "deliveries",
+                    "Deliveries",
+                    request.held || !AsyncResult.isSuccess(h.queries.deliveries)
+                      ? undefined
+                      : h.queries.deliveries.value.length,
+                  ),
                 tab("body", "Body"),
                 tab("headers", "Headers", Object.keys(request.headers).length),
                 TabsIndicator(h, tabs),
@@ -604,6 +712,10 @@ export const RequestPageNoDeps = Html.component({
                 }),
             ),
             // Only the pane being read is drawn: a body can be long.
+            inPanel &&
+              TabsPanel(h, tabs, { value: "deliveries" })?.children(
+                ...(model.pane === "deliveries" ? deliveries(request) : []),
+              ),
             TabsPanel(h, tabs, { value: "body" })?.children(
               model.pane === "body" && body(request),
             ),
@@ -760,7 +872,11 @@ export const RequestPageNoDeps = Html.component({
           ),
           h.div
             .class(
-              cn("grid grid-cols-2 gap-x-8 gap-y-5 p-4 max-md:grid-cols-1"),
+              cn(
+                "grid grid-cols-2 gap-x-8 gap-y-5 p-4 max-md:grid-cols-1",
+                // A panel is a phone's width: the check goes under the verdict.
+                inPanel && "grid-cols-1",
+              ),
             )
             .children(
               h.div.class(cn("min-w-0")).children(
@@ -833,6 +949,193 @@ export const RequestPageNoDeps = Html.component({
         );
     };
 
+    /** The request, once read, as the page or the panel lays it out. */
+    const loaded = (request: RequestDetail) => {
+      const path =
+        request.query === ""
+          ? request.path
+          : `${request.path}?${request.query}`;
+      const owed = AsyncResult.isSuccess(h.queries.deliveries)
+        ? h.queries.deliveries.value
+        : undefined;
+      const counts = { pending: 0, delivered: 0, failed: 0 };
+      const replayingRequest = h.isRunning(ReplayRequest);
+      for (const { delivery } of owed ?? []) counts[delivery.status] += 1;
+
+      const curl = CopyButton(h, {
+        key: "curl",
+        props: {
+          text: Curl.command(`${ingest}${path}`, request),
+          label: "Copy this request as a curl command",
+          caption: "Copy as cURL",
+        },
+      });
+      // A held request is checked again, never replayed: a replay would
+      // deliver round the check, and the API refuses it.
+      const replay =
+        !request.held &&
+        Button(h, {
+          loading: replayingRequest,
+          onPress: RequestPageMessage.ClickedReplayRequest(),
+        })
+          .attr("aria-label", "Replay this request")
+          .children(
+            Icons.Replay(h),
+            replayingRequest ? "Replaying…" : "Replay",
+          );
+      // Keyed, as they come and go: what follows them is then never drawn
+      // anew.
+      const replayed = [
+        model.replayError !== null &&
+          Hint(h, { tone: "destructive", class: cn("-mt-2 mb-3") })
+            .key("replay-error")
+            .attr("role", "alert")
+            .children(model.replayError),
+        model.replayedNowhere &&
+          Banner(h)
+            .key("replayed-nowhere")
+            .attr("role", "status")
+            .children(
+              request.source === null
+                ? "Nothing replayed: the path names no source, so routing sends this request nowhere."
+                : `Nothing replayed: routing sends "${request.source}" nowhere. Connect it to a destination, then replay it again.`,
+            ),
+      ] as const;
+      // What checking again did stays when the card goes: a request
+      // released because its source no longer verifies has no verdict.
+      const verdict =
+        request.verification !== null
+          ? verificationCard(request, request.verification)
+          : h.div.class(cn("mb-4 empty:hidden")).children(checkedAgain());
+
+      if (inPanel) {
+        return [
+          h.div.class(cn("mb-4")).children(
+            h.div.class(cn("flex min-w-0 items-center gap-2.5")).children(
+              h.h2
+                .class(cn("truncate text-lg font-semibold tracking-tight"))
+                .attr("title", path)
+                .children(
+                  Method(h, { class: cn("text-sm") }).children(request.method),
+                  path,
+                ),
+              request.source !== null && Badge(h).children(request.source),
+              request.test && TestMark(h),
+            ),
+            h.p
+              .attr("data-slot", "facts")
+              .class(cn("mt-0.5 text-muted-foreground"))
+              .children(
+                [
+                  Format.moment(request.receivedAt),
+                  Format.bytes(request.body.byteLength),
+                  request.headers["content-type"],
+                ]
+                  .filter((part) => part !== undefined)
+                  .join(" · "),
+              ),
+            h.div
+              .class(cn("mt-3 flex flex-wrap items-center gap-2"))
+              .children(replay, curl),
+          ),
+          ...replayed,
+          verdict,
+          received(request),
+        ];
+      }
+
+      return [
+        PageHeader(h, {
+          title: [
+            Method(h, { class: cn("text-sm") }).children(request.method),
+            path,
+          ],
+          beside: [
+            request.source !== null && Badge(h).children(request.source),
+            request.test && TestMark(h),
+          ],
+          actions: [curl, replay],
+        }),
+        ...replayed,
+        Facts(h).children(
+          Fact(h, {
+            label: "Received",
+            value: Format.moment(request.receivedAt),
+          }),
+          Fact(h, {
+            label: "Deliveries",
+            value: request.held
+              ? Status(h).children(
+                  Dot(h, { tone: "destructive" }),
+                  "Not delivered: held",
+                )
+              : owed === undefined
+                ? "…"
+                : DeliverySummary(h, counts),
+          }),
+          Fact(h, {
+            label: "Size",
+            value: [
+              Format.bytes(request.body.byteLength),
+              request.headers["content-type"],
+            ]
+              .filter((part) => part !== undefined)
+              .join(" · "),
+          }),
+          Fact(h, { label: "Source", value: request.source ?? "None" }),
+        ),
+        verdict,
+        h.div
+          .class(cn("grid grid-cols-11 items-start gap-4 max-md:grid-cols-1"))
+          .children(
+            Card(h, { class: cn("col-span-5 max-md:col-span-1") }).children(
+              CardHeader(h).children(CardTitle(h).children("Deliveries")),
+              ...deliveries(request),
+            ),
+            h.div
+              .class(cn("col-span-6 min-w-0 max-md:col-span-1"))
+              .children(received(request)),
+          ),
+      ];
+    };
+
+    const content = AsyncResult.match(h.queries.request, {
+      onInitial: () => Loading(h),
+      onFailure: (failed) => Problem(h, failureOf(failed)),
+      onSuccess: ({ value: request }) => loaded(request),
+    });
+
+    if (inPanel) {
+      return h.div.children(
+        SplitPanelBar(h).children(
+          Code(h, { class: cn("min-w-0 truncate text-muted-foreground") })
+            .attr("title", requestId)
+            .children(requestId),
+          CopyButton(h, {
+            key: "id",
+            props: { text: requestId, label: "Copy the identifier" },
+          }),
+          h.span.class(cn("flex-1")),
+          h.a
+            .class(buttonVariants({ variant: "ghost", size: "icon-sm" }))
+            .attrs({
+              href: href(route),
+              "aria-label": "Open on its own page",
+              title: "Open on its own page",
+            })
+            .children(Icons.ExternalLink(h)),
+          Button(h, {
+            variant: "ghost",
+            size: "icon-sm",
+            onPress: RequestPageMessage.ClickedClose(),
+          })
+            .attrs({ "aria-label": "Close", title: "Close (Esc)" })
+            .children(Icons.X(h, 16)),
+        ),
+        SplitPanelBody(h).children(content),
+      );
+    }
+
     return Page(h, { width: "full" }).children(
       Breadcrumb(h).children(
         BreadcrumbLink(h, { href: requests }).children("Requests"),
@@ -843,175 +1146,7 @@ export const RequestPageNoDeps = Html.component({
           props: { text: requestId, label: "Copy the identifier" },
         }),
       ),
-      AsyncResult.match(h.queries.request, {
-        onInitial: () => Loading(h),
-        onFailure: (failed) => Problem(h, failureOf(failed)),
-        onSuccess: ({ value: request }) => {
-          const path =
-            request.query === ""
-              ? request.path
-              : `${request.path}?${request.query}`;
-          const owed = AsyncResult.isSuccess(h.queries.deliveries)
-            ? h.queries.deliveries.value
-            : undefined;
-          const counts = { pending: 0, delivered: 0, failed: 0 };
-          const deliveriesNote = Verdict.deliveriesNote(request.verification);
-          const replayingRequest = h.isRunning(ReplayRequest);
-          for (const { delivery } of owed ?? []) counts[delivery.status] += 1;
-
-          return [
-            PageHeader(h, {
-              title: [
-                Method(h, { class: cn("text-sm") }).children(request.method),
-                path,
-              ],
-              beside: [
-                request.source !== null && Badge(h).children(request.source),
-                request.test && TestMark(h),
-              ],
-              actions: [
-                CopyButton(h, {
-                  key: "curl",
-                  props: {
-                    text: Curl.command(`${ingest}${path}`, request),
-                    label: "Copy this request as a curl command",
-                    caption: "Copy as cURL",
-                  },
-                }),
-                // A held request is checked again, never replayed: a replay
-                // would deliver round the check, and the API refuses it.
-                !request.held &&
-                  Button(h, {
-                    loading: replayingRequest,
-                    onPress: RequestPageMessage.ClickedReplayRequest(),
-                  })
-                    .attr("aria-label", "Replay this request")
-                    .children(
-                      Icons.Replay(h),
-                      replayingRequest ? "Replaying…" : "Replay",
-                    ),
-              ],
-            }),
-            // Keyed, as they come and go: what follows them is then never
-            // drawn anew.
-            model.replayError !== null &&
-              Hint(h, { tone: "destructive", class: cn("-mt-2 mb-3") })
-                .key("replay-error")
-                .attr("role", "alert")
-                .children(model.replayError),
-            model.replayedNowhere &&
-              Banner(h)
-                .key("replayed-nowhere")
-                .attr("role", "status")
-                .children(
-                  request.source === null
-                    ? "Nothing replayed: the path names no source, so routing sends this request nowhere."
-                    : `Nothing replayed: routing sends "${request.source}" nowhere. Connect it to a destination, then replay it again.`,
-                ),
-            Facts(h).children(
-              Fact(h, {
-                label: "Received",
-                value: Format.moment(request.receivedAt),
-              }),
-              Fact(h, {
-                label: "Deliveries",
-                value: request.held
-                  ? Status(h).children(
-                      Dot(h, { tone: "destructive" }),
-                      "Not delivered: held",
-                    )
-                  : owed === undefined
-                    ? "…"
-                    : DeliverySummary(h, counts),
-              }),
-              Fact(h, {
-                label: "Size",
-                value: [
-                  Format.bytes(request.body.byteLength),
-                  request.headers["content-type"],
-                ]
-                  .filter((part) => part !== undefined)
-                  .join(" · "),
-              }),
-              Fact(h, { label: "Source", value: request.source ?? "None" }),
-            ),
-            // What checking again did stays when the card goes: a request
-            // released because its source no longer verifies has no verdict.
-            request.verification !== null
-              ? verificationCard(request, request.verification)
-              : h.div.class(cn("mb-4 empty:hidden")).children(checkedAgain()),
-            h.div
-              .class(
-                cn("grid grid-cols-11 items-start gap-4 max-md:grid-cols-1"),
-              )
-              .children(
-                Card(h, { class: cn("col-span-5 max-md:col-span-1") }).children(
-                  CardHeader(h).children(CardTitle(h).children("Deliveries")),
-                  deliveriesNote !== null &&
-                    !request.held &&
-                    h.p
-                      .attr("data-slot", "deliveries-note")
-                      .class(
-                        cn(
-                          "flex items-start gap-2 border-b bg-warning/10 px-4 py-2.5 text-xs",
-                        ),
-                      )
-                      .children(
-                        Dot(h, { tone: "warning", class: cn("mt-1") }),
-                        h.span.children(
-                          h.strong
-                            .class(cn("font-medium"))
-                            .children(deliveriesNote.title),
-                          ". ",
-                          h.span
-                            .class(cn("text-muted-foreground"))
-                            .children(deliveriesNote.text),
-                        ),
-                      ),
-                  request.held && deliveriesNote !== null
-                    ? State(h, {
-                        title: deliveriesNote.title,
-                        text: deliveriesNote.text,
-                        action: checkAgainButton("outline"),
-                      }).attr("data-slot", "held")
-                    : AsyncResult.match(h.queries.deliveries, {
-                        onInitial: () => Loading(h),
-                        onFailure: (failed) => Problem(h, failureOf(failed)),
-                        onSuccess: ({ value }) =>
-                          value.length === 0
-                            ? State(h, {
-                                title: "Sent nowhere",
-                                text:
-                                  request.source === null
-                                    ? "The path names no source, so no connection could match it."
-                                    : `No connection sent "${request.source}" anywhere when this arrived.`,
-                                action: h.a
-                                  .class(
-                                    buttonVariants({
-                                      variant: "outline",
-                                      size: "sm",
-                                    }),
-                                  )
-                                  .attr(
-                                    "href",
-                                    href(
-                                      AppRoute.Connections({
-                                        params: { environmentId },
-                                      }),
-                                    ),
-                                  )
-                                  .children("See connections"),
-                              })
-                            : value.map(deliveryCard),
-                      }),
-                ),
-                h.div
-                  .class(cn("col-span-6 min-w-0 max-md:col-span-1"))
-                  .children(received(request)),
-              ),
-          ];
-        },
-      }),
+      content,
     );
   },
 });

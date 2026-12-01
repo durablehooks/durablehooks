@@ -10,6 +10,7 @@ import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { RequestDetail } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
 import { Router } from "@effect/ui";
+import { HtmlCommand } from "@effect/ui/html";
 import { HtmlLocator, HtmlScene } from "@effect/ui/html/testing";
 import { Locator } from "@effect/ui/testing";
 import { Tabs, TabsEvents } from "@effect/ui-kit";
@@ -151,6 +152,8 @@ describe("DeliveriesPage", () => {
       const s = yield* HtmlScene.make(DeliveriesPageNoDeps, {
         route: AppRoute.Deliveries({ params, search: { status: "failed" } }),
         now,
+        ingest: "https://in.acme.test/in/k3v8q2x9",
+        local: false,
         freshness: "live",
       });
       s.loaded("routing", routing())
@@ -202,6 +205,8 @@ describe("DeliveriesPage", () => {
           search: { status: "failed", before: deliveryId(9) },
         }),
         now,
+        ingest: "https://in.acme.test/in/k3v8q2x9",
+        local: false,
         freshness: "live",
       });
       s.loaded("routing", routing())
@@ -233,6 +238,82 @@ describe("DeliveriesPage", () => {
       s.resolve(Router.PatchSearch, "navigated");
     }),
   );
+
+  describe("a request beside the list", () => {
+    // A request's two deliveries, then another request's.
+    const rows = {
+      items: [
+        delivery(1),
+        delivery(2, { requestId: requestId(1), destination: "billing" }),
+        delivery(3, { destination: "audit" }),
+      ],
+      next: null,
+    };
+    const open = (search: { request?: ReturnType<typeof requestId> } = {}) =>
+      HtmlScene.make(DeliveriesPageNoDeps, {
+        route: AppRoute.Deliveries({ params, search }),
+        now,
+        ingest: "https://in.acme.test/in/k3v8q2x9",
+        local: false,
+        freshness: "live",
+      });
+    const link = (destination: string) =>
+      HtmlLocator.role("link", {
+        name: `failed delivery to ${destination}`,
+      });
+
+    it.effect(
+      "a row opens its request beside the list, and the list reads as before",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open();
+          s.loaded("routing", routing())
+            .loaded("failed", { count: 3, more: false })
+            .loaded("pending", { count: 0, more: false })
+            .loaded("page", rows);
+          s.expect(link("billing")).toHaveAttribute(
+            "href",
+            `/env/${environmentId}/deliveries?request=${requestId(1)}`,
+          );
+          s.click(link("billing")).expectExact(Router.PatchSearch);
+          expect(s.pending[0]?.command.args).toMatchObject({
+            patch: { request: requestId(1) },
+            history: "push",
+          });
+          s.resolve(Router.PatchSearch, "navigated");
+
+          const opened = yield* open({ request: requestId(1) });
+          opened
+            .loaded("routing", routing())
+            .loaded("failed", { count: 3, more: false })
+            .loaded("pending", { count: 0, more: false })
+            .loaded("page", rows);
+          opened
+            .expect(HtmlLocator.role("complementary", { name: "The request" }))
+            .toExist();
+          // The first of its rows, while none was moved to.
+          opened.expect(Locator.attr("aria-current", "true")).toHaveCount(1);
+          opened
+            .expect(link("user-sync"))
+            .toHaveAttribute("aria-current", "true");
+          const page = opened.current
+            .queryInfo()
+            .find((query) => query.name === "page");
+          expect(page?.args).not.toHaveProperty("request");
+          // J goes to the request's other delivery, a row at a time.
+          opened.fireDocument("keydown", { key: "j" });
+          expect(opened.pending[0]?.command.args).toMatchObject({
+            ref: { key: `DeliveryRow[${deliveryId(2)}]` },
+          });
+          expect(opened.pending[1]?.command.args).toMatchObject({
+            patch: { request: requestId(1) },
+            history: "replace",
+          });
+          opened.resolve(HtmlCommand.Focus, { found: true });
+          opened.resolve(Router.PatchSearch, "navigated");
+        }),
+    );
+  });
 });
 
 describe("RequestPage", () => {
@@ -273,6 +354,7 @@ describe("RequestPage", () => {
       ingest,
       local: false,
       freshness: "polling",
+      layout: "page" as const,
     });
 
   it.effect(

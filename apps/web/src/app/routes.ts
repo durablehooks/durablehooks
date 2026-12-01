@@ -5,7 +5,9 @@
  *
  * What narrows a list (its source, its state, how far back it goes, the
  * page) is in the address's search, so a link to a list shows the same
- * list, and the back button undoes a filter.
+ * list, and the back button undoes a filter. So is the request a list has
+ * open in its panel (`request`): a link opens the list and the panel
+ * together, Back closes it, and paging and filters keep it.
  */
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import { DeliveryStatus } from "@durablehooks/delivery/domain/Delivery";
@@ -99,8 +101,11 @@ export const AppRoute = Route.union({
       verification: Schema.optional(VerificationFilter),
       since: anyTime,
       before: Schema.optional(RequestId),
+      /** The request open in the panel beside the list. */
+      request: Schema.optional(RequestId),
     },
   }),
+  /** One request on a page of its own, as the panel beside a list shows it. */
   Request: Route.make("/env/:environmentId/requests/:requestId", {
     params: { ...environment, requestId: RequestId },
   }),
@@ -111,6 +116,8 @@ export const AppRoute = Route.union({
       destination: Schema.optional(Schema.String),
       since: anyTime,
       before: Schema.optional(DeliveryId),
+      /** The request open in the panel beside the list: a row's request. */
+      request: Schema.optional(RequestId),
     },
   }),
   Connections: Route.make("/env/:environmentId/connections", {

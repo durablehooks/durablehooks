@@ -376,7 +376,10 @@ export const ControlPlaneNoDeps = Html.component({
         case "Canary":
           return CanaryPage(h, { key, props: { route, now } });
         case "CanaryEvent":
-          return CanaryEventPage(h, { key, props: { route, now } });
+          return CanaryEventPage(h, {
+            key,
+            props: { route, now, layout: "page" },
+          });
         case "Settings":
           return SettingsPage(h, { key, props: { now } });
         case "Find":

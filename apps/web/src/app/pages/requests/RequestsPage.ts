@@ -7,12 +7,23 @@
  * delivered anyway; nothing when it was not checked) and as a test event
  * when it is one. A held request has no deliveries, and says it is held
  * where they would be, never "Not routed".
+ *
+ * A row opens its request in a panel beside the list (`#ui/split`), drawn
+ * by the request's own page in its panel layout (`RequestPage`), so the
+ * person stays where they were. Which request is open is in the address
+ * (`request`), with what narrows the list, so a link opens both, Back
+ * closes it, and paging and filters keep it; the list's own read leaves it
+ * out, so opening one reads only that request. J and K move to the next
+ * and previous row (focusing its link, so Enter opens it, and moving the
+ * panel when one is open), and Esc closes the panel, while focus is not in
+ * a field.
  */
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import type { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
+import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { Command, Component, Head, Router, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Code, Method } from "#ui/code";
@@ -20,6 +31,7 @@ import { Page, PageHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
 import { Dot, Status } from "#ui/status";
 import {
+  opensHere,
   RowLink,
   Table,
   TableBody,
@@ -32,6 +44,8 @@ import {
 import { Filter } from "#ui/filter";
 import { FilterBar } from "#ui/filter-bar";
 import { Pager } from "#ui/listing";
+import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
+import * as Selection from "#lib/selection";
 import { DeliverySummary, failureOf, Problem } from "../../components/Parts.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
 import * as WatchRules from "../../domain/WatchRules.ts";
@@ -41,15 +55,36 @@ import { GetRouting } from "../../queries/GetRouting.ts";
 import { ListRequests } from "../../queries/ListRequests.ts";
 import { AppRoute, href } from "../../routes.ts";
 import { cn } from "#lib/cn";
+import { RequestPage } from "./RequestPage.ts";
 
 const RequestsRoute = AppRoute.subset(["Requests"]);
 
 export const RequestsPageMessage = UiSchema.TaggedEnum({
+  /** A row was clicked: its request opens beside the list. */
+  ClickedRow: { requestId: RequestId },
+  /** Esc, or the panel's close. */
+  ClosedRequest: {},
+  /** J and K. */
+  PressedNext: {},
+  PressedPrevious: {},
   SelectedSource: { source: Schema.String },
   SelectedDeliveries: { deliveries: Schema.String },
   SelectedVerification: { verification: Schema.String },
   SelectedSince: { since: Schema.String },
 });
+
+/**
+ * What the list reads for the address: everything that narrows it, and
+ * not the request open beside it, so opening one is not a new list and
+ * reads only that request.
+ */
+export const listArgs = (route: typeof RequestsRoute.Type) => {
+  const { request: _, ...narrowed } = route.search;
+  return { environmentId: route.params.environmentId, ...narrowed };
+};
+
+/** Each row's link, by its request, for J and K to move focus to. */
+const RowRef = Html.ref("RequestRow", "a");
 
 const isDeliveriesFilter = Schema.is(DeliveriesFilter);
 const isVerificationFilter = Schema.is(VerificationFilter);
@@ -69,25 +104,67 @@ const deliveriesChoices = [
   { value: "none", label: "Not routed" },
 ];
 
+/** The rows of the page read, as `#lib/selection` moves through them. */
+const rowsOf = (
+  page: AsyncResult.AsyncResult<
+    { readonly items: ReadonlyArray<RequestListEntry> },
+    unknown
+  >,
+): ReadonlyArray<{ readonly key: RequestId; readonly opens: RequestId }> =>
+  AsyncResult.isSuccess(page)
+    ? page.value.items.map((item) => ({ key: item.id, opens: item.id }))
+    : [];
+
+type Listed = Parameters<typeof rowsOf>[0];
+
+/** The request J (`1`) or K (`-1`) moves to, if there is a row to move to. */
+const stepFrom = (
+  route: typeof RequestsRoute.Type,
+  page: Listed,
+  cursor: RequestId | null,
+  by: 1 | -1,
+): RequestId | undefined => {
+  const next = Selection.step(rowsOf(page), route.search.request, cursor, by);
+  return next?.opens;
+};
+
+/**
+ * Moving to a row: its link takes focus, which scrolls it into view and
+ * makes Enter open it, and an open panel shows its request instead, in
+ * the same step of history.
+ */
+const moveTo = (route: typeof RequestsRoute.Type, requestId: RequestId) => [
+  HtmlCommand.Focus.make({ ref: RowRef.at(requestId) }).pipe(Command.asNoop),
+  ...(route.search.request === undefined
+    ? []
+    : [
+        Router.patchSearch(AppRoute, route, { request: requestId }).pipe(
+          Command.asNoop,
+        ),
+      ]),
+];
+
 export const RequestsPageNoDeps = Html.component({
   name: "RequestsPage",
   props: Schema.Struct({
     route: RequestsRoute,
     now: Schema.DateTimeUtc,
+    /** Where this environment's webhooks are sent, for the panel's cURL. */
+    ingest: Schema.String,
+    /** Whether the stack runs with sign-in off, for the panel's commands. */
+    local: Schema.Boolean,
     /** How fresh the environment's screens are kept (`EnvironmentPage`). */
     freshness: WatchRules.Freshness,
   }),
-  // The address is the only copy of what narrows the list, and the list
-  // itself is the query's result: there is nothing left to keep.
-  model: Schema.Struct({}),
+  // The address is the only copy of what narrows the list and of what is
+  // open, and the list itself is the query's result. What is left is the
+  // row the person last moved to or opened, which J and K go on from.
+  model: Schema.Struct({ cursor: Schema.NullOr(RequestId) }),
   message: RequestsPageMessage,
   queries: {
     page: {
       query: ListRequests,
-      args: ({ props }) => ({
-        environmentId: props.route.params.environmentId,
-        ...props.route.search,
-      }),
+      args: ({ props }) => listArgs(props.route),
     },
     routing: {
       query: GetRouting,
@@ -97,10 +174,49 @@ export const RequestsPageNoDeps = Html.component({
     },
   },
 }).make({
-  init: () => ({}),
+  init: () => ({ cursor: null }),
   // A new choice starts the list from its newest page, and is worth a step
-  // of history: Back undoes it.
+  // of history: Back undoes it. So is opening a request, and closing it;
+  // moving the panel to the next row is not, so Back closes it.
   update: {
+    ClickedRow: ($, { requestId }) =>
+      $.evolve({ cursor: requestId }).run(
+        Router.patchSearch(
+          AppRoute,
+          $.props.route,
+          { request: requestId },
+          { history: "push" },
+        ).pipe(Command.asNoop),
+      ),
+    ClosedRequest: ($) => {
+      const open = $.props.route.search.request;
+      return open === undefined
+        ? $.model
+        : $.evolve({ cursor: open }).run(
+            Router.patchSearch(
+              AppRoute,
+              $.props.route,
+              { request: undefined },
+              { history: "push" },
+            ).pipe(Command.asNoop),
+            // Back on its row, so Enter opens it again.
+            HtmlCommand.Focus.make({ ref: RowRef.at(open) }).pipe(
+              Command.asNoop,
+            ),
+          );
+    },
+    PressedNext: ($) => {
+      const next = stepFrom($.props.route, $.queries.page, $.model.cursor, 1);
+      return next === undefined
+        ? $.model
+        : $.evolve({ cursor: next }).run(...moveTo($.props.route, next));
+    },
+    PressedPrevious: ($) => {
+      const next = stepFrom($.props.route, $.queries.page, $.model.cursor, -1);
+      return next === undefined
+        ? $.model
+        : $.evolve({ cursor: next }).run(...moveTo($.props.route, next));
+    },
     SelectedSource: ($, { source }) =>
       $.run(
         Router.patchSearch(
@@ -147,10 +263,27 @@ export const RequestsPageNoDeps = Html.component({
       ),
   },
   head: () => [Head.title("Requests")],
-  view: (h) => {
-    const { route, now } = h.props;
+  subscriptions: ({ props }) => [
+    HtmlSubscription.shortcuts([
+      { key: "j", message: RequestsPageMessage.PressedNext() },
+      { key: "k", message: RequestsPageMessage.PressedPrevious() },
+      ...(props.route.search.request === undefined
+        ? []
+        : [{ key: "Escape", message: RequestsPageMessage.ClosedRequest() }]),
+    ]),
+  ],
+  view: (h, model) => {
+    const { route, now, ingest, local, freshness } = h.props;
     const { environmentId } = route.params;
     const { search } = route;
+    const open = search.request;
+    // With a request open beside it, the list has room for fewer columns.
+    const wide = open === undefined;
+    const selected = Selection.selected(
+      rowsOf(h.queries.page),
+      open,
+      model.cursor,
+    )?.key;
     const narrowed =
       search.source !== undefined ||
       search.deliveries !== undefined ||
@@ -169,20 +302,37 @@ export const RequestsPageNoDeps = Html.component({
     if (search.source !== undefined) sources.add(search.source);
 
     const row = (item: RequestListEntry) =>
-      TableRow(h, { link: true })
+      TableRow(h, {
+        link: true,
+        selected: open !== undefined && item.id === selected,
+      })
         .key(item.id)
         .children(
           TableCell(h).children(
+            // Its address opens the list with the request beside it, in a
+            // tab of its own too; a plain click opens it here, quietly.
             RowLink(h, {
               href: href(
-                AppRoute.Request({
-                  params: { environmentId, requestId: item.id },
+                AppRoute.Requests({
+                  params: route.params,
+                  search: { ...search, request: item.id },
                 }),
               ),
-            }).children(
-              Method(h).children(item.method),
-              item.query === "" ? item.path : `${item.path}?${item.query}`,
-            ),
+              current: item.id === open,
+            })
+              .ref(RowRef.at(item.id))
+              .on(
+                "click",
+                (click) =>
+                  opensHere(click)
+                    ? RequestsPageMessage.ClickedRow({ requestId: item.id })
+                    : undefined,
+                { preventDefault: true },
+              )
+              .children(
+                Method(h).children(item.method),
+                item.query === "" ? item.path : `${item.path}?${item.query}`,
+              ),
             (item.verification !== null || item.test) &&
               h.span
                 .class(cn("ml-2 inline-flex gap-1 align-middle"))
@@ -193,7 +343,7 @@ export const RequestsPageNoDeps = Html.component({
           ),
           TableCell(h, {
             hideBelow: "md",
-            class: cn("text-muted-foreground"),
+            class: cn("text-muted-foreground", !wide && "hidden"),
           }).children(Code(h).children(Format.shortId(item.id))),
           TableCell(h).children(
             item.held
@@ -205,14 +355,14 @@ export const RequestsPageNoDeps = Html.component({
           TableCell(h, {
             align: "end",
             hideBelow: "sm",
-            class: cn("text-muted-foreground"),
+            class: cn("text-muted-foreground", !wide && "hidden"),
           }).children(Format.bytes(item.bodySize)),
           TableCell(h, { align: "end", class: cn("text-muted-foreground") })
             .attr("title", Format.moment(item.receivedAt))
             .children(Format.ago(now, item.receivedAt)),
         );
 
-    return Page(h, { width: "full" }).children(
+    const list = Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Requests",
         description: "Every webhook this environment received, as it arrived.",
@@ -297,13 +447,15 @@ export const RequestsPageNoDeps = Html.component({
                     TableHeader(h).children(
                       h.tr.children(
                         TableHead(h).children("Request"),
-                        TableHead(h, { hideBelow: "md" }).children(
-                          "Identifier",
-                        ),
+                        TableHead(h, {
+                          hideBelow: "md",
+                          class: cn(!wide && "hidden"),
+                        }).children("Identifier"),
                         TableHead(h).children("Deliveries"),
                         TableHead(h, {
                           align: "end",
                           hideBelow: "sm",
+                          class: cn(!wide && "hidden"),
                         }).children("Size"),
                         TableHead(h, { align: "end" }).children("Received"),
                       ),
@@ -333,6 +485,32 @@ export const RequestsPageNoDeps = Html.component({
                 ],
         }),
       ),
+      AsyncResult.isSuccess(h.queries.page) &&
+        h.queries.page.value.items.length > 0 &&
+        SplitKeys(h),
+    );
+
+    return Split(h, { open: open !== undefined }).children(
+      SplitList(h, { open: open !== undefined }).children(list),
+      open !== undefined &&
+        SplitPanel(h, { label: "The request" }).children(
+          // Keyed by the request: another row is a fresh panel, with
+          // nothing of what was done to the last.
+          RequestPage(h, {
+            key: open,
+            props: {
+              route: AppRoute.Request({
+                params: { environmentId, requestId: open },
+              }),
+              now,
+              ingest,
+              local,
+              freshness,
+              layout: "panel",
+            },
+            onEmit: { Closed: () => RequestsPageMessage.ClosedRequest() },
+          }),
+        ),
     );
   },
 });

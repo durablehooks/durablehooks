@@ -27,6 +27,7 @@ import { Effect } from "effect";
 import { Acme } from "../../support/Acme.ts";
 import * as Chrome from "../../support/Chrome.ts";
 import * as Dh from "../../support/Dh.ts";
+import { eventually, holds } from "../../support/Eventually.ts";
 import * as Http from "../../support/Http.ts";
 import { fontOrigins, inChrome } from "../../support/InChrome.ts";
 import { OpenStack } from "../../support/LocalStack.ts";
@@ -73,14 +74,30 @@ inChrome(
       yield* page.says("/stripe/invoices", "20 seconds");
       yield* page.says("1 of 1 delivered", "40 seconds");
 
-      // The request itself: what was sent, and where it went.
+      // The request itself, beside the list: where it went, and what was
+      // sent. Its address is the list's, with the request open.
       yield* page.click("[data-slot=row-link]");
-      yield* page.says('"invoice.paid"');
+      yield* page.shows("[data-slot=panel]");
       yield* page.says("billing");
       yield* page.says("Delivered");
       expect(yield* page.address).toContain(
-        `/app/env/${environment}/requests/req_`,
+        `/app/env/${environment}/requests?request=req_`,
       );
+      yield* page.evaluate(
+        `[...document.querySelectorAll('[data-slot=panel] [role=tab]')].find((tab) => tab.textContent.trim() === "Body").click()`,
+      );
+      yield* page.says('"invoice.paid"');
+      // Esc closes it, back on its row; Enter opens it again.
+      yield* page.press("Escape");
+      yield* eventually(
+        Effect.flatMap(page.address, (address) =>
+          holds("the panel closed", address, (at) => !at.includes("request=")),
+        ),
+        { what: "Esc to close the request", within: "5 seconds" },
+      );
+      yield* page.press("Enter");
+      yield* page.shows("[data-slot=panel]");
+      expect(yield* page.address).toContain("?request=req_");
 
       // The overview counts it, and Connections shows the routing applied.
       yield* page.navigate(dashboard);

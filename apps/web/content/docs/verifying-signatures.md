@@ -202,7 +202,8 @@ Once nothing fails that should not, take `mode` out (or write
 to **Verified**, **Failed** or **Not checked**. A held webhook's
 deliveries say **Not delivered**.
 
-A request's page has a **Verification** card: the verdict in a sentence,
+A request (open beside the list, or on its own page) has a
+**Verification** card: the verdict in a sentence,
 the check step by step under **Checked as**, beside the provider it was
 checked as (Stripe's mark, and **Preset** with what it reads: the header,
 and how long after signing a webhook may arrive), and for one that

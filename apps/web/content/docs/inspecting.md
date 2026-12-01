@@ -1,6 +1,6 @@
 ---
 title: Inspecting requests
-description: The Requests list and its filters, a request's page, finding a request by id, and the Overview's numbers.
+description: The Requests list and its filters, a request beside the list and on its own page, finding a request by id, and the Overview's numbers.
 ---
 
 Every webhook an environment receives is kept as a request, exactly as it
@@ -34,12 +34,23 @@ A webhook whose source [verifies](/docs/verifying-signatures) is marked
 say **Not delivered**), or **Failed, delivered** (it failed under report
 mode). A test event sent from Durablehooks is marked **Test**.
 
-## A request's page
+## A request
 
-Select a request to open it. It shows when it was received, its source and
-size, its headers, and its body (JSON laid out, text as text, and other
-bytes noted by their size). Under **Deliveries** is each delivery with its
-attempts.
+Click a request to open it beside the list, so you can read it and stay
+where you were. It shows when it was received, its source and size, its
+headers, and its body (JSON laid out, text as text, and other bytes noted
+by their size). Under **Deliveries** is each delivery with its attempts.
+
+The open request is part of the list's address too, so a link opens the
+list with it beside it, and the browser's back button closes it. With the
+keyboard, **J** and **K** move to the next and previous request (and the
+one beside the list with them), **Enter** opens it, and **Esc** closes it.
+In a narrow window the request takes the whole width, with a close button
+at its top.
+
+**Open on its own page** (the arrow at the top of the panel) opens the
+request on a page of its own, with the same parts laid out wider, at an
+address you can share.
 
 For a webhook whose source verifies, a **Verification** card says whether
 it passed, step by step, and for one that failed, why and what to do: see

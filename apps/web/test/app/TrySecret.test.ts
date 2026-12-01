@@ -424,6 +424,7 @@ describe("the tester on a request's Verification card", () => {
     ingest: "https://in.acme.test/in/k3x9",
     local: true,
     freshness: "polling" as const,
+    layout: "page" as const,
   };
   const trialSlot = Locator.attr("data-slot", "trial");
 
@@ -503,5 +504,40 @@ describe("the tester on a request's Verification card", () => {
         ),
       ).toHaveAttribute("href", "/docs/cli#verifying-signatures");
     }),
+  );
+
+  it.effect(
+    "in the panel beside a list, a held request has the same card, its trial and Check again, and says it was held where its deliveries would be",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(RequestPageNoDeps, {
+          ...props,
+          layout: "panel" as const,
+        });
+        s.loaded("request", checkedRequest(verdict(failures.NoSecret))).loaded(
+          "deliveries",
+          [],
+        );
+        s.expect(Locator.attr("data-slot", "verification")).toExist();
+        s.expect(trialSlot).toExist();
+        s.expect(Locator.attr("data-slot", "terminal")).toExist();
+        // Its deliveries are the panel's first tab, and say it was held.
+        s.expect(
+          HtmlLocator.role("tab", { name: "Deliveries" }),
+        ).toHaveAttribute("aria-selected", "true");
+        s.expect(Locator.attr("data-slot", "held")).toExist();
+        s.expect(
+          HtmlLocator.role("button", { name: "Replay this request" }),
+        ).toBeAbsent();
+        s.childEmit(TrySecret, TrySecretEvents.Saved()).expectExact(
+          CheckRequest,
+        );
+        s.resolve(
+          CheckRequest,
+          RequestPageMessage.SucceededCheckRequest({
+            check: checkedAgain("verified", verdict(passed()), 1),
+          }),
+        );
+      }),
   );
 });
