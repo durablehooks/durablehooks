@@ -22,9 +22,9 @@
  * `SecretUnreadable`, which names the kind and name and carries nothing of
  * the bytes. A secrets key that cannot be read is `SecretsKeyUnavailable`.
  *
- * Derived keys are kept, finished, by version and environment, for the
- * life of the cipher; the object makes one per instance, which is one
- * environment.
+ * The keys are the environment's own (`DerivedKeys`), which the alerts
+ * context's cipher (`AlertsCipher`) is made on too, binding what it seals
+ * with additional data of its own.
  */
 import {
   Cipher,
@@ -35,19 +35,12 @@ import type {
   SecretAddress,
 } from "@durablehooks/signatures/domain/SecretRecord";
 import * as SigningSecret from "@durablehooks/signatures/domain/SigningSecret";
-import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
-import { Effect, Redacted } from "effect";
-import { Aead, Kdf, SecureRandom } from "effect/crypto";
-import type { KeyRead, SecretsKeys } from "./SecretsKeys.ts";
+import { Effect, Option, Redacted } from "effect";
+import { Aead, SecureRandom } from "effect/crypto";
+import * as DerivedKeys from "./DerivedKeys.ts";
+import type { SecretsKeys } from "./SecretsKeys.ts";
 
 const utf8 = new TextEncoder();
-
-/** HKDF's salt: fixed, as the input key is already uniformly random. */
-const salt = utf8.encode("durablehooks/secrets");
-
-/** What a derived key is for, and whose: HKDF's `info`. */
-const infoFor = (environmentId: EnvironmentId) =>
-  utf8.encode(`durablehooks secrets key for ${environmentId}`);
 
 /**
  * The additional data a row is sealed with: where it is stored, as a JSON
@@ -68,61 +61,21 @@ const additionalData = (address: SecretAddress) =>
 export const make = (keys: SecretsKeys) =>
   Effect.gen(function* () {
     const aead = yield* Aead.Aead;
-    const kdf = yield* Kdf.Kdf;
     const random = yield* SecureRandom.SecureRandom;
-
-    const derived = new Map<string, Aead.Key>();
-
-    /**
-     * The environment's key under one version of the secrets key. Deriving
-     * with a 32-byte input and fixed lengths cannot be refused, so a
-     * refusal is a defect.
-     */
-    const keyFor = (
-      version: number,
-      read: KeyRead,
-      environmentId: EnvironmentId,
-    ) =>
-      Effect.suspend(() => {
-        const at = `${version}/${environmentId}`;
-        const kept = derived.get(at);
-        if (kept !== undefined) {
-          return Effect.succeed(kept);
-        }
-        return Effect.gen(function* () {
-          const master = yield* read;
-          const bytes = yield* kdf
-            .derive(Kdf.hkdfSha256, Redacted.value(master), {
-              salt,
-              info: infoFor(environmentId),
-              length: Aead.aes256Gcm.keyLength,
-            })
-            .pipe(Effect.orDie);
-          const key = yield* Aead.key(Aead.aes256Gcm, bytes).pipe(Effect.orDie);
-          derived.set(at, key);
-          return key;
-        });
-      });
-
-    const sealingRead = keys.reads.get(keys.sealing);
-    if (sealingRead === undefined) {
-      return yield* Effect.die(
-        new Error(`The sealing version ${keys.sealing} is not bound.`),
-      );
-    }
+    const derived = yield* DerivedKeys.make(keys);
 
     const encrypt = Effect.fn("Cipher.encrypt")(function* (
       address: SecretAddress,
       secret: SigningSecret.SigningSecret,
     ) {
-      const key = yield* keyFor(
-        keys.sealing,
-        sealingRead,
-        address.environmentId,
-      );
+      const key = yield* derived.keyFor(keys.sealing, address.environmentId);
+      // The sealing version is bound: `DerivedKeys.make` checked.
+      if (Option.isNone(key)) {
+        return yield* Effect.die(new Error("the sealing version is not bound"));
+      }
       const nonce = yield* random.randomBytes(Aead.aes256Gcm.nonceLength);
       const ciphertext = yield* aead
-        .encrypt(key, utf8.encode(Redacted.value(secret)), {
+        .encrypt(key.value, utf8.encode(Redacted.value(secret)), {
           nonce,
           aad: additionalData(address),
         })
@@ -140,13 +93,15 @@ export const make = (keys: SecretsKeys) =>
         kind: address.kind,
         name: address.name,
       });
-      const read = keys.reads.get(sealed.keyVersion);
-      if (read === undefined) {
+      const key = yield* derived.keyFor(
+        sealed.keyVersion,
+        address.environmentId,
+      );
+      if (Option.isNone(key)) {
         return yield* unreadable;
       }
-      const key = yield* keyFor(sealed.keyVersion, read, address.environmentId);
       const plaintext = yield* aead
-        .decrypt(key, sealed.ciphertext, {
+        .decrypt(key.value, sealed.ciphertext, {
           nonce: sealed.nonce,
           aad: additionalData(address),
         })

@@ -749,10 +749,16 @@ describe("Deliveries a machine sends", () => {
         expect(detail.attempts[0]?.outcome).toEqual(
           new Unreachable({ reason: noMachineListening }),
         );
-        expect(log.at(-1)?.kind).toBe("AttemptRecorded");
-        expect(log.at(-1)?.payload).toMatchObject({
+        // The attempt, then the issue it opened: no machine took it.
+        expect(log.at(-2)?.kind).toBe("AttemptRecorded");
+        expect(log.at(-2)?.payload).toMatchObject({
           succeeded: false,
           deliveryStatus: "failed",
+        });
+        expect(log.at(-1)?.kind).toBe("IssueOpened");
+        expect(log.at(-1)?.payload).toMatchObject({
+          destination: "mine",
+          kind: "unreachable",
         });
         expect(day.failed).toBe(1);
         expect(day.pending).toBe(0);
@@ -1345,7 +1351,9 @@ describe("A failed delivery is retried", () => {
         expect(detail.delivery.responseStatus).toBe(503);
         expect(detail.attempts.map((each) => each.url)).toEqual([billing.url]);
         expect(yield* wakeAt).toBe(after("30 seconds"));
-        expect(log.at(-1)?.payload).toMatchObject({
+        // The attempt's row, then the issue its failure opened.
+        expect(log.at(-1)?.kind).toBe("IssueOpened");
+        expect(log.at(-2)?.payload).toMatchObject({
           succeeded: false,
           deliveryStatus: "pending",
           nextAttemptAt: after("30 seconds"),

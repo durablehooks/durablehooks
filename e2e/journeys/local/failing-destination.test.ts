@@ -18,6 +18,15 @@
  * 30, and 30 when it does not say (README, "Against a deployed stack"). The timeout
  * journey gives its app one second, so it waits one second.
  *
+ * Its failures are grouped as an issue (docs: "Issues"): the first failed
+ * attempt to a destination opens one of its kind (`500`, `timeout`,
+ * `unreachable`), the sidebar's Issues counts it, and the next delivery to
+ * it that succeeds resolves it. With a webhook set for alerts (docs:
+ * "Alerts", `dh alerts set --webhook-url`), the issue opening is posted
+ * there as JSON in a Slack incoming webhook's shape, and so is its being
+ * resolved; `dh alerts get` shows the webhook by its host and last four
+ * only.
+ *
  * While one delivery waits on a destination that does not answer, the
  * dispatcher takes no other batch, so deliveries to other destinations are
  * late (e2e/README.md, "What this suite found"). That is an expected
@@ -28,8 +37,10 @@ import { type Duration, Effect, Schema } from "effect";
 import type { Behavior } from "../../acme/Wire.ts";
 import * as Accepted from "../../support/Accepted.ts";
 import { Acme } from "../../support/Acme.ts";
+import * as Chrome from "../../support/Chrome.ts";
 import * as Dh from "../../support/Dh.ts";
 import { eventually, holds } from "../../support/Eventually.ts";
+import { inChrome } from "../../support/InChrome.ts";
 import { gap, journey } from "../../support/Journey.ts";
 import { attemptsUntilFailed, OpenStack } from "../../support/LocalStack.ts";
 import * as Names from "../../support/Names.ts";
@@ -56,6 +67,27 @@ const DeliveryDetail = Schema.Struct({
   ),
 });
 type DeliveryDetail = typeof DeliveryDetail.Type;
+
+/** `dh issues list --json`: only what these journeys look at. */
+const IssuePage = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      destination: Schema.String,
+      kind: Schema.String,
+      state: Schema.String,
+      attemptsFailed: Schema.Number,
+      deliveriesAffected: Schema.Number,
+      resolved: Schema.NullOr(
+        Schema.Struct({
+          _tag: Schema.String,
+          deliveryId: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    }),
+  ),
+  live: Schema.Struct({ count: Schema.Number, more: Schema.Boolean }),
+});
 
 /** `dh routing --json`: only what these journeys look at. */
 const Routing = Schema.Struct({
@@ -119,7 +151,7 @@ const deliverTo = (
     );
     const shown = yield* dh.run("deliveries", "get", id);
     expect(shown.code).toBe(0);
-    return { detail, shown: shown.stdout, dh };
+    return { detail, shown: shown.stdout, dh, environment };
   });
 
 /** A fresh receiver of Acme's, scripted. */
@@ -254,7 +286,11 @@ journey(
     yield* gap(() => expect(page.count).toBe(1));
   }),
   {
-    concurrent: true,
+    // Not concurrent: the local queue sends one batch at a time, but starts
+    // a second beside it once ten messages wait. The file's concurrent
+    // journeys retry once a second, and can fill that backlog while this
+    // one's batch waits on the hanging destination, so the prompt delivery
+    // would go out in a second batch and say nothing of the dispatcher.
     failing:
       "while a delivery waits on a destination that does not answer, the dispatcher takes no other batch: the other destination is sent its webhook only when the first gives up, four seconds later",
   },
@@ -362,6 +398,172 @@ journey(
         ),
       ).size,
     ).toBe(1);
+  }),
+  { concurrent: true },
+);
+
+inChrome(
+  "an app that answers 500 opens an issue, the sidebar counts it, and the app answering again resolves it",
+  (chromePath) =>
+    Effect.gen(function* () {
+      const open = yield* OpenStack;
+      const acme = yield* Acme;
+      const { receiver, url } = yield* scripted("issue", {
+        status: 500,
+        body: "database is down",
+      });
+      const { detail, dh, environment } = yield* deliverTo(url);
+      expect(detail.delivery.status).toBe("failed");
+
+      // Every attempt of it is one issue, of the kind it failed with.
+      const opened = yield* dh.json(IssuePage, "issues", "list");
+      expect(opened.items).toHaveLength(1);
+      expect(opened.items[0]).toMatchObject({
+        destination: "app",
+        kind: "500",
+        state: "open",
+        attemptsFailed: attemptsUntilFailed,
+        deliveriesAffected: 1,
+      });
+      expect(opened.live).toEqual({ count: 1, more: false });
+      const [issue] = opened.items;
+      const listed = yield* dh.run("issues", "list");
+      expect(listed.stdout).toContain(`${issue?.id}  open`);
+
+      // The dashboard counts it beside Issues, and lists it in words.
+      const page = yield* Chrome.launch(chromePath);
+      yield* page.navigate(`${open.webUrl}/app/env/${environment}/issues`);
+      yield* page.says("Live");
+      expect(yield* page.shows("[data-slot=issues-badge]")).toBe("1 open");
+      yield* page.says("500 Internal Server Error");
+
+      // The app answers again: the next delivery to it resolves the issue,
+      // and the count goes.
+      yield* acme.script(receiver, { status: 200 });
+      const emitted = yield* acme.emit({
+        to: `${open.ingestUrl}/in/${environment}/orders`,
+        json: { order: 1002 },
+      });
+      const { deliveries } = yield* Accepted.of(emitted);
+      const resolved = yield* eventually(
+        Effect.flatMap(
+          dh.json(IssuePage, "issues", "list", "--state", "resolved"),
+          (found) =>
+            holds(
+              "the issue to be resolved",
+              found,
+              (page) => page.items.length === 1,
+            ),
+        ),
+        { what: "the issue to be resolved", within: "30 seconds" },
+      );
+      expect(resolved.items[0]).toMatchObject({
+        id: issue?.id,
+        state: "resolved",
+        resolved: { _tag: "Delivered", deliveryId: deliveries[0] },
+      });
+      expect(resolved.live).toEqual({ count: 0, more: false });
+      yield* eventually(
+        Effect.flatMap(
+          page.evaluate(
+            "document.querySelectorAll('[data-slot=issues-badge]').length",
+          ),
+          (count) => holds("the count to go", count, (n) => n === 0),
+        ),
+        { what: "the sidebar's count to go", within: "20 seconds" },
+      );
+    }),
+);
+
+/** The text of each alert a receiver was posted, in order. */
+const alertTexts = (page: {
+  readonly requests: ReadonlyArray<{ readonly bodyBase64: string }>;
+}) =>
+  page.requests.map(
+    (request) =>
+      (
+        JSON.parse(
+          new TextDecoder().decode(
+            Uint8Array.from(atob(request.bodyBase64), (c) => c.charCodeAt(0)),
+          ),
+        ) as { text: string }
+      ).text,
+  );
+
+journey(
+  "with a webhook set for alerts, an app that starts answering 500 is posted there, and posted again when it answers again",
+  Effect.gen(function* () {
+    const open = yield* OpenStack;
+    const acme = yield* Acme;
+    const { receiver, url } = yield* scripted("alerted", { status: 500 });
+    const alerts = yield* Names.receiver("alerts");
+    const alertUrl = acme.hook(alerts);
+    const environment = yield* Names.environment;
+    const dh = yield* Dh.make({
+      local: open,
+      environment,
+      env: { ALERT_WEBHOOK_URL: alertUrl },
+    });
+    yield* dh.write(
+      "durablehooks.config.ts",
+      `export default ${JSON.stringify({
+        destinations: { app: { url } },
+        connections: [{ source: "orders", destination: "app" }],
+      })};\n`,
+    );
+    expect((yield* dh.run("apply")).code).toBe(0);
+
+    // The webhook is set from a variable, and shown only by its host and
+    // last four.
+    const set = yield* dh.run(
+      "alerts",
+      "set",
+      "--webhook-url",
+      "--from-env",
+      "ALERT_WEBHOOK_URL",
+    );
+    expect(set.code).toBe(0);
+    const shown = (yield* dh.run("alerts", "get")).stdout;
+    expect(shown).toContain(new URL(alertUrl).host);
+    expect(shown).toContain(alertUrl.slice(-4));
+    expect(shown).not.toContain(alertUrl);
+
+    // The app fails: its issue opening is posted, once.
+    yield* acme.emit({
+      to: `${open.ingestUrl}/in/${environment}/orders`,
+      json: { order: 2001 },
+    });
+    const opened = yield* acme.received(alerts, { wait: 1, timeout: 30_000 });
+    expect(alertTexts(opened)[0]).toStartWith(
+      `app is failing in ${environment}: 500 Internal Server Error`,
+    );
+    expect(alertTexts(opened)[0]).toContain(
+      `/app/env/${environment}/issues?issue=iss_`,
+    );
+    expect(opened.requests[0]?.headers["content-type"]).toContain(
+      "application/json",
+    );
+
+    // It answers again: the next delivery resolves the issue, and that is
+    // posted too.
+    yield* acme.script(receiver, { status: 200 });
+    yield* acme.emit({
+      to: `${open.ingestUrl}/in/${environment}/orders`,
+      json: { order: 2002 },
+    });
+    const resolved = yield* acme.received(alerts, {
+      wait: 2,
+      timeout: 30_000,
+    });
+    expect(alertTexts(resolved)[1]).toStartWith(
+      `app in ${environment} is resolved: 500 Internal Server Error`,
+    );
+
+    // A test goes the same way.
+    const tested = yield* dh.run("alerts", "test");
+    expect(tested.code).toBe(0);
+    const all = yield* acme.received(alerts, { wait: 3, timeout: 30_000 });
+    expect(alertTexts(all)[2]).toContain(`A test alert for ${environment}`);
   }),
   { concurrent: true },
 );

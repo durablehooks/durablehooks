@@ -44,6 +44,16 @@
  * outputs only because, under `alchemy dev` and the tests, the local
  * runtime runs a cron trigger by hand there.
  *
+ * A tenant's alerts (an issue of one of their environments opened or was
+ * resolved: docs/definition.md, "Alerts") leave each environment's object
+ * on the alerts queue, never the notices queue; the alerter Worker takes
+ * them off and sends them, by mail to the workspace's members (with the
+ * same sender as account mail, `DURABLEHOOKS_MAIL_FROM`, when the
+ * deployment has one) and to the webhook the tenant set, whose address it
+ * asks the object for as it posts. It is given the web Worker's address
+ * (`apps/alerter/src/WebOrigin.ts`), for the links in an alert. It serves
+ * nothing.
+ *
  * The notifier is also the Tail Worker of every other Worker: Cloudflare
  * hands it each of their invocations' traces, and it tells of the errors
  * in them. It is made first, and given to the others through `ErrorTail`
@@ -106,6 +116,8 @@ import * as Web from "@durablehooks/web/Build";
 import * as DevTools from "@durablehooks/web/DevTools";
 import * as SecretsKeySecret from "@durablehooks/secrets-store/SecretsKeySecret";
 import * as SecretsKeyring from "@durablehooks/secrets-store/SecretsKeyring";
+import AlerterWorker from "@durablehooks/alerter/AlerterWorker";
+import * as AlerterWebOrigin from "@durablehooks/alerter/WebOrigin";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import MeterWorker from "@durablehooks/meter/MeterWorker";
 import { ErrorTail } from "@durablehooks/notices-queue/ErrorTail";
@@ -172,6 +184,7 @@ export default Alchemy.Stack(
     const api = yield* ApiWorker;
     const dispatcher = yield* DispatcherWorker;
     const meter = yield* MeterWorker;
+    const alerter = yield* AlerterWorker;
     // A web module that does not build stops the stack from starting.
     // With a PostHog project's token, the dashboard's script sends its
     // product analytics (`apps/web/src/Analytics.ts`); the web Worker reads
@@ -191,6 +204,8 @@ export default Alchemy.Stack(
     // Only with mail: the link in an operator's sign-up invitation.
     yield* DashboardOrigin.bind(admin, web.url.as<string>());
     yield* NotifierControlPlane.bind(notifier, admin.url.as<string>());
+    // The links in a tenant's alerts, to the dashboard.
+    yield* AlerterWebOrigin.bind(alerter, web.url.as<string>());
     yield* NotifierWorkerNames.bind(notifier, {
       ingest: ingest.workerName,
       api: api.workerName,
@@ -198,6 +213,7 @@ export default Alchemy.Stack(
       admin: admin.workerName,
       dispatcher: dispatcher.workerName,
       meter: meter.workerName,
+      alerter: alerter.workerName,
       environment: environmentHost.workerName,
     });
 

@@ -31,6 +31,9 @@ import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
 import { Badge } from "#ui/badge";
+import { Banner } from "#ui/banner";
+import { TextLink } from "#ui/link";
+import { Dot } from "#ui/status";
 import {
   Breadcrumb,
   BreadcrumbCurrent,
@@ -404,9 +407,10 @@ export const WorkspacePageNoDeps = Html.component({
         },
         onSuccess: ({ value: detail }) => {
           const { workspace } = detail;
-          const suspended = detail.environments.filter(
+          const suspendedOnes = detail.environments.filter(
             (environment) => environment.suspendedAt !== null,
-          ).length;
+          );
+          const suspended = suspendedOnes.length;
           const deleted =
             usage === undefined
               ? []
@@ -417,14 +421,39 @@ export const WorkspacePageNoDeps = Html.component({
               title: workspace.name,
               description: `Created ${Format.day(workspace.createdAt)} (${Format.ago(now, workspace.createdAt)}) · ${counted(workspace.memberCount, "member", "members")} · ${counted(workspace.environmentCount, "environment", "environments")}`,
             }),
+            // What an operator did to it comes before its figures: a
+            // suspended environment takes nothing until it is resumed.
+            suspended > 0 &&
+              Banner(h, { variant: "destructive", class: cn("items-start") })
+                .attrs({ role: "status", "data-slot": "suspended-banner" })
+                .children(
+                  Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
+                  h.div.class(cn("min-w-0 flex-1")).children(
+                    h.strong
+                      .class(cn("font-semibold"))
+                      .children(
+                        `${counted(suspended, "environment is", "environments are")} suspended`,
+                      ),
+                    h.p.class(cn("mt-0.5 text-muted-foreground")).children(
+                      "Webhooks to it are refused and nothing is sent until it is resumed: ",
+                      ...suspendedOnes.flatMap((environment, index) => [
+                        index > 0 ? ", " : "",
+                        TextLink(h, {
+                          href: environmentHref(environment.id),
+                        })
+                          .key(environment.id)
+                          .children(environment.name),
+                      ]),
+                      ".",
+                    ),
+                  ),
+                ),
             usageSection(),
             Section(h).children(
               SectionHeader(h, {
                 title: "Environments",
                 description:
-                  suspended === 0
-                    ? "Each has its own webhook data, keys and ingest address. Open one to see its activity, or to suspend or delete it."
-                    : `${counted(suspended, "environment is", "environments are")} suspended. Open one to see its activity, or to resume it.`,
+                  "Open one to see its activity, or to suspend, resume or delete it.",
               }),
               TableFrame(h).children(
                 detail.environments.length === 0 && deleted.length === 0

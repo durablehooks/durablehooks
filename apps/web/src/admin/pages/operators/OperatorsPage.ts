@@ -160,17 +160,12 @@ export const OperatorsPageNoDeps = Html.component({
           h.p.children(
             "This list is the ",
             named(secretName),
-            " secret in the account's Secrets Store, which Cloudflare does not show back. It is set by running ",
+            " secret in the account's Secrets Store, set by running ",
             named(bootstrapCommand),
             " with the whole list in ",
             named(secretName),
-            ": it cannot be changed here. Change it only that way: an edit made in the Cloudflare dashboard stays until the bootstrap runs with a different list.",
+            ": it cannot be changed here, and an edit made in the Cloudflare dashboard stays until the bootstrap runs with a different list. A change applies within about 30 seconds, with no deploy.",
           ),
-          h.p
-            .class(cn("mt-1"))
-            .children(
-              "A change applies within about 30 seconds, with no deploy. An address taken off loses the control plane then; one added may sign up and use it.",
-            ),
         ),
       TableFrame(h).children(
         AsyncResult.match(h.queries.operators, {

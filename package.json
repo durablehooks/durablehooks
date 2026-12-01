@@ -71,6 +71,8 @@
     "@alchemy.run/cloudflare": "catalog:",
     "@alchemy.run/test": "catalog:",
     "@durablehooks/admin": "workspace:*",
+    "@durablehooks/alerter": "workspace:*",
+    "@durablehooks/alerts": "workspace:*",
     "@durablehooks/api": "workspace:*",
     "@durablehooks/api-worker": "workspace:*",
     "@durablehooks/delivery": "workspace:*",

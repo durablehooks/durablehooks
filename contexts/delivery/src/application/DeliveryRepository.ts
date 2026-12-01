@@ -12,6 +12,7 @@ import type { Delivery, DeliveryStatus } from "../domain/Delivery.ts";
 import type { DeliveryCounts } from "../domain/DeliveryCounts.ts";
 import type { DeliveryEvent } from "../domain/DeliveryEvent.ts";
 import type { DeliveryId } from "../domain/DeliveryId.ts";
+import type { IssueStep } from "../domain/IssueStep.ts";
 import type { RequestId } from "../domain/RequestId.ts";
 import type { SentHeaders } from "../domain/SentHeaders.ts";
 
@@ -217,12 +218,17 @@ export class DeliveryRepository extends Context.Service<
      * holds: an attempt no hand-out came before (the sweep giving up a
      * delivery no machine took) sent nothing. A response's headers are
      * kept beside the attempt's outcome, read only by `attempt`.
+     *
+     * What the attempt did to its destination's issues (`issues`) is
+     * stored with it: the issues as they now are, the delivery remembered
+     * among those an issue counted, and the issues' events in the log.
      */
     readonly recordAttempt: (
       delivery: Delivery,
       attempt: Attempt,
       at: DateTime.Utc,
       events: ReadonlyArray<DeliveryEvent>,
+      issues: IssueStep,
     ) => Effect.Effect<void, PersistenceError>;
   }
 >()("@durablehooks/delivery/application/DeliveryRepository") {}

@@ -21,9 +21,13 @@
  * giving up alike, so every way a delivery settles comes as an
  * `AttemptRecorded`. A held request checked again (`RequestCheckedAgain`)
  * carries its outcome and its verdict whole, so its line is printed from
- * the row: delivered, or still held and why. The other kinds, and any this
- * build does not know, print nothing: a secret set, rolled or removed
- * (`SecretSet`, `SecretRolled`, `SecretRemoved`) among them, for now.
+ * the row: delivered, or still held and why. An issue opening and being
+ * resolved (`IssueOpened`, `IssueResolved`) carry all their line says, so
+ * they are printed from the row too. The other kinds, and any this build
+ * does not know, print nothing: a secret set, rolled or removed
+ * (`SecretSet`, `SecretRolled`, `SecretRemoved`) and an issue acknowledged
+ * among them, for now. A `dh` from before issues skips their rows, as it
+ * skips any kind it does not know.
  *
  * Closes: as every relay socket (`RelayRules.ts`), and 4005, the
  * environment has as many watchers as it allows, stops it.
@@ -37,6 +41,10 @@ import {
 } from "@durablehooks/api/Relay";
 import { CheckOutcome } from "@durablehooks/delivery/domain/CheckOutcome";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
+import {
+  IssueOpened,
+  IssueResolved,
+} from "@durablehooks/delivery/domain/IssueEvent";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
 import {
   type ReceivedRequest,
@@ -59,6 +67,8 @@ import * as RelayRules from "./RelayRules.ts";
  * - `CheckedAgain`: a held request was checked again: `verified` or
  *   `released` and given `deliveries`, or still `held`, with the verdict
  *   it has now.
+ * - `IssueOpened`, `IssueResolved`: an issue opened, or was resolved, as
+ *   the change log's event says it (`IssueEvent`).
  */
 export const TailEvent = Schema.Union([
   Schema.TaggedStruct("Received", { request: ReceivedRequestSummary }),
@@ -72,6 +82,8 @@ export const TailEvent = Schema.Union([
   }),
   Schema.TaggedStruct("Retrying", { delivery: Delivery }),
   Schema.TaggedStruct("Settled", { delivery: Delivery }),
+  IssueOpened,
+  IssueResolved,
 ]);
 export type TailEvent = typeof TailEvent.Type;
 
@@ -162,6 +174,9 @@ export const toStep = (change: Change): Step =>
               settled: event.deliveryStatus !== "pending",
             },
           };
+        case "IssueOpened":
+        case "IssueResolved":
+          return { _tag: "Print", event };
         // A secret changed: nothing a line of tail shows.
         case "SecretSet":
         case "SecretRolled":

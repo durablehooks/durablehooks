@@ -19,6 +19,7 @@
  * ```
  */
 import type { CountDeliveriesQuery } from "@durablehooks/delivery/application/DeliveryCount";
+import type { ListIssuesQuery } from "@durablehooks/delivery/application/IssuePage";
 import type { ListDeliveriesQuery } from "@durablehooks/delivery/application/DeliveryPage";
 import type { RecordAttemptInput } from "@durablehooks/delivery/application/RecordAttemptInput";
 import type { ReplayDeliveriesQuery } from "@durablehooks/delivery/application/ReplayedBatch";
@@ -26,6 +27,7 @@ import type { IncomingRequest } from "@durablehooks/delivery/application/Request
 import type { ListRequestsQuery } from "@durablehooks/delivery/application/RequestPage";
 import type { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import type { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -42,6 +44,9 @@ import type { CheckAgainQuery } from "@durablehooks/delivery/application/Checked
 import type { Fault } from "@durablehooks/signatures/domain/Fault";
 import type { Headers } from "@durablehooks/delivery/domain/ReceivedRequest";
 import {
+  AlertChannelsWire,
+  AlertSettingsWire,
+  AlertWebhookWire,
   ActivityWire,
   AppliedRoutingWire,
   AttemptDetailWire,
@@ -59,6 +64,9 @@ import {
   DeliveryWire,
   DispatchJobWire,
   type EnvironmentRpc,
+  IssuePageWire,
+  IssuesQueryWire,
+  IssueWire,
   PausedSinceWire,
   PresenceWire,
   ReceivedWire,
@@ -103,6 +111,9 @@ const decodeDeliveryCount = decode(DeliveryCountWire);
 const decodeDeliveryDetail = decode(DeliveryDetailWire);
 const decodeDeliveryDetails = decode(DeliveryDetailsWire);
 const decodeActivity = decode(ActivityWire);
+const decodeIssue = decode(IssueWire);
+const decodeIssuePage = decode(IssuePageWire);
+const encodeIssuesQuery = encode(IssuesQueryWire);
 const encodeRequestsQuery = encode(RequestsQueryWire);
 const encodeDeliveriesQuery = encode(DeliveriesQueryWire);
 const encodeCountQuery = encode(CountQueryWire);
@@ -131,6 +142,10 @@ const encodeCheckAgainQuery = encode(CheckAgainQueryWire);
 const encodeTestEvent = encode(TestEventWire);
 const decodeTimeline = decode(TimelineWire);
 const decodeAttemptDetail = decode(AttemptDetailWire);
+
+const decodeAlertSettings = decode(AlertSettingsWire);
+const decodeAlertWebhook = decode(AlertWebhookWire);
+const decodeAlertChannels = decode(AlertChannelsWire);
 
 /** A destination's secret as the object answered it, made `Redacted`. */
 const decodeRevealed = (wire: unknown) =>
@@ -291,6 +306,25 @@ export const make = <Stub extends EnvironmentStub>(
         Effect.flatMap(decodeDelivery),
       ),
 
+    listIssues: (query: ListIssuesQuery) =>
+      encodeIssuesQuery(query).pipe(
+        Effect.flatMap((wire) => reachable(stub.listIssues(wire))),
+        Effect.flatMap(decodeIssuePage),
+      ),
+
+    getIssue: (id: IssueId) =>
+      reachable(stub.getIssue(id)).pipe(Effect.flatMap(decodeIssue)),
+
+    /** `by` is who asked, as `SetBy.ts` labels a caller. */
+    acknowledgeIssue: (id: IssueId, by: string) =>
+      reachable(stub.acknowledgeIssue(id, by)).pipe(
+        Effect.flatMap(decodeIssue),
+      ),
+
+    /** `by` is who asked, as `SetBy.ts` labels a caller. */
+    resolveIssue: (id: IssueId, by: string) =>
+      reachable(stub.resolveIssue(id, by)).pipe(Effect.flatMap(decodeIssue)),
+
     /** `by` is who asked, as `SetBy.ts` labels a caller. */
     replayDelivery: (id: DeliveryId, by?: string) =>
       reachable(stub.replayDelivery(id, by ?? null)).pipe(
@@ -371,6 +405,54 @@ export const make = <Stub extends EnvironmentStub>(
     resealSecrets: () =>
       reachable(stub.resealSecrets(environmentId)).pipe(
         Effect.flatMap(decodeResealed),
+      ),
+
+    /** Who the environment's alerts go to: never the webhook's address. */
+    alertSettings: () =>
+      reachable(stub.alertSettings()).pipe(Effect.flatMap(decodeAlertSettings)),
+
+    /** Mails the workspace's members the alerts, or stops. */
+    setMailAlerts: (on: boolean) =>
+      reachable(stub.setMailAlerts(on)).pipe(
+        Effect.flatMap(decodeAlertSettings),
+      ),
+
+    /** Sets the alert webhook; `setBy` is a short label of who asked. */
+    setAlertWebhook: (input: {
+      readonly url: Redacted.Redacted<string>;
+      readonly setBy: string;
+    }) =>
+      reachable(
+        stub.setAlertWebhook(environmentId, {
+          url: Redacted.value(input.url),
+          setBy: input.setBy,
+        }),
+      ).pipe(Effect.flatMap(decodeAlertSettings)),
+
+    /** Removes the alert webhook, if one is set. */
+    removeAlertWebhook: () =>
+      reachable(stub.removeAlertWebhook()).pipe(
+        Effect.flatMap(decodeAlertSettings),
+      ),
+
+    /** Hands off a test alert; answers by which channels it leaves. */
+    testAlert: () =>
+      reachable(stub.testAlert(environmentId)).pipe(
+        Effect.flatMap(decodeAlertChannels),
+      ),
+
+    /**
+     * The alert webhook's address, decrypted and made `Redacted`, or
+     * `None`: for the alerter alone, at the moment it posts.
+     */
+    alertWebhook: () =>
+      reachable(stub.alertWebhook(environmentId)).pipe(
+        Effect.flatMap(decodeAlertWebhook),
+        Effect.map((wire) =>
+          wire === null
+            ? Option.none<Redacted.Redacted<string>>()
+            : Option.some(Redacted.make(wire.url)),
+        ),
       ),
 
     /**

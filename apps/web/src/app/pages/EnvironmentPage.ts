@@ -71,6 +71,7 @@ import { EnvironmentShell } from "../components/EnvironmentShell.ts";
 import { SavedViewsNav } from "../components/SavedViewsNav.ts";
 import { failureOf, Freshness, Problem } from "../components/Parts.ts";
 import * as Format from "#lib/format";
+import * as Issues from "../domain/Issues.ts";
 import * as Local from "../domain/Local.ts";
 import { Viewer } from "../domain/Viewer.ts";
 import * as WatchRules from "../domain/WatchRules.ts";
@@ -78,9 +79,11 @@ import { CountDeliveries } from "../queries/CountDeliveries.ts";
 import { GetAddresses } from "../queries/GetAddresses.ts";
 import { GetPresence } from "../queries/GetPresence.ts";
 import { requestOwn } from "../queries/GetTimeline.ts";
+import { ListIssues, liveArgs } from "../queries/ListIssues.ts";
 import { find, ListPlaces } from "../queries/ListPlaces.ts";
 import {
   DeliveriesTag,
+  IssuesTag,
   PlacesTag,
   RoutingTag,
   VerificationTag,
@@ -88,6 +91,7 @@ import {
 import { AppRoute, EnvironmentRoute, href } from "../routes.ts";
 import { ConnectionsPage } from "./connections/ConnectionsPage.ts";
 import { DeliveriesPage } from "./deliveries/DeliveriesPage.ts";
+import { IssuesPage } from "./issues/IssuesPage.ts";
 import { OverviewPage } from "./overview/OverviewPage.ts";
 import { RequestPage } from "./requests/RequestPage.ts";
 import { RequestsPage } from "./requests/RequestsPage.ts";
@@ -98,13 +102,14 @@ import { type Signal, Watcher } from "../services/Watcher.ts";
 /**
  * The screens in the sidebar, in its order, each with its icon. Settings
  * is at its foot, apart, and the person's saved views a section of their
- * own after these (`components/SavedViewsNav.ts`). Slice 11 adds Issues
- * here, after Deliveries: it is not drawn until it lands.
+ * own after these (`components/SavedViewsNav.ts`). Issues comes after
+ * Deliveries, with how many are open or acknowledged beside it.
  */
 const screens = [
   { tag: "Overview", icon: Icons.LayoutDashboard },
   { tag: "Requests", icon: Icons.Inbox },
   { tag: "Deliveries", icon: Icons.Send },
+  { tag: "Issues", icon: Icons.TriangleAlert },
   { tag: "Connections", icon: Icons.Route },
 ] as const;
 
@@ -122,17 +127,21 @@ const screenOf = (
       : route._tag;
 
 /**
- * Whether the strip says how fresh the screen is kept: over the Overview,
- * and over the first page of a list, which is what a change reaches. An
- * older page of a list is not kept up to date, and a single thing's page
- * says nothing of it.
+ * Whether the strip says how fresh the screen is kept: over every screen
+ * whose reads a change reaches (the Overview, Connections and a source's
+ * page, whose health is pushed), and over the first page of a list. An
+ * older page of a list is not kept up to date; Settings reads nothing the
+ * change log carries; and a single request's page says nothing of it.
  */
 const saysFreshness = (route: EnvironmentRoute): boolean => {
   switch (route._tag) {
     case "Overview":
+    case "Connections":
+    case "Source":
       return true;
     case "Requests":
     case "Deliveries":
+    case "Issues":
       return route.search.before === undefined;
     default:
       return false;
@@ -178,9 +187,17 @@ type EnvironmentPageMessage = typeof EnvironmentPageMessage.Type;
 /** What reading these again invalidates. */
 const targetsOf = (
   environmentId: EnvironmentId.EnvironmentId,
-  { deliveries, routing, presence, verification, requests }: WatchRules.Reads,
+  {
+    deliveries,
+    routing,
+    presence,
+    verification,
+    issues,
+    requests,
+  }: WatchRules.Reads,
 ) => [
   ...(deliveries ? [DeliveriesTag] : []),
+  ...(issues ? [IssuesTag] : []),
   // Only the pages of the requests the changes were about.
   ...requestOwn(environmentId, requests),
   ...(routing ? [RoutingTag] : []),
@@ -331,6 +348,14 @@ export const EnvironmentPageNoDeps = Html.component({
             }
           : undefined,
     },
+    // For the count beside Issues: those open or acknowledged now. The
+    // Overview reads the same entry for its banners' issues. Held with
+    // the screens.
+    issues: {
+      query: ListIssues,
+      args: ({ props, model }) =>
+        model.open ? liveArgs(props.route.params.environmentId) : undefined,
+    },
   },
 }).make({
   init: () => ({
@@ -435,6 +460,9 @@ export const EnvironmentPageNoDeps = Html.component({
     const failed = AsyncResult.isSuccess(h.queries.failed)
       ? h.queries.failed.value
       : undefined;
+    const liveIssues = AsyncResult.isSuccess(h.queries.issues)
+      ? Issues.badgeText(h.queries.issues.value.live)
+      : undefined;
     // What a sender posts to: the environment's slug when it has one, and
     // on a stack with sign-in off, `local` or the identifier itself.
     const address = local
@@ -480,7 +508,15 @@ export const EnvironmentPageNoDeps = Html.component({
               ? Badge(h, { variant: "destructive" }).children(
                   `${Format.capped(failed)} failed`,
                 )
-              : undefined,
+              : // Open or acknowledged now: resolved ones need nobody.
+                tag === "Issues" && liveIssues !== undefined
+                ? Badge(h, { variant: "destructive" })
+                    .attr("data-slot", "issues-badge")
+                    .children(
+                      liveIssues,
+                      h.span.class(cn("sr-only")).children(" open"),
+                    )
+                : undefined,
         }).key(tag),
       ),
     );
@@ -538,6 +574,11 @@ export const EnvironmentPageNoDeps = Html.component({
           return DeliveriesPage(h, {
             key,
             props: { route, now, ingest, local, freshness, workspaceId },
+          });
+        case "Issues":
+          return IssuesPage(h, {
+            key,
+            props: { route, now, freshness, workspaceId },
           });
         case "Source":
           return SourcePage(h, {
@@ -655,6 +696,7 @@ export const EnvironmentPage = EnvironmentPageNoDeps.pipe(
     GetAddresses.layer,
     ListPlaces.layer,
     CountDeliveries.layer,
+    ListIssues.layer,
     ReadAgain.layer,
     OpenScreens.layer,
     AwaitFirstReads.layer,

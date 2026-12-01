@@ -88,6 +88,13 @@ are quicker still.
   manage secrets, and `admin-tenants.test.ts` what an operator sees of a
   source. `secrets-key.test.ts` is the secrets key's keyring moved
   through the stack, deployed three times with another keyring.
+  `alerts.test.ts` is alerts through the stack, with sign-in and mail on:
+  who is told set by a member, the webhook never answered and `no-store`,
+  a failing destination's issue posted to a stand-in webhook in Slack's
+  shape and mailed to each member (`Mailbox.ts`), a second issue of it held
+  by the rate rule, the resolving told, a test alert, an address that is
+  not one refused; `destinations.test.ts` also holds an alert webhook on
+  this machine refused at set and at send with `public`.
 - `acme/`: `bun test acme`, which runs the whole loop against a model of
   the service, its `verified` and `forged` scenarios included, and a
   service that is behind (no `sources`, no secret endpoints). To see it against the real thing, run it beside a local
@@ -176,8 +183,9 @@ apps/          thin deployables: wiring only, no business rules
                  the dispatch queue, the usage queue and its dead letters
                  (`UsageReportQueueResource.ts`), the environment's
                  milestones told as notices once each (`Milestones.ts`),
-                 the object's one alarm
-                 for its two askers (`Alarm.ts`, its rules in
+                 the alerts queue a tenant's alerts leave on
+                 (`AlertQueueResource.ts`), the object's one alarm
+                 for its three askers (`Alarm.ts`, its rules in
                  `AlarmTimes.ts`), and the object's side of the relay's
                  socket (`RelaySockets.ts`, `ListenerAttachment.ts`,
                  `PrincipalHeader.ts`), and of a watcher's, which is sent
@@ -186,14 +194,28 @@ apps/          thin deployables: wiring only, no business rules
                  rules in `Watcher.ts`). `EnvironmentLive.ts` joins
                  routing, delivery and signatures: verifying at receive,
                  signing at hand-out, checking a held webhook again, a
-                 test event, the sources' overview. Its Worker alone binds
-                 the secrets keys; the object re-encrypts its secrets
-                 (`resealSecrets`) and says, by fingerprint, which keys it
-                 read (`secretsKeys`), neither on the public API
+                 test event, the sources' overview; and delivery and
+                 alerts: an issue opened or resolved told to `Alerts`
+                 through `IssueListener` (`changeOf`), a held one read
+                 as it stands through `LiveIssues`. Its Worker alone binds
+                 the secrets keys; the object re-encrypts its secrets and
+                 its alert webhook (`resealSecrets`), says, by
+                 fingerprint, which keys it read (`secretsKeys`), and
+                 answers the webhook's address decrypted to the alerter
+                 alone (`alertWebhook`), none of them on the public API
   dispatcher/    Worker: takes deliveries off the queue and sends them,
                  never to a URL that is not a public address (`refuse` in
                  `Dispatch.ts`, recorded as an `Unreachable` attempt that
                  says why)
+  alerter/       Worker: takes a tenant's alerts off their queue and sends
+                 each by its channel (docs/definition.md, "Alerts"): by
+                 mail to the workspace's confirmed members, read from the
+                 control database as it sends, and to the environment's
+                 webhook, its address asked of the object as it posts and
+                 refused unless public on a deployed stage
+                 (`AlerterWorker.ts` wires, `Messages.ts` decides ack,
+                 retry or drop, at warning level); where the dashboard
+                 is, for links, as the stack binds it (`WebOrigin.ts`)
   meter/         Worker: takes usage reports off their queue and its dead
                  letters, writes them to the ledger and settles each
                  environment (`Batches.ts` decides, `MeterWorker.ts`
@@ -243,7 +265,10 @@ apps/          thin deployables: wiring only, no business rules
                  `dh requests verify` (`CheckAgain.ts`) are the API's;
                  how a verdict and a source are said is `VerdictFormat.ts`
                  and `SourcesFormat.ts`, and what `dh listen` says of
-                 signing `ListenSigning.ts`
+                 signing `ListenSigning.ts`. `dh issues` (list, get, ack,
+                 resolve) is the API's, said by `IssueFormat.ts`, which
+                 also words the lines `dh tail` prints as an issue opens
+                 and is resolved
   web/           everything a browser opens, on Effect UI: the public site
                  (`/`, `/pricing`), the docs (`/docs`, Markdown in
                  `content/docs/`), the dashboard (`/app`), the control
@@ -272,7 +297,14 @@ contexts/      bounded contexts: pure domain and use cases
                  the dashboard share, and the bounds a call keeps to: 2,000
                  rows, 256 KiB of each body, 32 MiB in all), run by
                  `Requests.list` a chunk at a time (`search`) through the
-                 port's `matching`.
+                 port's `matching`. Issues: a destination's failures of
+                 one kind, grouped (`domain/Issue.ts`, the kinds and the
+                 states; `domain/IssueStep.ts`, what an attempt does to
+                 its destination's live issues, which `settle` stores in
+                 the attempt's own transaction; `domain/IssueEvent.ts`),
+                 read, acknowledged and resolved by hand through `Issues`
+                 on the `IssueRepository` port, and told once stored to
+                 `IssueListener`, which alerts hang off.
                  A request's timeline (docs/timeline.md):
                  `domain/RequestTimeline.ts` folds the request, its
                  deliveries, their attempts and the change log's events
@@ -328,6 +360,22 @@ contexts/      bounded contexts: pure domain and use cases
                  keep a dead letter) and `UsageReads` (totals, series,
                  workspaces, environments over a `UsageRange` and a
                  `UsageScope`), docs/usage.md
+  alerts/        what a tenant is told of their own environment's issues
+                 (docs/definition.md, "Alerts"): who is told
+                 (`AlertSettings`: mail, a webhook shown by its host and
+                 last four), the webhook's address checked and kept
+                 `Redacted` (`WebhookUrl.ts`), an alert and its message
+                 (`Alert.ts`: `Opened`, `Resolved`, `Test`, one message
+                 per channel), the rate rule (`RateRule.ts`: one opening
+                 per destination per 15 minutes, the rest held and told
+                 together when the window ends) and the wording, by mail
+                 and as Slack's JSON (`Wording.ts`). Its use cases:
+                 `Alerts`, in the object (settings, `heard`, `due` on the
+                 alarm, a test, `reseal`), on the `AlertSettingsRepository`,
+                 `AlertState`, `Cipher`, `AlertQueue`, `AlertsWakeup` and
+                 `LiveIssues` ports; and `AlertDelivery`, in the alerter,
+                 on `Audience`, `AlertMailer`, `WebhookUrls` and
+                 `WebhookPoster`
   notices/       what the service tells whoever runs it, as data: the
                  `Notice` union (`SignedUp`, `WorkspaceCreated`,
                  `FirstRequest`, `FirstDelivery`, `MachineLinked`,
@@ -372,7 +420,14 @@ adapters/      implementations of the contexts' ports
                  (`Firsts.ts`). `DeliveryHistory` is the change log read
                  by subject (`DeliveryHistorySqlite.ts`, on
                  `ChangeLog.forSubjects`, a hundred identifiers a
-                 statement)
+                 statement). Issues are in `issues`, and the deliveries a
+                 live one counted in `issue_deliveries`
+                 (`IssueRepositorySqlite.ts`; `IssueRows.ts`, the writes
+                 an attempt's transaction and a person's change share).
+                 Alerts' settings, the webhook encrypted, in
+                 `alert_settings` (`AlertSettingsRepositorySqlite.ts`), and
+                 what the rate rule keeps, `alert_destinations` and
+                 `alert_issues` (`AlertStateSqlite.ts`)
   d1/            Drizzle on D1: the control database (directory, keys,
                  the operator log, sign-up and disabled accounts, when
                  each address was last sent a code or an invitation, the
@@ -392,11 +447,15 @@ adapters/      implementations of the contexts' ports
                  the Usage database, the ledger (`usageSchema.ts`,
                  `usage-migrations/`, `UsageDatabaseResource.ts`,
                  `LedgerRepositoryD1.ts`); usage's `Owners` port on the
-                 directory (`OwnersD1.ts`)
+                 directory (`OwnersD1.ts`); alerts' `Audience` on it (an
+                 environment's name, its workspace's, and the confirmed
+                 members' addresses, `AlertAudienceD1.ts`)
   http/          sends a delivery over HTTP and reports the outcome, for the
                  dispatcher and `dh listen` alike, with the response's
                  headers as an attempt keeps them (`set-cookie` by name
-                 only)
+                 only); and posts an alert to a tenant's webhook
+                 (`AlertWebhookHttp.ts`: no redirect, 10 seconds, nothing
+                 of the address in a span or an error)
   secrets-store/ the account's Secrets Store secrets, each made in the
                  simulator locally and looked up when deployed
                  (`AccountSecret.ts`): the operators' list
@@ -407,9 +466,12 @@ adapters/      implementations of the contexts' ports
                  `SecretsKeySecretName.ts`), bound by `SecretsKeySecret.ts`,
                  each read once per instance (`CachedSecretsKey.ts`) into
                  `SecretsKeys.ts`, a key's fingerprint
-                 (`SecretsKeyFingerprint.ts`), and the signatures context's
-                 `Cipher` on them (`AeadCipher.ts`: AES-256-GCM, a key per
-                 environment and version)
+                 (`SecretsKeyFingerprint.ts`), an environment's keys
+                 derived from them (`DerivedKeys.ts`), and the signatures
+                 context's `Cipher` on those (`AeadCipher.ts`: AES-256-GCM,
+                 a key per environment and version), and the alerts
+                 context's (`AlertsCipher.ts`: the alert webhook, with
+                 additional data of its own)
   notices-queue/ the notices queue every producer binds
                  (`NoticeQueueResource.ts`, named `durablehooks-notices`
                  on `prod`, which CI finds it by to tell each deploy:
@@ -430,7 +492,9 @@ adapters/      implementations of the contexts' ports
   email/         account mail: tenancy's `Mailer` on a Cloudflare Email
                  Sending binding (`AccountMailer.ts`), made only when
                  `DURABLEHOOKS_MAIL_FROM` names a sender (`MailFrom.ts`),
-                 on the API Worker and the admin Worker
+                 on the API Worker and the admin Worker; and alerts'
+                 `AlertMailer` the same way, on the alerter
+                 (`AlertMailer.ts`)
 packages/      shared primitives and contracts
   kernel/        identifiers, PersistenceError
   api/           the HttpApi contract (and `SignInGroup`, the one group
@@ -705,6 +769,24 @@ invitation's), and the page's title, which the SDK adds and which may be
 either, is left out. `main.ts` loads `PostHogLayer.ts`, and with it
 `posthog-js/no-external`, only in a script built with a token; otherwise
 it provides `Analytics.none`, as the tests do.
+
+Issues (`pages/issues/IssuesPage.ts`, `/env/:id/issues`): "Issues" in the
+sidebar after Deliveries, with how many are open or acknowledged now as a
+destructive badge (`EnvironmentPage`'s `issues` query, held with the
+screens). The screen lists them newest first, narrowed by State in the
+address (`state`, `live` when it says nothing: open and acknowledged;
+`all` for none), and opens one in a panel beside the list (`?issue=`,
+`#ui/split`, J/K/Esc as on Requests), read with `GetIssue`: how it stands,
+Acknowledge and Resolve (`AcknowledgeIssue`, `ResolveIssue`, each with
+`pushed`/`unlessPushed`), the last response, and links to the
+destination's deliveries and the last failing request in Requests' panel.
+What an issue is said as is `domain/Issues.ts` (a kind in the timeline's
+and the Overview's words: "503 Service Unavailable", "Timed out", "Could
+not connect"). The list, the sidebar's count and the Overview's banners
+read `ListIssues` (`IssuesTag`); the sidebar and the Overview read one
+entry (`liveArgs`: every live issue, a hundred), and a failing
+destination's banner on the Overview offers "Open issue" for its live
+issue (`Issues.issueFor`, an open one before an acknowledged one).
 
 Of signatures (docs/signatures.md, "The dashboard"): a source has a screen
 of its own, `pages/sources/SourcePage.ts` (`/env/:id/sources/:source`,
@@ -1032,6 +1114,23 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    and `dueAt` at the end of a wait from `RetrySchedule`, and fails only
    when the waits are used up. Nobody may claim it before `readyAt`, so a
    stray message cannot send a retry early.
+   Every attempt, the dispatcher's, a machine's and the sweep giving up a
+   machine's delivery alike, also counts in its destination's issues, in
+   its own transaction (`settle`, `IssueStep.afterAttempt`): a failure
+   with no live issue of its kind (the status, `timeout`, `unreachable`)
+   opens one, unless the environment is paused; one with a live issue of
+   its kind counts in it; a success resolves every live issue of its
+   destination. A person acknowledges or resolves one by hand (`Issues`).
+   A resolved issue is never opened again (docs/definition.md, "Issues").
+   Each issue that opens or is resolved is told, once stored, to alerts
+   (`IssueListener`, filled in `EnvironmentLive.ts`): with anyone to tell
+   (the members by mail, a webhook), `Alerts.heard` applies the rate rule
+   (one opening per destination per 15 minutes; one sooner is held, and
+   told on the alarm when the window ends if it is still live; a
+   resolving only of an issue whose opening was told), records what it
+   told, and hands each alert off on the alerts queue, a message per
+   channel, bounded, never failing the attempt. The alerter Worker sends
+   it (docs/definition.md, "Alerts").
 5. A pending delivery that falls due is queued again, whether its message
    was lost or its retry's wait is over. Every pending delivery has a
    `dueAt`, and the object keeps its one alarm on the earliest of them
@@ -1115,7 +1214,12 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
     dashboard read deliveries and what verification says again; a
     secret set, rolled or removed (`SecretSet`, `SecretRolled`,
     `SecretRemoved`, with the name and last four only) makes the
-    dashboard read verification again, and `dh tail` print nothing.
+    dashboard read verification again, and `dh tail` print nothing. An
+    issue opened, acknowledged or resolved (`IssueOpened`,
+    `IssueAcknowledged`, `IssueResolved`: identifiers, destination, kind,
+    counts and who), and every `AttemptRecorded`, make the dashboard read
+    its issues again (`IssuesTag`); `dh tail` prints an issue opening and
+    being resolved from the row.
     The change log is customer data: a request's timeline reads what only
     the log has (a check made again, a replay and who asked, a retarget, a
     pause ended) from its rows about the request and its deliveries, so
@@ -1614,6 +1718,17 @@ tests set. The API, ingest and admin Workers all read that switch.
   plane's: its Secrets key screen shows each bound version's fingerprint
   and walks every environment's `resealSecrets` (docs/signatures.md, "The
   secrets key's life"). The config file never holds a secret.
+  An environment's alert webhook (docs/definition.md, "Alerts") is a
+  secret too, a Slack incoming webhook's address being its credential: set
+  by whoever may reach the environment (`PUT /v1/environments/<id>/alerts`,
+  `Redacted` from the payload on, and refused unless public on a deployed
+  stage, as a destination is), kept in the same database encrypted on the
+  same keys (`AlertsCipher.ts`, with additional data of its own, so it
+  never opens as a secret nor a secret as it), re-encrypted by
+  `resealSecrets` with them, never answered by the API (its host and last
+  four only, every answer under `/alerts` `no-store`), and decrypted only
+  in the object, for the alerter, on a call nothing logs or spans
+  (`alertWebhook`), which posts to it with no span recording it.
 - **Who may sign up, and who may sign in.** Better Auth asks
   `SignInPolicy` (`contexts/tenancy`) from two hooks in
   `apps/api/src/Auth.ts`. Sign-up: an address on
@@ -2688,14 +2803,15 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   class instance (a `DateTime`) fails the call with a `DataCloneError`,
   which arrives as `RpcCallError`. Give an error in `errors` only strings,
   numbers and plain values.
-- **An object has one alarm, and two askers.** Never call `setAlarm`,
+- **An object has one alarm, and three askers.** Never call `setAlarm`,
   `getAlarm` or `deleteAlarm` outside `apps/environment/src/Alarm.ts`: a
   second caller would move another's wake-up. The sweep asks through
-  `Wakeup` and usage through `UsageWakeup`; each has its own time, kept
-  in storage, and the alarm is the earlier. A pause takes back only the
-  sweep's, a purge both. When it fires the sweep runs every time, and the
-  usage report only once usage's own time has come. A third asker gets a
-  time of its own there (`AlarmTimes.ts`), never a call of its own. The relay sets
+  `Wakeup`, usage through `UsageWakeup` and alerts through
+  `AlertsWakeup`; each has its own time, kept in storage, and the alarm
+  is the earliest. A pause takes back only the sweep's, a purge all.
+  When it fires the sweep runs every time, and the usage report and held
+  alerts only once their own time has come. Another asker gets a time of
+  its own there (`AlarmTimes.ts`), never a call of its own. The relay sets
   none: everything it must do later is a pending delivery's `dueAt`, which
   the sweep already wakes for, and a watcher's old socket is closed when
   `publish` next comes across it. Alchemy's `makeCallback` and `scheduleEvent`

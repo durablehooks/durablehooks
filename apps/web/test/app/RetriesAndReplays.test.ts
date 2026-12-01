@@ -31,6 +31,7 @@ import { CountDeliveries } from "../../src/app/queries/CountDeliveries.ts";
 import { GetTimeline } from "../../src/app/queries/GetTimeline.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import {
+  noAlerts,
   activity,
   delivery,
   deliveryId,
@@ -40,6 +41,7 @@ import {
   retrying,
   routing,
   sources,
+  noIssues,
 } from "./fixtures.ts";
 import { chip, choicesOf } from "../ui/chips.ts";
 import {
@@ -651,7 +653,11 @@ describe("OverviewPage", () => {
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>
-          s.loaded("sources", sources()).loaded("routing", routing()),
+          s
+            .loaded("sources", sources())
+            .loaded("routing", routing())
+            .loaded("issues", noIssues)
+            .loaded("alerts", noAlerts),
         ),
       ),
     );

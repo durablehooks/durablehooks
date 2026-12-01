@@ -25,6 +25,7 @@ import { Viewer } from "../../src/app/domain/Viewer.ts";
 import { OverviewPageNoDeps } from "../../src/app/pages/overview/OverviewPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import {
+  noAlerts,
   activity,
   environment,
   environmentId,
@@ -35,6 +36,7 @@ import {
   signedIn,
   workspace,
   sources,
+  noIssues,
 } from "./fixtures.ts";
 
 const production = environment();
@@ -675,7 +677,14 @@ describe("the Overview of a local environment", () => {
       freshness: "live",
       local,
     }).pipe(
-      Effect.tap((s) => Effect.sync(() => s.loaded("sources", sources()))),
+      Effect.tap((s) =>
+        Effect.sync(() =>
+          s
+            .loaded("sources", sources())
+            .loaded("issues", noIssues)
+            .loaded("alerts", noAlerts),
+        ),
+      ),
     );
   const hosted = {
     signIn: true,

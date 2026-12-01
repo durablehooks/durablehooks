@@ -103,7 +103,7 @@ exits with 1. To send one signed with the source's own secret, use
 ## Watching and reading
 
 ```bash
-dh tail                                 # each request and delivery, until Ctrl-C
+dh tail                                 # each request, delivery and issue, until Ctrl-C
 dh tail --json                          # one event per line, for a script
 
 dh requests list                        # newest first, 50 at a time
@@ -127,7 +127,7 @@ arrived before is what `dh requests list` is for. It prints a line for each
 request as it arrives (ending `verified`, or `held:` and why, for a source
 that verifies), for each held webhook checked again, for each attempt that failed and will be retried,
 with the time of the next one, and when each delivery settles, whoever sent
-it, `dh listen` included. If its connection drops, it connects again and
+it, `dh listen` included, and as each issue opens and is resolved. If its connection drops, it connects again and
 carries on where it left off; if it was away too long to catch up, it says
 so. When more happens than it can print as it happens, it says it is
 running behind, and skips ahead if it falls too far. It ends on Ctrl-C with exit code 0. An environment can be followed
@@ -155,6 +155,46 @@ it stops before the oldest, it ends with how many it searched and the
 
 A list shows up to 100 with `--limit`, and the next page with `--before`
 and the last id shown. `--since` takes `90m`, `24h`, `7d` and the like.
+
+## Issues
+
+```bash
+dh issues list                          # every issue, newest first, 50 at a time
+dh issues list --state live             # open and acknowledged; or open, acknowledged, resolved
+dh issues get iss_01...                 # its last failure, who acknowledged it, what resolved it
+dh issues ack iss_01...                 # acknowledge it: it still resolves on its own
+dh issues resolve iss_01...             # resolve it by hand, for good
+```
+
+An issue is a destination's failures of one kind, grouped (see
+[Issues](/docs/issues)). Each line of `dh issues list` is its id, state,
+destination, kind (`503`, `timed out`, `could not connect`), how many
+attempts failed and deliveries were affected, and when it was last seen.
+Acknowledging one already acknowledged or resolved, or resolving one
+already resolved, answers it as it is. `dh tail` prints a line as an issue
+opens (`!!`) and is resolved (`ok`). With `--json`, each command prints the
+API's answer; a list also says how many issues are live (`live`).
+
+## Alerts
+
+```bash
+dh alerts get                                  # who is told: mail, and the webhook by its host and last four
+dh alerts set --mail on                        # mail the workspace's members; --mail off to stop
+printf %s "$SLACK_WEBHOOK_URL" | dh alerts set --webhook-url   # set the webhook, read from standard input
+dh alerts set --webhook-url                    # at a terminal: asked for, without echo
+dh alerts set --webhook-url --from-env SLACK_WEBHOOK_URL   # in CI: read from that variable
+dh alerts remove-webhook                       # stop posting alerts to the webhook
+dh alerts test                                 # send a test alert to everyone who is told
+```
+
+Alerts tell people when an issue opens and when it is resolved (see
+[Alerts](/docs/issues#alerts)). `--webhook-url` takes no value: the address is a
+secret (a Slack incoming webhook's is what lets anyone post to the
+channel), so it is never typed on the command line, and never printed
+back: `dh alerts get` shows its host and last four characters. It can be
+given with `--mail` in one `set`. Mail is offered only where the
+service sends mail and there are members to mail. With `--json`, each
+command prints the API's answer.
 
 ## Listening on your machine
 

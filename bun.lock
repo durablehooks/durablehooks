@@ -8,6 +8,8 @@
         "@alchemy.run/cloudflare": "catalog:",
         "@alchemy.run/test": "catalog:",
         "@durablehooks/admin": "workspace:*",
+        "@durablehooks/alerter": "workspace:*",
+        "@durablehooks/alerts": "workspace:*",
         "@durablehooks/api": "workspace:*",
         "@durablehooks/api-worker": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
@@ -59,6 +61,7 @@
       "dependencies": {
         "@alchemy.run/cloudflare": "catalog:",
         "@alchemy.run/drizzle": "catalog:",
+        "@durablehooks/alerts": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/notices": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
@@ -81,6 +84,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@alchemy.run/cloudflare": "catalog:",
+        "@durablehooks/alerts": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
         "alchemy": "catalog:",
@@ -95,6 +99,7 @@
       "name": "@durablehooks/http",
       "version": "0.0.0",
       "dependencies": {
+        "@durablehooks/alerts": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
         "effect": "catalog:",
       },
@@ -123,6 +128,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@alchemy.run/cloudflare": "catalog:",
+        "@durablehooks/alerts": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/signatures": "workspace:*",
         "@durablehooks/tenancy": "workspace:*",
@@ -150,6 +156,7 @@
       "name": "@durablehooks/sqlite",
       "version": "0.0.0",
       "dependencies": {
+        "@durablehooks/alerts": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/routing": "workspace:*",
@@ -193,6 +200,28 @@
         "@types/bun": "catalog:",
       },
     },
+    "apps/alerter": {
+      "name": "@durablehooks/alerter",
+      "version": "0.0.0",
+      "dependencies": {
+        "@alchemy.run/cloudflare": "catalog:",
+        "@durablehooks/alerts": "workspace:*",
+        "@durablehooks/d1": "workspace:*",
+        "@durablehooks/email": "workspace:*",
+        "@durablehooks/environment": "workspace:*",
+        "@durablehooks/http": "workspace:*",
+        "@durablehooks/kernel": "workspace:*",
+        "@durablehooks/notices-queue": "workspace:*",
+        "@durablehooks/routing": "workspace:*",
+        "alchemy": "catalog:",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@cloudflare/workers-types": "catalog:",
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "apps/api": {
       "name": "@durablehooks/api-worker",
       "version": "0.0.0",
@@ -201,6 +230,7 @@
         "@alchemy.run/cloudflare": "catalog:",
         "@better-auth/core": "catalog:",
         "@better-auth/passkey": "catalog:",
+        "@durablehooks/alerts": "workspace:*",
         "@durablehooks/api": "workspace:*",
         "@durablehooks/d1": "workspace:*",
         "@durablehooks/email": "workspace:*",
@@ -231,6 +261,7 @@
         "durablehooks": "./src/main.ts",
       },
       "dependencies": {
+        "@durablehooks/alerts": "workspace:*",
         "@durablehooks/api": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/fixtures": "workspace:*",
@@ -271,6 +302,7 @@
       "dependencies": {
         "@alchemy.run/cloudflare": "catalog:",
         "@alchemy.run/drizzle": "catalog:",
+        "@durablehooks/alerts": "workspace:*",
         "@durablehooks/api": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
@@ -360,6 +392,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@alchemy.run/cloudflare": "catalog:",
+        "@durablehooks/alerts": "workspace:*",
         "@durablehooks/api": "workspace:*",
         "@durablehooks/api-worker": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
@@ -404,6 +437,18 @@
       },
       "devDependencies": {
         "@alchemy.run/test": "catalog:",
+        "@types/bun": "catalog:",
+      },
+    },
+    "contexts/alerts": {
+      "name": "@durablehooks/alerts",
+      "version": "0.0.0",
+      "dependencies": {
+        "@durablehooks/kernel": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/testing": "workspace:*",
         "@types/bun": "catalog:",
       },
     },
@@ -494,6 +539,7 @@
       "name": "@durablehooks/api",
       "version": "0.0.0",
       "dependencies": {
+        "@durablehooks/alerts": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/routing": "workspace:*",
@@ -657,6 +703,10 @@
     "@durablehooks/acme": ["@durablehooks/acme@workspace:acme"],
 
     "@durablehooks/admin": ["@durablehooks/admin@workspace:apps/admin"],
+
+    "@durablehooks/alerter": ["@durablehooks/alerter@workspace:apps/alerter"],
+
+    "@durablehooks/alerts": ["@durablehooks/alerts@workspace:contexts/alerts"],
 
     "@durablehooks/api": ["@durablehooks/api@workspace:packages/api"],
 

@@ -1,0 +1,21 @@
+{
+  "name": "@durablehooks/alerts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The alerts context: who a tenant has told when one of an environment's issues opens and is resolved (the workspace's members by mail, a webhook), the rate an alert is sent at, and its wording. Pure domain and use cases.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@durablehooks/kernel": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@durablehooks/testing": "workspace:*",
+    "@types/bun": "catalog:"
+  }
+}

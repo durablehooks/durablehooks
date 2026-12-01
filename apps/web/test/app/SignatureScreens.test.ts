@@ -80,6 +80,7 @@ import { ListSecrets } from "../../src/app/queries/ListSecrets.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
 import {
+  noAlerts,
   activity,
   environmentId,
   now,
@@ -89,6 +90,7 @@ import {
   source,
   sourceSecret,
   sources,
+  noIssues,
 } from "./fixtures.ts";
 import {
   checkedAgain,
@@ -743,7 +745,16 @@ describe("a source's screen", () => {
           ),
         ).loaded("failures", failedPage);
         s.expect(Locator.attr("data-slot", "source-alert")).toHaveText(
-          "stripe verifies and has no secret: every webhook from it is held.",
+          "stripe verifies and has no secret: every webhook from it is held. Set its secret",
+        );
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "source-alert"),
+            HtmlLocator.role("link", { name: "Set its secret" }),
+          ),
+        ).toHaveAttribute("href", "#secret");
+        s.expect(Locator.attr("data-slot", "source-standing")).toHaveText(
+          "No secret",
         );
         s.expect(Locator.attr("data-step", "address")).toHaveAttribute(
           "data-done",
@@ -2117,7 +2128,14 @@ describe("the Overview, where sources verify", () => {
       freshness: "live",
       local: null,
     }).pipe(
-      Effect.tap((s) => Effect.sync(() => s.loaded("routing", routing()))),
+      Effect.tap((s) =>
+        Effect.sync(() =>
+          s
+            .loaded("routing", routing())
+            .loaded("issues", noIssues)
+            .loaded("alerts", noAlerts),
+        ),
+      ),
     );
 
   it.effect(

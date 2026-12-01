@@ -45,6 +45,14 @@ export const chipClass = (narrowed: boolean): string =>
     narrowed ? "border-border bg-muted" : "border-input bg-background",
   );
 
+/**
+ * The chip's button that opens its choices draws no ring of its own: the
+ * whole chip is ringed while it has keyboard focus, so the ring is the
+ * chip's shape and not its left part's.
+ */
+const ringedChip =
+  "outline-offset-2 has-[>[data-slot=filter-trigger]:focus-visible]:outline-2 has-[>[data-slot=filter-trigger]:focus-visible]:outline-ring";
+
 /** The × at the end of a filled chip. Give it an `aria-label`. */
 export const removeClass = cn(
   "mr-0.5 inline-flex size-5.5 shrink-0 items-center justify-center rounded-full text-muted-foreground no-underline",
@@ -135,16 +143,17 @@ export const Filter = Html.component({
         h.div
           .attr("data-slot", "filter")
           .attr("data-narrowed", narrowed ? "" : undefined)
-          .class(chipClass(narrowed))
+          .class(cn(chipClass(narrowed), ringedChip))
           .children(
             SelectTrigger(h, select, {
               size: "sm",
               class: cn(
-                "h-full min-w-0 gap-1 rounded-full border-0 bg-transparent pl-2.5 shadow-none",
+                "h-full min-w-0 gap-1 rounded-full border-0 bg-transparent pl-2.5 shadow-none focus-visible:outline-none",
                 narrowed ? "pr-1" : "pr-1.5",
               ),
             })
               .attr("aria-label", label)
+              .attr("data-slot", "filter-trigger")
               .children(
                 h.span.class(cn("text-muted-foreground")).children(label),
                 " ",

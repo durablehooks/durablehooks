@@ -3,7 +3,7 @@
  * request as it arrives (with its verdict when its source verifies, and
  * why a held one was held), each held request checked again and what came
  * of it, each attempt that failed and will be retried,
- * and each delivery as it settles. The environment tells it each change as it
+ * each delivery as it settles, and each issue as it opens and is resolved. The environment tells it each change as it
  * is made, over a watcher's socket (`Tail.ts`); what each change prints is
  * decided in `TailRules.ts`, and this module says it, for a person.
  *
@@ -17,6 +17,7 @@ import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { Console, DateTime, Effect, Option, Schema } from "effect";
 import { Command } from "effect/cli";
 import * as DeliveryFormat from "../DeliveryFormat.ts";
+import * as IssueFormat from "../IssueFormat.ts";
 import {
   type ApiClient,
   client,
@@ -47,6 +48,10 @@ const lineOf = (event: TailRules.TailEvent, now: DateTime.Utc): string => {
       return DeliveryFormat.retryLine(event.delivery, now);
     case "Settled":
       return DeliveryFormat.outcomeLine(event.delivery);
+    case "IssueOpened":
+      return IssueFormat.openedLine(event);
+    case "IssueResolved":
+      return IssueFormat.resolvedLine(event);
   }
 };
 
@@ -106,7 +111,7 @@ export const tail = Command.make(
               ? Console.error("Connected again.")
               : Effect.void
             : Console.error(
-                `Watching ${label}, at ${where.api.url}: each request as it arrives (-->), each delivery as it settles and each attempt that will be retried (<--). Press Ctrl-C to stop.`,
+                `Watching ${label}, at ${where.api.url}: each request as it arrives (-->), each delivery as it settles and each attempt that will be retried (<--), and each issue as it opens (!!) and is resolved (ok). Press Ctrl-C to stop.`,
               );
           lostSince = false;
           return said;
@@ -150,6 +155,6 @@ export const tail = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Watch the environment live: each request as it arrives, with its verdict when its source verifies, each attempt that failed and will be retried, and each delivery as it settles, until Ctrl-C",
+    "Watch the environment live: each request as it arrives, with its verdict when its source verifies, each attempt that failed and will be retried, each delivery as it settles, and each issue as it opens and is resolved, until Ctrl-C",
   ),
 );

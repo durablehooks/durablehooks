@@ -12,6 +12,12 @@ import {
   RequestCheckedAgain,
   RequestReceived,
 } from "@durablehooks/delivery/domain/DeliveryEvent";
+import {
+  IssueEvent,
+  IssueOpened,
+  IssueResolved,
+} from "@durablehooks/delivery/domain/IssueEvent";
+import { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import { RoutingApplied } from "@durablehooks/routing/domain/RoutingEvent";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { Verification } from "@durablehooks/delivery/domain/Verification";
@@ -28,6 +34,7 @@ const at = DateTime.makeUnsafe("2026-11-27T12:00:00Z");
 const encodeDelivery = Schema.encodeSync(Schema.toCodecJson(DeliveryEvent));
 const encodeRouting = Schema.encodeSync(Schema.toCodecJson(RoutingApplied));
 const encodeSecret = Schema.encodeSync(Schema.toCodecJson(SecretEvent));
+const encodeIssue = Schema.encodeSync(Schema.toCodecJson(IssueEvent));
 
 /** The first frame: the stream starts after `after`. */
 export const watching = (
@@ -177,6 +184,33 @@ export const attempted = (
       }),
     ),
   );
+
+/** Row `sequence`: an issue opened, or with `resolved`, was resolved. */
+export const issueChanged = (sequence: number, resolved = false) => {
+  const about = {
+    issueId: IssueId.make("iss_01JDK3V8Q2Z5X7W9B4N6M0R101"),
+    environmentId,
+    occurredAt: at,
+    destination: "billing",
+    kind: "503",
+    attemptsFailed: 1,
+    deliveriesAffected: 1,
+  };
+  const event = resolved
+    ? new IssueResolved({
+        ...about,
+        by: "usr_1",
+        deliveryId: null,
+        requestId: null,
+      })
+    : new IssueOpened({
+        ...about,
+        deliveryId: deliveryId(1),
+        requestId: requestId(1),
+        attemptId: AttemptId.make("att_01JDK3V8Q2Z5X7W9B4N6M0R101"),
+      });
+  return change(sequence, event._tag, encodeIssue(event));
+};
 
 /** Row `sequence`: routing applied. */
 export const routed = (sequence: number) =>

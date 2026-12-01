@@ -448,9 +448,21 @@ attempt is recorded through one path (`settle`), a sender's report and the
 sweep giving up a machine's delivery alike, so every way a delivery
 settles reaches it as an `AttemptRecorded`. A delivery read after it moved
 on (another attempt, a replay) prints nothing for that row, since the row
-that moved it on follows. The reads run beside the socket, eight at a
-time, and every line prints in the order of the rows, read or not. Other
-kinds print nothing.
+that moved it on follows. An issue opening and being resolved
+(`IssueOpened`, `IssueResolved`, written in the transaction of the
+attempt that opened or resolved it, or of a person's change) carry all
+their line says, so tail prints them from the row: `!!` and the issue,
+destination, kind and the delivery that opened it; `ok` and what resolved
+it, with what it counted. A `dh` from before issues does not know the two
+kinds, and skips them as any kind it does not know. The reads run beside
+the socket, eight at a time, and every line prints in the order of the
+rows, read or not. Other kinds print nothing, `IssueAcknowledged` among
+them.
+
+The dashboard reads its issues again (`IssuesTag`) for an issue's row,
+and for every `AttemptRecorded`, which counts in an issue whether or not
+it opens or resolves one. No frame of the protocol changed for issues:
+they are three more kinds of row.
 
 It holds the socket as `dh listen` does, with the same code
 (`apps/cli/src/RelaySocket.ts`, its rules in `RelayRules.ts`): the

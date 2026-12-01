@@ -2,7 +2,7 @@
   "name": "@durablehooks/email",
   "version": "0.0.0",
   "private": true,
-  "description": "Account mail through Cloudflare Email Sending, bound only when the deployment names a sender.",
+  "description": "Mail through Cloudflare Email Sending (account mail and tenants' alerts), bound only when the deployment names a sender.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
+    "@durablehooks/alerts": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",
     "alchemy": "catalog:",

@@ -72,6 +72,7 @@ import {
   SidebarItem,
   SidebarNav,
   SidebarToggle,
+  sidebarToggleRef,
 } from "#ui/sidebar";
 import {
   MenuGroup,
@@ -141,6 +142,8 @@ export const EnvironmentShellMessage = UiSchema.TaggedEnum({
   FailedOpenLocal: { message: Schema.String },
   /** Pressed the folded sidebar's menu button, on a narrow window. */
   ClickedSidebarToggle: {},
+  /** Pressed Escape while the folded sidebar was open. */
+  PressedCloseSidebar: {},
 });
 type EnvironmentShellMessage = typeof EnvironmentShellMessage.Type;
 
@@ -261,6 +264,9 @@ const switcherName = cn("min-w-0 truncate max-md:max-w-32 max-sm:max-w-20");
 
 /** The strip's search field, which ⌘K focuses. */
 const SearchRef = Html.ref("StripSearch", "input");
+
+/** The folded bar's menu button, which Escape gives focus back to. */
+const ToggleRef = sidebarToggleRef("SidebarToggle");
 
 const RequestsRoute = AppRoute.subset(["Requests"]);
 
@@ -427,9 +433,15 @@ export const EnvironmentShellNoDeps = Html.component({
       $.evolve({
         navOpenAt: $.model.navOpenAt === $.props.path ? null : $.props.path,
       }),
+    PressedCloseSidebar: ($) =>
+      $.evolve({ navOpenAt: null }).run(
+        HtmlCommand.Focus.make({ ref: ToggleRef }).pipe(Command.asNoop),
+      ),
   },
   // ⌘K, or Ctrl+K, wherever focus is, a field included: it types nothing.
-  subscriptions: () => [
+  // Escape closes the folded sidebar while it is open, unless a menu in it
+  // is, which Escape closes first.
+  subscriptions: ({ model, props }) => [
     HtmlSubscription.shortcuts([
       {
         key: "k",
@@ -437,6 +449,15 @@ export const EnvironmentShellNoDeps = Html.component({
         whileTyping: true,
         message: EnvironmentShellMessage.PressedSearch(),
       },
+      ...(model.navOpenAt === props.path && model.menu === null
+        ? [
+            {
+              key: "Escape",
+              whileTyping: true,
+              message: EnvironmentShellMessage.PressedCloseSidebar(),
+            },
+          ]
+        : []),
     ]),
   ],
   view: (h, model) => {
@@ -893,6 +914,7 @@ export const EnvironmentShellNoDeps = Html.component({
                 open,
                 controls: contentId,
                 onPress: EnvironmentShellMessage.ClickedSidebarToggle(),
+                ref: ToggleRef,
               }),
             ),
           shownConnection !== undefined && connectionStatus(shownConnection),

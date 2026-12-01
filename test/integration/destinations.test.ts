@@ -7,7 +7,9 @@
  * destination and its `url`, while a destination `via: "listen"` there is
  * still accepted; and routing stored before, which still names
  * `localhost`, is refused again at send by the dispatcher, which sends
- * nothing and records why on the attempt.
+ * nothing and records why on the attempt. An alert webhook is held to the
+ * same rule: refused when it is set, and one set before is posted nothing
+ * by the alerter.
  *
  * The setting is read when the stack is planned, so the file deploys the
  * stack twice (`redeploy`) and puts the setting back when it ends.
@@ -20,7 +22,7 @@ import {
 import * as Test from "@alchemy.run/test/Bun";
 import { DestinationName } from "@durablehooks/routing/domain/Names";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
-import { Effect, Schema } from "effect";
+import { Effect, Redacted, Schema } from "effect";
 import * as Stack from "./Stack.ts";
 
 // Sign-in off, as `bun run dev` runs it: any environment can be used.
@@ -86,6 +88,11 @@ test(
     const delivered = yield* Stack.settled(api, environmentId, beforeId);
     expect(delivered.delivery.status).toBe("delivered");
     expect(arrived).toEqual(["/before"]);
+    // An alert webhook on this machine, taken with `any` too.
+    yield* api.alerts.set({
+      params: { environmentId },
+      payload: { webhookUrl: Redacted.make(`${local}/alert`) },
+    });
 
     // With `public`, as a deployed stage is.
     process.env[destinationsSetting] = "public";
@@ -151,6 +158,21 @@ test(
       expect(reason).toStartWith(`Not sent: ${local} is an address`);
       expect(reason).toContain("the next retry goes where routing points");
     }
+    expect(arrived).toEqual(["/before"]);
+
+    // (e) An alert webhook is held to the same rule: refused when it is
+    // set, without quoting it, and one set before is posted nothing.
+    const alertRefused = yield* api.alerts
+      .set({
+        params: { environmentId },
+        payload: { webhookUrl: Redacted.make(`${local}/alert-again`) },
+      })
+      .pipe(Effect.flip);
+    expect(alertRefused).toMatchObject({ _tag: "InvalidWebhookUrl" });
+    expect(JSON.stringify(alertRefused)).not.toContain("alert-again");
+    const tested = yield* api.alerts.test({ params: { environmentId } });
+    expect(tested.channels).toEqual(["webhook"]);
+    yield* Effect.sleep("3 seconds");
     expect(arrived).toEqual(["/before"]);
   }),
   { timeout: 300_000 },

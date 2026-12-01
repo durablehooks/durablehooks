@@ -167,7 +167,7 @@ export const CheckHeldSectionNoDeps = Html.component({
           h.p
             .class(cn("min-w-0 flex-1 text-xs text-muted-foreground"))
             .children(
-              "Each is checked with the secret in force now, its timestamp read against when it arrived. Those that pass are delivered to where routing sends the source now.",
+              "Each is checked with the secret in force now, as of when it arrived. Those that pass are delivered.",
             ),
         ),
       said !== null &&

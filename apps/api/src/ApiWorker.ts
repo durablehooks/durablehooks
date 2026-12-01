@@ -55,6 +55,13 @@ import {
   TooManyRequests,
 } from "@durablehooks/api/Api";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
+import {
+  AlertsView,
+  MailNotOffered,
+  type MailOffered,
+} from "@durablehooks/api/Alerts";
+import type { AlertSettings } from "@durablehooks/alerts/domain/AlertSettings";
+import * as WebhookUrl from "@durablehooks/alerts/domain/WebhookUrl";
 import { checkOf, checksOf } from "@durablehooks/api/CheckAgain";
 import * as RequestFields from "@durablehooks/api/RequestFields";
 import * as RequestSearch from "@durablehooks/api/RequestSearch";
@@ -105,6 +112,8 @@ import {
   Effect,
   Layer,
   Option,
+  Redacted,
+  Result,
   Schema,
 } from "effect";
 import { Digest, SecureRandom } from "effect/crypto";
@@ -719,6 +728,41 @@ export default ApiWorker.make(
       }),
     );
 
+    // Issues: read, and acknowledged or resolved by hand by whoever may
+    // reach the environment, an API key included, as a replay is. Who
+    // acted is kept, labelled as a secret's setter is.
+    const issues = HttpApiBuilder.group(Api, "issues", (handlers) =>
+      Effect.gen(function* () {
+        const onEnvironment = yield* reach;
+        return handlers
+          .handle("list", ({ params, query }) =>
+            onEnvironment(params, (object) =>
+              object.listIssues({
+                ...query,
+                limit: query.limit ?? defaultPageSize,
+              }),
+            ),
+          )
+          .handle("get", ({ params }) =>
+            onEnvironment(params, (object) => object.getIssue(params.issueId)),
+          )
+          .handle("acknowledge", ({ params }) =>
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object.acknowledgeIssue(params.issueId, setBy(who)),
+              ),
+            ),
+          )
+          .handle("resolve", ({ params }) =>
+            Effect.flatMap(caller, (who) =>
+              onEnvironment(params, (object) =>
+                object.resolveIssue(params.issueId, setBy(who)),
+              ),
+            ),
+          );
+      }),
+    );
+
     // A request's timeline, its verdicts' checks typed (`Timeline.ts`),
     // and one attempt whole.
     const timeline = HttpApiBuilder.group(Api, "timeline", (handlers) =>
@@ -856,6 +900,93 @@ export default ApiWorker.make(
       }),
     );
 
+    // Mail is offered where the deployment sends it and there are members
+    // to send it to.
+    const mailOffered: MailOffered = !signIn
+      ? "sign-in-off"
+      : Option.isNone(auth.mailer)
+        ? "mail-off"
+        : "yes";
+    const alertsView = (settings: AlertSettings) =>
+      new AlertsView({
+        mail: settings.mail,
+        mailOffered,
+        webhook: settings.webhook,
+      });
+
+    /**
+     * A webhook address as this deployment takes one: an address at all
+     * (`WebhookUrl.read`, which the object checks again), and a public one
+     * unless a local stack says `any`, as a destination's URL is. The
+     * refusal never quotes the address.
+     */
+    const checkWebhook = (
+      url: Redacted.Redacted<string>,
+    ): Effect.Effect<Redacted.Redacted<string>, WebhookUrl.InvalidWebhookUrl> =>
+      Result.match(WebhookUrl.read(url), {
+        onFailure: (refused) => Effect.fail(refused),
+        onSuccess: (read) =>
+          destinations === "public" &&
+          Option.isSome(DestinationAddress.refusal(Redacted.value(read.url)))
+            ? Effect.fail(
+                new WebhookUrl.InvalidWebhookUrl({
+                  reason:
+                    "Alerts are posted only to a public address: not to this machine, a private network or a name that is not public.",
+                }),
+              )
+            : Effect.succeed(read.url),
+      });
+
+    // Who is told of an environment's issues. Whoever may reach the
+    // environment may say, an API key included, as with its secrets. The
+    // webhook's address is never answered.
+    const alerts = HttpApiBuilder.group(Api, "alerts", (handlers) =>
+      Effect.gen(function* () {
+        const onEnvironment = yield* reach;
+        return handlers
+          .handle("get", ({ params }) =>
+            onEnvironment(params, (object) =>
+              Effect.map(object.alertSettings(), alertsView),
+            ),
+          )
+          .handle("set", ({ params, payload }) =>
+            Effect.gen(function* () {
+              const who = yield* caller;
+              if (payload.mail === true && mailOffered !== "yes") {
+                return yield* new MailNotOffered({
+                  message:
+                    mailOffered === "sign-in-off"
+                      ? "With sign-in off there are no members to mail."
+                      : "This deployment sends no mail.",
+                });
+              }
+              const url =
+                payload.webhookUrl === undefined || payload.webhookUrl === null
+                  ? payload.webhookUrl
+                  : yield* checkWebhook(payload.webhookUrl);
+              return yield* onEnvironment(params, (object) =>
+                Effect.gen(function* () {
+                  if (url === null) {
+                    yield* object.removeAlertWebhook();
+                  } else if (url !== undefined) {
+                    yield* object.setAlertWebhook({ url, setBy: setBy(who) });
+                  }
+                  if (payload.mail !== undefined) {
+                    yield* object.setMailAlerts(payload.mail);
+                  }
+                  return alertsView(yield* object.alertSettings());
+                }),
+              );
+            }),
+          )
+          .handle("test", ({ params }) =>
+            onEnvironment(params, (object) =>
+              Effect.map(object.testAlert(), (channels) => ({ channels })),
+            ),
+          );
+      }),
+    );
+
     const sources = HttpApiBuilder.group(Api, "sources", (handlers) =>
       Effect.gen(function* () {
         const onEnvironment = yield* reach;
@@ -926,6 +1057,7 @@ export default ApiWorker.make(
           relay,
           secrets,
           sources,
+          alerts,
           session,
           signInGroup,
           addresses,
@@ -936,6 +1068,7 @@ export default ApiWorker.make(
           savedViews,
           requests,
           deliveries,
+          issues,
           timeline,
           activity,
           routing,

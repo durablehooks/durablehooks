@@ -61,6 +61,8 @@ import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { DeliverySigning } from "./DeliverySigning.ts";
 import { Destinations } from "./Destinations.ts";
 import { DispatchJob } from "./DispatchJob.ts";
+import { IssueListener } from "./IssueListener.ts";
+import { IssueRepository } from "./IssueRepository.ts";
 import { PauseRepository } from "./PauseRepository.ts";
 import type { RecordAttemptInput } from "./RecordAttemptInput.ts";
 import { RequestRepository } from "./RequestRepository.ts";
@@ -131,6 +133,8 @@ export class Deliveries extends Context.Service<
       const wakeup = yield* Wakeup;
       const pauses = yield* PauseRepository;
       const policy = yield* RetryPolicy;
+      const issues = yield* IssueRepository;
+      const listener = yield* IssueListener;
       const random = yield* SecureRandom.SecureRandom;
 
       /** Whether the environment is paused: then nothing is handed out. */
@@ -335,11 +339,18 @@ export class Deliveries extends Context.Service<
           return delivery;
         }
 
+        // An attempt under way when the environment was paused is still
+        // recorded, and counted in its destination's issues, but opens
+        // none: nothing is sent while it is paused.
+        const isPaused = yield* paused;
         const settled = yield* settle(
           {
             repository: deliveries,
-            wakeup: (yield* paused) ? asleep : wakeup,
+            wakeup: isPaused ? asleep : wakeup,
             waits: policy.waits,
+            issues,
+            listener,
+            paused: isPaused,
           },
           delivery,
           input,

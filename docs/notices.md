@@ -24,6 +24,16 @@ through the notifier (`DeployStarted`, `DeployEnded`). Checked by the unit
 tests beside each package and by `test/integration/notices.test.ts`,
 against a stand-in for Slack (and one for the canary).
 
+**Alerts are not notices.** What a tenant is told of their own
+environment (an issue that opened or was resolved, docs/definition.md,
+"Alerts") is an alert: it goes on the alerts queue, never this one, the
+alerter Worker sends it by mail to the workspace's members and to the
+tenant's own webhook, and nothing of it reaches the operators' Slack app
+or channels. A notice tells whoever runs the service; an alert tells the
+customer. The alerter's own errors are heard as any Worker's are
+("Errors", below); an alert it could not send is logged at warning level
+only, since it is the tenant's to put right.
+
 ## Shape
 
 A notice is data, not text. `contexts/notices` holds:

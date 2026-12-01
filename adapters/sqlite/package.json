@@ -11,6 +11,7 @@
     "./package.json": "./package.json"
   },
   "dependencies": {
+    "@durablehooks/alerts": "workspace:*",
     "@durablehooks/delivery": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/routing": "workspace:*",

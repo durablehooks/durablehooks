@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@alchemy.run/cloudflare": "catalog:",
+    "@durablehooks/alerts": "workspace:*",
     "@durablehooks/kernel": "workspace:*",
     "@durablehooks/signatures": "workspace:*",
     "@durablehooks/tenancy": "workspace:*",

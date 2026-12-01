@@ -25,6 +25,7 @@ import {
   subjectId,
 } from "@durablehooks/delivery/domain/DeliveryEvent";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import type { IssueStep } from "@durablehooks/delivery/domain/IssueStep";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { SentHeaders } from "@durablehooks/delivery/domain/SentHeaders";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -34,6 +35,7 @@ import * as BoundParameters from "./BoundParameters.ts";
 import * as ChangeLog from "./ChangeLog.ts";
 import { Database } from "./Database.ts";
 import { failAs } from "./failAs.ts";
+import * as IssueRows from "./IssueRows.ts";
 import * as MeterRows from "./MeterRows.ts";
 import {
   attempts,
@@ -798,6 +800,7 @@ export const layer = Layer.effect(
         attempt: Attempt,
         at: DateTime.Utc,
         events: ReadonlyArray<DeliveryEvent>,
+        issueStep: IssueStep,
       ) {
         const split = splitOutcome(attempt.outcome);
         const outcome = yield* encodeOutcome(split.outcome);
@@ -866,6 +869,9 @@ export const layer = Layer.effect(
             yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
               tx.insert(changeLog).values(run),
             );
+            // What it did to its destination's issues, its events after
+            // the attempt's in the log.
+            yield* IssueRows.write(tx, issueStep, delivery.id);
           }),
         );
       },

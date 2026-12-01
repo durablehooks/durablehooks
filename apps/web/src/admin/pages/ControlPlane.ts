@@ -25,7 +25,7 @@
 import * as FindQuery from "@durablehooks/tenancy/domain/FindQuery";
 import { Operator } from "@durablehooks/tenancy/domain/Operator";
 import { Command, Component, Router, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import { Effect, Layer, Redacted, Schema } from "effect";
 import { cn } from "#lib/cn";
 import { Badge } from "#ui/badge";
@@ -46,6 +46,7 @@ import {
   SidebarNav,
   SidebarSection,
   SidebarToggle,
+  sidebarToggleRef,
 } from "#ui/sidebar";
 import { State } from "#ui/state";
 import { SessionTag } from "../queries/tags.ts";
@@ -74,6 +75,8 @@ export const ControlPlaneMessage = UiSchema.TaggedEnum({
   ClickedDismissFindRefusal: {},
   /** Pressed the folded sidebar's menu button, on a narrow window. */
   ClickedSidebarToggle: {},
+  /** Pressed Escape while the folded sidebar was open. */
+  PressedCloseSidebar: {},
 });
 
 /** What the strip says when what was pasted holds an API key's secret. */
@@ -169,6 +172,9 @@ const screenHref = (screen: Screen): string =>
 /** The element the folded sidebar's button opens. */
 const contentId = "control-plane-sidebar";
 
+/** The folded bar's menu button, which Escape gives focus back to. */
+const ToggleRef = sidebarToggleRef("ControlPlaneSidebarToggle");
+
 export const ControlPlaneNoDeps = Html.component({
   name: "ControlPlane",
   props: Schema.Struct({
@@ -221,7 +227,23 @@ export const ControlPlaneNoDeps = Html.component({
       const path = AdminRoute.printPath($.props.route);
       return $.evolve({ navOpenAt: $.model.navOpenAt === path ? null : path });
     },
+    PressedCloseSidebar: ($) =>
+      $.evolve({ navOpenAt: null }).run(
+        HtmlCommand.Focus.make({ ref: ToggleRef }).pipe(Command.asNoop),
+      ),
   },
+  // Escape closes the folded sidebar while it is open.
+  subscriptions: ({ model, props }) => [
+    model.navOpenAt !== null &&
+      model.navOpenAt === AdminRoute.printPath(props.route) &&
+      HtmlSubscription.shortcuts([
+        {
+          key: "Escape",
+          whileTyping: true,
+          message: ControlPlaneMessage.PressedCloseSidebar(),
+        },
+      ]),
+  ],
   view: (h, model) => {
     const { route, operator, now } = h.props;
     const signingOut = h.isRunning(SignOut);
@@ -308,6 +330,7 @@ export const ControlPlaneNoDeps = Html.component({
               open,
               controls: contentId,
               onPress: ControlPlaneMessage.ClickedSidebarToggle(),
+              ref: ToggleRef,
             }),
           ),
       ),

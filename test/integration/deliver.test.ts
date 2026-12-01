@@ -23,6 +23,11 @@
  * step, who asked for the replay, and an attempt whole, with the headers
  * its response carried and what was sent, our signature described by its
  * secret's last four and never by its value.
+ *
+ * And issues (docs/definition.md, "Issues"): a destination's failures of
+ * one kind grouped as they are recorded, counted by attempt and by
+ * delivery, resolved by the next delivery to it that succeeds, and
+ * acknowledged and resolved by hand through the API.
  */
 import {
   afterAll as afterAllBun,
@@ -39,6 +44,7 @@ import {
 } from "@durablehooks/routing/domain/Names";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
+import { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import { DateTime, Effect, Redacted, Schedule, Schema } from "effect";
 import { HttpClient } from "effect/http";
 import * as Stack from "./Stack.ts";
@@ -1287,6 +1293,120 @@ test(
     expect(noRequest).toMatchObject({ _tag: "RequestNotFound" });
     expect(noAttempt).toMatchObject({ _tag: "AttemptNotFound", deliveryId });
     expect(status).toBe(404);
+  }),
+  timeout,
+);
+
+test(
+  "a failing destination opens an issue, its failures count in it, and a success resolves it",
+  Effect.gen(function* () {
+    const key = `issue-${crypto.randomUUID()}`;
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/until-fixed/${key}`,
+      fine: `${base}/ok`,
+    }));
+    const body = new TextEncoder().encode("{}");
+    const issuesOf = (state?: "open" | "resolved" | "live") =>
+      api.issues.list({
+        params: { environmentId },
+        query: state === undefined ? {} : { state },
+      });
+
+    // Two webhooks, each tried until it fails: six attempts, two deliveries.
+    const first = yield* post("/stripe", body);
+    const second = yield* post("/stripe", body);
+    const failing = [first, second].map((received) => received.deliveries[0]!);
+    for (const deliveryId of [...first.deliveries, ...second.deliveries]) {
+      yield* settled(deliveryId);
+    }
+
+    const opened = yield* issuesOf("open");
+    expect(opened.items).toHaveLength(1);
+    const [issue] = opened.items;
+    expect(issue).toMatchObject({
+      destination: "app",
+      kind: "500",
+      state: "open",
+      attemptsFailed: attemptsUntilFailed * 2,
+      deliveriesAffected: 2,
+      acknowledged: null,
+      resolved: null,
+      last: { failure: { _tag: "Responded", status: 500 } },
+    });
+    expect(failing).toContain(issue!.last.deliveryId);
+    expect(opened.live).toEqual({ count: 1, more: false });
+
+    // It answers again: the next delivery that succeeds resolves it.
+    fixed.add(key);
+    yield* api.deliveries.replay({
+      params: { environmentId, deliveryId: failing[0]! },
+    });
+    yield* settled(failing[0]!);
+
+    const resolved = yield* api.issues.get({
+      params: { environmentId, issueId: issue!.id },
+    });
+    expect(resolved.state).toBe("resolved");
+    expect(resolved.resolved).toMatchObject({
+      _tag: "Delivered",
+      deliveryId: failing[0],
+    });
+    expect((yield* issuesOf("live")).items).toEqual([]);
+    expect((yield* issuesOf("resolved")).items.map((each) => each.id)).toEqual([
+      issue!.id,
+    ]);
+  }),
+  { timeout: 120_000 },
+);
+
+test(
+  "an issue is acknowledged and resolved by hand, and one that is not there is 404",
+  Effect.gen(function* () {
+    const { api, environmentId, post, settled } = yield* setUp((base) => ({
+      app: `${base}/broken`,
+    }));
+    const received = yield* post("/stripe", new TextEncoder().encode("{}"));
+    yield* settled(received.deliveries[0]!);
+    const [issue] = (yield* api.issues.list({
+      params: { environmentId },
+      query: {},
+    })).items;
+    if (issue === undefined) throw new Error("no issue was opened");
+    const issueId = issue.id;
+
+    const acknowledged = yield* api.issues.acknowledge({
+      params: { environmentId, issueId },
+    });
+    const resolved = yield* api.issues.resolve({
+      params: { environmentId, issueId },
+    });
+    // Past that, each answers it as it is.
+    const again = yield* api.issues.acknowledge({
+      params: { environmentId, issueId },
+    });
+    const missing = yield* api.issues
+      .get({
+        params: {
+          environmentId,
+          issueId: IssueId.make("iss_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
+        },
+      })
+      .pipe(Effect.flip);
+
+    expect(acknowledged.state).toBe("acknowledged");
+    // Sign-in is off: whoever asked is `anyone`.
+    expect(acknowledged.acknowledged?.by).toBe("anyone");
+    expect(resolved.state).toBe("resolved");
+    expect(resolved.resolved).toMatchObject({ _tag: "ByHand", by: "anyone" });
+    expect(resolved.acknowledged?.by).toBe("anyone");
+    expect(again).toEqual(resolved);
+    expect(missing).toMatchObject({ _tag: "IssueNotFound" });
+    expect(
+      (yield* api.issues.list({
+        params: { environmentId },
+        query: { state: "live" },
+      })).live,
+    ).toEqual({ count: 0, more: false });
   }),
   timeout,
 );

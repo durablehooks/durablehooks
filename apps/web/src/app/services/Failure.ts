@@ -61,6 +61,14 @@ const refusals: Readonly<Record<string, (error: unknown) => string>> = {
   InvalidSearch: (error) => messageOf(error) ?? "That search cannot be read.",
   InvalidField: (error) =>
     messageOf(error) ?? "That path cannot be read from a body.",
+  InvalidWebhookUrl: (error) =>
+    Predicate.hasProperty(error, "reason") && typeof error.reason === "string"
+      ? error.reason
+      : "That address cannot be posted to.",
+  MailNotOffered: (error) =>
+    messageOf(error) ?? "Alerts by mail are not offered here.",
+  NothingToAlert: () =>
+    "Nobody is told yet: turn on mail or set a webhook first.",
   InvalidSavedView: (error) =>
     messageOf(error) ?? "A view cannot be saved with that name.",
   TooManySavedViews: (error) =>
@@ -92,6 +100,7 @@ const reasonOf = (error: unknown): FailureReason => {
   if (
     Predicate.isTagged(error, "RequestNotFound") ||
     Predicate.isTagged(error, "DeliveryNotFound") ||
+    Predicate.isTagged(error, "IssueNotFound") ||
     Predicate.isTagged(error, "ApiKeyNotFound") ||
     Predicate.isTagged(error, "InvitationNotFound") ||
     Predicate.isTagged(error, "SavedViewNotFound")

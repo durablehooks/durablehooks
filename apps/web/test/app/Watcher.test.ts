@@ -198,10 +198,11 @@ const pushed = (
   presence = false,
   verification = false,
   requests: WatchRules.Requests = [],
+  issues = false,
 ) =>
   ({
     _tag: "Pushed",
-    reads: { deliveries, routing, presence, verification, requests },
+    reads: { deliveries, routing, presence, verification, issues, requests },
   }) as const;
 /** The lists, and the pages of these requests. */
 const about = (...requests: ReadonlyArray<number>) =>
@@ -223,6 +224,7 @@ const polled = (deliveries: boolean, routing: boolean) =>
       routing,
       presence: false,
       verification: routing,
+      issues: deliveries,
       requests: "all",
     },
   }) as const;
@@ -337,7 +339,8 @@ describe("Watcher", () => {
 
         yield* pass("500 millis");
         expect(told()).toEqual([
-          pushed(true, true, false, false, [requestId(1), requestId(2)]),
+          // The attempts count in issues, so the issues are read too.
+          pushed(true, true, false, false, [requestId(1), requestId(2)], true),
         ]);
         yield* pass("5 seconds");
         expect(told()).toEqual([]);

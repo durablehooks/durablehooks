@@ -37,6 +37,7 @@ export const site = {
         "routing",
         "verifying-signatures",
         "deliveries",
+        "issues",
         "signed-deliveries",
         "inspecting",
         "environments",

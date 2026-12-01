@@ -4,6 +4,9 @@
  * derived from it, and its OpenAPI document comes from it too. A capability
  * that is not here does not exist for clients.
  */
+import { NothingToAlert } from "@durablehooks/alerts/application/NothingToAlert";
+import { Channel } from "@durablehooks/alerts/domain/AlertSettings";
+import { InvalidWebhookUrl } from "@durablehooks/alerts/domain/WebhookUrl";
 import { Activity } from "@durablehooks/delivery/application/Activity";
 import { AttemptDetail } from "@durablehooks/delivery/application/AttemptDetail";
 import { AttemptNotFound } from "@durablehooks/delivery/application/AttemptNotFound";
@@ -17,6 +20,11 @@ import {
   ReplayedBatch,
 } from "@durablehooks/delivery/application/ReplayedBatch";
 import { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
+import { IssueNotFound } from "@durablehooks/delivery/application/IssueNotFound";
+import {
+  IssueFilter,
+  IssuePage,
+} from "@durablehooks/delivery/application/IssuePage";
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
@@ -27,6 +35,8 @@ import {
   DeliveryStatus,
 } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import { Issue } from "@durablehooks/delivery/domain/Issue";
+import { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { VerificationFilter } from "@durablehooks/delivery/domain/Verification";
 import { Window } from "@durablehooks/delivery/domain/Stats";
@@ -109,6 +119,7 @@ import { SourcesOverview } from "./Sources.ts";
 import { CheckedAppliedRouting } from "./SourcesVerify.ts";
 import { TestEventPayload, TestEventReceived } from "./TestEvents.ts";
 import { Timeline } from "./Timeline.ts";
+import { AlertsChange, AlertsView, MailNotOffered } from "./Alerts.ts";
 import { InvalidField } from "./RequestFields.ts";
 import { InvalidSearch } from "./RequestSearch.ts";
 import { RequestDetail, RequestListPage } from "./Verdicts.ts";
@@ -671,6 +682,69 @@ export class DeliveriesGroup extends HttpApiGroup.make("deliveries")
   ) {}
 
 /**
+ * Issues: each a destination's failures of one kind, grouped for as long
+ * as they last, opened and resolved on their own as attempts are recorded,
+ * and acknowledged or resolved by hand. An API key may act on them, as it
+ * may replay.
+ */
+export class IssuesGroup extends HttpApiGroup.make("issues")
+  .add(
+    HttpApiEndpoint.get("list", "/environments/:environmentId/issues", {
+      params: { environmentId: EnvironmentId },
+      query: {
+        limit: Schema.optional(PageSize),
+        before: Schema.optional(IssueId),
+        state: Schema.optional(IssueFilter),
+      },
+      success: IssuePage,
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "List an environment's issues, the newest opened first: `state` narrows to open, acknowledged, resolved or live (open and acknowledged); `live` counts every live one",
+      ),
+    ),
+    HttpApiEndpoint.get("get", "/environments/:environmentId/issues/:issueId", {
+      params: { environmentId: EnvironmentId, issueId: IssueId },
+      success: Issue,
+      error: [IssueNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+    }).annotateMerge(summary("Read one issue")),
+    HttpApiEndpoint.post(
+      "acknowledge",
+      "/environments/:environmentId/issues/:issueId/acknowledge",
+      {
+        params: { environmentId: EnvironmentId, issueId: IssueId },
+        success: Issue,
+        error: [IssueNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+      },
+    ).annotateMerge(
+      summary(
+        "Acknowledge an open issue: it stays grouped, and is still resolved by the next success; one past that is answered as it is",
+      ),
+    ),
+    HttpApiEndpoint.post(
+      "resolve",
+      "/environments/:environmentId/issues/:issueId/resolve",
+      {
+        params: { environmentId: EnvironmentId, issueId: IssueId },
+        success: Issue,
+        error: [IssueNotFound.pipe(HttpApiSchema.status(404)), ...refused],
+      },
+    ).annotateMerge(
+      summary(
+        "Resolve an issue by hand, for good: the next failure of its kind opens a new one; one resolved already is answered as it is",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Issues",
+      description:
+        "A destination's failures of one kind, grouped for as long as they last.",
+    }),
+  ) {}
+
+/**
  * A request's timeline (docs/timeline.md): everything that happened to one
  * webhook, from its arrival to the last attempt of each delivery, and one
  * attempt read whole when it is chosen (`Timeline.ts`).
@@ -926,6 +1000,56 @@ export class SecretsGroup extends HttpApiGroup.make("secrets")
   ) {}
 
 /**
+ * An environment's alerts (docs/definition.md, "Alerts"): who is told when
+ * one of its issues opens and is resolved, by mail to the workspace's
+ * members and to a webhook. The webhook's address is set here and never
+ * answered: every answer under the path is sent `no-store`.
+ */
+export class AlertsGroup extends HttpApiGroup.make("alerts")
+  .add(
+    HttpApiEndpoint.get("get", "/environments/:environmentId/alerts", {
+      params: { environmentId: EnvironmentId },
+      success: AlertsView,
+      error: refused,
+    }).annotateMerge(
+      summary(
+        "Say who an environment's alerts go to: mail, and the webhook by its host and last four",
+      ),
+    ),
+    HttpApiEndpoint.put("set", "/environments/:environmentId/alerts", {
+      params: { environmentId: EnvironmentId },
+      payload: AlertsChange,
+      success: AlertsView,
+      error: [
+        InvalidWebhookUrl.pipe(HttpApiSchema.status(400)),
+        MailNotOffered.pipe(HttpApiSchema.status(409)),
+        ...refused,
+      ],
+    }).annotateMerge(
+      summary(
+        "Turn mail to the workspace's members on or off, and set or remove (null) the webhook alerts are posted to",
+      ),
+    ),
+    HttpApiEndpoint.post("test", "/environments/:environmentId/alerts/test", {
+      params: { environmentId: EnvironmentId },
+      success: Schema.Struct({ channels: Schema.Array(Channel) }),
+      error: [NothingToAlert.pipe(HttpApiSchema.status(409)), ...refused],
+    }).annotateMerge(
+      summary(
+        "Send a test alert to everyone who is told, the way every alert is sent",
+      ),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Alerts",
+      description:
+        "Who is told when a destination starts failing, and when it is resolved.",
+    }),
+  ) {}
+
+/**
  * An environment's sources (docs/signatures.md): each one routing names or
  * a webhook has come from, how it verifies, its secret's state, and the
  * verdicts on its webhooks over the last day (`Sources.ts`).
@@ -1099,6 +1223,7 @@ export class Api extends HttpApi.make("durablehooks")
   .add(KeysGroup)
   .add(RequestsGroup)
   .add(DeliveriesGroup)
+  .add(IssuesGroup)
   .add(TimelineGroup)
   .add(ActivityGroup)
   .add(RoutingGroup)
@@ -1106,6 +1231,7 @@ export class Api extends HttpApi.make("durablehooks")
   .add(SecretsGroup)
   .add(SourcesGroup)
   .add(SavedViewsGroup)
+  .add(AlertsGroup)
   .middleware(Authentication)
   .add(SignInGroup)
   .annotateMerge(OpenApi.annotations({ title: "Durablehooks API" })) {}

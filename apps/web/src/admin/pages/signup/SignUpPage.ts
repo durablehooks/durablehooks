@@ -427,7 +427,9 @@ export const SignUpPageNoDeps = Html.component({
         );
     };
 
-    return Page(h, { width: "readable" }).children(
+    // A list, so the whole width, as every list is; the form to add to it
+    // stays as wide as a form reads well.
+    return Page(h, { width: "full" }).children(
       PageHeader(h, {
         title: "Sign-up",
         description:
@@ -452,7 +454,7 @@ export const SignUpPageNoDeps = Html.component({
         .key(`allow:${model.allowed}`)
         .attr("data-slot", "allow-form")
         .attr("aria-label", "Allow an address to sign up")
-        .class(cn("mb-3 flex flex-wrap gap-2"))
+        .class(cn("mb-3 flex max-w-3xl flex-wrap gap-2"))
         .on("submit", ({ entries }) =>
           SignUpPageMessage.SubmittedAllowForm({
             email: entries.find(([name]) => name === "email")?.[1] ?? "",

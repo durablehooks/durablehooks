@@ -20,6 +20,8 @@ import { OverviewPageNoDeps } from "../../src/app/pages/overview/OverviewPage.ts
 import { RequestPageNoDeps } from "../../src/app/pages/requests/RequestPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import {
+  alertsView,
+  noAlerts,
   activity,
   delivery,
   deliveryId,
@@ -30,6 +32,9 @@ import {
   source,
   sourceSecret,
   sources,
+  noIssues,
+  issue,
+  issues,
 } from "./fixtures.ts";
 import { chip, chipLabels, choicesOf } from "../ui/chips.ts";
 import { retrying, unrouted } from "./timelines.ts";
@@ -49,7 +54,11 @@ describe("OverviewPage", () => {
     }).pipe(
       Effect.tap((s) =>
         Effect.sync(() =>
-          s.loaded("sources", sources()).loaded("routing", routing()),
+          s
+            .loaded("sources", sources())
+            .loaded("routing", routing())
+            .loaded("issues", noIssues)
+            .loaded("alerts", noAlerts),
         ),
       ),
     );
@@ -152,6 +161,81 @@ describe("OverviewPage", () => {
         s.expect(Locator.text("12 retrying")).toExist();
         s.expect(Locator.text("Nothing failed")).toBeAbsent();
         s.expect(Locator.text("Every delivery was accepted.")).toBeAbsent();
+      }),
+  );
+
+  it.effect(
+    "a failing destination's banner opens its live issue, and says nothing of one it has not",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("activity", billingDown);
+        const openIssue = Locator.attr("data-slot", "open-issue");
+        s.expect(openIssue).toBeAbsent();
+
+        // An acknowledged one and an open one: the open one is opened.
+        s.loaded(
+          "issues",
+          issues(
+            issue(2, { kind: "timeout", state: "acknowledged" }),
+            issue(1),
+            issue(3, { destination: "app" }),
+          ),
+        );
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "destination-alert"),
+            HtmlLocator.role("link", { name: "Open issue" }),
+          ),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/issues?issue=${issue(1).id}`,
+        );
+      }),
+  );
+
+  it.effect(
+    "a failing destination's banner says whether anyone is alerted, and nothing leads the page without one",
+    () =>
+      Effect.gen(function* () {
+        const line = Locator.attr("data-slot", "alerts-line");
+        const healthy = yield* open();
+        healthy.loaded(
+          "activity",
+          activity({
+            failed: 0,
+            pending: 0,
+            destinations: [billingDown.destinations[1]!],
+          }),
+        );
+        healthy.expect(line).toBeAbsent();
+
+        const s = yield* open();
+        s.loaded("activity", billingDown);
+        s.expect(line).toHaveText(
+          /No one is alerted when a destination fails\. Set up alerts/,
+        );
+        s.expect(
+          HtmlLocator.role("link", { name: "Set up alerts" }),
+        ).toHaveAttribute(
+          "href",
+          `/env/${environmentId}/settings?section=alerts`,
+        );
+
+        s.loaded(
+          "alerts",
+          alertsView({
+            webhook: {
+              host: "hooks.slack.com",
+              lastFour: "WXYZ",
+              setAt: now,
+              setBy: "user_1",
+            },
+          }),
+        );
+        s.expect(line).toHaveText(
+          /Alerts go to hooks\.slack\.com\. Alert settings/,
+        );
       }),
   );
 
@@ -296,6 +380,7 @@ describe("OverviewPage", () => {
           freshness: "live",
           local: null,
         });
+        s.loaded("issues", noIssues).loaded("alerts", noAlerts);
         s.loaded("routing", routing())
           .loaded(
             "sources",
@@ -450,6 +535,7 @@ describe("OverviewPage", () => {
           freshness: "live",
           local: null,
         });
+        s.loaded("issues", noIssues).loaded("alerts", noAlerts);
         const quiet = activity({
           sources: [
             {

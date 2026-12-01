@@ -845,8 +845,13 @@ const PhoneList = <M>(h: Html.H<M>, options: TimelineOptions<M>) => {
     .class(cn("border-t px-4 py-2.5"))
     .children(
       h.ol.children(
+        // The time it arrived, and its day on a line above when that was
+        // not today: the margin is no wider than a time.
         TrackListItem(h, {
-          gap: Words.axisClock(timeline.request.receivedAt, undefined),
+          gap: Words.axisClock(timeline.request.receivedAt, now).replace(
+            / (?=\S+$)/,
+            "\n",
+          ),
         })
           .key("received")
           .children(

@@ -13,6 +13,7 @@
  */
 import type { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
 import type { DeliveryNotFound } from "@durablehooks/delivery/application/DeliveryNotFound";
+import type { IssueNotFound } from "@durablehooks/delivery/application/IssueNotFound";
 import type { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
 import type { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import type { Forbidden } from "@durablehooks/tenancy/application/Access";
@@ -29,6 +30,9 @@ import type { PayloadTooLarge } from "@durablehooks/delivery/application/Request
 import type { SecretNotFound } from "@durablehooks/signatures/application/SecretNotFound";
 import type { TooManySecrets } from "@durablehooks/signatures/application/TooManySecrets";
 import type { InvalidSecret } from "@durablehooks/signatures/domain/Pattern";
+import type { NothingToAlert } from "@durablehooks/alerts/application/NothingToAlert";
+import type { InvalidWebhookUrl } from "@durablehooks/alerts/domain/WebhookUrl";
+import type { MailNotOffered } from "@durablehooks/api/Alerts";
 import { Console, Effect, type Schema } from "effect";
 import type { CliError } from "effect/cli";
 import type { HttpClientError } from "effect/http";
@@ -40,6 +44,11 @@ import type { CheckAgainUsage } from "./CheckAgain.ts";
 import type { ReplayUsage } from "./Replay.ts";
 import type { TriggerUsage } from "./Trigger.ts";
 import type { SecretsUsage } from "./Secrets.ts";
+import {
+  type AlertsUsage,
+  invalidWebhook,
+  nothingToAlert,
+} from "./AlertsFormat.ts";
 import type { IngestRefused, IngestUnreachable, SendUsage } from "./Send.ts";
 import type { SelectionUnclear, WorkspaceUnclear } from "./Selection.ts";
 import type { VerifyUsage } from "./Verify.ts";
@@ -70,6 +79,7 @@ export type Failure =
   | RequestNotFound
   | RequestHeld
   | DeliveryNotFound
+  | IssueNotFound
   | ApiKeyNotFound
   | SecretNotFound
   | DestinationNotFound
@@ -81,6 +91,10 @@ export type Failure =
   | InvalidSearch
   | SecretUnreadable
   | SecretsUsage
+  | AlertsUsage
+  | InvalidWebhookUrl
+  | MailNotOffered
+  | NothingToAlert
   | ConfigFileError
   | ServiceUnavailable
   | Unauthorized
@@ -132,6 +146,8 @@ export const handled = <A, R>(
       RequestHeld: (error) => exitWith(heldNotReplayed(error.id)),
       DeliveryNotFound: (error) =>
         exitWith(`No delivery ${error.id} in this environment.`),
+      IssueNotFound: (error) =>
+        exitWith(`No issue ${error.id} in this environment.`),
       ApiKeyNotFound: (error) =>
         exitWith(`No API key ${error.id} in this environment.`),
       SecretNotFound: (error) => exitWith(`${error.name} has no secret set.`),
@@ -163,6 +179,11 @@ export const handled = <A, R>(
             : `${error.name}'s signing secret could not be decrypted. Make a new one with \`dh secrets roll --destination ${error.name}\`.`,
         ),
       SecretsUsage: (error) => exitWith(error.message),
+      AlertsUsage: (error) => exitWith(error.message),
+      InvalidWebhookUrl: (error) => exitWith(invalidWebhook(error.reason)),
+      MailNotOffered: (error) =>
+        exitWith(`Mail was not turned on: ${error.message}`),
+      NothingToAlert: () => exitWith(nothingToAlert),
       ConfigFileError: (error) => exitWith(`${error.path}\n${error.message}`),
       ServiceUnavailable: (error) => exitWith(error.message),
       Unauthorized: (error) =>

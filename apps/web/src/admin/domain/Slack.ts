@@ -90,7 +90,7 @@ export const appSaid = (app: typeof OperatorSlackApp.Type): Said | null => {
     case "NotSet":
       return {
         title: "No Slack app is set",
-        text: `This deployment has no Slack app's token, so nothing is posted to Slack and no channel can be chosen. Make the app from ${manifestPath}, run the bootstrap with its bot token in ${tokenName}, and deploy (docs/notices.md, "Making the app").`,
+        text: `Nothing is posted and no channel can be chosen. Make the app from ${manifestPath}, run the bootstrap with its bot token in ${tokenName}, and deploy (docs/notices.md, "Making the app").`,
         retry: false,
         tone: "unset",
       };

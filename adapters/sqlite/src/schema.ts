@@ -314,6 +314,65 @@ export const destinationAttempts = sqliteTable("destination_attempts", {
 });
 
 /**
+ * Issues: each a destination's failures of one kind, grouped for as long as
+ * they last (`Issue` in the delivery context). Written in the same
+ * transaction as the attempt that opens, counts in or resolves one, and
+ * by a person who acknowledges or resolves one.
+ */
+export const issues = sqliteTable(
+  "issues",
+  {
+    /** `iss_<ULID>`: sorts by when it opened, so it is also the list order. */
+    id: text("id").primaryKey(),
+    environmentId: text("environment_id").notNull(),
+    /** The destination's name. */
+    destination: text("destination").notNull(),
+    /** A status (`503`), `timeout` or `unreachable`. */
+    kind: text("kind").notNull(),
+    /** `open`, `acknowledged` or `resolved`. */
+    state: text("state").notNull(),
+    /** Milliseconds since the Unix epoch. */
+    firstSeenAt: integer("first_seen_at").notNull(),
+    lastSeenAt: integer("last_seen_at").notNull(),
+    attemptsFailed: integer("attempts_failed").notNull(),
+    deliveriesAffected: integer("deliveries_affected").notNull(),
+    /** Its last failed attempt (`LastFailure`), JSON-encoded. */
+    last: text("last", { mode: "json" }).$type<unknown>().notNull(),
+    /** Who acknowledged it (`Acknowledgement`), JSON; `NULL` until then. */
+    acknowledged: text("acknowledged", { mode: "json" }).$type<unknown>(),
+    /** How it was resolved (`Resolution`), JSON; `NULL` until then. */
+    resolved: text("resolved", { mode: "json" }).$type<unknown>(),
+  },
+  (table) => [
+    // A destination's live issues, read with every attempt to it. Only
+    // live ones are in it, so it stays as small as they are.
+    index("issues_live_destination")
+      .on(table.destination)
+      .where(sql`state <> 'resolved'`),
+    // The live issues, newest first: a list of them, and their count.
+    index("issues_live_id")
+      .on(table.id)
+      .where(sql`state <> 'resolved'`),
+    // A list narrowed to one state, newest first.
+    index("issues_state_id").on(table.state, table.id),
+  ],
+);
+
+/**
+ * Which deliveries a live issue has counted, so each is counted once
+ * however many of its attempts fail the issue's way. An issue's rows go
+ * when it is resolved: it counts nothing more.
+ */
+export const issueDeliveries = sqliteTable(
+  "issue_deliveries",
+  {
+    issueId: text("issue_id").notNull(),
+    deliveryId: text("delivery_id").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.issueId, table.deliveryId] })],
+);
+
+/**
  * How many requests each source sent in each five-minute slot, and their
  * verdicts. A row is added to in the same transaction as the request it
  * counts.
@@ -495,6 +554,64 @@ export const secrets = sqliteTable(
   (table) => [primaryKey({ columns: [table.kind, table.name, table.version] })],
 );
 
+/**
+ * Who the environment's alerts go to (`@durablehooks/alerts`): one row,
+ * there once anything was chosen. The webhook's address is a secret: it
+ * is encrypted by the alerts context's `Cipher`, bound to this
+ * environment, under the same keys as `secrets`, and only its host and
+ * last four are kept in the clear, to show in its place. Its columns are
+ * all `NULL` while no webhook is set.
+ */
+export const alertSettings = sqliteTable("alert_settings", {
+  /** Always 1. */
+  id: integer("id").primaryKey(),
+  /** 1 when the workspace's members are mailed. */
+  mail: integer("mail").notNull().default(0),
+  /** The address encrypted, with its authentication tag. */
+  webhookCiphertext: bytes("webhook_ciphertext"),
+  /** The nonce it was encrypted with. */
+  webhookNonce: bytes("webhook_nonce"),
+  /** Which version of the secrets key encrypted it. */
+  webhookKeyVersion: integer("webhook_key_version"),
+  /** Shown in its place: the host it posts to. */
+  webhookHost: text("webhook_host"),
+  /** Shown in its place: its last four characters. */
+  webhookLastFour: text("webhook_last_four"),
+  /** Milliseconds since the Unix epoch. */
+  webhookSetAt: integer("webhook_set_at"),
+  /** Who set it: a label the caller gave. */
+  webhookSetBy: text("webhook_set_by"),
+});
+
+/**
+ * When each destination's last "opened" alert was sent: the rate rule
+ * holds another within 15 minutes of it. One row per destination ever
+ * alerted on.
+ */
+export const alertDestinations = sqliteTable("alert_destinations", {
+  destination: text("destination").primaryKey(),
+  /** Milliseconds since the Unix epoch. */
+  openedAlertAt: integer("opened_alert_at").notNull(),
+});
+
+/**
+ * Each live issue alerts heard open while someone was to be told: `told`,
+ * so its resolving is told too, or `held` by the rate rule until
+ * `held_until`. A row goes when its issue is resolved, or is told after
+ * all, or is found resolved when it would have been.
+ */
+export const alertIssues = sqliteTable("alert_issues", {
+  /** The issue's identifier, in `issues`. */
+  issueId: text("issue_id").primaryKey(),
+  destination: text("destination").notNull(),
+  /** `told` or `held`. */
+  standing: text("standing").notNull(),
+  /** Milliseconds since the Unix epoch; `NULL` once told. */
+  heldUntil: integer("held_until"),
+  /** The issue as it opened (`AlertIssue`), JSON-encoded. */
+  issue: text("issue", { mode: "json" }).$type<unknown>().notNull(),
+});
+
 export const relations = defineRelations({
   requests,
   changeLog,
@@ -502,9 +619,14 @@ export const relations = defineRelations({
   pause,
   deliveries,
   attempts,
+  issues,
+  issueDeliveries,
   requestStats,
   deliveryStats,
   usageHours,
   usageFlush,
   secrets,
+  alertSettings,
+  alertDestinations,
+  alertIssues,
 });

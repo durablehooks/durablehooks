@@ -2,6 +2,7 @@
  * Values the dashboard's tests share: an environment and its workspace, a
  * person, a time, some rows.
  */
+import { AlertsView } from "@durablehooks/api/Alerts";
 import { Presence } from "@durablehooks/api/Presence";
 import {
   SourceOverview,
@@ -20,6 +21,9 @@ import {
 import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import type { IssuePage } from "@durablehooks/delivery/application/IssuePage";
+import { Issue } from "@durablehooks/delivery/domain/Issue";
+import { IssueId } from "@durablehooks/delivery/domain/IssueId";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
@@ -374,3 +378,49 @@ export const sources = (
     until: DateTime.makeUnsafe("2026-11-27T12:00:00Z"),
     sources: listed,
   });
+
+/** Issue `index`: a 503 to billing, open, two attempts of one delivery. */
+export const issue = (index: number, overrides: Partial<Issue> = {}): Issue =>
+  new Issue({
+    id: IssueId.make(`iss_${ulid(index)}`),
+    environmentId,
+    destination: "billing",
+    kind: "503",
+    state: "open",
+    firstSeenAt: DateTime.makeUnsafe("2026-11-27T11:50:00Z"),
+    lastSeenAt: DateTime.makeUnsafe("2026-11-27T11:58:00Z"),
+    attemptsFailed: 2,
+    deliveriesAffected: 1,
+    last: {
+      deliveryId: deliveryId(index),
+      requestId: requestId(index),
+      attemptId: AttemptId.make(`att_${ulid(index)}`),
+      failure: { _tag: "Responded", status: 503 },
+    },
+    acknowledged: null,
+    resolved: null,
+    ...overrides,
+  });
+
+/** A page of issues: these, all live unless resolved, and no more. */
+export const issues = (...items: ReadonlyArray<Issue>): IssuePage => {
+  const live = items.filter((each) => each.isLive).length;
+  return { items, next: null, live: { count: live, more: false } };
+};
+
+/** No issues at all. */
+export const noIssues: IssuePage = issues();
+
+/** Who an environment's alerts go to: nobody, unless given. */
+export const alertsView = (
+  overrides: Partial<ConstructorParameters<typeof AlertsView>[0]> = {},
+) =>
+  new AlertsView({
+    mail: false,
+    mailOffered: "yes",
+    webhook: null,
+    ...overrides,
+  });
+
+/** Nobody is alerted. */
+export const noAlerts = alertsView();

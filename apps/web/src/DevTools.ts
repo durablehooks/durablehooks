@@ -56,6 +56,7 @@ export const fields = [
   "environmentId",
   "workspaceId",
   "requestId",
+  "issueId",
   "keyId",
   "source",
   "destination",

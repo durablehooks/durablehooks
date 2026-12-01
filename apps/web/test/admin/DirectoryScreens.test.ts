@@ -341,7 +341,14 @@ describe("WorkspacePage", () => {
         s.expect(Locator.attr("data-suspended", "")).toHaveText(
           /staging.*Suspended/,
         );
+        // Said first, above its figures, with the way to it.
         s.expect(Locator.text("1 environment is suspended")).toExist();
+        s.expect(
+          Locator.inside(
+            Locator.attr("data-slot", "suspended-banner"),
+            HtmlLocator.role("link", { name: "staging" }),
+          ),
+        ).toExist();
 
         s.expect(
           HtmlLocator.role("link", { name: "mara@example.test" }),
