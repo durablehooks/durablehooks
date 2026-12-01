@@ -1230,17 +1230,20 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         passedOn(request),
         body,
       );
-      const answer = new Uint8Array(yield* response.arrayBuffer);
       if (response.status === 404) {
         return HttpServerResponse.empty({ status: 404 });
       }
       if (response.status !== 200) {
-        return relay(response, answer);
+        return relay(response, new Uint8Array(yield* response.arrayBuffer));
       }
-      const signedIn = decodePasskeySignedIn(new TextDecoder().decode(answer));
       // From here a session exists: it reaches the browser only once the
-      // sign-in is in the log, and is ended if anything stops that.
+      // sign-in is in the log, and is ended if anything stops that,
+      // reading the answer included.
       return yield* Effect.gen(function* () {
+        const answer = new Uint8Array(yield* response.arrayBuffer);
+        const signedIn = decodePasskeySignedIn(
+          new TextDecoder().decode(answer),
+        );
         if (
           Option.isNone(signedIn) ||
           !(yield* operators.isOperator(signedIn.value.user.email))
@@ -1259,7 +1262,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         );
         return relay(response, answer);
       }).pipe(
-        Effect.tapError(() =>
+        Effect.onError(() =>
           endSession(response).pipe(
             Effect.catch((error) =>
               Effect.logError("a passkey's session could not be ended", error),
