@@ -43,11 +43,20 @@
  *   A list that cannot be read lets nobody in: the request is answered
  *   503.
  * - **Signing in.** Operators sign in with their ordinary account, here, so
- *   the session cookie is this origin's alone. Three of the sign-in
- *   system's endpoints are passed on to the API Worker under this Worker's
- *   own address, as the web Worker passes requests on (`SignIn.ts`); a
- *   sign-in for an address not on the list is answered as a wrong password
- *   and never passed on. Each operator's sign-in is in the operator log.
+ *   the session cookie is this origin's alone, with their password or, on
+ *   a deployment that offers them, a passkey they added in the dashboard.
+ *   A few of the sign-in system's endpoints are passed on to the API Worker
+ *   under this Worker's own address, as the web Worker passes requests on
+ *   (`SignIn.ts`); a sign-in for an address not on the list is answered as
+ *   a wrong password and never passed on. A passkey names no address
+ *   until it has signed in, so its answer is read here first: an account
+ *   that is not an operator's has the session just made ended, gets no
+ *   cookie, and is answered as a passkey that could not be verified. Each
+ *   operator's sign-in is in the operator log, by the way they came in,
+ *   written before the cookie is handed over. Whether a passkey is offered
+ *   the sign-in screen reads with no credential (`/v1/operator-sign-in`),
+ *   from the API Worker's own answer (`/v1/sign-in`), so the rule is kept
+ *   in one place.
  * - **Other sites.** A request that can change something must carry this
  *   Worker's own origin (`SameOrigin.ts`).
  * - **Mail.** On a deployment that sends mail (`DURABLEHOOKS_MAIL_FROM`),
@@ -87,13 +96,18 @@ import {
   EnvironmentUsageNotFound,
   OperatorAuthentication,
   OperatorEnvironment,
+  OperatorSignInMethods,
   overviewDeadLetters,
   overviewStorage,
   overviewWorkspaces,
   SignUpMailing,
   WorkspaceUsageNotFound,
 } from "@durablehooks/api/AdminApi";
-import { ServiceUnavailable, Unauthorized } from "@durablehooks/api/Api";
+import {
+  ServiceUnavailable,
+  SignInMethods,
+  Unauthorized,
+} from "@durablehooks/api/Api";
 import { ApiWorker } from "@durablehooks/api-worker/ApiWorker";
 import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
@@ -160,6 +174,7 @@ import {
 } from "effect";
 import { SecureRandom } from "effect/crypto";
 import {
+  Cookies,
   Etag,
   FetchHttpClient,
   Headers,
@@ -297,6 +312,12 @@ const decodeSession = Schema.decodeUnknownOption(
 );
 const decodeSignedIn = Schema.decodeUnknownOption(
   Schema.fromJsonString(SignIn.SignedIn),
+);
+const decodePasskeySignedIn = Schema.decodeUnknownOption(
+  Schema.fromJsonString(SignIn.PasskeySignedIn),
+);
+const decodeSignInMethods = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.toCodecJson(SignInMethods)),
 );
 
 /** A refusal in the shape the API gives the same error. */
@@ -894,6 +915,41 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           ),
     );
 
+    /**
+     * How operators may sign in, for the screen shown before anyone has:
+     * the API Worker's own answer of whether passkeys are offered, asked
+     * each time. Nothing of the request goes with it.
+     */
+    const operatorSignIn = HttpApiBuilder.group(
+      AdminApi,
+      "operatorSignIn",
+      (handlers) =>
+        handlers.handle("methods", () =>
+          Effect.gen(function* () {
+            const response = yield* upstream("GET", "/v1/sign-in", {});
+            const text = yield* response.text;
+            const methods =
+              response.status === 200
+                ? decodeSignInMethods(text)
+                : Option.none<SignInMethods>();
+            if (Option.isNone(methods)) {
+              return yield* Effect.fail(
+                `the sign-in methods could not be read: ${response.status}`,
+              );
+            }
+            return new OperatorSignInMethods({
+              passkeys: methods.value.passkeys,
+            });
+          }).pipe(
+            Effect.provide(RuntimeContext.phantom),
+            Effect.tapError((error) =>
+              Effect.logError("how to sign in could not be read", error),
+            ),
+            Effect.mapError(() => unreachable),
+          ),
+        ),
+    );
+
     // Reads of the canary: never in the operator log, as no read is.
     const canaryGroup = HttpApiBuilder.group(AdminApi, "canary", (handlers) =>
       handlers
@@ -1113,6 +1169,106 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
       return relay(response, answer);
     });
 
+    /**
+     * Ends the session a passkey sign-in just made, as signing out would:
+     * by the cookie the API Worker set for it, which never reaches the
+     * browser.
+     */
+    const endSession = (made: HttpClientResponse.HttpClientResponse) =>
+      Effect.gen(function* () {
+        const origin = yield* Option.match(self, {
+          onNone: () => Effect.fail(unreachable),
+          onSome: Effect.succeed,
+        });
+        const response = yield* upstream(
+          "POST",
+          `${SignIn.basePath}/sign-out`,
+          {
+            cookie: Cookies.toCookieHeader(made.cookies),
+            origin,
+            "content-type": "application/json",
+          },
+          new TextEncoder().encode("{}"),
+        );
+        if (response.status !== 200) {
+          return yield* Effect.fail(
+            `the session could not be ended: ${response.status}`,
+          );
+        }
+      });
+
+    /**
+     * A passkey sign-in: its challenge's answer, passed on, and the answer
+     * read before it goes back. An operator's is recorded and passed on;
+     * anyone else's session is ended, and they are answered as a passkey
+     * that could not be verified. On a deployment that offers no passkeys,
+     * the API Worker does not have the path, nor does this one.
+     */
+    const passkeySignInRoute = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const body = new Uint8Array(yield* request.arrayBuffer);
+      const response = yield* upstream(
+        "POST",
+        SignIn.passkeySignInPath,
+        passedOn(request),
+        body,
+      );
+      const answer = new Uint8Array(yield* response.arrayBuffer);
+      if (response.status === 404) {
+        return HttpServerResponse.empty({ status: 404 });
+      }
+      if (response.status !== 200) {
+        return relay(response, answer);
+      }
+      const signedIn = decodePasskeySignedIn(new TextDecoder().decode(answer));
+      // From here a session exists: it reaches the browser only once the
+      // sign-in is in the log, and is ended if anything stops that.
+      return yield* Effect.gen(function* () {
+        if (
+          Option.isNone(signedIn) ||
+          !(yield* operators.isOperator(signedIn.value.user.email))
+        ) {
+          yield* endSession(response);
+          return yield* HttpServerResponse.json(SignIn.passkeyRefused.body, {
+            status: SignIn.passkeyRefused.status,
+          });
+        }
+        const userId = UserId.make(signedIn.value.user.id);
+        yield* operatorLog.signIn(
+          signedIn.value.user.email,
+          Effect.succeed(userId),
+          Option.some,
+          "passkey",
+        );
+        return relay(response, answer);
+      }).pipe(
+        Effect.tapError(() =>
+          endSession(response).pipe(
+            Effect.catch((error) =>
+              Effect.logError("a passkey's session could not be ended", error),
+            ),
+          ),
+        ),
+      );
+    });
+
+    /**
+     * Asking for a passkey's challenge, passed on as it is, or answered as
+     * any unknown path where the API Worker has none.
+     */
+    const passkeyChallengeRoute = Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const response = yield* upstream(
+        "GET",
+        SignIn.passkeyChallengePath,
+        passedOn(request),
+      );
+      const answer = new Uint8Array(yield* response.arrayBuffer);
+      return response.status === 404
+        ? HttpServerResponse.empty({ status: 404 })
+        : relay(response, answer);
+    });
+
     /** Sign-out and reading the session, passed on as they are. */
     const passOn = (method: "GET" | "POST") =>
       Effect.gen(function* () {
@@ -1156,6 +1312,16 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
         orUnavailable(passOn("POST")),
       ),
       HttpRouter.add("GET", SignIn.sessionPath, orUnavailable(passOn("GET"))),
+      HttpRouter.add(
+        "GET",
+        SignIn.passkeyChallengePath,
+        orUnavailable(passkeyChallengeRoute),
+      ),
+      HttpRouter.add(
+        "POST",
+        SignIn.passkeySignInPath,
+        orUnavailable(passkeySignInRoute),
+      ),
     );
 
     /**
@@ -1228,6 +1394,7 @@ export default class AdminWorker extends Cloudflare.Worker<AdminWorker>()(
           directoryGroup,
           usageGroup,
           canaryGroup,
+          operatorSignIn,
         ]),
         Layer.provide(AuthenticationLive),
         Layer.provide([HttpPlatform.layer, Etag.layer]),

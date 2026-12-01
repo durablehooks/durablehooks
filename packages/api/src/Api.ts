@@ -646,7 +646,11 @@ export class SignInMethods extends Schema.Class<SignInMethods>(
    * forgotten password can be reset by one. Off, neither exists.
    */
   mail: Schema.Boolean,
-  /** Whether a passkey can sign in. Not yet, anywhere. */
+  /**
+   * Whether passkeys are offered: a person signed in may add one, and
+   * anyone may sign in with one. Only where the stack's addresses let a
+   * passkey be bound for good (a domain, or `localhost`).
+   */
   passkeys: Schema.Boolean,
 }) {}
 

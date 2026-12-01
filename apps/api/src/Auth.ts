@@ -51,8 +51,9 @@
  * that may not sign up is still refused with a 403, before Better Auth
  * looks the address up.
  *
- * **Limits.** Signing in with a password, signing up, asking for a code,
- * entering one and resetting a password are limited per client address,
+ * **Limits.** Signing in with a password or a passkey, signing up, asking
+ * for a code, entering one, resetting a password, and adding, renaming and
+ * removing a passkey are limited per client address,
  * counted in the control database (Better Auth's `rateLimit` table), so a
  * limit holds across every isolate. The address is `cf-connecting-ip`,
  * which Cloudflare sets on every request it passes to a Worker, replacing
@@ -79,6 +80,17 @@
  * mail is ours (`InvitationMails`). An address with a pending invitation
  * may sign up (`SignInPolicy`, `InvitedAddresses`); with no mail there are
  * no invitations, and one stored before lets nobody in.
+ *
+ * **Passkeys.** Where the stack's addresses allow one rule for good
+ * (`RelyingParty.ts`: its domain, or `localhost`), a person signed in may
+ * add passkeys and then sign in with one instead of the password
+ * (`Passkeys.ts`). Elsewhere, as on `workers.dev` addresses, the plugin is
+ * not loaded and none of its paths is served, so nobody makes a passkey
+ * that a move to the domain would void; `/v1/sign-in` says which. A
+ * passkey's session is made through the same hook as every other, so a
+ * disabled account is refused one, and with mail only a confirmed address
+ * may add or use one. The plugin's table is migrated on every deployment,
+ * since the stack is planned before the addresses are known.
  *
  * The CLI signs in through the browser, with OAuth device authorization
  * (RFC 8628): `dh login` asks for a code, the person approves it in the
@@ -165,6 +177,8 @@ import {
   Schema,
 } from "effect";
 import { clientAddress } from "./ClientAddress.ts";
+import * as Passkeys from "./Passkeys.ts";
+import * as RelyingParty from "./RelyingParty.ts";
 import { trustedOrigins } from "./TrustedOrigins.ts";
 
 /** Where Better Auth's own endpoints are served. */
@@ -404,7 +418,10 @@ const withMail = (
       // Better Auth runs: with addresses to confirm, it would otherwise
       // answer as if the account were made, and nobody would ever be sent a
       // code.
-      before: createAuthMiddleware(async (ctx) => {
+      before: async (ctx: {
+        readonly path?: string;
+        readonly body?: unknown;
+      }) => {
         if (ctx.path !== "/sign-up/email") {
           return;
         }
@@ -415,7 +432,7 @@ const withMail = (
         ) {
           throw signUpClosed();
         }
-      }),
+      },
       after: createAuthMiddleware(async (ctx) => {
         if (ctx.path !== undefined && mailPaths.has(ctx.path)) {
           if ((await mailFailed.get()).failed) {
@@ -485,6 +502,10 @@ const make = Effect.gen(function* () {
   const self = yield* (yield* Cloudflare.Worker.URL).pipe(
     Effect.provide(RuntimeContext.phantom),
   );
+  // Whether passkeys are offered, and bound to what: read here, where the
+  // domain and both origins are bound into the Worker.
+  const party = yield* RelyingParty.relyingParty;
+  const passkeys = Passkeys.plugins(party, { mail: mail !== undefined });
 
   const auth = yield* BetterAuth({
     basePath,
@@ -503,10 +524,16 @@ const make = Effect.gen(function* () {
     disabledPaths: [...invitationPaths, ...(mail?.disabledPaths ?? [])],
     ...(mail === undefined
       ? {}
-      : {
-          emailVerification: mail.emailVerification,
-          hooks: mail.hooks,
-        }),
+      : { emailVerification: mail.emailVerification }),
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        await mail?.hooks.before(ctx);
+        if (passkeys.length > 0) {
+          await Passkeys.before(ctx, { mail: mail !== undefined });
+        }
+      }),
+      ...(mail === undefined ? {} : { after: mail.hooks.after }),
+    },
     advanced: {
       // Better Auth compares the database's tables with what it expects
       // before it serves an endpoint, and keeps the answer on the
@@ -539,6 +566,7 @@ const make = Effect.gen(function* () {
               "/email-otp/check-verification-otp": perMinute(5),
               "/email-otp/reset-password": perMinute(5),
             }),
+        ...(passkeys.length > 0 ? Passkeys.limits(perMinute) : {}),
         "/**": false,
       },
     },
@@ -568,6 +596,7 @@ const make = Effect.gen(function* () {
         // the dashboard.
         verificationUri: DeviceAuthorization.pagePath,
       }),
+      ...passkeys,
       ...(mail?.plugins ?? []),
     ],
     databaseHooks: {
@@ -582,8 +611,8 @@ const make = Effect.gen(function* () {
         },
       },
       // Every way of signing in makes its session through here: the
-      // password, a code that confirms an address, and the device flow's
-      // token.
+      // password, a passkey, a code that confirms an address, and the
+      // device flow's token.
       session: {
         create: {
           before: async (session) => {
@@ -602,6 +631,8 @@ const make = Effect.gen(function* () {
     ...auth,
     /** Whether this deployment sends account mail. */
     mail: mail !== undefined,
+    /** Whether a passkey can sign in here. */
+    passkeys: RelyingParty.offered(party),
     /** The sender, if the deployment has one, for invitations. */
     mailer,
   };

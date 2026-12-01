@@ -19,7 +19,7 @@
  *
  * Every endpoint is behind `Authentication`, which asks `Principals.ts` who
  * is calling, but one: `/v1/sign-in`, which says how this deployment signs
- * people in (whether it sends mail), for a screen shown before anyone has
+ * people in (whether it sends mail, whether passkeys are offered), for a screen shown before anyone has
  * signed in. Beside them it serves the sign-in system's own endpoints, and
  * `/device`, which sends a person on to the dashboard to approve
  * `dh login`; those are how a caller gets credentials, so they are not
@@ -346,10 +346,10 @@ export default ApiWorker.make(
     );
 
     // Read by the dashboard before anyone signs in, so it is outside
-    // `Authentication`. Passkeys come later.
+    // `Authentication`.
     const signInMethods = new SignInMethods({
       mail: auth.mail,
-      passkeys: false,
+      passkeys: auth.passkeys,
     });
     const signInGroup = HttpApiBuilder.group(Api, "signIn", (handlers) =>
       handlers.handle("methods", () => Effect.succeed(signInMethods)),

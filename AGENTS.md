@@ -40,7 +40,10 @@ are quicker still.
   signing in; `invitations.test.ts` is invitations on such a stack (a
   teammate invited, signing up, accepting; who learns nothing from an
   invitation's identifier; the limits; an operator's mail to an address
-  let in); `admin.test.ts` is the
+  let in); `passkeys.test.ts` is passkeys on a stack on `localhost`
+  (adding one and signing in with it, through a software authenticator,
+  `Authenticator.ts`; what is refused; the limits; an operator's passkey
+  on the control plane, and anyone else's); `admin.test.ts` is the
   control plane's door (operators, their sign-in, the log), and
   `admin-tenants.test.ts` its work across tenants (sign-up, people, the
   directory, and what an operator is never shown). `admin.test.ts` also
@@ -114,7 +117,9 @@ apps/          thin deployables: wiring only, no business rules
   ingest/        Worker: the public endpoint senders post to
   api/           Worker: serves the management API contract, sign-in, and the
                  relay's upgrade, with the origins a session cookie may act
-                 from (`TrustedOrigins.ts`)
+                 from (`TrustedOrigins.ts`); whether passkeys are offered
+                 and what they are bound to (`RelyingParty.ts`), and the
+                 passkey plugin's options and rules (`Passkeys.ts`)
   environment/   the environment Durable Object, the Worker that hosts it,
                  the dispatch queue, the usage queue and its dead letters
                  (`UsageReportQueueResource.ts`), the object's one alarm
@@ -522,6 +527,26 @@ tests set. The API, ingest and admin Workers all read that switch.
   API's `/device`, which only sends the browser on to the dashboard's
   screen (`apps/web/src/app/pages/device/DevicePage.ts`). The client id
   and both paths are in `packages/api/src/DeviceAuthorization.ts`.
+- **Passkeys.** Beside the password, never instead of it, through
+  `@better-auth/passkey` (`apps/api/src/Passkeys.ts`). Whether a
+  deployment has them, and what they are bound to, is one rule
+  (`RelyingParty.decide`): `DURABLEHOOKS_DOMAIN` set and both origins under
+  it over `https`, the domain; both origins on `localhost`, `localhost`;
+  anything else (`workers.dev`, `127.0.0.1`), none, and then the plugin is
+  not loaded and its paths are not served. A ceremony is checked against
+  exactly the web and admin origins the stack bound. A person signed in on
+  the dashboard adds one (`GET /api/auth/passkey/generate-register-options`,
+  then `POST /api/auth/passkey/verify-registration`), lists, renames and
+  removes theirs (`list-user-passkeys`, `update-passkey`, `delete-passkey`,
+  each the caller's own only); anyone signs in with one
+  (`generate-authenticate-options`, then `verify-authentication`). A
+  passkey is discoverable and verifies its person. Adding one needs a
+  session made within the day (Better Auth's `freshAge`) and refuses an
+  `Authorization` header, so `dh`'s token cannot become a passkey; with
+  mail, adding and using one needs a confirmed address. A passkey's session
+  goes through `session.create.before` like every other, so a disabled
+  account gets none. Each path but listing is limited per client address.
+  `GET /v1/sign-in` says `passkeys`.
 - **Mail, and the limits on signing in.** A deployment that sets
   `DURABLEHOOKS_MAIL_FROM` sends account mail through Cloudflare Email
   Sending (`adapters/email`); unset, the API Worker has no `send_email`
@@ -541,10 +566,11 @@ tests set. The API, ingest and admin Workers all read that switch.
   new code only with a new mail, so fifteen tries an hour at one address.
   Better Auth's paths for signing in by code alone, changing an address
   and links instead of codes are not served (`notServed`). Whatever the
-  setting, a password sign-in and a sign-up, and with mail every code
-  path, are limited per `cf-connecting-ip` in Better Auth's `rateLimit`
-  table (429 with `Retry-After`); every other path is never counted, so
-  reading a session writes nothing. The dashboard offers the code, its
+  setting, a password sign-in and a sign-up, with mail every code path,
+  and with passkeys every passkey path but listing, are limited per
+  `cf-connecting-ip` in Better Auth's `rateLimit` table (429 with
+  `Retry-After`); every other path is never counted, so reading a session
+  writes nothing. The dashboard offers the code, its
   sending again and a reset only where `GET /v1/sign-in` says `mail`
   (`pages/signin/`); a code and a password are `Schema.Redacted` from the
   moment the form is read, and the address may be in the address bar.
@@ -659,9 +685,16 @@ tests set. The API, ingest and admin Workers all read that switch.
   screen (`pages/operators/OperatorsPage.ts`, `GET /v1/operators`,
   `People.operators`) shows the list as the Worker reads it, read-only,
   each address beside its account; it is never changed from there. Operators sign in on the admin origin, so its cookie is
-  its own: it passes exactly sign-in, sign-out and the session on to the
-  API Worker (`apps/admin/src/SignIn.ts`), answers a sign-in for any other
-  address as a wrong password without passing it on, and resolves the
+  its own: it passes exactly sign-in, sign-out, the session and the two
+  calls of a passkey sign-in on to the API Worker (`apps/admin/src/SignIn.ts`),
+  answers a sign-in for any other address as a wrong password without
+  passing it on, reads a passkey sign-in's answer before passing it on
+  (an account that is not an operator's has the session it made ended,
+  gets no cookie, and is answered as a passkey that could not be
+  verified; an operator's is logged as `operator.passkey-sign-in` before
+  the cookie is handed over), says with no credential whether passkeys
+  are offered (`GET /v1/operator-sign-in`, `OperatorSignInGroup`, from the
+  API Worker's own `GET /v1/sign-in`), and resolves the
   caller by asking the API Worker for the session the `Cookie` header
   carries, never an `Authorization` header, so `dh`'s bearer token does not
   work there. A request that changes something must carry its own origin
@@ -1395,6 +1428,14 @@ FilterEvents.Picked({ value }))`, and test the child in a scene of its
   head is put together with one. Without it the site renders with no
   title, description or language, and nothing fails: an integration test
   checks for them.
+- **A passkey's relying party ID is for good.** Every passkey is bound to
+  the ID it was made for, and voided by any change to it: a different
+  `DURABLEHOOKS_DOMAIN`, or the dashboard or control plane served outside
+  it. Decide it only in `RelyingParty.ts`, and never give an ID to an
+  address that will move (`workers.dev`). The plugin's table is migrated
+  even where passkeys are off: Better Auth's migration is planned from the
+  options built while the stack is planned, when the origins are unknown
+  (`Planning`), so the plugin is loaded then for its table alone.
 - **Better Auth rate-limits `GET /api/auth/device`** to five calls per code
   lifetime when it runs in production. The dashboard asks once per code
   (`ReviewCode`, never stale); do not poll it.

@@ -430,6 +430,7 @@ test(
       for (const path of [
         "/v1/operator",
         "/v1/operators",
+        "/v1/operator-sign-in",
         "/v1/log",
         "/v1/canary",
         "/v1/canary/events",

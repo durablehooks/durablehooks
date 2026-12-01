@@ -24,6 +24,7 @@ import { environmentHref, personHref, workspaceHref } from "../routes.ts";
 /** Every action the server records, by the name it records it with. */
 const actions: Readonly<Record<string, string>> = {
   "operator.sign-in": "Sign in",
+  "operator.passkey-sign-in": "Sign in with a passkey",
   "sign-up.allow": "Allow an address to sign up",
   "sign-up.disallow": "Stop an address signing up",
   "sign-up.invite": "Mail an address that it may sign up",

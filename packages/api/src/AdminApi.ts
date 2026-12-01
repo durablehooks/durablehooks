@@ -10,7 +10,8 @@
  * web Worker answer them as they answer any path they do not have.
  *
  * Every endpoint is behind `OperatorAuthentication`, which gives the handler
- * the operator calling. What an operator is shown is who the operators are
+ * the operator calling, but one: how operators may sign in
+ * (`OperatorSignInGroup`), which the sign-in screen reads before anyone has. What an operator is shown is who the operators are
  * (the deployment's list, which Cloudflare's Secrets Store will not show
  * back, read-only, beside the account each address has), who may sign up,
  * the people with accounts, the directory, what an operator pasted into
@@ -1158,7 +1159,40 @@ export class UsageGroup extends HttpApiGroup.make("usage")
     }),
   ) {}
 
-// `middleware` covers only the groups added before it, so it comes last.
+/**
+ * How operators may sign in to the control plane: whether a passkey can,
+ * as the API Worker says of the deployment (`SignInMethods`). Mail is not
+ * here: the control plane offers no code and no reset.
+ */
+export class OperatorSignInMethods extends Schema.Class<OperatorSignInMethods>(
+  "@durablehooks/api/OperatorSignInMethods",
+)({
+  passkeys: Schema.Boolean,
+}) {}
+
+/**
+ * The one group read with no credential: it is added after
+ * `OperatorAuthentication`, which covers only the groups before it.
+ */
+export class OperatorSignInGroup extends HttpApiGroup.make("operatorSignIn")
+  .add(
+    HttpApiEndpoint.get("methods", "/operator-sign-in", {
+      success: OperatorSignInMethods,
+      error: unavailable,
+    }).annotateMerge(
+      summary("Say how operators may sign in here, with no credential"),
+    ),
+  )
+  .prefix("/v1")
+  .annotateMerge(
+    OpenApi.annotations({
+      title: "Operators' sign-in",
+      description: "How operators sign in here. Needs no credential.",
+    }),
+  ) {}
+
+// `middleware` covers only the groups added before it, so it comes after
+// them all, and before the one group that needs no operator.
 export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(OperatorGroup)
   .add(LogGroup)
@@ -1168,6 +1202,7 @@ export class AdminApi extends HttpApi.make("durablehooks-admin")
   .add(UsageGroup)
   .add(CanaryGroup)
   .middleware(OperatorAuthentication)
+  .add(OperatorSignInGroup)
   .annotateMerge(
     OpenApi.annotations({ title: "Durablehooks control plane" }),
   ) {}

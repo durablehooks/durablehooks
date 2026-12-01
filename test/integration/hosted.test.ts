@@ -148,14 +148,15 @@ test(
 );
 
 test(
-  "how to sign in is read with no credential, and this stack sends no mail",
+  "how to sign in is read with no credential: this stack sends no mail, and offers passkeys on localhost",
   Effect.gen(function* () {
     const { apiUrl } = yield* stack;
     yield* Test.getWhenReady(`${apiUrl}/api/auth/ok`);
 
     const methods = yield* (yield* apiAs(apiUrl)).signIn.methods();
 
-    expect({ ...methods }).toEqual({ mail: false, passkeys: false });
+    // Served on `localhost`, so passkeys are bound to it (`RelyingParty`).
+    expect({ ...methods }).toEqual({ mail: false, passkeys: true });
   }),
   timeout,
 );

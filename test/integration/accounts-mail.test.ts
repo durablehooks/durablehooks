@@ -27,6 +27,7 @@ import { Effect, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { HttpApiClient } from "effect/http-api";
 import * as StageFiles from "../support/StageFiles.ts";
+import * as Authenticator from "./Authenticator.ts";
 import * as Mailbox from "./Mailbox.ts";
 import * as Stack from "./Stack.ts";
 
@@ -43,6 +44,7 @@ const people = {
   resends: address("resends"),
   resets: address("resets"),
   limited: address("limited"),
+  passkey: address("passkey"),
   refused: address("not-allowed"),
 };
 Stack.setting(
@@ -169,7 +171,7 @@ const aMinutePasses = (email: string) =>
   );
 
 test(
-  "how to sign in says this stack sends mail",
+  "how to sign in says this stack sends mail, and offers passkeys on localhost",
   Effect.gen(function* () {
     const { apiUrl } = yield* stack;
     yield* Test.getWhenReady(`${apiUrl}/api/auth/ok`);
@@ -177,7 +179,7 @@ test(
 
     expect({ ...(yield* nobody.signIn.methods()) }).toEqual({
       mail: true,
-      passkeys: false,
+      passkeys: true,
     });
   }),
   timeout,
@@ -371,6 +373,60 @@ test(
     expect(unsaid.map((attempt) => attempt.status)).toEqual([
       401, 401, 401, 401, 401, 401,
     ]);
+  }),
+  timeout,
+);
+
+test(
+  "a passkey is added and used only by a confirmed address",
+  Effect.gen(function* () {
+    const { webUrl } = yield* stack;
+    const email = people.passkey;
+    yield* signUp(email);
+    yield* verify(email, Mailbox.newest(email, "verification").code);
+    const onWeb = yield* Effect.promise(() =>
+      Authenticator.send(`${webUrl}/api/auth/sign-in/email`, {
+        headers: { origin: webUrl },
+        json: { email, password },
+      }),
+    );
+    const authenticator = yield* Effect.promise(Authenticator.make);
+    const { added } = yield* Effect.promise(() =>
+      Authenticator.add(authenticator, {
+        origin: webUrl,
+        cookie: onWeb.cookie,
+      }),
+    );
+    const confirmed = yield* Effect.promise(() =>
+      Authenticator.signIn(authenticator, { origin: webUrl }),
+    );
+
+    // As an account made before there was mail would be: a session and a
+    // passkey from then, and an address never confirmed.
+    inControlDatabase(
+      `update "user" set "emailVerified" = 0 where "email" = ?`,
+      email,
+    );
+    const unconfirmed = yield* Effect.promise(() =>
+      Authenticator.signIn(authenticator, { origin: webUrl }),
+    );
+    const another = yield* Effect.promise(async () =>
+      Authenticator.add(await Authenticator.make(), {
+        origin: webUrl,
+        cookie: onWeb.cookie,
+      }),
+    );
+
+    expect(onWeb.status).toBe(200);
+    expect(added.status).toBe(200);
+    expect(confirmed.answer.status).toBe(200);
+    expect(unconfirmed.answer.status).toBe(403);
+    expect(unconfirmed.answer.body).toMatchObject({
+      code: "EMAIL_NOT_VERIFIED",
+    });
+    expect(Authenticator.setsSession(unconfirmed.answer)).toBe(false);
+    expect(another.options.status).toBe(403);
+    expect(another.options.body).toMatchObject({ code: "EMAIL_NOT_VERIFIED" });
   }),
   timeout,
 );
