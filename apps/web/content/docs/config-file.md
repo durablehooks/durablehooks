@@ -83,6 +83,13 @@ defined is an error in your editor. `dh apply` checks the file again, the
 way the environment will, and refuses the whole file, changing nothing,
 when:
 
+- it sets a key the file does not take, anywhere: `source` for `sources`,
+  `verfiy` in a source, `timeoutSecond` in a destination, or a misspelt
+  setting inside `verify`. Each is named, with where it is and the keys
+  that can be set there, since a key dropped without a word would leave a
+  source unverified or a destination on the default timeout. The service
+  refuses such a key in a source too, whatever client applies the
+  routing;
 - a destination's `url` is not `http` or `https`;
 - a `timeoutSeconds` is not a whole number from 1 to 30;
 - a connection names a destination that is not defined;

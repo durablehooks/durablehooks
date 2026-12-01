@@ -310,8 +310,20 @@ describe("DeliveryHeaders", () => {
       }),
   );
 
-  const replaced = [
+  // A sender that uses any of the three names for something else keeps
+  // what it sent, byte for byte, and gets no signature of ours: we never
+  // replace a header a sender sent, but to make fresh one we verified.
+  const notStandard = [
     ["only some of the three", { "webhook-signature": "v1,abc" }],
+    [
+      "only webhook-signature, in hex",
+      {
+        "webhook-signature":
+          "5257a869e7ecebeda32affa62cdca3fa51cad7e77a0e56ff536d0ce8e108d8bd",
+      },
+    ],
+    ["only webhook-id", { "webhook-id": "the sender's own id" }],
+    ["only webhook-timestamp", { "webhook-timestamp": String(sent) }],
     [
       "a timestamp with a leading zero",
       {
@@ -353,20 +365,77 @@ describe("DeliveryHeaders", () => {
       },
     ],
   ] as const;
-  for (const [what, headers] of replaced) {
-    it.effect(`a request carrying ${what} is read as carrying none`, () =>
+  for (const [what, headers] of notStandard) {
+    it.effect(
+      `a request carrying ${what}: the sender's go as sent, and ours is not added`,
+      () =>
+        Effect.gen(function* () {
+          const made = yield* run(make({ headers }));
+          expect(made.headers).toEqual({});
+          expect(made.fresh).toBe(false);
+        }),
+    );
+  }
+
+  it.effect(
+    "verified as a custom hmac in webhook-signature: as sent, ours not added, said verified",
+    () =>
       Effect.gen(function* () {
-        const made = yield* run(make({ headers }));
+        const custom = schemeOf({
+          as: "hmac",
+          algorithm: "sha256",
+          encoding: "hex",
+          signature: { header: "webhook-signature" },
+          signed: ["body"],
+        });
+        const made = yield* run(
+          make({
+            headers: {
+              "webhook-signature": nodeHmac("sha256", "custom", body, "hex"),
+            },
+            verdict: verified(custom.name),
+            scheme: custom,
+            sourceSecrets: ["custom"],
+          }),
+        );
         expect(made.headers).toEqual({
-          "webhook-id": deliveryId,
-          "webhook-timestamp": String(now),
-          "webhook-signature": standardSignature(
-            destinationSecret,
-            deliveryId,
-            now,
-          ),
+          [DeliveryHeaders.verifiedHeader]: "true",
         });
       }),
+  );
+
+  // A verified id was signed by the sender and arrived as a header: it is
+  // signed again as it was read, whatever it holds, so the source's fresh
+  // signature and ours are both made over it.
+  for (const senderId of ["msg 1", "msg_é_1"]) {
+    it.effect(
+      `verified as standard-webhooks with the id ${JSON.stringify(senderId)}: made fresh over it, ours beside`,
+      () =>
+        Effect.gen(function* () {
+          const made = yield* run(
+            make({
+              headers: {
+                "webhook-id": senderId,
+                "webhook-timestamp": String(sent),
+                "webhook-signature": standardSignature(
+                  senderSecret,
+                  senderId,
+                  sent,
+                ),
+              },
+              verdict: verified("standard-webhooks"),
+              scheme: schemeOf("standard-webhooks"),
+              sourceSecrets: [senderSecret],
+            }),
+          );
+          expect(made.fresh).toBe(true);
+          expect(made.headers).toEqual({
+            "webhook-id": senderId,
+            "webhook-timestamp": String(now),
+            "webhook-signature": `${standardSignature(senderSecret, senderId, now)} ${standardSignature(destinationSecret, senderId, now)}`,
+            [DeliveryHeaders.verifiedHeader]: "true",
+          });
+        }),
     );
   }
 

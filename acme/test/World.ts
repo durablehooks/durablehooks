@@ -20,6 +20,8 @@ export const worldOf = (options: {
   readonly before?: boolean;
   /** A service that refuses routing with `sources`. */
   readonly refuseSources?: boolean;
+  /** A service that refuses the first routings applied (`FakeService`). */
+  readonly refuseRouting?: { readonly status: number; readonly times: number };
   readonly settings?: Partial<SettingsShape>;
   readonly onSend?: (url: string, webhook: Webhook) => void;
   readonly onReplay?: (deliveryId: string) => void;
@@ -36,6 +38,9 @@ export const worldOf = (options: {
         ...(options.refuseSources === undefined
           ? {}
           : { refuseSources: options.refuseSources }),
+        ...(options.refuseRouting === undefined
+          ? {}
+          : { refuseRouting: options.refuseRouting }),
         ...(options.faults === undefined ? {} : { faults: options.faults }),
         ...(options.onSend === undefined ? {} : { onSend: options.onSend }),
         ...(options.onReplay === undefined

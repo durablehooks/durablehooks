@@ -9,6 +9,7 @@ import {
   deliveryIdHeader,
   forwardedHeaders,
   requestIdHeader,
+  testHeader,
 } from "../src/domain/ForwardedHeaders.ts";
 import { RequestId } from "../src/domain/RequestId.ts";
 
@@ -16,6 +17,7 @@ const ids = {
   requestId: RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
   deliveryId: DeliveryId.make("dlv_01JDK3V8Q2Z5X7W9B4N6M0R1TC"),
   attempt: 2,
+  test: false,
 };
 
 describe("forwardedHeaders", () => {
@@ -88,5 +90,20 @@ describe("forwardedHeaders", () => {
     expect(headers["x-durablehooks-verified"]).toBeUndefined();
     expect(headers["x-durablehooks-anything"]).toBeUndefined();
     expect(headers["stripe-signature"]).toBe("t=1,v1=abc");
+  });
+
+  test("says a test event is one, and nothing of any other request", () => {
+    expect(forwardedHeaders({}, { ...ids, test: true })[testHeader]).toBe(
+      "true",
+    );
+    expect(forwardedHeaders({}, { ...ids, test: false })[testHeader]).toBe(
+      undefined,
+    );
+    // A sender cannot say it either.
+    expect(
+      forwardedHeaders({ [testHeader]: "true" }, { ...ids, test: false })[
+        testHeader
+      ],
+    ).toBeUndefined();
   });
 });

@@ -155,13 +155,16 @@ for a script.
 ## Rolling it
 
 **Roll** beside **Reveal** makes a new signing secret. It asks first how
-long to keep the old one: **No: stop accepting it now**, **For an hour**,
-**For a day**, or **For 7 days, the most**. While both are kept, every
-delivery carries a signature for each, two `v1,` entries in
+long to keep the old one: **No: accept only the new one**, **For an
+hour**, **For a day**, or **For 7 days, the most**. While both are kept,
+every delivery carries a signature for each, two `v1,` entries in
 `webhook-signature`, and any Standard Webhooks library accepts either. So
 put the new secret in your app at any time before the old one ends.
 
 At most three signing secrets are in force at once for a destination.
+Rolling with **No** leaves the new one alone: every older secret stops
+signing at once, one an earlier roll kept included, so a secret that
+leaked is gone however long it was meant to be kept.
 
 ## Telling a repeat
 
@@ -207,14 +210,31 @@ headers are dropped, so it can only come from us.
 | Not checked                                | As it was sent                                               | Ours                                                                                        | none                      |
 | Verified as `standard-webhooks`            | The same headers                                             | The sender's `webhook-id`, a new time, the sender's signature made again and ours beside it | `true`                    |
 | Not checked, sent with its own `webhook-*` | The same headers                                             | The sender's `webhook-id` and `webhook-timestamp`, its signature and ours beside it         | none                      |
+| Sent with `webhook-*` that are not a set   | The same headers                                             | The sender's, exactly as sent, and none of ours                                             | as above                  |
 
-The last two rows are a sender that signs with Standard Webhooks itself:
-its id is kept, and ours goes beside its signature in the one header, so
-both checks pass. In the last row the timestamp is the sender's, and a
-library that refuses an old timestamp refuses a late attempt: verify such
-a source as `"standard-webhooks"` and the time is made new at every
-attempt. A webhook that carries only some of the three, or any of them
-malformed, is given ours in their place.
+The fifth and sixth rows are a sender that signs with Standard Webhooks
+itself: its id is kept, and ours goes beside its signature in the one
+header, so both checks pass. In the sixth row the timestamp is the
+sender's, and a library that refuses an old timestamp refuses a late
+attempt: verify such a source as `"standard-webhooks"` and the time is
+made new at every attempt.
+
+Durablehooks never replaces or removes a header the sender sent, except
+to make fresh a signature it verified. Some providers send a header of
+their own named `webhook-signature` (an HMAC alone, in hex), or use
+`webhook-id` for an id of theirs. A webhook that carries only some of the
+three, or any of them not as Standard Webhooks writes it, keeps every one
+exactly as it was sent, and its deliveries carry no signature of ours: a
+check of the provider's signature keeps working, and a check of ours
+refuses them. To have ours on such a source's deliveries, the sender has
+to stop using those names.
+
+A [test event](/docs/verifying-signatures#sending-a-test-event) is the one
+delivery that also carries `x-durablehooks-test: true`, on every attempt;
+no other delivery carries it, and a sender cannot send it. Its body was
+chosen by whoever sent it, and its provider signature is made with the
+source's real secret, so a handler that must never act on one refuses it
+or treats it apart by this header.
 
 Every delivery also carries `x-durablehooks-request-id`,
 `x-durablehooks-delivery-id` and `x-durablehooks-attempt` (see

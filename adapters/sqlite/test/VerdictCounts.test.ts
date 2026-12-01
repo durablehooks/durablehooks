@@ -194,6 +194,43 @@ describe("A source's verdicts over a day", () => {
         });
       }).pipe(Effect.provide(TestLayer)),
   );
+
+  it.effect(
+    "sources only seen are listed up to fifty, the busiest first, and the rest only counted; named ones always",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(noon);
+        // Anybody can post to any name: 55 a sender chose, one of them
+        // busier than the rest, and a quiet one routing names.
+        for (let index = 1; index <= 55; index++) {
+          yield* receive(`a${index}`, null);
+        }
+        yield* receive("a55", null);
+        yield* receive("a55", failed("enforce"));
+
+        const verdicts = yield* (yield* ActivityOverview).verdicts([
+          "stripe",
+          "a3",
+        ]);
+        const names = verdicts.sources.map((entry) => entry.source);
+
+        // The two named, and fifty of the 54 others.
+        expect(names).toHaveLength(52);
+        expect(verdicts.unlisted).toBe(4);
+        expect(names).toContain("stripe");
+        expect(names).toContain("a3");
+        // The busiest is among them, with its last failure and held count.
+        expect(
+          verdicts.sources.find((entry) => entry.source === "a55"),
+        ).toMatchObject({
+          received: 3,
+          heldNow: { count: 1, more: false },
+          lastFailure: { reason: "NoMatch", held: true },
+        });
+        // Still by name.
+        expect([...names].sort()).toEqual(names);
+      }).pipe(Effect.provide(TestLayer)),
+  );
 });
 
 describe("Held webhooks on the usage meter", () => {

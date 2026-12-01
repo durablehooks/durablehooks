@@ -40,8 +40,9 @@ export interface SecretChange {
   /** The new current secret, at `expectedVersion + 1`. */
   readonly add: StoredSecret;
   /**
-   * What becomes of the current one: accepted until then, or, when none,
-   * deleted.
+   * What becomes of the current one: accepted until then beside the new
+   * one, or, when none, deleted with every previous one, so the new one
+   * is the only secret of the name.
    */
   readonly currentUntil: Option.Option<DateTime.Utc>;
   readonly events: ReadonlyArray<SecretEvent>;

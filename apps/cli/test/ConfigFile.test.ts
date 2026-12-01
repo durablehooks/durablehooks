@@ -122,6 +122,37 @@ describe("ConfigFile", () => {
     }),
   );
 
+  it.live(
+    "refuses every key routing does not take, anywhere in the file, each named with where it is and the keys there are",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* ConfigFile.load(
+          fixture("misspelt-keys.config.ts"),
+        ).pipe(Effect.flip);
+
+        expect(error.message).toBe(
+          [
+            "It sets keys routing does not take:",
+            '  "source" is not a key routing takes. It takes destinations, connections, sources.',
+            '  destinations.app: "timeoutSecond" is not a key a destination takes. It takes url, timeoutSeconds, via.',
+            '  connections[0]: "destinaton" is not a key a connection takes. It takes source, destination.',
+            '  sources.github: "verfiy" is not a key a source takes. It takes verify.',
+          ].join("\n"),
+        );
+      }),
+  );
+
+  it.live("refuses a key inside verify that no form of it takes", () =>
+    Effect.gen(function* () {
+      const error = yield* ConfigFile.load(
+        fixture("misspelt-verify.config.ts"),
+      ).pipe(Effect.flip);
+
+      expect(error.message).toContain('["tolerancSeconds"]');
+      expect(error.message).toContain('["sources"]["stripe"]["verify"]');
+    }),
+  );
+
   it.live("says when the file has no default export", () =>
     Effect.gen(function* () {
       const error = yield* ConfigFile.load(

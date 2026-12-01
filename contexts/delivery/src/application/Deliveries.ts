@@ -221,6 +221,7 @@ export class Deliveries extends Context.Service<
                 deliveryId: delivery.id,
                 // The number `settle` gives the attempt this job comes to.
                 attempt: delivery.attemptCount + 1,
+                test: request.value.test,
               }),
               ...signed,
             },

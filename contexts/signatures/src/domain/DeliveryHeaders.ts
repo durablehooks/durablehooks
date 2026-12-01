@@ -4,9 +4,11 @@
  * row by row, given every key it needs. Finding the keys is
  * `application/Signing.ts`'s; this decides and signs.
  *
- * - **Ours, always.** `webhook-id`, `webhook-timestamp`,
- *   `webhook-signature` (`OurSignature`), a signature per destination key
- *   in force, so a rolled secret overlaps. The id is the delivery's,
+ * - **Ours**, on every delivery but one whose sender sent `webhook-*`
+ *   headers of its own that are not Standard Webhooks' (below):
+ *   `webhook-id`, `webhook-timestamp`, `webhook-signature`
+ *   (`OurSignature`), a signature per destination key in force, so a
+ *   rolled secret overlaps. The id is the delivery's,
  *   which is one per request and destination for good, so a retry and a
  *   replay carry the same; the time is the hand-out's.
  * - **The provider's, made fresh**, only for a request we verified, whose
@@ -20,12 +22,18 @@
  *   keeps its id and its timestamp, and its signature stays in the header
  *   beside ours, which is made over that same id and timestamp, so both
  *   checks pass. Verified as `standard-webhooks`, its headers have just
- *   been made fresh (its id, now, the source's signatures), and ours goes
- *   beside those. A request carrying only some of the three, or any of
- *   them malformed, is read as carrying none: ours replace them, as for
- *   any other request. Keeping half of a set would put our signature over
- *   an id or a time the receiver does not read, and a signature list a
- *   library cannot parse would fail ours with it.
+ *   been made fresh (its id as the check read it, now, the source's
+ *   signatures), and ours goes beside those.
+ * - **A sender that uses those names for anything else**: a request
+ *   carrying any of the three that are not a complete, well-formed set
+ *   (only `webhook-signature`, as some providers name theirs; an id with a
+ *   space; a time that is not unix seconds) keeps every one as it sent
+ *   it, and gets no signature of ours. We never replace or remove a
+ *   header a sender sent, except to make fresh a signature we verified:
+ *   ours in its place would break the destination's check of the
+ *   sender's, and ours beside half a set would be made over an id or a
+ *   time the receiver does not read. A destination that checks ours then
+ *   reads the sender's value and refuses it, which is the safe failure.
  * - **`x-durablehooks-verified`**: `true` for a verified request, `false`
  *   for one that failed under `report`, absent when it was not checked.
  *   The verdict is the one stored with the request, whatever routing says
@@ -89,7 +97,12 @@ export interface SendersOwn {
   readonly signature: string;
 }
 
-/** An id as a header carries one: printable, with no spaces, not too long. */
+/**
+ * An id as a header carries one: printable, with no spaces, not too long.
+ * Only for an id nobody checked: a verified one was read by its scheme
+ * (`Hmac`'s reading, at receive and when it is made fresh alike), was
+ * signed by the sender, and is signed again as it was read.
+ */
 const idPattern = /^[\x21-\x7e]{1,256}$/;
 /**
  * Unix seconds as Standard Webhooks writes them, with no leading zero:
@@ -100,12 +113,25 @@ const secondsPattern = /^(0|[1-9]\d{0,11})$/;
 /** One entry of a signature list: a version, a comma, the signature. */
 const entryPattern = /^v[0-9a-z]+,[A-Za-z0-9+/=_-]+$/;
 
+/** Whether the headers carry any of `webhook-id`, `-timestamp`, `-signature`. */
+export const carriesAny = (headers: Headers): boolean =>
+  [
+    OurSignature.idHeader,
+    OurSignature.timestampHeader,
+    OurSignature.signatureHeader,
+  ].some((name) => headers[name] !== undefined);
+
 /**
  * The request's own `webhook-id`, `webhook-timestamp` and
  * `webhook-signature`, when it carries all three and each reads as
- * Standard Webhooks writes it; otherwise `undefined`.
+ * Standard Webhooks writes it; otherwise `undefined`. `idVerified` when
+ * the id is one a check read and a fresh signature was just made over:
+ * it is taken as it is.
  */
-export const sendersOwn = (headers: Headers): SendersOwn | undefined => {
+export const sendersOwn = (
+  headers: Headers,
+  options: { readonly idVerified?: boolean } = {},
+): SendersOwn | undefined => {
   const id = headers[OurSignature.idHeader];
   const timestamp = headers[OurSignature.timestampHeader];
   const signature = headers[OurSignature.signatureHeader]?.trim();
@@ -113,7 +139,8 @@ export const sendersOwn = (headers: Headers): SendersOwn | undefined => {
     id === undefined ||
     timestamp === undefined ||
     signature === undefined ||
-    !idPattern.test(id) ||
+    id === "" ||
+    (options.idVerified !== true && !idPattern.test(id)) ||
     !secondsPattern.test(timestamp)
   ) {
     return undefined;
@@ -173,15 +200,25 @@ export const make = Effect.fn("DeliveryHeaders.make")(function* (input: {
       }
     }
   }
-  const own = sendersOwn({ ...input.request.headers, ...provider });
-  const ours = yield* OurSignature.sign({
-    id: own?.id ?? input.deliveryId,
-    at: own?.at ?? input.at,
-    body: input.request.body,
-    keys: input.ours,
-    ...(own === undefined ? {} : { alongside: own.signature }),
+  const carried = { ...input.request.headers, ...provider };
+  const own = sendersOwn(carried, {
+    idVerified: provider[OurSignature.idHeader] !== undefined,
   });
-  const headers: Record<string, string> = { ...provider, ...ours };
+  const headers: Record<string, string> = { ...provider };
+  // A sender's `webhook-*` that are not a whole Standard Webhooks set go
+  // as they were sent, and ours is not added (the module's comment).
+  if (own !== undefined || !carriesAny(carried)) {
+    Object.assign(
+      headers,
+      yield* OurSignature.sign({
+        id: own?.id ?? input.deliveryId,
+        at: own?.at ?? input.at,
+        body: input.request.body,
+        keys: input.ours,
+        ...(own === undefined ? {} : { alongside: own.signature }),
+      }),
+    );
+  }
   const verified = verifiedValue(input.verdict);
   if (verified !== undefined) {
     headers[verifiedHeader] = verified;

@@ -14,8 +14,9 @@
  *
  * The scenarios whose sources the service verifies need more, and the
  * service may not have it yet: Acme and the service are deployed apart.
- * Routing names their sources in `sources`; one the service refuses is
- * applied again without those scenarios (`Routing.unsigned`), so every
+ * Routing names their sources in `sources`; one the service refuses with a
+ * 400, for what it says, is applied again without those scenarios
+ * (`Routing.unsigned`), and any other refusal changes nothing, so every
  * other scenario's routing is in force whatever becomes of theirs, and one
  * it keeps without `sources` is said as not yet available. Then each of
  * their sources is given the secret Acme signs it with
@@ -57,9 +58,16 @@ interface Kept {
   readonly secretsAt: number | null;
 }
 
-/** A refusal: the service answered, and said no. */
-const refused = (error: ServiceError) =>
-  error.status !== null && error.status >= 400 && error.status < 500;
+/**
+ * Whether routing was refused for what it says: a 400, the answer the API
+ * gives routing it will not take (a payload its Schema refuses, or a
+ * source's `verify` it cannot read, `InvalidVerify`), so possibly for
+ * `sources` alone. Any other answer (a 401, a 403, a 429, a 5xx) says
+ * nothing of `sources`: it is Acme's setup failing, and changes no
+ * routing, or a retry still pending would go out unverified and the
+ * service be reported wrong for what Acme did.
+ */
+const refusesSources = (error: ServiceError) => error.status === 400;
 
 /** An endpoint the service does not have: it is from before. */
 const missing = (error: ServiceError) => error.status === 404;
@@ -173,9 +181,10 @@ export class Target extends Context.Service<
                 "it applied Acme's routing without its sources' `verify`",
               );
             }
-          } else if (signing && refused(put.failure)) {
-            // Refused, perhaps for `sources` alone: every other scenario's
-            // routing is applied without the verifying ones.
+          } else if (signing && refusesSources(put.failure)) {
+            // Refused for what it says, perhaps for `sources` alone: every
+            // other scenario's routing is applied without the verifying
+            // ones.
             if (!(yield* budget.take)) {
               return "unknown" as const;
             }

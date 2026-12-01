@@ -14,6 +14,7 @@ import { TestClock } from "effect/testing";
 import * as Budget from "../src/application/Budget.ts";
 import * as Checker from "../src/application/Checker.ts";
 import { Ledger } from "../src/application/Ledger.ts";
+import { Service } from "../src/application/Service.ts";
 import * as Report from "../src/application/Report.ts";
 import * as Tick from "../src/application/Tick.ts";
 import { documentedSeconds } from "../src/domain/RetryWaits.ts";
@@ -468,23 +469,41 @@ it.effect(
 const behind = (options: {
   readonly before?: boolean;
   readonly refuseSources?: boolean;
+  readonly refuseRouting?: { readonly status: number; readonly times: number };
+  readonly sending?: number;
+  readonly scenarios?: ReadonlyArray<Scenario>;
 }) =>
   Effect.gen(function* () {
     const events = yield* loop({
-      scenarios: [steady, verified, forged],
-      sending: 3,
+      scenarios: options.scenarios ?? [steady, verified, forged],
+      sending: options.sending ?? 3,
       settling: 2,
     });
     const ledger = yield* Ledger;
     const report = yield* Report.report(yield* DateTime.now);
     return {
       events,
+      routing: yield* (yield* Service).routing,
       notes: (yield* ledger.heartbeat).notes,
       expects: new Map(
         report.scenarios.map((scenario) => [scenario.name, scenario.expects]),
       ),
     };
-  }).pipe(Effect.provide(worldOf({ waits: [1, 1], volume: 60, ...options })));
+  }).pipe(
+    Effect.provide(
+      worldOf({
+        waits: [1, 1],
+        volume: 60,
+        ...(options.before === undefined ? {} : { before: options.before }),
+        ...(options.refuseSources === undefined
+          ? {}
+          : { refuseSources: options.refuseSources }),
+        ...(options.refuseRouting === undefined
+          ? {}
+          : { refuseRouting: options.refuseRouting }),
+      }),
+    ),
+  );
 
 it.effect(
   "against a service from before sources verified, the two are not sent, the report says why, and the others are judged as ever",
@@ -522,3 +541,30 @@ it.effect(
     }),
   { timeout: 30_000 },
 );
+
+for (const status of [401, 429]) {
+  it.effect(
+    `routing refused once with a ${status} is Acme's setup failing: nothing is applied without the verifying sources, and the next tick applies them all`,
+    () =>
+      Effect.gen(function* () {
+        // Six minutes, inside the ten routing is kept for: each of the two
+        // sends every five.
+        const { events, notes, routing } = yield* behind({
+          refuseRouting: { status, times: 1 },
+          sending: 6,
+          scenarios: [verified, forged],
+        });
+        // Never applied without `verified`'s and `forged`'s sources.
+        expect(Object.keys(routing.sources ?? {}).length).toBeGreaterThan(0);
+        // Each scenario sent once its routing was in force, and judged.
+        expect(new Set(events.map((event) => event.scenario))).toEqual(
+          new Set(["verified", "forged"]),
+        );
+        expect(events.some((event) => event.verdict === "wrong")).toBe(false);
+        for (const note of notes.values()) {
+          expect(note).not.toContain("not yet available on this service");
+        }
+      }),
+    { timeout: 30_000 },
+  );
+}

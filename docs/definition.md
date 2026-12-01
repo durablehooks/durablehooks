@@ -430,6 +430,17 @@ Each ends in something that runs.
   400 to every later attempt and to most replays. So does a sender that
   signs with Standard Webhooks itself and is not verified: its own
   `webhook-timestamp` is kept, and ours is made over it.
+- **A sender that uses the `webhook-*` names for its own ends gets no
+  Durablehooks signature.** We never replace or remove a header a sender
+  sent, except to make fresh a signature we verified. So a request that
+  carries any of `webhook-id`, `webhook-timestamp` and `webhook-signature`
+  without being a complete, well-formed Standard Webhooks set (a provider
+  whose own HMAC header is named `webhook-signature`, or an id of its own
+  in `webhook-id`) is delivered with those headers exactly as sent and
+  without ours, in every environment. A destination that checks ours
+  refuses its deliveries, and nothing but the sender changing its headers'
+  names gives them ours; a header of our own beside the standard three
+  (`x-durablehooks-signature`) is the way out, if a sender ever needs it.
 - **The secrets key is never rotated, and losing it loses every secret.**
   Every environment's secrets are encrypted under one key in the
   account's Secrets Store, whose only other copy is the bootstrap's state.

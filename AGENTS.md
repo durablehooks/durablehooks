@@ -464,7 +464,11 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    hand-out is signed before it is claimed (`DeliverySigning`, filled from
    the signatures context's `Signing`): ours with the destination's
    secrets, a provider's made fresh for a verified request, and
-   `x-durablehooks-verified`; then the claim is written only over the
+   `x-durablehooks-verified` (and `x-durablehooks-test` on a test
+   event's); never over a header the sender sent but a signature made
+   fresh, so a sender's own `webhook-*` that are not a whole Standard
+   Webhooks set go as sent and that delivery carries none of ours
+   (`DeliveryHeaders.ts`); then the claim is written only over the
    delivery as it was read. A delivery that cannot be signed (the key or a
    secret unreadable) is neither claimed nor sent: `claimDelivery` fails
    with `SigningUnavailable`, the dispatcher hands its message back, and
@@ -519,7 +523,9 @@ with `#ui/*`, `DocsManifest.ts` the compiled manifest, and
    signs with the source's own secrets as its scheme signs, optionally
    with a fault (`TestEvents`), then receives through `receiveIncoming`,
    the path a webhook from ingest takes, marked `test`. A source that does
-   not verify gets it unsigned, and refuses a fault.
+   not verify gets it unsigned, and refuses a fault. Every delivery of it
+   carries `x-durablehooks-test: true` (`ForwardedHeaders.ts`), and no
+   other delivery does.
 9. An environment an operator suspended is paused, in its own database
    (the delivery context's `PauseRepository`, set and ended by
    `Pauses`). `Requests.receive` refuses
@@ -1773,8 +1779,22 @@ bun alchemy dev --stage dev_<name>`.
   `SigningUnavailable` and writes nothing: the dispatcher hands its
   message back, the sweep offers it again. Never send one unsigned.
 - **A sender's `x-durablehooks-*` headers are dropped**
-  (`ForwardedHeaders.ts`), so `x-durablehooks-verified` can only be ours.
-  A new header of ours goes under that prefix.
+  (`ForwardedHeaders.ts`), so `x-durablehooks-verified` and
+  `x-durablehooks-test` can only be ours. A new header of ours goes under
+  that prefix.
+- **We never replace or remove a header the sender sent, except to make
+  fresh a signature we verified.** Ours goes on a delivery under
+  `webhook-*` only when the sender sent none of those three, or all three
+  as Standard Webhooks writes them (then beside its signature, over its id
+  and time). Any other `webhook-*` of the sender's (a provider's own
+  `webhook-signature` in hex) goes as sent, and that delivery carries no
+  signature of ours (`DeliveryHeaders.ts`, docs/definition.md, "Known
+  gaps"). A verified request's id is the one its scheme read at receive,
+  used as it is at hand-out.
+- **A secret set or rolled with nothing kept is the only one.** Every
+  other secret of its name, previous ones an earlier roll kept included,
+  is deleted in the same transaction (`SecretRepositorySqlite.ts`), so a
+  leaked one stops at once.
 - **The secrets key is a Secrets Store secret the bootstrap makes, once.**
   `Alchemy.Random` generates it and the bootstrap's state keeps it; it is
   never adopted, `--adopt` included, and every resource of the bootstrap
@@ -1793,6 +1813,18 @@ bun alchemy dev --stage dev_<name>`.
   apply endpoint takes the routing context's plain Schema, and the API
   Worker checks each source's `verify` with `SourcesVerify.refusedVerify`
   (`InvalidVerify`, naming the source); the object checks again.
+- **A Schema drops a key it does not know, silently.** A misspelt key in
+  routing would be a setting not applied (`verfiy`: a source that does not
+  verify). So a source keeps its unknown keys (`Source` in
+  `RoutingDefinition.ts`) and `refusedVerify` refuses them by name, and a
+  key inside `verify` no form takes, on the server and in `dh apply`;
+  `dh apply` also refuses any unknown key anywhere in the config file
+  (`unknownKeys`). Routing in force is read leniently, as stored. A new
+  key beside `verify` goes in `sourceFields`, or it is refused.
+- **The sources' overview lists at most fifty sources routing does not
+  name,** the busiest first, and says how many more (`unlisted`): anybody
+  can post to any well-formed source name, and each listed source is two
+  reads in the object that also serves ingest (`seenSourcesCap`).
 - **A held request has no delivery,** so it is also listed under
   `deliveries=none`, the Requests screen's **Not routed** filter included,
   though its row says "Not delivered". Narrowed by both, the list is the

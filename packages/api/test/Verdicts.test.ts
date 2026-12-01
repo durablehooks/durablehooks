@@ -98,6 +98,44 @@ describe("CheckedRoutingDefinition", () => {
     expect(refused.message).toContain('"github"');
   });
 
+  test("refusedVerify names a source that says what a source does not take, and a key inside verify no form takes", () => {
+    const routing = (sources: Record<string, unknown>) =>
+      Schema.decodeUnknownSync(RoutingDefinition)({
+        sources,
+        destinations: {},
+        connections: [],
+      });
+
+    const misspelt = Option.getOrThrow(
+      refusedVerify(routing({ stripe: { verfiy: "stripe" } })),
+    );
+    expect(misspelt).toMatchObject({
+      _tag: "InvalidVerify",
+      source: "stripe",
+      message: '"verfiy" is not a key a source takes. It takes verify.',
+    });
+    const inside = Option.getOrThrow(
+      refusedVerify(
+        routing({ stripe: { verify: { as: "stripe", tolerancSeconds: 600 } } }),
+      ),
+    );
+    expect(inside.source).toBe("stripe");
+    expect(inside.message).toContain("tolerancSeconds");
+  });
+
+  test("routing in force is read as it was stored: a key inside verify it never refused still reads", () => {
+    const applied = Schema.decodeUnknownSync(CheckedAppliedRouting)({
+      version: 1,
+      appliedAt: null,
+      definition: {
+        sources: { stripe: { verify: { as: "stripe", extra: true } } },
+        destinations: {},
+        connections: [],
+      },
+    });
+    expect(applied.definition.sourceNames.map(String)).toEqual(["stripe"]);
+  });
+
   test("checks the definition of routing in force at its own path", () => {
     expect(() =>
       Schema.decodeUnknownSync(CheckedAppliedRouting)({

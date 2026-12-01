@@ -125,7 +125,7 @@ export const handled = <A, R>(
         ),
       TooManySecrets: (error) =>
         exitWith(
-          `${error.name} already has ${error.max} secrets accepted at once. Roll it without --keep, which replaces the current one, or after ${error.freeAt}, when the oldest one ends.`,
+          `${error.name} already has ${error.max} secrets accepted at once. Roll it without --keep, which leaves only the new one, or after ${error.freeAt}, when the oldest one ends.`,
         ),
       // Its message names what the source's scheme expects, never the
       // secret.
@@ -135,7 +135,7 @@ export const handled = <A, R>(
         ),
       InvalidVerify: (error) =>
         exitWith(
-          `Routing was refused, and the routing in force is unchanged: source ${error.source}'s verify is not one Durablehooks can check.\n${error.message}`,
+          `Routing was refused, and the routing in force is unchanged: source ${error.source} says something Durablehooks cannot read.\n${error.message}`,
         ),
       SecretUnreadable: (error) =>
         exitWith(

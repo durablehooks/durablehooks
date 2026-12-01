@@ -20,7 +20,10 @@
  * apart from the code under test. With `before`, it is a service from
  * before sources verified: no secret endpoints (404), and `sources`
  * dropped from routing it applies; with `refuseSources`, a service that
- * refuses routing with `sources` (400).
+ * refuses routing with `sources` (400), as a service does whose Schema or
+ * registry will not take them; with `refuseRouting`, one that refuses the
+ * first routings applied with a status (a 429, a 401) that says nothing of
+ * `sources`.
  *
  * And it can fall short, as the real one might: drop an attempt (never
  * make it), delay one, or change the body on the way, and get signatures
@@ -204,6 +207,11 @@ export class FakeService {
     readonly before?: boolean;
     /** A service that refuses routing with `sources`, with a 400. */
     readonly refuseSources?: boolean;
+    /** A service that refuses the first `times` routings applied, with `status`. */
+    readonly refuseRouting?: {
+      readonly status: number;
+      readonly times: number;
+    };
     /** Told of every webhook sent to ingest: each is a request of its own. */
     readonly onSend?: (url: string, webhook: Webhook) => void;
     /** Told of every replay asked for. */
@@ -219,6 +227,8 @@ export class FakeService {
         const routing = yield* Ref.make(
           new RoutingDocument({ destinations: {}, connections: [] }),
         );
+        /** How many routings `refuseRouting` has refused. */
+        const routingRefused = yield* Ref.make(0);
         const requests = yield* Ref.make(new Map<string, Request>());
         const deliveries = yield* Ref.make(new Map<string, Delivery>());
         const counter = yield* Ref.make(0);
@@ -510,6 +520,17 @@ export class FakeService {
           routing: Ref.get(routing),
           applyRouting: (document) =>
             Effect.gen(function* () {
+              if (
+                options.refuseRouting !== undefined &&
+                (yield* Ref.getAndUpdate(routingRefused, (n) => n + 1)) <
+                  options.refuseRouting.times
+              ) {
+                return yield* new ServiceError({
+                  operation: "applyRouting",
+                  status: options.refuseRouting.status,
+                  message: "Not now.",
+                });
+              }
               if (options.refuseSources && document.sources !== undefined) {
                 return yield* new ServiceError({
                   operation: "applyRouting",

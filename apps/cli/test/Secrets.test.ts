@@ -172,7 +172,7 @@ describe("what a person is told", () => {
   test("a destination rolled, with or without the old one kept", () => {
     const now = at("2026-11-30T12:00:00Z");
     expect(Secrets.rolledDestination("app", 0, now)).toBe(
-      "app has a new signing secret. The old one is no longer in force.",
+      "app has a new signing secret, and it is the only one: no older one is in force.",
     );
     expect(Secrets.rolledDestination("app", 86_400, now)).toBe(
       "app has a new signing secret. The old one stays in force beside it until 2026-12-01T12:00:00.000Z.",

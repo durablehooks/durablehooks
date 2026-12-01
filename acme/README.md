@@ -91,8 +91,13 @@ or a log. A stack that lost its state, and so its signing secret, sets new
 ones; events in flight then are lost to the event token anyway.
 
 **A service that is behind.** Acme and the service are deployed apart. If
-the service refuses routing with `sources`, Acme applies the routing every
-other scenario needs without these two; if it keeps the routing and drops
+the service refuses routing with `sources`, which it does with a 400 (the
+API's answer to routing it will not take), Acme applies the routing every
+other scenario needs without these two. Any other refusal of routing (a
+401, a 403, a 429, a 5xx) says nothing of `sources`: it is Acme's setup
+failing, the tick sends nothing, and no routing is changed, so a retry of
+`verified` still pending never goes out under routing without `verify`.
+If it keeps the routing and drops
 `sources`, or a secret's endpoint answers 404, the service does not verify
 sources yet. Either way, and when Acme could not finish setting them up
 (no answer, its fetches for the minute spent), the two are not sent, so

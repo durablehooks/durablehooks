@@ -8,7 +8,7 @@
 import { maxKeepSeconds } from "@durablehooks/signatures/domain/Rolling";
 
 export const keepChoices = [
-  { seconds: 0, label: "No: stop accepting it now" },
+  { seconds: 0, label: "No: accept only the new one" },
   { seconds: 3_600, label: "For an hour" },
   { seconds: 86_400, label: "For a day" },
   { seconds: maxKeepSeconds, label: "For 7 days, the most" },

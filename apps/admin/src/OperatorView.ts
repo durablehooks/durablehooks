@@ -211,4 +211,5 @@ export const sources = (from: SourcesOverview): OperatorSources =>
     from: from.from,
     until: from.until,
     sources: from.sources.map(source),
+    unlisted: from.unlisted,
   });

@@ -298,11 +298,15 @@ export const operatorSource = (
   });
 
 /** An environment's sources, over the day before `now`. */
-export const operatorSources = (sources: ReadonlyArray<OperatorSource>) =>
+export const operatorSources = (
+  sources: ReadonlyArray<OperatorSource>,
+  unlisted = 0,
+) =>
   new OperatorSources({
     from: DateTime.makeUnsafe("2026-11-26T12:00:00Z"),
     until: now,
     sources,
+    unlisted,
   });
 
 /** A page of an environment's deliveries: one failed, one delivered. */

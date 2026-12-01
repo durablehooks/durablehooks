@@ -2,8 +2,9 @@
  * `SecretRepository` on the environment database: the `secrets` table.
  *
  * A change is one transaction: it checks the name's newest version is still
- * the one the caller read, deletes what is no longer accepted, ends or
- * deletes the current secret, adds the new one and writes its events to the
+ * the one the caller read; keeping the current one, deletes what is no
+ * longer accepted and ends the current one, and keeping nothing, deletes
+ * every secret of the name, previous ones included; adds the new one and writes its events to the
  * change log. A write that finds a newer version does none of it. Every read
  * is of one kind and name, by the table's key (`readQuery`), except the
  * list, which reads the whole table: an environment has a secret per source
@@ -146,21 +147,17 @@ export const layer = Layer.effect(
           if ((latest?.latest ?? 0) !== change.expectedVersion) {
             return false;
           }
-          // What is no longer accepted is never read again.
-          yield* tx
-            .delete(secrets)
-            .where(
-              and(
-                ofName(kind, name),
-                isNotNull(secrets.acceptedUntil),
-                lte(secrets.acceptedUntil, DateTime.toEpochMillis(at)),
-              ),
-            );
-          const current = and(
-            ofName(kind, name),
-            isNull(secrets.acceptedUntil),
-          );
           if (Option.isSome(change.currentUntil)) {
+            // What is no longer accepted is never read again.
+            yield* tx
+              .delete(secrets)
+              .where(
+                and(
+                  ofName(kind, name),
+                  isNotNull(secrets.acceptedUntil),
+                  lte(secrets.acceptedUntil, DateTime.toEpochMillis(at)),
+                ),
+              );
             yield* tx
               .update(secrets)
               .set({
@@ -168,9 +165,11 @@ export const layer = Layer.effect(
                   change.currentUntil.value,
                 ),
               })
-              .where(current);
+              .where(and(ofName(kind, name), isNull(secrets.acceptedUntil)));
           } else {
-            yield* tx.delete(secrets).where(current);
+            // Kept nothing: the new one is the only one, so a previous one
+            // an earlier roll kept (one found leaked, say) goes too.
+            yield* tx.delete(secrets).where(ofName(kind, name));
           }
           yield* tx.insert(secrets).values({
             kind,

@@ -186,7 +186,7 @@ describe("Secrets", () => {
   );
 
   it.effect(
-    "at most three are accepted at once: a roll that would make a fourth is refused, a replace is not",
+    "at most three are accepted at once: a roll that would make a fourth is refused, a replace is not, and leaves only itself",
     () =>
       Effect.gen(function* () {
         yield* TestClock.setTime(start);
@@ -209,12 +209,33 @@ describe("Secrets", () => {
           stripe,
         ]);
 
-        // Without keeping the current one, it is replaced.
+        // Without keeping the current one, it is the only one: the
+        // previous ones go with the current.
         const replaced = yield* setStripe(stripeFourth);
         expect(replaced.lastFour).toBe("4444");
-        expect(replaced.previous.map((previous) => previous.lastFour)).toEqual([
-          "2222",
-          "1111",
+        expect(replaced.previous).toEqual([]);
+        expect(yield* stripeInForce).toEqual([[stripeFourth, "current"]]);
+        expect((yield* rowsOf("stripe")).map((row) => row.version)).toEqual([
+          4,
+        ]);
+      }).pipe(Effect.provide(SecretsTestLayer)),
+  );
+
+  it.effect(
+    "a leaked secret kept by an earlier roll stops being accepted when a new one is set without a keep",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        // A is rolled to B, A kept for seven days; then A is found leaked.
+        yield* setStripe(stripe);
+        yield* setStripe(stripeNext, 7 * 24 * hour);
+        yield* TestClock.adjust("1 hour");
+        const set = yield* setStripe(stripeThird);
+
+        expect(set.previous).toEqual([]);
+        expect(yield* stripeInForce).toEqual([[stripeThird, "current"]]);
+        expect((yield* rowsOf("stripe")).map((row) => row.version)).toEqual([
+          3,
         ]);
       }).pipe(Effect.provide(SecretsTestLayer)),
   );
@@ -354,8 +375,8 @@ describe("Secrets", () => {
         });
         expect(now.map((entry) => Redacted.value(entry.secret))).toEqual([
           Redacted.value(again.secret),
-          Redacted.value(first.secret),
         ]);
+        expect((yield* rowsOf("app")).length).toBe(1);
         expect((yield* logged).at(-1)?.payload).toMatchObject({
           _tag: "SecretRolled",
           previousUntil: null,

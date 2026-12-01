@@ -240,7 +240,9 @@ and `roll --destination` print it alone on standard output, so
 `$(dh secrets reveal --destination app)` is the secret and nothing else.
 
 `--keep` takes a number and a unit of `s`, `m`, `h` or `d`, 7 days at
-most. At most three secrets are accepted at once for one name.
+most. At most three secrets are accepted at once for one name. Without
+`--keep`, `set` and `roll` leave the new secret the only one: every older
+one stops being accepted at once, one an earlier `--keep` kept included.
 
 ## Workspaces, environments and keys
 

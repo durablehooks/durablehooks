@@ -9,7 +9,7 @@
  * the traffic. They begin with the migration that added them: a slot from
  * before has every request as not checked, which before verdicts it was.
  */
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { RequestId } from "../domain/RequestId.ts";
 
 /** The newest request from a source that failed verification. */
@@ -23,6 +23,14 @@ export const LastFailure = Schema.Struct({
   held: Schema.Boolean,
 });
 export type LastFailure = typeof LastFailure.Type;
+
+/**
+ * The most sources listed that routing does not name: only seen, because
+ * a webhook came from them in the span. Anybody may post to any
+ * well-formed source name, so the busiest are listed and the rest are
+ * only counted (`unlisted`): every source listed costs two reads.
+ */
+export const seenSourcesCap = 50;
 
 /**
  * The most held requests counted for a source. Past it a count says only
@@ -68,8 +76,14 @@ export class SourceVerdicts extends Schema.Class<SourceVerdicts>(
   from: Schema.DateTimeUtc,
   until: Schema.DateTimeUtc,
   /**
-   * One per source asked about or counted in the span, by name. A request
-   * whose path named no source is in none.
+   * One per source asked about, and per source counted in the span up to
+   * `seenSourcesCap` of those not asked about, the busiest first; by name.
+   * A request whose path named no source is in none.
    */
   sources: Schema.Array(SourceVerdictCounts),
+  /** Sources counted in the span and not listed, past the cap. */
+  unlisted: Schema.Int.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(0)),
+    Schema.withConstructorDefault(Effect.succeed(0)),
+  ),
 }) {}

@@ -252,13 +252,16 @@ by the provider's own event id, such as Stripe's `evt_...`.
 When a provider gives you a new secret but goes on signing with the old
 one for a while, set the new one and keep accepting the old. Once a
 source has a secret, its card offers **New signing secret** and **Keep
-accepting the old one?**: **No: stop accepting it now**, **For an hour**,
-**For a day**, or **For 7 days, the most**. Choose **Roll secret**.
-Meanwhile a webhook signed with either passes, and the card says until
-when the old one is accepted.
+accepting the old one?**: **No: accept only the new one**, **For an
+hour**, **For a day**, or **For 7 days, the most**. Choose **Roll
+secret**. Meanwhile a webhook signed with either passes, and the card says
+until when the old one is accepted.
 
 At most three secrets are accepted at once for a source, the current one
-and two before it.
+and two before it. A secret set with **No** (or `dh secrets set` without
+`--keep`) is the only one accepted from then on: every older one stops,
+one an earlier roll kept included, so a secret that leaked is gone at
+once.
 
 ## The tolerance
 
@@ -302,6 +305,14 @@ The result says what came of it, with the check step by step, and leads to
 the request. A test event is an ordinary webhook in every other way: it is
 listed under **Requests**, marked **Test**, and delivered to your app like
 any other. A source that does not verify is sent the sample unsigned.
+
+Every delivery of a test event carries `x-durablehooks-test: true`, and no
+other delivery does. Its provider signature is real, made with the
+source's own secret, and anyone who may send test events chose its body,
+so a handler in production that must not act on one (a payment, an email)
+refuses it or branches on that header. Trust the header once our
+signature has passed: a sender's own `x-durablehooks-*` headers are
+dropped (see [Signed deliveries](/docs/signed-deliveries#what-a-delivery-carries)).
 
 ## From the terminal
 

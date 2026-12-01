@@ -623,6 +623,48 @@ test(
 );
 
 test(
+  "routing in which a source's key is misspelt is refused, naming the key and the source, and the routing in force stays",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const { api, environmentId } = yield* setUpVerifying;
+    const before = yield* api.routing.get({ params: { environmentId } });
+    const apply = (sources: unknown) =>
+      HttpClient.execute(
+        HttpClientRequest.put(
+          `${apiUrl}/v1/environments/${environmentId}/routing`,
+        ).pipe(
+          HttpClientRequest.bodyJsonUnsafe({
+            sources,
+            destinations: {},
+            connections: [],
+          }),
+        ),
+      );
+
+    // A client that sends `verfiy` would otherwise apply a source that
+    // silently does not verify.
+    const misspelt = yield* apply({ stripe: { verfiy: "stripe" } });
+    expect(misspelt.status).toBe(400);
+    expect(yield* misspelt.json).toEqual({
+      _tag: "InvalidVerify",
+      source: "stripe",
+      message: '"verfiy" is not a key a source takes. It takes verify.',
+    });
+    // And a key inside verify that no form of it takes.
+    const inside = yield* apply({
+      stripe: { verify: { as: "stripe", tolerancSeconds: 600 } },
+    });
+    expect(inside.status).toBe(400);
+    expect(yield* inside.text).toContain("tolerancSeconds");
+
+    const after = yield* api.routing.get({ params: { environmentId } });
+    expect(after.version).toBe(before.version);
+    expect(after.definition.verifyOf(stripe)).toBe("stripe");
+  }),
+  timeout,
+);
+
+test(
   "a secret a source's scheme cannot use is refused when it is set, without saying what it was",
   Effect.gen(function* () {
     const { apiUrl } = yield* stack;
@@ -854,6 +896,8 @@ test(
     const [arrival] = yield* delivered(1);
     expect(arrival?.body).toBe(body);
     expect(arrival?.headers["x-durablehooks-verified"]).toBe("true");
+    // A real webhook's delivery is not said to be a test.
+    expect(arrival?.headers["x-durablehooks-test"]).toBeUndefined();
     expect(
       stripeVerifies(
         arrival?.headers["stripe-signature"] ?? "",
@@ -929,7 +973,7 @@ const fixtureBody =
   '{"id":"evt_test","object":"event","livemode":false,"type":"payment_intent.succeeded"}';
 
 test(
-  "a test event is signed with the source's own secret, verified, delivered, marked as a test, and its answer carries no signature",
+  "a test event is signed with the source's own secret, verified, delivered marked as a test, and its answer carries no signature",
   Effect.gen(function* () {
     const { api, environmentId, setSecret, delivered, read } =
       yield* setUpReceiving;
@@ -958,6 +1002,8 @@ test(
     expect(request.headers["user-agent"]).toContain("Stripe/1.0");
     const [arrival] = yield* delivered(1);
     expect(arrival?.body).toBe(fixtureBody);
+    // Its delivery says it is a test, so a handler can refuse it.
+    expect(arrival?.headers["x-durablehooks-test"]).toBe("true");
     expect(
       stripeVerifies(
         arrival?.headers["stripe-signature"] ?? "",

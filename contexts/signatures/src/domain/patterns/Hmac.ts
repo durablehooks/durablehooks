@@ -215,13 +215,13 @@ const decode = (encoding: Encoding, text: string) =>
 const encode = (encoding: Encoding, bytes: Uint8Array) =>
   encoding === "hex" ? Hex.encode(bytes) : Base64.encode(bytes);
 
-/** The signatures a header carries, decoded, or why it could not be read. */
 /**
  * The most signatures one header may carry. A provider sends one, or one
  * per secret while a secret is rolled.
  */
 export const maxSignatures = 8;
 
+/** The signatures a header carries, decoded, or why it could not be read. */
 const readSignatures = (
   value: string,
   at: SignatureAt,
@@ -262,9 +262,8 @@ const readSignatures = (
       candidates = [only.slice(prefix.length)];
     }
   }
-  // Each one is an HMAC of the whole body for every key, and the header is
-  // the sender's to write: more than a rolled secret could ever need is
-  // refused before any is made.
+  // The header is the sender's to write: more than a rolled secret could
+  // ever need is refused before anything is compared.
   if (candidates.length > maxSignatures) {
     return Result.fail(`it has more than ${maxSignatures} signatures`);
   }
@@ -431,16 +430,15 @@ const verify = Effect.fn("Hmac.verify")(function* (
   const mac = yield* Mac.Mac;
   const data = signedBytes(settings, read, request.body);
   const algorithm = algorithms[settings.algorithm];
+  // One HMAC of what is signed per key, compared with every signature
+  // given in constant time: the header is the sender's to write, so the
+  // work never grows with how many signatures it carries.
   let match: KeyLabel | undefined;
   for (const candidate of keys) {
     const macKey = yield* SharedSecret.macKey(algorithm, candidate);
-    for (const tag of signatures.success) {
-      if (yield* mac.verify(macKey, tag, data).pipe(Effect.orDie)) {
-        match = candidate.label;
-        break;
-      }
-    }
-    if (match !== undefined) {
+    const expected = yield* mac.sign(macKey, data).pipe(Effect.orDie);
+    if (signatures.success.some((tag) => Mac.timingSafeEqual(expected, tag))) {
+      match = candidate.label;
       break;
     }
   }

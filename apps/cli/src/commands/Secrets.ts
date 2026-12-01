@@ -62,7 +62,7 @@ const fromEnvFlag = Flag.String("from-env").pipe(
 
 const keepFlag = Flag.String("keep").pipe(
   Flag.withDescription(
-    "Keep the old secret accepted this long beside the new one, such as 24h or 7d (7d at most)",
+    "Keep the old secret accepted this long beside the new one, such as 24h or 7d (7d at most). Without it, the new one is the only one: every older secret, one an earlier --keep kept included, stops being accepted",
   ),
   Flag.optional,
 );
@@ -128,7 +128,7 @@ const set = Command.make(
   }, sessionEnded),
 ).pipe(
   Command.withDescription(
-    "Set a source's secret, asked for without echo. With --keep, the old one stays accepted that long",
+    "Set a source's secret, asked for without echo. With --keep, the old one stays accepted that long; without it, the new one is the only one accepted",
   ),
 );
 
@@ -177,7 +177,7 @@ const roll = Command.make(
   }, sessionEnded),
 ).pipe(
   Command.withDescription(
-    "Roll a source's secret (asked for as set asks), or with --destination make a destination's new one and print it. --keep keeps the old one that long",
+    "Roll a source's secret (asked for as set asks), or with --destination make a destination's new one and print it. --keep keeps the old one that long; without it, the new one is the only one accepted",
   ),
 );
 

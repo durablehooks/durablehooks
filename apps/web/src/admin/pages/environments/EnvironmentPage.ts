@@ -1032,6 +1032,13 @@ export const EnvironmentPageNoDeps = Html.component({
                 TableBody(h).children(overview.sources.map(sourceRow)),
               ),
             ),
+            overview.unlisted > 0 &&
+              h.p
+                .attr("data-slot", "unlisted-sources")
+                .class(cn("mt-2 text-xs text-muted-foreground"))
+                .children(
+                  `And ${Format.count(overview.unlisted)} more ${overview.unlisted === 1 ? "source" : "sources"} webhooks came from in the last day, quieter than these.`,
+                ),
           ];
     };
 

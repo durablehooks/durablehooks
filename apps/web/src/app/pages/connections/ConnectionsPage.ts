@@ -60,9 +60,10 @@ const bare = (address: string): string => address.replace(/^https?:\/\//, "");
 
 /**
  * What a destination's deliveries carry, besides the request as it
- * arrived: our signature always, whether it was verified when its source
- * checks, and a provider's signature made fresh for each source that
- * verifies with one that goes stale.
+ * arrived: our signature (never in place of a sender's own `webhook-*`),
+ * whether it was verified when its source checks, a provider's signature
+ * made fresh for each source that verifies with one that goes stale, and
+ * the mark on a test event's.
  */
 export const carries = (
   sources: ReadonlyArray<SourceOverview>,
@@ -70,7 +71,7 @@ export const carries = (
   const verifying = sources.filter((source) => source.verify !== null);
   const fresh = verifying.filter((source) => source.verify?.goesStale === true);
   return [
-    "webhook-id, webhook-timestamp and webhook-signature: our signature, with this destination's secret.",
+    "webhook-id, webhook-timestamp and webhook-signature: our signature, with this destination's secret. A sender's own webhook-* headers that are not Standard Webhooks' go as sent instead, without ours.",
     ...(verifying.length === 0
       ? []
       : [
@@ -80,6 +81,7 @@ export const carries = (
       (source) =>
         `A fresh ${source.verify?.preset?.title ?? source.verify?.scheme ?? ""} signature on what ${source.name} verified, made with ${source.name}'s own secret at every attempt.`,
     ),
+    "x-durablehooks-test: true on a test event's deliveries, and on no other.",
   ];
 };
 
@@ -271,6 +273,10 @@ export const ConnectionsPageNoDeps = Html.component({
         );
     };
 
+    /** Sources only seen, past the fifty busiest the overview lists. */
+    const unlistedSources = (count: number) =>
+      `And ${Format.count(count)} more ${count === 1 ? "source" : "sources"} webhooks came from in the last day, quieter than these.`;
+
     const sourcesSection = (overview: SourcesOverview) =>
       Section(h)
         .attr("data-slot", "sources")
@@ -288,6 +294,11 @@ export const ConnectionsPageNoDeps = Html.component({
                 })
               : overview.sources.map(sourceRow),
           ),
+          overview.unlisted > 0 &&
+            h.p
+              .attr("data-slot", "unlisted-sources")
+              .class(cn("mt-2 text-xs text-muted-foreground"))
+              .children(unlistedSources(overview.unlisted)),
         );
 
     // Destinations.

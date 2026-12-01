@@ -19,6 +19,7 @@ import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { RequestRepository } from "./RequestRepository.ts";
 import {
   heldCountCap,
+  seenSourcesCap,
   type SourceVerdictCounts,
   SourceVerdicts,
 } from "./SourceVerdicts.ts";
@@ -40,8 +41,10 @@ export class ActivityOverview extends Context.Service<
      * (`verdictsWindow`), when each last failed, and how many of each
      * source's requests are held now. One entry per source
      * named in `sources` (what the caller knows of, whether or not
-     * anything came from it) and per source anything came from in the
-     * day, by name.
+     * anything came from it), and per source anything came from in the
+     * day up to `seenSourcesCap` of the rest, the busiest first, by name;
+     * how many more there are is `unlisted`. Each entry is two reads, so
+     * names a sender chose cost no more than the cap.
      */
     readonly verdicts: (
       sources: ReadonlyArray<string>,
@@ -180,9 +183,24 @@ export class ActivityOverview extends Context.Service<
             unchecked: 0,
           });
         }
-        for (const row of counted) {
-          // A request whose path named no source is no source's.
-          if (row.source !== null) {
+        const asked = new Set(named);
+        // A request whose path named no source is no source's.
+        const seen = counted.flatMap((row) =>
+          row.source === null ? [] : [{ ...row, source: row.source }],
+        );
+        const others = seen
+          .filter((row) => !asked.has(row.source))
+          .sort(
+            (a, b) =>
+              b.received - a.received ||
+              (a.source < b.source ? -1 : a.source > b.source ? 1 : 0),
+          );
+        const listed = new Set([
+          ...asked,
+          ...others.slice(0, seenSourcesCap).map((row) => row.source),
+        ]);
+        for (const row of seen) {
+          if (listed.has(row.source)) {
             bySource.set(row.source, {
               source: row.source,
               received: row.received,
@@ -215,7 +233,12 @@ export class ActivityOverview extends Context.Service<
               };
             }),
         );
-        return new SourceVerdicts({ from, until, sources });
+        return new SourceVerdicts({
+          from,
+          until,
+          sources,
+          unlisted: Math.max(0, others.length - seenSourcesCap),
+        });
       });
 
       return ActivityOverview.of({ over, verdicts });

@@ -11,6 +11,12 @@
  * `webhook-*`, a provider's made fresh for a request that was verified,
  * and `x-durablehooks-verified`. A provider's header is otherwise still
  * the one the sender sent.
+ *
+ * A test event's deliveries say so (`x-durablehooks-test: true`): its body
+ * was chosen by whoever sent it, and its provider signature is made with
+ * the real secret, so a handler needs a way to refuse it or branch on it.
+ * No other delivery carries the header, and a sender's is dropped with
+ * every `x-durablehooks-*`.
  */
 import type { DeliveryId } from "./DeliveryId.ts";
 import type { Headers } from "./ReceivedRequest.ts";
@@ -53,6 +59,8 @@ export const deliveryIdHeader = "x-durablehooks-delivery-id";
  * (which delivery at least once allows) by it.
  */
 export const attemptHeader = "x-durablehooks-attempt";
+/** `true` on every delivery of a test event, absent on any other. */
+export const testHeader = "x-durablehooks-test";
 
 export const forwardedHeaders = (
   received: Headers,
@@ -60,6 +68,8 @@ export const forwardedHeaders = (
     readonly requestId: RequestId;
     readonly deliveryId: DeliveryId;
     readonly attempt: number;
+    /** Whether the request is a test event. */
+    readonly test: boolean;
   },
 ): Headers => {
   const headers: Record<string, string> = {};
@@ -71,5 +81,8 @@ export const forwardedHeaders = (
   headers[requestIdHeader] = ids.requestId;
   headers[deliveryIdHeader] = ids.deliveryId;
   headers[attemptHeader] = String(ids.attempt);
+  if (ids.test) {
+    headers[testHeader] = "true";
+  }
   return headers;
 };

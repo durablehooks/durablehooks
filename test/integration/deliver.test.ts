@@ -1016,3 +1016,29 @@ test(
   }),
   timeout,
 );
+
+test(
+  "a sender's own webhook-signature that is not Standard Webhooks arrives byte for byte, with none of ours",
+  Effect.gen(function* () {
+    // A source with no `sources` at all: nothing set up.
+    const { post, settled } = yield* setUp((base) => ({ app: `${base}/ok` }));
+    const body = '{"event":"order.paid"}';
+    const theirs = createHmac("sha256", "the sender's own secret")
+      .update(body)
+      .digest("hex");
+
+    const received = yield* post("/stripe", new TextEncoder().encode(body), {
+      "webhook-signature": theirs,
+    });
+    const [deliveryId] = received.deliveries;
+    if (deliveryId === undefined) throw new Error("no delivery was created");
+    expect((yield* settled(deliveryId)).delivery.status).toBe("delivered");
+
+    const [arrived] = arrivalsOf(deliveryId);
+    if (arrived === undefined) throw new Error("the delivery did not arrive");
+    expect(arrived.headers["webhook-signature"]).toBe(theirs);
+    expect(arrived.headers["webhook-id"]).toBeUndefined();
+    expect(arrived.headers["webhook-timestamp"]).toBeUndefined();
+  }),
+  timeout,
+);

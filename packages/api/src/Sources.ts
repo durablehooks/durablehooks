@@ -158,8 +158,19 @@ export class SourcesOverview extends Schema.Class<SourcesOverview>(
   /** The span `counts` cover: the last day, in whole hours. */
   from: Schema.DateTimeUtc,
   until: Schema.DateTimeUtc,
-  /** By name. */
+  /**
+   * By name: every source routing names, and those a webhook came from in
+   * the day up to fifty more, the busiest first.
+   */
   sources: Schema.Array(SourceOverview),
+  /**
+   * How many more sources a webhook came from in the day than are listed.
+   * Read as 0 from a server before it.
+   */
+  unlisted: Schema.Int.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(0)),
+    Schema.withConstructorDefault(Effect.succeed(0)),
+  ),
 }) {}
 
 /** Every source routing names: in `sources`, or in a connection. */
@@ -238,6 +249,7 @@ export const overviewOf = (input: {
   return new SourcesOverview({
     from: input.verdicts.from,
     until: input.verdicts.until,
+    unlisted: input.verdicts.unlisted,
     sources: names.map((name) => {
       const scheme = input.schemes.get(name);
       const secret = secrets.get(name);

@@ -9,8 +9,9 @@ webhooks to one destination, a URL of your app.
 ## The Connections screen
 
 **Connections** shows the routing in three sections, with when it was last
-applied: **Sources**, each source the routing names or a webhook came from
-in the last day, with the address it is sent to and how it is
+applied: **Sources**, each source the routing names and the fifty busiest
+others a webhook came from in the last day (a line under them says how
+many more there were), with the address it is sent to and how it is
 [verified](/docs/verifying-signatures); **Destinations**, each with its
 URL and its [signing secret](/docs/signed-deliveries); and
 **Connections**, which source goes to which destination. Before any

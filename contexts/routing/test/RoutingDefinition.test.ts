@@ -9,6 +9,7 @@ import { DestinationName, SourceName, sourceOf } from "../src/domain/Names.ts";
 import {
   defaultTimeoutSeconds,
   RoutingDefinition,
+  unknownKeys,
 } from "../src/domain/RoutingDefinition.ts";
 
 const decode = Schema.decodeUnknownSync(RoutingDefinition);
@@ -320,6 +321,52 @@ describe("sources", () => {
     expect(read.verifyOf(stripe)).toBeUndefined();
     expect(read.sourceNames).toEqual([]);
     expect(Schema.encodeSync(json)(read)).toEqual(stored);
+  });
+});
+
+describe("unknownKeys", () => {
+  test("a source's misspelt key is kept, not dropped, so whoever applies routing can refuse it", () => {
+    const routing = decode({
+      sources: { stripe: { verfiy: "stripe" } },
+      destinations: {},
+      connections: [],
+    });
+
+    expect(routing.verifyOf(stripe)).toBeUndefined();
+    expect(unknownKeys(routing).map((each) => each.message)).toEqual([
+      'sources.stripe: "verfiy" is not a key a source takes. It takes verify.',
+    ]);
+  });
+
+  test("names every key routing does not take, where it is, and what is taken there", () => {
+    const found = unknownKeys({
+      source: { stripe: { verify: "stripe" } },
+      destinations: {
+        app: { url: "http://localhost:3000", timeoutSecond: 5 },
+      },
+      connections: [{ source: "stripe", destination: "app", via: "listen" }],
+      sources: { github: { verify: "github", mode: "report" } },
+    });
+
+    expect(found.map((each) => each.message)).toEqual([
+      '"source" is not a key routing takes. It takes destinations, connections, sources.',
+      'destinations.app: "timeoutSecond" is not a key a destination takes. It takes url, timeoutSeconds, via.',
+      'connections[0]: "via" is not a key a connection takes. It takes source, destination.',
+      'sources.github: "mode" is not a key a source takes. It takes verify.',
+    ]);
+  });
+
+  test("finds none in routing written as it should be, nor in routing read back", () => {
+    const written = {
+      sources: { stripe: { verify: { as: "stripe", mode: "report" } } },
+      destinations: {
+        app: { url: "http://localhost:3000", timeoutSeconds: 5, via: "listen" },
+      },
+      connections: [{ source: "stripe", destination: "app" }],
+    };
+    expect(unknownKeys(written)).toEqual([]);
+    expect(unknownKeys(decode(written))).toEqual([]);
+    expect(unknownKeys(definition)).toEqual([]);
   });
 });
 

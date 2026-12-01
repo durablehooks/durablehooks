@@ -5,6 +5,7 @@
  * events, checking held requests again), Connections' three sections and
  * a destination's signing secret, and the Overview's figure and banners.
  */
+import { SourcesOverview } from "@durablehooks/api/Sources";
 import { describe, expect } from "bun:test";
 import { RequestListEntry } from "@durablehooks/api/Verdicts";
 import { it } from "@durablehooks/testing/it";
@@ -918,6 +919,26 @@ describe("Connections, in three sections", () => {
       ingest,
       local: false,
     });
+
+  it.effect(
+    "says in one line how many more sources webhooks came from than are listed",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("routing", routing())
+          .loaded(
+            "sources",
+            new SourcesOverview({
+              ...sources(source("stripe", { verify: "stripe" })),
+              unlisted: 1,
+            }),
+          )
+          .loaded("secrets", []);
+        s.expect(Locator.attr("data-slot", "unlisted-sources")).toHaveText(
+          "And 1 more source webhooks came from in the last day, quieter than these.",
+        );
+      }),
+  );
 
   it.effect(
     "sources, destinations and connections, each source leading to its own screen",

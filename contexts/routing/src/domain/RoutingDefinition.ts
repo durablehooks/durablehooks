@@ -80,14 +80,22 @@ export class Destination extends Schema.Class<Destination>(
   via: Schema.optionalKey(Schema.Literal("listen")),
 }) {}
 
+/** The keys a source takes. */
+const sourceFields = { verify: Schema.optionalKey(Schema.Json) };
+
 /**
  * What is said of a source. Only how it is verified, for now, and that
  * kept as written: a preset's name, or an object (`{ as: "stripe", mode:
  * "report" }`). Absent: its webhooks are not verified.
+ *
+ * Any other key is kept too, as JSON, rather than dropped: a misspelt
+ * `verfiy` dropped here would be a source that silently does not verify.
+ * Whoever applies routing refuses a key a source does not take, naming it
+ * (`unknownKeys`), so none is ever stored.
  */
-export const Source = Schema.Struct({
-  verify: Schema.optionalKey(Schema.Json),
-});
+export const Source = Schema.StructWithRest(Schema.Struct(sourceFields), [
+  Schema.Record(Schema.String, Schema.Json),
+]);
 export type Source = typeof Source.Type;
 
 /** Webhooks from `source` are sent to `destination`. */
@@ -122,6 +130,82 @@ const RoutingFields = Schema.Struct({
    */
   sources: Schema.optionalKey(Schema.Record(Schema.String, Source)),
 });
+
+/** The keys each part of routing takes, as a config file writes it. */
+const known = {
+  routing: Object.keys(RoutingFields.fields),
+  destination: Object.keys(Destination.fields),
+  connection: Object.keys(Connection.fields),
+  source: Object.keys(sourceFields),
+} as const;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** One key routing does not take, where it is, and what is taken there. */
+export interface UnknownKey {
+  /** Where it is, as a config file writes it: `sources.stripe`. Empty at the top. */
+  readonly at: string;
+  readonly key: string;
+  /** Which part of routing it is in: a source, a destination, a connection. */
+  readonly part: keyof typeof known;
+  readonly known: ReadonlyArray<string>;
+  /** Which key, and the keys there are, without where. */
+  readonly problem: string;
+  /** Said whole: where, which key, and the keys there are. */
+  readonly message: string;
+}
+
+const unknownIn = (
+  value: unknown,
+  part: keyof typeof known,
+  at: string,
+): ReadonlyArray<UnknownKey> => {
+  if (!isObject(value)) {
+    return [];
+  }
+  const taken = known[part];
+  const where = at === "" ? "" : `${at}: `;
+  const which = part === "routing" ? "routing" : `a ${part}`;
+  return Object.keys(value)
+    .filter((key) => !taken.includes(key))
+    .map((key) => {
+      const problem = `"${key}" is not a key ${which} takes. It takes ${taken.join(", ")}.`;
+      return { at, key, part, known: taken, problem, message: where + problem };
+    });
+};
+
+/**
+ * Every key in routing, as written, that routing does not take: at the
+ * top, in a destination, a connection or a source. A Schema drops a key
+ * it does not know, and a misspelt one (`verfiy`, `timeoutSecond`,
+ * `source` for `sources`) would be a setting silently not applied, so a
+ * config file is refused for any (`dh apply`), and routing to apply for
+ * one in a source wherever it is applied (`sources` keeps them, the rest
+ * never reach the server). What is inside `verify` is the signatures
+ * context's to check.
+ */
+export const unknownKeys = (input: unknown): ReadonlyArray<UnknownKey> => {
+  if (!isObject(input)) {
+    return [];
+  }
+  const entries = (value: unknown) =>
+    isObject(value) ? Object.entries(value) : [];
+  return [
+    ...unknownIn(input, "routing", ""),
+    ...entries(input["destinations"]).flatMap(([name, destination]) =>
+      unknownIn(destination, "destination", `destinations.${name}`),
+    ),
+    ...(Array.isArray(input["connections"])
+      ? input["connections"].flatMap((connection: unknown, index) =>
+          unknownIn(connection, "connection", `connections[${index}]`),
+        )
+      : []),
+    ...entries(input["sources"]).flatMap(([name, source]) =>
+      unknownIn(source, "source", `sources.${name}`),
+    ),
+  ];
+};
 
 const isDestinationName = Schema.is(DestinationName);
 const isSourceName = Schema.is(SourceName);

@@ -88,7 +88,7 @@ import { UserId } from "@durablehooks/tenancy/domain/UserId";
 import { WorkspaceId } from "@durablehooks/tenancy/domain/Workspace";
 import { Grain } from "@durablehooks/usage/domain/UsageRange";
 import { UsageWindow } from "@durablehooks/usage/domain/UsageWindow";
-import { Context, Schema, SchemaTransformation } from "effect";
+import { Context, Effect, Schema, SchemaTransformation } from "effect";
 import {
   HttpApi,
   HttpApiEndpoint,
@@ -356,8 +356,16 @@ export class OperatorSources extends Schema.Class<OperatorSources>(
   /** The span `counts` cover: the last day, in whole hours. */
   from: Schema.DateTimeUtc,
   until: Schema.DateTimeUtc,
-  /** By name. */
+  /**
+   * By name: every source routing names, and those a webhook came from in
+   * the day up to fifty more, the busiest first.
+   */
   sources: Schema.Array(OperatorSource),
+  /** How many more a webhook came from in the day than are listed. */
+  unlisted: Schema.Int.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(0)),
+    Schema.withConstructorDefault(Effect.succeed(0)),
+  ),
 }) {}
 
 /**

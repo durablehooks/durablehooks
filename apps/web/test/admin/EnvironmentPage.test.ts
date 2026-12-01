@@ -1017,6 +1017,21 @@ describe("EnvironmentPage", () => {
           // Never the secret, nor any of it: the API gives no more.
           s.expect(Locator.text("whsec_")).toBeAbsent();
           s.expect(Locator.text("secret ending")).toBeAbsent();
+          s.expect(Locator.attr("data-slot", "unlisted-sources")).toBeAbsent();
+        }),
+    );
+
+    it.effect(
+      "says in one line how many more sources webhooks came from than are listed",
+      () =>
+        Effect.gen(function* () {
+          const s = yield* open(operatorEnvironment(), {
+            sources: operatorSources([operatorSource()], 12),
+          });
+
+          s.expect(Locator.attr("data-slot", "unlisted-sources")).toHaveText(
+            "And 12 more sources webhooks came from in the last day, quieter than these.",
+          );
         }),
     );
 

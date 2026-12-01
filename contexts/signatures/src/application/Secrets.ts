@@ -3,8 +3,9 @@
  *
  * - A **source's** secret is a provider's: a person sets it, and it is
  *   never shown again, only its last four characters. Setting one where
- *   one is set replaces it; with a time to keep the old one, it is a roll,
- *   and the old one stays accepted beside it until then.
+ *   one is set replaces it, and every previous one an earlier roll kept:
+ *   it is then the only one. With a time to keep the old one, it is a
+ *   roll, and the old one stays accepted beside it until then.
  * - A **destination's** secret is ours: made the first time it is needed
  *   (a reveal now, a delivery handed out once deliveries are signed), and
  *   kept by the destination's name for good, so a destination taken out of
@@ -106,7 +107,9 @@ export class Secrets extends Context.Service<
     /**
      * Sets a source's secret. With `keepPreviousSeconds` above 0 it is a
      * roll: the current one stays accepted that long beside the new one.
-     * Answers the source's secrets as they now are.
+     * At 0 the new one is the only one: every other, previous ones kept
+     * by an earlier roll included, is no longer accepted. Answers the
+     * source's secrets as they now are.
      */
     readonly setSource: (
       input: Setting & {
@@ -133,7 +136,8 @@ export class Secrets extends Context.Service<
 
     /**
      * Gives a destination a new secret, keeping the current one accepted
-     * for `keepPreviousSeconds` (none at 0). Answers the new one.
+     * for `keepPreviousSeconds`. At 0 the new one is the only one, as for
+     * a source. Answers the new one.
      */
     readonly rollDestination: (
       input: Setting & { readonly keepPreviousSeconds: number },
@@ -228,7 +232,8 @@ export class Secrets extends Context.Service<
         );
         const keeping =
           current !== undefined && options.keepPreviousSeconds > 0;
-        if (1 + previous.length + (keeping ? 1 : 0) > maxInForce) {
+        // Keeping nothing leaves the new one alone, so it is never refused.
+        if (keeping && 1 + previous.length + 1 > maxInForce) {
           const ends = Arr.sort(
             previous.flatMap((stored) =>
               stored.record.acceptedUntil === null

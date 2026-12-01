@@ -8,8 +8,11 @@
  * "Where a source's `verify` is kept"). This contract may import both, so
  * it is where the two are put together, three ways:
  *
- * - `refusedVerify`, the API Worker's check of routing to apply: the first
- *   source whose `verify` the registry refuses, as `InvalidVerify`, which
+ * - `refusedVerify`, the API Worker's check of routing to apply, and the
+ *   object's: the first source that says something a source does not take
+ *   (a misspelt `verfiy`, kept by `RoutingDefinition` so it can be refused
+ *   here), or whose `verify` the registry refuses, a key no form of it
+ *   takes included, as `InvalidVerify`, which
  *   the API answers 400 with a body that names the source and says what
  *   is wrong in the registry's words. The apply endpoint takes a plain
  *   `RoutingDefinition`, so that this is what every client is told: a
@@ -26,65 +29,114 @@
  */
 import { AppliedRouting } from "@durablehooks/routing/domain/AppliedRouting";
 import { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
-import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
+import {
+  RoutingDefinition,
+  unknownKeys,
+} from "@durablehooks/routing/domain/RoutingDefinition";
 import * as Presets from "@durablehooks/signatures/domain/Presets";
-import { Option, Result, Schema } from "effect";
+import { Option, Result, Schema, type SchemaIssue } from "effect";
 
-const decodeVerify = Schema.decodeUnknownResult(Presets.Verify);
+/**
+ * `verify` read as routing to apply is read: a key no form takes is
+ * refused (`toleranceSecond`), where the default would drop it and the
+ * setting would silently not apply. Routing in force is read with the
+ * default, so what was stored before this was checked still reads.
+ */
+const decodeVerifyToApply = Schema.decodeUnknownResult(Presets.Verify, {
+  onExcessProperty: "error",
+});
+const decodeVerifyInForce = Schema.decodeUnknownResult(Presets.Verify);
 
-/** Each source whose `verify` the registry refuses, at its path. */
-const verifyIssues = (
+/** What is wrong with each source of a definition: an issue at its path. */
+interface Refusal {
+  readonly source: string;
+  readonly path: ReadonlyArray<PropertyKey>;
+  readonly issue: string | SchemaIssue.Issue;
+  readonly message: string;
+}
+
+/**
+ * Each source that says something routing does not take (a key a source
+ * does not take, such as `verfiy`), or whose `verify` the registry
+ * refuses, in order. `toApply` reads `verify` strictly.
+ */
+const refusals = (
   definition: RoutingDefinition,
-  at: ReadonlyArray<PropertyKey>,
-): ReadonlyArray<Schema.FilterIssue> =>
-  definition.sourceNames.flatMap((source) => {
+  toApply: boolean,
+): ReadonlyArray<Refusal> => {
+  const unknown = toApply
+    ? unknownKeys(definition).flatMap((found) =>
+        found.part === "source"
+          ? [
+              {
+                source: found.at.slice("sources.".length),
+                path: ["sources", found.at.slice("sources.".length), found.key],
+                issue: found.problem,
+                message: found.problem,
+              },
+            ]
+          : [],
+      )
+    : [];
+  const decode = toApply ? decodeVerifyToApply : decodeVerifyInForce;
+  const verifies = definition.sourceNames.flatMap((source) => {
     const verify = definition.verifyOf(source);
     if (verify === undefined) {
       return [];
     }
-    const decoded = decodeVerify(verify);
+    const decoded = decode(verify);
     return Result.isSuccess(decoded)
       ? []
       : [
           {
-            path: [...at, "sources", source, "verify"],
+            source,
+            path: ["sources", source, "verify"],
             issue: decoded.failure.issue,
+            message: decoded.failure.message,
           },
         ];
   });
+  return [...unknown, ...verifies];
+};
 
-/** A routing definition whose every source's `verify` the registry accepts. */
+const issuesOf = (
+  found: ReadonlyArray<Refusal>,
+  at: ReadonlyArray<PropertyKey>,
+): ReadonlyArray<Schema.FilterIssue> =>
+  found.map((refusal) => ({
+    path: [...at, ...refusal.path],
+    issue: refusal.issue,
+  }));
+
+/**
+ * A routing definition to apply whose every source says only what a
+ * source takes, and whose every `verify` the registry accepts.
+ */
 export const CheckedRoutingDefinition = RoutingDefinition.check(
   Schema.makeFilter((definition: RoutingDefinition) =>
-    verifyIssues(definition, []),
+    issuesOf(refusals(definition, true), []),
   ),
 );
 
-/** Routing in force, as `CheckedRoutingDefinition` checks its definition. */
+/** Routing in force, its every `verify` read as it was stored. */
 export const CheckedAppliedRouting = AppliedRouting.check(
   Schema.makeFilter((applied: AppliedRouting) =>
-    verifyIssues(applied.definition, ["definition"]),
+    issuesOf(refusals(applied.definition, false), ["definition"]),
   ),
 );
 
 /**
- * The first source in a definition whose `verify` the registry refuses,
- * named, with what is wrong; `None` when every one reads.
+ * The first source in a definition to apply that says what a source does
+ * not take, or whose `verify` the registry refuses, named, with what is
+ * wrong; `None` when every one reads.
  */
 export const refusedVerify = (
   definition: RoutingDefinition,
-): Option.Option<InvalidVerify> =>
-  Option.firstSomeOf(
-    definition.sourceNames.map((source) => {
-      const verify = definition.verifyOf(source);
-      if (verify === undefined) {
-        return Option.none();
-      }
-      const decoded = decodeVerify(verify);
-      return Result.isSuccess(decoded)
-        ? Option.none()
-        : Option.some(
-            new InvalidVerify({ source, message: decoded.failure.message }),
-          );
-    }),
-  );
+): Option.Option<InvalidVerify> => {
+  const [first] = refusals(definition, true);
+  return first === undefined
+    ? Option.none()
+    : Option.some(
+        new InvalidVerify({ source: first.source, message: first.message }),
+      );
+};

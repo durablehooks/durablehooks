@@ -318,6 +318,11 @@ export const TestEventSectionNoDeps = Html.component({
                   ? "A small sample event, signed with this source's own secret as its scheme signs, and received as any webhook, marked as a test."
                   : `One of ${verify?.preset?.title ?? provider}'s events, built with fresh identifiers, signed with this source's own secret as ${verify?.preset?.title ?? provider} signs, and received as any webhook, marked as a test. Nothing needs setting up at ${verify?.preset?.title ?? provider}.`,
             ),
+          h.p
+            .class(cn("mt-1.5 max-w-2xl text-muted-foreground"))
+            .children(
+              "Its deliveries carry x-durablehooks-test: true, so your code can refuse it or treat it apart.",
+            ),
           h.form
             .attr("data-slot", "test-event-form")
             .class(cn("mt-4 flex flex-col gap-4"))

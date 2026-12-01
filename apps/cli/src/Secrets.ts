@@ -239,5 +239,5 @@ export const rolledDestination = (
   now: DateTime.Utc,
 ): string =>
   keptSeconds === 0
-    ? `${destination} has a new signing secret. The old one is no longer in force.`
+    ? `${destination} has a new signing secret, and it is the only one: no older one is in force.`
     : `${destination} has a new signing secret. The old one stays in force beside it until ${at(DateTime.addDuration(now, Duration.seconds(keptSeconds)))}.`;

@@ -243,7 +243,7 @@ export const DestinationSecretNoDeps = Html.component({
             .children(
               model.shown.rolled
                 ? model.shown.keptUntil === null
-                  ? `${destination} has a new signing secret. The old one is no longer in force: put this one where your code reads it now.`
+                  ? `${destination} has a new signing secret, and it is the only one in force: put it where your code reads it now.`
                   : `${destination} has a new signing secret. The old one stays in force beside it until ${Format.moment(model.shown.keptUntil)}: deliveries carry both signatures until then.`
                 : `${destination}'s signing secret. Keep it where your code reads it, never in the code itself.`,
             ),

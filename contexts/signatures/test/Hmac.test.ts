@@ -5,9 +5,11 @@
  * fails, the timestamp's tolerance both ways, several signatures and
  * previous keys, and `sign` round-tripping with `verify`.
  */
+import { createHmac } from "node:crypto";
 import { describe, expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
-import { Effect, Result } from "effect";
+import { Effect, Layer, Result } from "effect";
+import { Mac, SecureRandom } from "effect/crypto";
 import * as SigningSecret from "../src/domain/SigningSecret.ts";
 import {
   atSeconds,
@@ -643,6 +645,30 @@ describe("Standard Webhooks and Svix", () => {
     );
   }
 
+  it.effect(
+    "an id with a space or a non-ASCII character is read as sent, verifies, and is signed again as read",
+    () =>
+      Effect.gen(function* () {
+        for (const odd of ["msg 2abc", "msg_é"]) {
+          const signature = `v1,${nodeHmac("sha256", whsecBytes(secret), `${odd}.${t}.${body}`, "base64")}`;
+          const request = {
+            headers: {
+              "webhook-id": odd,
+              "webhook-timestamp": String(t),
+              "webhook-signature": signature,
+            },
+            body,
+          };
+          const keys = keysOf(standard, secret);
+          const checked = yield* check(standard, request, keys, atSeconds(t));
+          expect(outcome(checked)).toBe("Verified");
+          const headers = yield* sign(standard, request, keys, atSeconds(t));
+          expect(headers["webhook-id"]).toBe(odd);
+          expect(headers["webhook-signature"]).toBe(signature);
+        }
+      }),
+  );
+
   it.effect("refuses a secret that is not base64 after whsec_", () =>
     Effect.sync(() => {
       const key = standard.key(
@@ -696,5 +722,41 @@ describe("an HMAC written out", () => {
         expect(outcome(checked)).toBe("Verified");
       }
     }),
+  );
+});
+
+describe("the work an unauthenticated request can ask for", () => {
+  it.effect(
+    "eight signatures against three keys: one HMAC of the body per key",
+    () =>
+      Effect.gen(function* () {
+        let hmacs = 0;
+        const counting = Mac.layerWebCryptoWith({
+          hmac: (hash, key, data) => {
+            hmacs++;
+            return new Uint8Array(
+              createHmac(hash.replace("-", "").toLowerCase(), key)
+                .update(data)
+                .digest(),
+            );
+          },
+        }).pipe(Layer.provideMerge(SecureRandom.layerWebCrypto));
+        const forged = Array.from(
+          { length: 8 },
+          (_, index) => `v1=${String(index).repeat(64)}`,
+        ).join(",");
+        const checked = yield* stripe
+          .verify(
+            {
+              headers: { "stripe-signature": `t=${t},${forged}` },
+              body: new TextEncoder().encode(body),
+            },
+            keysOf(stripe, stripeSecret, previousStripeSecret, "a third"),
+            atSeconds(t),
+          )
+          .pipe(Effect.provide(counting));
+        expect(outcome(checked)).toBe("NoMatch");
+        expect(hmacs).toBe(3);
+      }),
   );
 });

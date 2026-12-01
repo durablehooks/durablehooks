@@ -120,6 +120,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Drizzle from "@alchemy.run/drizzle/Cloudflare";
 import * as Sources from "@durablehooks/api/Sources";
+import { refusedVerify } from "@durablehooks/api/SourcesVerify";
 import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOverview";
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
@@ -383,19 +384,17 @@ const deliveryTarget = (target: Target) => ({
 });
 
 /**
- * Every source's `verify` in a definition about to be applied, read with
- * the registry: the first one it refuses, naming the source.
+ * Every source in a definition about to be applied, checked as the API
+ * checks it (`refusedVerify`): the first that says what a source does not
+ * take, or whose `verify` the registry refuses, naming the source.
  */
-const checkSources = (definition: RoutingDefinition) =>
-  Effect.forEach(
-    definition.sourceNames,
-    (source): Effect.Effect<void, InvalidVerify> =>
-      Result.match(schemeOf(source, definition.verifyOf(source)), {
-        onSuccess: () => Effect.void,
-        onFailure: Effect.fail,
-      }),
-    { discard: true },
-  );
+const checkSources = (
+  definition: RoutingDefinition,
+): Effect.Effect<void, InvalidVerify> =>
+  Option.match(refusedVerify(definition), {
+    onSome: Effect.fail,
+    onNone: () => Effect.void,
+  });
 
 /**
  * How a source is verified under the routing in force, or `undefined` when
