@@ -9,12 +9,14 @@
  */
 import { describe, expect } from "bun:test";
 import { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
+import { SecretRepository } from "@durablehooks/signatures/application/SecretRepository";
 import { Secrets } from "@durablehooks/signatures/application/Secrets";
+import { SecretRecord } from "@durablehooks/signatures/domain/SecretRecord";
 import { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
 import * as SigningSecret from "@durablehooks/signatures/domain/SigningSecret";
 import { it } from "@durablehooks/testing/it";
 import { asc, eq } from "drizzle-orm";
-import { DateTime, Effect, Redacted, Ref, Schema } from "effect";
+import { DateTime, Effect, Option, Redacted, Ref, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { Database } from "../src/Database.ts";
 import { changeLog, secrets as secretsTable } from "../src/schema.ts";
@@ -497,6 +499,51 @@ describe("Secrets", () => {
           _tag: "SecretRolled",
           previousUntil: null,
         });
+      }).pipe(Effect.provide(SecretsTestLayer)),
+  );
+
+  it.effect(
+    "a change drops only the rows it compared: one stored again under a reused version refuses it, and nothing is written",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        const repository = yield* SecretRepository;
+        yield* setStripe(stripe);
+        yield* setStripe(stripeNext, hour);
+        const at = DateTime.makeUnsafe(start);
+        const read = yield* repository.read("source", "stripe", at);
+        const [current, previous] = read.inForce;
+
+        // Meanwhile every secret of the name is removed and set again, so
+        // the versions read are used again, by rows sealed anew.
+        yield* repository.remove("source", "stripe", []);
+        yield* setStripe(stripe);
+        yield* setStripe(stripeNext, hour);
+        const before = yield* rowsOf("stripe");
+        const logBefore = (yield* logged).length;
+
+        // A change made over the first read, dropping its version 1: the
+        // newest version is 2 again, but version 1 is another row now.
+        const written = yield* repository.write({
+          kind: "source",
+          name: "stripe",
+          at,
+          expectedVersion: read.latestVersion,
+          add: {
+            record: new SecretRecord({
+              ...current!.record,
+              version: read.latestVersion + 1,
+            }),
+            sealed: current!.sealed,
+          },
+          currentUntil: Option.some(DateTime.addDuration(at, "1 hour")),
+          drop: [previous!],
+          events: [],
+        });
+
+        expect(written).toBe(false);
+        expect(yield* rowsOf("stripe")).toEqual(before);
+        expect((yield* logged).length).toBe(logBefore);
       }).pipe(Effect.provide(SecretsTestLayer)),
   );
 

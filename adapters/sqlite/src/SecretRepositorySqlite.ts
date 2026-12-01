@@ -3,8 +3,10 @@
  *
  * A change is one transaction: it checks the name's newest version is still
  * the one the caller read; keeping the current one, deletes what is no
- * longer accepted and the versions the caller names as repeating the new
- * secret, then ends the current one if it is still there; keeping nothing,
+ * longer accepted and the rows the caller names as repeating the new
+ * secret (each by its version and sealed bytes, so a row stored again
+ * under a reused version is not one of them: the change is then refused),
+ * then ends the current one if it is still there; keeping nothing,
  * deletes every secret of the name, previous ones included; adds the new
  * one and writes its events to the change log. A write that finds a newer
  * version does none of it. Every read is of one kind and name, by the
@@ -24,13 +26,13 @@ import { SecretEvent } from "@durablehooks/signatures/domain/SecretEvent";
 import {
   type SecretKind,
   SecretRecord,
+  type StoredSecret,
 } from "@durablehooks/signatures/domain/SecretRecord";
 import {
   and,
   desc,
   eq,
   gt,
-  inArray,
   isNotNull,
   isNull,
   lte,
@@ -83,6 +85,21 @@ const acceptedAt = (at: DateTime.Utc) =>
 
 const ofName = (kind: SecretKind, name: string) =>
   and(eq(secrets.kind, kind), eq(secrets.name, name));
+
+/**
+ * The one row holding `stored` as it was read: its version and its sealed
+ * bytes, as a re-encryption matches its row. The nonce is new for every
+ * sealing, so a secret stored again under a version used before is
+ * another row.
+ */
+const sameRow = (kind: SecretKind, name: string, stored: StoredSecret) =>
+  and(
+    ofName(kind, name),
+    eq(secrets.version, stored.record.version),
+    eq(secrets.keyVersion, stored.sealed.keyVersion),
+    eq(secrets.nonce, stored.sealed.nonce),
+    eq(secrets.ciphertext, stored.sealed.ciphertext),
+  );
 
 /**
  * One name's secrets accepted at `at`, newest first: the current one is
@@ -164,6 +181,21 @@ export const layer = Layer.effect(
           if ((latest?.latest ?? 0) !== change.expectedVersion) {
             return false;
           }
+          // What the change drops must be the very rows it compared: a
+          // version is used again once a name's secrets were all removed,
+          // so one stored meanwhile under the same newest version may hold
+          // another secret. Checked before anything is written, so a
+          // refusal changes nothing, as a moved version's does. Three at
+          // most, each its own statement of a few values.
+          for (const dropped of change.drop) {
+            const still = yield* tx
+              .select({ version: secrets.version })
+              .from(secrets)
+              .where(sameRow(kind, name, dropped));
+            if (still.length === 0) {
+              return false;
+            }
+          }
           if (Option.isSome(change.currentUntil)) {
             // What is no longer accepted is never read again.
             yield* tx
@@ -175,18 +207,10 @@ export const layer = Layer.effect(
                   lte(secrets.acceptedUntil, DateTime.toEpochMillis(at)),
                 ),
               );
-            if (change.drop.length > 0) {
-              // The new secret repeated: deleted before the current one is
-              // ended, so a repeated current one is not kept at all. Three
-              // versions at most, so one statement binds few values.
-              yield* tx
-                .delete(secrets)
-                .where(
-                  and(
-                    ofName(kind, name),
-                    inArray(secrets.version, [...change.drop]),
-                  ),
-                );
+            // The new secret repeated: deleted before the current one is
+            // ended, so a repeated current one is not kept at all.
+            for (const dropped of change.drop) {
+              yield* tx.delete(secrets).where(sameRow(kind, name, dropped));
             }
             yield* tx
               .update(secrets)

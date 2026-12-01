@@ -257,7 +257,7 @@ export class Secrets extends Context.Service<
         secret: SigningSecret.SigningSecret,
       ) {
         const wanted = encoder.encode(Redacted.value(secret));
-        const versions: Array<number> = [];
+        const repeats: Array<StoredSecret> = [];
         for (const one of stored) {
           const same = yield* decrypt(environmentId, one).pipe(
             Effect.map((opened) =>
@@ -269,10 +269,10 @@ export class Secrets extends Context.Service<
             Effect.catchTag("SecretUnreadable", () => Effect.succeed(false)),
           );
           if (same) {
-            versions.push(one.record.version);
+            repeats.push(one);
           }
         }
-        return versions;
+        return repeats;
       });
 
       /**
@@ -304,7 +304,9 @@ export class Secrets extends Context.Service<
           ? yield* repeating(environmentId, found.inForce, options.secret)
           : [];
         const isRepeated = (stored: StoredSecret) =>
-          repeated.includes(stored.record.version);
+          repeated.some(
+            (repeat) => repeat.record.version === stored.record.version,
+          );
         const previous = found.inForce.filter(
           (stored) =>
             stored.record.acceptedUntil !== null && !isRepeated(stored),
