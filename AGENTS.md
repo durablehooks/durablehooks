@@ -120,7 +120,13 @@ bun run test:integration test/integration/deliver.test.ts   # one file, ~15 s
 bun run test:e2e e2e/journeys/local/receive.test.ts         # one journey; seconds with e2e:up running
 ```
 
-A new test is run on its own the same way. Each integration run picks free
+A new test is run on its own the same way. CI packs the integration
+files onto four runners by how long each took
+(`test/integration/timings.json`, `scripts/integration-shard.ts`): a new
+file runs without a timing, weighed as the average, but after adding one,
+or making one much slower, refresh them with
+`bun run test:integration --timings=test/integration/timings.json
+--update-timings`. Each integration run picks free
 ports for itself (`test/integration/preload.ts`) unless the
 `DURABLEHOOKS_DEV_*_PORT` variables say otherwise, so it does not collide
 with `bun run dev` or another checkout.

@@ -76,6 +76,9 @@ export const make = (
   setting("DURABLEHOOKS_CANARY_TOKEN", options.canary?.token);
   setting("DURABLEHOOKS_SLACK_BOT_TOKEN", options.slack?.token);
   setting("DURABLEHOOKS_SLACK_API_URL", options.slack?.apiUrl);
+  // Notices are gathered for five seconds when deployed; a test that waits
+  // for one would wait that out each time.
+  setting("DURABLEHOOKS_NOTICE_BATCH_WAIT", "100 millis");
   const { test, beforeAll, afterAll, deploy, destroy } = Test.make({
     providers: Cloudflare.providers(),
     dev: true,
