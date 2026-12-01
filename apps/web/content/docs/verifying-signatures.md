@@ -205,13 +205,15 @@ to **Verified**, **Failed** or **Not checked**. A held webhook's
 deliveries say **Not delivered**.
 
 On a request, beside the list or on its own page, choose **Verify** on
-its timeline (a webhook that failed opens on it): the verdict in a
-sentence, the provider it was checked as under **Checked as** (Stripe's
-mark, and **Preset** with what it reads: the header, and how long after
-signing a webhook may arrive), the check step by step under **Checked on
-arrival**, and under each **Checked again** since (the header found and
-read, when it was signed against when it arrived, which secret matched, by
-its last four), and for one that failed, why and **What to do**:
+its timeline (a webhook that failed opens on it): the verdict's mark, the
+provider it was checked as under **Checked as** (Stripe's mark, and
+**Preset** with what it reads: the header, and how long after signing a
+webhook may arrive), its **Mode** (**Enforce**, or **Report mode**), the
+**Secret** that matched, by its last four, and the check step by step, a
+line each, under **Checked on arrival** and each **Checked again** since
+(the header found and read, when it was signed against when it arrived,
+which secret matched). For one that failed, its **Reason**, with what to
+do behind the ⓘ beside it:
 
 | Reason                       | What it says                                                         | What to do                                                                                                                                                            |
 | ---------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -221,7 +223,7 @@ its last four), and for one that failed, why and **What to do**:
 | Signed too long ago          | Signed 10 minutes before it arrived; 5 minutes allowed.              | A webhook sent again from a saved copy carries its old time and cannot pass: have the provider send it again. A time in the future means the sender's clock is ahead. |
 | No match                     | No signature matched the secret ending 9f2c.                         | Set the secret again, with the one this sender signs with.                                                                                                            |
 
-Where a provider has a known trap, it adds it: for Stripe, that
+Where a provider has a known trap, the ⓘ adds it: for Stripe, that
 each endpoint has its own secret, test mode and live mode differ, and
 `stripe listen` signs with a secret of its own. It never shows the
 signature that was expected.
@@ -230,14 +232,15 @@ When a secret is what puts it right (no secret, or no match), the card
 has **Test a secret**: paste a secret and press **Test secret**, and it
 is checked in your browser against this webhook's body and headers, as
 the service would check it, and is not sent anywhere. The card says
-**This secret verifies this request.** or why it does not, step by step.
+**This secret verifies this request.** or why it does not, with **Each
+step** under it.
 Once one passes, on a held webhook, **Set as stripe's secret and check
 again** sets it as the source's secret and checks the webhook again, so
 it is delivered.
 
-**Use the terminal instead**, under it, has the same from a terminal:
-`dh requests verify` to check it again, and `dh verify` with the
-webhook's own headers to try a secret on your machine (see
+**CLI**, under it, has the same from a terminal: `dh requests verify` to
+check it again, and `dh verify` with the webhook's own headers to try a
+secret on your machine, with the body saved as `body.json` (see
 [the CLI](/docs/cli#verifying-signatures)).
 
 ## Checking again

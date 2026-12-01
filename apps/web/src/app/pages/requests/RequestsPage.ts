@@ -6,7 +6,8 @@
  * Each row is marked with its verdict (verified, held, or failed and
  * delivered anyway; nothing when it was not checked) and as a test event
  * when it is one. A held request has no deliveries, and says it is held
- * where they would be, never "Not routed".
+ * where they would be, never "Not routed". With none yet, it shows the
+ * address to send them to, to copy, and no sentence about it.
  *
  * A row opens its request in a panel beside the list (`#ui/split`), drawn
  * by the request's own page in its panel layout (`RequestPage`), so the
@@ -69,6 +70,7 @@ import { Pager } from "#ui/listing";
 import { Split, SplitKeys, SplitList, SplitPanel } from "#ui/split";
 import * as Selection from "#lib/selection";
 import { ColumnsControl } from "../../components/Columns.ts";
+import { Copyable } from "../../components/Copyable.ts";
 import { SaveViewControl } from "../../components/SaveView.ts";
 import { DeliverySummary, failureOf, Problem } from "../../components/Parts.ts";
 import { TestMark, VerdictMark } from "../../components/Verification.ts";
@@ -701,7 +703,6 @@ export const RequestsPageNoDeps = Html.component({
               ? stoppedShort(page)
                 ? State(h, {
                     title: `No match in ${searchedWords(page, search.before)}`,
-                    text: "A search reads so many requests at a time.",
                     action: TextLink(h, { href: older(page) ?? "" })
                       .attr("data-slot", "search-older")
                       .children("Search older"),
@@ -711,9 +712,15 @@ export const RequestsPageNoDeps = Html.component({
                       title: "No requests match",
                       text: "Try a wider choice above.",
                     })
-                  : State(h, {
+                  : // What is missing, then where to send one.
+                    State(h, {
                       title: "No requests yet",
-                      text: "A webhook sent to this environment's ingest address shows here within a few seconds.",
+                      action: Copyable(h, {
+                        key: "ingest",
+                        text: `${ingest}/<source>`,
+                        label: "Copy the address to send webhooks to",
+                        class: cn("mx-auto max-w-md text-left"),
+                      }),
                     })
               : [
                   Table(h)

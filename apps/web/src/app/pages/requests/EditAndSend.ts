@@ -11,7 +11,7 @@
  * webhook, marked as a test (every delivery of it carries
  * `x-durablehooks-test: true`), and sends where routing sends the source
  * now. So the dialog leaves out the headers a scheme makes, ours and those
- * of one hop (`domain/EditAndSend.ts`), and says so in a line. A held
+ * of one hop (`domain/EditAndSend.ts`), and names them behind an ⓘ. A held
  * request is offered it too: a test event is checked as any webhook is.
  * A source routing no longer sends anywhere is said: the test event is
  * stored, and delivered nowhere, as a webhook to it would be.
@@ -49,6 +49,7 @@ import * as Icons from "#ui/icons";
 import { inputVariants } from "#ui/input";
 import { Hint, Label } from "#ui/label";
 import { Dot } from "#ui/status";
+import { InfoTip } from "#ui/tooltip";
 import { field } from "../../domain/Form.ts";
 import * as Edit from "../../domain/EditAndSend.ts";
 import * as Verdict from "../../domain/Verdict.ts";
@@ -215,33 +216,25 @@ export const EditAndSendNoDeps = Html.component({
     const nowhere = Edit.routedNowhere(routing, source);
     const sentAs = Edit.sentAs({ ...request, source });
 
-    /** A list of header names, each as code. */
-    const names = (list: ReadonlyArray<string>) =>
-      list.map((name, index) =>
-        h.span.key(name).children(index > 0 && ", ", Code(h).children(name)),
-      );
-
+    // How it is signed, in a line; which headers that leaves out of the
+    // form is the ⓘ's.
     const signing =
       verifies === undefined
         ? routing === undefined
           ? null
-          : [
-              Code(h).children(source),
-              " does not verify, so it is sent unsigned.",
-            ]
+          : ["Sent unsigned: ", Code(h).children(source), " does not verify"]
         : [
-            "The service signs it with ",
+            "Signed with ",
             Code(h).children(source),
-            `'s own secret, as ${Verdict.shownOf(verifies).title} signs`,
-            ...(prefill.made.length > 0
-              ? [
-                  ", so ",
-                  ...names(prefill.made),
-                  prefill.made.length === 1
-                    ? " is left out."
-                    : " are left out.",
-                ]
-              : ["."]),
+            `'s secret, as ${Verdict.shownOf(verifies).title} signs`,
+            prefill.made.length > 0 &&
+              InfoTip(h, {
+                key: "made",
+                props: {
+                  text: `Left out of the form, as signing makes ${prefill.made.length === 1 ? "it" : "them"}: ${prefill.made.join(", ")}`,
+                  label: "Headers signing makes",
+                },
+              }),
           ];
 
     const form = (text: string) =>
@@ -289,15 +282,18 @@ export const EditAndSendNoDeps = Html.component({
               })
               .prop("defaultValue", prefill.text),
           ),
-          Hint(h, { class: cn("-mt-2.5") })
+          Hint(h, { class: cn("-mt-2.5 flex items-center gap-1") })
             .attr("id", "edit-and-send-headers")
             .children(
               "One name: value a line.",
-              prefill.dropped.length > 0 && [
-                " Left out, as a delivery never sends them on: ",
-                ...names(prefill.dropped),
-                ".",
-              ],
+              prefill.dropped.length > 0 &&
+                InfoTip(h, {
+                  key: "dropped",
+                  props: {
+                    text: `Left out, as a delivery never sends them on: ${prefill.dropped.join(", ")}`,
+                    label: "Headers left out",
+                  },
+                }),
             ),
           model.error !== null &&
             Hint(h, { tone: "destructive" })
@@ -318,14 +314,11 @@ export const EditAndSendNoDeps = Html.component({
     const cannot = (
       reason: Exclude<Edit.Editable, { readonly _tag: "Text" }>,
     ) => [
-      h.p
-        .attr("data-slot", "not-editable")
-        .children(
-          Edit.notEditable(reason),
-          replayable
-            ? " Replay sends it again as it came."
-            : " Check it again instead, once its source's secret is right.",
-        ),
+      h.p.attr("data-slot", "not-editable").children(
+        Edit.notEditable(reason),
+        // Replay, below, is the way on; a held request's is Check again.
+        !replayable && " Check it again instead.",
+      ),
       AlertDialogFooter(h).children(
         Button(h, {
           variant: "outline",
@@ -371,13 +364,16 @@ export const EditAndSendNoDeps = Html.component({
                         "Edit and send",
                       ),
                       AlertDialogDescription(h, alertDialog).children(
-                        "Sends a new test event from ",
+                        "A new test event from ",
                         Code(h).children(source),
-                        ": not a replay, but a new request, marked as a test (its deliveries carry ",
-                        Code(h).children("x-durablehooks-test: true"),
-                        "), sent where routing sends ",
-                        Code(h).children(source),
-                        " now.",
+                        ", not a replay. ",
+                        InfoTip(h, {
+                          key: "test",
+                          props: {
+                            text: "A new request, sent where routing sends its source now. Its deliveries carry x-durablehooks-test: true",
+                            label: "About test events",
+                          },
+                        }),
                       ),
                     ),
                     h.div.class(cn("flex flex-col gap-1 text-xs")).children(
@@ -385,6 +381,7 @@ export const EditAndSendNoDeps = Html.component({
                         h.p
                           .key("signing")
                           .attr("data-slot", "signing")
+                          .class(cn("flex flex-wrap items-center gap-x-0"))
                           .children(signing),
                       nowhere === true &&
                         h.p
@@ -394,9 +391,9 @@ export const EditAndSendNoDeps = Html.component({
                           .children(
                             Dot(h, { tone: "warning", class: cn("mt-1") }),
                             h.span.children(
-                              "Routing sends ",
+                              "No connection for ",
                               Code(h).children(source),
-                              " nowhere now: it will be stored, and delivered nowhere.",
+                              ": it will not be delivered.",
                             ),
                           ),
                       sentAs !== null &&

@@ -502,21 +502,24 @@ export const TimelineCard = <
               "See connections",
             ),
           ])
-      : route.state === "waiting" || route.at === null
-        ? TrackNote(h).children(Words.routeLine(route, source))
-        : [
-            TrackDot(h, { tone: "success", left: at(route.at) }),
-            TrackLabel(h, { left: after(at(route.at), 8) }).children(
-              Words.routeLine(route, source),
-            ),
-            ...route.destinations
-              .filter((destination) => destination.by === "replay")
-              .map((destination) =>
-                TrackDot(h, { tone: "link", left: at(destination.at) }).key(
-                  destination.deliveryId,
-                ),
+      : // Held: the row's own line says it was skipped.
+        route.state === "waiting"
+        ? null
+        : route.at === null
+          ? TrackNote(h).children(Words.routeLine(route, source))
+          : [
+              TrackDot(h, { tone: "success", left: at(route.at) }),
+              TrackLabel(h, { left: after(at(route.at), 8) }).children(
+                Words.routeLine(route, source),
               ),
-          ];
+              ...route.destinations
+                .filter((destination) => destination.by === "replay")
+                .map((destination) =>
+                  TrackDot(h, { tone: "link", left: at(destination.at) }).key(
+                    destination.deliveryId,
+                  ),
+                ),
+            ];
 
   /** Everything drawn on a lane's track. */
   const laneTrack = ({ lane, drawn }: DrawnLane) =>
@@ -774,16 +777,17 @@ export const TimelineCard = <
     .children(
       CardHeader(h).children(
         CardTitle(h).children("Timeline"),
-        h.span
-          .class(cn("text-xs text-muted-foreground", wideOnly(options.narrow)))
-          .children("Choose a stage or an attempt"),
         h.span.class(cn("flex-1")),
         options.beside,
       ),
       grid,
       PhoneList(h, options).key("list"),
       ...nothing,
-      Legend(h, options.narrow).key("legend"),
+      Legend(h, {
+        narrow: options.narrow,
+        next: timeline.lanes.some((lane) => Words.nextOf(lane) !== undefined),
+        folded: axis.breaks.length > 0,
+      })?.key("legend"),
     );
 };
 
@@ -798,20 +802,31 @@ const waitedBefore = (
     : null;
 };
 
-/** What each colour on the track means. For the eye only. */
-const Legend = <M>(h: Html.H<M>, narrow: boolean | undefined) =>
-  TrackLegend(h, {
-    class: cn(wideOnly(narrow)),
-    items: [
-      { swatch: "success", label: "Delivered" },
-      { swatch: "destructive", label: "Failed attempt" },
-      { swatch: "next", label: "Next attempt" },
-      {
-        swatch: "folded",
-        label: "Time folded: over a second, drawn the same width",
-      },
-    ],
-  });
+/**
+ * What the track draws that its labels do not say, for the eye only, and
+ * only when it is drawn: the next attempt's outline, and time folded. A
+ * bar says its own outcome. Nothing drawn, no legend.
+ */
+const Legend = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly narrow: boolean | undefined;
+    readonly next: boolean;
+    readonly folded: boolean;
+  },
+) => {
+  const items = [
+    options.next && { swatch: "next" as const, label: "Next attempt" },
+    options.folded && {
+      swatch: "folded" as const,
+      label: "Folded time",
+      title: "Each wait over a second is drawn the same width",
+    },
+  ].filter((item) => item !== false);
+  return items.length === 0
+    ? null
+    : TrackLegend(h, { class: cn(wideOnly(options.narrow)), items });
+};
 
 /**
  * The timeline narrower than `sm`: no axis, each lane a list of what

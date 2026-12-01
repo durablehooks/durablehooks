@@ -1,12 +1,15 @@
 /**
  * A request's verdict in the dashboard's words (docs/signatures.md, "The
- * dashboard"): the mark a list gives it, the sentence its Verification
- * card leads with, each step of its check as a person reads it, why it
- * failed and what to do about that, and what checking it again did.
+ * dashboard"): the mark a list gives it, the verdict in a line, each step
+ * of its check as a person reads it (a short name and a fragment of what
+ * it found), why it failed and what to do about that, and why its mode
+ * does what it does. The screens say state in labels and keep the why for
+ * a tooltip, so the words here are fragments, not sentences.
  *
  * The reason itself is the signatures context's own sentence
  * (`FailureReason.sentence`), said with the preset's title, and the
- * preset's hint apart from it, so the card can set the hint off as advice;
+ * preset's hint apart from it, so the card can put the hint, with what to
+ * do, behind the reason's tooltip;
  * a request keeps its scheme's name, and the preset is found in the
  * registry by it, as `dh` finds it (`apps/cli/src/VerdictFormat.ts`). What
  * a step says follows `dh verify`'s lines (`apps/cli/src/Verify.ts`), and
@@ -75,10 +78,19 @@ export const markLabels: Readonly<Record<Mark, string>> = {
 
 /** What a mark says to a pointer, and to a screen reader beside the word. */
 export const markTitles: Readonly<Record<Mark, string>> = {
-  verified: "Its signature was verified.",
-  held: "It failed verification, and is held: not delivered.",
-  delivered:
-    "It failed verification, and was delivered anyway: its source reports, and does not enforce.",
+  verified: "Its signature matched",
+  held: "Failed its check, so not delivered",
+  delivered: "Failed its check in report mode, so delivered anyway",
+};
+
+/**
+ * Why a mode does what it does, for the tooltip beside it: under
+ * `enforce` a failure is held, under `report` it goes on, marked.
+ */
+export const modeTips: Readonly<Record<Verdict["mode"], string>> = {
+  enforce: "A webhook that fails its check is held, not delivered",
+  report:
+    "A webhook that fails its check is delivered anyway, with x-durablehooks-verified: false",
 };
 
 // Who it is from.
@@ -188,23 +200,46 @@ const toleranceOf = (check: Check | undefined): number | undefined => {
   return undefined;
 };
 
-const keyWords = (label: KeyLabel): string =>
-  label.lastFour === "" ? "the secret" : `the secret ending ${label.lastFour}`;
+/** A secret by its last four, and whether it is the one before a roll. */
+const secretWords = (label: KeyLabel): string =>
+  [
+    label.standing === "previous" ? "previous secret" : "secret",
+    label.lastFour === "" ? undefined : `ending ${label.lastFour}`,
+  ]
+    .filter((part) => part !== undefined)
+    .join(" ");
 
-// The sentence.
+// The line.
 
-/** The verdict, as the one sentence the Verification card leads with. */
+/**
+ * The verdict in a line, where it is said on its own (a test event's
+ * result): `Verified as Stripe · secret ending 9f2c`, `Held · failed as
+ * Stripe`.
+ */
 export const headline = (verification: Checked): string => {
   const title = schemeTitle(verification.scheme);
   const { verdict } = verification.check;
   if (verdict._tag === "Verified") {
-    return verdict.key.standing === "previous"
-      ? `Verified as ${title}, with the previous secret ending ${verdict.key.lastFour}, still accepted while the secret is rolled.`
-      : `Verified as ${title}, with ${keyWords(verdict.key)}.`;
+    return `Verified as ${title} · ${secretWords(verdict.key)}`;
   }
   return verification.mode === "enforce"
-    ? `Held: it failed verification as ${title}, so it was not delivered.`
-    : `It failed verification as ${title}, and was delivered anyway: its source reports, and does not enforce.`;
+    ? `Held · failed as ${title}`
+    : `Failed as ${title} · delivered (report mode)`;
+};
+
+/**
+ * The secret a verified check matched, as a fact: `ending 9f2c`, or
+ * `ending 1a2b · previous` while a roll keeps the one before. Nothing for
+ * a check that did not pass.
+ */
+export const matchedSecret = (check: Check): string | undefined => {
+  const { verdict } = check;
+  if (verdict._tag !== "Verified") {
+    return undefined;
+  }
+  const { lastFour, standing } = verdict.key;
+  const ending = lastFour === "" ? "matched" : `ending ${lastFour}`;
+  return standing === "previous" ? `${ending} · previous` : ending;
 };
 
 /** Why a check failed, if it did. */
@@ -231,16 +266,16 @@ export const hintOf = (
 
 /**
  * What to do about a reason: the one thing that puts it right, said for
- * the provider where its preset says where the secret is found. Checking
- * again is offered only for a request that is held (`held`): one that was
- * delivered anyway has nothing to check again for.
+ * the provider where its preset says where the secret is found. Short,
+ * since it is read in a tooltip beside the reason, with **Check again**
+ * beside it on the card. (`held` is kept for its callers: what to do is
+ * the same either way.)
  */
 export const remedy = (
   reason: FailureReason,
   scheme: string,
-  held = true,
+  _held = true,
 ): string => {
-  const then = held ? " Then check this request again." : "";
   const preset = presetOf(scheme);
   const title = schemeTitle(scheme);
   const where =
@@ -249,19 +284,30 @@ export const remedy = (
       : `Copy the ${preset.secret.label.toLowerCase()} from ${title}: ${preset.secret.foundAt}`;
   switch (reason._tag) {
     case "NoSecret":
-      return `Set the source's secret. ${where}.${then}`;
+      return `Set the source's secret. ${where}.`;
     case "NoMatch":
-      return `Set the source's secret again, with the one this sender signs with. ${where}.${then}`;
+      return `Set the secret this sender signs with. ${where}.`;
     case "MissingHeader":
-      return `Make sure ${preset === undefined ? "the sender" : title} is what sends to this address, and that it signs what it sends. A request without the header cannot pass, whatever the secret.`;
+      return `Check that ${preset === undefined ? "the sender" : title} sends to this address and signs what it sends. No secret passes a request without the header.`;
     case "MalformedHeader":
-      return `The sender does not sign as ${title} does. Check that the source's verify in the config file names the right provider.`;
+      return `Check that the source's verify names the provider that sends to it. It does not sign as ${title} does.`;
     case "TimestampOutside":
       return reason.differenceSeconds >= 0
-        ? "A webhook sent again from a saved copy carries its old time and cannot pass. Have the provider send it again, or send a fresh one."
-        : "The sender's clock is ahead of ours. Check the clock of what sent it.";
+        ? "Have the provider send it again, or send a fresh one: a saved copy keeps its old time."
+        : "Check the sender's clock: it is ahead of ours.";
   }
 };
+
+/**
+ * Why a check failed beyond its reason, and what to do: the provider's
+ * hint, if it has one, then the remedy, as one text for the reason's
+ * tooltip. A hint names commands in backticks, which a tooltip shows as
+ * they are typed.
+ */
+export const reasonTip = (reason: FailureReason, scheme: string): string =>
+  [hintOf(reason, scheme)?.replaceAll("`", ""), remedy(reason, scheme)]
+    .filter((part) => part !== undefined)
+    .join(" ");
 
 /**
  * Whether checking again could pass once the source's secret is right: a
@@ -290,7 +336,10 @@ export interface StepView {
   readonly passed: boolean;
   /** What was checked, in a few words. */
   readonly title: string;
-  /** What it found. */
+  /**
+   * What it found, as a fragment beside the title (`stripe-signature`),
+   * or nothing where its facts say it.
+   */
   readonly detail: string;
   /** Names and values, for a step that compares times. */
   readonly facts: ReadonlyArray<{
@@ -309,11 +358,11 @@ const readTitles = {
 } as const;
 
 const readingWords = {
-  signature: "the signatures",
-  timestamp: "the timestamp",
-  id: "the message id",
-  token: "the token",
-  credentials: "the credentials",
+  signature: "signatures",
+  timestamp: "timestamp",
+  id: "message id",
+  token: "token",
+  credentials: "credentials",
 } as const;
 
 const comparedWords = {
@@ -332,15 +381,11 @@ const clockOf = (iso: string): string =>
     onSome: (time) => `${Format.clock(DateTime.toUtc(time))} UTC`,
   });
 
-const standingWords = (label: KeyLabel): string =>
-  label.standing === "previous"
-    ? `the previous secret ending ${label.lastFour}, still accepted while the secret is rolled`
-    : `${keyWords(label)}, the current one`;
-
+/** The secrets a signature was compared with, by their last four. */
 const tried = (labels: ReadonlyArray<KeyLabel>): string => {
   const [first, ...rest] = labels;
   if (first === undefined) {
-    return "No secret was tried.";
+    return "No secret tried";
   }
   const endings = rest
     .filter((label) => label.lastFour !== "")
@@ -350,9 +395,9 @@ const tried = (labels: ReadonlyArray<KeyLabel>): string => {
     rest.length === 0
       ? ""
       : rest.length === 1
-        ? `, and the previous one${ending}`
-        : `, and the ${rest.length} previous ones${ending}`;
-  return `Tried ${keyWords(first)}${others}.`;
+        ? `, previous${ending}`
+        : `, ${rest.length} previous${ending}`;
+  return `Tried ${secretWords(first)}${others}`;
 };
 
 export const stepView = (step: Step): StepView => {
@@ -362,13 +407,13 @@ export const stepView = (step: Step): StepView => {
         ? {
             passed: true,
             title: "Header found",
-            detail: `The request carries ${step.header}.`,
+            detail: step.header,
             facts: [],
           }
         : {
             passed: false,
             title: "Header missing",
-            detail: `The request carries no ${step.header} header.`,
+            detail: step.header,
             facts: [],
           };
     case "HeaderRead": {
@@ -376,7 +421,7 @@ export const stepView = (step: Step): StepView => {
         return {
           passed: false,
           title: "Header unreadable",
-          detail: `Could not read ${readingWords[step.reading]} in ${step.header}.`,
+          detail: `No ${readingWords[step.reading]} read in ${step.header}`,
           facts: [],
         };
       }
@@ -389,22 +434,19 @@ export const stepView = (step: Step): StepView => {
       return {
         passed: true,
         title: readTitles[step.reading],
-        detail: `Read ${what} in ${step.header}.`,
+        detail: `${what} in ${step.header}`,
         facts: [],
       };
     }
     case "TimestampWithin": {
-      const when = step.differenceSeconds >= 0 ? "before" : "after";
-      const apart =
-        step.differenceSeconds === 0
-          ? "the second it arrived"
-          : `${duration(step.differenceSeconds)} ${when} it arrived`;
       return {
         passed: step.passed,
         title: step.passed
           ? "Timestamp within tolerance"
           : "Timestamp outside tolerance",
-        detail: `Signed ${apart}; ${duration(step.toleranceSeconds)} allowed either way.`,
+        // Its facts say the times, how far apart and what is allowed
+        // either way: a line beside the title would say them again.
+        detail: "",
         facts: [
           { label: "Signed", value: clockOf(step.signedAt) },
           { label: "Arrived", value: clockOf(step.arrivedAt) },
@@ -435,7 +477,7 @@ export const stepView = (step: Step): StepView => {
         : {
             passed: true,
             title: `${comparedWords[step.compared]} matched`,
-            detail: `Matched ${standingWords(step.matched)}.`,
+            detail: secretWords(step.matched),
             facts: [],
           };
   }
@@ -451,8 +493,7 @@ export const stepsOf = (check: Check): ReadonlyArray<StepView> =>
         {
           passed: false,
           title: "No secret",
-          detail:
-            "The source verifies, and has no secret to check with, so nothing was checked.",
+          detail: "Nothing checked",
           facts: [],
         },
       ]
@@ -460,20 +501,23 @@ export const stepsOf = (check: Check): ReadonlyArray<StepView> =>
 
 // Where its deliveries would be.
 
-/** What the place of a request's deliveries says, when its verdict failed. */
+/**
+ * What the place of a request's deliveries says, when its verdict failed:
+ * the state in a line, and why, for a tooltip.
+ */
 export const deliveriesNote = (
   verification: Verdict | null,
 ): { readonly title: string; readonly text: string } | null => {
   switch (markOf(verification)) {
     case "held":
       return {
-        title: "Held: not delivered, because verification failed",
-        text: "Nothing is sent for a held request. Once its source's secret is right, check it again: if it passes, it is delivered to where routing sends its source now.",
+        title: "Held · not delivered",
+        text: "Delivered once it passes a check, where routing sends its source then",
       };
     case "delivered":
       return {
-        title: "Failed verification, delivered anyway",
-        text: "Its source verifies in report mode, so what fails is delivered as usual. Its deliveries say x-durablehooks-verified: false.",
+        title: "Failed · delivered (report mode)",
+        text: modeTips.report,
       };
     default:
       return null;

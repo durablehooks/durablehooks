@@ -37,35 +37,43 @@ describe("a verdict's mark", () => {
   });
 });
 
-describe("the sentence a Verification card leads with", () => {
+describe("the verdict in a line", () => {
   test.each([
     [
       "verified with the current secret",
       verdict(passed()),
-      "Verified as Stripe, with the secret ending 9f2c.",
+      "Verified as Stripe · secret ending 9f2c",
+      "ending 9f2c",
     ],
     [
       "verified with the previous secret, while it is rolled",
       verdict(passed(previous)),
-      "Verified as Stripe, with the previous secret ending 1a2b, still accepted while the secret is rolled.",
+      "Verified as Stripe · previous secret ending 1a2b",
+      "ending 1a2b · previous",
     ],
-    [
-      "held",
-      verdict(failures.NoMatch),
-      "Held: it failed verification as Stripe, so it was not delivered.",
-    ],
+    ["held", verdict(failures.NoMatch), "Held · failed as Stripe", undefined],
     [
       "failed under report",
       verdict(failures.NoMatch, "report"),
-      "It failed verification as Stripe, and was delivered anyway: its source reports, and does not enforce.",
+      "Failed as Stripe · delivered (report mode)",
+      undefined,
     ],
     [
       "a pattern written out",
       verdict(passed(), "enforce", "hmac"),
-      "Verified as an HMAC signature, with the secret ending 9f2c.",
+      "Verified as an HMAC signature · secret ending 9f2c",
+      "ending 9f2c",
     ],
-  ])("%s", (_, verification, said) => {
+  ])("%s", (_, verification, said, secret) => {
     expect(Verdict.headline(verification)).toBe(said);
+    expect(Verdict.matchedSecret(verification.check)).toBe(secret);
+  });
+
+  test("each mode says why it does what it does", () => {
+    expect(Verdict.modeTips.enforce).toBe(
+      "A webhook that fails its check is held, not delivered",
+    );
+    expect(Verdict.modeTips.report).toContain("x-durablehooks-verified: false");
   });
 });
 
@@ -82,28 +90,28 @@ describe("why a check failed, and what to do", () => {
       "MissingHeader",
       "No stripe-signature header. Is this sender Stripe?",
       undefined,
-      /^Make sure Stripe is what sends to this address/,
+      /^Check that Stripe sends to this address/,
       false,
     ],
     [
       "MalformedHeader",
       "The stripe-signature header could not be read as Stripe writes it: it has no t= field.",
       undefined,
-      /names the right provider\.$/,
+      /names the provider that sends to it\./,
       false,
     ],
     [
       "TimestampOutside",
       "Signed 10 minutes before it arrived; 5 minutes allowed.",
       "Stripe signs every attempt when it sends it, so a webhook sent again from a saved copy carries its old time.",
-      /^A webhook sent again from a saved copy carries its old time/,
+      /^Have the provider send it again, or send a fresh one/,
       false,
     ],
     [
       "NoMatch",
       "No signature matched the secret ending 9f2c, nor the previous one ending 1a2b.",
       "Each Stripe endpoint has its own secret, test mode and live mode differ, and `stripe listen` signs with a secret of its own.",
-      /^Set the source's secret again, with the one this sender signs with\./,
+      /^Set the secret this sender signs with\./,
       true,
     ],
   ] as const)("%s", (tag, said, hint, remedy, fixable) => {
@@ -114,6 +122,12 @@ describe("why a check failed, and what to do", () => {
     expect(Verdict.hintOf(reason, "stripe")).toBe(hint);
     expect(Verdict.remedy(reason, "stripe")).toMatch(remedy);
     expect(Verdict.secretCouldFix(reason)).toBe(fixable);
+    // The reason's tooltip: the hint, as typed, then what to do.
+    expect(Verdict.reasonTip(reason, "stripe")).toBe(
+      [hint?.replaceAll("`", ""), Verdict.remedy(reason, "stripe")]
+        .filter((part) => part !== undefined)
+        .join(" "),
+    );
   });
 
   test("a hint names a command in backticks, which is set as code", () => {
@@ -134,18 +148,11 @@ describe("each step of a check", () => {
         step.detail,
       ]),
     ).toEqual([
-      [true, "Header found", "The request carries stripe-signature."],
-      [true, "Signature read", "Read 1 signature in stripe-signature."],
-      [
-        true,
-        "Timestamp within tolerance",
-        "Signed 2 seconds before it arrived; 5 minutes allowed either way.",
-      ],
-      [
-        true,
-        "Signature matched",
-        "Matched the previous secret ending 1a2b, still accepted while the secret is rolled.",
-      ],
+      [true, "Header found", "stripe-signature"],
+      [true, "Signature read", "1 signature in stripe-signature"],
+      // Its facts say the times and what is allowed.
+      [true, "Timestamp within tolerance", ""],
+      [true, "Signature matched", "previous secret ending 1a2b"],
     ]);
     expect(Verdict.stepsOf(passed())[2]?.facts).toEqual([
       { label: "Signed", value: "11:59:17 UTC" },
@@ -180,7 +187,7 @@ describe("each step of a check", () => {
 
   test("a signature that matched nothing names each secret tried by its last four", () => {
     expect(Verdict.stepsOf(failures.NoMatch).at(-1)?.detail).toBe(
-      "Tried the secret ending 9f2c, and the previous one ending 1a2b.",
+      "Tried secret ending 9f2c, previous ending 1a2b",
     );
   });
 });
@@ -189,15 +196,11 @@ describe("where a request's deliveries would be", () => {
   test.each([
     ["not checked", null, null],
     ["verified", { status: "verified", mode: "enforce" }, null],
-    [
-      "held",
-      { status: "failed", mode: "enforce" },
-      "Held: not delivered, because verification failed",
-    ],
+    ["held", { status: "failed", mode: "enforce" }, "Held · not delivered"],
     [
       "failed under report",
       { status: "failed", mode: "report" },
-      "Failed verification, delivered anyway",
+      "Failed · delivered (report mode)",
     ],
   ] as const)("%s", (_, verification, title) => {
     expect(Verdict.deliveriesNote(verification)?.title ?? null).toBe(title);
@@ -211,28 +214,28 @@ describe("what checking one request again did", () => {
       checkedAgain("verified", verdict(passed()), 2),
       "success",
       "Verified, and delivered",
-      "Checked again with the secrets in force now, it passed as Stripe. It was given 2 deliveries.",
+      "Passed as Stripe · 2 deliveries",
     ],
     [
       "verified, and sent nowhere",
       checkedAgain("verified", verdict(passed()), 0),
       "success",
       "Verified",
-      "Checked again with the secrets in force now, it passed as Stripe. No connection sends stripe anywhere, so it is stored and sent nowhere.",
+      "Passed as Stripe · no connection for stripe",
     ],
     [
       "released: its source no longer verifies",
       checkedAgain("released", null, 1),
       "success",
       "Released, and delivered",
-      "Its source no longer verifies, so nothing holds it: it was delivered with no verdict. It was given 1 delivery.",
+      "Its source no longer verifies · 1 delivery",
     ],
     [
       "released: its source now reports",
       checkedAgain("released", verdict(failures.NoMatch, "report"), 1),
       "success",
       "Released, and delivered",
-      "It failed as Stripe again, and was delivered anyway: its source now reports, and does not enforce. It was given 1 delivery.",
+      "Failed as Stripe again, delivered (report mode) · 1 delivery",
     ],
     [
       "still held, for a reason a secret puts right",
@@ -246,14 +249,14 @@ describe("what checking one request again did", () => {
       checkedAgain("held", verdict(failures.MissingHeader)),
       "destructive",
       "Still held",
-      "No stripe-signature header. Is this sender Stripe? Make sure Stripe is what sends to this address, and that it signs what it sends. A request without the header cannot pass, whatever the secret.",
+      "No stripe-signature header. Is this sender Stripe? Check that Stripe sends to this address and signs what it sends. No secret passes a request without the header.",
     ],
     [
       "not held",
       checkedAgain("notHeld", verdict(passed())),
       "default",
       "Not held, so nothing was done",
-      "It is verified.",
+      null,
     ],
   ] as const)("%s", (_, check, tone, title, text) => {
     expect(CheckAgain.one(check)).toEqual({ tone, title, text });
@@ -265,7 +268,7 @@ describe("what checking one request again did", () => {
       "still held for the reason the page shows: not said twice",
       checkedAgain("held", verdict(failures.MissingHeader)),
       verdict(failures.MissingHeader),
-      "It failed the same way again, and is not delivered.",
+      "Failed the same way again",
     ],
     [
       "still held for another reason than the page shows: the new one is said",
@@ -277,7 +280,7 @@ describe("what checking one request again did", () => {
       "still held, and the page shows no verdict: the reason is said",
       checkedAgain("held", verdict(failures.MissingHeader)),
       null,
-      "No stripe-signature header. Is this sender Stripe? Make sure Stripe is what sends to this address, and that it signs what it sends. A request without the header cannot pass, whatever the secret.",
+      "No stripe-signature header. Is this sender Stripe? Check that Stripe sends to this address and signs what it sends. No secret passes a request without the header.",
     ],
   ] as const)("%s", (_, check, shown, text) => {
     expect(CheckAgain.one(check, shown)).toEqual({

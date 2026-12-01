@@ -116,7 +116,7 @@ describe("RequestPage", () => {
         );
         s.expect(replay).toHaveAttribute("data-loading", false);
         s.expect(Locator.attr("data-slot", "replayed-nowhere")).toHaveText(
-          'Nothing replayed: routing sends "clerk" nowhere. Connect it to a destination, then replay it again.',
+          "Nothing replayed: no connection for clerk.",
         );
 
         // Asked again, the note goes until the answer says otherwise.
@@ -519,7 +519,7 @@ describe("DeliveriesPage", () => {
           Locator.text("Replay 2 failed deliveries to billing?"),
         ).toExist();
         s.expect(
-          Locator.text("created in the last 24 hours, as another attempt"),
+          Locator.text("Created in the last 24 hours. Each is sent again now"),
         ).toExist();
 
         s.click(HtmlLocator.role("button", { name: "Replay 2" })).expectExact(

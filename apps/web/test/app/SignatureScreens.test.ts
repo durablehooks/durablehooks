@@ -77,6 +77,7 @@ import { GetTimeline } from "../../src/app/queries/GetTimeline.ts";
 import { ListMembers } from "../../src/app/queries/ListMembers.ts";
 import { GetRouting } from "../../src/app/queries/GetRouting.ts";
 import { ListSecrets } from "../../src/app/queries/ListSecrets.ts";
+import * as Verdict from "../../src/app/domain/Verdict.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
 import {
@@ -231,7 +232,7 @@ describe("a request's Verification card", () => {
     }),
   );
 
-  it.effect("verified: the sentence, and every step passed", () =>
+  it.effect("verified: its rows, and every step passed", () =>
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("request", checkedRequest(verdict(passed()))).loaded(
@@ -239,8 +240,9 @@ describe("a request's Verification card", () => {
         checkedTimeline(verdict(passed())),
       );
       s.expect(Locator.attr("data-slot", "verdict")).toHaveText(
-        "Verified as Stripe, with the secret ending 9f2c.",
+        /^Checked asStripePreset · .*ModeEnforceSecretending 9f2c$/,
       );
+      s.expect(Locator.attr("data-slot", "reason")).toBeAbsent();
       s.expect(
         Locator.inside(card, Locator.attr("data-passed", "true")),
       ).toHaveCount(4);
@@ -266,7 +268,7 @@ describe("a request's Verification card", () => {
           checkedTimeline(verdict(passed(previous))),
         );
         s.expect(Locator.attr("data-slot", "verdict")).toHaveText(
-          /the previous secret ending 1a2b, still accepted while the secret is rolled/,
+          /Secretending 1a2b · previous$/,
         );
       }),
   );
@@ -278,69 +280,71 @@ describe("a request's Verification card", () => {
     "TimestampOutside",
     "NoMatch",
   ] as const) {
-    it.effect(
-      `held for ${tag}: why, what to do, Check again, and no Replay`,
-      () =>
-        Effect.gen(function* () {
-          const s = yield* open();
-          s.loaded("request", checkedRequest(verdict(failures[tag]))).loaded(
-            "timeline",
-            checkedTimeline(verdict(failures[tag])),
+    it.effect(`held for ${tag}: why, Check again once, and no Replay`, () =>
+      Effect.gen(function* () {
+        const s = yield* open();
+        s.loaded("request", checkedRequest(verdict(failures[tag]))).loaded(
+          "timeline",
+          checkedTimeline(verdict(failures[tag])),
+        );
+        const reason = Verdict.reasonOf(failures[tag]);
+        s.expect(Locator.attr("data-reason", tag)).toHaveText(
+          reason === undefined ? "" : Verdict.reasonText(reason, "stripe"),
+        );
+        s.expect(Locator.attr("data-verdict", "held")).toHaveText(/Held/);
+        s.expect(Locator.attr("data-slot", "verdict")).toHaveText(
+          /ModeEnforce/,
+        );
+        s.expect(
+          Locator.inside(card, Locator.attr("data-passed", "false")),
+        ).toHaveCount(1);
+        // Said once where the lanes would be, with no button of its own.
+        s.expect(Locator.attr("data-slot", "held")).toHaveText(
+          "Held · not delivered",
+        );
+        s.expect(
+          HtmlLocator.role("button", { name: "Replay this request" }),
+        ).toBeAbsent();
+        s.expect(
+          HtmlLocator.role("button", { name: "Check this request again" }),
+        ).toHaveCount(1);
+        s.expect(
+          Locator.text(
+            "dh requests verify req_01M8E3EC4TV8ZV9Y0EM9DK4201 --local",
+          ),
+        ).toExist();
+        // Set secret only where a secret is what puts it right.
+        const fixable = tag === "NoSecret" || tag === "NoMatch";
+        const setSecret = s.expect(
+          HtmlLocator.role("link", { name: "Set secret" }),
+        );
+        if (fixable) {
+          setSecret.toHaveAttribute(
+            "href",
+            `/env/${environmentId}/sources/stripe`,
           );
-          s.expect(Locator.attr("data-reason", tag)).toHaveText(/What to do:/);
-          s.expect(Locator.attr("data-slot", "verdict")).toHaveText(
-            "Held: it failed verification as Stripe, so it was not delivered.",
-          );
-          s.expect(
-            Locator.inside(card, Locator.attr("data-passed", "false")),
-          ).toHaveCount(1);
-          s.expect(Locator.attr("data-slot", "held")).toHaveText(
-            /Held: not delivered, because verification failed/,
-          );
-          s.expect(
-            HtmlLocator.role("button", { name: "Replay this request" }),
-          ).toBeAbsent();
-          s.expect(
-            HtmlLocator.role("button", { name: "Check this request again" }),
-          ).toHaveCount(2);
-          s.expect(
-            Locator.text(
-              "dh requests verify req_01M8E3EC4TV8ZV9Y0EM9DK4201 --local",
-            ),
-          ).toExist();
-          // Set secret only where a secret is what puts it right.
-          const fixable = tag === "NoSecret" || tag === "NoMatch";
-          const setSecret = s.expect(
-            HtmlLocator.role("link", { name: "Set secret" }),
-          );
-          if (fixable) {
-            setSecret.toHaveAttribute(
-              "href",
-              `/env/${environmentId}/sources/stripe`,
-            );
-          } else {
-            setSecret.toBeAbsent();
-          }
-        }),
+        } else {
+          setSecret.toBeAbsent();
+        }
+      }),
     );
   }
 
-  it.effect("the provider's hint names a command, set as code", () =>
+  // What to do is the reason's tooltip (`Verdict.reasonTip`, tested with
+  // the words); the docs say more.
+  it.effect("the reason links to the docs on why one fails", () =>
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("request", checkedRequest(verdict(failures.NoMatch))).loaded(
         "timeline",
         checkedTimeline(verdict(failures.NoMatch)),
       );
-      s.expect(Locator.attr("data-reason", "NoMatch")).toHaveText(
-        /`?stripe listen`? signs with a secret of its own/,
-      );
       s.expect(
-        Locator.inside(
-          Locator.attr("data-slot", "reason"),
-          Locator.tag("code"),
-        ),
-      ).toExist();
+        Locator.inside(card, HtmlLocator.role("link", { name: "Docs" })),
+      ).toHaveAttribute(
+        "href",
+        "/docs/verifying-signatures#reading-why-one-failed",
+      );
     }),
   );
 
@@ -354,9 +358,11 @@ describe("a request's Verification card", () => {
         "timeline",
         checkedTimeline(verdict(failures.NoMatch, "report")),
       );
-      s.expect(Locator.attr("data-slot", "deliveries-note")).toHaveText(
-        /Failed verification, delivered anyway/,
-      );
+      // Said by its mark and its mode, and by no banner above.
+      s.expect(Locator.attr("data-slot", "deliveries-note")).toBeAbsent();
+      s.expect(
+        Locator.inside(card, Locator.attr("data-verdict", "delivered")),
+      ).toHaveText(/Failed, delivered/);
       s.expect(
         HtmlLocator.role("button", { name: "Replay this request" }),
       ).toExist();
@@ -373,8 +379,11 @@ describe("a request's Verification card", () => {
         "timeline",
         checkedTimeline(verdict(passed()), true),
       );
+      // Its mark in the head says it, and nothing else does again.
       s.expect(Locator.attr("data-slot", "test-event")).toExist();
-      s.expect(Locator.text("A test event: signed by Durablehooks")).toExist();
+      s.expect(
+        Locator.text("A test event: signed by Durablehooks"),
+      ).toBeAbsent();
     }),
   );
 
@@ -461,7 +470,7 @@ describe("a request's Verification card", () => {
           props,
         );
         yield* TestHost.settle;
-        expect(root.text()).toContain("Use the terminal instead");
+        expect(root.text()).toContain("CLI");
         const copyButtons = () =>
           root
             .log()
@@ -478,9 +487,7 @@ describe("a request's Verification card", () => {
         ]);
         root.send(RequestPageMessage.ClickedCheckAgain());
         yield* TestHost.settle;
-        expect(root.text()).toContain(
-          "Still heldIt failed the same way again, and is not delivered.",
-        );
+        expect(root.text()).toContain("Still heldFailed the same way again");
         expect(copyButtons()).toEqual([
           "Mounted CopyButton[verify-request]",
           "Mounted CopyButton[verify-locally]",
@@ -1149,8 +1156,10 @@ describe("sending a test event", () => {
             received: testEvent(verdict(failures.NoSecret, "report")),
           }),
         );
+        // Why, with what to do behind its ⓘ (`Verdict.reasonTip`), which
+        // never says to check it again.
         s.expect(Locator.attr("data-slot", "reason")).toHaveText(
-          /Set the source's secret/,
+          "The source verifies and has no secret.",
         );
         s.expect(Locator.text("check this request again")).toBeAbsent();
       }),

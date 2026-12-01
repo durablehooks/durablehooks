@@ -96,10 +96,10 @@ describe("what the dialog can edit", () => {
 
   test("why one cannot be edited, in a sentence", () => {
     expect(Edit.notEditable({ _tag: "Binary", size: 2 })).toBe(
-      "Its body is 2 B that are not text, so it cannot be edited here.",
+      "Its body is 2 B, not text: it cannot be edited.",
     );
-    expect(Edit.notEditable({ _tag: "TooLarge", size: 300 * 1024 })).toMatch(
-      /^Its body is 300(\.0)? KB, more than the 256 KB that can be edited here\.$/,
+    expect(Edit.notEditable({ _tag: "TooLarge", size: 300 * 1024 })).toBe(
+      "Its body is over 256 KB: it cannot be edited.",
     );
   });
 });
@@ -228,7 +228,7 @@ describe("reading what was typed", () => {
     };
     expect(Edit.sentAs(request)).toBeNull();
     expect(Edit.sentAs({ ...request, method: "PUT", query: "a=1" })).toBe(
-      "It is sent as POST /stripe, with no query, as every test event is.",
+      "Sent as POST /stripe, with no query",
     );
   });
 });
@@ -252,11 +252,13 @@ describe("the dialog", () => {
       s.loaded("routing", routingWith("stripe"));
       s.expect(Locator.attr("data-slot", "edit-and-send-dialog")).toBeAbsent();
       s.click(open);
+      // What a test event is, and which headers are left out, are the
+      // ⓘs' beside these lines.
       s.expect(Locator.attr("data-slot", "edit-and-send-dialog")).toHaveText(
-        /Sends a new test event from stripe: not a replay, but a new request, marked as a test \(its deliveries carry x-durablehooks-test: true\), sent where routing sends stripe now\./,
+        /A new test event from stripe, not a replay\./,
       );
       s.expect(Locator.attr("data-slot", "signing")).toHaveText(
-        "The service signs it with stripe's own secret, as Stripe signs, so stripe-signature is left out.",
+        "Signed with stripe's secret, as Stripe signs",
       );
       s.expect(Locator.attr("data-slot", "routed-nowhere")).toBeAbsent();
       const body = s.get(HtmlLocator.label("Body"));
@@ -266,7 +268,7 @@ describe("the dialog", () => {
         "content-type: application/json\nuser-agent: Stripe/1.0",
       );
       s.expect(Locator.attr("id", "edit-and-send-headers")).toHaveText(
-        /Left out, as a delivery never sends them on: cf-ray, content-length, host, traceparent, x-durablehooks-verified, x-forwarded-proto\./,
+        "One name: value a line.",
       );
     }),
   );
@@ -355,10 +357,10 @@ describe("the dialog", () => {
         s.loaded("routing", routingWith(undefined, false));
         s.click(open);
         s.expect(Locator.attr("data-slot", "routed-nowhere")).toHaveText(
-          "Routing sends stripe nowhere now: it will be stored, and delivered nowhere.",
+          "No connection for stripe: it will not be delivered.",
         );
         s.expect(Locator.attr("data-slot", "signing")).toHaveText(
-          "stripe does not verify, so it is sent unsigned.",
+          "Sent unsigned: stripe does not verify",
         );
         // Checked as Stripe when it came, so its signature is still left out.
         const headers = s.get(HtmlLocator.label("Headers"));
@@ -379,7 +381,7 @@ describe("the dialog", () => {
       s.click(open);
       s.expect(form).toBeAbsent();
       s.expect(Locator.attr("data-slot", "not-editable")).toHaveText(
-        /more than the 256 KB that can be edited here\. Replay sends it again as it came\./,
+        "Its body is over 256 KB: it cannot be edited.",
       );
       s.click(
         HtmlLocator.role("button", { name: "Replay this request instead" }),

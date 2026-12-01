@@ -59,8 +59,8 @@ export const notEditable = (
   body: Exclude<Editable, { readonly _tag: "Text" }>,
 ): string =>
   body._tag === "Binary"
-    ? `Its body is ${Format.bytes(body.size)} that are not text, so it cannot be edited here.`
-    : `Its body is ${Format.bytes(body.size)}, more than the ${maxEditableWords} that can be edited here.`;
+    ? `Its body is ${Format.bytes(body.size)}, not text: it cannot be edited.`
+    : `Its body is over ${maxEditableWords}: it cannot be edited.`;
 
 /**
  * Headers the network or the sender's client added, which a delivery
@@ -222,4 +222,4 @@ export const sentAs = (request: {
   request.path === `/${request.source}` &&
   request.query === ""
     ? null
-    : `It is sent as POST /${request.source}, with no query, as every test event is.`;
+    : `Sent as POST /${request.source}, with no query`;

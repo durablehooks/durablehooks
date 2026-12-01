@@ -10,7 +10,7 @@
  * - A held request's screen opens on its Verify stage, which says it is
  *   held, why (the reason in the service's words, naming the secret it
  *   tried by its last four), and offers Set secret and Check again, not
- *   Replay; its timeline says it is not routed until it passes a check.
+ *   Replay; its timeline says Route was skipped, and it is not delivered.
  * - Set secret leads to the source's screen.
  * - Test a secret, on the request's page, checks a secret against the
  *   request in the browser: a wrong one fails, the right one passes, and
@@ -104,13 +104,11 @@ inChrome(
 
       // The request's page says it is held, and why.
       yield* page.navigate(`${dashboard}/requests/${heldId}`);
-      yield* page.says(
-        "Held: it failed verification as Stripe, so it was not delivered.",
-        "20 seconds",
-      );
+      yield* page.says("Held · not delivered", "20 seconds");
       yield* page.says("No signature matched the secret ending 5a9b.");
-      // It is given no delivery until it passes a check.
-      yield* page.says("Not routed until it passes a check");
+      // It is given no delivery until it passes a check: Route is skipped.
+      yield* page.shows("[data-stage=route][data-state=waiting]");
+      yield* page.says("Skipped");
       const replayOffered = yield* page.evaluate(
         `!!document.querySelector('button[aria-label="Replay this request"]')`,
       );
@@ -144,11 +142,16 @@ inChrome(
       yield* page.click("[data-slot=try-secret] button[value=try]");
       yield* page.shows("[data-slot=tried][data-passed=true]", "20 seconds");
       yield* page.says("This secret verifies this request.");
-      // The one it replaces is kept a day, as a roll keeps one.
-      yield* page.says("The secret it replaces is still accepted for a day.");
+      // The one it replaces is kept a day, as a roll keeps one: said in
+      // the tooltip beside the button.
+      const keptSaid = yield* page.evaluate(
+        `!!document.querySelector('button[aria-label="About the secret it replaces"]')`,
+      );
+      expect(keptSaid).toBe(true);
       yield* page.click("[data-slot=try-secret] button[value=set]");
       yield* page.says("Verified, and delivered", "20 seconds");
-      yield* page.says("Verified as Stripe, with the secret ending 7c2e.");
+      yield* page.says("Passed as Stripe · 1 delivery");
+      yield* page.says("ending 7c2e");
       const delivered = yield* acme.received(receiver, {
         wait: 1,
         timeout: 30_000,

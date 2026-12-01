@@ -4,9 +4,10 @@
  * went; the response, its status, its headers as far as they were kept and
  * its body's excerpt, or why there was none; and what we added to the
  * request's own headers, each with its value except a signature, which is
- * described (who made it, with which secret's last four) and never shown.
- * The headers forwarded from the request are named, with a way to the
- * Headers tab for their values, which are not repeated.
+ * described (who made it, with which secret's last four) and never shown,
+ * as the ⓘ beside the heading says. The headers forwarded from the request
+ * are named, with a way to the Headers tab for their values, which are not
+ * repeated.
  *
  * An attempt from before what it sent or its response's headers were kept
  * says so: "Not recorded for this attempt".
@@ -28,6 +29,7 @@ import { Code, CodeBlock } from "#ui/code";
 import * as Icons from "#ui/icons";
 import { Key, KeyValues, Value } from "#ui/list";
 import { Loading } from "#ui/state";
+import { InfoTip } from "#ui/tooltip";
 import * as Json from "../domain/Json.ts";
 import * as Words from "../domain/Timeline.ts";
 import type { Failure } from "../services/Failure.ts";
@@ -42,10 +44,14 @@ const withLastFour = <M>(h: Html.H<M>, line: string) =>
     );
 
 /** A small heading inside the card. */
-const Heading = <M>(h: Html.H<M>) =>
+const Heading = <M>(
+  h: Html.H<M>,
+  options: { readonly class?: string | undefined } = {},
+) =>
   h.h3.class(
     cn(
       "mb-2 text-2xs font-medium tracking-wide text-faint-foreground uppercase",
+      options.class,
     ),
   );
 
@@ -164,7 +170,7 @@ export const AttemptCard = <
                     header.value ??
                       h.span
                         .class(cn("font-sans text-muted-foreground"))
-                        .children("Its value is not kept"),
+                        .children("Not kept"),
                   ),
               ]),
             ),
@@ -201,8 +207,8 @@ export const AttemptCard = <
             .class(cn("mt-2.5 text-xs text-muted-foreground"))
             .children(
               Words.forwardedLine(detail.sent.forwarded.length),
-              " ",
               detail.sent.forwarded.length > 0 && [
+                " ",
                 h.span
                   .attr("data-slot", "forwarded")
                   .children(
@@ -212,9 +218,7 @@ export const AttemptCard = <
                         .children(index > 0 && ", ", Code(h).children(name)),
                     ),
                   ),
-                "; ",
-              ],
-              detail.sent.forwarded.length > 0 &&
+                " · ",
                 h.button
                   .attrs({ type: "button" })
                   .class(
@@ -223,9 +227,8 @@ export const AttemptCard = <
                     ),
                   )
                   .on("click", options.showHeaders)
-                  .children("see them under Headers"),
-              detail.sent.forwarded.length > 0 && ".",
-              " A signature's value is never shown.",
+                  .children("View in Headers"),
+              ],
             ),
         ];
 
@@ -288,7 +291,16 @@ export const AttemptCard = <
               ),
             )
             .children(
-              Heading(h).children("What we added"),
+              Heading(h, { class: cn("flex items-center gap-1") }).children(
+                "What we added",
+                InfoTip(h, {
+                  key: "signature-tip",
+                  props: {
+                    text: "A signature is described, never shown: shown, it would sign any body",
+                    label: "About signatures",
+                  },
+                }),
+              ),
               Result.match(options.detail, {
                 onInitial: () => Loading(h),
                 onFailure: (failed) => Problem(h, failureOf(failed)),

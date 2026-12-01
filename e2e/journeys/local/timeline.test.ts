@@ -201,7 +201,7 @@ inChrome(
       // Verify, chosen: its detail, and the address that links to it.
       yield* page.click('[data-slot=pipeline] button[aria-label^="Verify: "]');
       yield* page.shows("[data-slot=verification]", "10 seconds");
-      yield* page.says("Verified as Stripe, with the secret ending 4e1d.");
+      yield* page.says("ending 4e1d");
       yield* page.says("Checked on arrival");
       yield* addressHas(page, /[?&]step=verify\b/);
 
@@ -227,7 +227,11 @@ inChrome(
       yield* page.says(
         "Stripe signature made fresh with the source's secret ending 4e1d",
       );
-      yield* page.says("A signature's value is never shown.");
+      // That a signature is never shown is the heading's tooltip.
+      const tipped = yield* page.evaluate(
+        `!!document.querySelector('[data-slot=attempt] button[aria-label="About signatures"]')`,
+      );
+      expect(tipped).toBe(true);
       // And none of either signature the app was sent is on the page,
       // nor either secret.
       const shown = String(yield* page.evaluate("document.body.innerText"));

@@ -153,12 +153,12 @@ new test event from the same source: see
 
 A line of four stages says where the webhook got to, and where it stopped:
 
-| Stage        | What it says                                                                                                                                                                         |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Received** | Its method, size and content type. A test event says **Sent by Durablehooks as a test**.                                                                                             |
-| **Verify**   | **Verified as Stripe**, or why it failed and whether it was held or delivered anyway, such as **Signature did not match · held**. A source that does not verify is **Not verified**. |
-| **Route**    | **Sent to 2 destinations**; **Not routed until it passes a check** for a held webhook; **No connection for stripe** when its source goes nowhere.                                    |
-| **Deliver**  | How its deliveries stand: **Delivered to 2 of 2**, **1 failed after 3 attempts**, **1 delivered, 1 retrying in 12 s**, or **Nothing to deliver**.                                    |
+| Stage        | What it says                                                                                                                                                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Received** | Its method, size and content type. A test event says **Sent by Durablehooks as a test**.                                                                                                                                        |
+| **Verify**   | **Verified as Stripe**, **Held**, or **Failed, delivered** when its source only reports. Why it failed is on the timeline's Verify row, such as **Signature did not match**. A source that does not verify is **Not verified**. |
+| **Route**    | **Sent to 2 destinations**; **Skipped** for a held webhook; **No connection for stripe** when its source goes nowhere.                                                                                                          |
+| **Deliver**  | How its deliveries stand: **Delivered to 2 of 2**, **1 failed after 3 attempts**, **1 delivered, 1 retrying in 12 s**, or **Skipped**.                                                                                          |
 
 A stage that did nothing for this webhook is drawn grey, and says why.
 
@@ -195,7 +195,8 @@ where it did not, labelled with its status and how long it took
   attempts, and says how many it leaves out between them (**25 more
   attempts**).
 
-The legend under the card says what each colour means. On a narrow
+The legend under the card names what the labels do not: the **Next
+attempt** outline, and **Folded time**, when the card draws them. On a narrow
 screen there is no line of time: each lane is a list of its attempts,
 with the time since the line before in the margin.
 
@@ -213,8 +214,8 @@ took, and then:
 
 - **Response**: the status and the headers your app answered with, and
   the start of its body. An attempt that **Timed out** or **Could not
-  connect** says which, in a sentence. A cookie your app set is named, and
-  **Its value is not kept**.
+  connect** says which, and after how long or why. A cookie your app set
+  is named, and its value is **Not kept**.
 - **What we added**: every header Durablehooks added to the request's own,
   with its value (`x-durablehooks-delivery-id`, `x-durablehooks-attempt`
   and the rest), except a signature, which is described instead: **Signed
@@ -222,7 +223,8 @@ took, and then:
   verified webhook the provider's made again, such as **Stripe signature
   made fresh with the source's secret ending 9c1e**. While a secret is
   being rolled, a second line names the previous one. The headers your
-  sender sent are not repeated: **see them under Headers**.
+  sender sent are named under **Forwarded**, not repeated: **View in
+  Headers** shows them.
 
 A signature's value is never shown, here or anywhere: a test event's body
 is whatever its sender chose, so a signature shown back would sign any
@@ -232,14 +234,17 @@ before Durablehooks kept these says **Not recorded for this attempt**.
 **Replay** on an attempt sends its delivery again: another attempt of the
 same delivery, at the end of its lane.
 
-**Verify** shows the verdict in a sentence and the check step by step,
-under **Checked on arrival** and each **Checked again**, with who asked:
-the header found and read, when it was signed against when it arrived,
-and which secret matched, by its last four. For one that failed, it says
-why and **What to do**: see
+**Verify** shows the verdict's mark, what it was checked as, its
+**Mode**, and the secret that matched; then the check step by step, a
+line each, under **Checked on arrival** and each **Checked again**, with
+who asked: the header found and read, when it was signed against when it
+arrived, and which secret matched, by its last four. For one that failed,
+its **Reason**, with what to do behind the ⓘ beside it: see
 [Verifying signatures](/docs/verifying-signatures#reading-why-one-failed).
-A held webhook has no deliveries and no **Replay**: **Check again** checks
-it with the source's secrets now, and delivers it if it passes. The
+A held webhook has no deliveries and no **Replay**: where its deliveries
+would be, the timeline says **Held · not delivered**, and **Check again**,
+on the Verify card, checks it with the source's secrets now, and delivers
+it if it passes. The
 timeline then draws it as it happened: the first check, how long it was
 held, the check made again, and its deliveries from that moment.
 

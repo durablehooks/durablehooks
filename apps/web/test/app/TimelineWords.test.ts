@@ -78,9 +78,8 @@ describe("the stages", () => {
     expect(Words.verifyLine(verify)).toBe("Held 41 m 12 s, then verified");
     const [arrival, again] = verify.checks;
     if (arrival === undefined || again === undefined) throw new Error();
-    expect(Words.checkLine(arrival, names)).toBe(
-      "Signature did not match · held",
-    );
+    // Held is the stage's own line: the check says why.
+    expect(Words.checkLine(arrival, names)).toBe("Signature did not match");
     expect(Words.checkLine(again, names)).toBe(
       "Checked again by Sam Rivera · verified, released",
     );
@@ -104,10 +103,10 @@ describe("the stages", () => {
     );
     expect(
       Words.deliverLine(Words.deliverOf(timeline), timeline.lanes, now),
-    ).toBe("Nothing to deliver");
+    ).toBe("Skipped");
   });
 
-  test("a held request is not routed until it passes", () => {
+  test("a held request is held at Verify, and skips Route", () => {
     expect(
       Words.routeLine(
         {
@@ -119,7 +118,12 @@ describe("the stages", () => {
         },
         "stripe",
       ),
-    ).toBe("Not routed until it passes a check");
+    ).toBe("Skipped");
+    // Held on its first check, before any check made again.
+    const verify = Words.verifyOf(heldThenReleased());
+    const [arrival] = verify.checks;
+    if (arrival === undefined) throw new Error();
+    expect(Words.verifyLine({ ...verify, checks: [arrival] })).toBe("Held");
   });
 });
 
@@ -246,7 +250,7 @@ describe("what we sent", () => {
     );
     expect(lines).toEqual([
       "Signed with your destination's secret ending {a3f9}",
-      "Also signed with the previous secret ending {c0de}, accepted while it is rolled",
+      "Also signed with the previous secret ending {c0de} (rolling)",
       "Stripe signature made fresh with the source's secret ending {7b21}",
     ]);
     expect(Words.signerLines({ _tag: "Senders" })).toEqual([

@@ -581,10 +581,10 @@ export const DeliveriesPageNoDeps = Html.component({
       search.destination === undefined
         ? "every destination"
         : search.destination;
-    const when =
+    const created =
       search.since === "all"
         ? ""
-        : `, created in the ${Since.labels[search.since].toLowerCase()}`;
+        : `Created in the ${Since.labels[search.since].toLowerCase()}. `;
 
     const replayButton =
       (failedCount !== null || replaying) &&
@@ -622,9 +622,7 @@ export const DeliveriesPageNoDeps = Html.component({
                       : `Replay every failed delivery to ${where}?`,
                   ),
                   AlertDialogDescription(h, alertDialog).children(
-                    exact
-                      ? `Each is attempted again now${when}, as another attempt of its own, at the URL its destination has today.`
-                      : `More than ${countCap} match${when}. Each is attempted again now, as another attempt of its own, at the URL its destination has today.`,
+                    `${exact ? "" : `More than ${countCap} match. `}${created}Each is sent again now, to its destination's current URL.`,
                   ),
                 ),
                 AlertDialogFooter(h).children(
@@ -747,10 +745,7 @@ export const DeliveriesPageNoDeps = Html.component({
                     title: "No deliveries match",
                     text: "Try a wider choice above.",
                   })
-                : State(h, {
-                    title: "No deliveries yet",
-                    text: "A delivery is made for each destination a request's source is connected to.",
-                  })
+                : State(h, { title: "No deliveries yet" })
               : [
                   Table(h)
                     .ref(ListRef)

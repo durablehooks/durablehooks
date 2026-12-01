@@ -170,9 +170,7 @@ describe("the timeline's states", () => {
         s.expect(pipeline("verify")).toHaveText(
           "Held 41 m 12 s, then verified",
         );
-        s.expect(
-          onAxis(Locator.text("Signature did not match · held")),
-        ).toExist();
+        s.expect(onAxis(Locator.text("Signature did not match"))).toExist();
         s.expect(
           onAxis(
             Locator.text("Checked again by Sam Rivera · verified, released"),
@@ -199,7 +197,7 @@ describe("the timeline's states", () => {
 
         s.expect(pipeline("verify")).toHaveText("Not verified");
         s.expect(pipeline("route")).toHaveText("No connection for shopify");
-        s.expect(pipeline("deliver")).toHaveText("Nothing to deliver");
+        s.expect(pipeline("deliver")).toHaveText("Skipped");
         s.expect(onAxis(Locator.attr("data-slot", "not-verified"))).toHaveText(
           "Not verified: shopify does not verify its webhooks · Set up verification",
         );
@@ -211,7 +209,7 @@ describe("the timeline's states", () => {
         );
         // Nothing chosen: Route, which sent it nowhere.
         s.expect(Locator.attr("data-slot", "route")).toHaveText(
-          /No connection sends shopify anywhere/,
+          /No connection for shopify/,
         );
       }),
   );
@@ -242,7 +240,7 @@ describe("the timeline's states", () => {
         s.expect(onAxis(Locator.text("200 · 140 ms"))).toExist();
         s.expect(pipeline("deliver")).toHaveText("Delivered to 2 of 2");
         s.expect(Locator.attr("data-slot", "no-response")).toHaveText(
-          "No response: the destination did not answer within 30 s, so the attempt was ended.",
+          "Timed out after 30 s",
         );
       }),
   );
@@ -254,7 +252,7 @@ describe("the timeline's states", () => {
       });
       s.loaded("attempt", timedOut(3));
       s.expect(Locator.attr("data-slot", "run")).toHaveText(
-        /Drawn as one bar: 5 attempts that failed alike/,
+        /^5 attempts in this bar/,
       );
       s.expect(
         Locator.inside(
@@ -328,7 +326,7 @@ describe("an attempt's detail", () => {
           "500 Internal Server Error",
         );
         s.expect(Locator.text("retry-after")).toExist();
-        s.expect(Locator.text("Its value is not kept")).toExist();
+        s.expect(Locator.text("Not kept")).toExist();
         s.expect(Locator.attr("data-slot", "response-body")).toHaveText(
           '{"error":"upstream database unavailable"}',
         );
@@ -339,7 +337,7 @@ describe("an attempt's detail", () => {
         ).toExist();
         s.expect(
           Locator.text(
-            "Also signed with the previous secret ending c0de, accepted while it is rolled",
+            "Also signed with the previous secret ending c0de (rolling)",
           ),
         ).toExist();
         s.expect(
@@ -348,18 +346,14 @@ describe("an attempt's detail", () => {
           ),
         ).toExist();
         s.expect(Locator.text("x-durablehooks-verified")).toExist();
-        s.expect(
-          Locator.text(
-            "The other 3 headers were forwarded as the sender sent them:",
-          ),
-        ).toExist();
+        s.expect(Locator.text("Forwarded:")).toExist();
         // Named, so a header of the sender's we dropped is told apart.
         s.expect(Locator.attr("data-slot", "forwarded")).toHaveText(
           "content-type, user-agent, accept",
         );
         s.expect(Locator.attr("data-slot", "not-recorded")).toBeAbsent();
         // The way to the Headers tab.
-        s.click(HtmlLocator.role("button", { name: "see them under Headers" }));
+        s.click(HtmlLocator.role("button", { name: "View in Headers" }));
         s.expect(HtmlLocator.role("tabpanel", { name: "Headers 2" })).toExist();
       }),
   );
@@ -585,7 +579,7 @@ describe("the Route stage's detail", () => {
           }),
         });
         s.expect(route).toHaveText(
-          /Send a new webhook to a path that names a connected source/,
+          /Send it to a path that names a connected source/,
         );
         s.expect(
           Locator.inside(route, Locator.text("replay this request")),
@@ -598,9 +592,7 @@ describe("the Route stage's detail", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* open(unrouted(), { request: shopifyRequest() });
-        s.expect(route).toHaveText(
-          /Connect it to a destination and replay this request/,
-        );
+        s.expect(route).toHaveText(/Connect shopify, then replay this request/);
       }),
   );
 });
@@ -642,7 +634,7 @@ describe("the Verify stage's detail", () => {
         ).toHaveText(/Checked on arrival/);
         s.expect(
           Locator.inside(checks, Locator.attr("data-check", "again")),
-        ).toHaveText(/released unchecked/);
+        ).toHaveText(/Released unchecked/);
         s.expect(Locator.attr("data-slot", "not-verified-detail")).toBeAbsent();
       }),
   );
@@ -717,17 +709,13 @@ describe("a delivery that ended with no attempt", () => {
 });
 
 describe("on a phone, held", () => {
-  it.effect("Route says it is not routed, and can still be chosen", () =>
+  it.effect("Route says it was skipped, and can still be chosen", () =>
     Effect.gen(function* () {
       const s = yield* open(checkedTimeline(verdict(failures.NoMatch)), {
         request: checkedRequest(verdict(failures.NoMatch)),
       });
       s.expect(
-        onPhone(
-          HtmlLocator.role("button", {
-            name: "Not routed until it passes a check",
-          }),
-        ),
+        onPhone(HtmlLocator.role("button", { name: "Skipped" })),
       ).toExist();
       s.expect(onPhone(Locator.text("Routed ·"))).toBeAbsent();
     }),

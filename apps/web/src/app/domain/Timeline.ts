@@ -1,7 +1,8 @@
 /**
- * Every sentence a request's timeline says (docs/timeline.md, "What a
- * person sees"): each stage's line and, when it did nothing, why and the
- * way to set it up; a lane's state, its waits, marks and how it ended;
+ * Every line a request's timeline says (docs/timeline.md, "What a person
+ * sees"), each a short state and not a sentence: each stage's line and,
+ * when it did nothing, why and the way to set it up; a lane's state, its
+ * waits, marks and how it ended;
  * each attempt as words a screen reader reads; who replayed; what we
  * added to an attempt, a signature described and never its value; and
  * what is chosen when the address chooses nothing.
@@ -263,9 +264,9 @@ export const checkLine = (check: TimelineCheck, names: Names): string => {
     if (verification.status === "verified") {
       return `Verified as ${Verdict.schemeTitle(verification.scheme)}`;
     }
+    // Held or delivered anyway is the stage's own line: the check says why.
     const reason = Verdict.reasonOf(verification.check);
-    const title = reason === undefined ? "Failed" : reasonTitle(reason);
-    return `${title} · ${verification.mode === "enforce" ? "held" : "delivered anyway"}`;
+    return reason === undefined ? "Failed" : reasonTitle(reason);
   }
   const by = byWhom(check.by, names);
   switch (check.outcome) {
@@ -278,7 +279,11 @@ export const checkLine = (check: TimelineCheck, names: Names): string => {
   }
 };
 
-/** The Verify stage in a line, as the pipeline says it. */
+/**
+ * The Verify stage in a short state, as the pipeline says it: `Verified as
+ * Stripe`, `Held`, `Failed, delivered`, or how a held one came out. Why it
+ * failed is the check's own line on the timeline, and the Verify card's.
+ */
 export const verifyLine = (stage: VerifyStage): string => {
   const first = stage.checks[0];
   const last = stage.checks.at(-1);
@@ -295,7 +300,10 @@ export const verifyLine = (stage: VerifyStage): string => {
   if (stage.checks.length > 1 && failed(last)) {
     return `Held · checked again ${stage.checks.length - 1 === 1 ? "once" : `${stage.checks.length - 1} times`}`;
   }
-  return checkLine(last, new Map());
+  const mark = Verdict.markOf(last.verification);
+  return mark === "held" || mark === "delivered"
+    ? Verdict.markLabels[mark]
+    : checkLine(last, new Map());
 };
 
 /** Why Verify did nothing, with the source named as code. */
@@ -308,8 +316,9 @@ export const notVerified = (
 
 /** The Route stage in a line. */
 export const routeLine = (stage: RouteStage, source: string | null): string => {
+  // Held: the Verify stage says so, and this one did nothing.
   if (stage.state === "waiting") {
-    return "Not routed until it passes a check";
+    return "Skipped";
   }
   if (stage.state === "idle") {
     return source === null ? "No source" : `No connection for ${source}`;
@@ -355,7 +364,7 @@ export const deliverLine = (
   const { delivered, failed: failures, pending } = stage;
   const total = delivered + failures + pending;
   if (stage.state === "idle" || total === 0) {
-    return "Nothing to deliver";
+    return "Skipped";
   }
   if (pending === 0 && failures === 0) {
     return `Delivered to ${delivered} of ${total}`;
@@ -473,17 +482,17 @@ export const endedLine = (
       ? "Failed: no machine was listening"
       : "Failed: no machine took it within an hour";
 
-/** Why a machine's delivery ended, in a sentence. */
+/** Why a delivery ended, and what puts it right, in a line. */
 export const endedText = (
   ended: Extract<Step, { readonly _tag: "Ended" }>,
 ): string => {
   switch (ended.reason) {
     case "attempts":
-      return "Its retries were used up. Replay it to try again.";
+      return "Retries used up";
     case "noMachineListening":
       return "No machine was listening: run dh listen, then replay it.";
     case "machineDidNotTake":
-      return "A machine was listening, and did not take it. Replay it to try again.";
+      return "Not taken by the machine listening";
   }
 };
 
@@ -759,7 +768,7 @@ export const signerLines = (signer: Signer): ReadonlyArray<string> => {
           : `Signed with ${secretWords(current.lastFour, "your destination's")}`,
         ...previous.map(
           (secret) =>
-            `Also signed with ${secretWords(secret.lastFour, "the previous")}, accepted while it is rolled`,
+            `Also signed with ${secretWords(secret.lastFour, "the previous")} (rolling)`,
         ),
       ];
     }
@@ -772,7 +781,7 @@ export const signerLines = (signer: Signer): ReadonlyArray<string> => {
           : `${title} signature made fresh with ${secretWords(current.lastFour, "the source's")}`,
         ...previous.map(
           (secret) =>
-            `Also made fresh with ${secretWords(secret.lastFour, "the previous")}, accepted while it is rolled`,
+            `Also made fresh with ${secretWords(secret.lastFour, "the previous")} (rolling)`,
         ),
       ];
     }
@@ -786,22 +795,21 @@ export const signatureLines = (
   header: Extract<AddedHeader, { readonly _tag: "Signature" }>,
 ): ReadonlyArray<string> => header.signers.flatMap(signerLines);
 
-/** What is said of the headers forwarded from the request. */
+/**
+ * What is said before the headers forwarded from the request, as the
+ * sender sent them: `Forwarded:`, the names following, or that none were.
+ */
 export const forwardedLine = (count: number): string =>
-  count === 0
-    ? "None of the request's headers were forwarded."
-    : count === 1
-      ? "The other header was forwarded as the sender sent it:"
-      : `The other ${count} headers were forwarded as the sender sent them:`;
+  count === 0 ? "Forwarded: none" : "Forwarded:";
 
-/** Why an attempt had no response, in a sentence. */
+/** Why an attempt had no response, in a line. */
 export const noResponse = (
   outcome:
     | { readonly _tag: "TimedOut"; readonly afterMillis: number }
     | { readonly _tag: "Unreachable"; readonly reason: string },
 ): string =>
   outcome._tag === "TimedOut"
-    ? `No response: the destination did not answer within ${length(outcome.afterMillis)}, so the attempt was ended.`
+    ? `Timed out after ${length(outcome.afterMillis)}`
     : outcome.reason.startsWith(notSentPrefix)
       ? `Nothing was sent: ${outcome.reason.slice(notSentPrefix.length)}`
       : `No response: it could not connect. ${outcome.reason}`;
