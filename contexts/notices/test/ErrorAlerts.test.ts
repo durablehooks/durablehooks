@@ -97,10 +97,15 @@ const setup = Effect.gen(function* () {
         }
         return next;
       }),
-    release: ({ key, at }) =>
+    release: ({ key, at, count }) =>
       Ref.update(table, (entries) => {
         const before = entries.get(key);
-        if (before === undefined || ms(before.firstAt) !== ms(at)) {
+        if (
+          before === undefined ||
+          ms(before.firstAt) !== ms(at) ||
+          ms(before.lastAt) !== ms(at) ||
+          before.pending !== count
+        ) {
           return entries;
         }
         const next = new Map(entries);

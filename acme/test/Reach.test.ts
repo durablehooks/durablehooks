@@ -79,23 +79,4 @@ describe("step", () => {
     expect(unknown.next).toEqual(failing);
     expect(unknown.say).toBeNull();
   });
-
-  test("unsaid: the tick counted, the change not, so the next tick says it", () => {
-    let state = Reach.reachable;
-    state = Reach.step("ingest", state, down, minutes(0)).next;
-    state = Reach.step("ingest", state, down, minutes(1)).next;
-    const third = Reach.step("ingest", state, down, minutes(2));
-    expect(third.say?._tag).toBe("Down");
-    expect(third.unsaid.down).toBe(false);
-    expect(third.unsaid.failing).toBe(3);
-    expect(Reach.step("ingest", third.unsaid, down, minutes(3)).say?._tag).toBe(
-      "Down",
-    );
-
-    const back = Reach.step("ingest", third.next, up, minutes(4));
-    expect(back.unsaid).toEqual(third.next);
-    expect(Reach.step("ingest", back.unsaid, up, minutes(5)).say?._tag).toBe(
-      "Back",
-    );
-  });
 });

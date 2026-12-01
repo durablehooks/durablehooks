@@ -4,6 +4,8 @@
  * whose first came in an earlier instance says nothing, and remembers so;
  * a call whose earlier one is this instance's own decides nothing, so a
  * first still on its way is not lost; a read that fails is asked again;
+ * the key is written before the notice is sent, and one that could not be
+ * is written, and the notice sent, by the next call;
  * and only a delivered delivery asks anything at all.
  */
 import { describe, expect } from "bun:test";
@@ -80,6 +82,8 @@ const setUp = (
   options: {
     readonly storage?: Map<string, unknown>;
     readonly standing?: () => Effect.Effect<Standing, PersistenceError>;
+    /** Whether writing to storage fails, asked at each write. */
+    readonly putFails?: () => boolean;
   } = {},
 ) => {
   const storage = options.storage ?? new Map<string, unknown>();
@@ -99,7 +103,10 @@ const setUp = (
           asked.storage++;
           return storage.get(key);
         }),
-      put: (key, value) => Effect.sync(() => void storage.set(key, value)),
+      put: (key, value) =>
+        options.putFails?.() === true
+          ? Effect.fail(new Error("storage is down"))
+          : Effect.sync(() => void storage.set(key, value)),
     },
     startedAt,
     ofRequest: read,
@@ -217,6 +224,31 @@ describe("Milestones", () => {
 
         expect(sent.length).toBe(1);
         expect(asked).toEqual({ storage: 1, rows: 2 });
+      }),
+  );
+
+  it.effect(
+    "the key is written before the notice is sent; one that cannot be sends nothing, and the next call writes it and sends",
+    () =>
+      Effect.gen(function* () {
+        let putFails = true;
+        const { milestones, storage, sent } = setUp({
+          putFails: () => putFails,
+        });
+
+        yield* milestones.received(received(1));
+        expect(sent).toEqual([]);
+        expect(storage.has(Milestones.firstRequestKey)).toBe(false);
+
+        putFails = false;
+        // The next webhook is not the first; the first's notice is owed.
+        yield* milestones.received(received(2));
+        expect(storage.get(Milestones.firstRequestKey)).toBe(true);
+        expect(sent).toEqual([
+          new FirstRequest({ environmentId, source: "stripe", at: later }),
+        ]);
+        yield* milestones.received(received(3));
+        expect(sent.length).toBe(1);
       }),
   );
 

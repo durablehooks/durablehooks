@@ -1,29 +1,19 @@
 /**
  * What Acme has told, in the ledger on SQLite in memory with the committed
- * migrations: a wrong event is claimed once and given back only by the
- * claim that took it; a state is written only over the revision it was
- * read at; and a scenario's right events are found from a moment on.
+ * migrations: a wrong event is untold until marked, and marking it again
+ * changes nothing; a state is written whole; the lease is held by one at
+ * a time; a telling is kept whole until it is done; and a scenario's right
+ * events are found from a moment on.
  */
 import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
 import { DateTime, Duration, Effect, Layer } from "effect";
 import * as LedgerD1 from "../src/adapters/LedgerD1.ts";
 import * as ToldD1 from "../src/adapters/ToldD1.ts";
-import {
-  type Checked,
-  Ledger,
-  type NewEvent,
-} from "../src/application/Ledger.ts";
 import { Told } from "../src/application/Told.ts";
-import type { CanaryVerdict } from "@durablehooks/api/Canary";
-import * as EventIds from "../src/domain/EventIds.ts";
-import { deadlineOf } from "../src/domain/Plan.ts";
 import * as Reach from "../src/domain/Reach.ts";
-import { planOf } from "../src/domain/Scenario.ts";
-import * as Schedule from "../src/domain/Schedule.ts";
 import * as Troubles from "../src/domain/Troubles.ts";
-import { steady } from "../src/scenarios/Steady.ts";
-import { at, TestDatabase } from "./support.ts";
+import { at, eventAt, judged, TestDatabase } from "./support.ts";
 
 const noon = at("2026-12-01T12:00:00Z");
 const minutes = (count: number) =>
@@ -33,51 +23,8 @@ const Store = Layer.mergeAll(LedgerD1.layer, ToldD1.layer).pipe(
   Layer.provide(TestDatabase),
 );
 
-const eventAt = (sentAt: DateTime.Utc, n: number): NewEvent => {
-  const plan = planOf(steady, {
-    body: "json",
-    bodyHash: "aaaa",
-    waits: [30],
-    readApi: true,
-  });
-  return {
-    id: EventIds.make(Schedule.minuteOf(sentAt), steady.name, n),
-    scenario: steady.name,
-    sentAt,
-    deadline: deadlineOf(plan, sentAt),
-    plan,
-  };
-};
-
-/** Keeps an event, checked as `verdict` with `finding`. */
-const judged = (
-  event: NewEvent,
-  verdict: CanaryVerdict,
-  finding: string | null,
-) =>
-  Effect.gen(function* () {
-    const ledger = yield* Ledger;
-    yield* ledger.insert([event]);
-    const checked: Checked = {
-      id: event.id,
-      sentAt: event.sentAt,
-      revision: 0,
-      verdict,
-      finding,
-      steps: [],
-      checkedAt: event.sentAt,
-      nextCheckAt: event.sentAt,
-      said: null,
-      replayedAt: null,
-      replayError: null,
-      firstAttemptMillis: null,
-      repeats: 0,
-    };
-    yield* ledger.save([checked]);
-  });
-
 it.effect(
-  "a wrong event is claimed once, and given back only by its claim",
+  "a wrong event is untold until it is marked, and marking it again changes nothing",
   () =>
     Effect.gen(function* () {
       const told = yield* Told;
@@ -85,8 +32,7 @@ it.effect(
       yield* judged(wrong, "wrong", "the body changed");
       yield* judged(eventAt(noon, 1), "right", null);
 
-      const first = yield* told.claimWrong(minutes(1), 10);
-      expect(first).toEqual([
+      expect(yield* told.untold(10)).toEqual([
         {
           id: wrong.id,
           scenario: "steady",
@@ -94,20 +40,14 @@ it.effect(
           sentAt: noon,
         },
       ]);
-      expect(yield* told.claimWrong(minutes(1), 10)).toEqual([]);
-
-      // Given back by another claim's moment: nothing.
-      yield* told.releaseWrong([wrong.id], minutes(2));
-      expect(yield* told.claimWrong(minutes(3), 10)).toEqual([]);
-      // By its own: claimed again, by the next.
-      yield* told.releaseWrong([wrong.id], minutes(1));
-      expect((yield* told.claimWrong(minutes(4), 10)).map((e) => e.id)).toEqual(
-        [wrong.id],
-      );
+      // Marking again, as a telling made again does, changes nothing.
+      yield* told.markTold([wrong.id], minutes(1));
+      yield* told.markTold([wrong.id], minutes(2));
+      expect(yield* told.untold(10)).toEqual([]);
     }).pipe(Effect.provide(Store)),
 );
 
-it.effect("a state is written only over the revision it was read at", () =>
+it.effect("a state is written whole, over whatever is there", () =>
   Effect.gen(function* () {
     const told = yield* Told;
     const down: Reach.ReachState = {
@@ -116,15 +56,11 @@ it.effect("a state is written only over the revision it was read at", () =>
       since: noon,
       detail: "no answer ×1",
     };
-    const written = yield* told.writeReach("ingest", down, null);
-    expect(written).toEqual({ state: down, revision: 1 });
-    // Another tick that read nothing kept loses.
-    expect(yield* told.writeReach("ingest", Reach.reachable, null)).toBeNull();
-    expect((yield* told.reach).get("ingest")).toEqual(written ?? undefined);
-    expect(yield* told.writeReach("ingest", Reach.reachable, 1)).toEqual({
-      state: Reach.reachable,
-      revision: 2,
-    });
+    yield* told.writeReach("ingest", down);
+    yield* told.writeReach("ingest", down);
+    expect((yield* told.reach).get("ingest")).toEqual(down);
+    yield* told.writeReach("ingest", Reach.reachable);
+    expect((yield* told.reach).get("ingest")).toEqual(Reach.reachable);
 
     const trouble: Troubles.Trouble = {
       wrong: true,
@@ -133,13 +69,79 @@ it.effect("a state is written only over the revision it was read at", () =>
       wrongs: 7,
       findings: ["the body changed"],
     };
-    expect(yield* told.writeTrouble("steady", trouble, null)).toEqual({
-      state: trouble,
-      revision: 1,
-    });
-    expect(yield* told.writeTrouble("steady", Troubles.clear, 5)).toBeNull();
-    expect((yield* told.troubles).get("steady")?.state).toEqual(trouble);
+    yield* told.writeTrouble("steady", trouble);
+    expect((yield* told.troubles).get("steady")).toEqual(trouble);
+    yield* told.writeTrouble("steady", Troubles.clear);
+    expect((yield* told.troubles).get("steady")).toEqual(Troubles.clear);
   }).pipe(Effect.provide(Store)),
+);
+
+it.effect(
+  "the lease is held by one at a time, given back only by its holder, and lapses",
+  () =>
+    Effect.gen(function* () {
+      const told = yield* Told;
+      expect(yield* told.takeLease("a", noon, minutes(3))).toBe(true);
+      expect(yield* told.takeLease("b", noon, minutes(3))).toBe(false);
+      // Given back by another: still held.
+      yield* told.releaseLease("b");
+      expect(yield* told.takeLease("b", minutes(1), minutes(4))).toBe(false);
+      // Lapsed: taken.
+      expect(yield* told.takeLease("b", minutes(3), minutes(6))).toBe(true);
+      // The first holder cannot give back the second's.
+      yield* told.releaseLease("a");
+      expect(yield* told.takeLease("c", minutes(4), minutes(7))).toBe(false);
+      yield* told.releaseLease("b");
+      expect(yield* told.takeLease("c", minutes(4), minutes(7))).toBe(true);
+    }).pipe(Effect.provide(Store)),
+);
+
+it.effect(
+  "a telling is kept whole, with how far it has got, until it is done",
+  () =>
+    Effect.gen(function* () {
+      const told = yield* Told;
+      const changes = {
+        told: ["e1", "e2"],
+        reach: [{ part: "api" as const, state: Reach.reachable }],
+        troubles: [
+          {
+            scenario: "steady",
+            state: {
+              wrong: true,
+              since: noon,
+              lastWrongAt: noon,
+              wrongs: 2,
+              findings: ["x"],
+            },
+          },
+        ],
+      };
+      const kept = yield* told.record(noon, ["one", "two"], changes);
+      expect(kept).toEqual({
+        seq: kept.seq,
+        at: noon,
+        posts: ["one", "two"],
+        settled: 0,
+        changes,
+        applied: false,
+      });
+      yield* told.applied(kept.seq);
+      yield* told.settled(kept.seq, 1);
+      const later = yield* told.record(minutes(1), [], {
+        told: [],
+        reach: [],
+        troubles: [],
+      });
+      expect(yield* told.tellings).toEqual([
+        { ...kept, applied: true, settled: 1 },
+        later,
+      ]);
+      yield* told.done(kept.seq);
+      expect((yield* told.tellings).map((item) => item.seq)).toEqual([
+        later.seq,
+      ]);
+    }).pipe(Effect.provide(Store)),
 );
 
 it.effect("a scenario's right events are found from a moment on", () =>

@@ -54,12 +54,15 @@ export class ErrorCooldowns extends Context.Service<
     }) => Effect.Effect<void, PersistenceError>;
 
     /**
-     * Gives up a claim made at `at` whose error could not be said, so the
-     * next time it is new again. A row claimed at another time is kept.
+     * Gives up a claim made at `at` with `count` pending whose error could
+     * not be said, so the next time it is new again. A row claimed at
+     * another time is kept, and so is one counted since the claim: what
+     * another notifier counted is said by the hourly roll-up, not lost.
      */
     readonly release: (input: {
       readonly key: string;
       readonly at: DateTime.Utc;
+      readonly count: number;
     }) => Effect.Effect<void, PersistenceError>;
 
     /** Every error's row. */

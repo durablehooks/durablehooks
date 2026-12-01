@@ -23,8 +23,9 @@
  * The numbers. Slack's incoming webhooks are down, or limiting a channel,
  * for minutes at a time, and now and then for an hour. Each try waits
  * twice as long as the one before, from 15 seconds to at most 15 minutes,
- * and never less than a 429's `Retry-After`: 15 s, 30 s, 1, 2, 4 and 8
- * minutes, then 15 minutes four times. Ten retries (`maxRetries`, which
+ * and never less than a 429's `Retry-After`, which Slack means as the
+ * wait before asking again (held only to the queue's longest delay, 12
+ * hours): 15 s, 30 s, 1, 2, 4 and 8 minutes, then 15 minutes four times. Ten retries (`maxRetries`, which
  * is also the consumer's setting) is about an hour and a quarter in all:
  * long enough to ride out most of Slack's incidents, short enough that a
  * notice that does arrive is still news. A notice is not worth keeping
@@ -53,14 +54,20 @@ export interface Message {
 /** How many times a message is tried again after its first delivery. */
 export const maxRetries = 10;
 
-/** The shortest and the longest wait before a message is tried again. */
+/** The shortest and the longest wait of our own before a message is tried again. */
 const firstDelaySeconds = 15;
 const longestDelaySeconds = 15 * 60;
 
 /**
+ * The longest delay Cloudflare Queues takes for a retry: 12 hours. A
+ * longer one is refused, so even Slack's `Retry-After` is held to it.
+ */
+export const queueLongestDelaySeconds = 12 * 60 * 60;
+
+/**
  * How long to wait before the next try, after the `attempts`-th failed:
  * twice the last wait, from 15 seconds to 15 minutes, and never less than
- * Slack asked for (also at most 15 minutes).
+ * Slack asked for, however long that is (up to the queue's longest).
  */
 export const retryDelaySeconds = (
   attempts: number,
@@ -68,10 +75,13 @@ export const retryDelaySeconds = (
 ): number =>
   Math.min(
     Math.max(
-      firstDelaySeconds * 2 ** Math.max(attempts - 1, 0),
+      Math.min(
+        firstDelaySeconds * 2 ** Math.max(attempts - 1, 0),
+        longestDelaySeconds,
+      ),
       retryAfterSeconds ?? 0,
     ),
-    longestDelaySeconds,
+    queueLongestDelaySeconds,
   );
 
 const decodeNotice = Schema.decodeUnknownResult(NoticeMessage);

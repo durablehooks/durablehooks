@@ -131,7 +131,11 @@ export class ErrorAlerts extends Context.Service<
                   posts.slice(index).flatMap(coveredBy),
                   (group) =>
                     rows
-                      .release({ key: keyOf(group.signature), at })
+                      .release({
+                        key: keyOf(group.signature),
+                        at,
+                        count: group.count,
+                      })
                       .pipe(
                         Effect.catchCause((cause) =>
                           Effect.logWarning(

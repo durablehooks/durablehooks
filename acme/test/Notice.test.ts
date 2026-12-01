@@ -5,7 +5,16 @@
  */
 import { describe, expect, test } from "bun:test";
 import { DateTime, Duration } from "effect";
-import { escape, span, textOf } from "../src/domain/Notice.ts";
+import {
+  escape,
+  maxLength,
+  nameLength,
+  sentenceLength,
+  span,
+  textOf,
+  within,
+} from "../src/domain/Notice.ts";
+import * as Troubles from "../src/domain/Troubles.ts";
 import { at } from "./support.ts";
 
 const noon = at("2026-12-01T12:00:00Z");
@@ -57,7 +66,7 @@ describe("textOf", () => {
         "• *steady*, 1 event, a new finding. It expects: Delivered on its first attempt, within seconds of being sent.",
         "    – Intact (steady): attempt 1: the body changed. (1)",
         "    – and 2 other findings",
-        "And 4 more wrong events of scenarios already said to be wrong, with nothing new.",
+        "And 4 more wrong events of scenarios already said to be wrong.",
         "Each is on the control plane's Canary tab.",
       ].join("\n"),
     );
@@ -112,7 +121,7 @@ describe("textOf", () => {
     ).toBe(
       [
         "*Acme: steady is right again*, at 2026-12-01 13:04 UTC",
-        "• steady: none of its events has come out wrong since 2026-12-01 12:03 UTC, and those sent since have come out right; 12 events came out wrong from 2026-12-01 12:00 UTC",
+        "• steady: none of its events has come out wrong since 2026-12-01 12:03 UTC, and at least one event sent since came out right; 12 events came out wrong from 2026-12-01 12:00 UTC",
       ].join("\n"),
     );
     expect(
@@ -145,6 +154,45 @@ describe("textOf", () => {
     }).text;
     expect(text).toContain("ingest said &lt;!channel&gt;");
     expect(text).toContain("(sent 2026-12-01 12:00 UTC)");
+  });
+
+  test("a text not written here is held to its length, escaped, never cut inside an escape", () => {
+    expect(within("short & sweet", 20)).toBe("short &amp; sweet");
+    const held = within("a<b".repeat(50), 20);
+    expect(held.length).toBeLessThanOrEqual(20);
+    expect(held.endsWith("…")).toBe(true);
+    expect(held).toBe("a&lt;ba&lt;ba&lt;ba…");
+  });
+
+  test("one scenario's part, as long as it can be, always fits in a message", () => {
+    const long = "&".repeat(1000);
+    const text = textOf({
+      _tag: "Wrong",
+      at: noon,
+      sentFrom: minutes(-1440),
+      sentUntil: noon,
+      alsoCounted: 999_999,
+      scenarios: [
+        {
+          scenario: long,
+          expects: long,
+          count: 999_999,
+          first: false,
+          findings: Array.from({ length: Troubles.findingsListed }, () => ({
+            finding: long,
+            count: 999_999,
+          })),
+          moreFindings: Troubles.findingsKept,
+        },
+      ],
+    }).text;
+    expect(text.length).toBeLessThanOrEqual(maxLength);
+    expect(text).toContain(
+      `*${"&amp;".repeat(Math.floor((nameLength - 1) / 5))}…*`,
+    );
+    expect(text).toContain(
+      `It expects: ${"&amp;".repeat(Math.floor((sentenceLength - 1) / 5))}…`,
+    );
   });
 
   test("a span in minutes, or hours and minutes", () => {

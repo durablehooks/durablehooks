@@ -1,64 +1,105 @@
 /**
- * What Acme has told Slack, kept in its ledger so that a restart, a new
- * isolate or two ticks at once never tell it again: which wrong events
- * have been told, how each part of the service stands (`domain/Reach.ts`)
- * and each scenario (`domain/Troubles.ts`). The port the use case writes
- * and reads through; `adapters/ToldD1.ts` keeps it in D1.
+ * What Acme has told Slack, and is about to, kept in its ledger so that a
+ * restart, a new isolate or two ticks at once never lose it or tell it
+ * twice: which wrong events have been told, how each part of the service
+ * stands (`domain/Reach.ts`) and each scenario (`domain/Troubles.ts`),
+ * and what a tick decided to tell and has not yet (a `Telling`). The port
+ * the use case writes and reads through; `adapters/ToldD1.ts` keeps it in
+ * D1.
  *
- * With no transaction, a write that decides something is conditional, as
- * the ledger's are: a wrong event is told by the tick whose write claimed
- * it, and a state is written only over the revision it was read at, so of
- * two ticks that read the same state, one changes it and says so.
+ * D1 has no transaction, so what must not be half done is one row: a
+ * tick's decision (`record`) is written whole before anything it decides
+ * is changed or posted, and its changes are each made over again,
+ * harmlessly, until it is marked `applied`. And one tick at a time tells:
+ * the one whose write took the lease (`takeLease`), a single conditional
+ * statement.
  */
 import { Context, type DateTime, type Effect } from "effect";
 import type { Part, ReachState } from "../domain/Reach.ts";
 import type { Trouble, WrongEvent } from "../domain/Troubles.ts";
 import type { LedgerError } from "./Ledger.ts";
 
-/** A state as it was read, with the revision a write must find. */
-export interface Read<A> {
-  readonly state: A;
-  /** `null` when nothing is kept yet. */
-  readonly revision: number | null;
+/** What a tick's decision changes, each change made whole. */
+export interface Changes {
+  /** Wrong events told: counted in `troubles`, said or not. */
+  readonly told: ReadonlyArray<string>;
+  readonly reach: ReadonlyArray<{
+    readonly part: Part;
+    readonly state: ReachState;
+  }>;
+  readonly troubles: ReadonlyArray<{
+    readonly scenario: string;
+    readonly state: Trouble;
+  }>;
+}
+
+/** What a tick decided to tell, as kept until it is all done. */
+export interface Telling {
+  readonly seq: number;
+  /** The tick that decided it. */
+  readonly at: DateTime.Utc;
+  /** The posts' texts, posted in this order. */
+  readonly posts: ReadonlyArray<string>;
+  /** How many of them are settled: posted, or refused for good. */
+  readonly settled: number;
+  readonly changes: Changes;
+  /** Whether its changes have been made. */
+  readonly applied: boolean;
 }
 
 export class Told extends Context.Service<
   Told,
   {
     /**
-     * Claims up to `limit` events that came out wrong and have not been
-     * told, oldest first, marking them told `at`. Gives the ones this call
-     * claimed: none another call has.
+     * Takes the lease to tell, for `holder`, until `until`, if nobody
+     * holds it at `now`. True when this call took it.
      */
-    readonly claimWrong: (
+    readonly takeLease: (
+      holder: string,
+      now: DateTime.Utc,
+      until: DateTime.Utc,
+    ) => Effect.Effect<boolean, LedgerError>;
+    /** Gives the lease back, if `holder` still holds it. */
+    readonly releaseLease: (holder: string) => Effect.Effect<void, LedgerError>;
+
+    /** The tellings not yet done, in the order they were decided. */
+    readonly tellings: Effect.Effect<ReadonlyArray<Telling>, LedgerError>;
+    /** Keeps a tick's decision, before any of it is done. */
+    readonly record: (
       at: DateTime.Utc,
+      posts: ReadonlyArray<string>,
+      changes: Changes,
+    ) => Effect.Effect<Telling, LedgerError>;
+    /** Marks a telling's changes made. */
+    readonly applied: (seq: number) => Effect.Effect<void, LedgerError>;
+    /** Marks the first `count` of a telling's posts settled. */
+    readonly settled: (
+      seq: number,
+      count: number,
+    ) => Effect.Effect<void, LedgerError>;
+    /** Forgets a telling that is all done. */
+    readonly done: (seq: number) => Effect.Effect<void, LedgerError>;
+
+    /** Up to `limit` events that came out wrong and are not told, oldest first. */
+    readonly untold: (
       limit: number,
     ) => Effect.Effect<ReadonlyArray<WrongEvent>, LedgerError>;
-    /** Gives back a claim made `at` that could not be told, for a later tick. */
-    readonly releaseWrong: (
+    /** Marks these events told `at`, unless they already are. */
+    readonly markTold: (
       ids: ReadonlyArray<string>,
       at: DateTime.Utc,
     ) => Effect.Effect<void, LedgerError>;
-    readonly reach: Effect.Effect<
-      ReadonlyMap<Part, Read<ReachState>>,
-      LedgerError
-    >;
-    /** Writes a part's state over `revision`; says whether it was written. */
+
+    readonly reach: Effect.Effect<ReadonlyMap<Part, ReachState>, LedgerError>;
     readonly writeReach: (
       part: Part,
       state: ReachState,
-      revision: number | null,
-    ) => Effect.Effect<Read<ReachState> | null, LedgerError>;
-    readonly troubles: Effect.Effect<
-      ReadonlyMap<string, Read<Trouble>>,
-      LedgerError
-    >;
-    /** Writes a scenario's state over `revision`; says whether it was written. */
+    ) => Effect.Effect<void, LedgerError>;
+    readonly troubles: Effect.Effect<ReadonlyMap<string, Trouble>, LedgerError>;
     readonly writeTrouble: (
       scenario: string,
       trouble: Trouble,
-      revision: number | null,
-    ) => Effect.Effect<Read<Trouble> | null, LedgerError>;
+    ) => Effect.Effect<void, LedgerError>;
     /** Whether an event of `scenario` sent at or after `from` came out right. */
     readonly rightSince: (
       scenario: string,

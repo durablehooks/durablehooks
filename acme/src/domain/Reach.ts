@@ -14,7 +14,9 @@
  *
  * It is said down once it has been down `downAfterTicks` ticks in a row,
  * and said reachable again at the first tick after that one of its calls
- * is answered. Three, at a tick a minute: one tick's calls failing is
+ * is answered. `down` is whether its being down has been decided, posted
+ * or still waiting to be (`Telling.ts` posts in the order decided, so its
+ * being back is never said before it). Three, at a tick a minute: one tick's calls failing is
  * often a blip (a deploy of the service rolling out, one connection lost),
  * and two in a row still can be; three minutes in which nothing answered
  * is an outage a customer would notice.
@@ -115,11 +117,6 @@ export interface ReachStep {
   readonly next: ReachState;
   /** What to say, if anything changed that is worth saying. */
   readonly say: ReachChange | null;
-  /**
-   * The state to keep instead of `next` if the saying could not be made:
-   * the tick counted, the change not, so the next tick says it again.
-   */
-  readonly unsaid: ReachState;
 }
 
 /** A part's state after a tick that observed it so, at `now`. */
@@ -131,16 +128,15 @@ export const step = (
 ): ReachStep => {
   switch (observation._tag) {
     case "Unknown":
-      return { next: state, say: null, unsaid: state };
+      return { next: state, say: null };
     case "Up": {
       if (state.down) {
         return {
           next: reachable,
           say: { _tag: "Back", part, since: state.since, at: now },
-          unsaid: state,
         };
       }
-      return { next: reachable, say: null, unsaid: reachable };
+      return { next: reachable, say: null };
     }
     case "Down": {
       const failing = state.failing + 1;
@@ -161,10 +157,9 @@ export const step = (
             ticks: failing,
             detail: observation.detail,
           },
-          unsaid: counted,
         };
       }
-      return { next: counted, say: null, unsaid: counted };
+      return { next: counted, say: null };
     }
   }
 };

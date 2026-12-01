@@ -71,7 +71,8 @@ JSON form (`Schema.toCodecJson(Notice)`).
 - **Retrying.** A post Slack could not take now (no answer within ten
   seconds, a 429, a 5xx) is tried again after 15 seconds, then twice as
   long each time up to 15 minutes, and never sooner than a 429's
-  `Retry-After`: ten retries, about an hour and a quarter in all. Then it
+  `Retry-After`, however long (up to the queue's longest delay, 12
+  hours): ten retries, about an hour and a quarter in all. Then it
   is logged as an error and dropped. There is no dead-letter queue: a
   notice that late is not worth keeping.
 - **Dropping.** A message that is not a notice is logged as an error and
@@ -121,7 +122,10 @@ credential or a JSON object masked ("What is kept", below).
 
 Everything a person chose (an email address, a name, a slug) is escaped
 before it is put in a message (`&`, `<`, `>`), so a name cannot mention a
-channel or make a link.
+channel or make a link. And Slack is told to parse nothing itself: every
+text of a block is `verbatim` (no bare address made a link, no `@here`
+made a mention), the message's `text` is sent without `link_names`, and
+no link is unfurled (`adapters/slack/src/SlackWebhooks.ts`).
 
 ## Every kind
 
@@ -630,21 +634,27 @@ its rules `acme/src/domain/Reach.ts` and `Troubles.ts`, its words
 | The service out of reach | Ingest or the API answered none of Acme's calls below 500 for 3 ticks in a row (a tick that made no call to it says nothing) | Once, until it is back          |
 | Reachable again          | The first tick after that one of its calls is answered                                                                       | Once                            |
 | Events wrong             | A tick found events wrong, and a scenario is newly in trouble or has a finding new to its trouble                            | Never for the same event        |
-| A scenario right again   | None of its events wrong for an hour, and one sent since come out right                                                      | Once, until it goes wrong again |
+| A scenario right again   | None of its events wrong for an hour, and one sent since come out right (never one no longer sent)                           | Once, until it goes wrong again |
 
 - **Not noisy.** At most one post of each a tick. A scenario in trouble
   has its later wrong events counted, not said, unless their finding is
-  new (numbers aside); an outage that makes every minute's events wrong is
-  one post, and the recovery says how many there were.
+  new (numbers aside) and the trouble has said fewer than 20; an outage
+  that makes every minute's events wrong is one post, and the recovery
+  says how many there were. A post never runs past 3,000 characters: one
+  that would says the scenarios that fit, and the next tick the rest.
 - **Acme's own failings are not the service's.** A part is down only on
   calls that went unanswered or were answered 5xx. A tick that made none
   (its routing confirmed already, nothing due to read, its ledger failing,
   its budget spent) says nothing of it.
-- **Not said twice.** What was told is kept in Acme's own ledger, in D1:
-  a wrong event is marked told by the tick whose write claimed it, and each
-  part's and scenario's state is written only over the revision it was
-  read at. A post Slack cannot take now gives its claim back, and the next
-  tick tells it; one it refuses for good is logged and dropped.
+- **Said once, in order.** What was told is kept in Acme's own ledger, in
+  D1. One tick tells at a time, the one that took the ledger's lease (the
+  cron and `POST /tick` can overlap). It keeps its whole decision (the
+  posts, and the wrong events told and the states that go with them) in
+  one row before it posts anything, then posts what is not yet posted,
+  oldest first. A post Slack cannot take now waits for the next tick, and
+  nothing decided after it is posted before it; one it refuses for good is
+  logged and dropped. A post is repeated only if Slack took it and its
+  answer was lost, or the ledger could not record that it was posted.
 - **Privacy.** Acme's data is all synthetic, and a post carries only
   scenario names, Acme's own findings and sentences, counts, statuses and
   times: never its API key, its report token, its signing secret or an

@@ -253,6 +253,11 @@ describe("an environment's milestones", () => {
       "First webhook into &lt;!channel&gt; in a &amp; b, 2 hours after it was made",
     );
     expect(JSON.stringify(message.blocks)).not.toContain("<!here>");
+    // Escaped, and still there.
+    const context = message.blocks.find((block) => block._tag === "Context");
+    expect(context?._tag === "Context" ? context.elements : []).toContainEqual(
+      expect.stringContaining("source `&lt;!here&gt;`"),
+    );
   });
 
   test("how long after it was made, in the largest whole unit", () => {

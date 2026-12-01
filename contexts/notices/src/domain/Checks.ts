@@ -192,8 +192,9 @@ export interface Letter {
 /**
  * The usage reports not recorded in an hour, from the newest dead letters
  * the ledger keeps (`read` of them, newest first), or null when there were
- * none. If every one read is in the hour, there may be more than were
- * read: the finding says so.
+ * none. If as many were read as asked and the oldest of them is still in
+ * the hour (or after it), there may be more of the hour's than were read,
+ * newer letters having filled the read: the finding says so.
  */
 export const reportsNotRecorded = (
   hour: Window,
@@ -220,7 +221,10 @@ export const reportsNotRecorded = (
   );
   return new ReportsNotRecorded({
     count: inHour.length,
-    more: letters.length >= read && inHour.length === letters.length,
+    more:
+      letters.length >= read &&
+      Math.min(...letters.map((letter) => DateTime.toEpochMillis(letter.at))) >=
+        from,
     reasons: [...byReason]
       .map(([reason, count]) => ({ reason, count }))
       .sort((a, b) => b.count - a.count || (a.reason < b.reason ? -1 : 1)),

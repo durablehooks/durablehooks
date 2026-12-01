@@ -9,8 +9,9 @@
  * (`drizzle-kit generate --custom`), `migrations/*_ledger_triggers`.
  *
  * What Acme has told Slack is kept here too (`application/Told.ts`): when
- * a wrong event was told, and how each part of the service and each
- * scenario stands.
+ * a wrong event was told, how each part of the service and each scenario
+ * stands, what a tick decided to tell and has not yet, and which tick may
+ * tell now.
  *
  * Times are milliseconds since the epoch. What the check needs whole (the
  * plan, the API's last answer, the steps) is JSON text in one column each:
@@ -75,8 +76,9 @@ export const events = sqliteTable(
     firstAttemptMillis: integer("first_attempt_millis"),
     repeats: integer("repeats").notNull().default(0),
     /**
-     * When a wrong verdict was told to Slack, by the tick whose write
-     * claimed it (`Told.claimWrong`). Not a change a check reads, so it
+     * When a wrong verdict was told to Slack: counted in its scenario's
+     * trouble, by the telling that decided it (`Told.markTold`). Not a
+     * change a check reads, so it
      * counts no revision. Events wrong before it was added were marked
      * told by its migration, so they are never told.
      */
@@ -149,7 +151,7 @@ export const reach = sqliteTable("reach", {
   failing: integer("failing").notNull(),
   since: integer("since"),
   detail: text("detail"),
-  /** Counted up by every write; a write is made only over the one it read. */
+  /** Counted up by every write. */
   revision: integer("revision").notNull(),
 });
 
@@ -162,8 +164,39 @@ export const troubles = sqliteTable("troubles", {
   wrongs: integer("wrongs").notNull(),
   /** The findings said in this trouble, as a JSON array. */
   findings: text("findings").notNull(),
-  /** Counted up by every write; a write is made only over the one it read. */
+  /** Counted up by every write. */
   revision: integer("revision").notNull(),
+});
+
+/**
+ * Who may tell Slack now (`Told.takeLease`): one row, `telling`, taken by
+ * one tick at a time until `until`, or until the tick gives it back.
+ */
+export const leases = sqliteTable("leases", {
+  name: text("name").primaryKey(),
+  /** The tick that holds it: a name of its own. */
+  holder: text("holder").notNull(),
+  until: integer("until").notNull(),
+});
+
+/**
+ * What a tick decided to tell, kept before any of it is posted
+ * (`application/Telling.ts`): the posts, in order, and the changes to the
+ * states above that go with them. A row goes once its changes are made and
+ * each of its posts is settled.
+ */
+export const tellings = sqliteTable("tellings", {
+  seq: integer("seq").primaryKey({ autoIncrement: true }),
+  /** The tick that decided it. */
+  at: integer("at").notNull(),
+  /** The posts' texts, as a JSON array, posted in this order. */
+  posts: text("posts").notNull(),
+  /** How many of them are settled: posted, or refused for good. */
+  settled: integer("settled").notNull().default(0),
+  /** The changes, as JSON: events told, parts' and scenarios' states. */
+  changes: text("changes").notNull(),
+  /** Whether the changes have been made. */
+  applied: integer("applied", { mode: "boolean" }).notNull().default(false),
 });
 
 export const relations = defineRelations({
@@ -172,4 +205,6 @@ export const relations = defineRelations({
   heartbeat,
   reach,
   troubles,
+  leases,
+  tellings,
 });

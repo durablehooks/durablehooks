@@ -10,6 +10,9 @@
  *   signature at once cannot both win.
  * - `count` and `said` add to and take from `pending` in the database, so
  *   what one notifier counts while another says is never lost.
+ * - `release` deletes only the claim's own row as it made it: claimed at
+ *   that moment, never said since, and with only the claim's own count
+ *   pending, so occurrences another notifier counted meanwhile are kept.
  * - A list of keys, or of keys with counts, is sent as one JSON value,
  *   read with `json_each`, as the directory's reads by a list are: D1
  *   binds at most 100 values to a statement.
@@ -117,16 +120,19 @@ export const layer = Layer.effect(
     const release = Effect.fn("ErrorCooldowns.release")(function* (input: {
       readonly key: string;
       readonly at: DateTime.Utc;
+      readonly count: number;
     }) {
-      yield* db
-        .delete(noticeCooldowns)
-        .where(
-          and(
-            eq(noticeCooldowns.key, input.key),
-            eq(noticeCooldowns.firstAt, millis(input.at)),
-            eq(noticeCooldowns.lastAt, millis(input.at)),
-          ),
-        );
+      yield* db.delete(noticeCooldowns).where(
+        and(
+          eq(noticeCooldowns.key, input.key),
+          eq(noticeCooldowns.firstAt, millis(input.at)),
+          eq(noticeCooldowns.lastAt, millis(input.at)),
+          // Nothing counted since the claim: `count` adds to `pending`,
+          // so a row another notifier counted meanwhile is kept, and the
+          // hourly roll-up says it with what was counted.
+          eq(noticeCooldowns.pending, input.count),
+        ),
+      );
     }, failAs("ErrorCooldowns.release"));
 
     const list = Effect.gen(function* () {

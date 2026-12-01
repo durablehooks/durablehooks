@@ -1,23 +1,29 @@
 /**
  * `Told` on D1, beside the ledger, through Drizzle.
  *
- * As the ledger's are, each write that decides something is one
- * conditional statement: a claim of wrong events is an update of those
- * not yet told, returning what it changed; a state is an upsert made only
- * over the revision it was read at, returning what it wrote. Marking an
- * event told counts no revision: no check reads it, and a wrong event is
- * never checked again.
+ * Each method is one statement. The lease is taken by an upsert that
+ * writes only over a lease that has lapsed, and says whether it wrote; it
+ * is given back only by its holder. A tick's decision is one row of
+ * `tellings`, its changes JSON in one column, so it is kept whole or not
+ * at all. Each change is written as the state it decided, not as a step
+ * from the one read, so making it again changes nothing: an event already
+ * marked told keeps its moment, and a state is written over whatever is
+ * there. Marking an event told counts no revision: no check reads it, and
+ * a wrong event is never checked again.
  */
 import { sql } from "drizzle-orm";
 import { DateTime, Effect, Layer, Schema } from "effect";
 import { LedgerError } from "../application/Ledger.ts";
-import { type Read, Told } from "../application/Told.ts";
+import { type Changes, type Telling, Told } from "../application/Told.ts";
 import * as EventIds from "../domain/EventIds.ts";
 import type { Part, ReachState } from "../domain/Reach.ts";
 import * as Schedule from "../domain/Schedule.ts";
 import type { Trouble } from "../domain/Troubles.ts";
 import { LedgerDatabase } from "./LedgerDatabase.ts";
 import { reach, troubles } from "./schema.ts";
+
+/** The one lease there is: to tell Slack. */
+const lease = "telling";
 
 const failing =
   (operation: string) =>
@@ -47,53 +53,62 @@ const decodeWrong = Schema.decodeUnknownSync(Schema.Array(WrongRow));
 const Findings = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeFindings = Schema.decodeUnknownSync(Findings);
 const encodeFindings = Schema.encodeSync(Findings);
-const decodeBoolean = (value: unknown): boolean =>
-  value === 1 || value === true;
 
-type ReachRow = typeof reach.$inferSelect;
-type TroubleRow = typeof troubles.$inferSelect;
+const Moment = Schema.NullOr(Schema.DateTimeUtcFromMillis);
+
+/** A tick's changes, as `tellings.changes` keeps them. */
+const ChangesJson = Schema.fromJsonString(
+  Schema.Struct({
+    told: Schema.Array(Schema.String),
+    reach: Schema.Array(
+      Schema.Struct({
+        part: Schema.Literals(["ingest", "api"]),
+        state: Schema.Struct({
+          down: Schema.Boolean,
+          failing: Schema.Number,
+          since: Moment,
+          detail: Schema.NullOr(Schema.String),
+        }),
+      }),
+    ),
+    troubles: Schema.Array(
+      Schema.Struct({
+        scenario: Schema.String,
+        state: Schema.Struct({
+          wrong: Schema.Boolean,
+          since: Moment,
+          lastWrongAt: Moment,
+          wrongs: Schema.Number,
+          findings: Schema.Array(Schema.String),
+        }),
+      }),
+    ),
+  }),
+);
+const encodeChanges = Schema.encodeSync(ChangesJson);
+const decodeChanges = Schema.decodeUnknownSync(ChangesJson);
+const Posts = Schema.fromJsonString(Schema.Array(Schema.String));
+const encodePosts = Schema.encodeSync(Posts);
+
+/** A raw row of `tellings`. */
+const TellingRow = Schema.Struct({
+  seq: Schema.Number,
+  at: Schema.Number,
+  posts: Posts,
+  settled: Schema.Number,
+  changes: Schema.String,
+  applied: Schema.Unknown,
+});
+const decodeTellings = Schema.decodeUnknownSync(Schema.Array(TellingRow));
 
 // Our own rows failing to decode is a broken invariant: a defect.
-const toReach = (row: ReachRow): Read<ReachState> => ({
-  state: {
-    down: row.down,
-    failing: row.failing,
-    since: maybeMoment(row.since),
-    detail: row.detail,
-  },
-  revision: row.revision,
-});
-
-const toTrouble = (row: TroubleRow): Read<Trouble> => ({
-  state: {
-    wrong: row.wrong,
-    since: maybeMoment(row.since),
-    lastWrongAt: maybeMoment(row.lastWrongAt),
-    wrongs: row.wrongs,
-    findings: decodeFindings(row.findings),
-  },
-  revision: row.revision,
-});
-
-/** A raw row of `reach`, as `returning *` gives it. */
-const RawReach = Schema.Struct({
-  part: Schema.String,
-  down: Schema.Unknown,
-  failing: Schema.Number,
-  since: Schema.NullOr(Schema.Number),
-  detail: Schema.NullOr(Schema.String),
-  revision: Schema.Number,
-});
-
-/** A raw row of `troubles`, as `returning *` gives it. */
-const RawTrouble = Schema.Struct({
-  scenario: Schema.String,
-  wrong: Schema.Unknown,
-  since: Schema.NullOr(Schema.Number),
-  last_wrong_at: Schema.NullOr(Schema.Number),
-  wrongs: Schema.Number,
-  findings: Schema.String,
-  revision: Schema.Number,
+const toTelling = (row: typeof TellingRow.Type): Telling => ({
+  seq: row.seq,
+  at: DateTime.makeUnsafe(row.at),
+  posts: row.posts,
+  settled: row.settled,
+  changes: decodeChanges(row.changes),
+  applied: row.applied === 1 || row.applied === true,
 });
 
 export const layer = Layer.effect(
@@ -101,48 +116,118 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const db = yield* LedgerDatabase;
 
-    const claimWrong = Effect.fn("Told.claimWrong")(function* (
-      at: DateTime.Utc,
-      limit: number,
+    const takeLease = Effect.fn("Told.takeLease")(function* (
+      holder: string,
+      now: DateTime.Utc,
+      until: DateTime.Utc,
     ) {
-      // One statement: what it picks is what it marks, and an event
-      // another tick marked first is not picked.
       const rows = yield* db
         .all(
-          sql`update events set wrong_told_at = ${millis(at)}
-            where id in (
-              select id from events indexed by events_untold
-              where verdict = 'wrong' and wrong_told_at is null
-              order by id limit ${limit}
-            )
-            and wrong_told_at is null
-            returning id, scenario, finding, sent_at as sentAt`,
+          sql`insert into leases (name, holder, until)
+            values (${lease}, ${holder}, ${millis(until)})
+            on conflict (name) do update set
+              holder = excluded.holder, until = excluded.until
+            where leases.until <= ${millis(now)}
+            returning holder`,
         )
-        .pipe(failing("Told.claimWrong"));
-      return decodeWrong(rows)
-        .map((row) => ({
-          id: row.id,
-          scenario: row.scenario,
-          finding: row.finding,
-          sentAt: DateTime.makeUnsafe(row.sentAt),
-        }))
-        .sort((a, b) => a.id.localeCompare(b.id));
+        .pipe(failing("Told.takeLease"));
+      return rows.length > 0;
     });
 
-    const releaseWrong = Effect.fn("Told.releaseWrong")(function* (
+    const releaseLease = Effect.fn("Told.releaseLease")(function* (
+      holder: string,
+    ) {
+      yield* db
+        .run(
+          sql`update leases set until = 0
+            where name = ${lease} and holder = ${holder}`,
+        )
+        .pipe(failing("Told.releaseLease"));
+    });
+
+    const tellings = db
+      .all(
+        sql`select seq, at, posts, settled, changes, applied
+          from tellings order by seq`,
+      )
+      .pipe(
+        failing("Told.tellings"),
+        Effect.map((rows) => decodeTellings(rows).map(toTelling)),
+        Effect.withSpan("Told.tellings"),
+      );
+
+    const record = Effect.fn("Told.record")(function* (
+      at: DateTime.Utc,
+      posts: ReadonlyArray<string>,
+      changes: Changes,
+    ) {
+      const rows = yield* db
+        .all(
+          sql`insert into tellings (at, posts, settled, changes, applied)
+            values (${millis(at)}, ${encodePosts(posts)}, 0, ${encodeChanges(changes)}, 0)
+            returning seq, at, posts, settled, changes, applied`,
+        )
+        .pipe(failing("Told.record"));
+      const [row] = decodeTellings(rows);
+      if (row === undefined) {
+        return yield* Effect.die(new Error("a telling was not kept"));
+      }
+      return toTelling(row);
+    });
+
+    const applied = Effect.fn("Told.applied")(function* (seq: number) {
+      yield* db
+        .run(sql`update tellings set applied = 1 where seq = ${seq}`)
+        .pipe(failing("Told.applied"));
+    });
+
+    const settled = Effect.fn("Told.settled")(function* (
+      seq: number,
+      count: number,
+    ) {
+      yield* db
+        .run(sql`update tellings set settled = ${count} where seq = ${seq}`)
+        .pipe(failing("Told.settled"));
+    });
+
+    const done = Effect.fn("Told.done")(function* (seq: number) {
+      yield* db
+        .run(sql`delete from tellings where seq = ${seq}`)
+        .pipe(failing("Told.done"));
+    });
+
+    const untold = Effect.fn("Told.untold")(function* (limit: number) {
+      const rows = yield* db
+        .all(
+          sql`select id, scenario, finding, sent_at as sentAt
+            from events indexed by events_untold
+            where verdict = 'wrong' and wrong_told_at is null
+            order by id limit ${limit}`,
+        )
+        .pipe(failing("Told.untold"));
+      return decodeWrong(rows).map((row) => ({
+        id: row.id,
+        scenario: row.scenario,
+        finding: row.finding,
+        sentAt: DateTime.makeUnsafe(row.sentAt),
+      }));
+    });
+
+    const markTold = Effect.fn("Told.markTold")(function* (
       ids: ReadonlyArray<string>,
       at: DateTime.Utc,
     ) {
       if (ids.length === 0) {
         return;
       }
+      // The list as one JSON value: D1 binds at most 100 values.
       yield* db
         .run(
-          sql`update events set wrong_told_at = null
+          sql`update events set wrong_told_at = ${millis(at)}
             where id in (select value from json_each(${JSON.stringify(ids)}))
-              and wrong_told_at = ${millis(at)}`,
+              and wrong_told_at is null`,
         )
-        .pipe(failing("Told.releaseWrong"));
+        .pipe(failing("Told.markTold"));
     });
 
     const reachOf = db
@@ -152,30 +237,33 @@ export const layer = Layer.effect(
         failing("Told.reach"),
         Effect.map(
           (rows) =>
-            new Map(rows.map((row) => [row.part as Part, toReach(row)])),
+            new Map(
+              rows.map((row): [Part, ReachState] => [
+                row.part as Part,
+                {
+                  down: row.down,
+                  failing: row.failing,
+                  since: maybeMoment(row.since),
+                  detail: row.detail,
+                },
+              ]),
+            ),
         ),
       );
 
     const writeReach = Effect.fn("Told.writeReach")(function* (
       part: Part,
       state: ReachState,
-      revision: number | null,
     ) {
-      const rows = yield* db
-        .all(
+      yield* db
+        .run(
           sql`insert into reach (part, down, failing, since, detail, revision)
             values (${part}, ${state.down ? 1 : 0}, ${state.failing}, ${maybeMillis(state.since)}, ${state.detail}, 1)
             on conflict (part) do update set
               down = excluded.down, failing = excluded.failing, since = excluded.since,
-              detail = excluded.detail, revision = reach.revision + 1
-            where reach.revision = ${revision ?? -1}
-            returning *`,
+              detail = excluded.detail, revision = reach.revision + 1`,
         )
         .pipe(failing("Told.writeReach"));
-      const [row] = Schema.decodeUnknownSync(Schema.Array(RawReach))(rows);
-      return row === undefined
-        ? null
-        : toReach({ ...row, down: decodeBoolean(row.down) });
     });
 
     const troublesOf = db
@@ -184,39 +272,36 @@ export const layer = Layer.effect(
       .pipe(
         failing("Told.troubles"),
         Effect.map(
-          (rows) => new Map(rows.map((row) => [row.scenario, toTrouble(row)])),
+          (rows) =>
+            new Map(
+              rows.map((row): [string, Trouble] => [
+                row.scenario,
+                {
+                  wrong: row.wrong,
+                  since: maybeMoment(row.since),
+                  lastWrongAt: maybeMoment(row.lastWrongAt),
+                  wrongs: row.wrongs,
+                  findings: decodeFindings(row.findings),
+                },
+              ]),
+            ),
         ),
       );
 
     const writeTrouble = Effect.fn("Told.writeTrouble")(function* (
       scenario: string,
       trouble: Trouble,
-      revision: number | null,
     ) {
-      const rows = yield* db
-        .all(
+      yield* db
+        .run(
           sql`insert into troubles (scenario, wrong, since, last_wrong_at, wrongs, findings, revision)
             values (${scenario}, ${trouble.wrong ? 1 : 0}, ${maybeMillis(trouble.since)}, ${maybeMillis(trouble.lastWrongAt)},
               ${trouble.wrongs}, ${encodeFindings(trouble.findings)}, 1)
             on conflict (scenario) do update set
               wrong = excluded.wrong, since = excluded.since, last_wrong_at = excluded.last_wrong_at,
-              wrongs = excluded.wrongs, findings = excluded.findings, revision = troubles.revision + 1
-            where troubles.revision = ${revision ?? -1}
-            returning *`,
+              wrongs = excluded.wrongs, findings = excluded.findings, revision = troubles.revision + 1`,
         )
         .pipe(failing("Told.writeTrouble"));
-      const [row] = Schema.decodeUnknownSync(Schema.Array(RawTrouble))(rows);
-      return row === undefined
-        ? null
-        : toTrouble({
-            scenario: row.scenario,
-            wrong: decodeBoolean(row.wrong),
-            since: row.since,
-            lastWrongAt: row.last_wrong_at,
-            wrongs: row.wrongs,
-            findings: row.findings,
-            revision: row.revision,
-          });
     });
 
     const rightSince = Effect.fn("Told.rightSince")(function* (
@@ -237,8 +322,15 @@ export const layer = Layer.effect(
     });
 
     return Told.of({
-      claimWrong,
-      releaseWrong,
+      takeLease,
+      releaseLease,
+      tellings,
+      record,
+      applied,
+      settled,
+      done,
+      untold,
+      markTold,
       reach: reachOf,
       writeReach,
       troubles: troublesOf,

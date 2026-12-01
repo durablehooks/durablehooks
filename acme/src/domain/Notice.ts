@@ -16,6 +16,12 @@
  * key, a token, a signing secret or an address: only scenario names,
  * findings, counts and times. Slack reads `&`, `<` and `>` as markup, so
  * every text not written here is escaped.
+ *
+ * Every text not written here is also held to a length of its own
+ * (`nameLength`, `sentenceLength`), so one scenario's part of a message
+ * always fits in `maxLength`, and `Telling.ts` can list fewer scenarios
+ * until the whole message does: a message is never cut, so nothing kept
+ * as said went unsaid.
  */
 import { DateTime } from "effect";
 import type { ReachChange } from "./Reach.ts";
@@ -43,9 +49,35 @@ export interface SlackText {
 /** The most of a message Slack is sent. */
 export const maxLength = 3000;
 
+/** The most of a scenario's name a message says, escaped. */
+export const nameLength = 60;
+
+/** The most of a scenario's sentence, or a finding, a message says, escaped. */
+export const sentenceLength = 200;
+
 /** Text not written here, made safe for Slack's markup. */
 export const escape = (text: string): string =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+/**
+ * Text not written here, escaped and held to `length`, with an ellipsis
+ * when cut: cut before it is escaped, so no escape is cut in two.
+ */
+export const within = (text: string, length: number): string => {
+  const escaped = escape(text);
+  if (escaped.length <= length) {
+    return escaped;
+  }
+  let kept = "";
+  for (const char of text) {
+    const next = escape(char);
+    if (kept.length + next.length > length - 1) {
+      break;
+    }
+    kept += next;
+  }
+  return `${kept}…`;
+};
 
 /** A moment as Slack is told it: `2026-12-01 10:04 UTC`. */
 export const time = (at: DateTime.Utc): string =>
@@ -102,10 +134,12 @@ const wrong = (notice: Wrong): string => {
   for (const item of notice.scenarios) {
     const why = item.first ? "" : ", a new finding";
     lines.push(
-      `• *${escape(item.scenario)}*, ${plural(item.count, "event")}${why}. It expects: ${escape(item.expects)}`,
+      `• *${within(item.scenario, nameLength)}*, ${plural(item.count, "event")}${why}. It expects: ${within(item.expects, sentenceLength)}`,
     );
     for (const finding of item.findings) {
-      lines.push(`    – ${escape(finding.finding)} (${finding.count})`);
+      lines.push(
+        `    – ${within(finding.finding, sentenceLength)} (${finding.count.toLocaleString("en-US")})`,
+      );
     }
     if (item.moreFindings > 0) {
       lines.push(`    – and ${plural(item.moreFindings, "other finding")}`);
@@ -113,7 +147,7 @@ const wrong = (notice: Wrong): string => {
   }
   if (notice.alsoCounted > 0) {
     lines.push(
-      `And ${plural(notice.alsoCounted, "more wrong event")} of scenarios already said to be wrong, with nothing new.`,
+      `And ${plural(notice.alsoCounted, "more wrong event")} of scenarios already said to be wrong.`,
     );
   }
   lines.push("Each is on the control plane's Canary tab.");
@@ -149,7 +183,7 @@ const recoveredText = (
   const [only] = scenarios;
   const lines = [
     scenarios.length === 1 && only !== undefined
-      ? `*Acme: ${escape(only.scenario)} is right again*, at ${time(at)}`
+      ? `*Acme: ${within(only.scenario, nameLength)} is right again*, at ${time(at)}`
       : `*Acme: ${plural(scenarios.length, "scenario")} are right again*, at ${time(at)}`,
   ];
   for (const item of scenarios) {
@@ -162,7 +196,7 @@ const recoveredText = (
         ? ""
         : `; ${plural(item.wrongs, "event")} came out wrong from ${time(item.since)}`;
     lines.push(
-      `• ${escape(item.scenario)}: ${quiet}, and those sent since have come out right${trouble}`,
+      `• ${within(item.scenario, nameLength)}: ${quiet}, and at least one event sent since came out right${trouble}`,
     );
   }
   return lines.join("\n");
@@ -171,8 +205,9 @@ const recoveredText = (
 /** What a notice says. */
 export const textOf = (notice: Notice): SlackText => {
   switch (notice._tag) {
+    // Never cut: `Telling.ts` lists fewer scenarios until it fits.
     case "Wrong":
-      return { text: cut(wrong(notice)) };
+      return { text: wrong(notice) };
     case "Down":
       return { text: cut(down(notice.parts)) };
     case "Back":

@@ -52,29 +52,42 @@ const maxBlockText = 3000;
 const cut = (text: string, length: number) =>
   text.length <= length ? text : `${text.slice(0, length - 1)}…`;
 
+/**
+ * A text object of `mrkdwn`, `verbatim`: Slack parses nothing in it of
+ * its own accord (no bare address made a link, no `@here` or channel name
+ * made a mention), and takes only the markup the wording wrote, such as a
+ * link to the Log.
+ */
+const mrkdwn = (text: string) => ({
+  type: "mrkdwn",
+  text: cut(text, maxBlockText),
+  verbatim: true,
+});
+
 /** A block in Slack's own JSON. */
 const blockJson = (block: Block) => {
   switch (block._tag) {
     case "Section":
-      return {
-        type: "section",
-        text: { type: "mrkdwn", text: cut(block.text, maxBlockText) },
-      };
+      return { type: "section", text: mrkdwn(block.text) };
     case "Context":
       return {
         type: "context",
-        elements: block.elements.slice(0, 10).map((text) => ({
-          type: "mrkdwn",
-          text: cut(text, maxBlockText),
-        })),
+        elements: block.elements.slice(0, 10).map(mrkdwn),
       };
   }
 };
 
-/** A message as Slack's incoming webhooks take it. */
+/**
+ * A message as Slack's incoming webhooks take it. No link is unfurled
+ * into a preview. The top-level `text` is parsed for mentions only when
+ * a post asks with `link_names`, which this never does, so a plain
+ * `@here` a person typed there is only text.
+ */
 export const payloadOf = (message: SlackMessage) => ({
   text: message.text,
   blocks: message.blocks.map(blockJson),
+  unfurl_links: false,
+  unfurl_media: false,
 });
 
 /** Seconds from a `Retry-After` header, when it is a number of them. */

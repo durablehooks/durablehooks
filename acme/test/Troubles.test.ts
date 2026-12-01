@@ -1,8 +1,10 @@
 /**
  * When a scenario's wrong events are said: its first ones, and later ones
  * only with a finding new to its trouble, numbers aside; the rest are
- * counted. And when it has recovered: an hour with nothing wrong, and an
- * event sent since come out right.
+ * counted, and so are new ones past the findings a trouble keeps. A
+ * message says at most so many scenarios, and the rest wait. And when it
+ * has recovered: an hour with nothing wrong, and an event sent since come
+ * out right.
  */
 import { describe, expect, test } from "bun:test";
 import { DateTime, Duration } from "effect";
@@ -163,6 +165,63 @@ describe("tellWrong", () => {
     );
     expect(told.say?.scenarios[0]?.moreFindings).toBe(2);
     expect(told.next.get("fan-out")?.findings).toHaveLength(5);
+  });
+
+  test("past the findings a trouble keeps, a new one is counted, never said, and not kept", () => {
+    const many = Troubles.tellWrong(
+      Array.from({ length: Troubles.findingsKept + 2 }, (_, n) =>
+        wrong("fan-out", `finding ${String.fromCharCode(97 + n)}`, 0, n),
+      ),
+      new Map(),
+      expects,
+      noon,
+    );
+    expect(many.say?.scenarios[0]?.count).toBe(Troubles.findingsKept + 2);
+    expect(many.say?.scenarios[0]?.moreFindings).toBe(
+      Troubles.findingsKept - Troubles.findingsListed,
+    );
+    const full = many.next.get("fan-out");
+    expect(full?.findings).toHaveLength(Troubles.findingsKept);
+
+    const later = Troubles.tellWrong(
+      [wrong("fan-out", "finding z", 1)],
+      new Map([["fan-out", full ?? Troubles.clear]]),
+      expects,
+      minutes(1),
+    );
+    expect(later.say).toBeNull();
+    expect(later.told).toEqual(["1-fan-out-0"]);
+    expect(later.next.get("fan-out")?.wrongs).toBe(Troubles.findingsKept + 3);
+    expect(later.next.get("fan-out")?.findings).toEqual(full?.findings);
+  });
+
+  test("says at most `limit` scenarios; the others' events are left for a later tick", () => {
+    const trouble = Troubles.tellWrong(
+      [wrong("steady", "the body changed")],
+      new Map(),
+      expects,
+      noon,
+    ).next;
+    const told = Troubles.tellWrong(
+      [
+        wrong("alpha", "late", 1, 0),
+        wrong("beta", "late", 1, 1),
+        wrong("gamma", "late", 1, 2),
+        wrong("steady", "the body changed", 1, 3),
+      ],
+      new Map([...trouble]),
+      expects,
+      minutes(1),
+      2,
+    );
+    expect(told.say?.scenarios.map((item) => item.scenario)).toEqual([
+      "alpha",
+      "beta",
+    ]);
+    // Only counted, so it takes no room in the message.
+    expect(told.say?.alsoCounted).toBe(1);
+    expect(told.told).toEqual(["1-alpha-0", "1-beta-1", "1-steady-3"]);
+    expect([...told.next.keys()].sort()).toEqual(["alpha", "beta", "steady"]);
   });
 });
 

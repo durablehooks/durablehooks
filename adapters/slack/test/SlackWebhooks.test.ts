@@ -118,12 +118,18 @@ describe("SlackWebhooks", () => {
       expect(seen[0]?.headers["content-type"]).toBe("application/json");
       expect(seen[0]?.headers["traceparent"]).toBeUndefined();
       expect(seen[0]?.headers["b3"]).toBeUndefined();
+      // Nothing in the text is parsed into a mention or a link by Slack,
+      // nor unfurled: no `link_names`, every text object `verbatim`.
       expect(seen[0]?.body).toEqual({
         text: "New sign-up: ada@example.com",
         blocks: [
           {
             type: "section",
-            text: { type: "mrkdwn", text: "New sign-up: ada@example.com" },
+            text: {
+              type: "mrkdwn",
+              text: "New sign-up: ada@example.com",
+              verbatim: true,
+            },
           },
           {
             type: "context",
@@ -131,10 +137,13 @@ describe("SlackWebhooks", () => {
               {
                 type: "mrkdwn",
                 text: "account `usr_1` · 2026-11-30 12:04 UTC",
+                verbatim: true,
               },
             ],
           },
         ],
+        unfurl_links: false,
+        unfurl_media: false,
       });
     }),
   );

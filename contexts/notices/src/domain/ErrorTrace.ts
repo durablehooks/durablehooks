@@ -191,22 +191,26 @@ const hostsOnly = (text: string): string =>
 const noQueries = (text: string): string =>
   text.replace(/(\/[^\s?#]*)\?[^\s]*/g, "$1").replace(/\?[^\s=?]+=[^\s]*/g, "");
 
+/** A quoted name and its colon: what makes a brace a JSON object's. */
+const quotedName = /"[^"]*"\s*:/;
+
 /**
  * A JSON object in a text, with a quoted name in it: what a body or a
- * set of headers looks like when a careless line writes one. Masked whole,
- * innermost first, so a nested one goes too.
+ * set of headers looks like when a careless line writes one. Masked from
+ * the first brace with a quoted name after it to the last brace of the
+ * line, whatever is between, so a brace inside one of its strings, or a
+ * nested object, cannot end it early. If a quote follows that last brace,
+ * the object may have been cut off inside a string, and the rest of the
+ * line goes too. Braces with no quoted name after them are kept.
  */
 const noJson = (text: string): string => {
-  // An object masked stands as a placeholder with no braces, so the one
-  // around it is found next time round.
-  const masked = "\u0000";
-  let before = "";
-  let after = text.replaceAll(masked, "");
-  while (before !== after) {
-    before = after;
-    after = after.replace(/\{[^{}]*"[^"]*"\s*:[^{}]*\}/g, masked);
+  const start = text.indexOf("{");
+  if (start === -1 || !quotedName.test(text.slice(start))) {
+    return text;
   }
-  return after.replaceAll(masked, "{…}");
+  const end = text.lastIndexOf("}");
+  const rest = end > start ? text.slice(end + 1) : "";
+  return `${text.slice(0, start)}{…}${rest.includes('"') || end <= start ? "" : rest}`;
 };
 
 /**

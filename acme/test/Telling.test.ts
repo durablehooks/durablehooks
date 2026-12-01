@@ -1,42 +1,86 @@
 /**
- * What Acme tells Slack, through the whole loop against the model of the
+ * What Acme tells Slack. Through the whole loop against the model of the
  * service (`FakeService.ts`) on a `TestClock`, with a stand-in for Slack
  * that keeps what it is posted: a scenario going wrong is told once, and
  * its being right again once; the service out of reach for three ticks is
  * told once, and reachable again once; a post Slack could not take is
  * told by the next tick; two ticks at once tell it once.
+ *
+ * And `Telling.tell` alone, over the ledger with what it needs put in it,
+ * for each race: ticks that overlap; a write that fails after Slack took
+ * a post, or before it; a Down Slack could not take, with a tick between,
+ * and its part back before it was posted; a scenario wrong again the tick
+ * it would have recovered; one no longer sent; a trouble past the
+ * findings it keeps; and a message too long for Slack.
  */
 import { expect } from "bun:test";
 import { it } from "@durablehooks/testing/it";
-import { DateTime, Effect, Layer } from "effect";
+import {
+  DateTime,
+  Deferred,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  Result,
+} from "effect";
 import { TestClock } from "effect/testing";
+import * as LedgerD1 from "../src/adapters/LedgerD1.ts";
+import * as ToldD1 from "../src/adapters/ToldD1.ts";
+import { type Ledger, LedgerError } from "../src/application/Ledger.ts";
 import { Slack, SlackError } from "../src/application/Slack.ts";
+import * as Telling from "../src/application/Telling.ts";
 import * as Tick from "../src/application/Tick.ts";
+import { Told } from "../src/application/Told.ts";
+import { maxLength } from "../src/domain/Notice.ts";
+import * as Troubles from "../src/domain/Troubles.ts";
 import { Scenarios } from "../src/scenarios/Scenarios.ts";
 import { steady } from "../src/scenarios/Steady.ts";
-import { at } from "./support.ts";
+import { at, eventAt, judged, TestDatabase } from "./support.ts";
 import { worldOf } from "./World.ts";
 
 const noon = at("2026-12-01T12:00:00Z");
+const minutes = (count: number) =>
+  DateTime.addDuration(noon, Duration.minutes(count));
 
-/** A stand-in for Slack that keeps every post, and fails while told to. */
+/** Two moments a post waits on: when it is asked, and when it may answer. */
+interface Hold {
+  readonly asked: Deferred.Deferred<void>;
+  readonly answer: Deferred.Deferred<void>;
+}
+
+/**
+ * A stand-in for Slack that keeps every post, fails while told to, and
+ * holds the next post when told to, until let go.
+ */
 const standIn = () => {
   const posts: Array<string> = [];
-  const state = { failing: 0, asked: 0 };
+  const state: { failing: number; asked: number; hold: Hold | null } = {
+    failing: 0,
+    asked: 0,
+    hold: null,
+  };
   const layer = Layer.succeed(
     Slack,
     Slack.of({
       post: (message) =>
-        Effect.suspend(() => {
+        Effect.gen(function* () {
           state.asked++;
+          const hold = state.hold;
+          if (hold !== null) {
+            state.hold = null;
+            yield* Deferred.succeed(hold.asked, undefined);
+            yield* Deferred.await(hold.answer);
+          }
           if (state.failing > 0) {
             state.failing--;
-            return Effect.fail(
-              new SlackError({ status: 503, again: true, message: "down" }),
-            );
+            return yield* new SlackError({
+              status: 503,
+              again: true,
+              message: "down",
+            });
           }
           posts.push(message.text);
-          return Effect.void;
         }),
     }),
   );
@@ -97,7 +141,7 @@ it.effect(
       expect(recovered[0]).toBe(
         [
           "*Acme: steady is right again*, at 2026-12-01 13:02 UTC",
-          "• steady: none of its events has come out wrong since 2026-12-01 12:02 UTC, and those sent since have come out right; 24 events came out wrong from 2026-12-01 12:01 UTC",
+          "• steady: none of its events has come out wrong since 2026-12-01 12:02 UTC, and at least one event sent since came out right; 24 events came out wrong from 2026-12-01 12:01 UTC",
         ].join("\n"),
       );
       // And nothing more is said of it.
@@ -189,10 +233,11 @@ it.effect(
       expect(slack.posts).toEqual([]);
       const third = yield* tickAndWait(1);
       expect(third.told).toBe(1);
-      // The first tick's events and the second's, told as one.
+      // The post as the second tick decided it; the third tick's events
+      // say nothing new, and are counted.
       expect(slack.posts).toHaveLength(1);
       expect(slack.posts[0]).toMatch(
-        /^\*Acme: 24 events came out wrong\*, checked by 2026-12-01 12:02 UTC \(sent 2026-12-01 12:00 UTC to 12:01 UTC\)/,
+        /^\*Acme: 18 events came out wrong\*, checked by 2026-12-01 12:01 UTC \(sent 2026-12-01 12:00 UTC\)/,
       );
       yield* tickAndWait(1);
       expect(slack.posts).toHaveLength(1);
@@ -237,4 +282,328 @@ it.effect(
     );
   },
   { timeout: 60_000 },
+);
+
+/** Writes of `Told` that fail, as many times as each is told to. */
+interface Breaks {
+  settled: number;
+  writeTrouble: number;
+}
+
+const broken = (operation: string) =>
+  Effect.fail(new LedgerError({ operation, message: "the ledger failed" }));
+
+/** The ledger and `Told` on it, with `breaks` failing its writes. */
+const storeOf = (breaks: Breaks = { settled: 0, writeTrouble: 0 }) =>
+  Layer.mergeAll(
+    LedgerD1.layer,
+    Layer.effect(
+      Told,
+      Effect.map(Told, (told) =>
+        Told.of({
+          ...told,
+          settled: (seq, count) =>
+            breaks.settled > 0
+              ? Effect.suspend(() => {
+                  breaks.settled--;
+                  return broken("Told.settled");
+                })
+              : told.settled(seq, count),
+          writeTrouble: (scenario, trouble) =>
+            breaks.writeTrouble > 0
+              ? Effect.suspend(() => {
+                  breaks.writeTrouble--;
+                  return broken("Told.writeTrouble");
+                })
+              : told.writeTrouble(scenario, trouble),
+        }),
+      ),
+    ).pipe(Layer.provide(ToldD1.layer)),
+  ).pipe(Layer.provide(TestDatabase));
+
+/** Telling alone, with nothing heard of the service. */
+const tell = (now: DateTime.Utc) => Telling.tell(now, { ingest: [], api: [] });
+
+const holdNext = (slack: ReturnType<typeof standIn>) =>
+  Effect.gen(function* () {
+    const hold: Hold = {
+      asked: yield* Deferred.make<void>(),
+      answer: yield* Deferred.make<void>(),
+    };
+    slack.state.hold = hold;
+    return hold;
+  });
+
+/** Runs a test on the ledger, `Told` broken as told, the stand-in, and steady. */
+const steadyIn =
+  (slack: ReturnType<typeof standIn>, breaks?: Breaks) =>
+  <A, E>(effect: Effect.Effect<A, E, Told | Slack | Ledger>) =>
+    effect.pipe(
+      Effect.provideService(Scenarios, [steady]),
+      Effect.provide(Layer.merge(storeOf(breaks), slack.layer)),
+    );
+
+it.effect(
+  "of two ticks at once, the one holding the lease tells; the other tells nothing, and the next tells what came since",
+  () => {
+    const slack = standIn();
+    return Effect.gen(function* () {
+      yield* judged(eventAt(noon, 0), "wrong", "the body changed");
+      const hold = yield* holdNext(slack);
+      const first = yield* Effect.forkChild(tell(minutes(1)));
+      yield* Deferred.await(hold.asked);
+
+      // While the first waits on Slack: a new finding, and a second tick.
+      yield* judged(eventAt(minutes(1), 0), "wrong", "never arrived");
+      const second = yield* tell(
+        DateTime.addDuration(minutes(1), Duration.seconds(30)),
+      );
+      expect(second).toBe(0);
+      expect(slack.state.asked).toBe(1);
+
+      yield* Deferred.succeed(hold.answer, undefined);
+      expect(yield* Fiber.join(first)).toBe(1);
+      expect(yield* tell(minutes(2))).toBe(1);
+
+      expect(slack.posts).toHaveLength(2);
+      expect(slack.posts[0]).toContain("the body changed");
+      expect(slack.posts[0]).not.toContain("never arrived");
+      expect(slack.posts[1]).toContain("1 event, a new finding");
+      expect(slack.posts[1]).toContain("never arrived");
+      expect(yield* tell(minutes(3))).toBe(0);
+    }).pipe(steadyIn(slack));
+  },
+);
+
+it.effect(
+  "a write that fails after Slack took a post loses nothing: the post is made again, once, and nothing is counted twice",
+  () => {
+    const slack = standIn();
+    const breaks: Breaks = { settled: 1, writeTrouble: 0 };
+    return Effect.gen(function* () {
+      const told = yield* Told;
+      yield* judged(eventAt(noon, 0), "wrong", "the body changed");
+
+      const failed = yield* Effect.result(tell(minutes(1)));
+      expect(Result.isFailure(failed)).toBe(true);
+      expect(slack.posts).toHaveLength(1);
+      // Its accounting was kept before it was posted.
+      expect((yield* told.troubles).get("steady")?.wrongs).toBe(1);
+      expect(yield* told.untold(10)).toEqual([]);
+
+      // The lease was given back: the next tick tells, and posts it again,
+      // not knowing Slack took it.
+      expect(yield* tell(minutes(2))).toBe(1);
+      expect(slack.posts).toHaveLength(2);
+      expect(slack.posts[1]).toBe(slack.posts[0] ?? "");
+      expect((yield* told.troubles).get("steady")?.wrongs).toBe(1);
+      expect(yield* told.tellings).toEqual([]);
+      expect(yield* tell(minutes(3))).toBe(0);
+      expect(slack.posts).toHaveLength(2);
+    }).pipe(steadyIn(slack, breaks));
+  },
+);
+
+it.effect(
+  "a change that could not be made is made by the next tick, before anything is posted",
+  () => {
+    const slack = standIn();
+    const breaks: Breaks = { settled: 0, writeTrouble: 1 };
+    return Effect.gen(function* () {
+      const told = yield* Told;
+      yield* judged(eventAt(noon, 0), "wrong", "the body changed");
+
+      const failed = yield* Effect.result(tell(minutes(1)));
+      expect(Result.isFailure(failed)).toBe(true);
+      expect(slack.posts).toEqual([]);
+      // The event is told, and its count waits in the decision kept.
+      expect(yield* told.untold(10)).toEqual([]);
+      expect((yield* told.troubles).get("steady")).toBeUndefined();
+
+      expect(yield* tell(minutes(2))).toBe(1);
+      expect(slack.posts[0]).toMatch(
+        /^\*Acme: 1 event came out wrong\*, checked by 2026-12-01 12:01 UTC/,
+      );
+      expect((yield* told.troubles).get("steady")?.wrongs).toBe(1);
+    }).pipe(steadyIn(slack, breaks));
+  },
+);
+
+it.effect(
+  "a Down Slack could not take is posted by a later tick, with a tick between, and before its Back though the part came back first",
+  () => {
+    const slack = standIn();
+    const down = { ingest: [0], api: [] };
+    const up = { ingest: [200], api: [] };
+    return Effect.gen(function* () {
+      expect(yield* Telling.tell(minutes(0), down)).toBe(0);
+      expect(yield* Telling.tell(minutes(1), down)).toBe(0);
+
+      // The third tick down decides it, and Slack cannot take it; a tick
+      // runs while it waits.
+      const hold = yield* holdNext(slack);
+      slack.state.failing = 1;
+      const third = yield* Effect.forkChild(Telling.tell(minutes(2), down));
+      yield* Deferred.await(hold.asked);
+      expect(
+        yield* Telling.tell(
+          DateTime.addDuration(minutes(2), Duration.seconds(30)),
+          down,
+        ),
+      ).toBe(0);
+      yield* Deferred.succeed(hold.answer, undefined);
+      expect(yield* Fiber.join(third)).toBe(0);
+      expect(slack.posts).toEqual([]);
+
+      // Back before it was ever said down: said down, then back.
+      expect(yield* Telling.tell(minutes(3), up)).toBe(2);
+      expect(slack.posts).toEqual([
+        [
+          "*Acme cannot reach the service*",
+          "• ingest: every call failed, 3 ticks in a row since 2026-12-01 12:00 UTC (last: no answer ×1)",
+        ].join("\n"),
+        [
+          "*Acme reaches the service again*",
+          "• ingest: at 2026-12-01 12:03 UTC, after 3 minutes (from 2026-12-01 12:00 UTC)",
+        ].join("\n"),
+      ]);
+      expect(yield* Telling.tell(minutes(4), up)).toBe(0);
+    }).pipe(steadyIn(slack));
+  },
+);
+
+it.effect("a Back is never posted while its Down waits for Slack", () => {
+  const slack = standIn();
+  const down = { ingest: [0], api: [] };
+  const up = { ingest: [200], api: [] };
+  return Effect.gen(function* () {
+    yield* Telling.tell(minutes(0), down);
+    yield* Telling.tell(minutes(1), down);
+    slack.state.failing = 2;
+    expect(yield* Telling.tell(minutes(2), down)).toBe(0);
+    // Back now; the Down is tried first, and Slack still cannot take it.
+    expect(yield* Telling.tell(minutes(3), up)).toBe(0);
+    expect(slack.state.asked).toBe(2);
+    expect(slack.posts).toEqual([]);
+    expect(yield* Telling.tell(minutes(4), up)).toBe(2);
+    expect(slack.posts.map((post) => post.split("\n")[0])).toEqual([
+      "*Acme cannot reach the service*",
+      "*Acme reaches the service again*",
+    ]);
+  }).pipe(steadyIn(slack));
+});
+
+/** A scenario in trouble that has had nothing wrong since `minutes(-70)`. */
+const quiet = (findings: ReadonlyArray<string>): Troubles.Trouble => ({
+  wrong: true,
+  since: minutes(-90),
+  lastWrongAt: minutes(-70),
+  wrongs: 3,
+  findings,
+});
+
+it.effect(
+  "a scenario with a wrong event found this tick is not said to be right again, whether or not Slack took the Wrong",
+  () => {
+    const slack = standIn();
+    return Effect.gen(function* () {
+      const told = yield* Told;
+      yield* told.writeTrouble(
+        "steady",
+        quiet([Troubles.findingKey("the body changed")]),
+      );
+      yield* judged(eventAt(minutes(-65), 0), "right", null);
+      yield* judged(eventAt(minutes(-1), 0), "wrong", "never arrived");
+
+      slack.state.failing = 1;
+      expect(yield* tell(noon)).toBe(0);
+      const [kept] = yield* told.tellings;
+      expect(kept?.posts).toHaveLength(1);
+      expect(kept?.posts[0]).toContain("never arrived");
+
+      expect(yield* tell(minutes(1))).toBe(1);
+      expect(yield* tell(minutes(2))).toBe(0);
+      expect(
+        slack.posts.filter((post) => post.includes("right again")),
+      ).toEqual([]);
+      expect((yield* told.troubles).get("steady")?.lastWrongAt).toEqual(noon);
+    }).pipe(steadyIn(slack));
+  },
+);
+
+it.effect("a scenario no longer sent is never said to be right again", () => {
+  const slack = standIn();
+  return Effect.gen(function* () {
+    const told = yield* Told;
+    for (const scenario of ["retired", "steady"]) {
+      yield* told.writeTrouble(scenario, quiet(["x"]));
+      yield* judged(eventAt(minutes(-65), 0, scenario), "right", null);
+    }
+    expect(yield* tell(noon)).toBe(1);
+    expect(slack.posts).toHaveLength(1);
+    expect(slack.posts[0]).toMatch(/^\*Acme: steady is right again\*/);
+    expect((yield* told.troubles).get("retired")?.wrong).toBe(true);
+    expect(yield* tell(minutes(1))).toBe(0);
+  }).pipe(steadyIn(slack));
+});
+
+it.effect(
+  "past the findings a trouble keeps, a new finding is counted, never said",
+  () => {
+    const slack = standIn();
+    return Effect.gen(function* () {
+      const told = yield* Told;
+      const kept = Array.from(
+        { length: Troubles.findingsKept },
+        (_, n) => `finding ${String.fromCharCode(97 + n)}`,
+      );
+      yield* told.writeTrouble("steady", {
+        ...quiet(kept),
+        lastWrongAt: minutes(-1),
+      });
+      for (const minute of [0, 1]) {
+        yield* judged(eventAt(minutes(minute), 0), "wrong", "finding new");
+        expect(yield* tell(minutes(minute + 1))).toBe(0);
+      }
+      expect(slack.posts).toEqual([]);
+      const trouble = (yield* told.troubles).get("steady");
+      expect(trouble?.wrongs).toBe(5);
+      expect(trouble?.findings).toEqual(kept);
+    }).pipe(steadyIn(slack));
+  },
+);
+
+it.effect(
+  "a message too long for Slack says the scenarios that fit, and the rest the next tick, each once",
+  () => {
+    const slack = standIn();
+    const names = Array.from({ length: 10 }, (_, n) => `gone-${n}`);
+    return Effect.gen(function* () {
+      for (const name of names) {
+        for (const n of [0, 1, 2]) {
+          yield* judged(
+            eventAt(noon, n, name),
+            "wrong",
+            `${"a long finding ".repeat(14)}${String.fromCharCode(97 + n)}`,
+          );
+        }
+      }
+      let minute = 1;
+      while (
+        minute < 10 &&
+        (yield* Effect.flatMap(Told, (told) => told.untold(1))).length > 0
+      ) {
+        yield* tell(minutes(minute));
+        minute++;
+      }
+      expect(slack.posts.length).toBeGreaterThan(1);
+      for (const post of slack.posts) {
+        expect(post.length).toBeLessThanOrEqual(maxLength);
+      }
+      const said = slack.posts.flatMap((post) =>
+        [...post.matchAll(/^• \*(gone-\d)\*/gm)].map((match) => match[1]),
+      );
+      expect([...said].sort()).toEqual(names);
+    }).pipe(steadyIn(slack));
+  },
 );

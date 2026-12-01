@@ -11,8 +11,8 @@
  * 2. Storage holds its key (`durablehooks.noticed.*`): an earlier instance
  *    decided it. Read once per instance.
  * 3. Otherwise the environment's own rows say whether the thing just
- *    stored is the first of its kind (`Firsts.ts`). If it is, the notice
- *    is sent and the key written. If something came before it, and before
+ *    stored is the first of its kind (`Firsts.ts`). If it is, the key is
+ *    written, and then the notice sent. If something came before it, and before
  *    this instance started, an earlier instance's call stored that one and
  *    has long dealt with it, so the key is written and nothing is sent: an
  *    environment from before this was built says nothing. If what came
@@ -25,18 +25,24 @@
  * first delivered that is replayed, and pending again, does not let the
  * next one delivered be taken for the first.
  *
- * Nothing here fails or holds up the call it follows: a read that fails is
- * logged and asked again by the next call; the send is the notices
- * queue's, which never fails and gives up after a second
- * (`QueuedNotices`). Until it is decided a milestone costs a storage read
- * per instance and an indexed read of the database per call; it is
- * decided by the first call of any instance after the one that stored the
- * first.
+ * Writing the key before sending is what keeps a notice from being sent
+ * twice: once the key is written, no instance asks again. A key that could
+ * not be written sends nothing; the notice is owed, and the next call of
+ * this instance writes the key and sends it.
+ *
+ * Nothing here fails or holds up the call it follows: a read or a write
+ * that fails is logged and tried again by the next call; the send is the
+ * notices queue's, which never fails, and logs and drops what it cannot
+ * queue within a second (`QueuedNotices`). Until it is decided a
+ * milestone costs a storage read per instance and an indexed read of the
+ * database per call; it is decided by the first call of any instance
+ * after the one that stored the first.
  *
  * What it gets wrong, rarely, and accepts. A notice the queue would not
- * take, or one whose call failed to read, is never sent: the calls after
- * it are not the first. Two deliveries delivered in the same millisecond
- * by interleaved calls may both be taken for the first: two notices.
+ * take is dropped, and one whose call failed to read is never sent: the
+ * calls after it are not the first. A notice owed when its instance ends
+ * is never sent. Two deliveries delivered in the same millisecond by
+ * interleaved calls may both be taken for the first: two notices.
  */
 import type { Received } from "@durablehooks/delivery/application/Requests";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
@@ -99,17 +105,39 @@ export const make = (options: {
     let behind = false;
     /** Whether this instance has read the key, and found none. */
     let keyAbsent = false;
+    /** The notice of a first found whose key could not be written yet. */
+    let owed: Notice | null = null;
 
-    const decided = Effect.suspend(() => {
-      behind = true;
-      return storage.put(milestone.key, true);
-    });
+    /**
+     * Decides it: writes the key, and only then sends the notice, if there
+     * is one. While the key is being written no other call decides; if it
+     * cannot be, nothing is sent, and the next call tries again.
+     */
+    const decide = (notice: Notice | null) =>
+      Effect.gen(function* () {
+        behind = true;
+        owed = null;
+        yield* storage.put(milestone.key, true).pipe(
+          Effect.onError(() =>
+            Effect.sync(() => {
+              behind = false;
+              owed = notice;
+            }),
+          ),
+        );
+        if (notice !== null) {
+          yield* notices.send(notice);
+        }
+      });
 
     return (subject: A): Effect.Effect<void> =>
       Effect.suspend(() =>
         behind
           ? Effect.void
           : Effect.gen(function* () {
+              if (owed !== null) {
+                return yield* decide(owed);
+              }
               if (!keyAbsent) {
                 if ((yield* storage.get(milestone.key)) === true) {
                   behind = true;
@@ -119,19 +147,17 @@ export const make = (options: {
               }
               const standing = yield* milestone.standing(subject);
               // Decided by another call while this one read.
-              if (behind) {
+              if (behind || owed !== null) {
                 return;
               }
               if (standing.first) {
-                behind = true;
-                yield* notices.send(milestone.notice(subject));
-                return yield* decided;
+                return yield* decide(milestone.notice(subject));
               }
               if (
                 standing.earlierAt !== null &&
                 DateTime.isLessThan(standing.earlierAt, startedAt)
               ) {
-                return yield* decided;
+                return yield* decide(null);
               }
             }).pipe(
               Effect.catchCause((cause) =>

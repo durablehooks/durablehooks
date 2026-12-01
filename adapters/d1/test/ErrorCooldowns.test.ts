@@ -133,10 +133,41 @@ describe("ErrorCooldownsD1", () => {
       Effect.gen(function* () {
         const rows = yield* ErrorCooldowns;
         yield* claimAt("error:a", "2026-12-01T10:00:00Z");
-        yield* rows.release({ key: "error:a", at: at("2026-12-01T09:00:00Z") });
+        yield* rows.release({
+          key: "error:a",
+          at: at("2026-12-01T09:00:00Z"),
+          count: 1,
+        });
         expect(yield* rows.list).toHaveLength(1);
-        yield* rows.release({ key: "error:a", at: at("2026-12-01T10:00:00Z") });
+        yield* rows.release({
+          key: "error:a",
+          at: at("2026-12-01T10:00:00Z"),
+          count: 1,
+        });
         expect(yield* rows.list).toEqual([]);
+      }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect(
+    "giving a claim up keeps what another notifier counted since, even in the same moment",
+    () =>
+      Effect.gen(function* () {
+        const rows = yield* ErrorCooldowns;
+        yield* claimAt("error:a", "2026-12-01T10:00:00Z", 2);
+        // Another invocation hears it again, before the claim is given up.
+        yield* rows.count({
+          key: "error:a",
+          count: 3,
+          at: at("2026-12-01T10:00:00Z"),
+        });
+        yield* rows.release({
+          key: "error:a",
+          at: at("2026-12-01T10:00:00Z"),
+          count: 2,
+        });
+        expect(
+          (yield* rows.list).map((entry) => [entry.key, entry.pending]),
+        ).toEqual([["error:a", 5]]);
       }).pipe(Effect.provide(layer)),
   );
 

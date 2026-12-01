@@ -191,4 +191,18 @@ describe("usage reports not recorded", () => {
     );
     expect(found?.more).toBe(true);
   });
+
+  test("letters after the hour filling the read still leave there may be more", () => {
+    const found = Checks.reportsNotRecorded(
+      hour,
+      [
+        letter("2026-12-01T10:05:00Z", "after the hour", null),
+        letter("2026-12-01T09:50:00Z", "x", null),
+        letter("2026-12-01T09:40:00Z", "x", null),
+      ],
+      3,
+    );
+    expect(found?.count).toBe(2);
+    expect(found?.more).toBe(true);
+  });
 });

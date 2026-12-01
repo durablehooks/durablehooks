@@ -24,7 +24,9 @@ describe("QueuedNotices", () => {
     Effect.gen(function* () {
       const sent: Array<unknown> = [];
       const notices = QueuedNotices.make((body) =>
-        Effect.sync(() => sent.push(body)),
+        Effect.sync(() => {
+          sent.push(body);
+        }),
       );
 
       yield* notices.send(notice);

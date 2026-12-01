@@ -61,7 +61,11 @@ Stack.setting(
 Stack.setting("DURABLEHOOKS_OPERATORS", "operator@example.test");
 
 /** What the stand-in was posted, in order. */
-const posted: Array<{ readonly path: string; readonly body: string }> = [];
+interface Posted {
+  readonly path: string;
+  readonly body: string;
+}
+const posted: Array<Posted> = [];
 
 const slack = Bun.serve({
   hostname: "127.0.0.1",
@@ -184,18 +188,28 @@ const signUp = (email: string, name: string) =>
     return token;
   });
 
-/** Every post's text, once one of them says `wanted`, within 30 seconds. */
-const postedWith = (wanted: string) =>
+/**
+ * Every post's text, once each of `wanted` is said by one of them, in any
+ * order, within 30 seconds: the queue does not keep the order notices
+ * were sent in.
+ */
+const postedWithAll = (wanted: ReadonlyArray<string>) =>
   Effect.suspend(() => {
     const texts = posted.map(
       (post) => (JSON.parse(post.body) as { text: string }).text,
     );
-    return texts.some((text) => text.includes(wanted))
+    const missing = wanted.filter(
+      (each) => !texts.some((text) => text.includes(each)),
+    );
+    return missing.length === 0
       ? Effect.succeed(texts)
-      : Effect.fail(`nothing posted says ${wanted}`);
+      : Effect.fail(`nothing posted says ${missing.join(", ")}`);
   }).pipe(
     Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 120 }),
   );
+
+/** Every post's text, once one of them says `wanted`, within 30 seconds. */
+const postedWith = (wanted: string) => postedWithAll([wanted]);
 
 /** The posts, as Slack was sent them, that mention this. */
 const postsAbout = (text: string) =>
@@ -323,7 +337,10 @@ test(
     });
     const [firstDelivery] = first.deliveries;
     expect(firstDelivery).toBeDefined();
-    const texts = yield* postedWith("First delivery from production");
+    const texts = yield* postedWithAll([
+      "First webhook into production",
+      "First delivery from production",
+    ]);
     expect(texts).toContain(
       "First webhook into production in Compilers, within a minute of being made",
     );
@@ -345,8 +362,8 @@ test(
     ).toBe("delivered");
 
     // A machine linked, twice: the first is posted. It is sent after the
-    // second webhook's notices would have been, so once it is posted they
-    // would have been too.
+    // second webhook's notices would have been, though the queue may hand
+    // them over in any order.
     const listener = yield* RelaySocket.newListener.pipe(
       Effect.provide(SecureRandom.layerWebCrypto),
     );
@@ -362,17 +379,22 @@ test(
         }),
       );
     }
-    yield* postedWith("First machine linked to production");
+    yield* postedWithAll([
+      "First webhook into production",
+      "First delivery from production",
+      "First machine linked to production",
+    ]);
 
     const about = postsAbout(environment.id);
     expect(
       about
         .map((post) => (JSON.parse(post.body) as { text: string }).text)
-        .map((text) => text.split(" in Compilers")[0]),
+        .map((text) => text.split(" in Compilers")[0])
+        .sort(),
     ).toEqual([
-      "First webhook into production",
       "First delivery from production",
       "First machine linked to production",
+      "First webhook into production",
     ]);
     for (const post of about) {
       expect(post.path).toBe(growthPath);
@@ -718,16 +740,26 @@ test(
     expect(texts).toContain(
       "New error in a Worker: HTTP 502 on `GET /v1/canary` (1 time)",
     );
-    // The two seen after it reach the queue in their own time: the
-    // roll-up waits for them.
+    // The two seen after it reach the queue in their own time, and a
+    // roll-up says what was counted since the last: the roll-ups between
+    // them say both, however they fell.
+    const canaryLine = /a Worker HTTP 502 on `GET \/v1\/canary` (\d+) times?/;
+    const countOf = (post: Posted) =>
+      Number(
+        canaryLine.exec(
+          (JSON.parse(post.body) as { text: string }).text,
+        )?.[1] ?? 0,
+      );
     const rolledUp = yield* Effect.suspend(() =>
       runCron(hourly).pipe(
         Effect.andThen(Effect.sleep("500 millis")),
         Effect.andThen(
           Effect.suspend(() => {
-            const posts = postsAbout("Still happening in the last hour");
-            const last = posts.at(-1);
-            return last !== undefined && last.body.includes("2 times")
+            const posts = postsAbout("Still happening in the last hour").filter(
+              (post) => countOf(post) > 0,
+            );
+            const total = posts.reduce((sum, post) => sum + countOf(post), 0);
+            return total >= 2
               ? Effect.succeed(posts)
               : Effect.fail("not rolled up yet");
           }),
@@ -743,9 +775,12 @@ test(
     expect(rolledUp.map((post) => post.path)).toEqual(
       rolledUp.map(() => alertsPath),
     );
-    expect(JSON.parse(rolledUp.at(-1)?.body ?? "{}").text).toBe(
-      "Still happening in the last hour: a Worker HTTP 502 on `GET /v1/canary` 2 times",
-    );
+    for (const post of rolledUp) {
+      expect((JSON.parse(post.body) as { text: string }).text).toMatch(
+        /^Still happening in the last hour: a Worker HTTP 502 on `GET \/v1\/canary` \d+ times?$/,
+      );
+    }
+    expect(rolledUp.reduce((sum, post) => sum + countOf(post), 0)).toBe(2);
     expect(postsAbout("/hooks")).toEqual([]);
     for (const post of [...fresh, ...rolledUp]) {
       expect(post.body).not.toContain(canaryToken);

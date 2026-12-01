@@ -108,20 +108,28 @@ As Slack is sent them (`*...*` is bold there):
 Each is on the control plane's Canary tab.
 
 *Acme: steady is right again*, at 2026-12-01 13:02 UTC
-• steady: none of its events has come out wrong since 2026-12-01 12:02 UTC, and those sent since have come out right; 24 events came out wrong from 2026-12-01 12:01 UTC
+• steady: none of its events has come out wrong since 2026-12-01 12:02 UTC, and at least one event sent since came out right; 24 events came out wrong from 2026-12-01 12:01 UTC
 
 *Acme reaches the service again*
 • ingest: at 2026-12-01 12:10 UTC, after 8 minutes (from 2026-12-01 12:02 UTC)
 ```
 
-What has been told is kept in the ledger (`src/application/Told.ts`,
-`src/adapters/ToldD1.ts`): each wrong event marked told by the tick that
-claimed it, and how each part of the service and each scenario stands, so
-a restart, a new isolate or two ticks at once never tell it twice. A post
-Slack cannot take now (no answer within five seconds, a 429, a 5xx) gives
-its claim back, and the next tick tells it; one it refuses for good (a
-revoked webhook) is logged and not asked again. Posts are not fetches to
-the service, so they spend nothing of `ACME_FETCH_BUDGET`, but they are
+What has been told, and what is about to be, is kept in the ledger
+(`src/application/Told.ts`, `src/adapters/ToldD1.ts`). One tick tells at a
+time: the cron and `POST /tick` can overlap, so a tick first takes a lease
+in the ledger, and one that cannot tells nothing (the next tick does). A
+tick keeps what it decided to tell, whole, before it posts any of it: the
+posts in order, and the changes that go with them (the wrong events told,
+how each part of the service and each scenario now stands). Then it posts
+what is not yet posted, oldest first, and marks each one posted once Slack
+took it. A post Slack cannot take now (no answer within five seconds, a
+429, a 5xx) stays where it is, and the next tick posts it first, so a part
+is never said to be back before it was said to be down; one it refuses for
+good (a revoked webhook) is logged and not asked again. A post is made
+once, unless Slack took it and its answer was lost (it did not answer
+within the five seconds), or the ledger failed to record that it was
+posted: then the next tick posts it again. Posts are not fetches to the
+service, so they spend nothing of `ACME_FETCH_BUDGET`, but they are
 subrequests: at most four a tick, one at a time, so the default budget
 leaves room under the free plan's 50. Nothing Acme posts carries its key,
 its report token, its signing secret or an address.

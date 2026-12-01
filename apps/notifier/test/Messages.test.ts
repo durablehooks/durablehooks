@@ -134,9 +134,13 @@ describe("Messages.retryDelaySeconds", () => {
     expect(delays.reduce((sum, delay) => sum + delay, 0)).toBe(4545);
   });
 
-  test("never less than Slack asked, and never more than 15 minutes", () => {
+  test("never less than Slack asked, however long, up to the queue's longest delay", () => {
     expect(Messages.retryDelaySeconds(1, 45)).toBe(45);
     expect(Messages.retryDelaySeconds(5, 45)).toBe(240);
-    expect(Messages.retryDelaySeconds(1, 7200)).toBe(900);
+    expect(Messages.retryDelaySeconds(1, 7200)).toBe(7200);
+    expect(Messages.retryDelaySeconds(9, 1200)).toBe(1200);
+    expect(Messages.retryDelaySeconds(9, 100_000)).toBe(
+      Messages.queueLongestDelaySeconds,
+    );
   });
 });

@@ -14,7 +14,15 @@
  * - later ones whose finding has not been said in this trouble (numbers
  *   aside, so "145 s late" and "152 s late" are one finding).
  *
- * The rest are counted, and the count is said when it is over.
+ * The rest are counted, and the count is said when it is over. A trouble
+ * says at most `findingsKept` findings: past that, a finding new to it is
+ * counted too, never said, so what is kept of a trouble is always all it
+ * has said.
+ *
+ * A message lists at most `limit` scenarios with something to say, in
+ * name order (`Telling.ts` lowers it until the message fits in Slack); the
+ * events of the others are left untold, for the next tick, so what is
+ * kept as told is exactly what the message said or counted.
  *
  * It is over when no event of it has come out wrong for
  * `recoveredAfterMinutes`, and an event of it sent since the last one did
@@ -27,7 +35,7 @@ import { DateTime } from "effect";
 /** How long a scenario must go without a wrong event to have recovered. */
 export const recoveredAfterMinutes = 60;
 
-/** The most findings kept as said, per trouble. */
+/** The most findings a trouble says; past them, new ones are counted. */
 export const findingsKept = 20;
 
 /** The most findings of a scenario one message lists. */
@@ -85,11 +93,13 @@ export interface WrongScenario {
     readonly finding: string;
     readonly count: number;
   }>;
-  /** Findings new this tick that did not fit in `findings`. */
+  /** Findings new this tick, said as a number: past `findingsListed`. */
   readonly moreFindings: number;
 }
 
 export interface WrongTelling {
+  /** The events told: said or counted. The rest wait for a later tick. */
+  readonly told: ReadonlyArray<string>;
   /** What to say, if anything: `null` when nothing is new. */
   readonly say: {
     readonly _tag: "Wrong";
@@ -98,7 +108,7 @@ export interface WrongTelling {
     /** The earliest and latest of their events' sending. */
     readonly sentFrom: DateTime.Utc;
     readonly sentUntil: DateTime.Utc;
-    /** Wrong events this tick of scenarios already in trouble, nothing new. */
+    /** Wrong events this tick of scenarios already in trouble, nothing new said. */
     readonly alsoCounted: number;
   } | null;
   /** Each scenario's state after this tick, for every scenario it told. */
@@ -106,14 +116,16 @@ export interface WrongTelling {
 }
 
 /**
- * What to say of the wrong events a tick claimed, given each scenario's
- * state before it (missing is `clear`) and its sentence.
+ * What to say of the wrong events a tick found untold, given each
+ * scenario's state before it (missing is `clear`) and its sentence, saying
+ * at most `limit` scenarios.
  */
 export const tellWrong = (
   events: ReadonlyArray<WrongEvent>,
   troubles: ReadonlyMap<string, Trouble>,
   expectsOf: (scenario: string) => string,
   now: DateTime.Utc,
+  limit = Number.POSITIVE_INFINITY,
 ): WrongTelling => {
   const byScenario = new Map<string, Array<WrongEvent>>();
   for (const event of events) {
@@ -122,6 +134,7 @@ export const tellWrong = (
     byScenario.set(event.scenario, list);
   }
   const next = new Map<string, Trouble>();
+  const told: Array<string> = [];
   const said: Array<WrongScenario> = [];
   const saidEvents: Array<WrongEvent> = [];
   let alsoCounted = 0;
@@ -132,7 +145,9 @@ export const tellWrong = (
     const first = !before.wrong;
     const known = new Set(first ? [] : before.findings);
     // Each finding new to this trouble, by its key, with an example and
-    // how many had it, in the order they were first seen.
+    // how many had it, in the order they were first seen, while the
+    // trouble has room to keep it; past that, it is only counted.
+    const room = Math.max(0, findingsKept - known.size);
     const fresh = new Map<string, { finding: string; count: number }>();
     for (const event of wrong) {
       const finding = findingOf(event);
@@ -141,17 +156,26 @@ export const tellWrong = (
         continue;
       }
       const seen = fresh.get(key);
+      if (seen === undefined && fresh.size >= room) {
+        continue;
+      }
       fresh.set(key, { finding, count: (seen?.count ?? 0) + 1 });
     }
     const findings = [...fresh.values()].sort((a, b) => b.count - a.count);
+    const saying = first || findings.length > 0;
+    if (saying && said.length >= limit) {
+      // No room in this message: told by a later tick.
+      continue;
+    }
+    told.push(...wrong.map((event) => event.id));
     next.set(scenario, {
       wrong: true,
       since: first ? now : before.since,
       lastWrongAt: now,
       wrongs: (first ? 0 : before.wrongs) + wrong.length,
-      findings: [...known, ...fresh.keys()].slice(0, findingsKept),
+      findings: [...known, ...fresh.keys()],
     });
-    if (first || findings.length > 0) {
+    if (saying) {
       said.push({
         scenario,
         expects: expectsOf(scenario),
@@ -166,10 +190,11 @@ export const tellWrong = (
     }
   }
   if (said.length === 0) {
-    return { say: null, next };
+    return { told, say: null, next };
   }
   const sent = saidEvents.map((event) => DateTime.toEpochMillis(event.sentAt));
   return {
+    told,
     say: {
       _tag: "Wrong",
       at: now,

@@ -342,6 +342,21 @@ describe("cleaning a message", () => {
     );
   });
 
+  test("masks a JSON object whose strings hold braces, or that was cut off inside one", () => {
+    const masked = clean(
+      'payload: {"email":"ada@example.com","note":"a } and { b","card":"4242"} seen',
+    );
+    expect(masked).toBe("payload: {…} seen");
+    const cut = clean('payload: {"note":"x}","email":"ada@example.com');
+    expect(cut).toBe("payload: {…}");
+    const unclosed = clean('payload: {"email":"ada@example.com"');
+    expect(unclosed).toBe("payload: {…}");
+    for (const text of [masked, cut, unclosed]) {
+      expect(text).not.toContain("ada@example.com");
+      expect(text).not.toContain("4242");
+    }
+  });
+
   test("removes styling and collapses spaces", () => {
     expect(clean("\u001b[31m%cred   text\u001b[0m")).toBe("red text");
   });
