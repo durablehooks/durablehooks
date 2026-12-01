@@ -1773,6 +1773,15 @@ folder in `adapters/d1`: the control database from `src/schema.ts` with
 `src/usageSchema.ts` with `bun run generate:usage` (into
 `usage-migrations/`). The same rule holds for both.
 
+A migration's folder must sort after every migration a database may
+already have applied: Alchemy refuses one that sorts before
+(`NonLinearMigrationHistoryError`), and stops the deploy. Two branches
+that each add one can merge out of order, so after merging, rename the
+branch's own folders (never one already deployed) to sort after main's,
+and point the first one's snapshot at main's last. Each package's
+`MigrationOrder.test.ts` fails when the names stop following the
+snapshots' chain; Acme's ledger (`acme/migrations`) is held to it too.
+
 ### Add something to the config file
 
 The config file is deliberately small. Add to it only what a milestone
