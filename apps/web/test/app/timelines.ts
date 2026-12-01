@@ -1,0 +1,535 @@
+/**
+ * Request timelines the dashboard's tests share, as the API answers them:
+ * each state the mockup draws (`docs/mockups/timeline.html`). Retrying
+ * with a countdown, held then released, not routed, failed then replayed
+ * (a lane long enough to be drawn with a run folded into one bar), and a
+ * machine's delivery; and attempts read whole.
+ */
+import { Timeline, TimelineRequest } from "@durablehooks/api/Timeline";
+import {
+  RequestDetail,
+  type RequestVerification,
+} from "@durablehooks/api/Verdicts";
+import { AttemptDetail } from "@durablehooks/delivery/application/AttemptDetail";
+import {
+  Attempt,
+  Responded,
+  TimedOut,
+} from "@durablehooks/delivery/domain/Attempt";
+import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
+import type { Lane, Step } from "@durablehooks/delivery/domain/RequestTimeline";
+import type { SentHeaders } from "@durablehooks/delivery/domain/SentHeaders";
+import { Member } from "@durablehooks/tenancy/domain/Member";
+import { UserId } from "@durablehooks/tenancy/domain/UserId";
+import { DateTime } from "effect";
+import { deliveryId, environmentId, requestId } from "./fixtures.ts";
+import { failures, passed, verdict } from "./verdicts.ts";
+
+/** When every timeline here arrived: six minutes before `now`. */
+export const T0 = DateTime.makeUnsafe("2026-11-27T11:54:00Z");
+const S = 1000;
+const M = 60 * S;
+const H = 60 * M;
+const D = 24 * H;
+
+/** A moment `millis` after the arrival. */
+export const at = (millis: number) =>
+  DateTime.makeUnsafe(DateTime.toEpochMillis(T0) + millis);
+
+/** Attempt `number` of lane `lane`. */
+export const attemptId = (lane: number, number: number) =>
+  AttemptId.make(
+    `att_01M8E3EC4TV8ZV9Y0EM9DK${lane}${String(number).padStart(3, "0")}`,
+  );
+
+/** A member who replays and checks again: Sam. */
+export const sam = UserId.make("user_sam");
+export const members = [
+  new Member({
+    userId: sam,
+    name: "Sam Rivera",
+    email: "sam@acme.test",
+    role: "admin",
+    joinedAt: T0,
+  }),
+];
+
+const request = (
+  overrides: Partial<ConstructorParameters<typeof TimelineRequest>[0]> = {},
+) =>
+  new TimelineRequest({
+    id: requestId(1),
+    environmentId,
+    receivedAt: T0,
+    method: "POST",
+    path: "/stripe",
+    query: "",
+    source: "stripe",
+    contentType: "application/json",
+    bodySize: 2150,
+    verification: verdict(passed()),
+    test: false,
+    ...overrides,
+  });
+
+const attempt = (
+  lane: number,
+  number: number,
+  start: number,
+  durationMillis: number,
+  answer: number | "TimedOut" | "Unreachable",
+): Step => ({
+  _tag: "Attempt",
+  attemptId: attemptId(lane, number),
+  number,
+  startedAt: at(start),
+  durationMillis,
+  outcome: typeof answer === "number" ? "Responded" : answer,
+  status: typeof answer === "number" ? answer : null,
+  url: lane === 3 ? "http://localhost:3000/api/stripe" : (urls[lane] ?? null),
+});
+
+const retry = (from: number, to: number): Step => ({
+  _tag: "Waited",
+  reason: "retry",
+  from: at(from),
+  to: at(to),
+});
+
+const urls: Record<number, string> = {
+  1: "https://api.acme.io/webhooks/stripe",
+  2: "https://billing.acme.io/hooks",
+  3: "http://localhost:3000/api/stripe",
+  4: "https://ci.acme.io/github",
+  5: "https://deploys.acme.io/hook",
+};
+
+const lane = (
+  index: number,
+  destination: string,
+  status: Lane["status"],
+  steps: ReadonlyArray<Step>,
+  options: { readonly via?: Lane["via"]; readonly createdAt?: number } = {},
+): Lane => ({
+  deliveryId: deliveryId(index),
+  destination,
+  url: urls[index] ?? "https://example.test",
+  via: options.via ?? "dispatch",
+  status,
+  createdAt: at(options.createdAt ?? 0),
+  attempts: steps.filter((step) => step._tag === "Attempt").length,
+  steps,
+});
+
+const arrivalCheck = (verification: RequestVerification) => ({
+  at: T0,
+  kind: "arrival" as const,
+  verification,
+  outcome: null,
+  by: null,
+});
+
+const routed = (
+  lanes: ReadonlyArray<Lane>,
+  when = 0,
+  by: "arrival" | "check" = "arrival",
+) => ({
+  _tag: "Route" as const,
+  state: "done" as const,
+  at: at(when),
+  destinations: lanes.map((each) => ({
+    deliveryId: each.deliveryId,
+    destination: each.destination,
+    at: at(when),
+    by,
+  })),
+  why: null,
+});
+
+/**
+ * A Stripe webhook, verified, routed to three destinations: one delivered,
+ * one retrying, its next attempt a minute and twelve seconds after `now`,
+ * and one a machine sent after waiting for it.
+ */
+export const retrying = (): Timeline => {
+  const lanes = [
+    lane(1, "api-prod", "delivered", [attempt(1, 1, 41, 84, 200)]),
+    lane(2, "billing", "pending", [
+      attempt(2, 1, 44, 312, 503),
+      retry(356, 30_356),
+      attempt(2, 2, 30_356, 640, 500),
+      retry(30_996, 6 * M + 72 * S),
+      { _tag: "Next", at: at(6 * M + 72 * S) },
+    ]),
+    lane(
+      3,
+      "kai-laptop",
+      "delivered",
+      [
+        {
+          _tag: "Waited",
+          reason: "machine",
+          from: T0,
+          to: at(4 * M + 12 * S),
+        },
+        attempt(3, 1, 4 * M + 12 * S, 38, 200),
+      ],
+      { via: "listen" },
+    ),
+  ];
+  return new Timeline({
+    request: request(),
+    stages: [
+      { _tag: "Received", state: "done", at: T0 },
+      {
+        _tag: "Verify",
+        state: "done",
+        checks: [arrivalCheck(verdict(passed()))],
+        why: null,
+      },
+      routed(lanes),
+      {
+        _tag: "Deliver",
+        state: "waiting",
+        delivered: 2,
+        failed: 0,
+        pending: 1,
+        why: null,
+      },
+    ],
+    lanes,
+  });
+};
+
+/** Held 41 minutes and 12 seconds, then checked again by Sam: released. */
+export const released = 41 * M + 12 * S;
+
+/**
+ * The signature did not match, so it was held. Then the right secret was
+ * set and Sam checked it again: verified, routed and delivered from then.
+ */
+export const heldThenReleased = (): Timeline => {
+  const lanes = [
+    lane(1, "api-prod", "delivered", [attempt(1, 1, released + 30, 91, 200)], {
+      createdAt: released,
+    }),
+    lane(2, "billing", "delivered", [attempt(2, 1, released + 33, 120, 200)], {
+      createdAt: released,
+    }),
+  ];
+  return new Timeline({
+    request: request(),
+    stages: [
+      { _tag: "Received", state: "done", at: T0 },
+      {
+        _tag: "Verify",
+        state: "done",
+        checks: [
+          arrivalCheck(verdict(failures.NoMatch)),
+          {
+            at: at(released),
+            kind: "again",
+            verification: verdict(passed()),
+            outcome: "verified",
+            by: sam,
+          },
+        ],
+        why: null,
+      },
+      routed(lanes, released, "check"),
+      {
+        _tag: "Deliver",
+        state: "done",
+        delivered: 2,
+        failed: 0,
+        pending: 0,
+        why: null,
+      },
+    ],
+    lanes,
+  });
+};
+
+/** A Shopify webhook: not verified, and no connection sends it anywhere. */
+export const unrouted = (): Timeline =>
+  new Timeline({
+    request: request({
+      path: "/shopify",
+      source: "shopify",
+      bodySize: 3890,
+      verification: null,
+    }),
+    stages: [
+      { _tag: "Received", state: "done", at: T0 },
+      { _tag: "Verify", state: "idle", checks: [], why: "notVerified" },
+      {
+        _tag: "Route",
+        state: "idle",
+        at: null,
+        destinations: [],
+        why: "noConnection",
+      },
+      {
+        _tag: "Deliver",
+        state: "idle",
+        delivered: 0,
+        failed: 0,
+        pending: 0,
+        why: "unrouted",
+      },
+    ],
+    lanes: [],
+  });
+
+/** When the failed delivery was replayed, with an API key. */
+export const replayedAt = 2 * D + 3 * H + 14 * M;
+
+/**
+ * A destination that timed out on every attempt over a day, so its
+ * delivery failed; replayed two days later, with an API key, once it was
+ * fixed. Six 30-second timeouts make too many breaks for the room, so the
+ * first five are drawn as one bar.
+ */
+export const failedThenReplayed = (): Timeline => {
+  const waits = [30 * S, 5 * M, 30 * M, 2 * H, 8 * H];
+  const steps: Array<Step> = [];
+  let time = 40;
+  for (let index = 0; index < 6; index++) {
+    steps.push(attempt(5, index + 1, time, 30 * S, "TimedOut"));
+    time += 30 * S;
+    const wait = waits[index];
+    if (wait !== undefined) {
+      steps.push(retry(time, time + wait));
+      time += wait;
+    }
+  }
+  steps.push({ _tag: "Ended", at: at(time), reason: "attempts", attempts: 6 });
+  steps.push({
+    _tag: "Replayed",
+    at: at(replayedAt),
+    by: "key_01M8E3EC4TV8ZV9Y0EM9DK4200",
+  });
+  steps.push(attempt(5, 7, replayedAt + 25, 140, 200));
+  const lanes = [
+    lane(4, "ci", "delivered", [attempt(4, 1, 38, 66, 202)]),
+    lane(5, "deploys", "delivered", steps),
+  ];
+  return new Timeline({
+    request: request({
+      path: "/github",
+      source: "github",
+      bodySize: 6350,
+      verification: verdict(passed(), "enforce", "github"),
+    }),
+    stages: [
+      { _tag: "Received", state: "done", at: T0 },
+      {
+        _tag: "Verify",
+        state: "done",
+        checks: [arrivalCheck(verdict(passed(), "enforce", "github"))],
+        why: null,
+      },
+      routed(lanes),
+      {
+        _tag: "Deliver",
+        state: "done",
+        delivered: 2,
+        failed: 0,
+        pending: 0,
+        why: null,
+      },
+    ],
+    lanes,
+  });
+};
+
+/**
+ * Deliveries a machine sends: one it took after four minutes, and one
+ * still waiting for a machine to take it.
+ */
+export const machine = (): Timeline => {
+  const lanes = [
+    lane(
+      3,
+      "kai-laptop",
+      "delivered",
+      [
+        {
+          _tag: "Waited",
+          reason: "machine",
+          from: T0,
+          to: at(4 * M + 12 * S),
+        },
+        attempt(3, 1, 4 * M + 12 * S, 38, 200),
+      ],
+      { via: "listen" },
+    ),
+    lane(
+      6,
+      "kai-desktop",
+      "pending",
+      [{ _tag: "Waited", reason: "machine", from: T0, to: null }],
+      { via: "listen" },
+    ),
+  ];
+  return new Timeline({
+    request: request({ verification: null }),
+    stages: [
+      { _tag: "Received", state: "done", at: T0 },
+      { _tag: "Verify", state: "idle", checks: [], why: "notVerified" },
+      routed(lanes),
+      {
+        _tag: "Deliver",
+        state: "waiting",
+        delivered: 1,
+        failed: 0,
+        pending: 1,
+        why: null,
+      },
+    ],
+    lanes,
+  });
+};
+
+const bytes = (text: string) => new TextEncoder().encode(text);
+
+/** What a verified request's attempt sent: ours, and Stripe's made fresh. */
+export const sentVerified: SentHeaders = {
+  added: [
+    { _tag: "Shown", name: "x-durablehooks-request-id", value: requestId(1) },
+    { _tag: "Shown", name: "webhook-id", value: deliveryId(2) },
+    {
+      _tag: "Signature",
+      name: "webhook-signature",
+      signers: [
+        {
+          _tag: "Ours",
+          secrets: [
+            { lastFour: "a3f9", standing: "current" },
+            { lastFour: "c0de", standing: "previous" },
+          ],
+        },
+      ],
+    },
+    {
+      _tag: "Signature",
+      name: "stripe-signature",
+      signers: [
+        {
+          _tag: "Fresh",
+          scheme: "stripe",
+          secrets: [{ lastFour: "7b21", standing: "current" }],
+        },
+      ],
+    },
+    { _tag: "Shown", name: "x-durablehooks-verified", value: "true" },
+  ],
+  forwarded: ["content-type", "user-agent", "accept"],
+};
+
+/** Billing's second attempt whole: a 500, with the headers it answered with. */
+export const billingAnswered = (
+  sent: SentHeaders | null = sentVerified,
+  headers = true,
+) =>
+  new AttemptDetail({
+    attempt: new Attempt({
+      id: attemptId(2, 2),
+      deliveryId: deliveryId(2),
+      number: 2,
+      url: urls[2] ?? null,
+      startedAt: at(30_356),
+      durationMillis: 640,
+      outcome: new Responded({
+        status: 500,
+        contentType: "application/json",
+        bodyExcerpt: bytes('{"error":"upstream database unavailable"}'),
+        ...(headers
+          ? {
+              headers: {
+                headers: [
+                  { name: "content-type", value: "application/json" },
+                  { name: "retry-after", value: "120" },
+                  { name: "set-cookie", value: null },
+                ],
+                cut: false,
+              },
+            }
+          : {}),
+      }),
+    }),
+    sent,
+  });
+
+/** One of the deploys' timeouts whole. */
+export const timedOut = (number: number) =>
+  new AttemptDetail({
+    attempt: new Attempt({
+      id: attemptId(5, number),
+      deliveryId: deliveryId(5),
+      number,
+      url: urls[5] ?? null,
+      startedAt: at(40),
+      durationMillis: 30 * S,
+      outcome: new TimedOut({ afterMillis: 30 * S }),
+    }),
+    sent: null,
+  });
+
+/** The Shopify webhook routing sends nowhere, as the request's own read. */
+export const shopifyRequest = () =>
+  new RequestDetail({
+    id: requestId(1),
+    environmentId,
+    receivedAt: T0,
+    method: "POST",
+    path: "/shopify",
+    query: "",
+    source: "shopify",
+    headers: { "content-type": "application/json" },
+    body: bytes('{"id":820982911946154500}'),
+    verification: null,
+    test: false,
+  });
+
+/**
+ * The timeline of a Stripe request with no deliveries, checked once as it
+ * arrived with `verification`: held where that holds it, else routed
+ * nowhere. `null` is a request whose source does not verify.
+ */
+export const checkedTimeline = (
+  verification: RequestVerification | null,
+  test = false,
+): Timeline => {
+  const held = verification?.held === true;
+  return new Timeline({
+    request: request({ verification, test }),
+    stages: [
+      { _tag: "Received", state: "done", at: T0 },
+      verification === null
+        ? { _tag: "Verify", state: "idle", checks: [], why: "notVerified" }
+        : {
+            _tag: "Verify",
+            state: verification.status === "failed" ? "failed" : "done",
+            checks: [arrivalCheck(verification)],
+            why: null,
+          },
+      {
+        _tag: "Route",
+        state: held ? "waiting" : "idle",
+        at: null,
+        destinations: [],
+        why: held ? "held" : "noConnection",
+      },
+      {
+        _tag: "Deliver",
+        state: "idle",
+        delivered: 0,
+        failed: 0,
+        pending: 0,
+        why: held ? "held" : "unrouted",
+      },
+    ],
+    lanes: [],
+  });
+};
