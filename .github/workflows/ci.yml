@@ -61,24 +61,21 @@ jobs:
         run: bun run test
 
   # The files run one after another, each deploying a stack of its own
-  # (about 10 seconds), so one runner takes minutes. They are split across
-  # four runners, by how long each took:
-  #
-  #   relay    waits out evictions and the sweep's alarm, over a minute alone
-  #   deliver  waits out retries; admin beside it
-  #   rest-1   every other file, a new one included, so none is left out,
-  #   rest-2   dealt between the two in turn, in the order of their names
-  #
-  # Dealt in turn rather than cut in half, so a new file goes to whichever
-  # half it falls in and the two stay near each other's length.
+  # (about 10 seconds), so one runner takes minutes. They are packed onto
+  # four runners by how long each file took (`test/integration/timings.json`,
+  # `scripts/integration-shard.ts`), so the four end at about the same time.
+  # A file the timings do not name still runs, in one of the four: refresh
+  # them when one is added, or one has grown slower, with
+  # `bun run test:integration --timings=test/integration/timings.json
+  # --update-timings`.
   integration:
-    name: Integration ${{ matrix.shard }}
+    name: Integration ${{ matrix.shard }}/4
     runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [relay, deliver, rest-1, rest-2]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -95,32 +92,11 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          dir=./test/integration
-          relay=("$dir/relay.test.ts")
-          deliver=("$dir/deliver.test.ts" "$dir/admin.test.ts")
-          case "$SHARD" in
-            relay) files=("${relay[@]}") ;;
-            deliver) files=("${deliver[@]}") ;;
-            rest-1 | rest-2)
-              # Every file `bun test` would find under the layer's root (its
-              # four name patterns, at any depth), less the other shards',
-              # dealt between the two rest shards in turn.
-              part=$(( ${SHARD#rest-} - 1 ))
-              files=()
-              i=0
-              while IFS= read -r file; do
-                [[ " ${relay[*]} ${deliver[*]} " == *" $file "* ]] && continue
-                if (( i % 2 == part )); then files+=("$file"); fi
-                i=$(( i + 1 ))
-              done < <(find "$dir" -type f \( -name '*.test.*' -o -name '*_test.*' \
-                -o -name '*.spec.*' -o -name '*_spec.*' \) | sort)
-              ;;
-          esac
-          # With no files, `bun test` would run every one.
-          (( ${#files[@]} > 0 )) || { echo "No files for $SHARD"; exit 1; }
-          for file in "${files[@]}"; do
-            [ -f "$file" ] || { echo "No such file: $file"; exit 1; }
-          done
+          # An assignment, so a script that fails stops the step (it also
+          # fails when it has no files: `bun test` would run every one).
+          listed=$(bun scripts/integration-shard.ts "$SHARD" 4)
+          files=()
+          while IFS= read -r file; do files+=("$file"); done <<<"$listed"
           echo "Running: ${files[*]}"
           log="$RUNNER_TEMP/integration.log"
           # stdout (everything but the results) to the file alone; stderr
@@ -133,7 +109,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: integration-${{ matrix.shard }}-logs
+          name: integration-${{ matrix.shard }}-of-4-logs
           path: ${{ runner.temp }}/integration.log
           if-no-files-found: ignore
           retention-days: 7
