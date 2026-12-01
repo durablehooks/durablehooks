@@ -8,27 +8,8 @@ description: Receive your first webhook, connect its source to your app, and see
 ### Sign in
 
 Open the dashboard at [/app](/app) and sign in, or choose **Create an
-account** the first time. A new account confirms its email address first:
-we mail it a six-digit code, and **Check your email** asks for it. The code
-works for 10 minutes; **Send the code again** if it has not come, after a
-minute. Entering it signs you in. Your first sign-in gives you a workspace,
+account** the first time. Your first sign-in gives you a workspace,
 `Personal`, with one environment, `production`, and opens its **Overview**.
-
-Forgotten your password? Choose **Forgot your password?** under the
-password, give your address, and enter the code we mail to it with a new
-password. Setting it signs you out everywhere you were signed in.
-
-Where your Durablehooks offers passkeys, you can sign in without typing
-your password. Open **Settings**, and under **Your account** choose
-**Passkeys**, then **Add a passkey**: your browser asks for your
-fingerprint, face or PIN, and the passkey is listed with its name. From
-then on, choose **Sign in with a passkey** under the password; no email
-address is asked for. Your password still works beside it, and is how you
-get back in if you lose the device. **Rename** and **Remove** are beside
-each passkey. A passkey is added within a day of signing in: if it has
-been longer, Settings says **Sign in again to add a passkey**. If there is
-no **Passkeys** in Settings, your deployment does not offer them, or your
-browser cannot use them.
 
 ### Find your ingest address
 
