@@ -220,14 +220,46 @@ const timelineOf = (
       delivery: lane.delivery,
       attempts: lane.attempts,
     })),
-    events: [
-      RequestReceived.of(request),
-      ...(options.before ?? []),
-      ...lanes.flatMap((lane) => lane.events),
-    ],
+    events: logged(request, lanes, options.before ?? []),
     pausedSince:
       options.pausedSince === undefined ? null : at(options.pausedSince),
   });
+
+/**
+ * The events in the order the log has them: each lane's own in its order,
+ * and each delivery's creation in the write that made it, after the last
+ * event of its moment or before (the arrival's, a check's, or whatever a
+ * replay came after).
+ */
+const logged = (
+  request: ReceivedRequest,
+  lanes: ReadonlyArray<History>,
+  before: ReadonlyArray<DeliveryEvent>,
+): Array<DeliveryEvent> => {
+  const events: Array<DeliveryEvent> = [
+    RequestReceived.of(request),
+    ...before,
+    ...lanes.flatMap((lane) =>
+      lane.events.filter((event) => event._tag !== "DeliveryCreated"),
+    ),
+  ];
+  for (const created of lanes.flatMap((lane) =>
+    lane.events.filter((event) => event._tag === "DeliveryCreated"),
+  )) {
+    let after = events.length - 1;
+    while (
+      after >= 0 &&
+      DateTime.isGreaterThan(
+        events[after]?.occurredAt ?? created.occurredAt,
+        created.occurredAt,
+      )
+    ) {
+      after -= 1;
+    }
+    events.splice(after + 1, 0, created);
+  }
+  return events;
+};
 
 const stage = <Tag extends Stage["_tag"]>(
   timeline: RequestTimeline,
@@ -370,6 +402,58 @@ describe("the stages", () => {
         { destination: "laptop", at: at(2 * H), by: "replay" },
       ],
     });
+  });
+
+  test("Route tells what made each destination by the log's order", () => {
+    // Released at H, and in the same millisecond a replay reopened `api`
+    // and added `laptop`: the replay's own event comes between.
+    const request = requestWith(noMatch);
+    const check = RequestCheckedAgain.of(request, null, "released", 1, at(H));
+    const api = history("api", { createdAt: H });
+    const laptop = history("laptop", { createdAt: H });
+    const replayed = DeliveryReplayed.of(
+      api.delivery,
+      api.delivery.replayed(at(H)),
+      at(H),
+    );
+    const timeline = fold({
+      request: request.summary,
+      deliveries: [api, laptop].map((lane) => ({
+        delivery: lane.delivery,
+        attempts: lane.attempts,
+      })),
+      events: [
+        RequestReceived.of(request),
+        check,
+        ...api.events,
+        replayed,
+        ...laptop.events,
+      ],
+      pausedSince: null,
+    });
+    expect(stage(timeline, "Route").destinations).toMatchObject([
+      { destination: "api", by: "check" },
+      { destination: "laptop", by: "replay" },
+    ]);
+  });
+
+  test("Route tells a destination whose creation is not in the log by its time", () => {
+    const api = history("api").attempt(40, 80, ok());
+    const laptop = history("laptop", { createdAt: 2 * H });
+    const timeline = fold({
+      request: requestWith().summary,
+      deliveries: [api, laptop].map((lane) => ({
+        delivery: lane.delivery,
+        attempts: lane.attempts,
+      })),
+      // From before the log kept them: no `DeliveryCreated` at all.
+      events: [RequestReceived.of(requestWith())],
+      pausedSince: null,
+    });
+    expect(stage(timeline, "Route").destinations).toMatchObject([
+      { destination: "api", by: "arrival" },
+      { destination: "laptop", by: "replay" },
+    ]);
   });
 
   test("Deliver is done when every delivery was delivered", () => {
@@ -679,6 +763,37 @@ describe("a delivery's lane", () => {
     ]);
   });
 
+  test("a replay while paused: the retry's wait ends at the pause, which spans the replay", () => {
+    const billing = history("billing")
+      .attempt(40, 300, ok(503))
+      .replay(20 * S, "user_sam");
+    const timeline = timelineOf(requestWith(), [billing], {
+      pausedSince: 10 * S,
+    });
+    expect(said(timeline.lanes[0])).toEqual([
+      "attempt 1 at 40: 503",
+      `waited for retry 340..${10 * S}`,
+      `waited for paused ${10 * S}..${20 * S}`,
+      `replayed at ${20 * S} by user_sam`,
+      `waited for paused ${20 * S}..now`,
+    ]);
+  });
+
+  test("a replay before a pause began ends the retry's wait at the replay", () => {
+    const billing = history("billing")
+      .attempt(40, 300, ok(503))
+      .replay(5 * S, "user_sam");
+    const timeline = timelineOf(requestWith(), [billing], {
+      pausedSince: 10 * S,
+    });
+    expect(said(timeline.lanes[0])).toEqual([
+      "attempt 1 at 40: 503",
+      `waited for retry 340..${5 * S}`,
+      `replayed at ${5 * S} by user_sam`,
+      `waited for paused ${10 * S}..now`,
+    ]);
+  });
+
   test("a pause leaves a settled delivery as it was", () => {
     const timeline = timelineOf(
       requestWith(),
@@ -867,6 +982,31 @@ describe("the stories", () => {
       // From the end of the tenth to the start of the first of the last.
       from: at(9 * M + 10 + 50),
       to: at((total - 40) * M + 10),
+    });
+  });
+
+  test("a fold is never drawn backwards when senders' clocks disagree", () => {
+    const busy = history("busy", { waits: [] });
+    let time = 0;
+    const total = maxFirstAttempts + maxLastAttempts + 3;
+    for (let i = 0; i < total; i++) {
+      if (i > 0) {
+        time += M;
+        busy.replay(time);
+      }
+      // The first of the last attempts kept, from a clock far behind.
+      const start = i === total - maxLastAttempts ? 5 : time + 10;
+      busy.attempt(start, 50, ok(500));
+    }
+    const timeline = timelineOf(requestWith(), [busy]);
+    const fold = timeline.lanes[0]?.steps.find(
+      (step) => step._tag === "Folded",
+    );
+    expect(fold).toEqual({
+      _tag: "Folded",
+      attempts: 3,
+      from: at(9 * M + 10 + 50),
+      to: at(9 * M + 10 + 50),
     });
   });
 

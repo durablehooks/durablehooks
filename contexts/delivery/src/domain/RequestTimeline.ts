@@ -374,11 +374,66 @@ const verifyStage = (
   });
 };
 
+type RouteCause = RouteDestination["by"];
+
+/**
+ * What made each delivery whose creation is in the log, read from the
+ * log's order: a delivery is created in the write of what caused it, after
+ * that write's own event. The arrival writes `RequestReceived` and then
+ * its deliveries, a check that releases writes `RequestCheckedAgain` and
+ * then its, and a replay writes a `DeliveryReplayed` for each delivery it
+ * reopens and then those it adds. A replay that reopens nothing writes no
+ * event of its own before them, so a creation is put down to the arrival
+ * or a check only when it carries that event's moment (the one `now` of
+ * the write); after any other event, or at another moment, a replay made
+ * it. (A replay that adds a delivery in the very millisecond of the write
+ * before it, with nothing between, cannot be told from that write.)
+ */
+const causesOf = (
+  request: ReceivedRequestSummary,
+  events: ReadonlyArray<DeliveryEvent>,
+): Map<string, RouteCause> => {
+  const causes = new Map<string, RouteCause>();
+  let cause: { readonly by: RouteCause; readonly at: DateTime.Utc } | null =
+    null;
+  for (const event of events) {
+    switch (event._tag) {
+      case "RequestReceived":
+        cause =
+          event.requestId === request.id
+            ? { by: "arrival", at: event.occurredAt }
+            : null;
+        break;
+      case "RequestCheckedAgain":
+        cause =
+          event.requestId === request.id && event.outcome !== "held"
+            ? { by: "check", at: event.occurredAt }
+            : null;
+        break;
+      case "DeliveryCreated":
+        if (event.requestId === request.id) {
+          causes.set(
+            event.deliveryId,
+            cause !== null && DateTime.Equivalence(cause.at, event.occurredAt)
+              ? cause.by
+              : "replay",
+          );
+        }
+        break;
+      default:
+        cause = null;
+        break;
+    }
+  }
+  return causes;
+};
+
 const routeStage = (
   request: ReceivedRequestSummary,
   deliveries: ReadonlyArray<Delivery>,
   events: ReadonlyArray<DeliveryEvent>,
 ): typeof RouteStage.Type => {
+  const causes = causesOf(request, events);
   const released = events.flatMap((event) =>
     event._tag === "RequestCheckedAgain" &&
     event.requestId === request.id &&
@@ -396,11 +451,16 @@ const routeStage = (
       deliveryId: delivery.id,
       destination: delivery.destination,
       at: delivery.createdAt,
-      by: DateTime.Equivalence(delivery.createdAt, request.receivedAt)
-        ? ("arrival" as const)
-        : released.some((at) => DateTime.Equivalence(at, delivery.createdAt))
-          ? ("check" as const)
-          : ("replay" as const),
+      // A delivery whose creation is not in the log is told by its time:
+      // made at the arrival, or at a check that released it, or else by
+      // a replay.
+      by:
+        causes.get(delivery.id) ??
+        (DateTime.Equivalence(delivery.createdAt, request.receivedAt)
+          ? ("arrival" as const)
+          : released.some((at) => DateTime.Equivalence(at, delivery.createdAt))
+            ? ("check" as const)
+            : ("replay" as const)),
     }));
   const first = destinations[0];
   if (first !== undefined) {
@@ -640,9 +700,20 @@ const laneOf = (
         return;
       }
       case "Replayed":
-        // A replay brings a retry forward: its wait ends here.
+        // A replay brings a retry forward: its wait ends here. Asked for
+        // while the environment is paused, the retry's wait ended when the
+        // pause began, and the pause goes on across the replay.
         if (retryFrom !== null) {
-          wait("retry", retryFrom, happening.at);
+          if (
+            pausedSince !== null &&
+            DateTime.isLessThan(pausedSince, happening.at)
+          ) {
+            const pauseFrom = later(pausedSince, last);
+            wait("retry", retryFrom, pauseFrom);
+            wait("paused", pauseFrom, happening.at);
+          } else {
+            wait("retry", retryFrom, happening.at);
+          }
           retryFrom = null;
         }
         steps.push(ReplayedStep.make({ at: happening.at, by: happening.by }));
@@ -728,7 +799,9 @@ export const folded = (steps: ReadonlyArray<Step>): Array<Step> => {
     FoldedStep.make({
       attempts: leftOut,
       from: endOf(before),
-      to: after.startedAt,
+      // Two attempts' starts are their senders' clocks, which may disagree:
+      // the break is never drawn backwards.
+      to: later(endOf(before), after.startedAt),
     }),
     ...steps.slice(nextKept),
   ];

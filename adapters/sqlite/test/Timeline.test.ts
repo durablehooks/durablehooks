@@ -268,6 +268,41 @@ describe("a request's timeline, read back", () => {
   );
 });
 
+describe("what made each destination, read back", () => {
+  it.effect(
+    "routed as it arrived, and a destination a replay added since",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(start);
+        const requests = yield* Requests;
+        const replays = yield* Replays;
+        const timelines = yield* Timelines;
+        const received = yield* requests.receive(
+          receiveInput({ targets: [billing] }),
+        );
+        const [id] = received.deliveries;
+        if (id === undefined) throw new Error("no delivery");
+        // Still owed when it is replayed: the replay writes no event of
+        // its own before the delivery it adds.
+        yield* TestClock.adjust("1 minute");
+        yield* replays.replayRequest({
+          id: received.request.id,
+          targets: [billing, { ...billing, destination: "audit" }],
+        });
+
+        const timeline = yield* timelines.read(received.request.id);
+        const route = timeline.stages.find((stage) => stage._tag === "Route");
+        expect(route).toMatchObject({
+          state: "done",
+          destinations: [
+            { destination: "billing", by: "arrival" },
+            { destination: "audit", by: "replay" },
+          ],
+        });
+      }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
 describe("an attempt read whole", () => {
   it.effect(
     "says what its hand-out added and forwarded, and what came back",
