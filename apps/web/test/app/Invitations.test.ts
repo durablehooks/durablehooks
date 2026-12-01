@@ -881,19 +881,17 @@ describe("App, at an invitation's address", () => {
     params: { invitationId },
     search: { email: invited },
   });
-  /** The root at the address, its page told to analytics. */
-  const open = () =>
-    HtmlScene.make(AppNoDeps, { route, startedAt: now }).pipe(
-      Effect.map((s) =>
-        s.resolve(RecordPage.make({ page: pageOf(route) }), Component.noop),
-      ),
-    );
+  const open = () => HtmlScene.make(AppNoDeps, { route, startedAt: now });
 
   it.effect("shows the invitation to someone signed in, as whom they are", () =>
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("viewer", signedIn);
-      s.resolve(Identify.make({ personId: person.id }), Component.noop);
+      // Who is looking, and with it the page, told to analytics.
+      s.resolve(
+        Identify.make({ personId: person.id, page: pageOf(route) }),
+        Component.noop,
+      );
       expect(Scene.children(s.view, InvitationPage)[0]?.props).toEqual({
         route,
         email: person.email,
@@ -905,6 +903,7 @@ describe("App, at an invitation's address", () => {
     Effect.gen(function* () {
       const s = yield* open();
       s.loaded("viewer", Viewer.Local());
+      s.resolve(RecordPage.make({ page: pageOf(route) }), Component.noop);
       s.expect(Locator.text("Page not found")).toExist();
       expect(Scene.children(s.view, InvitationPage)).toEqual([]);
     }),

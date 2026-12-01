@@ -10,6 +10,7 @@ import { AsyncResult } from "effect/reactivity";
 import {
   isNewPage,
   pageOf,
+  pathOfPage,
   patternOfPath,
   sanitize,
   scrubAddress,
@@ -81,6 +82,15 @@ describe("scrubbing", () => {
   });
 });
 
+describe("a page's path", () => {
+  test("is the base and the route's pattern", () => {
+    expect(pathOfPage(pageOf(AppRoute.Home()))).toBe("/app");
+    expect(
+      pathOfPage(pageOf(AppRoute.Requests({ params: { environmentId } }))),
+    ).toBe("/app/env/:environmentId/requests");
+  });
+});
+
 describe("an address of the dashboard's", () => {
   test("leaves as its route's pattern, absolute or a path alone", () => {
     expect(
@@ -95,6 +105,16 @@ describe("an address of the dashboard's", () => {
       "https://dash.test/app",
     );
     expect(scrubAddress("/app/sign-in/confirm")).toBe("/app/sign-in/confirm");
+  });
+
+  test("is left as it is when it is a pattern already", () => {
+    expect(scrubAddress("https://dash.test/app/env/:environmentId")).toBe(
+      "https://dash.test/app/env/:environmentId",
+    );
+    expect(patternOfPath("/app/invitations/:invitationId")).toBe(
+      "/app/invitations/:invitationId",
+    );
+    expect(patternOfPath("/app/*")).toBe("/app/*");
   });
 
   test("names nothing of a path no route has", () => {
@@ -115,6 +135,17 @@ describe("an address of the dashboard's", () => {
 });
 
 describe("every event, last", () => {
+  test("leaves out the page's title, which may be a name or an identifier", () => {
+    const event = sanitize({
+      event: "$pageview",
+      properties: { title: "stripe-prod · Durablehooks", route: "Source" },
+    });
+
+    expect(event.properties as Record<string, unknown>).toEqual({
+      route: "Source",
+    });
+  });
+
   test("leaves no identifier or name of a path in what the SDK adds", () => {
     const event = sanitize({
       event: "$pageview",

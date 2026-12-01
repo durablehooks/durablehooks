@@ -17,16 +17,19 @@
  *   belongs to this origin and the browser sends it here with every
  *   request; it, `Authorization`, and anything that says who the caller is
  *   or where they are (their address included) never leave.
- * - At most `maxBody` bytes, and at most `timeout` waiting for PostHog.
+ * - At most `maxBody` bytes, refused by the length declared before any
+ *   is read, and again while reading, which stops at the limit; and at
+ *   most `timeout` waiting for PostHog.
  *
- * And what comes back is PostHog's status and body, with this origin's own
- * headers and nothing of PostHog's: never a cookie set on this origin.
+ * And what comes back is a status and nothing else: this origin's own
+ * headers, no body, and nothing of PostHog's, so never a cookie set on
+ * this origin and never PostHog's content served from it.
  *
  * Each request makes its own call. Nothing is shared between requests, so
  * none waits on another's (AGENTS.md, "A request never waits on work
  * another request started").
  */
-import { Duration, Effect } from "effect";
+import { Duration, Effect, Schema, Stream } from "effect";
 import * as Analytics from "../Analytics.ts";
 import * as Security from "./Security.ts";
 import type { Reply } from "./Site.ts";
@@ -105,30 +108,75 @@ export const plan = (
   };
 };
 
-/** The headers a reply from PostHog is given: this origin's, and its type. */
-export const replyHeaders = (
-  contentType: string | null,
-): Readonly<Record<string, string>> => ({
+/** The headers of every answer the proxy gives: this origin's own. */
+export const replyHeaders: Readonly<Record<string, string>> = {
   ...Security.base,
   "cache-control": "no-store",
-  ...(contentType === null ? {} : { "content-type": contentType }),
-});
+};
+
+/**
+ * The status the caller is given for PostHog's: accepted, refused as
+ * PostHog refused it (the SDK slows down on a 429, and drops what a 400
+ * names), or failed. Nothing else of PostHog's answer is passed back.
+ */
+export const statusFor = (upstream: number): number =>
+  upstream >= 200 && upstream < 300
+    ? 200
+    : upstream >= 400 && upstream < 600
+      ? upstream
+      : 502;
 
 /** The answer when PostHog could not be reached in time. */
 export const unavailable: Reply = {
   status: 503,
-  headers: {
-    ...Security.base,
-    "cache-control": "no-store",
-    "retry-after": "5",
-  },
+  headers: { ...replyHeaders, "retry-after": "5" },
   body: null,
 };
 
+/** A body that went past `maxBody` while it was read. */
+class BodyTooLarge extends Schema.TaggedError<BodyTooLarge>()(
+  "BodyTooLarge",
+  {},
+) {}
+
 /**
- * Passes one request on, as `plan` says, and answers with what PostHog
- * said. Never fails: a refusal, a body too large, or PostHog unreachable
+ * Reads a body, and stops at the first chunk that takes it past `maxBody`:
+ * the rest is never read, so a caller that declared no length, or a false
+ * one, cannot have this Worker hold more than the limit and a chunk.
+ */
+const readBounded = (body: Stream.Stream<Uint8Array, unknown>) =>
+  Stream.runFoldEffect(
+    body,
+    () => ({ chunks: [] as Array<Uint8Array>, size: 0 }),
+    (read, chunk) => {
+      const size = read.size + chunk.byteLength;
+      if (size > maxBody) {
+        return Effect.fail(new BodyTooLarge());
+      }
+      read.chunks.push(chunk);
+      return Effect.succeed({ chunks: read.chunks, size });
+    },
+  ).pipe(
+    Effect.map(({ chunks, size }) => {
+      const whole = new Uint8Array(size);
+      let at = 0;
+      for (const chunk of chunks) {
+        whole.set(chunk, at);
+        at += chunk.byteLength;
+      }
+      return whole;
+    }),
+  );
+
+/**
+ * Passes one request on, as `plan` says, and answers with how PostHog took
+ * it. Never fails: a refusal, a body too large, or PostHog unreachable
  * or slow are all answers.
+ *
+ * The answer is this origin's own: a status (`statusFor`) and no body.
+ * PostHog's body and its type are never served from the dashboard's
+ * origin, where a document would be a page of ours; the SDK reads only
+ * the status.
  */
 export const pass = Effect.fn("AnalyticsProxy.pass")(function* (
   host: string,
@@ -137,7 +185,7 @@ export const pass = Effect.fn("AnalyticsProxy.pass")(function* (
     readonly path: string;
     readonly search: string;
     readonly headers: Readonly<Record<string, string | undefined>>;
-    readonly body: Effect.Effect<ArrayBuffer, unknown>;
+    readonly body: Stream.Stream<Uint8Array, unknown>;
   },
 ) {
   const decided = plan(host, request);
@@ -145,10 +193,7 @@ export const pass = Effect.fn("AnalyticsProxy.pass")(function* (
     return decided.reply;
   }
   return yield* Effect.gen(function* () {
-    const body = yield* request.body;
-    if (body.byteLength > maxBody) {
-      return (refuse(413) as Extract<Plan, { _tag: "Refuse" }>).reply;
-    }
+    const body = yield* readBounded(request.body);
     const response = yield* Effect.tryPromise((signal) =>
       fetch(decided.url, {
         method: "POST",
@@ -159,16 +204,24 @@ export const pass = Effect.fn("AnalyticsProxy.pass")(function* (
         redirect: "manual",
       }),
     );
-    const text = yield* Effect.tryPromise(() => response.text());
+    // Unread: nothing of it is passed back.
+    yield* Effect.promise(() => response.body?.cancel() ?? Promise.resolve());
     return {
-      status: response.status,
-      headers: replyHeaders(response.headers.get("content-type")),
-      // An answer with no body (a 204) is given none: a response with
-      // such a status and a body, even an empty one, cannot be made.
-      body: text === "" ? null : text,
+      status: statusFor(response.status),
+      headers: replyHeaders,
+      body: null,
     } satisfies Reply;
   }).pipe(
     Effect.timeout(timeout),
+    Effect.catchIf(
+      (error): error is BodyTooLarge => error instanceof BodyTooLarge,
+      () =>
+        Effect.succeed({
+          status: 413,
+          headers: replyHeaders,
+          body: null,
+        } satisfies Reply),
+    ),
     Effect.catch((error) =>
       Effect.as(
         Effect.logWarning("analytics could not be passed on", error),

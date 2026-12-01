@@ -181,7 +181,8 @@ edge).
   tables, never from a tracing vendor.
 - How the dashboard is used, and what fails in it, goes to PostHog: page
   views by route, Command runs by name and outcome, and defects, from the
-  dashboard alone, for signed-in people by user id only. Nothing a person
+  dashboard alone, for every viewer. Only signed-in people are identified,
+  by user id only. Nothing a person
   typed or was shown leaves, and the browser talks only to the
   dashboard's own origin, whose Worker passes the events on. It is off
   unless a project's token is set. Delivery telemetry is never sent there.

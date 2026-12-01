@@ -7,7 +7,7 @@
  * sent that is not one of these, each built from names the code chose:
  *
  * - A page: the route's name and pattern (`/env/:environmentId/requests`),
- *   never its search, and never the path itself. The `/device` screen's
+ *   never its search, its title, or the path itself. The `/device` screen's
  *   search holds a code, an invitation's path its identifier, and a
  *   source's path the name a person gave it.
  * - A person: their user id, never their address or name.
@@ -36,6 +36,13 @@ export const pageOf = (route: AppRoute): Page => ({
   route: route._tag,
   pattern: AppRoute.routes[route._tag].path,
 });
+
+/**
+ * A page's path as it is sent: the dashboard's base and the route's
+ * pattern, `/app/env/:environmentId/requests`.
+ */
+export const pathOfPage = (page: Page): string =>
+  page.pattern === "/" ? base : `${base}${page.pattern}`;
 
 /**
  * Whether going from one route to the next shows another page. A change
@@ -72,6 +79,13 @@ export const scrubUrl = (url: string): string => {
   return cut === -1 ? url : url.slice(0, cut);
 };
 
+/** Every route's pattern, as a path of the dashboard's. */
+const patterns: ReadonlySet<string> = new Set(
+  Object.entries(AppRoute.routes).map(([route, { path }]) =>
+    pathOfPage({ route, pattern: path }),
+  ),
+);
+
 /** Whether a path is one of the dashboard's. */
 const isDashboard = (path: string): boolean =>
   path === base || path.startsWith(`${base}/`);
@@ -83,6 +97,11 @@ const isDashboard = (path: string): boolean =>
  * identifier or a name a person chose, and neither is sent.
  */
 export const patternOfPath = (path: string): string => {
+  // A page view is told with its pattern already (`pathOfPage`), and
+  // everything sent passes here last: a pattern is left as it is.
+  if (patterns.has(path)) {
+    return path;
+  }
   const rest = path.slice(base.length);
   // The routes read an address under the base the router gave them:
   // `/app` in a browser, and none where no router runs, as in a test.
@@ -91,8 +110,7 @@ export const patternOfPath = (path: string): string => {
     onNone: () => "NotFound" as const,
     onSome: (route) => route._tag,
   });
-  const pattern = AppRoute.routes[tag].path;
-  return pattern === "/" ? base : `${base}${pattern}`;
+  return pathOfPage({ route: tag, pattern: AppRoute.routes[tag].path });
 };
 
 /**
@@ -169,12 +187,19 @@ const scrubExceptions = (list: unknown): unknown =>
 /**
  * Every event as it may leave: each property that is an address loses its
  * query and fragment, and its path too where it is the dashboard's
- * (`scrubAddress`), at the top and in what is set on the person, and an
+ * (`scrubAddress`), at the top and in what is set on the person, the
+ * page's title is left out, and an
  * exception's messages are scrubbed (`scrubText`). The SDK calls it last,
  * on everything it sends.
  */
 export const sanitize = <E extends Event>(event: E): E => {
   const properties = scrubValues(event.properties);
+  if (properties !== undefined) {
+    // The SDK adds the document's title to a page view, and a title may be
+    // a name a person chose (a source's) or an identifier (a request's).
+    // The route says which page it was.
+    delete properties["title"];
+  }
   if (properties !== undefined && "$exception_list" in properties) {
     properties["$exception_list"] = scrubExceptions(
       properties["$exception_list"],

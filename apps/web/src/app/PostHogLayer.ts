@@ -26,7 +26,7 @@ import { MessageLog } from "@effect/ui";
 import { Context, Effect, Layer } from "effect";
 import { posthog } from "posthog-js/no-external";
 import * as Setting from "../Analytics.ts";
-import { sanitize } from "./domain/Analytics.ts";
+import { pathOfPage, sanitize } from "./domain/Analytics.ts";
 import { Analytics } from "./services/Analytics.ts";
 import { errorOf, makeReader, type Report } from "./services/AnalyticsLog.ts";
 
@@ -123,10 +123,19 @@ export const layer = (key: string) =>
         Context.add(
           Analytics,
           Analytics.of({
-            page: ({ route, pattern }) =>
-              Effect.sync(() =>
-                posthog.capture("$pageview", { route, route_pattern: pattern }),
-              ),
+            page: (page) =>
+              Effect.sync(() => {
+                // The page's own address, not the address bar's: a page
+                // that sends the person on (the home page, to their
+                // environment) is told once the address has moved.
+                const path = pathOfPage(page);
+                posthog.capture("$pageview", {
+                  route: page.route,
+                  route_pattern: page.pattern,
+                  $current_url: `${globalThis.location.origin}${path}`,
+                  $pathname: path,
+                });
+              }),
             identify: (personId) =>
               Effect.sync(() => posthog.identify(personId)),
             forget: Effect.sync(() => {

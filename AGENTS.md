@@ -400,16 +400,20 @@ Product analytics and errors go to PostHog, from the dashboard only
 (never the site, the docs or the control plane). `App.ts` alone tells the
 `Analytics` service anything: each page shown (`RecordPage`, the route's
 name and pattern, never its search) and who is looking (`Identify`, the
-user id only; `Forget` on signing out; nothing with sign-in off). Command
+user id only; `Forget` on signing out; nothing with sign-in off). No
+page is told before who is looking is answered, since a browser keeps
+the last person identified: the first page goes with `Identify` or
+`Forget`, in the one Command, after it. Command
 runs and defects are not told by any screen: `PostHogLayer.ts` reads
 them from Effect UI's message log (`services/AnalyticsLog.ts`), beside
 the devtools, as a Command's name and the tag of the message it ended
 with, and a defect's type, scrubbed message and stack. What may be sent
 is in `domain/Analytics.ts`, and `sanitize` there is the SDK's
-`before_send`: no address keeps its query, and an address of the
+`before_send`: no address keeps its query, an address of the
 dashboard's leaves as its route's pattern (`/app/env/:environmentId`),
 since a path holds identifiers and names a person chose (a source's, an
-invitation's). `main.ts` loads `PostHogLayer.ts`, and with it
+invitation's), and the page's title, which the SDK adds and which may be
+either, is left out. `main.ts` loads `PostHogLayer.ts`, and with it
 `posthog-js/no-external`, only in a script built with a token; otherwise
 it provides `Analytics.none`, as the tests do.
 
@@ -928,7 +932,10 @@ tests set. The API, ingest and admin Workers all read that switch.
   `/ember/i/v0/e/`) on to PostHog's ingest host
   (`apps/web/src/worker/AnalyticsProxy.ts`) with the body, its type and
   nothing else: never the session cookie, `Authorization` or the caller's
-  address. Without one the path is answered as any unknown path.
+  address. A body is read no further than a megabyte, whatever length it
+  declared, and the answer is a status alone: PostHog's body and its type
+  are never served from the dashboard's origin. Without a token the path
+  is answered as any unknown path.
 - **The relay.** `dh listen` upgrades
   `/v1/environments/<id>/relay` on the API Worker, beside the `HttpApi`
   router, with the credential every command sends, as a bearer token. A

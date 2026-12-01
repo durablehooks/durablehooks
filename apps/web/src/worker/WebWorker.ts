@@ -181,7 +181,7 @@ export default class WebWorker extends Cloudflare.Worker<WebWorker>()(
               path: url.pathname,
               search: url.search,
               headers: request.headers,
-              body: request.arrayBuffer,
+              body: request.stream,
             }),
           );
         }

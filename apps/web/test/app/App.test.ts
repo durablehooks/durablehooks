@@ -24,26 +24,43 @@ import { HomePage } from "../../src/app/pages/home/HomePage.ts";
 import { SignInPage } from "../../src/app/pages/signin/SignInPage.ts";
 import { AppRoute } from "../../src/app/routes.ts";
 import { Failure } from "../../src/app/services/Failure.ts";
-import { environmentId, now, signedIn } from "./fixtures.ts";
+import { environmentId, now, person, signedIn } from "./fixtures.ts";
 
-/** The root at an address, its page told to analytics. */
+/** The address each scene was opened at. */
+const openedAt = new WeakMap<object, AppRoute>();
+
+/** The root at an address. Analytics is told nothing yet. */
 const open = (route: AppRoute) =>
   HtmlScene.make(AppNoDeps, { route, startedAt: now }).pipe(
-    Effect.map((s) =>
-      s.resolve(RecordPage.make({ page: pageOf(route) }), Component.noop),
-    ),
+    Effect.tap((s) => Effect.sync(() => openedAt.set(s, route))),
   );
 
 type Opened = Effect.Success<ReturnType<typeof open>>;
 
-/** Who is looking, answered, and what analytics is told of it. */
+/**
+ * Who is looking, answered for the first time, and what analytics is told
+ * of it: who, and with it the page shown, the one the scene was opened at.
+ */
 const answer = (s: Opened, viewer: Viewer) => {
-  s.loaded("viewer", viewer);
-  if (viewer._tag === "SignedIn") {
-    s.resolve(Identify.make({ personId: viewer.person.id }), Component.noop);
+  const route = openedAt.get(s);
+  if (route === undefined) {
+    throw new Error("The scene was not opened with `open`.");
   }
-  if (viewer._tag === "SignedOut") {
-    s.resolve(Forget.make(), Component.noop);
+  const page = pageOf(route);
+  s.loaded("viewer", viewer);
+  switch (viewer._tag) {
+    case "SignedIn":
+      s.resolve(
+        Identify.make({ personId: viewer.person.id, page }),
+        Component.noop,
+      );
+      return;
+    case "SignedOut":
+      s.resolve(Forget.make({ page }), Component.noop);
+      return;
+    case "Local":
+      s.resolve(RecordPage.make({ page }), Component.noop);
+      return;
   }
 };
 
@@ -194,11 +211,51 @@ describe("App", () => {
     }),
   );
 
-  it.effect("tells analytics nothing of who is looking with sign-in off", () =>
+  it.effect("tells analytics the page, and nobody, with sign-in off", () =>
     Effect.gen(function* () {
       const s = yield* open(overview);
       s.loaded("viewer", Viewer.Local());
-      // Nothing to settle: the scene's end refuses a Command left running.
+      // The page alone: the scene's end refuses any other Command left
+      // running, an `Identify` among them.
+      s.resolve(RecordPage.make({ page: pageOf(overview) }), Component.noop);
+    }),
+  );
+
+  it.effect("tells analytics no page before it knows who is looking", () =>
+    Effect.gen(function* () {
+      const s = yield* open(overview);
+      const requests = AppRoute.Requests({
+        params: { environmentId },
+        search: {},
+      });
+      // A new page, and still nothing told: a browser keeps the last
+      // person identified, and the page would be recorded as theirs.
+      s.keepPending("viewer");
+      s.subscription(
+        "@effect/ui/Router",
+        AppMessage.ChangedRoute({ route: requests }),
+      );
+
+      // Then who is looking, and with it the page shown now, in one Command.
+      s.loaded("viewer", signedIn);
+      s.resolve(
+        Identify.make({
+          personId: person.id,
+          page: pageOf(requests),
+        }),
+        Component.noop,
+      );
+    }),
+  );
+
+  it.effect("tells analytics who is looking again without the page", () =>
+    Effect.gen(function* () {
+      const s = yield* open(overview);
+      answer(s, Viewer.SignedOut());
+
+      // Signed in on the same page: who, and no second page view.
+      s.loaded("viewer", signedIn);
+      s.resolve(Identify.make({ personId: person.id }), Component.noop);
     }),
   );
 });

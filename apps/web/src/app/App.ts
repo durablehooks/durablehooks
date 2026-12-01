@@ -6,7 +6,8 @@
  *
  * It is also the one place the dashboard tells product analytics anything
  * (`services/Analytics.ts`): each page shown, by its route, and who is
- * looking, by their user id. Errors and the other Commands are read from
+ * looking, by their user id. No page is told before who is looking is
+ * known. Errors and the other Commands are read from
  * the message log, not told (`services/AnalyticsLog.ts`).
  */
 import {
@@ -58,25 +59,40 @@ export class RecordPage extends Command.Service<RecordPage>()(
   );
 }
 
-/** Tells analytics who is looking: a person's user id, and nothing else. */
+/**
+ * Tells analytics who is looking: a person's user id, and nothing else.
+ * Then the page they are shown, when it has not been told yet: in one
+ * Command, so the page is never recorded before the person is known.
+ */
 export class Identify extends Command.Service<Identify>()(
   "analytics/Identify",
-  { args: { personId: Schema.String } },
+  { args: { personId: Schema.String, page: Schema.optional(Page) } },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const analytics = yield* Analytics;
-      return ({ personId }) => analytics.identify(personId);
+      return ({ personId, page }) =>
+        page === undefined
+          ? analytics.identify(personId)
+          : Effect.andThen(analytics.identify(personId), analytics.page(page));
     }),
   );
 }
 
-/** Tells analytics nobody is signed in: whoever was is forgotten. */
-export class Forget extends Command.Service<Forget>()("analytics/Forget", {}) {
+/**
+ * Tells analytics nobody is signed in: whoever was is forgotten. Then the
+ * page shown, when it has not been told yet, so it is nobody's.
+ */
+export class Forget extends Command.Service<Forget>()("analytics/Forget", {
+  args: { page: Schema.optional(Page) },
+}) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const analytics = yield* Analytics;
-      return () => analytics.forget;
+      return ({ page }) =>
+        page === undefined
+          ? analytics.forget
+          : Effect.andThen(analytics.forget, analytics.page(page));
     }),
   );
 }
@@ -91,7 +107,16 @@ export const AppNoDeps = Html.component({
     /** The time when the page was opened. Later times arrive as ticks. */
     startedAt: Schema.DateTimeUtc,
   }),
-  model: Schema.Struct({ route: AppRoute, now: Schema.DateTimeUtc }),
+  model: Schema.Struct({
+    route: AppRoute,
+    now: Schema.DateTimeUtc,
+    /**
+     * Whether analytics has been told the page shown. Not until who is
+     * looking is known: a browser keeps the last person identified, and a
+     * page told before the answer would be recorded as theirs.
+     */
+    told: Schema.Boolean,
+  }),
   message: AppMessage,
   queries: {
     viewer: {
@@ -101,13 +126,15 @@ export const AppNoDeps = Html.component({
     },
   },
 }).make({
-  init: ($) =>
-    $.set({ route: $.props.route, now: $.props.startedAt }).run(
-      RecordPage.make({ page: pageOf($.props.route) }),
-    ),
+  init: ($) => ({
+    route: $.props.route,
+    now: $.props.startedAt,
+    told: false,
+  }),
   update: {
     ChangedRoute: ($, { route }) =>
-      isNewPage($.model.route, route)
+      // Before who is looking is known, the page is told with the answer.
+      $.model.told && isNewPage($.model.route, route)
         ? $.evolve({ route }).run(RecordPage.make({ page: pageOf(route) }))
         : $.evolve({ route }),
     Ticked: ($, { now }) => $.evolve({ now }),
@@ -116,14 +143,21 @@ export const AppNoDeps = Html.component({
       if (!AsyncResult.isSuccess(viewer)) {
         return $.model;
       }
+      // The page shown, the first time who is looking is answered.
+      const page = $.model.told ? {} : { page: pageOf($.model.route) };
+      const next = $.evolve({ told: true });
       switch (viewer.value._tag) {
         case "SignedIn":
-          return $.run(Identify.make({ personId: viewer.value.person.id }));
+          return next.run(
+            Identify.make({ personId: viewer.value.person.id, ...page }),
+          );
         case "SignedOut":
-          return $.run(Forget.make());
+          return next.run(Forget.make(page));
         case "Local":
           // Sign-in is off: there is nobody to know.
-          return $.model;
+          return page.page === undefined
+            ? $.model
+            : next.run(RecordPage.make({ page: page.page }));
       }
     },
   },
