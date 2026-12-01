@@ -19,6 +19,7 @@ import {
   ReceivedRequestSummary,
 } from "./ReceivedRequest.ts";
 import { RequestId } from "./RequestId.ts";
+import { CheckOutcome } from "./CheckOutcome.ts";
 import { Verification } from "./Verification.ts";
 
 /**
@@ -100,6 +101,48 @@ export class RequestReceived extends Schema.TaggedClass<RequestReceived>()(
         test: this.test ?? false,
       }),
     );
+  }
+}
+
+/**
+ * A held request was checked again, against what its source says now
+ * (docs/signatures.md, "Checking again"): it passed and was given its
+ * deliveries (`verified`), its source no longer holds what fails and it
+ * was given them anyway (`released`), or it failed again and is still
+ * held (`held`), its verdict now this check's. Its deliveries' own
+ * `DeliveryCreated` follow it in the log. It carries the verdict whole,
+ * as `RequestReceived` does, so a watcher can say why without a read.
+ */
+export class RequestCheckedAgain extends Schema.TaggedClass<RequestCheckedAgain>()(
+  "RequestCheckedAgain",
+  {
+    requestId: RequestId,
+    environmentId: EnvironmentId,
+    occurredAt: Schema.DateTimeUtc,
+    source: Schema.NullOr(Schema.String),
+    outcome: CheckOutcome,
+    /** The verdict stored now: `null` when its source no longer verifies. */
+    verification: Schema.NullOr(Verification),
+    /** How many deliveries this check gave it: none while it is held. */
+    deliveries: Schema.Int,
+  },
+) {
+  static of(
+    request: Pick<ReceivedRequest, "id" | "environmentId" | "source">,
+    verification: Verification | null,
+    outcome: CheckOutcome,
+    deliveries: number,
+    occurredAt: DateTime.Utc,
+  ): RequestCheckedAgain {
+    return new RequestCheckedAgain({
+      requestId: request.id,
+      environmentId: request.environmentId,
+      occurredAt,
+      source: request.source,
+      outcome,
+      verification,
+      deliveries,
+    });
   }
 }
 
@@ -338,6 +381,7 @@ export class AttemptRecorded extends Schema.TaggedClass<AttemptRecorded>()(
 /** Every event of this context. */
 export const DeliveryEvent = Schema.Union([
   RequestReceived,
+  RequestCheckedAgain,
   DeliveryCreated,
   DeliveryRequeued,
   DeliveryWaitingForMachine,
@@ -351,4 +395,6 @@ export type DeliveryEvent = typeof DeliveryEvent.Type;
 
 /** The identifier of the thing an event is about. */
 export const subjectId = (event: DeliveryEvent): string =>
-  event._tag === "RequestReceived" ? event.requestId : event.deliveryId;
+  event._tag === "RequestReceived" || event._tag === "RequestCheckedAgain"
+    ? event.requestId
+    : event.deliveryId;

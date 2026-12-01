@@ -13,6 +13,7 @@ import {
   AttemptRecorded,
   DeliveryCreated,
   DeliveryEvent,
+  RequestCheckedAgain,
   RequestReceived,
 } from "@durablehooks/delivery/domain/DeliveryEvent";
 import { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
@@ -78,6 +79,24 @@ const receivedHeld = new RequestReceived({
   test: false,
 });
 const heldSummary = Option.getOrThrow(receivedHeld.summary);
+
+/** A held request checked again: still held, and why. */
+const checkedHeld = new RequestCheckedAgain({
+  requestId,
+  environmentId,
+  occurredAt: at,
+  source: "stripe",
+  outcome: "held",
+  verification: receivedHeld.verification ?? null,
+  deliveries: 0,
+});
+/** Released when checked again: its source no longer verifies. */
+const checkedReleased = new RequestCheckedAgain({
+  ...checkedHeld,
+  outcome: "released",
+  verification: null,
+  deliveries: 2,
+});
 
 const encodeSecretEvent = Schema.encodeSync(Schema.toCodecJson(SecretEvent));
 
@@ -183,6 +202,42 @@ describe("TailRules.onFrame", () => {
       change(42, receivedHeld),
       cursorAt(42),
       { _tag: "Print", event: { _tag: "Received", request: heldSummary } },
+    ],
+    [
+      "a request checked again and still held is printed from the row, verdict and all",
+      cursorAt(41),
+      change(42, checkedHeld),
+      cursorAt(42),
+      {
+        _tag: "Print",
+        event: {
+          _tag: "CheckedAgain",
+          requestId,
+          occurredAt: at,
+          source: "stripe",
+          outcome: "held",
+          verification: checkedHeld.verification,
+          deliveries: 0,
+        },
+      },
+    ],
+    [
+      "a request checked again and released is printed from the row",
+      cursorAt(41),
+      change(42, checkedReleased),
+      cursorAt(42),
+      {
+        _tag: "Print",
+        event: {
+          _tag: "CheckedAgain",
+          requestId,
+          occurredAt: at,
+          source: "stripe",
+          outcome: "released",
+          verification: null,
+          deliveries: 2,
+        },
+      },
     ],
     ...secretEvents.map(
       (event) =>
@@ -494,7 +549,10 @@ describe("TailRules.attempted", () => {
     test(name, () => {
       const event = TailRules.attempted(show, read);
       expect(Option.map(event, (each) => each._tag)).toEqual(expected);
-      if (Option.isSome(event) && event.value._tag !== "Received") {
+      if (
+        Option.isSome(event) &&
+        (event.value._tag === "Retrying" || event.value._tag === "Settled")
+      ) {
         expect(event.value.delivery).toBe(read);
       }
     });

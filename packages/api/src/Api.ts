@@ -14,7 +14,9 @@ import {
   ReplayDeliveriesQuery,
   ReplayedBatch,
 } from "@durablehooks/delivery/application/ReplayedBatch";
+import { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
 import { RequestHeld } from "@durablehooks/delivery/application/RequestHeld";
+import { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
 import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFound";
 import { DeliveriesFilter } from "@durablehooks/delivery/domain/DeliveriesFilter";
 import {
@@ -34,6 +36,7 @@ import {
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import { SecretUnreadable } from "@durablehooks/signatures/application/Cipher";
 import { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
+import { TestEventRefused } from "@durablehooks/signatures/application/TestEventRefused";
 import { SecretNotFound } from "@durablehooks/signatures/application/SecretNotFound";
 import { TooManySecrets } from "@durablehooks/signatures/application/TooManySecrets";
 import { InvalidSecret } from "@durablehooks/signatures/domain/Pattern";
@@ -62,9 +65,15 @@ import {
   HttpApiSchema,
   OpenApi,
 } from "effect/http-api";
+import {
+  CheckAgainPayload,
+  RequestCheck,
+  RequestChecks,
+} from "./CheckAgain.ts";
 import { Presence } from "./Presence.ts";
 import { SourcesOverview } from "./Sources.ts";
 import { CheckedAppliedRouting } from "./SourcesVerify.ts";
+import { TestEventPayload, TestEventReceived } from "./TestEvents.ts";
 import { RequestDetail, RequestListPage } from "./Verdicts.ts";
 
 /** The page size when a client does not ask for one. */
@@ -304,6 +313,22 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
         "List an environment's requests, newest first, each with its verdict and where its deliveries stand",
       ),
     ),
+    // Before `get`, and a static segment: the router takes `verify` as
+    // this endpoint's, never as a request's identifier.
+    HttpApiEndpoint.post(
+      "verifyHeld",
+      "/environments/:environmentId/requests/verify",
+      {
+        params: { environmentId: EnvironmentId },
+        payload: CheckAgainPayload,
+        success: RequestChecks,
+        error: [SecretUnreadable.pipe(HttpApiSchema.status(500)), ...refused],
+      },
+    ).annotateMerge(
+      summary(
+        "Check held requests again, newest first, up to 100 a call, with what each one's source says now: each passed is delivered. Call again with `before` set to `next` until it is null",
+      ),
+    ),
     HttpApiEndpoint.get(
       "get",
       "/environments/:environmentId/requests/:requestId",
@@ -327,6 +352,23 @@ export class RequestsGroup extends HttpApiGroup.make("requests")
       },
     ).annotateMerge(
       summary("Read every delivery a request was given, with their attempts"),
+    ),
+    HttpApiEndpoint.post(
+      "verify",
+      "/environments/:environmentId/requests/:requestId/verify",
+      {
+        params: { environmentId: EnvironmentId, requestId: RequestId },
+        success: RequestCheck,
+        error: [
+          RequestNotFound.pipe(HttpApiSchema.status(404)),
+          SecretUnreadable.pipe(HttpApiSchema.status(500)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary(
+        "Check a held request again with what its source says now, its timestamp read against when it arrived: delivered if it passes, or if its source no longer holds what fails. A request not held is left as it is",
+      ),
     ),
     HttpApiEndpoint.post(
       "replay",
@@ -653,7 +695,27 @@ export class SourcesGroup extends HttpApiGroup.make("sources")
       error: refused,
     }).annotateMerge(
       summary(
-        "List an environment's sources: where routing sends each, how it verifies, its secret by its last four characters, and its verdicts over the last day",
+        "List an environment's sources: where routing sends each, how it verifies, its secret by its last four characters, its verdicts over the last day, and how many of its requests are held now",
+      ),
+    ),
+    HttpApiEndpoint.post(
+      "test",
+      "/environments/:environmentId/sources/:source/test",
+      {
+        params: { environmentId: EnvironmentId, source: SourceName },
+        payload: TestEventPayload,
+        success: TestEventReceived,
+        error: [
+          TestEventRefused.pipe(HttpApiSchema.status(409)),
+          EnvironmentPaused.pipe(HttpApiSchema.status(409)),
+          PayloadTooLarge.pipe(HttpApiSchema.status(413)),
+          SecretUnreadable.pipe(HttpApiSchema.status(500)),
+          ...refused,
+        ],
+      },
+    ).annotateMerge(
+      summary(
+        "Send a test event from a source: the body is signed as the source's scheme signs, with its own secret, and received as any webhook, marked as a test. A fault makes it fail its check on purpose. The answer never carries the signature",
       ),
     ),
   )

@@ -128,7 +128,9 @@ export const isNothing = (reads: Reads): boolean =>
 
 /**
  * What a row makes the screens read again. A secret set, rolled or
- * removed changes nothing the screens read yet: nothing.
+ * removed changes nothing the screens read yet: nothing. A held request
+ * checked again changes its verdict and may give it deliveries: the
+ * requests and deliveries both.
  */
 export const readsOf = (change: Change): Reads =>
   Option.match(eventOf(change), {
@@ -142,6 +144,8 @@ export const readsOf = (change: Change): Reads =>
         case "SecretRolled":
         case "SecretRemoved":
           return nothing;
+        case "RequestCheckedAgain":
+          return { ...nothing, deliveries: true };
         default:
           return { ...nothing, deliveries: true };
       }

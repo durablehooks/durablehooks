@@ -7,7 +7,9 @@
  *
  * A request's verdict is four columns, `NULL` together when it has none:
  * its status and mode, which a list is narrowed by, its reason's tag, and
- * the rest (the scheme's name and the check) as JSON.
+ * the rest (the scheme's name and the check) as JSON. Checking a held
+ * request again (`recheck`) rewrites those four, and only over a request
+ * still held.
  */
 import { RequestRepository } from "@durablehooks/delivery/application/RequestRepository";
 import type { Delivery } from "@durablehooks/delivery/domain/Delivery";
@@ -23,6 +25,7 @@ import {
 } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import {
+  isHeld,
   Verification,
   type VerificationFilter,
   VerificationMode,
@@ -100,20 +103,28 @@ const verificationOf = (row: VerdictRow) =>
         },
   );
 
+/** A verdict's four columns, `NULL` together for none. */
+const verdictOnly = (verification: Verification | null) => ({
+  verification: verification?.status ?? null,
+  verificationMode: verification?.mode ?? null,
+  verificationReason: verification?.reason ?? null,
+  verificationDetail:
+    verification === null
+      ? null
+      : { scheme: verification.scheme, check: verification.check },
+});
+
 /** The verdict's columns for a request about to be stored. */
-const verdictValues = (request: ReceivedRequest) => {
-  const verification = request.verification;
-  return {
-    verification: verification?.status ?? null,
-    verificationMode: verification?.mode ?? null,
-    verificationReason: verification?.reason ?? null,
-    verificationDetail:
-      verification === null
-        ? null
-        : { scheme: verification.scheme, check: verification.check },
-    test: request.test,
-  };
-};
+const verdictValues = (request: ReceivedRequest) => ({
+  ...verdictOnly(request.verification),
+  test: request.test,
+});
+
+/**
+ * A held request, written out, not bound: the index of held requests is
+ * used only when its condition can be seen.
+ */
+const heldCondition = sql`verification = 'failed' AND verification_mode = 'enforce'`;
 
 const SummaryRow = Schema.Struct({
   id: RequestId,
@@ -259,6 +270,53 @@ export const lastFailureQuery = (db: Database["Service"], source: string) =>
       ),
     );
 
+/**
+ * The statement that reads held requests' identifiers, newest first:
+ * exported so its plan can be checked (`Migrations.test.ts`). Each index
+ * is named, as `lastFailureQuery`'s is: with no statistics the planner
+ * could walk the primary key, or a source's every request, instead.
+ */
+export const heldQuery = (query: {
+  readonly limit: number;
+  readonly before: RequestId | undefined;
+  readonly source: string | undefined;
+}) => {
+  const index =
+    query.source === undefined ? sql`requests_held` : sql`requests_held_source`;
+  const source =
+    query.source === undefined ? sql`` : sql` AND source = ${query.source}`;
+  const before =
+    query.before === undefined ? sql`` : sql` AND id < ${query.before}`;
+  return sql<{ id: string }>`
+    SELECT id FROM requests INDEXED BY ${index}
+    WHERE ${heldCondition}${source}${before}
+    ORDER BY id DESC
+    LIMIT ${query.limit}
+  `;
+};
+
+/**
+ * The statement that counts a source's held requests, stopping at
+ * `limit`, as `DeliveryRepositorySqlite.countQuery` does: exported so its
+ * plan can be checked.
+ */
+export const heldCountQuery = (query: {
+  readonly source: string;
+  readonly limit: number;
+}) => sql<{ count: number }>`
+  SELECT count(*) AS count FROM (
+    SELECT 1 FROM requests INDEXED BY requests_held_source
+    WHERE ${heldCondition} AND source = ${query.source}
+    ORDER BY id DESC
+    LIMIT ${query.limit}
+  )
+`;
+
+const decodeHeldRows = Schema.decodeUnknownEffect(
+  Schema.Array(Schema.Struct({ id: RequestId })),
+);
+const decodeCount = Schema.decodeUnknownEffect(Schema.Int);
+
 const LastFailureRow = Schema.Struct({
   id: RequestId,
   receivedAt: Schema.DateTimeUtcFromMillis,
@@ -307,10 +365,12 @@ export const layer = Layer.effect(
             .values(counted.values)
             .onConflictDoUpdate(counted.onConflict);
           const metered = MeterRows.requestStored(request);
-          yield* tx
-            .insert(usageHours)
-            .values(metered.values)
-            .onConflictDoUpdate(metered.onConflict);
+          if (metered !== undefined) {
+            yield* tx
+              .insert(usageHours)
+              .values(metered.values)
+              .onConflictDoUpdate(metered.onConflict);
+          }
           // A request may be routed to more destinations than one
           // statement can store: each delivery's row binds 19 values.
           yield* BoundParameters.insertAll(
@@ -374,6 +434,84 @@ export const layer = Layer.effect(
       }));
     }, failAs("RequestRepository.lastFailure"));
 
-    return RequestRepository.of({ add, list, findById, lastFailure });
+    const held = Effect.fn("RequestRepository.held")(function* (query: {
+      readonly limit: number;
+      readonly before: RequestId | undefined;
+      readonly source: string | undefined;
+    }) {
+      const rows = yield* decodeHeldRows(yield* db.all(heldQuery(query)));
+      return rows.map((row) => row.id);
+    }, failAs("RequestRepository.held"));
+
+    const heldCount = Effect.fn("RequestRepository.heldCount")(
+      function* (query: { readonly source: string; readonly limit: number }) {
+        const rows = yield* db.all<{ count: number }>(heldCountQuery(query));
+        return yield* decodeCount(rows[0]?.count ?? 0);
+      },
+      failAs("RequestRepository.heldCount"),
+    );
+
+    const recheck = Effect.fn("RequestRepository.recheck")(function* (input: {
+      readonly request: ReceivedRequestSummary;
+      readonly verification: Verification | null;
+      readonly deliveries: ReadonlyArray<Delivery>;
+      readonly events: ReadonlyArray<DeliveryEvent>;
+      readonly at: DateTime.Utc;
+    }) {
+      const logRows = yield* ChangeLog.rows(input.events, {
+        encode: encodeEvent,
+        subjectId,
+      });
+      const released = !isHeld(input.verification);
+      return yield* db.transaction((tx) =>
+        Effect.gen(function* () {
+          const updated = yield* tx
+            .update(requests)
+            .set({
+              ...verdictOnly(input.verification),
+              deliveryCount: sql`${requests.deliveryCount} + ${input.deliveries.length}`,
+            })
+            // Only over a request still held: one another check released
+            // meanwhile is left as it is.
+            .where(
+              sql`${requests.id} = ${input.request.id} AND ${heldCondition}`,
+            )
+            .returning({ id: requests.id });
+          if (updated.length === 0) {
+            return false;
+          }
+          if (released) {
+            // Delivered now, so counted now, as one not held is when it
+            // arrives. Its `requests_rejected` stays: it was, then.
+            const metered = MeterRows.requestReleased(input.request, input.at);
+            if (metered !== undefined) {
+              yield* tx
+                .insert(usageHours)
+                .values(metered.values)
+                .onConflictDoUpdate(metered.onConflict);
+            }
+          }
+          yield* BoundParameters.insertAll(
+            deliveries,
+            input.deliveries.map(deliveryRow),
+            (run) => tx.insert(deliveries).values(run),
+          );
+          yield* BoundParameters.insertAll(changeLog, logRows, (run) =>
+            tx.insert(changeLog).values(run),
+          );
+          return true;
+        }),
+      );
+    }, failAs("RequestRepository.recheck"));
+
+    return RequestRepository.of({
+      add,
+      list,
+      findById,
+      lastFailure,
+      held,
+      heldCount,
+      recheck,
+    });
   }),
 );

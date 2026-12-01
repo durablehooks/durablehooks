@@ -92,4 +92,24 @@ export interface Pattern<Settings> {
    * copy sent later must be made again rather than sent as it arrived.
    */
   readonly goesStale: (settings: Settings) => boolean;
+  /**
+   * How far a signed time may be from the arrival, in seconds, either
+   * way: `undefined` for settings that sign no time.
+   */
+  readonly toleranceSeconds: (settings: Settings) => number | undefined;
+  /**
+   * What `sign` reads from the request and does not make: a value the
+   * sender chose and signs (Standard Webhooks' message id), by where it is
+   * read. None for a pattern that signs only what it makes. A test event
+   * that lacks one is given a fresh one (`TestEvents`), so it can be
+   * signed whatever its pattern.
+   */
+  readonly requires: (settings: Settings) => ReadonlyArray<ValueRead>;
+}
+
+/** Where a value is read from a request: a header, or a field of one. */
+export interface ValueRead {
+  readonly header: string;
+  /** The field of a `k=v,k=v` header that holds it, if it is one. */
+  readonly field?: string;
 }

@@ -82,4 +82,6 @@ export const Token: Pattern<Settings> = {
   verify,
   sign: Option.some(sign),
   goesStale: () => false,
+  toleranceSeconds: () => undefined,
+  requires: () => [],
 };

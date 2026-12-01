@@ -42,6 +42,11 @@ import {
 } from "@durablehooks/delivery/application/ReplayedBatch";
 import { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
 import {
+  CheckAgainQuery,
+  CheckedAgain,
+  CheckedAgainBatch,
+} from "@durablehooks/delivery/application/CheckedAgain";
+import {
   type IncomingRequest,
   PayloadTooLarge,
   Received,
@@ -55,7 +60,10 @@ import { RequestNotFound } from "@durablehooks/delivery/application/RequestNotFo
 import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import { Delivery } from "@durablehooks/delivery/domain/Delivery";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
-import { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
+import {
+  Headers,
+  ReceivedRequest,
+} from "@durablehooks/delivery/domain/ReceivedRequest";
 import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { Window } from "@durablehooks/delivery/domain/Stats";
 import type { EnvironmentId } from "@durablehooks/kernel/EnvironmentId";
@@ -68,6 +76,8 @@ import {
   SecretUnreadable,
 } from "@durablehooks/signatures/application/Cipher";
 import { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
+import { TestEventRefused } from "@durablehooks/signatures/application/TestEventRefused";
+import { Fault } from "@durablehooks/signatures/domain/Fault";
 import { SecretNotFound } from "@durablehooks/signatures/application/SecretNotFound";
 import { TooManySecrets } from "@durablehooks/signatures/application/TooManySecrets";
 import { InvalidSecret } from "@durablehooks/signatures/domain/Pattern";
@@ -131,6 +141,21 @@ export const RollDestinationSecretWire = Schema.Struct({
 export const RevealedSecretWire = Schema.toCodecJson(
   Schema.Struct({ secret: Schema.NonEmptyString, record: SecretRecord }),
 );
+export const CheckedAgainWire = Schema.toCodecJson(CheckedAgain);
+export const CheckAgainQueryWire = Schema.toCodecJson(CheckAgainQuery);
+export const CheckedAgainBatchWire = Schema.toCodecJson(CheckedAgainBatch);
+/**
+ * A test event to sign and receive: what the client sent, from the source
+ * it names, and the fault to make it with, if any.
+ */
+export const TestEventWire = Schema.toCodecJson(
+  Schema.Struct({
+    source: Schema.String,
+    headers: Headers,
+    body: Schema.Uint8Array,
+    fault: Schema.NullOr(Fault),
+  }),
+);
 /** How many hours `usageHours` answers at most. */
 export const UsageHoursLimit = Schema.Int.check(
   Schema.isGreaterThanOrEqualTo(1),
@@ -169,6 +194,51 @@ export interface EnvironmentRpc {
     | EnvironmentPaused
     | SecretsKeyUnavailable
     | SecretUnreadable
+  >;
+
+  /**
+   * Checks a held request again (docs/signatures.md, "Checking again"),
+   * with what its source says now and its timestamp read against when it
+   * arrived: delivered if it passes or nothing holds it any more, still
+   * held if it fails. One not held is answered as it is, with nothing
+   * done. A secret that cannot be read fails the call, changing nothing.
+   */
+  readonly verifyRequest: (
+    environmentId: EnvironmentId,
+    id: RequestId,
+  ) => Call<
+    typeof CheckedAgainWire,
+    RequestNotFound | SecretsKeyUnavailable | SecretUnreadable
+  >;
+
+  /**
+   * Checks again, as `verifyRequest` does, the held requests the query
+   * names, a hundred a call, newest first; `next` says where to go on.
+   */
+  readonly verifyRequests: (
+    environmentId: EnvironmentId,
+    query: (typeof CheckAgainQueryWire)["Encoded"],
+  ) => Call<
+    typeof CheckedAgainBatchWire,
+    SecretsKeyUnavailable | SecretUnreadable
+  >;
+
+  /**
+   * Signs a test event as its source's scheme does, with the source's own
+   * secret, made to fail as `fault` says, and receives it as `receive`
+   * receives a webhook from ingest, marked as a test. Answers what was
+   * received, never the headers it signed with.
+   */
+  readonly testEvent: (
+    environmentId: EnvironmentId,
+    input: (typeof TestEventWire)["Encoded"],
+  ) => Call<
+    typeof ReceivedWire,
+    | PayloadTooLarge
+    | EnvironmentPaused
+    | SecretsKeyUnavailable
+    | SecretUnreadable
+    | TestEventRefused
   >;
 
   /** One page of requests, newest first. */
@@ -416,5 +486,6 @@ export class Environment extends Cloudflare.DurableObject<
     InvalidSecret,
     RequestHeld,
     SigningUnavailable,
+    TestEventRefused,
   ],
 }) {}

@@ -14,6 +14,10 @@
  *
  * A request not checked has no verdict, and every line here is then
  * exactly what it was before verdicts.
+ *
+ * Wherever a held request is told of, the way out is named once: once its
+ * source's secret is right, `dh requests verify` checks it again
+ * (`checkAgainHint`).
  */
 import type { Verification } from "@durablehooks/delivery/domain/Verification";
 import { Check } from "@durablehooks/signatures/domain/Check";
@@ -154,9 +158,26 @@ const reasonLines = (scheme: string, reason: FailureReason): string => {
   ].join("\n");
 };
 
+/** How a held request is checked again, once its source's secret is right. */
+export const checkAgainHint = (id: string): string =>
+  `Once its source's secret is right, check it again: \`dh requests verify ${id}\`.`;
+
+/**
+ * Why a verdict failed, under its line as `dh send` tells it: `x`, the
+ * reason, and its preset's hint. Nothing when its check cannot be read.
+ */
+export const reasonBlock = (verification: {
+  readonly scheme: string;
+  readonly check: unknown;
+}): ReadonlyArray<string> =>
+  Option.match(reasonOf(verification), {
+    onNone: () => [],
+    onSome: (reason) => [reasonLines(verification.scheme, reason)],
+  });
+
 /**
  * What `dh send` says when ingest held the webhook (401), from the request
- * read back: that it was held, and why.
+ * read back: that it was held, why, and how to check it again.
  */
 export const heldAtIngest = (
   id: string,
@@ -164,10 +185,8 @@ export const heldAtIngest = (
 ): string =>
   [
     `Ingest answered 401: held as ${id}`,
-    ...Option.match(reasonOf(verification), {
-      onNone: () => [],
-      onSome: (reason) => [reasonLines(verification.scheme, reason)],
-    }),
+    ...reasonBlock(verification),
+    checkAgainHint(id),
   ].join("\n");
 
 /**
@@ -179,6 +198,7 @@ export const heldUnread = (id: string, said: string): string =>
   [
     `Ingest answered 401: ${said} (${id}).`,
     `Read why with \`dh requests get ${id}\`.`,
+    checkAgainHint(id),
   ].join("\n");
 
 /**
@@ -222,4 +242,45 @@ export const block = (
           .map((line) => (line === "" ? "" : `  ${line}`)),
       ].join("\n"),
   });
+};
+
+/**
+ * What came of a held request checked again, in a few words, for `dh
+ * tail`'s line: verified and how many deliveries, released and why, or
+ * still held and why.
+ */
+export const checkedAgainWords = (event: {
+  readonly outcome: "verified" | "released" | "held";
+  readonly verification: {
+    readonly status: Verification["status"];
+    readonly mode: Verification["mode"];
+    readonly scheme: string;
+    readonly check: unknown;
+  } | null;
+  readonly deliveries: number;
+}): string => {
+  const given =
+    event.deliveries === 0
+      ? "sent nowhere"
+      : event.deliveries === 1
+        ? "1 delivery"
+        : `${event.deliveries} deliveries`;
+  switch (event.outcome) {
+    case "verified":
+      return `verified (${event.verification?.scheme ?? "?"}), ${given}`;
+    case "released":
+      return event.verification === null
+        ? `released, its source no longer verifies, ${given}`
+        : `released, its source only reports, ${given}`;
+    case "held": {
+      const why =
+        event.verification === null
+          ? Option.none<string>()
+          : reasonSentence(event.verification);
+      return Option.match(why, {
+        onNone: () => "still held",
+        onSome: (said) => `still held: ${said}`,
+      });
+    }
+  }
 };

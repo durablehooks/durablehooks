@@ -104,6 +104,7 @@ describe("overviewOf", () => {
           reason: "NoMatch",
           held: true,
         },
+        heldNow: { count: 100, more: true },
       },
       {
         source: "zapier",
@@ -113,6 +114,7 @@ describe("overviewOf", () => {
         held: 0,
         unchecked: 1,
         lastFailure: null,
+        heldNow: { count: 0, more: false },
       },
     ],
   });
@@ -184,12 +186,14 @@ describe("overviewOf", () => {
       unchecked: 1,
     });
     expect(stripe?.lastFailure?.reason).toBe("NoMatch");
+    expect(stripe?.heldNow).toEqual({ count: 100, more: true });
 
     const github = byName.get("github");
     expect(github?.destinations).toEqual([]);
     expect(github?.secret).toBeNull();
     expect(github?.unsecured).toBe(true);
     expect(github?.counts.received).toBe(0);
+    expect(github?.heldNow).toEqual({ count: 0, more: false });
 
     expect(byName.get("linear")?.verify).toBeNull();
     expect(byName.get("linear")?.unsecured).toBe(false);
@@ -200,5 +204,33 @@ describe("overviewOf", () => {
     const json = Schema.encodeSync(codec)(overview);
     expect(Schema.decodeUnknownSync(codec)(json)).toEqual(overview);
     expect(JSON.stringify(json)).not.toContain("whsec_M");
+  });
+});
+
+describe("an older server's answer", () => {
+  test("says no source has anything held now", () => {
+    const codec = Schema.toCodecJson(SourcesOverview);
+    const decoded = Schema.decodeUnknownSync(codec)({
+      from: "2026-12-01T00:00:00.000Z",
+      until: "2026-12-02T00:00:00.000Z",
+      sources: [
+        {
+          name: "stripe",
+          inRouting: true,
+          destinations: [],
+          verify: null,
+          secret: null,
+          counts: {
+            received: 0,
+            verified: 0,
+            failed: 0,
+            held: 0,
+            unchecked: 0,
+          },
+          lastFailure: null,
+        },
+      ],
+    });
+    expect(decoded.sources[0]?.heldNow).toEqual({ count: 0, more: false });
   });
 });

@@ -14,7 +14,10 @@ import {
   sentNothing,
 } from "@durablehooks/delivery/domain/Delivery";
 import type { Attempt } from "@durablehooks/delivery/domain/Attempt";
-import type { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
+import type {
+  ReceivedRequest,
+  ReceivedRequestSummary,
+} from "@durablehooks/delivery/domain/ReceivedRequest";
 import * as Hour from "@durablehooks/usage/domain/Hour";
 import { sql } from "drizzle-orm";
 import type { DateTime } from "effect";
@@ -54,14 +57,34 @@ const add = (
  * One held by verification is counted apart, as rejected, and not as a
  * request or its bytes, so billing can leave it out (docs/signatures.md).
  * One that failed under `report` was delivered, and counts as any other.
+ *
+ * A test event (`dh trigger`, **Send test event**) is sent by Durablehooks
+ * itself, so none of its request's meters is counted: `undefined`, and
+ * nothing is written. What delivering it sends is counted as any attempt.
  */
 export const requestStored = (request: ReceivedRequest) =>
-  add(
-    request.receivedAt,
-    request.held
-      ? { requestsRejected: 1 }
-      : { requests: 1, requestBytes: request.body.byteLength },
-  );
+  request.test
+    ? undefined
+    : add(
+        request.receivedAt,
+        request.held
+          ? { requestsRejected: 1 }
+          : { requests: 1, requestBytes: request.body.byteLength },
+      );
+
+/**
+ * A held request released when it was checked again: delivered now, so
+ * counted now, at `at`, as one request and its bytes, as a request not
+ * held is when it arrives. Its `requests_rejected`, counted when it
+ * arrived, stays: it was held then. A test event's is not counted.
+ */
+export const requestReleased = (
+  request: ReceivedRequestSummary,
+  at: DateTime.Utc,
+) =>
+  request.test
+    ? undefined
+    : add(at, { requests: 1, requestBytes: request.bodySize });
 
 /**
  * An attempt recorded, counted in the hour it was recorded in, the moment

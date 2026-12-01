@@ -20,7 +20,9 @@
  * are sent again after two seconds, growing to twelve, while unconfirmed.
  *
  * A webhook held by verification is counted on `requests_rejected` and not
- * on `requests`, and reported so. And a paused environment refuses a
+ * on `requests`, and reported so; released when it is checked again, it is
+ * counted on `requests` then. A test event's request is counted on no
+ * meter, and the attempts made delivering it are counted as any. And a paused environment refuses a
  * webhook before it checks its signature: the object's log, captured as
  * `Stack.make` captures it, says when a check passed a secret over, which
  * a check that ran would.
@@ -35,6 +37,7 @@ import { captureResourceLog } from "@alchemy.run/test/Core";
 import * as Test from "@alchemy.run/test/Bun";
 import DispatcherWorker from "@durablehooks/dispatcher/DispatcherWorker";
 import {
+  CheckedAgainWire,
   DeliveryDetailWire,
   MeterHoursWire,
   ReceivedWire,
@@ -424,6 +427,83 @@ test(
       report.hours.some((totals) => totals.version === 2),
     );
     expect(both?.hours[0]?.meters).toEqual(counted[0]?.meters);
+  }),
+  timeout,
+);
+
+test(
+  "a held webhook released when it is checked again is counted as a request then; its rejection stays",
+  Effect.gen(function* () {
+    const environmentId = yield* Stack.newEnvironment;
+    const path = environmentPath(environmentId);
+    yield* applyRouting(environmentId, {
+      sources: { stripe: { verify: "stripe" } },
+      destinations: {},
+      connections: [],
+    });
+    const held = yield* receive(environmentId);
+    // The source no longer verifies: checking it again releases it.
+    yield* applyRouting(environmentId, {
+      destinations: {},
+      connections: [],
+    });
+    const checked = yield* ok(
+      CheckedAgainWire,
+      `${path}/verify/${held.request.id}`,
+      {},
+    );
+    const again = yield* ok(
+      CheckedAgainWire,
+      `${path}/verify/${held.request.id}`,
+      {},
+    );
+    const counted = yield* hours(environmentId);
+
+    expect(held.held).toBe(true);
+    expect(checked.outcome).toBe("released");
+    expect(checked.verification).toBeNull();
+    expect(again.outcome).toBe("notHeld");
+    expect(counted[0]?.meters).toMatchObject({
+      requests: 1,
+      request_bytes: '{"type":"invoice.paid"}'.length,
+      requests_rejected: 1,
+    });
+  }),
+  timeout,
+);
+
+test(
+  "a test event's request is counted on no meter; delivering it is counted as any attempt",
+  Effect.gen(function* () {
+    const environmentId = yield* Stack.newEnvironment;
+    const path = environmentPath(environmentId);
+    yield* applyRouting(environmentId, {
+      destinations: {
+        app: { url: `http://localhost:${destination.port}/test-event` },
+      },
+      connections: [{ source: "stripe", destination: "app" }],
+    });
+    const sent = yield* ok(ReceivedWire, `${path}/test`, {
+      source: "stripe",
+      body: '{"type":"invoice.paid"}',
+    });
+    // Refused once, then delivered on its retry a second later.
+    yield* eventually(
+      hours(environmentId),
+      ([hour]) => (hour?.meters["delivered"] ?? 0) === 1,
+      "the test event was not delivered",
+    );
+    const counted = yield* hours(environmentId);
+
+    expect(sent.request.test).toBe(true);
+    expect(sent.deliveries).toHaveLength(1);
+    expect(counted[0]?.meters).toMatchObject({
+      requests: 0,
+      request_bytes: 0,
+      requests_rejected: 0,
+      attempts: 2,
+      delivered: 1,
+    });
   }),
   timeout,
 );

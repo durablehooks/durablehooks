@@ -20,12 +20,25 @@
  * secret a source's scheme cannot use is refused when it is set.
  *
  * Then what is counted of it: the sources' overview (where each goes, how
- * it verifies, its secret by its last four, the day's verdicts and the
- * last failure), and held webhooks in the activity's figures. That a
+ * it verifies, its secret by its last four, the day's verdicts, the last
+ * failure and how many are held now), and held webhooks in the activity's
+ * figures.
+ *
+ * Then checking again: a webhook held for a wrong secret is checked again
+ * through the API once the secret is right, one or every held one, and
+ * its delivery reaches a receiver here with a Stripe signature made fresh
+ * for that secret. And test events: signed by the service with the
+ * source's own secret, delivered verified, held for the reason each fault
+ * should give, on a source with no secret, and on one that does not
+ * verify. That a
  * paused environment refuses before it checks is `usage-object.test.ts`'s,
  * whose probe can pause one.
  */
-import { expect } from "bun:test";
+import {
+  afterAll as afterAllBun,
+  beforeAll as beforeAllBun,
+  expect,
+} from "bun:test";
 import { createHmac } from "node:crypto";
 import * as Test from "@alchemy.run/test/Bun";
 import { RequestId } from "@durablehooks/delivery/domain/RequestId";
@@ -35,7 +48,7 @@ import {
   SourceName,
 } from "@durablehooks/routing/domain/Names";
 import { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
-import { DateTime, Effect, Redacted, Schema } from "effect";
+import { DateTime, Effect, Redacted, Schedule, Schema } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import * as Stack from "./Stack.ts";
 
@@ -684,6 +697,7 @@ test(
       secret: { lastFour: "7a1c", setBy: "anyone", previous: [] },
       counts: { received: 2, verified: 1, failed: 1, held: 1, unchecked: 0 },
       lastFailure: { requestId: held.answer.id, held: true },
+      heldNow: { count: 1, more: false },
     });
     // `abc` is no hex signature.
     expect(byName.get("stripe")?.lastFailure?.reason).toBe("MalformedHeader");
@@ -734,6 +748,294 @@ test(
         lastFailure: null,
       },
     ]);
+  }),
+  timeout,
+);
+
+/** What the receiver here was sent, by path. */
+const arrived: Array<{
+  readonly path: string;
+  readonly headers: Record<string, string>;
+  readonly body: string;
+}> = [];
+let receiver: ReturnType<typeof Bun.serve>;
+
+beforeAllBun(() => {
+  receiver = Bun.serve({
+    port: 0,
+    fetch: async (request) => {
+      arrived.push({
+        path: new URL(request.url).pathname,
+        headers: Object.fromEntries(request.headers),
+        body: await request.text(),
+      });
+      return new Response("thanks");
+    },
+  });
+});
+
+afterAllBun(() => receiver.stop(true));
+
+/**
+ * A fresh environment whose `stripe` and `plain` sources go to a path of
+ * the receiver of their own: `stripe` verifies as Stripe, `plain` does not.
+ */
+const setUpReceiving = Effect.gen(function* () {
+  const verifyingSetUp = yield* setUpVerifying;
+  const { api, environmentId } = verifyingSetUp;
+  const path = `/received/${environmentId}`;
+  yield* api.routing.apply({
+    params: { environmentId },
+    payload: decodeRouting({
+      sources: { stripe: { verify: "stripe" } },
+      destinations: {
+        app: { url: `http://localhost:${receiver.port}${path}` },
+      },
+      connections: [
+        { source: "stripe", destination: "app" },
+        { source: "plain", destination: "app" },
+      ],
+    }),
+  });
+  /** Waits for the receiver to have been sent `count` of this test's. */
+  const delivered = (count: number) =>
+    Effect.sync(() => arrived.filter((each) => each.path === path)).pipe(
+      Effect.flatMap((mine) =>
+        mine.length >= count ? Effect.succeed(mine) : Effect.fail("waiting"),
+      ),
+      Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 100 }),
+      Effect.orDie,
+    );
+  return { ...verifyingSetUp, delivered };
+});
+
+/** Whether a Stripe signature header verifies `payload` with `secret`. */
+const stripeVerifies = (header: string, secret: string, payload: string) => {
+  const t = /t=(\d+)/.exec(header)?.[1] ?? "";
+  const v1 = /v1=([0-9a-f]+)/.exec(header)?.[1] ?? "";
+  return (
+    v1 === createHmac("sha256", secret).update(`${t}.${payload}`).digest("hex")
+  );
+};
+
+test(
+  "a webhook held for a wrong secret is delivered, signed, once the secret is right and it is checked again",
+  Effect.gen(function* () {
+    const { api, environmentId, setSecret, send, delivered } =
+      yield* setUpReceiving;
+    yield* setSecret("stripe", "whsec_the_wrong_endpoint_0000");
+    const sent = yield* send("stripe", {
+      "stripe-signature": stripeSignature(stripeSecret, yield* nowSeconds),
+    });
+    expect(sent.status).toBe(401);
+
+    // Checked again with the secret still wrong: still held, and why.
+    const still = yield* api.requests.verify({
+      params: { environmentId, requestId: RequestId.make(sent.answer.id) },
+    });
+    expect(still.outcome).toBe("held");
+    expect(still.verification?.check.verdict).toMatchObject({
+      _tag: "Failed",
+      reason: { _tag: "NoMatch" },
+    });
+
+    yield* setSecret("stripe", stripeSecret);
+    const checked = yield* api.requests.verify({
+      params: { environmentId, requestId: RequestId.make(sent.answer.id) },
+    });
+    expect(checked).toMatchObject({
+      requestId: sent.answer.id,
+      source: "stripe",
+      outcome: "verified",
+      verification: { status: "verified", scheme: "stripe" },
+    });
+    expect(checked.deliveries).toHaveLength(1);
+
+    const [arrival] = yield* delivered(1);
+    expect(arrival?.body).toBe(body);
+    expect(arrival?.headers["x-durablehooks-verified"]).toBe("true");
+    expect(
+      stripeVerifies(
+        arrival?.headers["stripe-signature"] ?? "",
+        stripeSecret,
+        body,
+      ),
+    ).toBe(true);
+
+    // Asked again, nothing is done, and no second delivery is made.
+    const again = yield* api.requests.verify({
+      params: { environmentId, requestId: RequestId.make(sent.answer.id) },
+    });
+    expect(again.outcome).toBe("notHeld");
+    expect(again.deliveries).toEqual([]);
+    const { deliveries } = yield* api.requests
+      .deliveries({
+        params: { environmentId, requestId: RequestId.make(sent.answer.id) },
+      })
+      .pipe(Effect.map((all) => ({ deliveries: all })));
+    expect(deliveries).toHaveLength(1);
+  }),
+  timeout,
+);
+
+test(
+  "every held request is checked again in one call: those that pass are delivered, and none is left held",
+  Effect.gen(function* () {
+    const { api, environmentId, setSecret, send, delivered } =
+      yield* setUpReceiving;
+    // No secret yet: each is held for NoSecret.
+    const ids: Array<string> = [];
+    for (let index = 0; index < 3; index++) {
+      const sent = yield* send("stripe", {
+        "stripe-signature": stripeSignature(stripeSecret, yield* nowSeconds),
+      });
+      expect(sent.status).toBe(401);
+      ids.push(sent.answer.id);
+    }
+    const before = yield* api.sources.list({ params: { environmentId } });
+    expect(
+      before.sources.find((each) => each.name === "stripe")?.heldNow,
+    ).toEqual({ count: 3, more: false });
+
+    yield* setSecret("stripe", stripeSecret);
+    const batch = yield* api.requests.verifyHeld({
+      params: { environmentId },
+      payload: { source: "stripe" },
+    });
+    expect(batch.next).toBeNull();
+    expect(batch.checked.map((each) => String(each.requestId))).toEqual(
+      [...ids].reverse(),
+    );
+    expect(batch.checked.every((each) => each.outcome === "verified")).toBe(
+      true,
+    );
+    expect(yield* delivered(3)).toHaveLength(3);
+
+    const after = yield* api.sources.list({ params: { environmentId } });
+    expect(
+      after.sources.find((each) => each.name === "stripe")?.heldNow,
+    ).toEqual({ count: 0, more: false });
+    const empty = yield* api.requests.verifyHeld({
+      params: { environmentId },
+      payload: {},
+    });
+    expect(empty).toMatchObject({ checked: [], next: null });
+  }),
+  timeout,
+);
+
+/** A Stripe event, as `dh trigger` sends one: a fixture's body. */
+const fixtureBody =
+  '{"id":"evt_test","object":"event","livemode":false,"type":"payment_intent.succeeded"}';
+
+test(
+  "a test event is signed with the source's own secret, verified, delivered, marked as a test, and its answer carries no signature",
+  Effect.gen(function* () {
+    const { api, environmentId, setSecret, delivered, read } =
+      yield* setUpReceiving;
+    yield* setSecret("stripe", stripeSecret);
+
+    const received = yield* api.sources.test({
+      params: { environmentId, source: SourceName.make("stripe") },
+      payload: {
+        body: fixtureBody,
+        headers: {
+          "content-type": "application/json",
+          "user-agent": "Stripe/1.0 (+https://stripe.com/docs/webhooks)",
+        },
+      },
+    });
+    expect(received).toMatchObject({
+      held: false,
+      fault: null,
+      verification: { status: "verified", scheme: "stripe" },
+    });
+    expect(received.deliveries).toHaveLength(1);
+    expect(JSON.stringify(received)).not.toContain("v1=");
+
+    const { request } = yield* read(received.id);
+    expect(request.test).toBe(true);
+    expect(request.headers["user-agent"]).toContain("Stripe/1.0");
+    const [arrival] = yield* delivered(1);
+    expect(arrival?.body).toBe(fixtureBody);
+    expect(
+      stripeVerifies(
+        arrival?.headers["stripe-signature"] ?? "",
+        stripeSecret,
+        fixtureBody,
+      ),
+    ).toBe(true);
+  }),
+  timeout,
+);
+
+test(
+  "a test event with each fault is held for the reason that fault gives",
+  Effect.gen(function* () {
+    const { api, environmentId, setSecret } = yield* setUpReceiving;
+    yield* setSecret("stripe", stripeSecret);
+    const faults = [
+      ["tampered", { _tag: "NoMatch" }],
+      [
+        "stale",
+        {
+          _tag: "TimestampOutside",
+          differenceSeconds: 600,
+          toleranceSeconds: 300,
+        },
+      ],
+      ["unsigned", { _tag: "MissingHeader", header: "stripe-signature" }],
+      ["wrong-secret", { _tag: "NoMatch" }],
+    ] as const;
+    for (const [fault, reason] of faults) {
+      const received = yield* api.sources.test({
+        params: { environmentId, source: SourceName.make("stripe") },
+        payload: { body: fixtureBody, fault },
+      });
+      expect(received.held).toBe(true);
+      expect(received.fault).toBe(fault);
+      expect(received.deliveries).toEqual([]);
+      expect(received.verification?.check.verdict).toMatchObject({
+        _tag: "Failed",
+        reason,
+      });
+    }
+  }),
+  timeout,
+);
+
+test(
+  "a test event on a source with no secret is held for NoSecret; on one that does not verify it is delivered unchecked, and a fault on it is refused",
+  Effect.gen(function* () {
+    const { apiUrl } = yield* stack;
+    const { api, environmentId, delivered } = yield* setUpReceiving;
+    const noSecret = yield* api.sources.test({
+      params: { environmentId, source: SourceName.make("stripe") },
+      payload: { body: fixtureBody },
+    });
+    expect(noSecret.held).toBe(true);
+    expect(noSecret.verification?.reason).toBe("NoSecret");
+
+    const plain = yield* api.sources.test({
+      params: { environmentId, source: SourceName.make("plain") },
+      payload: { body: fixtureBody },
+    });
+    expect(plain).toMatchObject({ held: false, verification: null });
+    expect(plain.deliveries).toHaveLength(1);
+    yield* delivered(1);
+
+    const refused = yield* HttpClient.execute(
+      HttpClientRequest.post(
+        `${apiUrl}/v1/environments/${environmentId}/sources/plain/test`,
+      ).pipe(
+        HttpClientRequest.bodyJsonUnsafe({ body: "{}", fault: "tampered" }),
+      ),
+    );
+    expect(refused.status).toBe(409);
+    expect(yield* refused.json).toMatchObject({
+      _tag: "TestEventRefused",
+      source: "plain",
+    });
   }),
   timeout,
 );

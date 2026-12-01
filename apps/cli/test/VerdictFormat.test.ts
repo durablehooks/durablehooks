@@ -138,6 +138,7 @@ describe("VerdictFormat.heldAtIngest", () => {
         "  x  No signature matched the secret ending 9f2c.",
         "     Each Stripe endpoint has its own secret, test mode and live mode differ,",
         "     and `stripe listen` signs with a secret of its own.",
+        "Once its source's secret is right, check it again: `dh requests verify req_01J`.",
       ].join("\n"),
     );
   });
@@ -147,6 +148,7 @@ describe("VerdictFormat.heldAtIngest", () => {
       [
         "Ingest answered 401: The webhook failed (req_01J).",
         "Read why with `dh requests get req_01J`.",
+        "Once its source's secret is right, check it again: `dh requests verify req_01J`.",
       ].join("\n"),
     );
   });

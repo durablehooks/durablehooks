@@ -38,7 +38,9 @@ import {
   ServiceUnavailable,
 } from "@durablehooks/api/Api";
 import * as DeviceAuthorization from "@durablehooks/api/DeviceAuthorization";
+import { checkOf, checksOf } from "@durablehooks/api/CheckAgain";
 import { refusedVerify } from "@durablehooks/api/SourcesVerify";
+import { receivedOf } from "@durablehooks/api/TestEvents";
 import { detailOf, pageOf } from "@durablehooks/api/Verdicts";
 import * as ApiKeyRepositoryD1 from "@durablehooks/d1/ApiKeyRepositoryD1";
 import { ControlDatabase } from "@durablehooks/d1/ControlDatabase";
@@ -327,37 +329,53 @@ export default ApiWorker.make(
         const onEnvironment = yield* reach;
         // A request's verdict is kept with its check as JSON; the API
         // types the check (`Verdicts.ts`).
-        return handlers
-          .handle("list", ({ params, query }) =>
-            onEnvironment(params, (object) =>
-              object
-                .listRequests({
-                  ...query,
-                  limit: query.limit ?? defaultPageSize,
-                })
-                .pipe(Effect.flatMap(pageOf)),
-            ),
-          )
-          .handle("get", ({ params }) =>
-            onEnvironment(params, (object) =>
-              object
-                .getRequest(params.requestId)
-                .pipe(Effect.flatMap(detailOf)),
-            ),
-          )
-          .handle("deliveries", ({ params }) =>
-            onEnvironment(params, (object) =>
-              object.requestDeliveries(params.requestId),
-            ),
-          )
-          .handle("replay", ({ params, payload }) =>
-            onEnvironment(params, (object) =>
-              object.replayRequest(
-                params.requestId,
-                payload.destination ?? null,
+        return (
+          handlers
+            .handle("list", ({ params, query }) =>
+              onEnvironment(params, (object) =>
+                object
+                  .listRequests({
+                    ...query,
+                    limit: query.limit ?? defaultPageSize,
+                  })
+                  .pipe(Effect.flatMap(pageOf)),
               ),
-            ),
-          );
+            )
+            .handle("get", ({ params }) =>
+              onEnvironment(params, (object) =>
+                object
+                  .getRequest(params.requestId)
+                  .pipe(Effect.flatMap(detailOf)),
+              ),
+            )
+            .handle("deliveries", ({ params }) =>
+              onEnvironment(params, (object) =>
+                object.requestDeliveries(params.requestId),
+              ),
+            )
+            // Checking held requests again: the check is typed as a
+            // request's is (`CheckAgain.ts`).
+            .handle("verify", ({ params }) =>
+              onEnvironment(params, (object) =>
+                object
+                  .verifyRequest(params.requestId)
+                  .pipe(Effect.flatMap(checkOf)),
+              ),
+            )
+            .handle("verifyHeld", ({ params, payload }) =>
+              onEnvironment(params, (object) =>
+                object.verifyRequests(payload).pipe(Effect.flatMap(checksOf)),
+              ),
+            )
+            .handle("replay", ({ params, payload }) =>
+              onEnvironment(params, (object) =>
+                object.replayRequest(
+                  params.requestId,
+                  payload.destination ?? null,
+                ),
+              ),
+            )
+        );
       }),
     );
 
@@ -500,9 +518,28 @@ export default ApiWorker.make(
     const sources = HttpApiBuilder.group(Api, "sources", (handlers) =>
       Effect.gen(function* () {
         const onEnvironment = yield* reach;
-        return handlers.handle("list", ({ params }) =>
-          onEnvironment(params, (object) => object.sources()),
-        );
+        return handlers
+          .handle("list", ({ params }) =>
+            onEnvironment(params, (object) => object.sources()),
+          )
+          .handle("test", ({ params, payload }) =>
+            onEnvironment(params, (object) =>
+              object
+                .testEvent({
+                  source: params.source,
+                  headers: payload.headers ?? {
+                    "content-type": "application/json",
+                  },
+                  body: new TextEncoder().encode(payload.body),
+                  fault: payload.fault ?? null,
+                })
+                .pipe(
+                  Effect.flatMap((received) =>
+                    receivedOf(received, payload.fault ?? null),
+                  ),
+                ),
+            ),
+          );
       }),
     );
 

@@ -37,9 +37,16 @@ import type {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
+import type { CheckAgainQuery } from "@durablehooks/delivery/application/CheckedAgain";
+import type { Fault } from "@durablehooks/signatures/domain/Fault";
+import type { Headers } from "@durablehooks/delivery/domain/ReceivedRequest";
 import {
   ActivityWire,
   AppliedRoutingWire,
+  CheckAgainQueryWire,
+  CheckedAgainBatchWire,
+  CheckedAgainWire,
+  TestEventWire,
   CountQueryWire,
   DeliveriesQueryWire,
   DeliveriesWire,
@@ -111,6 +118,10 @@ const decodeSecretSummary = decode(SecretSummaryWire);
 const decodeSecretSummaries = decode(SecretSummariesWire);
 const decodeRevealedWire = decode(RevealedSecretWire);
 const decodeSources = decode(SourcesWire);
+const decodeCheckedAgain = decode(CheckedAgainWire);
+const decodeCheckedAgainBatch = decode(CheckedAgainBatchWire);
+const encodeCheckAgainQuery = encode(CheckAgainQueryWire);
+const encodeTestEvent = encode(TestEventWire);
 
 /** A destination's secret as the object answered it, made `Redacted`. */
 const decodeRevealed = (wire: unknown) =>
@@ -183,6 +194,32 @@ export const make = <Stub extends EnvironmentStub>(
   return {
     receive: (input: IncomingRequest) =>
       reachable(stub.receive(input)).pipe(Effect.flatMap(decodeReceived)),
+
+    verifyRequest: (id: RequestId) =>
+      reachable(stub.verifyRequest(environmentId, id)).pipe(
+        Effect.flatMap(decodeCheckedAgain),
+      ),
+
+    verifyRequests: (query: CheckAgainQuery) =>
+      encodeCheckAgainQuery(query).pipe(
+        Effect.flatMap((wire) =>
+          reachable(stub.verifyRequests(environmentId, wire)),
+        ),
+        Effect.flatMap(decodeCheckedAgainBatch),
+      ),
+
+    testEvent: (input: {
+      readonly source: string;
+      readonly headers: Headers;
+      readonly body: Uint8Array;
+      readonly fault: Fault | null;
+    }) =>
+      encodeTestEvent(input).pipe(
+        Effect.flatMap((wire) =>
+          reachable(stub.testEvent(environmentId, wire)),
+        ),
+        Effect.flatMap(decodeReceived),
+      ),
 
     listRequests: (query: ListRequestsQuery) =>
       encodeRequestsQuery(query).pipe(

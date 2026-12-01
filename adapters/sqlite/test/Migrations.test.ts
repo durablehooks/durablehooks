@@ -892,6 +892,80 @@ describe("Migrations", () => {
       }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect(
+    "the held requests are read and counted off their own indexes, with no statistics gathered",
+    () =>
+      Effect.gen(function* () {
+        const db = yield* BunDrizzle.makeWithDefaults({ relations });
+        yield* migrate(db, { migrationsFolder });
+        const sql = yield* SqliteClient.SqliteClient;
+        // 2000 requests from two sources, one in fifty failed, half of
+        // those under report.
+        yield* sql`
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+          INSERT INTO requests
+            (id, environment_id, received_at, method, path, query, source,
+             headers, body_size, delivery_count, body, verification,
+             verification_mode, verification_reason, verification_detail)
+          SELECT printf('req_%05d', i), 'env', i, 'POST', '/x', '',
+                 CASE WHEN i % 2 = 0 THEN 'stripe' ELSE 'github' END,
+                 '{}', 0, 0, x'',
+                 CASE WHEN i % 50 < 4 THEN 'failed' ELSE 'verified' END,
+                 CASE WHEN i % 50 < 2 THEN 'report' ELSE 'enforce' END,
+                 CASE WHEN i % 50 < 4 THEN 'NoMatch' ELSE NULL END,
+                 '{"scheme":"stripe","check":{}}'
+          FROM n
+        `;
+
+        const all = RequestRepositorySqlite.heldQuery({
+          limit: 10,
+          before: undefined,
+          source: undefined,
+        });
+        const bySource = RequestRepositorySqlite.heldQuery({
+          limit: 10,
+          before: "req_01000" as RequestId,
+          source: "stripe",
+        });
+        const counted = RequestRepositorySqlite.heldCountQuery({
+          source: "stripe",
+          limit: 101,
+        });
+        const allPlan = (yield* planOf(db, all)).join("\n");
+        const sourcePlan = (yield* planOf(db, bySource)).join("\n");
+        const countPlan = (yield* planOf(db, counted)).join("\n");
+
+        expect(allPlan).toContain("requests_held");
+        expect(sourcePlan).toContain("requests_held_source");
+        expect(countPlan).toContain("requests_held_source");
+        for (const plan of [allPlan, sourcePlan, countPlan]) {
+          expect(plan).not.toMatch(/SCAN requests$/m);
+        }
+        // Held: failed under enforce, i % 50 of 2 or 3.
+        const found = yield* db.all<{ id: string }>(all);
+        expect(found.map((row) => row.id)).toEqual([
+          "req_01953",
+          "req_01952",
+          "req_01903",
+          "req_01902",
+          "req_01853",
+          "req_01852",
+          "req_01803",
+          "req_01802",
+          "req_01753",
+          "req_01752",
+        ]);
+        const fromStripe = yield* db.all<{ id: string }>(bySource);
+        expect(fromStripe[0]?.id).toBe("req_00952");
+        expect(
+          fromStripe.every((row) => Number(row.id.slice(4)) % 2 === 0),
+        ).toBe(true);
+        const [count] = yield* db.all<{ count: number }>(counted);
+        // Of stripe's (even i), those with i % 50 = 2: 40 of them.
+        expect(count?.count).toBe(40);
+      }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("slots and hours counted before verdicts were have none", () =>
     Effect.gen(function* () {
       const db = yield* BunDrizzle.makeWithDefaults({ relations });

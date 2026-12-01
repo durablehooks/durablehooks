@@ -24,6 +24,26 @@ export const LastFailure = Schema.Struct({
 });
 export type LastFailure = typeof LastFailure.Type;
 
+/**
+ * The most held requests counted for a source. Past it a count says only
+ * that there are more, as a count of deliveries does (`DeliveryCount`).
+ */
+export const heldCountCap = 100;
+
+/**
+ * How many of a source's requests are held now, up to `heldCountCap`:
+ * "37", or with `more`, "100+". Unlike `held`, which counts what was held
+ * when it arrived, a request checked again and released is not in it.
+ */
+export const HeldNow = Schema.Struct({
+  count: Schema.Int.check(
+    Schema.isBetween({ minimum: 0, maximum: heldCountCap }),
+  ),
+  /** Whether there are more than `count`: only ever with `count` at the cap. */
+  more: Schema.Boolean,
+});
+export type HeldNow = typeof HeldNow.Type;
+
 export const SourceVerdictCounts = Schema.Struct({
   source: Schema.String,
   /** Every request stored from it in the span. */
@@ -37,6 +57,8 @@ export const SourceVerdictCounts = Schema.Struct({
   unchecked: Schema.Int,
   /** Whenever it was, inside the span or before it; `null` if never. */
   lastFailure: Schema.NullOr(LastFailure),
+  /** Held now, whenever they arrived. */
+  heldNow: HeldNow,
 });
 export type SourceVerdictCounts = typeof SourceVerdictCounts.Type;
 

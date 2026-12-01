@@ -19,6 +19,7 @@ import { ActivityOverview } from "@durablehooks/delivery/application/ActivityOve
 import { Deliveries } from "@durablehooks/delivery/application/Deliveries";
 import { DeliveryReads } from "@durablehooks/delivery/application/DeliveryReads";
 import { Pauses } from "@durablehooks/delivery/application/Pauses";
+import { Rechecks } from "@durablehooks/delivery/application/Rechecks";
 import { Replays } from "@durablehooks/delivery/application/Replays";
 import { DeliverySigning } from "@durablehooks/delivery/application/DeliverySigning";
 import { Destinations } from "@durablehooks/delivery/application/Destinations";
@@ -71,6 +72,7 @@ import {
 } from "@durablehooks/signatures/application/Cipher";
 import { Secrets } from "@durablehooks/signatures/application/Secrets";
 import { Signing } from "@durablehooks/signatures/application/Signing";
+import { TestEvents } from "@durablehooks/signatures/application/TestEvents";
 import {
   schemeOf,
   Verification,
@@ -378,6 +380,7 @@ export const testLayerWith = (
     Deliveries.layer,
     DeliveryReads.layer,
     Replays.layer,
+    Rechecks.layer,
     Pauses.layer,
     Routing.layer,
     ActivityOverview.layer,
@@ -539,7 +542,8 @@ const DeliverySigningJoin = Layer.effect(
 );
 
 /**
- * The use cases with deliveries signed for real as they are handed out:
+ * The use cases with deliveries signed for real as they are handed out,
+ * and test events signed for real (`TestEvents`):
  * the secrets through the real cipher on the test's key, in the same
  * database as the deliveries, and routing for the sources' schemes. No
  * retries, so a failed attempt fails.
@@ -549,10 +553,12 @@ export const SignedTestLayer = Layer.mergeAll(
   Deliveries.layer,
   DeliveryReads.layer,
   Replays.layer,
+  Rechecks.layer,
   Pauses.layer,
 ).pipe(
   Layer.provideMerge(DeliverySigningJoin),
   Layer.provideMerge(Signing.layer),
+  Layer.provideMerge(TestEvents.layer),
   Layer.provideMerge(Verification.layer),
   Layer.provideMerge(Secrets.layer),
   Layer.provideMerge(SecretRepositorySqlite.layer),

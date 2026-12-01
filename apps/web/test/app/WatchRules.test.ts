@@ -8,6 +8,7 @@ import { Option } from "effect";
 import * as WatchRules from "../../src/app/domain/WatchRules.ts";
 import {
   attempted,
+  checkedAgain,
   listenerChanged,
   received,
   receivedHeld,
@@ -88,6 +89,13 @@ describe("what a frame leads to", () => {
       "a request received with its verdict reads the deliveries",
       at(7),
       receivedHeld(8),
+      at(8),
+      { _tag: "Read", reads: deliveries },
+    ],
+    [
+      "a held request checked again reads the requests and deliveries",
+      at(7),
+      checkedAgain(8),
       at(8),
       { _tag: "Read", reads: deliveries },
     ],

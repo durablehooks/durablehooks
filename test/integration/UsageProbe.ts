@@ -21,6 +21,10 @@
  * - `POST /environments/<id>/settle` with settled hours
  * - `POST /environments/<id>/pause`, `/resume`, `/purge`
  * - `GET /environments/<id>/deliveries/<deliveryId>`
+ * - `POST /environments/<id>/verify/<requestId>`: checks a held request
+ *   again (`verifyRequest`)
+ * - `POST /environments/<id>/test` with `{ source, body }`: a test event,
+ *   with no fault
  * - `GET /reports`: every message the queue gave, oldest first
  *
  * The messages are kept in the isolate's memory: the local runtime runs
@@ -28,7 +32,9 @@
  */
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import type { DeliveryId } from "@durablehooks/delivery/domain/DeliveryId";
+import type { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import {
+  CheckedAgainWire,
   DeliveryDetailWire,
   Environment,
   EnvironmentGone,
@@ -54,6 +60,11 @@ const ReceiveBody = Schema.Struct({ path: Schema.String, body: Schema.String });
 const SecretBody = Schema.Struct({
   source: Schema.String,
   secret: Schema.String,
+});
+
+const TestBody = Schema.Struct({
+  source: Schema.String,
+  body: Schema.String,
 });
 
 const isGone = Schema.is(EnvironmentGone);
@@ -157,6 +168,23 @@ export default class UsageProbe extends Cloudflare.Worker<UsageProbe>()(
               return environment
                 .getDelivery((argument ?? "") as DeliveryId)
                 .pipe(Effect.flatMap(Schema.encodeEffect(DeliveryDetailWire)));
+            case "verify":
+              return environment
+                .verifyRequest((argument ?? "") as RequestId)
+                .pipe(Effect.flatMap(Schema.encodeEffect(CheckedAgainWire)));
+            case "test":
+              return body.pipe(
+                Effect.flatMap(Schema.decodeUnknownEffect(TestBody)),
+                Effect.flatMap((input) =>
+                  environment.testEvent({
+                    source: input.source,
+                    headers: { "content-type": "application/json" },
+                    body: new TextEncoder().encode(input.body),
+                    fault: null,
+                  }),
+                ),
+                Effect.flatMap(Schema.encodeEffect(ReceivedWire)),
+              );
             default:
               return Effect.fail("no such operation" as const);
           }

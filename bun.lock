@@ -179,6 +179,7 @@
       "dependencies": {
         "@durablehooks/api": "workspace:*",
         "@durablehooks/delivery": "workspace:*",
+        "@durablehooks/fixtures": "workspace:*",
         "@durablehooks/http": "workspace:*",
         "@durablehooks/kernel": "workspace:*",
         "@durablehooks/routing": "workspace:*",
@@ -413,6 +414,18 @@
         "tailwindcss": "4.3.5",
       },
     },
+    "packages/fixtures": {
+      "name": "@durablehooks/fixtures",
+      "version": "0.0.0",
+      "dependencies": {
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@durablehooks/signatures": "workspace:*",
+        "@durablehooks/testing": "workspace:*",
+        "@types/bun": "catalog:",
+      },
+    },
     "packages/kernel": {
       "name": "@durablehooks/kernel",
       "version": "0.0.0",
@@ -550,6 +563,8 @@
     "@durablehooks/e2e": ["@durablehooks/e2e@workspace:e2e"],
 
     "@durablehooks/environment": ["@durablehooks/environment@workspace:apps/environment"],
+
+    "@durablehooks/fixtures": ["@durablehooks/fixtures@workspace:packages/fixtures"],
 
     "@durablehooks/http": ["@durablehooks/http@workspace:adapters/http"],
 

@@ -12,23 +12,23 @@ depends on it checks it first.
 
 ## What was decided
 
-| Decision                   | Choice                                                                                                                                                                                                                                              |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where a secret is set      | From the dashboard or `dh`. The config file names how a source is verified and never holds a secret.                                                                                                                                                |
-| A webhook that fails       | Stored, marked failed, given no delivery, and the sender is answered 401. It can be checked again once the secret is right, and then it is delivered.                                                                                               |
-| First presets              | Stripe, GitHub, Shopify, and any HMAC written out in the config file. Ours to add, each a file of data: Standard Webhooks and Svix (we implement the format for signing anyway; they cover Clerk and Resend) and GitLab (the first on `token`).     |
-| How a destination verifies | Both ways. Every delivery carries a Durablehooks signature in the Standard Webhooks format, with a secret per destination. A provider signature that carries a timestamp is also made again, fresh, with the source's own secret, at every attempt. |
-| How secrets are kept       | In the environment's own database, each encrypted (AES-256-GCM) under a key in Cloudflare's Secrets Store that the bootstrap stack makes.                                                                                                           |
-| Switching a live source    | A source verifies in `enforce` (hold back what fails) or `report` (record the verdict, deliver anyway).                                                                                                                                             |
-| Who may manage secrets     | Mine, open to change: whoever may change the environment's routing (`Access.toEnvironment`), a key included, since `dh secrets set` belongs in CI and the canary needs a destination's secret. A key can already read every payload and reroute it. |
-| Can a secret be read back  | Mine: a provider's secret never (only its last four characters, as Cloudflare does); a destination's signing secret always (as Stripe does), since `dh listen` prints it.                                                                           |
-| Billing a rejected webhook | Not decided. It is counted apart (`requests_rejected`) so billing can leave it out.                                                                                                                                                                 |
-| Adding a provider          | One file of data. A provider is a preset: a named filling-in of a pattern. Verifying, making a signature fresh, `dh verify`, `dh trigger`, the config file's types and the dashboard all read one list of presets, and none names a provider.       |
-| Patterns to begin with     | Three, so the interface is proven by more than one. `hmac` (every preset above), `token` (a shared token in a header, as GitLab sends) and `basic`. Hookdeck and Convoy both offer those three.                                                     |
-| A timestamp's tolerance    | Checked: five minutes, as the providers' own libraries allow, changed per source with `toleranceSeconds`. Hookdeck does not check it at all for Standard Webhooks.                                                                                  |
-| Our signature              | On every delivery, with no switch to turn it off: it adds three headers a handler that does not check them ignores, and a switch can be added later without breaking anything, where one shipped now could never be taken away.                     |
-| Replaying a held request   | Refused, and told to check it again: a replay never goes round verification.                                                                                                                                                                        |
-| A test event               | Mine, open to change: marked as one (`requests.test`), shown as one, and counted on no meter.                                                                                                                                                       |
+| Decision                   | Choice                                                                                                                                                                                                                                                                              |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where a secret is set      | From the dashboard or `dh`. The config file names how a source is verified and never holds a secret.                                                                                                                                                                                |
+| A webhook that fails       | Stored, marked failed, given no delivery, and the sender is answered 401. It can be checked again once the secret is right, and then it is delivered.                                                                                                                               |
+| First presets              | Stripe, GitHub, Shopify, and any HMAC written out in the config file. Ours to add, each a file of data: Standard Webhooks and Svix (we implement the format for signing anyway; they cover Clerk and Resend) and GitLab (the first on `token`).                                     |
+| How a destination verifies | Both ways. Every delivery carries a Durablehooks signature in the Standard Webhooks format, with a secret per destination. A provider signature that carries a timestamp is also made again, fresh, with the source's own secret, at every attempt.                                 |
+| How secrets are kept       | In the environment's own database, each encrypted (AES-256-GCM) under a key in Cloudflare's Secrets Store that the bootstrap stack makes.                                                                                                                                           |
+| Switching a live source    | A source verifies in `enforce` (hold back what fails) or `report` (record the verdict, deliver anyway).                                                                                                                                                                             |
+| Who may manage secrets     | Mine, open to change: whoever may change the environment's routing (`Access.toEnvironment`), a key included, since `dh secrets set` belongs in CI and the canary needs a destination's secret. A key can already read every payload and reroute it.                                 |
+| Can a secret be read back  | Mine: a provider's secret never (only its last four characters, as Cloudflare does); a destination's signing secret always (as Stripe does), since `dh listen` prints it.                                                                                                           |
+| Billing a rejected webhook | Not decided. It is counted apart (`requests_rejected`) so billing can leave it out.                                                                                                                                                                                                 |
+| Adding a provider          | One file of data. A provider is a preset: a named filling-in of a pattern. Verifying, making a signature fresh, `dh verify`, `dh trigger`, the config file's types and the dashboard all read one list of presets, and none names a provider.                                       |
+| Patterns to begin with     | Three, so the interface is proven by more than one. `hmac` (every preset above), `token` (a shared token in a header, as GitLab sends) and `basic`. Hookdeck and Convoy both offer those three.                                                                                     |
+| A timestamp's tolerance    | Checked: five minutes, as the providers' own libraries allow, changed per source with `toleranceSeconds`. Hookdeck does not check it at all for Standard Webhooks.                                                                                                                  |
+| Our signature              | On every delivery, with no switch to turn it off: it adds three headers a handler that does not check them ignores, and a switch can be added later without breaking anything, where one shipped now could never be taken away.                                                     |
+| Replaying a held request   | Refused, and told to check it again: a replay never goes round verification.                                                                                                                                                                                                        |
+| A test event               | Mine, open to change: marked as one (`requests.test`) and shown as one. Its request is counted on no meter (`requests`, `request_bytes`, `requests_rejected`); the attempts made delivering it are real sends, and are counted as any. The activity counts include it: it happened. |
 
 ## What a person does
 
@@ -85,9 +85,26 @@ Received as req_01J..., verified (stripe), with 1 delivery:
   dlv_01J...
 
 $ dh trigger stripe --list
+payment_intent.succeeded       A payment of $20.00 succeeded
+checkout.session.completed     A Checkout session was paid for and completed
+...
+
 $ dh trigger stripe invoice.paid --fault stale
-Received as req_01J..., held: the signature's timestamp is 10 minutes old (5 allowed).
+Received as req_01J..., held, not delivered:
+  x  Signed 10 minutes before it arrived; 5 minutes allowed.
+     Stripe signs every attempt when it sends it, so a webhook sent again from a
+     saved copy carries its old time.
+It was sent with --fault stale, so this is the failure that was asked for.
 ```
+
+Built in slice 5, as above: the reason is said in the words, and with the
+hint, that `dh send` uses for a held webhook, so the two say the same
+things. A source that verifies as a preset is offered that provider's
+events; any other is offered none unless `--as <provider>` chooses whose,
+and with neither `dh trigger <source>` sends the small sample `dh send`
+sends. `-d` replaces the body and `-H` adds headers, as `dh send` takes
+them. A test event held when no fault was asked for exits 1, as a held
+`dh send` does; one held by the fault asked for exits 0.
 
 The service signs the fixture with the source's own secret, so the whole
 path runs with nothing set up at the provider. `--fault` (`tampered`,
@@ -141,6 +158,16 @@ and prints each step. After the secret is fixed:
 $ dh requests verify --failed --source stripe
 Checked 50 again: 50 verified and delivered.
 ```
+
+Built in slice 5: `dh requests verify <id>` checks one and says what came
+of it (verified and delivered, with its deliveries; released, and why;
+still held, with the reason, its hint and the command that sets the
+secret; or not held, with nothing done). `--failed` goes batch after
+batch until none is left, then says the one line above, with how many
+are still held and the reason most of them failed for. Either exits 1
+while anything it checked is still held. `dh send`, `dh requests get`
+and a refused replay name the command wherever they say a request is
+held.
 
 **Rolling a secret.** `dh secrets roll stripe --keep 24h` takes the new
 one and accepts the old for a day. `dh secrets roll --destination app
@@ -381,12 +408,50 @@ list is narrowed by `verification` (`verified`, `failed`, `none`). A held
 request has no delivery, so it is also among the requests listed with
 `deliveries=none`; narrowed by both, the list is the held ones.
 
-**Checking again.** `verifyRequest(id)` and `verifyFailed({ source,
+**Checking again.** `verifyRequest(id)` and `verifyRequests({ source,
 before })` in the object read a held request, check it against the
 secrets in force now with the timestamp still read against when it
 arrived, and for one that passes store the verdict and create its
 deliveries, as `replayRequest` does for a destination connected since. The
 bulk form takes a hundred at a time, as bulk replay does.
+
+Built in slice 5. The rules are the delivery context's (`Rechecks`); the
+check is the object's, given to it as a `Judge`, as `receive` is given a
+verdict:
+
+- A held request is checked with what routing says of its source now and
+  the secrets in force now. It is **verified** if it passes: its verdict
+  and this check's steps are stored over the last, and its deliveries are
+  created now, where routing sends its source now. It is **released** if
+  nothing holds it any more: its source no longer verifies (stored with
+  no verdict: no check was made, and its deliveries carry no
+  `x-durablehooks-verified`), or now only reports (stored as this check's
+  failed verdict under `report`, and its deliveries say `false`). It stays
+  **held** if it fails again under `enforce`, with this check's verdict,
+  whose reason may have changed. A request not held is left alone, and
+  the answer says so (`notHeld`): asking is never an error.
+- The write applies only over a request still held, in one transaction
+  with its deliveries, `RequestCheckedAgain` and the deliveries'
+  `DeliveryCreated`. Of two checks at once, or a bulk one overlapping a
+  single one, one gives the deliveries and the other finds it no longer
+  held. A delivery it has to a destination is never made again.
+- What is created is told to its senders as a replay's is (`Announce`):
+  in a paused environment it is stored, told to nobody, and due at once.
+- The bulk form judges every request of its batch before it writes any,
+  so a secret or the key that cannot be read fails the call with nothing
+  changed, as the single form does. Its batches are newest first, and
+  `next` goes on below the last one taken, past those still held.
+- Counts: the activity's `held` stays what was held when it arrived (the
+  chart counts what happened when it happened), and is not rewritten. The
+  sources' overview says how many of a source's requests are held now
+  (`heldNow`, up to 100, `more` beyond), read off a partial index of held
+  requests by source (`requests_held_source`, beside `requests_held`).
+  Usage: a released request is counted on `requests` and `request_bytes`
+  when it is released; its `requests_rejected` stays (docs/usage.md).
+- At the API a key that cannot be read is a 503; a source's secret that
+  does not decrypt is `SecretUnreadable` (500), as a destination's reveal
+  answers it, since asking again cannot help and `dh` says to set it
+  again.
 
 Because the sender was answered 401, a provider may also send the same
 event again by itself. Both arrive. Ingest does not deduplicate, and the
@@ -400,7 +465,8 @@ that a replay never goes round the check, how to read why, and that it
 stays held until it is checked again; slice 5 adds the command's name):
 nothing is delivered round a failed check. The refusal is built with verifying at receive, so
 no slice ships a way round it. A request made by `dh trigger` or **Send test event** is
-stored with `test` set, shown as a test, and counted on no meter.
+stored with `test` set and shown as a test; its request is counted on no
+meter, and the attempts delivering it are counted as any.
 
 ### Signing, when a delivery is handed out
 
@@ -586,6 +652,38 @@ Requests are listed by `verification`, and a request's summary and detail
 carry its verdict. There is no endpoint that signs a body and hands the
 signature back.
 
+Built in slice 5:
+
+- `POST /environments/:id/requests/:requestId/verify` answers
+  `RequestCheck` (`packages/api/src/CheckAgain.ts`): `requestId`,
+  `source`, `outcome` (`verified`, `released`, `held` or `notHeld`),
+  `verification` as stored now (typed as a request's is) or `null`, and
+  the `deliveries` this check made. `POST /environments/:id/requests/verify`
+  takes `{ source?, before? }` and answers `RequestChecks`: `checked`,
+  newest first, and `next`.
+- `POST /environments/:id/sources/:source/test` takes `{ body, headers?,
+fault? }`, the body as text (a fixture's JSON), and answers
+  `TestEventReceived` (`packages/api/src/TestEvents.ts`): the request's
+  `id` and `receivedAt`, `held`, its `verification` step by step, its
+  `deliveries` and the `fault`. It is signed by the scheme's own `sign`
+  with the source's secrets in force (a value a scheme signs and does not
+  make, Standard Webhooks' id, is given a fresh one), then received
+  through the same path as a webhook from ingest, with `test` set.
+  `stale` signs it twice the tolerance before it is sent; `tampered`
+  adds a newline to the body after signing; `wrong-secret` signs with a
+  random one. A source that does not verify sends it unsigned, not
+  checked, and refuses any fault (`TestEventRefused`, 409: there is no
+  check to fail), as it refuses `stale` under a scheme that signs no time.
+  A source that verifies with no secret sends it unsigned whatever the
+  fault, and it fails `NoSecret`. A paused environment refuses it
+  (`EnvironmentPaused`, 409).
+- The answer never carries the headers it was signed with. The stored
+  request does, as any webhook's does: that is a signature over a body
+  the caller chose, in the caller's own environment, with a secret the
+  caller may set; an endpoint that answered a signature would let a key
+  that can read requests, but not secrets, sign anything for any
+  receiver that trusts that secret.
+
 ### Fixtures
 
 `packages/fixtures`: test events as data, each a provider, an event name,
@@ -596,8 +694,19 @@ what they send. To begin: Stripe (`payment_intent.succeeded`,
 `customer.subscription.created`, `customer.subscription.deleted`,
 `charge.refunded`), GitHub (`ping`, `push`, `pull_request.opened`,
 `issues.opened`), Shopify (`orders/create`, `orders/paid`,
-`app/uninstalled`). Each is checked against the provider's published
-example when it is written.
+`app/uninstalled`).
+
+Built in slice 5. `Fixtures.ts` is the registry (`fixtures`, `providers`,
+`forProvider`, `find`, `build`); a fixture is a provider (a preset's
+name), an event, a one-line description and a `build` from `Fresh` (the
+time, and identifiers drawn from random bytes) to headers and a JSON
+body. The package imports only `effect`, so a browser runs it as Bun
+does; its test checks each provider is a preset, and the server imports
+nothing of it. Each body was written from the provider's event shape as
+documented (Stripe's Event object, GitHub's and Shopify's payloads), not
+from a published example checked byte for byte; each is plainly a test
+(`"livemode": false`, Shopify's `"test": true`, example.com names), and
+holds no card details, secret or real person.
 
 ### Operators, usage, the canary
 
@@ -689,7 +798,7 @@ verify` on top, reading the registry. No server change.
    _Checked by:_ `deliver.test.ts` (a retry's signature is fresh),
    `relay.test.ts`, `e2e/journeys/local/listen.test.ts`. The end-to-end
    Acme's receivers verify as Stripe's library does.
-5. **Check again, and test events.** `verifyRequest`, `verifyFailed`,
+5. **Check again, and test events.** `verifyRequest`, `verifyRequests`,
    `packages/fixtures`, the test endpoint with its faults, `dh trigger`,
    `dh requests verify`.
    _Checked by:_ `signatures.test.ts`, a new journey

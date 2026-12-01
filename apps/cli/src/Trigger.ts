@@ -1,0 +1,174 @@
+/**
+ * The parts of `dh trigger` decided without sending anything: whose test
+ * events a source is offered, which one an event's name means, how they
+ * are listed, and what is said of what was received. The command is in
+ * `commands/Trigger.ts`; the events themselves are `@durablehooks/
+ * fixtures`.
+ *
+ * A source that verifies as a preset is offered that provider's events.
+ * Any other (one that does not verify, or verifies by a pattern written
+ * out, or as a preset with no events yet) is offered none, unless
+ * `--as <provider>` chooses whose to send; with neither, `dh trigger`
+ * sends the small sample `dh send` sends. With no event named, or with
+ * `--list`, it lists the provider's events.
+ *
+ * What was received is said as `dh send` says it (`Send.accepted`,
+ * `VerdictFormat.reasonBlock`), so the two say the same things. A test
+ * event held when no fault was asked for is a failure (exit 1), as a held
+ * `dh send` is; one held by the fault that was asked for is what was
+ * asked, and is not.
+ */
+import type { TestEventReceived } from "@durablehooks/api/TestEvents";
+import type { Fixture } from "@durablehooks/fixtures/Fixture";
+import * as Fixtures from "@durablehooks/fixtures/Fixtures";
+import { Option, Result, Schema } from "effect";
+import * as Send from "./Send.ts";
+import * as VerdictFormat from "./VerdictFormat.ts";
+
+/** A call of `dh trigger` that names something there is not. */
+export class TriggerUsage extends Schema.TaggedError<TriggerUsage>()(
+  "TriggerUsage",
+  { message: Schema.String },
+) {}
+
+/** What `dh trigger` is to do. */
+export type TriggerChoice =
+  | { readonly _tag: "List"; readonly provider: string }
+  | { readonly _tag: "Fixture"; readonly fixture: Fixture }
+  | { readonly _tag: "Sample" };
+
+const providerList = Fixtures.providers.join(", ");
+
+/**
+ * Whose events a source is offered: `--as`, else the preset it verifies
+ * as, if that preset has events.
+ */
+export const providerOf = (input: {
+  readonly as: Option.Option<string>;
+  readonly preset: Option.Option<string>;
+}): Result.Result<Option.Option<string>, TriggerUsage> => {
+  if (Option.isSome(input.as)) {
+    return Fixtures.forProvider(input.as.value).length > 0
+      ? Result.succeed(input.as)
+      : Result.fail(
+          new TriggerUsage({
+            message: `There are no test events of ${input.as.value}. --as takes one of: ${providerList}.`,
+          }),
+        );
+  }
+  return Result.succeed(
+    Option.filter(
+      input.preset,
+      (preset) => Fixtures.forProvider(preset).length > 0,
+    ),
+  );
+};
+
+/** Which of its forms a call of `dh trigger` names. */
+export const choose = (input: {
+  readonly source: string;
+  readonly event: Option.Option<string>;
+  readonly list: boolean;
+  readonly provider: Option.Option<string>;
+}): Result.Result<TriggerChoice, TriggerUsage> => {
+  const { source } = input;
+  if (Option.isNone(input.provider)) {
+    if (input.list || Option.isSome(input.event)) {
+      return Result.fail(
+        new TriggerUsage({
+          message: `${source} does not verify as a provider that has test events, so it has none of its own. Choose whose to send with --as (${providerList}), or send a small sample with \`dh trigger ${source}\`.`,
+        }),
+      );
+    }
+    return Result.succeed({ _tag: "Sample" });
+  }
+  const provider = input.provider.value;
+  if (input.list || Option.isNone(input.event)) {
+    return Result.succeed({ _tag: "List", provider });
+  }
+  const event = input.event.value;
+  return Option.match(Fixtures.find(provider, event), {
+    onSome: (fixture) => Result.succeed({ _tag: "Fixture", fixture }),
+    onNone: () =>
+      Result.fail(
+        new TriggerUsage({
+          message: `${provider} has no test event ${event}. There are: ${Fixtures.forProvider(
+            provider,
+          )
+            .map((fixture) => fixture.event)
+            .join(", ")}.`,
+        }),
+      ),
+  });
+};
+
+/** A provider's events, one per line, each with what it is. */
+export const list = (provider: string, source: string): string => {
+  const fixtures = Fixtures.forProvider(provider);
+  const width = Math.max(...fixtures.map((fixture) => fixture.event.length));
+  return [
+    ...fixtures.map(
+      (fixture) => `${fixture.event.padEnd(width)}  ${fixture.description}`,
+    ),
+    "",
+    `Send one with \`dh trigger ${source} <event>\`.`,
+  ].join("\n");
+};
+
+/** A provider's events as `--json` prints them. */
+export const ListedEvent = Schema.Struct({
+  provider: Schema.String,
+  event: Schema.String,
+  description: Schema.String,
+});
+
+export const listed = (provider: string) =>
+  Fixtures.forProvider(provider).map((fixture) => ({
+    provider: fixture.provider,
+    event: fixture.event,
+    description: fixture.description,
+  }));
+
+/**
+ * Whether a result is a failure: held when no fault was asked for. A
+ * fault that holds it is what was asked for.
+ */
+export const failed = (received: TestEventReceived): boolean =>
+  received.held && received.fault === null;
+
+/** What a person is told of a test event received. */
+export const received = (
+  received: TestEventReceived,
+  source: string,
+): string => {
+  const { verification, fault } = received;
+  if (received.held) {
+    return [
+      `Received as ${received.id}, held, not delivered:`,
+      ...(verification === null ? [] : VerdictFormat.reasonBlock(verification)),
+      fault === null
+        ? VerdictFormat.checkAgainHint(received.id)
+        : `It was sent with --fault ${fault}, so this is the failure that was asked for.`,
+    ].join("\n");
+  }
+  return [
+    Send.accepted(
+      { id: received.id, deliveries: received.deliveries },
+      source,
+      verification,
+    ),
+    ...(fault === null
+      ? []
+      : verification === null
+        ? [
+            `--fault ${fault} changed nothing: ${source} does not verify, so nothing was checked.`,
+          ]
+        : verification.status === "verified"
+          ? [
+              `It was sent with --fault ${fault}, and still verified: what ${verification.scheme} checks does not cover that.`,
+            ]
+          : [
+              `It was sent with --fault ${fault}, so this is the failure that was asked for.`,
+            ]),
+  ].join("\n");
+};

@@ -92,3 +92,68 @@ describe("RequestFormat", () => {
     ]);
   });
 });
+
+describe("RequestFormat, after verdicts could be checked again", () => {
+  const held = new Verification({
+    status: "failed",
+    mode: "enforce",
+    reason: "NoSecret",
+    scheme: "stripe",
+    check: {
+      steps: [],
+      verdict: { _tag: "Failed", reason: { _tag: "NoSecret" } },
+    },
+  });
+  const at = DateTime.makeUnsafe("2026-11-26T13:00:00Z");
+  const requestId = RequestId.make("req_01JDK3V8Q2Z5X7W9B4N6M0R1TC");
+
+  test("a test event is marked as one after its type", () => {
+    const summary = new ReceivedRequest({
+      ...request(text("{}")),
+      test: true,
+    }).summary;
+    expect(RequestFormat.summaryLine(summary)).toBe(
+      "req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  2026-11-26T12:00:00.000Z  POST     /stripe  2B  application/json  test",
+    );
+  });
+
+  test("a held request in full says how to check it again", () => {
+    expect(RequestFormat.detail(request(text("{}"), "", held))).toContain(
+      "Once its source's secret is right, check it again: `dh requests verify req_01JDK3V8Q2Z5X7W9B4N6M0R1TC`.",
+    );
+    expect(RequestFormat.detail(request(text("{}")))).not.toContain(
+      "dh requests verify",
+    );
+  });
+
+  test("a request checked again: verified, released, or still held and why", () => {
+    const line = (
+      outcome: "verified" | "released" | "held",
+      verification: Verification | null,
+      deliveries: number,
+    ) =>
+      RequestFormat.checkedAgainLine({
+        requestId,
+        occurredAt: at,
+        outcome,
+        verification,
+        deliveries,
+      });
+    const verified = new Verification({
+      status: "verified",
+      mode: "enforce",
+      reason: null,
+      scheme: "stripe",
+      check: {},
+    });
+    expect(line("verified", verified, 1)).toBe(
+      "2026-11-26T13:00:00.000Z  -->  req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  checked again: verified (stripe), 1 delivery",
+    );
+    expect(line("released", null, 2)).toBe(
+      "2026-11-26T13:00:00.000Z  -->  req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  checked again: released, its source no longer verifies, 2 deliveries",
+    );
+    expect(line("held", held, 0)).toBe(
+      "2026-11-26T13:00:00.000Z  -->  req_01JDK3V8Q2Z5X7W9B4N6M0R1TC  checked again: still held: The source verifies and has no secret.",
+    );
+  });
+});

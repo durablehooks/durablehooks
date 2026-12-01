@@ -21,7 +21,12 @@ import type { Check } from "./Check.ts";
 import * as FailureReason from "./FailureReason.ts";
 import type { Key } from "./Key.ts";
 import type { Standing } from "./KeyLabel.ts";
-import type { CannotSign, InvalidSecret, Pattern } from "./Pattern.ts";
+import type {
+  CannotSign,
+  InvalidSecret,
+  Pattern,
+  ValueRead,
+} from "./Pattern.ts";
 import { type PatternName, patterns, type SettingsOf } from "./Patterns.ts";
 import type { Preset } from "./Preset.ts";
 import type { Headers, SignedRequest } from "./SignedRequest.ts";
@@ -64,6 +69,10 @@ export interface Scheme {
   >;
   /** See `Pattern.goesStale`. */
   readonly goesStale: boolean;
+  /** See `Pattern.toleranceSeconds`: `undefined` when it signs no time. */
+  readonly toleranceSeconds: number | undefined;
+  /** See `Pattern.requires`. */
+  readonly requires: ReadonlyArray<ValueRead>;
   /** A failed check's reason as the sentence a person reads. */
   readonly sentence: (reason: FailureReason.FailureReason) => string;
 }
@@ -97,6 +106,8 @@ export const make = <P extends PatternName>(options: {
           sign(settings, request, keys, at),
     ),
     goesStale: pattern.goesStale(settings),
+    toleranceSeconds: pattern.toleranceSeconds(settings),
+    requires: pattern.requires(settings),
     sentence: (reason) => FailureReason.sentence(reason, about),
   };
 };

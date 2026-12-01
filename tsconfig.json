@@ -8,6 +8,9 @@
       "path": "packages/testing"
     },
     {
+      "path": "packages/fixtures"
+    },
+    {
       "path": "packages/api"
     },
     {

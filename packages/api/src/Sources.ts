@@ -2,8 +2,10 @@
  * An environment's sources as the API answers them
  * (`GET /environments/:id/sources`, docs/signatures.md, "The API"): each
  * source routing names or a webhook has come from in the last day, with
- * where routing sends it, how it verifies, its secret's state and the
- * day's verdicts. The dashboard's Sources section and `dh` read it.
+ * where routing sends it, how it verifies, its secret's state, the day's
+ * verdicts, and how many of its webhooks are held now (`heldNow`, which
+ * the dashboard's **Check N again** and `dh` read). The dashboard's
+ * Sources section and `dh` read it.
  *
  * Three contexts meet here, none of which imports another: routing names
  * the sources and keeps each one's `verify` as written; the signatures
@@ -23,7 +25,7 @@ import { RequestId } from "@durablehooks/delivery/domain/RequestId";
 import type { RoutingDefinition } from "@durablehooks/routing/domain/RoutingDefinition";
 import type { Scheme } from "@durablehooks/signatures/domain/Scheme";
 import type { SecretSummary } from "@durablehooks/signatures/domain/SecretSummary";
-import { Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 
 /** What a person is told of a preset's secret, to tell it from another. */
 export const SourceSecretDescription = Schema.Struct({
@@ -108,6 +110,18 @@ export const SourceFailure = Schema.Struct({
   held: Schema.Boolean,
 });
 
+/**
+ * How many of a source's webhooks are held now, whenever they arrived, up
+ * to 100: "37", or with `more`, "100+". A held webhook checked again and
+ * released is no longer in it, as it still is in `counts.held`.
+ */
+export const SourceHeldNow = Schema.Struct({
+  count: Schema.Int,
+  /** Whether there are more than `count`: only ever with `count` at 100. */
+  more: Schema.Boolean,
+});
+export type SourceHeldNow = typeof SourceHeldNow.Type;
+
 export class SourceOverview extends Schema.Class<SourceOverview>(
   "@durablehooks/api/SourceOverview",
 )({
@@ -126,6 +140,11 @@ export class SourceOverview extends Schema.Class<SourceOverview>(
   counts: SourceCounts,
   /** Whenever it was, in the span or before; `null` if never. */
   lastFailure: Schema.NullOr(SourceFailure),
+  /** Held now. From a server before it was said: none. */
+  heldNow: SourceHeldNow.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed({ count: 0, more: false })),
+    Schema.withConstructorDefault(Effect.succeed({ count: 0, more: false })),
+  ),
 }) {
   /** It verifies, and has no secret: every webhook from it fails. */
   get unsecured(): boolean {
@@ -173,10 +192,7 @@ export const verifyOf = (scheme: Scheme): SourceVerify => {
             },
           },
     mode: scheme.mode,
-    toleranceSeconds:
-      scheme.pattern === "hmac" && "timestamp" in scheme.settings
-        ? (scheme.settings.timestamp?.toleranceSeconds ?? null)
-        : null,
+    toleranceSeconds: scheme.toleranceSeconds ?? null,
     goesStale: scheme.goesStale,
   };
 };
@@ -240,6 +256,7 @@ export const overviewOf = (input: {
           unchecked: verdicts?.unchecked ?? 0,
         },
         lastFailure: verdicts?.lastFailure ?? null,
+        heldNow: verdicts?.heldNow ?? { count: 0, more: false },
       });
     }),
   });

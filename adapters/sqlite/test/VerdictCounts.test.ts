@@ -138,6 +138,7 @@ describe("A source's verdicts over a day", () => {
             held: 0,
             unchecked: 0,
             lastFailure: null,
+            heldNow: { count: 0, more: false },
           },
           {
             source: "linear",
@@ -147,6 +148,7 @@ describe("A source's verdicts over a day", () => {
             held: 0,
             unchecked: 1,
             lastFailure: null,
+            heldNow: { count: 0, more: false },
           },
           {
             source: "stripe",
@@ -161,6 +163,7 @@ describe("A source's verdicts over a day", () => {
               reason: "NoMatch",
               held: true,
             },
+            heldNow: { count: 1, more: false },
           },
         ]);
       }).pipe(Effect.provide(TestLayer)),

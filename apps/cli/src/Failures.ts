@@ -20,6 +20,9 @@ import type { ApiKeyNotFound } from "@durablehooks/tenancy/application/ApiKeys";
 import type { DestinationNotFound } from "@durablehooks/routing/application/DestinationNotFound";
 import type { SecretUnreadable } from "@durablehooks/signatures/application/Cipher";
 import type { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
+import type { TestEventRefused } from "@durablehooks/signatures/application/TestEventRefused";
+import type { EnvironmentPaused } from "@durablehooks/delivery/application/EnvironmentPaused";
+import type { PayloadTooLarge } from "@durablehooks/delivery/application/Requests";
 import type { SecretNotFound } from "@durablehooks/signatures/application/SecretNotFound";
 import type { TooManySecrets } from "@durablehooks/signatures/application/TooManySecrets";
 import type { InvalidSecret } from "@durablehooks/signatures/domain/Pattern";
@@ -30,20 +33,18 @@ import type { ConfigFileError } from "./ConfigFile.ts";
 import type { CredentialsUnreadable } from "./Credentials.ts";
 import type { SignInError } from "./DeviceSignIn.ts";
 import { localStack, type SessionEnded } from "./Dh.ts";
+import type { CheckAgainUsage } from "./CheckAgain.ts";
 import type { ReplayUsage } from "./Replay.ts";
+import type { TriggerUsage } from "./Trigger.ts";
 import type { SecretsUsage } from "./Secrets.ts";
 import type { IngestRefused, IngestUnreachable, SendUsage } from "./Send.ts";
 import type { SelectionUnclear, WorkspaceUnclear } from "./Selection.ts";
 import type { VerifyUsage } from "./Verify.ts";
 import * as Target from "./Target.ts";
 
-/**
- * What a replay of a held request is answered with. True before a held
- * request can be checked again; the command that checks one is named
- * here once there is one.
- */
+/** What a replay of a held request is answered with. */
 export const heldNotReplayed = (id: string): string =>
-  `${id} is held: it failed verification, and a replay never goes round the check. \`dh requests get ${id}\` shows why it failed. Once its source's secret is right, the webhooks that come after it are verified; this one stays held until it is checked again.`;
+  `${id} is held: it failed verification, and a replay never goes round the check. \`dh requests get ${id}\` shows why it failed. Once its source's secret is right, the webhooks that come after it are verified; this one stays held until it is checked again with \`dh requests verify ${id}\`.`;
 
 /** Prints a message for a failure the user can act on, and exits 1. */
 export const exitWith = (message: string) =>
@@ -78,6 +79,11 @@ export type Failure =
   | SendUsage
   | VerifyUsage
   | ReplayUsage
+  | CheckAgainUsage
+  | TriggerUsage
+  | TestEventRefused
+  | EnvironmentPaused
+  | PayloadTooLarge
   | IngestUnreachable
   | IngestRefused
   | HttpClientError.HttpClientError
@@ -155,6 +161,18 @@ export const handled = <A, R>(
       SendUsage: (error) => exitWith(error.message),
       VerifyUsage: (error) => exitWith(error.message),
       ReplayUsage: (error) => exitWith(error.message),
+      CheckAgainUsage: (error) => exitWith(error.message),
+      TriggerUsage: (error) => exitWith(error.message),
+      TestEventRefused: (error) =>
+        exitWith(`Nothing was sent. ${error.message}`),
+      EnvironmentPaused: () =>
+        exitWith(
+          "This environment is suspended: it takes no webhooks, a test event among them, until it is resumed.",
+        ),
+      PayloadTooLarge: (error) =>
+        exitWith(
+          `The body is ${error.size} bytes, more than the ${error.limit} a webhook may carry. Nothing was sent.`,
+        ),
       IngestUnreachable: (error) => exitWith(error.message),
       IngestRefused: (error) => exitWith(error.message),
       HttpClientError: nothingAnswered,

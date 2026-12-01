@@ -9,6 +9,7 @@ import { AttemptId } from "@durablehooks/delivery/domain/AttemptId";
 import {
   AttemptRecorded,
   DeliveryEvent,
+  RequestCheckedAgain,
   RequestReceived,
 } from "@durablehooks/delivery/domain/DeliveryEvent";
 import { RoutingApplied } from "@durablehooks/routing/domain/RoutingEvent";
@@ -96,6 +97,30 @@ export const receivedHeld = (sequence: number, n = 1) =>
           check: { steps: [], verdict: { _tag: "Failed" } },
         }),
         test: false,
+      }),
+    ),
+  );
+
+/** Row `sequence`: held request `n` checked again, and delivered. */
+export const checkedAgain = (sequence: number, n = 1) =>
+  change(
+    sequence,
+    "RequestCheckedAgain",
+    encodeDelivery(
+      new RequestCheckedAgain({
+        requestId: requestId(n),
+        environmentId,
+        occurredAt: at,
+        source: "stripe",
+        outcome: "verified",
+        verification: new Verification({
+          status: "verified",
+          mode: "enforce",
+          reason: null,
+          scheme: "stripe",
+          check: { steps: [], verdict: { _tag: "Verified" } },
+        }),
+        deliveries: 1,
       }),
     ),
   );

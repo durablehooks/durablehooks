@@ -533,4 +533,6 @@ export const Hmac: Pattern<Settings> = {
   verify,
   sign: Option.some(sign),
   goesStale: (settings) => settings.timestamp !== undefined,
+  toleranceSeconds: (settings) => settings.timestamp?.toleranceSeconds,
+  requires: (settings) => (settings.id === undefined ? [] : [settings.id]),
 };

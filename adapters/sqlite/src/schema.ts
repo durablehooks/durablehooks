@@ -104,6 +104,17 @@ export const requests = sqliteTable(
     index("requests_failed_verification_source")
       .on(table.source, table.id)
       .where(sql`verification = 'failed'`),
+    // Only the held requests (failed under `enforce`), newest first:
+    // checking them again, a hundred at a time, however many requests an
+    // environment has, and however many failed under `report`.
+    index("requests_held")
+      .on(table.id)
+      .where(sql`verification = 'failed' AND verification_mode = 'enforce'`),
+    // The same by source: checking one source's again, and how many of a
+    // source's are held now.
+    index("requests_held_source")
+      .on(table.source, table.id)
+      .where(sql`verification = 'failed' AND verification_mode = 'enforce'`),
   ],
 );
 

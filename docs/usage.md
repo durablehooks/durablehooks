@@ -85,7 +85,7 @@ One row per hour in each object, a column per meter:
 
 | Meter               | Counts                                          | Billable?       |
 | ------------------- | ----------------------------------------------- | --------------- |
-| `requests`          | Webhooks accepted and stored.                   | The candidate.  |
+| `requests`          | Webhooks accepted and stored, or released.      | The candidate.  |
 | `request_bytes`     | The bodies of those, in bytes.                  | Recorded.       |
 | `attempts`          | Attempts the dispatcher made, a retry included. | Recorded.       |
 | `relay_attempts`    | Attempts a machine running `dh listen` made.    | Recorded.       |
@@ -105,6 +105,21 @@ failed its check under `report` was delivered, and counts as any other.
 The meter begins with the migration that added it (`source_verdicts`),
 and nothing before it is counted again. The ledger, the meter Worker and
 the admin API's usage reads carry it as they carry any name.
+
+A held webhook checked again and released (its check passed once its
+source's secret was right, or its source no longer holds what fails) is
+delivered then, so it is counted then: one on `requests` and its body on
+`request_bytes`, in the hour it was released, in the transaction that
+gives it its deliveries. Its `requests_rejected`, counted in the hour it
+arrived, stays: it was held then. A held webhook checked again and still
+held adds nothing.
+
+A test event (`dh trigger`, the dashboard's **Send test event**) is sent
+by Durablehooks itself, so its request is counted on none of `requests`,
+`request_bytes` and `requests_rejected`, whatever its verdict, held or
+released. The attempts made delivering it are real sends to the
+customer's destination, and are counted on `attempts`, `relay_attempts`,
+`delivered` and `failed` as any are.
 
 Which meters are billed, and at what price, is not in the schema. Every
 meter is recorded the same way, so the choice can be made, or changed,

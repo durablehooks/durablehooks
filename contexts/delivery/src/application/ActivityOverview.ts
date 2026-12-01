@@ -17,7 +17,11 @@ import {
 } from "./Activity.ts";
 import { DeliveryRepository } from "./DeliveryRepository.ts";
 import { RequestRepository } from "./RequestRepository.ts";
-import { type SourceVerdictCounts, SourceVerdicts } from "./SourceVerdicts.ts";
+import {
+  heldCountCap,
+  type SourceVerdictCounts,
+  SourceVerdicts,
+} from "./SourceVerdicts.ts";
 import { StatsRepository } from "./StatsRepository.ts";
 
 /** The window `verdicts` counts over: a day, as the overview's day is. */
@@ -33,7 +37,8 @@ export class ActivityOverview extends Context.Service<
 
     /**
      * The verdicts on each source's webhooks over the day that ends now
-     * (`verdictsWindow`), and when each last failed. One entry per source
+     * (`verdictsWindow`), when each last failed, and how many of each
+     * source's requests are held now. One entry per source
      * named in `sources` (what the caller knows of, whether or not
      * anything came from it) and per source anything came from in the
      * day, by name.
@@ -163,7 +168,7 @@ export class ActivityOverview extends Context.Service<
         const counted = yield* stats.receivedBySource({ from, until });
         const bySource = new Map<
           string,
-          Omit<SourceVerdictCounts, "lastFailure">
+          Omit<SourceVerdictCounts, "lastFailure" | "heldNow">
         >();
         for (const name of named) {
           bySource.set(name, {
@@ -193,10 +198,22 @@ export class ActivityOverview extends Context.Service<
             a.source < b.source ? -1 : a.source > b.source ? 1 : 0,
           ),
           (counts) =>
-            Effect.map(requests.lastFailure(counts.source), (last) => ({
-              ...counts,
-              lastFailure: Option.getOrNull(last),
-            })),
+            Effect.gen(function* () {
+              const last = yield* requests.lastFailure(counts.source);
+              // One more than the cap says whether there are more.
+              const held = yield* requests.heldCount({
+                source: counts.source,
+                limit: heldCountCap + 1,
+              });
+              return {
+                ...counts,
+                lastFailure: Option.getOrNull(last),
+                heldNow: {
+                  count: Math.min(held, heldCountCap),
+                  more: held > heldCountCap,
+                },
+              };
+            }),
         );
         return new SourceVerdicts({ from, until, sources });
       });

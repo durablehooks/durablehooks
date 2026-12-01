@@ -4,8 +4,8 @@
  * the contexts' use cases on it.
  *
  * The one piece of logic here that is not wiring is where routing's answer
- * becomes the delivery context's input: in `receive` and `replayRequest`,
- * where a webhook goes; and in `Destinations`, where a destination points
+ * becomes the delivery context's input: in `receive`, `replayRequest` and
+ * checking a held request again, where a webhook goes; and in `Destinations`, where a destination points
  * now, which the delivery context asks each time it hands a delivery out.
  * Neither context knows about the other, so the place that hosts both joins
  * them.
@@ -77,6 +77,14 @@
  * the delivery context's rule), so nothing is decrypted for a webhook that
  * will not be taken.
  *
+ * **Checking again** (`verifyRequest`, `verifyRequests`) is the same join
+ * run later: a held request is judged (`judge`) with what routing says of
+ * its source now and the secrets in force now, its timestamp read against
+ * when it arrived, and the delivery context's `Rechecks` decides what that
+ * does to it. A **test event** (`testEvent`) is signed with the source's
+ * own secrets (`TestEvents`) and then received through `receiveIncoming`,
+ * the one path a webhook from ingest takes, marked as a test.
+ *
  * **Signing** joins them the other way: the delivery context asks for a
  * delivery's signing headers as it hands it out (`DeliverySigning`), and
  * this answers from the signatures context's `Signing`, with what routing
@@ -123,11 +131,13 @@ import {
 } from "@durablehooks/delivery/application/DispatchQueue";
 import { Listeners } from "@durablehooks/delivery/application/Listeners";
 import { Pauses } from "@durablehooks/delivery/application/Pauses";
+import { Rechecks } from "@durablehooks/delivery/application/Rechecks";
 import { Replays } from "@durablehooks/delivery/application/Replays";
 import {
   IncomingRequest,
   Requests,
 } from "@durablehooks/delivery/application/Requests";
+import type { ReceivedRequest } from "@durablehooks/delivery/domain/ReceivedRequest";
 import { Verification as Verdict } from "@durablehooks/delivery/domain/Verification";
 import { SigningUnavailable } from "@durablehooks/delivery/application/SigningUnavailable";
 import { Sweep } from "@durablehooks/delivery/application/Sweep";
@@ -168,6 +178,7 @@ import { Cipher } from "@durablehooks/signatures/application/Cipher";
 import type { InvalidVerify } from "@durablehooks/signatures/application/InvalidVerify";
 import { Secrets } from "@durablehooks/signatures/application/Secrets";
 import { Signing } from "@durablehooks/signatures/application/Signing";
+import { TestEvents } from "@durablehooks/signatures/application/TestEvents";
 import {
   schemeOf,
   Verification,
@@ -211,6 +222,10 @@ import * as WatcherSockets from "./WatcherSockets.ts";
 import {
   ActivityWire,
   AppliedRoutingWire,
+  CheckAgainQueryWire,
+  CheckedAgainBatchWire,
+  CheckedAgainWire,
+  TestEventWire,
   CountQueryWire,
   DeliveriesQueryWire,
   DeliveryCountWire,
@@ -293,6 +308,8 @@ const decodeSetSourceSecret = decodeSecretInput(SetSourceSecretWire);
 const decodeRollDestination = decode(RollDestinationSecretWire);
 const decodeSourceName = decode(SourceName);
 const decodeText = decode(Schema.String);
+const decodeCheckAgainQuery = decode(CheckAgainQueryWire);
+const decodeTestEvent = decode(TestEventWire);
 // What a marker holds was written by this code: one that does not decode
 // is a defect, as any other value of ours that does not.
 const decodeUsageReports = decode(UsageReportsWire);
@@ -321,6 +338,8 @@ const encodeSecretSummaries = encode(SecretSummariesWire);
 const encodeRevealed = encode(RevealedSecretWire);
 const encodeSources = encode(SourcesWire);
 const encodeCheck = encode(Schema.toCodecJson(Check));
+const encodeCheckedAgain = encode(CheckedAgainWire);
+const encodeCheckedAgainBatch = encode(CheckedAgainBatchWire);
 
 const decodeStoredEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 
@@ -603,6 +622,9 @@ export default Environment.make(
         alarm: () => alarm.clear,
         presence: () => gone,
         receive: (_input: unknown) => gone,
+        verifyRequest: (_environmentId: unknown, _id: unknown) => gone,
+        verifyRequests: (_environmentId: unknown, _query: unknown) => gone,
+        testEvent: (_environmentId: unknown, _input: unknown) => gone,
         listRequests: (_query: unknown) => gone,
         setSourceSecret: (_environmentId: unknown, _input: unknown) => gone,
         removeSourceSecret: (_source: unknown) => gone,
@@ -873,6 +895,7 @@ export default Environment.make(
           Deliveries.layer,
           DeliveryReads.layer,
           Replays.layer,
+          Rechecks.layer,
           Pauses.layer,
           ActivityOverview.layer,
           Metering.layer,
@@ -881,6 +904,8 @@ export default Environment.make(
           // secrets: the third place routing and a context meet.
           Layer.provide(DeliverySigningLive),
           Layer.provideMerge(Signing.layer),
+          // A test event is signed with the source's secrets in force.
+          Layer.provideMerge(TestEvents.layer),
           // Verifying and signing read the secrets.
           Layer.provideMerge(Verification.layer),
           Layer.provideMerge(Secrets.layer),
@@ -925,6 +950,8 @@ export default Environment.make(
       const deliveries = Context.get(services, Deliveries);
       const deliveryReads = Context.get(services, DeliveryReads);
       const replays = Context.get(services, Replays);
+      const rechecks = Context.get(services, Rechecks);
+      const testEvents = Context.get(services, TestEvents);
       const sweep = Context.get(services, Sweep);
       const pauses = Context.get(services, Pauses);
       const routing = Context.get(services, Routing);
@@ -1090,6 +1117,103 @@ export default Environment.make(
         call: Effect.Effect<A, E, R>,
       ): Effect.Effect<A, E, R> => Effect.ensuring(call, publish);
 
+      /**
+       * Receives one webhook, from ingest or as a test event: one path for
+       * both, so a test event is checked, counted, logged and announced
+       * exactly as a webhook is. `receivedAt` is the moment of receipt,
+       * which a signature's timestamp is read against and the request is
+       * stored with. The caller has checked the environment is accepting.
+       */
+      const receiveIncoming = (
+        incoming: IncomingRequest,
+        options: { readonly test: boolean; readonly receivedAt: DateTime.Utc },
+      ) =>
+        Effect.gen(function* () {
+          yield* rememberId(incoming.environmentId);
+          // Where this webhook goes, and who sends it there, is routing's
+          // answer, taken as it stands now. Who sends each delivery is
+          // fixed with it; where it goes is read again when it is sent.
+          const { definition } = yield* routing.current;
+          const named = sourceOf(incoming.path);
+          const source = Option.getOrNull(named);
+          // How routing says the source is verified, if it does.
+          const scheme = Option.isSome(named)
+            ? yield* schemeInForce(definition, named.value)
+            : undefined;
+          const verdict =
+            scheme === undefined || source === null
+              ? null
+              : yield* verdictOf(
+                  scheme,
+                  yield* verification.check({
+                    environmentId: incoming.environmentId,
+                    source,
+                    scheme,
+                    request: {
+                      headers: incoming.headers,
+                      query: incoming.query,
+                      body: incoming.body,
+                    },
+                    at: options.receivedAt,
+                  }),
+                );
+          const received = yield* requests.receive({
+            ...incoming,
+            source,
+            // Held: sent nowhere. `Requests.receive` holds the line too,
+            // whatever it is given.
+            targets: verdict?.held ? [] : targetsOf(definition, source),
+            verification: verdict,
+            test: options.test,
+            receivedAt: options.receivedAt,
+          });
+          yield* counted;
+          return received;
+        });
+
+      /**
+       * A held request checked again, as one arriving now is checked when
+       * it arrives: with what routing says of its source now and the
+       * secrets in force now, but its timestamp read against when it
+       * arrived, never against now. A source that no longer verifies
+       * gives no verdict, and releases it. Where routing sends the source
+       * now is where its deliveries go, if it is released.
+       */
+      const judge =
+        (environmentId: EnvironmentId) => (request: ReceivedRequest) =>
+          Effect.gen(function* () {
+            const { definition } = yield* routing.current;
+            const source =
+              request.source !== null && isSourceName(request.source)
+                ? request.source
+                : undefined;
+            const scheme =
+              source === undefined
+                ? undefined
+                : yield* schemeInForce(definition, source);
+            const verdict =
+              scheme === undefined || source === undefined
+                ? null
+                : yield* verdictOf(
+                    scheme,
+                    yield* verification.check({
+                      environmentId,
+                      source,
+                      scheme,
+                      request: {
+                        headers: request.headers,
+                        query: request.query,
+                        body: request.body,
+                      },
+                      at: request.receivedAt,
+                    }),
+                  );
+            return {
+              verification: verdict,
+              targets: targetsOf(definition, request.source),
+            };
+          });
+
       return {
         // The runtime's handlers for the relay socket, which only the runtime
         // calls. Not type-checked against anything: see `RelaySockets.ts`.
@@ -1192,48 +1316,93 @@ export default Environment.make(
                 // not be taken, and a key that cannot be read does not
                 // turn the 403 into a 503. `Requests.receive` checks too.
                 yield* requests.accepting;
-                yield* rememberId(incoming.environmentId);
-                // The moment of receipt, which a signature's timestamp is
-                // read against, and which the request is stored with.
-                const receivedAt = yield* DateTime.now;
-                // Where this webhook goes, and who sends it there, is routing's
-                // answer, taken as it stands now. Who sends each delivery is
-                // fixed with it; where it goes is read again when it is sent.
-                const { definition } = yield* routing.current;
-                const named = sourceOf(incoming.path);
-                const source = Option.getOrNull(named);
-                // How routing says the source is verified, if it does.
-                const scheme = Option.isSome(named)
-                  ? yield* schemeInForce(definition, named.value)
-                  : undefined;
-                const verdict =
-                  scheme === undefined || source === null
-                    ? null
-                    : yield* verdictOf(
-                        scheme,
-                        yield* verification.check({
-                          environmentId: incoming.environmentId,
-                          source,
-                          scheme,
-                          request: {
-                            headers: incoming.headers,
-                            query: incoming.query,
-                            body: incoming.body,
-                          },
-                          at: receivedAt,
-                        }),
-                      );
-                const received = yield* requests.receive({
-                  ...incoming,
-                  source,
-                  // Held: sent nowhere. `Requests.receive` holds the line
-                  // too, whatever it is given.
-                  targets: verdict?.held ? [] : targetsOf(definition, source),
-                  verification: verdict,
+                const received = yield* receiveIncoming(incoming, {
                   test: false,
-                  receivedAt,
+                  receivedAt: yield* DateTime.now,
                 });
+                return yield* encodeReceived(received);
+              }),
+            ),
+          ),
+        // Checking held requests again: published, since each check is
+        // logged, and counted, since a request released is.
+        verifyRequest: (environmentId: unknown, id: unknown) =>
+          published(
+            refuseIfPurged(
+              Effect.gen(function* () {
+                const own = yield* ownId(
+                  yield* decodeEnvironmentId(environmentId),
+                );
+                const checked = yield* rechecks.checkAgain(
+                  yield* decodeRequestId(id),
+                  judge(own),
+                );
                 yield* counted;
+                return yield* encodeCheckedAgain(checked);
+              }),
+            ),
+          ),
+        verifyRequests: (environmentId: unknown, query: unknown) =>
+          published(
+            refuseIfPurged(
+              Effect.gen(function* () {
+                const own = yield* ownId(
+                  yield* decodeEnvironmentId(environmentId),
+                );
+                const batch = yield* rechecks.checkAgainMatching(
+                  yield* decodeCheckAgainQuery(query),
+                  judge(own),
+                );
+                yield* counted;
+                return yield* encodeCheckedAgainBatch(batch);
+              }),
+            ),
+          ),
+        // A test event: signed with the source's own secret, then received
+        // exactly as a webhook from ingest is, marked as a test. Its answer
+        // is what was received, never the headers it was signed with.
+        testEvent: (environmentId: unknown, input: unknown) =>
+          published(
+            refuseIfPurged(
+              Effect.gen(function* () {
+                const own = yield* ownId(
+                  yield* decodeEnvironmentId(environmentId),
+                );
+                const event = yield* decodeTestEvent(input);
+                const source = yield* decodeSourceName(event.source);
+                // Refused while paused before anything is decrypted, as a
+                // webhook is.
+                yield* requests.accepting;
+                const receivedAt = yield* DateTime.now;
+                const { definition } = yield* routing.current;
+                const signed = yield* testEvents.sign({
+                  environmentId: own,
+                  source,
+                  scheme: yield* schemeInForce(definition, source),
+                  // Names as headers arrive: lower case.
+                  request: {
+                    headers: Object.fromEntries(
+                      Object.entries(event.headers).map(([name, value]) => [
+                        name.toLowerCase(),
+                        value,
+                      ]),
+                    ),
+                    body: event.body,
+                  },
+                  at: receivedAt,
+                  fault: event.fault,
+                });
+                const received = yield* receiveIncoming(
+                  {
+                    environmentId: own,
+                    method: "POST",
+                    path: `/${source}`,
+                    query: "",
+                    headers: signed.headers,
+                    body: signed.body,
+                  },
+                  { test: true, receivedAt },
+                );
                 return yield* encodeReceived(received);
               }),
             ),
