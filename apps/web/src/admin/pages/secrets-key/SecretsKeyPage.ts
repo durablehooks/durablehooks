@@ -34,7 +34,6 @@ import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
 import { Badge } from "#ui/badge";
-import { Banner } from "#ui/banner";
 import { Button } from "#ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "#ui/card";
 import { Code } from "#ui/code";
@@ -43,7 +42,6 @@ import { TextLink } from "#ui/link";
 import { Fact, Facts } from "#ui/list";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
-import { Dot } from "#ui/status";
 import { InfoTip } from "#ui/tooltip";
 import {
   Table,
@@ -231,9 +229,18 @@ export const SecretsKeyPageNoDeps = Html.component({
           TableCell(h, { align: "end" }).children(
             key.fingerprint === null
               ? h.span
-                  .class(cn("text-destructive"))
+                  .class(cn("inline-flex items-center gap-1 text-destructive"))
                   .attr("data-slot", "unread-key")
-                  .children("Could not be read")
+                  .children(
+                    "Could not be read",
+                    InfoTip(h, {
+                      key: `unread-tip-${key.version}`,
+                      props: {
+                        text: "Check its secret in the Secrets Store. Until it is read, secrets under it cannot be checked, signed or revealed",
+                        label: `About version ${key.version}`,
+                      },
+                    }),
+                  )
               : Code(h, { class: cn("font-mono") })
                   .attr("data-slot", "fingerprint")
                   .children(key.fingerprint),
@@ -260,66 +267,35 @@ export const SecretsKeyPageNoDeps = Html.component({
               }).children("Try again"),
             }),
           );
+        // A version the Worker could not read is said in its row, in red,
+        // with what to do beside it: once. Which environment answered is
+        // said in the fingerprint's tooltip.
         case "Answered": {
-          const unread = reading.keys.filter((key) => key.fingerprint === null);
-          return [
-            unread.length > 0 &&
-              Banner(h, { variant: "destructive" })
-                .attr("role", "alert")
-                .attr("data-slot", "unread-keys")
-                .children(
-                  Dot(h, { tone: "destructive" }),
-                  h.p
-                    .class(cn("min-w-0 flex-1"))
-                    .children(
-                      `The Worker could not read ${unread.map((key) => `version ${key.version}`).join(" or ")} just now. Check its secret in the Secrets Store.`,
-                    ),
-                  InfoTip(h, {
-                    key: "unread-tip",
-                    props: {
-                      text: "Until it is read, secrets under it cannot be checked, signed or revealed",
-                      label: "About unread keys",
-                    },
-                  }),
-                ),
-            TableFrame(h).children(
-              Table(h).children(
-                TableHeader(h).children(
-                  h.tr.children(
-                    TableHead(h).children("Version"),
-                    TableHead(h).children("Use"),
-                    TableHead(h, { align: "end" }).children(
-                      h.span
-                        .class(cn("inline-flex items-center gap-1"))
-                        .children(
-                          "Fingerprint",
-                          InfoTip(h, {
-                            key: "fingerprint-tip",
-                            props: {
-                              text: `Compare with what ${offlineCopyCommand} prints: the same fingerprint is the same key`,
-                              label: "About fingerprints",
-                            },
-                          }),
-                        ),
+          return TableFrame(h).children(
+            Table(h).children(
+              TableHeader(h).children(
+                h.tr.children(
+                  TableHead(h).children("Version"),
+                  TableHead(h).children("Use"),
+                  TableHead(h, { align: "end" }).children(
+                    h.span.class(cn("inline-flex items-center gap-1")).children(
+                      "Fingerprint",
+                      InfoTip(h, {
+                        key: "fingerprint-tip",
+                        props: {
+                          text: `Read through ${reading.environmentId}. Compare with what ${offlineCopyCommand} prints: the same fingerprint is the same key`,
+                          label: "About fingerprints",
+                        },
+                      }),
                     ),
                   ),
                 ),
-                TableBody(h).children(
-                  reading.keys.map((key) => keyRow(key, reading.sealing)),
-                ),
+              ),
+              TableBody(h).children(
+                reading.keys.map((key) => keyRow(key, reading.sealing)),
               ),
             ),
-            h.p
-              .class(cn("mt-2 text-xs text-muted-foreground"))
-              .attr("data-slot", "asked")
-              .children(
-                "Read through ",
-                TextLink(h, {
-                  href: environmentHref(reading.environmentId),
-                  class: cn("font-mono"),
-                }).children(reading.environmentId),
-              ),
-          ];
+          );
         }
       }
     };
@@ -386,22 +362,13 @@ export const SecretsKeyPageNoDeps = Html.component({
                 .attr("data-slot", "outcome")
                 .children(result.text),
           ),
+          // How many were asked is the progress line's, and the
+          // environments not done are listed below the card, each counted
+          // by its table's rows.
           Facts(h, { class: cn("mx-4 mb-4") }).children(
-            Fact(h, {
-              label: "Environments asked",
-              value: Format.count(pass.asked),
-            }),
             Fact(h, {
               label: "Secrets re-encrypted",
               value: Format.count(pass.resealed),
-            }),
-            Fact(h, {
-              label: "With unreadable secrets",
-              value: Format.count(pass.unreadable.length),
-            }),
-            Fact(h, {
-              label: "Not asked",
-              value: Format.count(pass.notAsked.length),
             }),
           ),
         );
@@ -518,8 +485,10 @@ export const SecretsKeyPageNoDeps = Html.component({
       Section(h)
         .attr("data-slot", "reseal")
         .children(
+          // The button names the action; the section is the pass. Before
+          // one is run there is nothing to show under it.
           SectionHeader(h, {
-            title: "Re-encrypt every environment",
+            title: "Re-encryption",
             beside: InfoTip(h, {
               key: "reseal-tip",
               props: {
@@ -533,11 +502,7 @@ export const SecretsKeyPageNoDeps = Html.component({
                 onPress: SecretsKeyPageMessage.ClickedReseal(),
               }).children("Re-encrypt every environment"),
           }),
-          pass === null
-            ? TableFrame(h).children(
-                State(h, { title: "Not run since this screen opened" }),
-              )
-            : [progress(pass), ...problems(pass)],
+          pass !== null && [progress(pass), ...problems(pass)],
         ),
       ReasonDialog(h, {
         key: "reseal",

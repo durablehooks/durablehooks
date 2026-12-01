@@ -49,7 +49,7 @@ import {
   wrongEvent,
   wrongHour,
 } from "./canary.ts";
-import { environmentId, now } from "./fixtures.ts";
+import { environmentId, figure, now } from "./fixtures.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 
@@ -79,8 +79,13 @@ describe("CanaryPage", () => {
       s.expect(Locator.attr("data-slot", "canary-verdict")).toHaveText(
         "All 2 scenarios right",
       );
+      // Where it sends; whose customer it is, for a pointer that rests on it.
       s.expect(Locator.attr("data-slot", "canary-target")).toHaveText(
-        /A customer of https:\/\/api\.durablehooks\.test, sending to env_/,
+        /^Sends to env_/,
+      );
+      s.expect(Locator.attr("data-slot", "canary-target")).toHaveAttribute(
+        "title",
+        "A customer of https://api.durablehooks.test",
       );
       s.expect(
         HtmlLocator.role("link", { name: environmentId }),
@@ -122,13 +127,18 @@ describe("CanaryPage", () => {
           "1 of 2 scenarios wrong",
         );
 
-        // The totals, and what a repeat is.
+        // The totals, a label and a value each, and what a repeat is for a
+        // pointer that rests on it.
         s.expect(Locator.attr("data-slot", "stat-value")).toHaveCount(6);
-        s.expect(Locator.text("13,440")).toExist();
-        s.expect(Locator.text("still being checked")).toExist();
-        s.expect(Locator.text("not wrong: at least once")).toExist();
-        s.expect(Locator.text("212 ms")).toExist();
-        s.expect(Locator.text("median; p99 812 ms")).toExist();
+        s.expect(figure("Sent, 24h")).toHaveText(/13,440$/);
+        s.expect(figure("Open")).toHaveText(/^Open\d+$/);
+        s.expect(figure("Repeats")).toHaveAttribute(
+          "title",
+          "Not wrong: delivery is at least once",
+        );
+        s.expect(figure("Median first attempt")).toHaveText(
+          "Median first attempt212 msp99 812 ms",
+        );
 
         // Only retry's row, and the two wrong events, are marked.
         const rows = Locator.attr("data-marked", "");
@@ -192,10 +202,11 @@ describe("CanaryPage", () => {
         );
         s.loaded("events", { events: [], next: null });
 
+        // When it last checked is the summary's, said once, under it.
         const warning = Locator.attr("data-slot", "canary-quiet");
-        s.expect(warning).toHaveText(/The canary may have stopped\./);
-        s.expect(warning).toHaveText(
-          /Last checked 10m ago; what it says here is not current\./,
+        s.expect(warning).toHaveText("The canary may have stopped");
+        s.expect(Locator.attr("data-slot", "canary-heard")).toHaveText(
+          /last checked 10m ago/,
         );
       }),
   );
@@ -228,7 +239,7 @@ describe("CanaryPage", () => {
       s.loaded("events", { events: [], next: null });
 
       s.expect(Locator.attr("data-slot", "canary-quiet")).toHaveText(
-        /Never checked; what it says here is not current\./,
+        "The canary may have stopped",
       );
       s.expect(Locator.attr("data-slot", "canary-heard")).toHaveText(
         /Nobody has run it yet · last checked never/,
@@ -247,7 +258,7 @@ describe("CanaryPage", () => {
         s.loaded("report", reading(null));
 
         const none = Locator.attr("data-slot", "no-canary");
-        s.expect(none).toHaveText(/This deployment has no canary\./);
+        s.expect(none).toHaveText(/^No canary/);
         s.expect(none).toHaveText(/DURABLEHOOKS_CANARY_URL/);
         s.expect(none).toHaveText(/DURABLEHOOKS_CANARY_TOKEN/);
         s.expect(HtmlLocator.role("heading", { name: "Events" })).toBeAbsent();
@@ -455,7 +466,7 @@ describe("CanaryPage", () => {
       );
       s.loaded("events", { events: [], next: null });
       s.expect(Locator.attr("data-slot", "canary-target")).toHaveText(
-        /sending to acme-canary/,
+        "Sends to acme-canary",
       );
       s.expect(HtmlLocator.role("link", { name: "acme-canary" })).toBeAbsent();
     }),
@@ -512,9 +523,7 @@ describe("CanaryPage, running the canary", () => {
           }),
         );
         const outcome = Locator.attr("data-slot", "canary-run");
-        s.expect(outcome).toHaveText(
-          /Sent 2 events, each checked as it arrives: steady, retry\./,
-        );
+        s.expect(outcome).toHaveText(/^Sent 2 events: steady, retry/);
         s.expect(
           Locator.inside(outcome, HtmlLocator.role("link", { name: "retry" })),
         ).toHaveAttribute("href", `/canary/events/${eventId(8)}`);
@@ -643,10 +652,14 @@ describe("CanaryEventPage", () => {
             "Fails twice, succeeds on attempt 3, each retry inside its wait",
           ),
         ).toExist();
-        s.expect(Locator.text("27 Nov, 11:00:00 UTC (1h ago)")).toExist();
+        // Moments as moments; how long ago, for a pointer that rests on one.
+        s.expect(Locator.text("27 Nov, 11:00:00 UTC")).toExist();
         s.expect(Locator.text("acme-retry")).toExist();
         s.expect(Locator.text("27 Nov, 11:10:00 UTC")).toExist();
-        s.expect(Locator.text("27 Nov, 11:10:05 UTC (49m ago)")).toExist();
+        s.expect(Locator.text("27 Nov, 11:10:05 UTC")).toExist();
+        s.expect(Locator.text("(49m ago)")).toBeAbsent();
+        // Its scenario and when it was sent are the facts', not the header's.
+        s.expect(Locator.text("retry · sent")).toBeAbsent();
         s.expect(
           HtmlLocator.role("link", { name: environmentId }),
         ).toHaveAttribute("href", `/environments/${environmentId}`);
@@ -672,8 +685,8 @@ describe("CanaryEventPage", () => {
         s.expect(Locator.text("94 s late")).toExist();
         s.expect(Locator.attr("data-verdict", "right")).toHaveCount(3);
 
-        // The crumb names the event whole: its name says when and what.
-        s.expect(Locator.text(eventId(1))).toHaveCount(2);
+        // The crumb names the event whole, once: its name says when and what.
+        s.expect(Locator.text(eventId(1))).toHaveCount(1);
 
         // A phone's lines: the moment before what was seen, and nothing
         // said by the API left out rather than shown as a dash.

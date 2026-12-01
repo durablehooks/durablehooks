@@ -1,7 +1,8 @@
 /**
- * A drop-down of Slack channels: its name above it, the channels by name,
- * a private one marked, and one the app is not in shown with why it
- * cannot be picked. It keeps whether it is open to itself and tells its
+ * A drop-down of Slack channels: its name above it, with what the channel
+ * carries in a tooltip beside the name, the channels by name, a private
+ * one marked, and one the app is not in shown with why it cannot be
+ * picked. It keeps whether it is open to itself and tells its
  * screen only what was picked, as `#ui/filter` does, so the Settings
  * screen holds no open and close for each of its two.
  *
@@ -14,6 +15,7 @@ import { Select } from "@effect/ui-kit";
 import { Schema } from "effect";
 import { cn } from "#lib/cn";
 import { Badge } from "#ui/badge";
+import { InfoTip } from "#ui/tooltip";
 import {
   SelectIcon,
   SelectItem,
@@ -43,6 +45,8 @@ export const ChannelSelect = Html.component({
   props: Schema.Struct({
     /** What the channel is for: "Growth". */
     label: Schema.String,
+    /** What it carries, beside the name: "Sign-ups, deploys". */
+    tip: Schema.String,
     /** The channel shown, `""` for none. */
     value: Schema.String,
     /** What the trigger says while none is picked. */
@@ -72,7 +76,7 @@ export const ChannelSelect = Html.component({
     },
   },
   view: (h, model) => {
-    const { label, value, placeholder, options, invalid } = h.props;
+    const { label, tip, value, placeholder, options, invalid } = h.props;
     return Select(h, {
       props: {
         open: model.open,
@@ -102,7 +106,15 @@ export const ChannelSelect = Html.component({
           .class(cn("min-w-0"))
           .attr("data-slot", "channel-select")
           .children(
-            SelectLabel(h, select).children(label),
+            // The tooltip is beside the name, not in it, so the drop-down
+            // is named by the name alone.
+            h.div.class(cn("mb-1.5 flex items-center gap-1")).children(
+              SelectLabel(h, select, { class: cn("mb-0") }).children(label),
+              InfoTip(h, {
+                key: "tip",
+                props: { text: tip, label: `About ${label.toLowerCase()}` },
+              }),
+            ),
             SelectTrigger(h, select, {
               class: cn("w-full min-w-0", invalid && "border-destructive"),
             })

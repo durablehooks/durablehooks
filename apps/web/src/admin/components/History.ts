@@ -89,9 +89,6 @@ export const History = <M>(
                   .class(cn("line-clamp-3 text-xs whitespace-normal"))
                   .attr("data-slot", "reason")
                   .children(entry.reason),
-              h.div
-                .class(cn("truncate text-xs text-muted-foreground md:hidden"))
-                .children(entry.operatorEmail),
             ),
         ),
         TableCell(h, { hideBelow: "md", class: cn("text-muted-foreground") })

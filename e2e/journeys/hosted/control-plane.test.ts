@@ -299,7 +299,21 @@ inChrome(
       // This stack sends mail, so the address is mailed a link to sign up,
       // and the screen says it went.
       yield* page.says(`${invited} added · sign-up link mailed`);
-      yield* page.says(`Added by ${operatorOf(hosted.name)}`);
+      // Who added it is its row's "Added by".
+      yield* eventually(
+        Effect.flatMap(
+          page.evaluate(
+            `(() => { const row = [...document.querySelectorAll("main tbody tr")].find((each) => each.textContent.includes(${JSON.stringify(invited)})); return row ? row.textContent : ""; })()`,
+          ),
+          (row) =>
+            holds(
+              "the address's row to name who added it",
+              String(row),
+              (text) => text.includes(operatorOf(hosted.name)),
+            ),
+        ),
+        { what: "who added the address, in its row", within: "15 seconds" },
+      );
       yield* page.says("Send the mail again");
 
       // The mail's link opens the dashboard's sign-up with the address

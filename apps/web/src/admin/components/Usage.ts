@@ -30,7 +30,6 @@ import {
   chartCeiling,
   chartShare,
 } from "#ui/chart";
-import { Code } from "#ui/code";
 import { Gauge } from "#ui/gauge";
 import { Stat, Stats } from "#ui/stat";
 import { State } from "#ui/state";
@@ -50,8 +49,10 @@ import type { Failure } from "../services/Failure.ts";
 
 /**
  * How a count moved against the window before, as the note under a
- * figure. `rising` says what more of it means: more failures is bad news,
- * more traffic is neither.
+ * figure: the change alone, with what it is against for a pointer that
+ * rests on it, and nothing when there was nothing either time. `rising`
+ * says what more of it means: more failures is bad news, more traffic is
+ * neither.
  */
 export const Moved = <M>(
   h: Html.H<M>,
@@ -63,6 +64,8 @@ export const Moved = <M>(
   },
 ) => {
   const comparison = Usage.compare(options.now, options.before);
+  const short = Usage.comparisonShort(comparison);
+  if (short === null) return undefined;
   const direction = Usage.directionOf(comparison);
   const tone: TrendTone =
     options.rising === "neutral" || direction === "flat"
@@ -70,18 +73,18 @@ export const Moved = <M>(
       : direction === "up"
         ? "bad"
         : "good";
-  return Trend(h, { direction, tone }).children(
-    Usage.comparisonText(comparison, options.words.before),
-  );
+  return Trend(h, { direction, tone })
+    .attr("title", Usage.comparisonText(comparison, options.words.before))
+    .children(short);
 };
 
 /**
- * The figures of a window: received, delivered, failed with the share
- * failed, and attempts, each against the window before but the share,
- * which says what it is a share of. Webhooks held by verification are not
- * among those received: where any were, the note under Received says how
- * many, as the note under Attempts says those machines made, since a
- * tenant whose webhooks are all being held receives nothing.
+ * The figures of a window: received, delivered, failed, the share failed,
+ * and attempts, each against the window before but the share. Webhooks
+ * held by verification are not among those received: where any were, the
+ * note under Received says how many in place of the comparison, since a
+ * tenant whose webhooks are all being held receives nothing. Of attempts,
+ * those machines made are said for a pointer that rests on the figure.
  */
 export const UsageFigures = <M>(
   h: Html.H<M>,
@@ -128,32 +131,33 @@ export const UsageFigures = <M>(
                 "data-slot": "usage-held",
                 title: "Failed verification: stored, not delivered",
               })
-              .children(`${Format.count(held)} more held`),
+              .children(`${Format.count(held)} held`),
           }),
       figure("Delivered", Usage.delivered, "neutral"),
       figure("Failed", Usage.failed, "bad"),
       Stat(h, {
         label: "Share failed",
         value: share ?? "—",
-        note:
-          settled === 0
-            ? "No deliveries settled"
-            : `of ${Format.count(settled)} settled`,
-      }),
+      }).attr(
+        "title",
+        settled === 0 ? undefined : `Of ${Format.count(settled)} settled`,
+      ),
       Stat(h, {
         label: "Attempts",
         class: cn("max-md:col-span-2"),
         value: Format.count(Usage.attempts(totals)),
-        note:
-          relay === 0
-            ? Moved(h, {
-                now: Usage.attempts(totals),
-                before: Usage.attempts(previous),
-                words,
-                rising: "neutral",
-              })
-            : `${Format.count(relay)} by machines listening`,
-      }),
+        note: Moved(h, {
+          now: Usage.attempts(totals),
+          before: Usage.attempts(previous),
+          words,
+          rising: "neutral",
+        }),
+      }).attr(
+        "title",
+        relay === 0
+          ? undefined
+          : `${Format.count(relay)} by machines listening`,
+      ),
     );
 };
 
@@ -256,10 +260,8 @@ export const StorageUsed = <M>(
       }),
       h.span
         .class(cn("truncate whitespace-nowrap"))
+        .attr("title", Usage.storagePercent(options.bytes, options.limit))
         .children(Usage.storageText(options.bytes, options.limit)),
-      h.span
-        .class(cn("whitespace-nowrap text-muted-foreground max-sm:hidden"))
-        .children(Usage.storagePercent(options.bytes, options.limit)),
     );
 };
 
@@ -286,44 +288,41 @@ export const UsageUnread = <M>(h: Html.H<M>, failure: Failure | undefined) =>
  * Workspaces by their usage over a window, as the Overview ranks them and
  * the Workspaces list orders them by what they received: each row opens
  * its workspace over the same window. A workspace the directory no longer
- * has, and the environments no workspace is known for, are said as that,
- * and lead nowhere: there is no screen of theirs to open.
+ * has, and the environments no workspace is known for, are said as that
+ * (what each is, for a pointer that rests on it), and lead nowhere: there
+ * is no screen of theirs to open. `label`, where the screen does not say
+ * the window elsewhere, names it in the headings: "Received, 7d".
  */
 export const WorkspaceUsageTable = <M>(
   h: Html.H<M>,
   options: {
     readonly rows: ReadonlyArray<OperatorWorkspaceUsage>;
     readonly window: UsageWindow;
+    readonly label?: string | undefined;
   },
 ) => {
+  const headed = (heading: string) =>
+    options.label === undefined ? heading : `${heading}, ${options.label}`;
   const row = (usage: OperatorWorkspaceUsage) => {
     const linked = usage.workspaceId !== null && usage.name !== null;
     const failed = Usage.failed(usage.meters);
     const name =
       usage.workspaceId === null
         ? h.div
-            .class(cn("min-w-0 leading-snug"))
-            .attr("data-slot", "no-workspace")
-            .children(
-              h.div
-                .class(cn("truncate text-muted-foreground"))
-                .children("No workspace"),
-              h.div
-                .class(cn("truncate text-xs text-faint-foreground"))
-                .children("Environments no workspace is known for"),
-            )
+            .class(cn("truncate text-muted-foreground"))
+            .attrs({
+              "data-slot": "no-workspace",
+              title: "Environments no workspace is known for",
+            })
+            .children("No workspace")
         : usage.name === null
           ? h.div
-              .class(cn("min-w-0 leading-snug"))
-              .attr("data-slot", "deleted-workspace")
-              .children(
-                h.div
-                  .class(cn("truncate text-muted-foreground"))
-                  .children("Deleted workspace"),
-                h.div
-                  .class(cn("truncate text-xs text-faint-foreground"))
-                  .children(Code(h).children(usage.workspaceId)),
-              )
+              .class(cn("truncate text-muted-foreground"))
+              .attrs({
+                "data-slot": "deleted-workspace",
+                title: usage.workspaceId,
+              })
+              .children("Deleted workspace")
           : RowLink(h, {
               href: workspaceHref(usage.workspaceId, options.window),
               class: cn("block truncate font-medium"),
@@ -361,8 +360,8 @@ export const WorkspaceUsageTable = <M>(
     TableHeader(h).children(
       h.tr.children(
         TableHead(h).children("Workspace"),
-        TableHead(h, { align: "end" }).children("Received"),
-        TableHead(h, { align: "end" }).children("Failed"),
+        TableHead(h, { align: "end" }).children(headed("Received")),
+        TableHead(h, { align: "end" }).children(headed("Failed")),
         TableHead(h, { align: "end", hideBelow: "sm" }).children(
           "Share failed",
         ),

@@ -248,11 +248,15 @@ describe("SettingsPage: the channels", () => {
         s.expect(Locator.attr("data-slot", "no-choice")).toHaveText(
           "Not posting",
         );
-        s.expect(Locator.attr("data-slot", "channels")).toHaveText(
-          /Sign-ups, operators' actions, the digest, deploys.*Checks that found something, and errors/,
-        );
+        // What each channel carries is its drop-down's tooltip, not a hint
+        // under it.
+        s.expect(Locator.text("Checks that found something")).toBeAbsent();
+        expect(childProps(s.root, "alerts")).toMatchObject({
+          tip: "Checks that found something, and errors",
+        });
         expect(childProps(s.root, "growth")).toMatchObject({
           label: "Growth",
+          tip: "Sign-ups, operators' actions, the digest, deploys",
           value: "",
           options: channelOptions([growth, alerts, outside], null),
           invalid: false,
@@ -581,6 +585,7 @@ describe("ChannelSelect", () => {
   const open = (value: string) =>
     HtmlScene.make(ChannelSelect, {
       label: "Alerts",
+      tip: "Checks that found something, and errors",
       value,
       placeholder: "Same as growth",
       options,

@@ -85,8 +85,9 @@ describe("SignInPage", () => {
         const s = yield* HtmlScene.make(SignInPageNoDeps, {});
         s.loaded("methods", passkeysOff);
 
+        // The title says it is the control plane; no badge says it again.
         s.expect(Locator.text("Sign in to the control plane")).toExist();
-        s.expect(Locator.text("Control plane")).toExist();
+        s.expect(Locator.text("Control plane")).toBeAbsent();
         s.expect(HtmlLocator.label("Email")).toExist();
         s.expect(HtmlLocator.label("Password")).toExist();
         s.expect(HtmlLocator.label("Name")).toBeAbsent();
@@ -130,7 +131,9 @@ describe("App", () => {
       s.loaded("viewer", Viewer.NotOperator({ email: "tenant@example.test" }));
 
       s.expect(Locator.text("This account is not an operator")).toExist();
+      // Who is in, and the one thing to do, which its button says.
       s.expect(Locator.text("Signed in as tenant@example.test")).toExist();
+      s.expect(Locator.text("Sign out, then")).toBeAbsent();
 
       s.click(HtmlLocator.role("button", { name: "Sign out" })).expectExact(
         LeaveAccount,

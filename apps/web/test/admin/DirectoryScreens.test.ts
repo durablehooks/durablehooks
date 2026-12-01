@@ -80,9 +80,9 @@ describe("WorkspacesPage", () => {
         "href",
         `/workspaces/${workspaceId}`,
       );
-      // On a phone the counts go under the name.
-      s.expect(Locator.text("2 members · 2 environments")).toExist();
-      s.expect(Locator.text("1 member · 1 environment")).toExist();
+      // The counts are their columns', said nowhere else in the row.
+      s.expect(rowWith("Acme")).toHaveText(/^Acme22/);
+      s.expect(Locator.text("2 members · 2 environments")).toBeAbsent();
       s.expect(Locator.text("7d ago")).toExist();
       s.expect(Locator.text("1 Oct 2026")).toExist();
     }),
@@ -272,12 +272,17 @@ describe("WorkspacesPage, by usage", () => {
           `/workspaces/${globexId}`,
         );
         s.expect(Locator.attr("data-slot", "deleted-workspace")).toHaveText(
-          new RegExp(`Deleted workspace.*${deletedWorkspaceId}`),
+          "Deleted workspace",
         );
-        s.expect(Locator.attr("data-slot", "no-workspace")).toExist();
         s.expect(
-          Locator.text("Top 50 by received in the last 7 days"),
+          Locator.attr("data-slot", "deleted-workspace"),
+        ).toHaveAttribute("title", deletedWorkspaceId);
+        s.expect(Locator.attr("data-slot", "no-workspace")).toExist();
+        // The window is in the headings, as on Newest; no footnote says it.
+        s.expect(
+          HtmlLocator.role("columnheader", { name: "Received, 7d" }),
         ).toExist();
+        s.expect(Locator.text("Top 50")).toBeAbsent();
         expect([listWindow, busiestShown]).toEqual(["7d", 50]);
       }),
   );
@@ -335,20 +340,15 @@ describe("WorkspacePage", () => {
         s.expect(
           HtmlLocator.role("link", { name: "production" }),
         ).toHaveAttribute("href", `/environments/${environmentId}`);
-        s.expect(Locator.text("k3v8q2x9m4ab")).toHaveCount(2);
-        // Only staging is suspended, and it says so in its row.
+        s.expect(Locator.text("k3v8q2x9m4ab")).toHaveCount(1);
+        // Only staging is suspended, and it says so in its row, once.
         s.expect(Locator.attr("data-slot", "suspended")).toHaveCount(1);
         s.expect(Locator.attr("data-suspended", "")).toHaveText(
           /staging.*Suspended/,
         );
-        // Said first, above its figures, with the way to it.
-        s.expect(Locator.text("1 environment suspended")).toExist();
-        s.expect(
-          Locator.inside(
-            Locator.attr("data-slot", "suspended-banner"),
-            HtmlLocator.role("link", { name: "staging" }),
-          ),
-        ).toExist();
+        s.expect(Locator.attr("data-slot", "suspended-banner")).toBeAbsent();
+        // Its counts are its tables'; the header says when it was made.
+        s.expect(Locator.text("members ·")).toBeAbsent();
 
         s.expect(
           HtmlLocator.role("link", { name: "mara@example.test" }),
@@ -360,8 +360,8 @@ describe("WorkspacePage", () => {
         s.expect(
           HtmlLocator.role("columnheader", { name: "Last active" }),
         ).toExist();
-        s.expect(Locator.text("Within the last day")).toHaveCount(2);
-        s.expect(Locator.text("No session")).toHaveCount(2);
+        s.expect(Locator.text("Within the last day")).toHaveCount(1);
+        s.expect(Locator.text("No session")).toHaveCount(1);
         s.expect(Locator.attr("data-slot", "disabled")).toHaveCount(1);
         s.expect(Locator.attr("data-disabled", "")).toHaveText(
           /jo@example.test.*Disabled/,
@@ -427,11 +427,13 @@ describe("WorkspacePage, its usage", () => {
 
         const usage = Locator.attr("data-slot", "usage");
         s.expect(usage).toHaveText(/^Usage/);
-        // Nothing the week before: said so, not as a rise from nothing.
-        s.expect(figure("Received")).toHaveText(
-          /1,040.*None in the week before/,
+        // Nothing the week before: new, not a rise from nothing.
+        s.expect(figure("Received")).toHaveText(/1,040.*New/);
+        s.expect(figure("Share failed")).toHaveText("Share failed1.0%");
+        s.expect(figure("Share failed")).toHaveAttribute(
+          "title",
+          "Of 1,040 settled",
         );
-        s.expect(figure("Share failed")).toHaveText(/1\.0%.*of 1,040 settled/);
         s.expect(
           HtmlLocator.role("list", { name: "Deliveries per day" }),
         ).toExist();
@@ -459,7 +461,14 @@ describe("WorkspacePage, its usage", () => {
         s.expect(
           Locator.inside(deleted, HtmlLocator.role("link")),
         ).toHaveAttribute("href", `/environments/${deletedEnvironmentId}`);
-        s.expect(Locator.text("1 deleted environment with usage")).toExist();
+        // Why it is listed is its badge's, not a footnote's.
+        s.expect(
+          Locator.inside(deleted, Locator.attr("data-slot", "deleted")),
+        ).toHaveAttribute(
+          "title",
+          "No longer in the directory; the ledger keeps its usage",
+        );
+        s.expect(Locator.text("deleted environment with usage")).toBeAbsent();
         expect(
           deletedEnvironments(
             workspaceDetail.environments,

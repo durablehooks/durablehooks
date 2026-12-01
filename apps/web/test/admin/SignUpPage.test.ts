@@ -19,7 +19,7 @@ import {
   SignUpPageNoDeps,
 } from "../../src/admin/pages/signup/SignUpPage.ts";
 import { Failure } from "../../src/admin/services/Failure.ts";
-import { added, both, configured, now } from "./fixtures.ts";
+import { added, both, configured, now, rowWith } from "./fixtures.ts";
 
 const props = { now };
 const mailOff = new SignUpMailing({ mail: false });
@@ -36,9 +36,10 @@ describe("SignUpPage", () => {
 
         s.expect(HtmlLocator.role("row")).toHaveCount(4);
         s.expect(Locator.text("Deployment")).toHaveCount(2);
-        s.expect(
-          Locator.text("Added by operator@example.test, 2h ago"),
-        ).toExist();
+        // Who added it and when, each in its column.
+        s.expect(rowWith("mara@example.test")).toHaveText(
+          /mara@example\.test.*operator@example\.test.*2h ago.*Remove/,
+        );
         // Only an operator's own addition can be taken back here.
         s.expect(
           HtmlLocator.role("button", { name: "Remove mara@example.test" }),
@@ -49,7 +50,8 @@ describe("SignUpPage", () => {
         s.expect(
           HtmlLocator.role("button", { name: "Remove both@example.test" }),
         ).toBeAbsent();
-        s.expect(Locator.text("Set by deploy")).toHaveCount(2);
+        // Its Deployment badge says why: nothing beside it says it again.
+        s.expect(Locator.text("Set by deploy")).toBeAbsent();
       }),
   );
 

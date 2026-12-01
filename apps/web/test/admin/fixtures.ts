@@ -637,6 +637,30 @@ export const figure = (label: string): Locator.Locator => ({
       .filter((node) => Locator.textOf(node).startsWith(label)),
 });
 
+/**
+ * The props a child component (a tooltip, a drop-down) was drawn with,
+ * found by its key in a scene's root: what it shows only when opened.
+ */
+export const propsOfChild = (root: unknown, key: string): unknown => {
+  const pending: Array<unknown> = [root];
+  while (pending.length > 0) {
+    const node = pending.pop() as {
+      readonly _tag?: string;
+      readonly key?: string;
+      readonly props?: unknown;
+      readonly children?: ReadonlyArray<unknown>;
+    } | null;
+    if (node === null || typeof node !== "object") continue;
+    if (node._tag === "Child" && node.key === key) return node.props;
+    pending.push(...(node.children ?? []));
+  }
+  return undefined;
+};
+
+/** How the figure labelled `label` moved, the arrow and the change. */
+export const trend = (label: string): Locator.Locator =>
+  Locator.inside(figure(label), Locator.attr("data-slot", "trend"));
+
 /** The table rows whose text holds `text`. */
 export const rowWith = (text: string): Locator.Locator => ({
   description: `the row with ${JSON.stringify(text)}`,

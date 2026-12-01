@@ -25,7 +25,6 @@ import {
 import {
   FindPageMessage,
   FindPageNoDeps,
-  pastable,
 } from "../../src/admin/pages/find/FindPage.ts";
 import { AdminRoute } from "../../src/admin/routes.ts";
 import { Failure } from "../../src/admin/services/Failure.ts";
@@ -281,14 +280,15 @@ describe("FindPage", () => {
     }),
   );
 
-  it.effect("says when nothing was found, and what can be pasted", () =>
+  it.effect("says when nothing was found, and nothing more", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(FindPageNoDeps, {
         route: route("nobody"),
       });
       s.loaded("found", { reading: "Text", hits: [] });
       s.expect(Locator.text("Nothing found")).toExist();
-      s.expect(Locator.text(pastable)).toExist();
+      // What can be pasted is the find's own placeholder, not said again.
+      s.expect(Locator.text("Paste an ID")).toBeAbsent();
 
       const failed = yield* HtmlScene.make(FindPageNoDeps, {
         route: route("nobody"),

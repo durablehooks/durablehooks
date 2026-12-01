@@ -4,16 +4,18 @@
  * whose it is and whether it is suspended (and by whom, and why), with
  * the actions beside that; then what it has been doing over a window the
  * operator picks, step by step and by host; then how each source's
- * webhooks are verified, and what was held; then what it has used over the
- * last 30 days; then its deliveries, a page at a time and narrowed to a
- * state; then its API keys; then what operators did to it before.
+ * webhooks are verified, and what was held; then how much it stores and
+ * when it last reported; then its deliveries, a page at a time and
+ * narrowed to a state; then its API keys; then what operators did to it
+ * before.
  *
- * Activity is the object's, live. Usage is the ledger's: the totals the
- * environment reports every few minutes, kept for good, so the two may
- * differ by those minutes, and the section says so. The two are read
- * apart, and neither waits for the other. The ledger outlives the
- * environment, so a deleted one, which the directory no longer has, still
- * shows what it used here.
+ * Activity is the object's, live. Usage is the ledger's: what the
+ * environment reports every few minutes, kept for good. The two are read
+ * apart, and neither waits for the other. While the environment is in the
+ * directory, Activity says what it did, so of usage only its storage and
+ * last report are shown; the ledger outlives the environment, so a deleted
+ * one, which the directory no longer has, still shows what it used over
+ * the last 30 days here, figures and chart.
  *
  * Verification is a read of its own too (`GetEnvironmentSources`), so the
  * screen draws without it: of each source, how it verifies and in which
@@ -89,7 +91,6 @@ import {
 } from "#ui/chart";
 import { Code } from "#ui/code";
 import { Detail, Details } from "#ui/details";
-import { TextLink } from "#ui/link";
 import { Filter } from "#ui/filter";
 import { FilterBar } from "#ui/filter-bar";
 import { Pager } from "#ui/listing";
@@ -109,7 +110,6 @@ import {
   TableRow,
 } from "#ui/table";
 import { DeliveryState, LastResponse, via } from "../../components/Delivery.ts";
-import { SuspendedBadge } from "../../components/Marks.ts";
 import { History, historyLength } from "../../components/History.ts";
 import { suspendedBy, suspendsRead } from "../../domain/Suspension.ts";
 import { failureOf, Problem } from "../../components/Problem.ts";
@@ -603,26 +603,16 @@ export const EnvironmentPageNoDeps = Html.component({
 
     const facts = (environment: OperatorEnvironment) => {
       const { record } = environment;
+      // Its workspace is the breadcrumb's, unless it is gone; whether it is
+      // suspended is the banner's.
       return Details(h).children(
-        Detail(h, {
-          label: "Workspace",
-          value:
-            record.workspace === null
-              ? h.span.class(cn("text-muted-foreground")).children("Deleted")
-              : TextLink(h, {
-                  href: workspaceHref(record.workspace.id),
-                }).children(record.workspace.name),
-          title: record.workspace?.name,
-        }),
-        Detail(h, {
-          label: "State",
-          value: environment.suspended
-            ? Status(h, { class: cn("font-medium text-destructive") }).children(
-                Dot(h, { tone: "destructive" }),
-                "Suspended",
-              )
-            : Status(h).children(Dot(h, { tone: "success" }), "Active"),
-        }),
+        record.workspace === null &&
+          Detail(h, {
+            label: "Workspace",
+            value: h.span
+              .class(cn("text-muted-foreground"))
+              .children("Deleted"),
+          }),
         Detail(h, { label: "Machine", value: presence(environment) }),
         Detail(h, {
           label: "Slug",
@@ -635,15 +625,22 @@ export const EnvironmentPageNoDeps = Html.component({
         }),
         Detail(h, {
           label: "Created",
-          value: `${Format.day(record.environment.createdAt)} (${Format.ago(now, record.environment.createdAt)})`,
+          value: Format.day(record.environment.createdAt),
           title: Format.moment(record.environment.createdAt),
         }),
       );
     };
 
+    /**
+     * Each figure with at most what it is measured against: received
+     * against the window before, failed as a share of what settled, the
+     * median response beside its p95. Pending is its own figure, so
+     * delivered never reads as all well while something waits.
+     */
     const tiles = (activity: OperatorActivity) => {
       const settled = activity.delivered + activity.failed;
       const change = Format.change(activity.received, activity.receivedBefore);
+      const before = chosen?.before ?? "the time before";
       return Stats(h, {
         class: cn("mb-4 grid-cols-5 max-md:grid-cols-2"),
       }).children(
@@ -651,37 +648,32 @@ export const EnvironmentPageNoDeps = Html.component({
           label: "Received",
           value: Format.count(activity.received),
           note:
-            change === null
-              ? `None in ${chosen?.before ?? "the time before"}`
-              : `${change} on ${chosen?.before ?? "the time before"}`,
-        }),
+            change !== null
+              ? change
+              : activity.received === 0
+                ? undefined
+                : "New",
+        }).attr(
+          "title",
+          change === null && activity.received === 0
+            ? undefined
+            : `Against ${before}`,
+        ),
         Stat(h, {
           label: "Delivered",
           value: Format.count(activity.delivered),
-          // What is still waiting is not delivered: said before a share
-          // of what settled, which would read as all well.
-          note:
-            activity.pending > 0
-              ? `Of ${Format.count(settled + activity.pending)}, ${Format.count(activity.pending)} still pending`
-              : settled === 0
-                ? "No deliveries settled"
-                : `${Format.percent(activity.delivered, settled)} of those settled`,
         }),
         Stat(h, {
           label: "Failed",
           value: Format.count(activity.failed),
           note:
             activity.failed === 0
-              ? "Nothing failed"
-              : `${Format.percent(activity.failed, settled)} of those settled`,
+              ? undefined
+              : `${Format.percent(activity.failed, settled)} of settled`,
         }),
         Stat(h, {
           label: "Pending",
           value: Format.count(activity.pending),
-          note:
-            activity.retried === 0
-              ? "Now, whenever received"
-              : `${Format.count(activity.retried)} attempts retried`,
         }).attr(
           "title",
           activity.retried === 0
@@ -697,7 +689,7 @@ export const EnvironmentPageNoDeps = Html.component({
               : Format.duration(activity.responseMillis.median),
           note:
             activity.responseMillis === null
-              ? "No attempts made"
+              ? undefined
               : `p95 ${Format.duration(activity.responseMillis.p95)}`,
         }),
       );
@@ -947,25 +939,19 @@ export const EnvironmentPageNoDeps = Html.component({
       TableRow(h)
         .key(source.name)
         .children(
-          TableCell(h, { class: cn("py-2") }).children(
-            h.div.class(cn("min-w-0 leading-snug")).children(
-              h.div
-                .class(cn("truncate font-medium"))
-                .attr("title", source.name)
-                .children(source.name),
-              !source.inRouting &&
-                h.div
-                  .class(cn("truncate text-xs text-muted-foreground"))
-                  .children("Not in routing"),
-              // A phone has no room for how it verifies and its secret.
-              h.div
-                .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
-                .children(
-                  source.verify === null
-                    ? "Not verified"
-                    : `${Verification.schemeOf(source)}${source.verify.mode === "report" ? ", report" : ""} · ${Verification.secretWords[Verification.secretState(source)].label}`,
-                ),
-            ),
+          TableCell(h).children(
+            h.div
+              .class(cn("flex min-w-0 items-center gap-1.5"))
+              .children(
+                h.span
+                  .class(cn("truncate font-medium"))
+                  .attr("title", source.name)
+                  .children(source.name),
+                !source.inRouting &&
+                  Badge(h)
+                    .attr("data-slot", "not-in-routing")
+                    .children("Not in routing"),
+              ),
           ),
           TableCell(h, { hideBelow: "sm" }).children(verifiesAs(source)),
           TableCell(h, { hideBelow: "sm" }).children(secretMark(source)),
@@ -998,27 +984,12 @@ export const EnvironmentPageNoDeps = Html.component({
           }).children(Verification.heldNowText(source.heldNow)),
         );
 
-    const verificationContent = (overview: OperatorSources) => {
-      const holding = Verification.holdingEverything(overview.sources);
-      return overview.sources.length === 0
+    // A source holding every webhook for want of a secret is marked in its
+    // row, in red, where the operator reads it: said once.
+    const verificationContent = (overview: OperatorSources) =>
+      overview.sources.length === 0
         ? TableFrame(h).children(State(h, { title: "No sources" }))
         : [
-            holding.length > 0 &&
-              Banner(h, {
-                variant: "destructive",
-                class: cn("mb-4 items-start"),
-              })
-                .attr("data-slot", "no-secret")
-                .children(
-                  Dot(h, { tone: "destructive", class: cn("mt-1.5") }),
-                  h.span
-                    .class(cn("min-w-0 flex-1"))
-                    .children(
-                      holding.length === 1
-                        ? `${holding[0]?.name ?? "A source"} has no secret: every webhook is held`
-                        : `${Format.count(holding.length)} sources have no secret: every webhook is held`,
-                    ),
-                ),
             TableFrame(h).children(
               Table(h).children(
                 TableHeader(h).children(
@@ -1054,7 +1025,6 @@ export const EnvironmentPageNoDeps = Html.component({
                   `${Format.count(overview.unlisted)} quieter ${overview.unlisted === 1 ? "source" : "sources"} not shown`,
                 ),
           ];
-    };
 
     const verification = () =>
       Section(h)
@@ -1077,8 +1047,12 @@ export const EnvironmentPageNoDeps = Html.component({
 
     const usageWords = Usage.wordsOf(usageWindow);
 
-    const reported = (usage: OperatorEnvironmentUsage, name: string) =>
-      Details(h, { class: cn("mt-4") }).children(
+    const reported = (
+      usage: OperatorEnvironmentUsage,
+      name: string,
+      full: boolean,
+    ) =>
+      Details(h, { class: cn(full && "mt-4") }).children(
         Detail(h, {
           label: "Storage",
           value:
@@ -1102,47 +1076,51 @@ export const EnvironmentPageNoDeps = Html.component({
           value:
             usage.lastReportAt === null
               ? "Never"
-              : `${Format.ago(now, usage.lastReportAt)}, ${Format.moment(usage.lastReportAt)}`,
+              : Format.ago(now, usage.lastReportAt),
+          title:
+            usage.lastReportAt === null
+              ? undefined
+              : Format.moment(usage.lastReportAt),
         }),
         usage.finalReportAt !== null &&
           Detail(h, {
             label: "Final report",
-            value: `Sent as it was deleted, ${Format.moment(usage.finalReportAt)}`,
+            value: Format.moment(usage.finalReportAt),
           }),
       );
 
-    const usageContent = (usage: OperatorEnvironmentUsage, name: string) => [
-      UsageFigures(h, {
-        totals: usage.totals,
-        previous: usage.previousTotals,
-        words: usageWords,
-      }),
-      UsageChart(h, {
-        series: usage.series,
-        grain: usage.grain,
-        words: usageWords,
-        class: cn("mb-0"),
-      }),
-      reported(usage, name),
+    /**
+     * What the ledger holds of it. While it is in the directory, Activity
+     * above says what it did, live, so usage is only its storage and its
+     * last report; once it is deleted, the ledger is all there is, and its
+     * figures and chart are drawn as the workspace's are.
+     */
+    const usageContent = (
+      usage: OperatorEnvironmentUsage,
+      name: string,
+      full: boolean,
+    ) => [
+      full &&
+        UsageFigures(h, {
+          totals: usage.totals,
+          previous: usage.previousTotals,
+          words: usageWords,
+        }),
+      full &&
+        UsageChart(h, {
+          series: usage.series,
+          grain: usage.grain,
+          words: usageWords,
+          class: cn("mb-0"),
+        }),
+      reported(usage, name, full),
     ];
 
-    const usageHeader = () =>
-      SectionHeader(h, {
-        title: "Usage",
-        beside: InfoTip(h, {
-          key: "usage-tip",
-          props: {
-            text: "Reported every few minutes, so behind Activity, which is live",
-            label: "About usage",
-          },
-        }),
-      });
-
-    const usageSection = (name: string) =>
+    const usageSection = (name: string, full: boolean) =>
       Section(h)
         .attr("data-slot", "usage")
         .children(
-          usageHeader(),
+          SectionHeader(h, { title: "Usage" }),
           AsyncResult.match(h.queries.usage, {
             onInitial: () => TableFrame(h).children(Loading(h)),
             onFailure: (failed) => {
@@ -1157,7 +1135,7 @@ export const EnvironmentPageNoDeps = Html.component({
                     ),
               );
             },
-            onSuccess: ({ value }) => usageContent(value, name),
+            onSuccess: ({ value }) => usageContent(value, name, full),
           }),
         );
 
@@ -1165,21 +1143,11 @@ export const EnvironmentPageNoDeps = Html.component({
       TableRow(h)
         .key(delivery.id)
         .children(
-          TableCell(h, { class: cn("py-2") }).children(
-            h.div.class(cn("min-w-0 leading-snug")).children(
-              DeliveryState(h, delivery, now),
-              // A phone has no room for the source and the host.
-              h.div
-                .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
-                .children(
-                  `${delivery.source ?? "No source"} → ${delivery.destinationHost ?? "no host"}`,
-                ),
-            ),
-          ),
+          TableCell(h).children(DeliveryState(h, delivery, now)),
           TableCell(h, { hideBelow: "sm" }).children(
             delivery.source === null
               ? h.span.class(cn("text-muted-foreground")).children("None")
-              : Badge(h).children(delivery.source),
+              : delivery.source,
           ),
           TableCell(h, { hideBelow: "sm" })
             .attr("title", delivery.destinationHost ?? undefined)
@@ -1307,21 +1275,9 @@ export const EnvironmentPageNoDeps = Html.component({
       TableRow(h)
         .key(key.id)
         .children(
-          TableCell(h, { class: cn("py-2") }).children(
-            h.div
-              .class(cn("min-w-0 leading-snug"))
-              .children(
-                h.div
-                  .class(cn("truncate font-medium"))
-                  .attr("title", key.name)
-                  .children(key.name),
-                h.div
-                  .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
-                  .children(
-                    `${key.hint}… · ${key.lastUsedAt === null ? "never used" : `used ${Format.ago(now, key.lastUsedAt)}`}`,
-                  ),
-              ),
-          ),
+          TableCell(h, { class: cn("font-medium") })
+            .attr("title", key.name)
+            .children(key.name),
           TableCell(h, {
             hideBelow: "sm",
             class: cn("text-muted-foreground"),
@@ -1501,9 +1457,9 @@ export const EnvironmentPageNoDeps = Html.component({
       const { record, activity } = environment;
       return [
         crumbs(record.workspace, record.environment.name),
+        // Suspended is said once, by the banner below, which resumes it.
         PageHeader(h, {
           title: record.environment.name,
-          beside: environment.suspended && SuspendedBadge(h),
           actions: h.div
             .class(cn("flex flex-wrap items-center gap-2"))
             .children(
@@ -1550,7 +1506,6 @@ export const EnvironmentPageNoDeps = Html.component({
         Section(h).children(
           SectionHeader(h, {
             title: "Activity",
-            meta: `${Format.moment(activity.from)} to ${Format.moment(activity.until)}`,
             actions: [
               Live(h),
               Segmented(h, { label: "Window" }).children(
@@ -1585,7 +1540,7 @@ export const EnvironmentPageNoDeps = Html.component({
             .children(sources(activity), destinations(activity)),
         ),
         verification(),
-        usageSection(record.environment.name),
+        usageSection(record.environment.name, false),
         deliveries(),
         keys(environment),
         History(h, {
@@ -1636,13 +1591,7 @@ export const EnvironmentPageNoDeps = Html.component({
                   : usage === undefined
                     ? "Not in the directory"
                     : "This environment was deleted",
-                text: unheardOf
-                  ? undefined
-                  : usage === undefined
-                    ? "Reading its usage from the ledger."
-                    : usage.finalReportAt === null
-                      ? "Its usage is below."
-                      : `Deleted ${Format.moment(usage.finalReportAt)}. Its usage is below.`,
+                // When is its usage's final report, below.
                 action: h.a
                   .class(buttonVariants({ variant: "outline", size: "sm" }))
                   .attr(
@@ -1661,6 +1610,7 @@ export const EnvironmentPageNoDeps = Html.component({
                 Format.shortId(
                   usage?.environmentId ?? route.params.environmentId,
                 ),
+                true,
               ),
           ];
         },

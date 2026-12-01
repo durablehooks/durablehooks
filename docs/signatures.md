@@ -1075,8 +1075,9 @@ Two groups in `packages/api/src/Api.ts`, above
   the walk counts and environment identifiers. It is read apart from the
   environment's own endpoint, so the control plane's environment screen
   draws without it and says in its **Verification** section when it could
-  not be read. A source that verifies with no secret is marked there ("No
-  secret: all held" in `enforce`, and a banner above the table). A
+  not be read. A source that verifies with no secret is marked there, in
+  its row ("No secret", in red under `enforce`, where everything from it
+  is held). A
   delivery's request verdict is not shown on the control plane's
   deliveries: the object's page of deliveries does not carry it, and a
   held webhook has no delivery to show it on; the control plane lists no
@@ -1095,7 +1096,7 @@ Two groups in `packages/api/src/Api.ts`, above
   `requests` or `request_bytes`; one that failed under `report` counts as
   any other; a test event's request on none, its attempts as any
   (docs/usage.md). The control plane's usage figures (the Overview, a
-  workspace, an environment) say under **Received** how many more were
+  workspace, a deleted environment) say under **Received** how many were
   held wherever any were, since a tenant whose webhooks are all held
   receives nothing.
 - **The canary** has two scenarios, `verified` and `forged`

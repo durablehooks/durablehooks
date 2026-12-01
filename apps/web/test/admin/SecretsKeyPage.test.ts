@@ -25,7 +25,7 @@ import {
 } from "../../src/admin/pages/secrets-key/SecretsKeyPage.ts";
 import { LogTag, SecretsKeyTag } from "../../src/admin/queries/tags.ts";
 import { Failure } from "../../src/admin/services/Failure.ts";
-import { environmentId } from "./fixtures.ts";
+import { environmentId, propsOfChild } from "./fixtures.ts";
 
 const other = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TD");
 const third = EnvironmentId.make("env_01JDK3V8Q2Z5X7W9B4N6M0R1TE");
@@ -70,10 +70,13 @@ describe("SecretsKeyPage: the keys in use", () => {
       s.expect(Locator.attr("data-version", "2")).toHaveText(
         /Version 2.*Seals.*3333cccc4444dddd/,
       );
-      s.expect(
-        HtmlLocator.role("link", { name: environmentId }),
-      ).toHaveAttribute("href", `/environments/${environmentId}`);
-      s.expect(Locator.attr("data-slot", "unread-keys")).toBeAbsent();
+      // Which environment answered is the fingerprint's tooltip, not a
+      // footnote under the table.
+      s.expect(Locator.attr("data-slot", "asked")).toBeAbsent();
+      expect(propsOfChild(s.root, "fingerprint-tip")).toMatchObject({
+        text: expect.stringContaining(`Read through ${environmentId}.`),
+      });
+      s.expect(Locator.attr("data-slot", "unread-key")).toBeAbsent();
     }),
   );
 
@@ -87,12 +90,14 @@ describe("SecretsKeyPage: the keys in use", () => {
           { version: 2, fingerprint: "3333cccc4444dddd" },
         ]),
       );
+      // Said once, in its row, with what to do beside it.
       s.expect(Locator.attr("data-slot", "unread-key")).toHaveText(
         "Could not be read",
       );
-      s.expect(Locator.attr("data-slot", "unread-keys")).toHaveText(
-        /could not read version 1 just now/,
-      );
+      s.expect(Locator.attr("data-slot", "unread-keys")).toBeAbsent();
+      expect(propsOfChild(s.root, "unread-tip-1")).toMatchObject({
+        text: expect.stringContaining("Check its secret in the Secrets Store"),
+      });
     }),
   );
 

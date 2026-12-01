@@ -9,8 +9,9 @@
  * (`listWindow`, named in the column headings), whose numbers fill in when
  * they arrive and stay dashes, with a line saying why, if they cannot be
  * read. Busiest first is the ledger's ranking by what was received over
- * the same window: a workspace that received nothing is not in it, so a
- * name does not narrow it, and it is not paged.
+ * the same window, a page's worth (`busiestShown`): a workspace that
+ * received nothing is not in it, so a name does not narrow it, and it is
+ * not paged.
  */
 import {
   defaultDirectoryPageSize,
@@ -24,7 +25,6 @@ import { Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
-import { CardFooter } from "#ui/card";
 import { FilterBar, FilterSearch } from "#ui/filter-bar";
 import { Pager } from "#ui/listing";
 import { Page, PageHeader } from "#ui/page";
@@ -63,10 +63,6 @@ export const listWindow: UsageWindow = "7d";
 
 /** How many workspaces Busiest shows: a page's worth. */
 export const busiestShown = defaultDirectoryPageSize;
-
-/** "1 member", "3 environments". */
-export const counted = (count: number, one: string, many: string): string =>
-  `${Format.count(count)} ${count === 1 ? one : many}`;
 
 export const WorkspacesPageNoDeps = Html.component({
   name: "WorkspacesPage",
@@ -163,21 +159,13 @@ export const WorkspacesPageNoDeps = Html.component({
       TableRow(h, { link: true })
         .key(workspace.id)
         .children(
-          TableCell(h, { class: cn("py-2") }).children(
-            h.div.class(cn("min-w-0 leading-snug")).children(
-              RowLink(h, {
-                href: workspaceHref(workspace.id),
-                class: cn("block truncate font-medium"),
-              })
-                .attr("title", workspace.name)
-                .children(workspace.name),
-              // A phone has no room for the columns of counts.
-              h.div
-                .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
-                .children(
-                  `${counted(workspace.memberCount, "member", "members")} · ${counted(workspace.environmentCount, "environment", "environments")}`,
-                ),
-            ),
+          TableCell(h).children(
+            RowLink(h, {
+              href: workspaceHref(workspace.id),
+              class: cn("block truncate font-medium"),
+            })
+              .attr("title", workspace.name)
+              .children(workspace.name),
           ),
           TableCell(h, {
             align: "end",
@@ -286,15 +274,11 @@ export const WorkspacesPageNoDeps = Html.component({
               ? State(h, {
                   title: `Nothing was received in ${words.over}`,
                 })
-              : [
-                  WorkspaceUsageTable(h, {
-                    rows: value.workspaces,
-                    window: listWindow,
-                  }),
-                  CardFooter(h, { class: cn("rounded-none") }).children(
-                    `Top ${Format.count(busiestShown)} by received in ${words.over}`,
-                  ),
-                ],
+              : WorkspaceUsageTable(h, {
+                  rows: value.workspaces,
+                  window: listWindow,
+                  label: words.label,
+                }),
         }),
       );
 

@@ -43,6 +43,15 @@ describe("Usage", () => {
     expect(said(50, 100)).toBe("-50.0% on the day before");
     expect(said(0, 100)).toBe("-100.0% on the day before");
 
+    // Under a figure, the change alone, and nothing for nothing either time.
+    const short = (now: number, was: number) =>
+      Usage.comparisonShort(Usage.compare(now, was));
+    expect(short(0, 0)).toBeNull();
+    expect(short(5, 0)).toBe("New");
+    expect(short(5, 5)).toBe("No change");
+    expect(short(150, 100)).toBe("+50.0%");
+    expect(short(50, 100)).toBe("-50.0%");
+
     expect(Usage.directionOf(Usage.compare(5, 0))).toBe("up");
     expect(Usage.directionOf(Usage.compare(5, 5))).toBe("flat");
     expect(Usage.directionOf(Usage.compare(0, 0))).toBe("flat");

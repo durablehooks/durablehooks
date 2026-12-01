@@ -355,30 +355,38 @@ export const SignUpPageNoDeps = Html.component({
       return TableRow(h)
         .key(address.email)
         .children(
-          // Who allowed it goes under the address, so a phone shows it too.
-          TableCell(h, { class: cn("py-2") }).children(
-            h.div.class(cn("min-w-0 leading-snug")).children(
-              h.div
-                .class(cn("flex min-w-0 items-center gap-1.5"))
-                .children(
-                  h.span
-                    .class(cn("truncate font-medium"))
-                    .attr("title", address.email)
-                    .children(address.email),
-                  address.configured &&
-                    Badge(h)
-                      .attr("title", "On DURABLEHOOKS_SIGNUP_ALLOWLIST")
-                      .children("Deployment"),
-                ),
-              address.added !== null &&
-                h.div
-                  .class(cn("truncate text-xs text-muted-foreground"))
-                  .attr("title", Format.moment(address.added.at))
-                  .children(
-                    `Added by ${address.added.by.email}, ${Format.ago(now, address.added.at)}`,
-                  ),
-            ),
+          TableCell(h).children(
+            h.div
+              .class(cn("flex min-w-0 items-center gap-1.5"))
+              .children(
+                h.span
+                  .class(cn("truncate font-medium"))
+                  .attr("title", address.email)
+                  .children(address.email),
+                address.configured &&
+                  Badge(h)
+                    .attr("title", "On DURABLEHOOKS_SIGNUP_ALLOWLIST")
+                    .children("Deployment"),
+              ),
           ),
+          TableCell(h, {
+            hideBelow: "md",
+            class: cn("text-muted-foreground"),
+          }).children(address.added === null ? "—" : address.added.by.email),
+          TableCell(h, {
+            align: "end",
+            hideBelow: "sm",
+            class: cn("text-muted-foreground"),
+          })
+            .attr(
+              "title",
+              address.added === null
+                ? undefined
+                : Format.moment(address.added.at),
+            )
+            .children(
+              address.added === null ? "—" : Format.ago(now, address.added.at),
+            ),
           TableCell(h, { align: "end", class: cn("w-0 py-1.5") }).children(
             removable
               ? h.div
@@ -411,10 +419,8 @@ export const SignUpPageNoDeps = Html.component({
                       .attr("aria-label", `Remove ${address.email}`)
                       .children("Remove"),
                   )
-              : h.span
-                  .class(cn("text-xs text-faint-foreground"))
-                  .attr("title", "On the deployment's list")
-                  .children("Set by deploy"),
+              : // Its Deployment badge says why nothing can be done here.
+                undefined,
           ),
         );
     };
@@ -489,14 +495,15 @@ export const SignUpPageNoDeps = Html.component({
           onFailure: (failed) => Problem(h, failureOf(failed)),
           onSuccess: ({ value }) =>
             value.length === 0
-              ? State(h, {
-                  title: "Nobody may sign up",
-                  text: "Only operators can. Allow an address above.",
-                })
+              ? State(h, { title: "Nobody may sign up" })
               : Table(h).children(
                   TableHeader(h).children(
                     h.tr.children(
                       TableHead(h).children("Address"),
+                      TableHead(h, { hideBelow: "md" }).children("Added by"),
+                      TableHead(h, { align: "end", hideBelow: "sm" }).children(
+                        "Added",
+                      ),
                       TableHead(h, { align: "end" }).children(
                         h.span.class(cn("sr-only")).children("Remove"),
                       ),

@@ -37,7 +37,7 @@ import { Detail, Details } from "#ui/details";
 import { TextLink } from "#ui/link";
 import { Page, PageHeader, Section, SectionHeader } from "#ui/page";
 import { Loading, State } from "#ui/state";
-import { Dot, Status } from "#ui/status";
+import { Dot } from "#ui/status";
 import {
   Table,
   TableBody,
@@ -48,7 +48,7 @@ import {
   TableRow,
 } from "#ui/table";
 import { History, historyLength } from "../../components/History.ts";
-import { DisabledBadge, SuspendedBadge } from "../../components/Marks.ts";
+import { SuspendedBadge } from "../../components/Marks.ts";
 import { failureOf, Problem } from "../../components/Problem.ts";
 import {
   maxReasonLength,
@@ -287,10 +287,9 @@ export const PersonPageNoDeps = Html.component({
           TextLink(h, {
             href: environmentHref(environment.id),
             class: cn("truncate"),
-          }).children(environment.name),
-          Code(h, { class: cn("text-muted-foreground") }).children(
-            environment.slug,
-          ),
+          })
+            .attr("title", environment.slug)
+            .children(environment.name),
           environment.suspendedAt !== null && SuspendedBadge(h),
         );
 
@@ -305,14 +304,11 @@ export const PersonPageNoDeps = Html.component({
               href: workspaceHref(workspace.workspaceId),
               class: cn("font-medium"),
             }).children(workspace.name),
-            workspace.environments.length === 0
-              ? h.p
-                  .class(cn("mt-1 text-xs text-muted-foreground"))
-                  .children("No environments")
-              : h.ul
-                  .class(cn("mt-1 flex flex-col gap-1 text-xs"))
-                  .attr("aria-label", `Environments of ${workspace.name}`)
-                  .children(workspace.environments.map(environmentItem)),
+            workspace.environments.length > 0 &&
+              h.ul
+                .class(cn("mt-1 flex flex-col gap-1 text-xs"))
+                .attr("aria-label", `Environments of ${workspace.name}`)
+                .children(workspace.environments.map(environmentItem)),
           ),
           TableCell(h, {
             align: "end",
@@ -324,17 +320,9 @@ export const PersonPageNoDeps = Html.component({
       TableRow(h)
         .key(String(index))
         .children(
-          TableCell(h, { class: cn("py-2") }).children(
-            h.div.class(cn("min-w-0 leading-snug")).children(
-              h.div
-                .attr("title", Format.moment(session.createdAt))
-                .children(Format.ago(now, session.createdAt)),
-              h.div
-                .class(cn("truncate text-xs text-muted-foreground md:hidden"))
-                .attr("title", session.userAgent ?? undefined)
-                .children(session.userAgent ?? "Program not given"),
-            ),
-          ),
+          TableCell(h)
+            .attr("title", Format.moment(session.createdAt))
+            .children(Format.ago(now, session.createdAt)),
           TableCell(h, { class: cn("text-muted-foreground") })
             .attr("title", Format.moment(session.expiresAt))
             .children(Format.day(session.expiresAt)),
@@ -357,9 +345,9 @@ export const PersonPageNoDeps = Html.component({
       const disabled = person.disabledAt !== null;
       return [
         crumbs(person.email),
+        // Disabled is said once, by the banner below, which enables it.
         PageHeader(h, {
           title: person.email,
-          beside: disabled && DisabledBadge(h),
           meta: person.name,
           actions: h.div
             .class(cn("flex flex-wrap items-center gap-2"))
@@ -396,35 +384,18 @@ export const PersonPageNoDeps = Html.component({
             .attr("data-slot", "disabled-banner")
             .children(
               Dot(h, { tone: "destructive" }),
-              h.div.class(cn("flex min-w-0 flex-1 flex-wrap gap-x-2")).children(
-                h.strong
-                  .class(cn("font-semibold"))
-                  .attr("title", Format.moment(person.disabledAt))
-                  .children(`Disabled ${Format.ago(now, person.disabledAt)}`),
-                h.span
-                  .class(cn("text-muted-foreground"))
-                  .children("Their webhooks and API keys keep working"),
-              ),
+              h.strong
+                .class(cn("min-w-0 flex-1 font-semibold"))
+                .attr("title", Format.moment(person.disabledAt))
+                .children(`Disabled ${Format.ago(now, person.disabledAt)}`),
               Button(h, {
                 size: "sm",
                 onPress: PersonPageMessage.ClickedEnable(),
               }).children("Enable"),
             ),
+        // The name and address are the header's; whether it is disabled
+        // the banner's.
         Details(h).children(
-          Detail(h, { label: "Name", value: person.name }),
-          Detail(h, {
-            label: "Address",
-            value: person.email,
-            title: person.email,
-          }),
-          Detail(h, {
-            label: "State",
-            value: disabled
-              ? Status(h, {
-                  class: cn("font-medium text-destructive"),
-                }).children(Dot(h, { tone: "destructive" }), "Disabled")
-              : Status(h).children(Dot(h, { tone: "success" }), "Active"),
-          }),
           Detail(h, {
             label: "Last active",
             value: lastActive(now, person.lastActiveAt),
@@ -432,7 +403,7 @@ export const PersonPageNoDeps = Html.component({
           }),
           Detail(h, {
             label: "Joined",
-            value: `${Format.day(person.createdAt)} (${Format.ago(now, person.createdAt)})`,
+            value: Format.day(person.createdAt),
             title: Format.moment(person.createdAt),
           }),
           Detail(h, {
@@ -544,7 +515,6 @@ export const PersonPageNoDeps = Html.component({
                 ? State(h, {
                     alert: true,
                     title: "No such person",
-                    text: "There is no account with this identifier.",
                     action: h.a
                       .class(buttonVariants({ variant: "outline", size: "sm" }))
                       .attr("href", list)

@@ -162,7 +162,11 @@ describe("PersonPage", () => {
       s.expect(
         HtmlLocator.role("heading", { name: "mara@example.test" }),
       ).toExist();
-      s.expect(Locator.text("Active")).toExist();
+      // An account that is not disabled says nothing of its state, and the
+      // name and address are the header's (and the breadcrumb's) alone.
+      s.expect(Locator.text("Active")).toBeAbsent();
+      s.expect(Locator.text("mara@example.test")).toHaveCount(2);
+      s.expect(Locator.text("Address")).toBeAbsent();
       s.expect(Locator.attr("data-slot", "disabled-banner")).toBeAbsent();
       s.expect(HtmlLocator.role("link", { name: "Acme" })).toHaveAttribute(
         "href",
@@ -171,7 +175,7 @@ describe("PersonPage", () => {
       // Two sessions: when each began and ends, and what holds it.
       s.expect(
         Locator.text("Mozilla/5.0 (Macintosh) Firefox/140.0"),
-      ).toHaveCount(2);
+      ).toHaveCount(1);
       s.expect(Locator.text("4 Dec 2026")).toExist();
       s.expect(Locator.text("Not given")).toExist();
       s.expect(HtmlLocator.role("button", { name: "Disable" })).toExist();
@@ -212,10 +216,13 @@ describe("PersonPage", () => {
         s.expect(
           HtmlLocator.role("link", { name: "production" }),
         ).toHaveAttribute("href", `/environments/${environmentId}`);
-        s.expect(Locator.text(slug)).toExist();
+        // The slug is the link's, for a pointer that rests on it.
+        s.expect(
+          HtmlLocator.role("link", { name: "production" }),
+        ).toHaveAttribute("title", slug);
         s.expect(Locator.attr("data-slot", "suspended")).toHaveCount(1);
         s.expect(Locator.attr("data-suspended", "")).toHaveText(
-          /staging.*p7w2c9z1n5qe.*Suspended/,
+          /staging.*Suspended/,
         );
       }),
   );
@@ -263,15 +270,17 @@ describe("PersonPage", () => {
     }),
   );
 
-  it.effect("marks a disabled account, and says what that does not stop", () =>
+  it.effect("marks a disabled account once, where it is enabled", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(PersonPageNoDeps, props);
       s.loaded("person", personDetail({ disabledAt }));
       s.loaded("history", none);
 
-      s.expect(Locator.attr("data-slot", "disabled")).toHaveText("Disabled");
+      // The banner says it; no badge beside the name says it again. What
+      // disabling does not stop is the question's, when it is asked.
+      s.expect(Locator.attr("data-slot", "disabled")).toBeAbsent();
       s.expect(Locator.attr("data-slot", "disabled-banner")).toHaveText(
-        /Disabled 3h ago.*webhooks and API keys keep working.*Enable/,
+        /^Disabled 3h agoEnable$/,
       );
       // Enabled from the banner, the one place it is offered.
       s.expect(HtmlLocator.role("button", { name: "Enable" })).toHaveCount(1);

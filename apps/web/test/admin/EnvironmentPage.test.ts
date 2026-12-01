@@ -129,10 +129,13 @@ describe("EnvironmentPage", () => {
         const s = yield* open(operatorEnvironment());
 
         s.expect(HtmlLocator.role("heading", { name: "production" })).toExist();
-        s.expect(HtmlLocator.role("link", { name: "Acme" })).toHaveCount(2);
+        // Whose it is is the breadcrumb's, once; an environment that is
+        // not suspended says nothing of its state.
+        s.expect(HtmlLocator.role("link", { name: "Acme" })).toHaveCount(1);
         s.expect(Locator.text(slug)).toExist();
         s.expect(Locator.text(environmentId)).toExist();
-        s.expect(Locator.text("Active")).toExist();
+        // "Active" is its key's state alone.
+        s.expect(Locator.text("Active")).toHaveCount(1);
         s.expect(Locator.text("Online")).toExist();
         s.expect(Locator.attr("data-slot", "suspended-banner")).toBeAbsent();
         s.expect(HtmlLocator.role("button", { name: "Suspend" })).toExist();
@@ -141,8 +144,13 @@ describe("EnvironmentPage", () => {
         // The activity, over the window in the address.
         s.expect(Locator.attr("data-slot", "stat-value")).toHaveCount(5);
         s.expect(Locator.text("1,204")).toExist();
-        // Received, against the window before, as the dashboard says it.
-        s.expect(Locator.text("+9.5% on the day before")).toExist();
+        // Received, against the window before: the change, and what it is
+        // against for a pointer that rests on it.
+        s.expect(figure("Received")).toHaveText(/1,204\+9\.5%/);
+        s.expect(figure("Received")).toHaveAttribute(
+          "title",
+          "Against the day before",
+        );
         s.expect(Locator.text("61 ms")).toExist();
         s.expect(Locator.text("p95 412 ms")).toExist();
         s.expect(HtmlLocator.role("link", { name: "24h" })).toHaveAttribute(
@@ -179,9 +187,8 @@ describe("EnvironmentPage", () => {
       Effect.gen(function* () {
         const s = yield* open(suspended);
 
-        s.expect(Locator.attr("data-slot", "suspended")).toHaveText(
-          "Suspended",
-        );
+        // Said once, by the banner that resumes it.
+        s.expect(Locator.attr("data-slot", "suspended")).toBeAbsent();
         s.expect(Locator.attr("data-slot", "suspended-banner")).toHaveText(
           /Suspended 2h ago.*Resume/,
         );
@@ -236,9 +243,13 @@ describe("EnvironmentPage", () => {
         s.expect(Locator.text("Retrying")).toHaveCount(1);
         s.expect(Locator.text(" · next attempt in 4 min")).toExist();
         s.expect(Locator.text("Pending")).toExist();
-        s.expect(Locator.text("3 attempts retried")).toExist();
-        // What waits is not counted as delivered, nor left out of it.
-        s.expect(Locator.text("Of 1,204, 2 still pending")).toExist();
+        s.expect(figure("Pending")).toHaveAttribute(
+          "title",
+          "3 attempts retried in the last day",
+        );
+        // What waits is its own figure, not counted as delivered.
+        s.expect(figure("Pending")).toHaveText("Pending2");
+        s.expect(figure("Delivered")).toHaveText(/^Delivered[\d,]+$/);
         s.expect(
           HtmlLocator.role("columnheader", { name: "Retried" }),
         ).toExist();
@@ -301,7 +312,9 @@ describe("EnvironmentPage", () => {
         s.expect(Locator.text("Nothing received")).toExist();
         s.expect(Locator.text("No deliveries yet")).toExist();
         s.expect(Locator.text("No API keys")).toExist();
-        s.expect(Locator.text("No attempts made")).toExist();
+        // No attempt, no response time: a dash, and nothing under it.
+        s.expect(figure("Median response")).toHaveText("Median response—");
+        // Its workspace is gone: said, since no breadcrumb names it.
         s.expect(Locator.text("Deleted")).toExist();
       }),
   );
@@ -571,7 +584,10 @@ describe("EnvironmentPage", () => {
         "aria-current",
         "true",
       );
-      s.expect(Locator.text("+9.5% on the week before")).toExist();
+      s.expect(figure("Received")).toHaveAttribute(
+        "title",
+        "Against the week before",
+      );
       s.expect(Locator.text("Deliveries per 6 hours")).toExist();
     }),
   );
@@ -825,7 +841,7 @@ describe("EnvironmentPage", () => {
   );
 
   it.effect(
-    "shows what it reported over 30 days beside its live activity, and says how they differ",
+    "shows what the ledger holds of it beside its live activity, and no second set of figures",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(EnvironmentPageNoDeps, props);
@@ -837,32 +853,22 @@ describe("EnvironmentPage", () => {
 
         const usage = Locator.attr("data-slot", "usage");
         s.expect(usage).toHaveText(/^Usage/);
-        s.expect(Locator.inside(usage, figure("Received"))).toHaveText(
-          /9,000.*\+50\.0% on the 30 days before/,
-        );
-        // More failures than before is bad news, in its colour.
-        s.expect(
-          Locator.inside(
-            figure("Failed"),
-            Locator.attr("data-direction", "up"),
-          ),
-        ).toExist();
+        // Activity says what it did, live: usage does not say it again.
+        s.expect(Locator.inside(usage, figure("Received"))).toBeAbsent();
         s.expect(
           HtmlLocator.role("list", { name: "Deliveries per day" }),
-        ).toExist();
-        s.expect(
-          HtmlLocator.role("listitem", {
-            name: "27 Nov: 229 delivered, 60 failed",
-          }),
-        ).toExist();
+        ).toBeAbsent();
         s.expect(Locator.text("48.2 MB of 10 GB")).toExist();
         s.expect(
           HtmlLocator.role("meter", { name: "Storage of production" }),
         ).toHaveAttribute("aria-valuenow", "0.5");
-        s.expect(Locator.text("5m ago, 27 Nov, 11:55:00 UTC")).toExist();
+        s.expect(Locator.text("5m ago")).toHaveAttribute(
+          "title",
+          "27 Nov, 11:55:00 UTC",
+        );
         s.expect(Locator.text("Final report")).toBeAbsent();
         // The activity is still the object's, over its own window.
-        s.expect(Locator.text("+9.5% on the day before")).toExist();
+        s.expect(figure("Received")).toHaveText(/1,204\+9\.5%/);
       }),
   );
 
@@ -941,13 +947,31 @@ describe("EnvironmentPage", () => {
         }),
       );
       s.expect(HtmlLocator.role("alert")).toHaveText(
-        /This environment was deleted.*25 Nov, 08:00:00 UTC/,
+        /This environment was deleted/,
       );
       s.expect(
         HtmlLocator.role("link", { name: "Open its workspace" }),
       ).toHaveAttribute("href", `/workspaces/${workspaceId}`);
-      s.expect(Locator.attr("data-slot", "usage")).toExist();
+      // When, once: its final report.
       s.expect(Locator.text("Final report")).toExist();
+      s.expect(Locator.text("25 Nov, 08:00:00 UTC")).toHaveCount(1);
+      // The ledger is all there is of it: its figures and chart, over 30 days.
+      const usage = Locator.attr("data-slot", "usage");
+      s.expect(Locator.inside(usage, figure("Received"))).toHaveText(
+        /9,000.*\+50\.0%/,
+      );
+      // More failures than before is bad news, in its colour.
+      s.expect(
+        Locator.inside(figure("Failed"), Locator.attr("data-direction", "up")),
+      ).toExist();
+      s.expect(
+        HtmlLocator.role("list", { name: "Deliveries per day" }),
+      ).toExist();
+      s.expect(
+        HtmlLocator.role("listitem", {
+          name: "27 Nov: 229 delivered, 60 failed",
+        }),
+      ).toExist();
       s.expect(HtmlLocator.role("button", { name: "Delete" })).toBeAbsent();
 
       // Never heard of by either: no such environment, and nothing more.
@@ -980,7 +1004,7 @@ describe("EnvironmentPage", () => {
         reading.keepPending("usage");
         reading
           .expect(HtmlLocator.role("alert"))
-          .toHaveText(/Not in the directory.*usage from the ledger/);
+          .toHaveText(/Not in the directory/);
         reading.expect(Locator.text("No such environment")).toBeAbsent();
         reading
           .expect(Locator.inside(usage, Locator.text("Loading…")))
@@ -1077,9 +1101,8 @@ describe("EnvironmentPage", () => {
             "title",
             "Every webhook fails its check and is held",
           );
-          s.expect(Locator.attr("data-slot", "no-secret")).toHaveText(
-            "stripe has no secret: every webhook is held",
-          );
+          // Said once, in its row: no banner says it again.
+          s.expect(Locator.attr("data-slot", "no-secret")).toBeAbsent();
           s.expect(Locator.text("100+")).toExist();
         }),
     );
@@ -1142,6 +1165,7 @@ describe("EnvironmentPage", () => {
 
           s.expect(section).toHaveText(/billing.*hmac.*Secret set/);
           s.expect(section).toHaveText(/legacy.*Not in routing.*Not verified/);
+          s.expect(Locator.attr("data-slot", "not-in-routing")).toHaveCount(1);
           s.expect(Locator.attr("data-secret", "unused")).toBeAbsent();
         }),
     );

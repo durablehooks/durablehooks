@@ -31,9 +31,6 @@ import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
 import { Badge } from "#ui/badge";
-import { Banner } from "#ui/banner";
-import { TextLink } from "#ui/link";
-import { Dot } from "#ui/status";
 import {
   Breadcrumb,
   BreadcrumbCurrent,
@@ -69,7 +66,6 @@ import { GetWorkspace } from "../../queries/GetWorkspace.ts";
 import { GetWorkspaceUsage } from "../../queries/GetWorkspaceUsage.ts";
 import { UsageTag } from "../../queries/tags.ts";
 import { AdminRoute, environmentHref, href, personHref } from "../../routes.ts";
-import { counted } from "./WorkspacesPage.ts";
 
 const WorkspaceRoute = AdminRoute.subset(["Workspace"]);
 
@@ -216,18 +212,13 @@ export const WorkspacePageNoDeps = Html.component({
           environment.suspendedAt === null ? undefined : "",
         )
         .children(
-          TableCell(h, { class: cn("py-2") }).children(
-            h.div.class(cn("min-w-0 leading-snug")).children(
-              h.div.class(cn("flex min-w-0 items-center gap-1.5")).children(
-                RowLink(h, {
-                  href: environmentHref(environment.id),
-                  class: cn("truncate font-medium"),
-                }).children(environment.name),
-                environment.suspendedAt !== null && SuspendedBadge(h),
-              ),
-              h.div
-                .class(cn("truncate text-xs text-muted-foreground md:hidden"))
-                .children(Code(h).children(environment.slug)),
+          TableCell(h).children(
+            h.div.class(cn("flex min-w-0 items-center gap-1.5")).children(
+              RowLink(h, {
+                href: environmentHref(environment.id),
+                class: cn("truncate font-medium"),
+              }).children(environment.name),
+              environment.suspendedAt !== null && SuspendedBadge(h),
             ),
           ),
           TableCell(h, {
@@ -249,26 +240,23 @@ export const WorkspacePageNoDeps = Html.component({
         .key(environment.environmentId)
         .attr("data-deleted", "")
         .children(
-          TableCell(h, { class: cn("py-2") }).children(
-            h.div.class(cn("min-w-0 leading-snug")).children(
-              h.div.class(cn("flex min-w-0 items-center gap-1.5")).children(
-                RowLink(h, {
-                  href: environmentHref(environment.environmentId),
-                  class: cn("truncate text-muted-foreground"),
-                })
-                  .attr("title", environment.environmentId)
-                  .children(
-                    Code(h).children(Format.shortId(environment.environmentId)),
-                  ),
-                Badge(h).attr("data-slot", "deleted").children("Deleted"),
-              ),
-              h.div
-                .class(cn("truncate text-xs text-muted-foreground md:hidden"))
+          TableCell(h).children(
+            h.div.class(cn("flex min-w-0 items-center gap-1.5")).children(
+              RowLink(h, {
+                href: environmentHref(environment.environmentId),
+                class: cn("truncate text-muted-foreground"),
+              })
+                .attr("title", environment.environmentId)
                 .children(
-                  environment.finalReportAt === null
-                    ? "No longer in the directory"
-                    : `Deleted ${Format.day(environment.finalReportAt)}`,
+                  Code(h).children(Format.shortId(environment.environmentId)),
                 ),
+              Badge(h)
+                .attrs({
+                  "data-slot": "deleted",
+                  title:
+                    "No longer in the directory; the ledger keeps its usage",
+                })
+                .children("Deleted"),
             ),
           ),
           TableCell(h, {
@@ -299,21 +287,15 @@ export const WorkspacePageNoDeps = Html.component({
         .key(member.userId)
         .attr("data-disabled", member.disabledAt === null ? undefined : "")
         .children(
-          TableCell(h, { class: cn("py-2") }).children(
-            h.div.class(cn("min-w-0 leading-snug")).children(
-              h.div.class(cn("flex min-w-0 items-center gap-1.5")).children(
-                RowLink(h, {
-                  href: personHref(member.userId),
-                  class: cn("truncate font-medium"),
-                })
-                  .attr("title", member.email)
-                  .children(member.email),
-                member.disabledAt !== null && DisabledBadge(h),
-              ),
-              // A phone has no room for the column of last active.
-              h.div
-                .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
-                .children(lastActive(now, member.lastActiveAt)),
+          TableCell(h).children(
+            h.div.class(cn("flex min-w-0 items-center gap-1.5")).children(
+              RowLink(h, {
+                href: personHref(member.userId),
+                class: cn("truncate font-medium"),
+              })
+                .attr("title", member.email)
+                .children(member.email),
+              member.disabledAt !== null && DisabledBadge(h),
             ),
           ),
           TableCell(h, {
@@ -405,10 +387,6 @@ export const WorkspacePageNoDeps = Html.component({
         },
         onSuccess: ({ value: detail }) => {
           const { workspace } = detail;
-          const suspendedOnes = detail.environments.filter(
-            (environment) => environment.suspendedAt !== null,
-          );
-          const suspended = suspendedOnes.length;
           const deleted =
             usage === undefined
               ? []
@@ -417,35 +395,8 @@ export const WorkspacePageNoDeps = Html.component({
             crumbs(workspace.name),
             PageHeader(h, {
               title: workspace.name,
-              meta: `Created ${Format.day(workspace.createdAt)} (${Format.ago(now, workspace.createdAt)}) · ${counted(workspace.memberCount, "member", "members")} · ${counted(workspace.environmentCount, "environment", "environments")}`,
+              meta: `Created ${Format.day(workspace.createdAt)}`,
             }),
-            // What an operator did to it comes before its figures: a
-            // suspended environment takes nothing until it is resumed.
-            suspended > 0 &&
-              Banner(h, { variant: "destructive" })
-                .attrs({ role: "status", "data-slot": "suspended-banner" })
-                .children(
-                  Dot(h, { tone: "destructive" }),
-                  h.div
-                    .class(cn("flex min-w-0 flex-1 flex-wrap gap-x-2"))
-                    .children(
-                      h.strong
-                        .class(cn("font-semibold"))
-                        .children(
-                          `${counted(suspended, "environment", "environments")} suspended`,
-                        ),
-                      h.span.children(
-                        ...suspendedOnes.flatMap((environment, index) => [
-                          index > 0 ? ", " : "",
-                          TextLink(h, {
-                            href: environmentHref(environment.id),
-                          })
-                            .key(environment.id)
-                            .children(environment.name),
-                        ]),
-                      ),
-                    ),
-                ),
             usageSection(),
             Section(h).children(
               SectionHeader(h, { title: "Environments" }),
@@ -490,12 +441,6 @@ export const WorkspacePageNoDeps = Html.component({
                         UsageUnread(h, failureOf(h.queries.usage)),
                     ],
               ),
-              deleted.length > 0 &&
-                h.p
-                  .class(cn("mt-2 text-xs text-muted-foreground"))
-                  .children(
-                    `${counted(deleted.length, "deleted environment", "deleted environments")} with usage in ${words.over}, kept by the ledger`,
-                  ),
             ),
             Section(h).children(
               SectionHeader(h, { title: "Members" }),

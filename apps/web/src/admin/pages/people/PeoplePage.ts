@@ -90,13 +90,7 @@ export const PeoplePageNoDeps = Html.component({
               ),
               h.div
                 .class(cn("truncate text-xs text-muted-foreground"))
-                .children(
-                  person.name,
-                  // A phone has no room for the column of last active.
-                  h.span
-                    .class(cn("sm:hidden"))
-                    .children(` · ${lastActive(now, person.lastActiveAt)}`),
-                ),
+                .children(person.name),
             ),
           ),
           TableCell(h, {

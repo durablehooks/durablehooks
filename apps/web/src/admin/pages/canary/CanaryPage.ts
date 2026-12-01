@@ -48,7 +48,6 @@ import { AsyncResult } from "effect/reactivity";
 import { cn } from "#lib/cn";
 import * as Format from "#lib/format";
 import * as Selection from "#lib/selection";
-import { Badge } from "#ui/badge";
 import { Banner } from "#ui/banner";
 import { Button } from "#ui/button";
 import { Card, CardContent } from "#ui/card";
@@ -393,12 +392,7 @@ export const CanaryPageNoDeps = Html.component({
       loading: roundRunning,
       props: canRun ? undefined : { disabled: true },
       onPress: CanaryPageMessage.ClickedRunEvery(),
-    })
-      .attr(
-        "title",
-        "Send one event of every scenario now, each checked as it arrives",
-      )
-      .children(roundRunning ? "Running…" : "Run every scenario");
+    }).children(roundRunning ? "Running…" : "Run every scenario");
 
     /**
      * What the last run came to, where it was asked for: what it sent, or
@@ -423,17 +417,13 @@ export const CanaryPageNoDeps = Html.component({
                 h.strong
                   .class(cn("font-semibold"))
                   .children(Canary.sentLine(events.length)),
-                events.length === 1
-                  ? ", checked as it arrives: "
-                  : ", each checked as it arrives: ",
+                events.length > 0 && ": ",
                 events.flatMap((event, index) => [
                   index > 0 && ", ",
                   TextLink(h, { href: canaryEventHref(event.id) })
                     .key(event.id)
-                    .attr("title", `The event of ${event.scenario} just sent`)
                     .children(event.scenario),
                 ]),
-                ".",
               ),
               unsent !== null &&
                 h.p
@@ -455,26 +445,17 @@ export const CanaryPageNoDeps = Html.component({
       return null;
     };
 
-    const quietWarning = (report: CanaryReport) =>
+    // When it last checked is the summary's, below: said once.
+    const quietWarning = () =>
       Banner(h, { variant: "warning" })
         .attr("role", "status")
         .attr("data-slot", "canary-quiet")
         .children(
           Dot(h, { tone: "warning" }),
-          h.div
-            .class(cn("flex min-w-0 flex-1 flex-wrap gap-x-2"))
-            .children(
-              h.strong
-                .class(cn("font-semibold"))
-                .children("The canary may have stopped."),
-              h.span
-                .class(cn("text-muted-foreground"))
-                .children(
-                  report.lastCheckedAt === null
-                    ? "Never checked; what it says here is not current."
-                    : `Last checked ${Format.ago(now, report.lastCheckedAt)}; what it says here is not current.`,
-                ),
-            ),
+          h.strong
+            .class(cn("min-w-0 flex-1 font-semibold"))
+            .attr("title", "What it says here is not current")
+            .children("The canary may have stopped"),
         );
 
     const summary = (report: CanaryReport) => {
@@ -506,15 +487,14 @@ export const CanaryPageNoDeps = Html.component({
               Canary.verdictLine(report),
             ),
           h.span.class(cn("flex-1")),
+          // Which API it is a customer of is this deployment's own, so it
+          // is said only to a pointer that rests on the line.
           h.p
             .attr("data-slot", "canary-target")
+            .attr("title", `A customer of ${report.target.api}`)
             .class(cn("min-w-0 text-muted-foreground"))
             .children(
-              "A customer of ",
-              Code(h, { class: cn("text-foreground") }).children(
-                report.target.api,
-              ),
-              ", sending to ",
+              "Sends to ",
               environment === null
                 ? Code(h, { class: cn("text-foreground") })
                     .attr("title", "Not an environment's identifier")
@@ -546,57 +526,44 @@ export const CanaryPageNoDeps = Html.component({
                 .children(
                   `last checked ${Canary.when(now, report.lastCheckedAt)}`,
                 ),
-              ` · ${Format.moment(report.from)} to ${Format.moment(report.until)}`,
             ),
         ),
       );
     };
 
+    /**
+     * The window's figures: a label and a value each, the window in the
+     * first label (its moments for a pointer that rests on it), and the
+     * median's p99 its one comparison.
+     */
     const totals = (report: CanaryReport) =>
       Stats(h, {
         class: cn("mb-4 grid-cols-6 max-md:grid-cols-3 max-sm:grid-cols-2"),
       }).children(
         Stat(h, {
-          label: "Sent",
+          label: "Sent, 24h",
           value: Format.count(report.sent),
-          note: "events in the last 24 hours",
-        }),
-        Stat(h, {
-          label: "Right",
-          value: Format.count(report.right),
-          note:
-            report.sent === 0
-              ? "Nothing checked"
-              : `${Format.percent(report.right, report.sent)} of those sent`,
-        }),
-        Stat(h, {
-          label: "Open",
-          value: Format.count(report.open),
-          note: "still being checked",
-        }),
-        Stat(h, {
-          label: "Wrong",
-          value: Format.count(report.wrong),
-          note:
-            report.wrong === 0
-              ? "Nothing wrong"
-              : `${Format.percent(report.wrong, report.sent)} of those sent`,
-        }),
+        }).attr(
+          "title",
+          `${Format.moment(report.from)} to ${Format.moment(report.until)}`,
+        ),
+        Stat(h, { label: "Right", value: Format.count(report.right) }),
+        Stat(h, { label: "Open", value: Format.count(report.open) }),
+        Stat(h, { label: "Wrong", value: Format.count(report.wrong) }),
         Stat(h, {
           label: "Repeats",
           value: Format.count(report.repeats),
-          note: "not wrong: at least once",
-        }),
+        }).attr("title", "Not wrong: delivery is at least once"),
         Stat(h, {
-          label: "First attempt",
+          label: "Median first attempt",
           value:
             report.firstAttemptMillis === null
               ? "—"
               : Format.duration(report.firstAttemptMillis.median),
           note:
             report.firstAttemptMillis === null
-              ? "None arrived"
-              : `median; p99 ${Format.duration(report.firstAttemptMillis.p99)}`,
+              ? undefined
+              : `p99 ${Format.duration(report.firstAttemptMillis.p99)}`,
         }),
       );
 
@@ -618,30 +585,16 @@ export const CanaryPageNoDeps = Html.component({
       return TableRow(h, { marked: scenario.wrong > 0 })
         .key(scenario.name)
         .children(
-          TableCell(h, { class: cn("py-2") }).children(
-            h.div.class(cn("min-w-0 leading-snug")).children(
-              TextLink(h, {
-                href: listHref(search, { scenario: scenario.name }),
-                class: cn("font-medium"),
-              })
-                .attr("aria-current", narrowed ? "true" : undefined)
-                .attr("title", `List the events of ${scenario.name}`)
-                .children(scenario.name),
-              // A narrow window has no column for what must happen.
-              h.div
-                .class(
-                  cn(
-                    "text-xs whitespace-normal text-muted-foreground md:hidden",
-                  ),
-                )
-                .children(scenario.expects),
-            ),
-          ),
-          TableCell(h, {
-            hideBelow: "md",
-            class: cn("max-w-90 py-2"),
-          }).children(
-            h.div.class(cn("whitespace-normal")).children(scenario.expects),
+          // What must happen is the canary's sentence, said in full on each
+          // of its events; here, for a pointer that rests on the name.
+          TableCell(h).children(
+            TextLink(h, {
+              href: listHref(search, { scenario: scenario.name }),
+              class: cn("font-medium"),
+            })
+              .attr("aria-current", narrowed ? "true" : undefined)
+              .attr("title", scenario.expects)
+              .children(scenario.name),
           ),
           TableCell(h, {
             hideBelow: "sm",
@@ -694,9 +647,6 @@ export const CanaryPageNoDeps = Html.component({
                 TableHeader(h).children(
                   h.tr.children(
                     TableHead(h).children("Scenario"),
-                    TableHead(h, { hideBelow: "md" }).children(
-                      "What must happen",
-                    ),
                     TableHead(h, { hideBelow: "sm" }).children("24 h"),
                     TableHead(h, { align: "end" }).children("Sent"),
                     TableHead(h, { align: "end", hideBelow: "sm" }).children(
@@ -721,37 +671,32 @@ export const CanaryPageNoDeps = Html.component({
       })
         .key(event.id)
         .children(
-          TableCell(h, { class: cn("py-2") }).children(
-            h.div.class(cn("min-w-0 leading-snug")).children(
-              // Its address opens the list with the event beside it, in a
-              // tab of its own too; a plain click opens it here, quietly.
-              RowLink(h, {
-                href: href(
-                  AdminRoute.Canary({ search: { ...search, event: event.id } }),
-                ),
-                current: event.id === open,
-                class: cn("block truncate"),
-              })
-                .ref(RowRef.at(event.id))
-                .on(
-                  "click",
-                  (click) =>
-                    opensHere(click)
-                      ? CanaryPageMessage.ClickedEvent({ eventId: event.id })
-                      : undefined,
-                  { preventDefault: true },
-                )
-                .attr("title", Format.moment(event.sentAt))
-                .children(Format.ago(now, event.sentAt)),
-              // A phone has no column for the scenario.
-              h.div
-                .class(cn("truncate text-xs text-muted-foreground sm:hidden"))
-                .children(event.scenario),
-            ),
+          TableCell(h).children(
+            // Its address opens the list with the event beside it, in a
+            // tab of its own too; a plain click opens it here, quietly.
+            RowLink(h, {
+              href: href(
+                AdminRoute.Canary({ search: { ...search, event: event.id } }),
+              ),
+              current: event.id === open,
+              class: cn("block truncate"),
+            })
+              .ref(RowRef.at(event.id))
+              .on(
+                "click",
+                (click) =>
+                  opensHere(click)
+                    ? CanaryPageMessage.ClickedEvent({ eventId: event.id })
+                    : undefined,
+                { preventDefault: true },
+              )
+              .attr("title", Format.moment(event.sentAt))
+              .children(Format.ago(now, event.sentAt)),
           ),
-          TableCell(h, { hideBelow: "sm" }).children(
-            Badge(h).children(event.scenario),
-          ),
+          TableCell(h, {
+            hideBelow: "sm",
+            class: cn("text-muted-foreground"),
+          }).children(event.scenario),
           TableCell(h).children(VerdictMark(h, event.verdict)),
           TableCell(h, {
             class: cn("max-w-120 py-2 max-md:max-w-60"),
@@ -887,7 +832,7 @@ export const CanaryPageNoDeps = Html.component({
           report === null
             ? NoCanary(h)
             : [
-                Canary.mayHaveStopped(now, report) && quietWarning(report),
+                Canary.mayHaveStopped(now, report) && quietWarning(),
                 summary(report),
                 totals(report),
                 scenarios(report),

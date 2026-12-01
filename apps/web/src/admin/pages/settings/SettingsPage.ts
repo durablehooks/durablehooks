@@ -366,46 +366,42 @@ export const SettingsPageNoDeps = Html.component({
         .attr("data-slot", "channels")
         .children(
           h.div.class(cn("grid grid-cols-2 gap-4 max-sm:grid-cols-1")).children(
-            h.div.children(
-              ChannelSelect(h, {
-                key: "growth",
-                props: {
-                  label: "Growth",
-                  value: picks.growth,
-                  placeholder: "Pick a channel",
-                  options: channelOptions(
-                    channels.channels,
-                    choice?.growth ?? null,
-                  ),
-                  invalid: refusedFor("growth"),
-                },
-                onEmit: {
-                  Picked: ({ value: picked }) =>
-                    SettingsPageMessage.PickedGrowthChannel({ value: picked }),
-                },
-              }),
-              Hint(h, { class: cn("mt-1.5") }).children(growthCarries),
-            ),
-            h.div.children(
-              ChannelSelect(h, {
-                key: "alerts",
-                props: {
-                  label: "Alerts",
-                  value: picks.alerts,
-                  placeholder: "Same as growth",
-                  options: alertsOptions(
-                    channels.channels,
-                    choice?.alerts ?? null,
-                  ),
-                  invalid: refusedFor("alerts"),
-                },
-                onEmit: {
-                  Picked: ({ value: picked }) =>
-                    SettingsPageMessage.PickedAlertsChannel({ value: picked }),
-                },
-              }),
-              Hint(h, { class: cn("mt-1.5") }).children(alertsCarries),
-            ),
+            ChannelSelect(h, {
+              key: "growth",
+              props: {
+                label: "Growth",
+                tip: growthCarries,
+                value: picks.growth,
+                placeholder: "Pick a channel",
+                options: channelOptions(
+                  channels.channels,
+                  choice?.growth ?? null,
+                ),
+                invalid: refusedFor("growth"),
+              },
+              onEmit: {
+                Picked: ({ value: picked }) =>
+                  SettingsPageMessage.PickedGrowthChannel({ value: picked }),
+              },
+            }),
+            ChannelSelect(h, {
+              key: "alerts",
+              props: {
+                label: "Alerts",
+                tip: alertsCarries,
+                value: picks.alerts,
+                placeholder: "Same as growth",
+                options: alertsOptions(
+                  channels.channels,
+                  choice?.alerts ?? null,
+                ),
+                invalid: refusedFor("alerts"),
+              },
+              onEmit: {
+                Picked: ({ value: picked }) =>
+                  SettingsPageMessage.PickedAlertsChannel({ value: picked }),
+              },
+            }),
           ),
           (someOutside || !channels.complete) &&
             h.div
