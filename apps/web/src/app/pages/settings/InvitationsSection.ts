@@ -451,7 +451,7 @@ export const InvitationsSectionNoDeps = Html.component({
         SectionHeader(h, {
           title: "Pending invitations",
           description:
-            "Sent and not yet answered. Each works for 7 days from when it was last sent.",
+            "Waiting for an answer. Each ends when its Expires says; Send again mails it and gives it 7 days from then.",
         }),
         TableFrame(h).children(
           AsyncResult.match(h.queries.pending, {
